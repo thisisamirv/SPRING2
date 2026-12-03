@@ -203,11 +203,11 @@ jobs:
             "$env:ProgramFiles\WinLibs",
             "$env:ProgramFiles\mingw64",
             "$env:SystemDrive\mingw64"
-          ) | Where-Object { Test-Path $_ }
+          ) | Where-Object { Test-Path $_ } | ForEach-Object { (Resolve-Path -Path $_).Path }
 
           $gcc = $null
           foreach ($root in $searchRoots) {
-            $candidates = @(Get-ChildItem -Path $root -Filter gcc.exe -Recurse -File -ErrorAction SilentlyContinue)
+            $candidates = @(Get-ChildItem -LiteralPath $root -Filter gcc.exe -Recurse -File -ErrorAction SilentlyContinue)
             foreach ($candidate in $candidates) {
               $threadModel = & $env:ComSpec /c "`"$($candidate.FullName)`" -v 2>&1"
               if ($LASTEXITCODE -ne 0) { throw "Unable to inspect GCC: $($candidate.FullName)" }
