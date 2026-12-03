@@ -35,7 +35,7 @@ jobs:
             build_dir: out/build-linux-clang
             extra_deps: clang lld
 
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             name: Linux ARM64 GCC
             cc: gcc
             cxx: g++
