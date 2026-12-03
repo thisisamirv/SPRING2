@@ -192,12 +192,13 @@ jobs:
             "--disable-interactivity"
           )
 
-          winget install --id BrechtSanders.WinLibs.MCF.UCRT @wingetFlags
+          # Match CI's POSIX runtime for std::thread/OpenMP TLS compatibility.
+          winget install --id BrechtSanders.WinLibs.POSIX.UCRT @wingetFlags
           winget install --id Git.Git @wingetFlags
 
           Write-Host 'Configuring PATH for WinLibs GCC toolchain'
           $searchRoots = @(
-            "$env:LOCALAPPDATA\Microsoft\WinGet\Packages",
+            "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_*",
             "$env:LOCALAPPDATA\Microsoft\WinGet\Links",
             "$env:ProgramFiles\WinLibs",
             "$env:ProgramFiles\mingw64",
@@ -206,13 +207,20 @@ jobs:
 
           $gcc = $null
           foreach ($root in $searchRoots) {
-            $gcc = Get-ChildItem -Path $root -Filter gcc.exe -Recurse -File -ErrorAction SilentlyContinue |
-              Select-Object -First 1
+            $candidates = @(Get-ChildItem -Path $root -Filter gcc.exe -Recurse -File -ErrorAction SilentlyContinue)
+            foreach ($candidate in $candidates) {
+              $threadModel = & $env:ComSpec /c "`"$($candidate.FullName)`" -v 2>&1"
+              if ($LASTEXITCODE -ne 0) { throw "Unable to inspect GCC: $($candidate.FullName)" }
+              if ($threadModel -match '^\s*Thread model: posix\s*$') {
+                $gcc = $candidate
+                break
+              }
+            }
             if ($gcc) { break }
           }
 
           if (-not $gcc) {
-            throw 'Unable to locate gcc.exe after WinLibs installation'
+            throw 'Unable to locate POSIX-threaded gcc.exe after WinLibs installation'
           }
 
           $vendoredNasmDir = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64'
@@ -221,6 +229,7 @@ jobs:
             Write-Host "Using vendored NASM directory: $vendoredNasmDir"
           }
 
+          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINLIBS_BIN=$($gcc.DirectoryName)"
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
 
           # Install pinned CMake in a Python virtualenv and prepend it to PATH.
@@ -380,8 +389,8 @@ jobs:
         if: matrix.name == 'windows' && matrix.arch == 'x86_64'
         shell: powershell
         run: |
-          $env:CC="gcc"
-          $env:CXX="g++"
+          $env:CC = Join-Path $env:SPRING_WINLIBS_BIN 'gcc.exe'
+          $env:CXX = Join-Path $env:SPRING_WINLIBS_BIN 'g++.exe'
           $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/win/ninja.exe'
           $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
           $ninjaExe = $null
