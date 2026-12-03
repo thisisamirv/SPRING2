@@ -473,7 +473,9 @@ jobs:
           $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja executable: $ninjaExe"
           Write-Host "Using vendored NASM executable: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm"
+          & $env:CC -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DCMAKE_C_FLAGS=-g -DCMAKE_CXX_FLAGS=-g
 
       - name: Configure on Windows with MSYS2 Clang
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -585,9 +587,31 @@ jobs:
         run: ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose
 
       - name: Run tests on Windows with MinGW or MSYS2 Clang
-        if: success() && (matrix.windows_toolchain == 'mingw' || matrix.windows_toolchain == 'msys2-clang')
+        if: success() && matrix.windows_toolchain == 'msys2-clang'
         shell: powershell
         run: ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose
+
+      - name: Run Windows GCC tests with hang diagnostics
+        if: success() && matrix.windows_toolchain == 'mingw'
+        timeout-minutes: 25
+        shell: powershell
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'procdump.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'procdump'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://download.sysinternals.com/files/Procdump.zip' -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
+          .\tools\dev\smoke\windows_gcc_tests.ps1 -BuildDir '${{ matrix.build_dir }}' -DumpTool (Join-Path $tools 'procdump64.exe')
+
+      - name: Upload Windows GCC hang diagnostics
+        if: failure() && matrix.windows_toolchain == 'mingw'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-gcc-hang-diagnostics
+          retention-days: 7
+          path: |
+            ${{ matrix.build_dir }}/hang-diagnostics/
+            ${{ matrix.build_dir }}/Testing/Temporary/
+            ${{ matrix.build_dir }}/*.exe
 
       - name: Run tests on Windows with MSVC toolchain
         if: success() && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64')
