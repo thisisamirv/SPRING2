@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Fixed Windows GCC test shutdown hangs by using POSIX-threaded WinLibs in CI and releases; the MCF runtime accessed destroyed TLS while cleaning up OpenMP work on C++ threads.
 - Fixed vendored libdeflate failing to compile when BMI2 is enabled by default; CI now checks both native BMI2 and runtime-dispatch builds.
 - Updated Windows CI to use a ClangCL version compatible with the MSVC standard library and a clang-tidy matched to the MSYS2 Clang toolchain.
 
