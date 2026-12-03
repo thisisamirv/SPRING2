@@ -223,7 +223,7 @@ jobs:
           msystem: ${{ matrix.windows_toolchain == 'msys2-clang' && 'CLANG64' || 'UCRT64' }}
           update: false
           install: >-
-            ${{ matrix.windows_toolchain == 'msys2-clang' && 'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-llvm-openmp mingw-w64-clang-x86_64-cppcheck' || 'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' }}
+            ${{ matrix.windows_toolchain == 'msys2-clang' && 'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-llvm-openmp mingw-w64-clang-x86_64-cppcheck' || 'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' }}
 
       - name: Expose MSYS2 tools on PATH
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -275,6 +275,24 @@ jobs:
             Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $bashExe) { Write-Error 'MSYS2 bash.exe not found'; exit 1 }
           & $bashExe -lc 'pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-cppcheck'
+
+      - name: Install compatible LLVM for ClangCL
+        if: matrix.windows_toolchain == 'clangcl'
+        shell: powershell
+        run: |
+          choco upgrade llvm --version=23.1.3 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $llvmBin = Join-Path $env:ProgramFiles 'LLVM\bin'
+          $clangCl = Join-Path $llvmBin 'clang-cl.exe'
+          if (-not (Test-Path $clangCl)) { throw "ClangCL not found: $clangCl" }
+          $version = & $clangCl --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version | Write-Host
+          if ($version[0] -notmatch '\bclang version 23\.1\.3\b') {
+            throw "Unexpected ClangCL version: $($version[0])"
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_CLANGCL=$clangCl"
+          Add-Content -Path $env:GITHUB_PATH -Value $llvmBin
 
       - name: Resolve Visual Studio environment
         if: matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64'
@@ -501,9 +519,20 @@ jobs:
           $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
           $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $buildType = 'Release'
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`" -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
+          $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
+            " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
+          } else { '' }
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`" -DSPRING_NASM_EXECUTABLE=`"$nasmExe`"$compilerArgs"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check libdeflate BMI2 build variants
+        if: matrix.name == 'Linux x64 GCC'
+        run: |
+          for flag in -mbmi2 -mno-bmi2; do
+            gcc -std=gnu99 -Werror=implicit-function-declaration "$flag" \
+              -fsyntax-only vendor/libdeflate/deflate_decompress.c
+          done
 
       - name: Build on Linux and macOS (non-Docker)
         if: runner.os != 'Windows' && matrix.use_docker != true
@@ -592,7 +621,16 @@ jobs:
       - name: Run lint on Windows
         if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc'
         shell: powershell
-        run: py -3 .\tools\dev\lint\lint.py --build-dir ${{ matrix.build_dir }}
+        run: |
+          if ('${{ matrix.windows_toolchain }}' -eq 'msys2-clang') {
+            $clangBin = Join-Path $env:SPRING_MSYS2_ROOT 'clang64\bin'
+            $clangTidy = Join-Path $clangBin 'clang-tidy.exe'
+            if (-not (Test-Path $clangTidy)) { throw "clang-tidy not found: $clangTidy" }
+            $env:PATH = "$clangBin;$env:PATH"
+            & $clangTidy --version
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          py -3 .\tools\dev\lint\lint.py --build-dir ${{ matrix.build_dir }}
 
       - name: Run cppcheck on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true
