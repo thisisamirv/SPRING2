@@ -17,6 +17,8 @@ This guide is for developers who want to contribute to SPRING2 or maintain the b
 
 ## Build System Architecture
 
+Windows GCC builds should use POSIX-threaded WinLibs UCRT (`winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`), matching CI and releases. Check `gcc -v` reports `Thread model: posix`. The MCF toolchain can access destroyed thread-local storage when OpenMP cleans up work run on a `std::thread`, leaving a lock held and hanging process shutdown.
+
 SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, OpenMP, host tools, vendors, targets, install, tests). Each vendor dependency in the `vendor/` directory is self-contained:
 
 - Dependencies are extracted on-the-fly during CMake configuration.
