@@ -78,7 +78,9 @@ SUPPRESSIONS = (
     "ctuuninitvar:*vendor/libarchive/*",
     "invalidPrintfArgType_sint:*vendor/zstd/*",
     "invalidPrintfArgType_uint:*vendor/zstd/*",
+    "nullPointerRedundantCheck:*vendor/zstd/*",
     "uninitvar:*vendor/cloudflare_zlib/deflate.c",
+    "simplecppPortabilityNoEofNewline:*vendor/cloudflare_zlib/*",
     "preprocessorErrorDirective:*vendor/zstd/*",
 )
 
