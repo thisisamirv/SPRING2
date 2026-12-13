@@ -98,6 +98,30 @@ TEST_CASE("ATAC adapter detection matches terminal strip, not internal kmers") {
   CHECK(has_atac_adapter(lowercase_terminal));
 }
 
+TEST_CASE("ATAC adapter-only read is not stripped to empty") {
+  const std::string adapter_only = "CTGTCTCTTATACACATCT"; // 19-mer mosaic end
+  CHECK_FALSE(has_atac_adapter(adapter_only));
+
+  std::string read = adapter_only;
+  uint32_t len = static_cast<uint32_t>(read.size());
+  const uint8_t info = spring::detect_atac_adapter_tail_info(read, len);
+  CHECK(info == 0);
+  spring::strip_atac_adapter_tail(read, len, info);
+  CHECK(len == adapter_only.size());
+  CHECK(read == adapter_only);
+
+  // One residual base + full adapter: strip leaves the residual.
+  std::string with_residual = "G";
+  with_residual += adapter_only;
+  len = static_cast<uint32_t>(with_residual.size());
+  const uint8_t strip_info =
+      spring::detect_atac_adapter_tail_info(with_residual, len);
+  CHECK(strip_info != 0);
+  spring::strip_atac_adapter_tail(with_residual, len, strip_info);
+  CHECK(len == 1);
+  CHECK(with_residual == "G");
+}
+
 TEST_CASE("PE ATAC adapter rate uses max per-mate rate not hits/fragments") {
   // Both mates at 5%: old hits/fragments = 10/100 = 10% (>5% → 90). Max mate
   // rate stays 5% (>1% → 70), matching SE at the same per-read rate.

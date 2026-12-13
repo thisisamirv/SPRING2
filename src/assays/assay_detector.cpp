@@ -310,18 +310,21 @@ AssayDetector::StartupAnalysisResult AssayDetector::analyze_startup_sample(
       result.input_summary.contains_non_acgtn_symbols = true;
     }
 
-    if (header.find("CB:Z:") != std::string::npos) {
-      stats.headers_with_cb_tag++;
-    }
-    if (header.find("UB:Z:") != std::string::npos ||
-        header.find("UR:Z:") != std::string::npos ||
-        header.find("UMI:") != std::string::npos) {
-      stats.headers_with_umi_tag++;
-    }
-
     // R3 is chemistry-only: adapters/poly-A/kmers influence base assay, but
     // barcode-ish I1/I2 are not sampled here, and R3 must not pollute PE
-    // bisulfite composition or R1/R2 length asymmetry.
+    // bisulfite composition, R1/R2 length asymmetry, or CB/UMI tag fractions
+    // (R3 is not counted in total_reads).
+    if (lane != SampleLane::R3) {
+      if (header.find("CB:Z:") != std::string::npos) {
+        stats.headers_with_cb_tag++;
+      }
+      if (header.find("UB:Z:") != std::string::npos ||
+          header.find("UR:Z:") != std::string::npos ||
+          header.find("UMI:") != std::string::npos) {
+        stats.headers_with_umi_tag++;
+      }
+    }
+
     if (lane == SampleLane::R1) {
       stats.r1_lengths.push_back(static_cast<int>(seq.length()));
     } else if (lane == SampleLane::R2) {

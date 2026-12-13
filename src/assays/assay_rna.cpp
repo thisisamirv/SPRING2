@@ -75,7 +75,8 @@ uint16_t detect_rna_tail_info(const std::string &read_str,
          dna_ascii_upper(read_str[read_length - 1 - run]) == last) {
     ++run;
   }
-  if (run <= POLY_AT_TAIL_MIN_LEN) {
+  // Leave at least one residual base so short-read encode never sees length 0.
+  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length) {
     return 0;
   }
   return static_cast<uint16_t>((run << 1) | (last == 'T' ? 1 : 0));

@@ -4,19 +4,8 @@
 #include "assay_sc_atac.h"
 
 #include "assay_atac.h"
-#include "dna_utils.h"
-
-#include <algorithm>
-#include <array>
-#include <stdexcept>
-#include <string_view>
 
 namespace spring {
-
-namespace {
-constexpr std::array<std::string_view, 2> kScAtacAdapters = {
-    "CTGTCTCTTATACACATCT", "AGATGTGTATAAGAGACAG"};
-}
 
 bool should_consider_sc_atac_adapter_stripping(const compression_params &cp,
                                                bool fasta_input) {
@@ -35,67 +24,19 @@ bool should_activate_sc_atac_adapter_stripping(uint32_t eligible_reads,
 
 uint8_t detect_sc_atac_adapter_tail_info(const std::string &read_str,
                                          uint32_t read_length) {
-  if (read_length < ATAC_ADAPTER_MIN_MATCH)
-    return 0;
-
-  for (uint16_t adapter_id = 0; adapter_id < kScAtacAdapters.size();
-       ++adapter_id) {
-    const std::string_view adapter = kScAtacAdapters[adapter_id];
-    const uint32_t max_overlap =
-        std::min<uint32_t>(read_length, static_cast<uint32_t>(adapter.size()));
-    for (uint32_t overlap = max_overlap; overlap >= ATAC_ADAPTER_MIN_MATCH;
-         --overlap) {
-      const size_t read_offset = static_cast<size_t>(read_length - overlap);
-      bool matches = true;
-      for (uint32_t i = 0; i < overlap; ++i) {
-        if (dna_ascii_upper(read_str[read_offset + i]) != adapter[i]) {
-          matches = false;
-          break;
-        }
-      }
-      if (matches) {
-        return static_cast<uint8_t>((overlap << 1) | adapter_id);
-      }
-      if (overlap == ATAC_ADAPTER_MIN_MATCH)
-        break;
-    }
-  }
-
-  return 0;
+  return detect_atac_adapter_tail_info(read_str, read_length);
 }
 
 void strip_sc_atac_adapter_tail(std::string &read_str, uint32_t &read_length,
                                 uint8_t adapter_info) {
-  const uint32_t strip_len = adapter_info >> 1;
-  if (strip_len == 0)
-    return;
-  read_length -= strip_len;
-  read_str.resize(read_length);
+  strip_atac_adapter_tail(read_str, read_length, adapter_info);
 }
 
 void restore_sc_atac_adapter_tail(std::string &read_str,
                                   std::string *quality_str,
                                   uint8_t adapter_info,
                                   const std::string *tail_qual) {
-  if (adapter_info == 0)
-    return;
-
-  const uint8_t adapter_id = adapter_info & 1;
-  const uint32_t overlap = adapter_info >> 1;
-  const std::string_view adapter = kScAtacAdapters[adapter_id];
-  if (overlap > adapter.size()) {
-    throw std::runtime_error("Corrupt sc-ATAC adapter metadata: overlap "
-                             "exceeds adapter length");
-  }
-
-  read_str.append(adapter.substr(0, overlap));
-  if (quality_str) {
-    if (tail_qual) {
-      quality_str->append(*tail_qual);
-    } else {
-      quality_str->append(overlap, 'I');
-    }
-  }
+  restore_atac_adapter_tail(read_str, quality_str, adapter_info, tail_qual);
 }
 
 } // namespace spring

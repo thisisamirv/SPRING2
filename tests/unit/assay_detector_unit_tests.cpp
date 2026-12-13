@@ -123,6 +123,47 @@ TEST_CASE("Testing AssayDetector") {
     std::filesystem::remove(test_i1);
   }
 
+  SUBCASE("R3 CB header tags do not inflate sc CB fractions") {
+    std::string test_r1 = "test_r3_cb_R1.fq";
+    std::string test_r2 = "test_r3_cb_R2.fq";
+    std::string test_r3 = "test_r3_cb_R3.fq";
+    std::ofstream out_r1(test_r1);
+    std::ofstream out_r2(test_r2);
+    std::ofstream out_r3(test_r3);
+    for (int i = 0; i < 100; ++i) {
+      out_r1 << "@r1_" << i << "\n";
+      out_r1
+          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+      out_r1 << "+\n";
+      out_r1
+          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+      out_r2 << "@r2_" << i << "\n";
+      out_r2
+          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+      out_r2 << "+\n";
+      out_r2
+          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+      // CB tags on R3 must not count toward headers_with_cb_tag / total_reads.
+      out_r3 << "@r3_" << i << " CB:Z:AAAAAAAAAAAAAAA\n";
+      out_r3
+          << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
+      out_r3 << "+\n";
+      out_r3
+          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    }
+    out_r1.close();
+    out_r2.close();
+    out_r3.close();
+
+    AssayDetector::DetectionResult res =
+        detector.detect(test_r1, test_r2, test_r3, "", "");
+    CHECK(res.confidence.find("CB tags") == std::string::npos);
+
+    std::filesystem::remove(test_r1);
+    std::filesystem::remove(test_r2);
+    std::filesystem::remove(test_r3);
+  }
+
   SUBCASE("Multiome R3 Tn5 chemistry influences base assay") {
     std::string test_r1 = "test_multiome_R1.fq";
     std::string test_r2 = "test_multiome_R2.fq";

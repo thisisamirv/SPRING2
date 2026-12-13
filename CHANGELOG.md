@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- Fixed SE / absent-R2 bisulfite ratio collapse: `c_ratio`/`g_ratio` no longer take `min` with `0/(0+1)`, so moderate SE depletion cannot falsely arm ternary packing.
+- Fixed poly-A/T mates scoring as C/G depletion (and suppressing real RNA poly-A evidence): depletion calls now require complementary-alphabet context.
+- Fixed RNA poly-A and ATAC adapter stripping being able to leave empty reads; full-homopolymer / adapter-only reads are left intact, and sc-ATAC now reuses the bulk ATAC strip helpers.
+- Fixed R3 chemistry sampling counting CB/UMI header tags toward sc layout fractions without incrementing `total_reads`.
 - Fixed a 32-bit overflow in `finalize_bucket_offsets` per-thread range math (`thread_id * scan_length`) that could corrupt `startpos` and segfault on large dictionaries with high thread counts.
 - Fixed Windows GCC test shutdown hangs by using POSIX-threaded WinLibs in CI and releases; the MCF runtime accessed destroyed TLS while cleaning up OpenMP work on C++ threads.
 - Fixed vendored libdeflate failing to compile when BMI2 is enabled by default; CI now checks both native BMI2 and runtime-dispatch builds.

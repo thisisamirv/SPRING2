@@ -8,6 +8,25 @@
 
 namespace spring {
 
+namespace {
+
+// Prefer the stream's own ratio when the mate has no observations of that
+// alphabet pair; never let 0/(0+1) collapse min() to 0 for SE / sparse mates.
+double combine_stream_ratios(double r1_ratio, uint64_t r1_obs, double r2_ratio,
+                             uint64_t r2_obs) {
+  const bool r1_ok = r1_obs > 0;
+  const bool r2_ok = r2_obs > 0;
+  if (r1_ok && r2_ok)
+    return std::min(r1_ratio, r2_ratio);
+  if (r1_ok)
+    return r1_ratio;
+  if (r2_ok)
+    return r2_ratio;
+  return 1.0;
+}
+
+} // namespace
+
 BisulfiteDetectionScore
 score_bisulfite_assay(const AssayDetectionStats &stats) {
   BisulfiteDetectionScore result;
@@ -24,23 +43,30 @@ score_bisulfite_assay(const AssayDetectionStats &stats) {
   const double r2_g_ratio =
       static_cast<double>(stats.r2_G) / (stats.r2_G + stats.r2_A + 1);
 
+  // Require the complementary alphabet so pure poly-A (fake G-depletion) or
+  // poly-T (fake C-depletion) mates cannot score as bisulfite conversion.
+  const bool r1_c_ctx = (stats.r1_A + stats.r1_G) > 100;
+  const bool r1_g_ctx = (stats.r1_C + stats.r1_T) > 100;
+  const bool r2_c_ctx = (stats.r2_A + stats.r2_G) > 100;
+  const bool r2_g_ctx = (stats.r2_C + stats.r2_T) > 100;
+
   const bool r1_c_strong =
-      (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.10);
+      r1_c_ctx && (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.10);
   const bool r1_g_strong =
-      (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.10);
+      r1_g_ctx && (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.10);
   const bool r2_c_strong =
-      (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.10);
+      r2_c_ctx && (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.10);
   const bool r2_g_strong =
-      (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.10);
+      r2_g_ctx && (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.10);
 
   const bool r1_c_moderate =
-      (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.15);
+      r1_c_ctx && (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.15);
   const bool r1_g_moderate =
-      (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.15);
+      r1_g_ctx && (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.15);
   const bool r2_c_moderate =
-      (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.15);
+      r2_c_ctx && (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.15);
   const bool r2_g_moderate =
-      (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.15);
+      r2_g_ctx && (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.15);
 
   // When C and G both qualify on one stream, keep the more depleted base
   // (lower ratio). Exact ties fall back to C for a stable choice.
@@ -93,8 +119,10 @@ score_bisulfite_assay(const AssayDetectionStats &stats) {
     result.depleted_base_by_stream[1] = result.depleted_base_by_stream[0];
   }
 
-  result.c_ratio = std::min(r1_c_ratio, r2_c_ratio);
-  result.g_ratio = std::min(r1_g_ratio, r2_g_ratio);
+  result.c_ratio = combine_stream_ratios(r1_c_ratio, stats.r1_C + stats.r1_T,
+                                         r2_c_ratio, stats.r2_C + stats.r2_T);
+  result.g_ratio = combine_stream_ratios(r1_g_ratio, stats.r1_G + stats.r1_A,
+                                         r2_g_ratio, stats.r2_G + stats.r2_A);
   return result;
 }
 

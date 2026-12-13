@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -15,7 +16,14 @@ namespace spring {
 namespace {
 constexpr std::array<std::string_view, 2> kAtacAdapters = {
     "CTGTCTCTTATACACATCT", "AGATGTGTATAAGAGACAG"};
-}
+
+// Packed as (overlap << 1) | adapter_id into uint8_t.
+constexpr uint32_t kMaxEncodableOverlap = 127;
+
+static_assert(kAtacAdapters[0].size() <= kMaxEncodableOverlap &&
+                  kAtacAdapters[1].size() <= kMaxEncodableOverlap,
+              "ATAC adapters must fit uint8 packed overlap");
+} // namespace
 
 bool grouped_archive_allows_atac_adapter_stripping(
     const std::string &archive_note) {
@@ -117,14 +125,16 @@ bool update_atac_adapter_strip_sample(AtacAdapterStripSample &sample,
 
 uint8_t detect_atac_adapter_tail_info(const std::string &read_str,
                                       uint32_t read_length) {
-  if (read_length < ATAC_ADAPTER_MIN_MATCH)
+  // Leave at least one residual base so short-read encode never sees length 0.
+  if (read_length <= ATAC_ADAPTER_MIN_MATCH)
     return 0;
 
   for (uint16_t adapter_id = 0; adapter_id < kAtacAdapters.size();
        ++adapter_id) {
     const std::string_view adapter = kAtacAdapters[adapter_id];
     const uint32_t max_overlap =
-        std::min<uint32_t>(read_length, static_cast<uint32_t>(adapter.size()));
+        std::min({read_length - 1, static_cast<uint32_t>(adapter.size()),
+                  kMaxEncodableOverlap});
     for (uint32_t overlap = max_overlap; overlap >= ATAC_ADAPTER_MIN_MATCH;
          --overlap) {
       const size_t read_offset = static_cast<size_t>(read_length - overlap);
@@ -149,7 +159,7 @@ uint8_t detect_atac_adapter_tail_info(const std::string &read_str,
 void strip_atac_adapter_tail(std::string &read_str, uint32_t &read_length,
                              uint8_t adapter_info) {
   const uint32_t strip_len = adapter_info >> 1;
-  if (strip_len == 0)
+  if (strip_len == 0 || strip_len >= read_length)
     return;
   read_length -= strip_len;
   read_str.resize(read_length);

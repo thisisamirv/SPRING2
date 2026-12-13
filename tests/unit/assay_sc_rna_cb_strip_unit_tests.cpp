@@ -107,6 +107,16 @@ TEST_CASE("Poly-A detection matches contiguous strip, not composition window") {
   CHECK(has_poly_a_tail(lowercase_tail));
 }
 
+TEST_CASE("Full-read poly-A homopolymer is not stripped to empty") {
+  std::string all_a(40, 'A');
+  uint32_t len = static_cast<uint32_t>(all_a.size());
+  // Detection and strip both refuse runs that would leave length 0.
+  CHECK_FALSE(has_poly_a_tail(all_a));
+  CHECK(detect_and_strip_rna_tail(all_a, len) == 0);
+  CHECK(len == 40);
+  CHECK(all_a.size() == 40);
+}
+
 TEST_CASE("Grouped index-ID strip matches paired I1+I2 suffix") {
   std::string id = "@r 1:N:0:ACGT+TGCA";
   const std::string i1 = "ACGT";
