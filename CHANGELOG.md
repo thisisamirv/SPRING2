@@ -4,12 +4,9 @@
 
 ## Unreleased
 
-### Added
-
-- Optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides for read-reordering sensitivity. Unset variables keep the previous defaults (`shift_step` 2 for reads longer than 100 bp, `maxshift` capped at 50). `SPRING2_MAX_REORDER_SHIFT=0` removes the cap (`maxshift = readlen/2`). Invalid values are ignored and logged as such.
-
 ### Changed
 
+- Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Updated Linux ARM64 CI and release runners to Ubuntu 26.04 and the Intel macOS release runner to macOS 26.
 
 ### Fixed

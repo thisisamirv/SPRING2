@@ -1154,47 +1154,30 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   rg.max_readlen = cp.read_info.max_readlen;
   rg.num_thr = cp.encoding.num_thr;
   rg.paired_end = cp.encoding.paired_end;
-  // Cap maxshift so 150+ bp datasets don't take proportionally longer.
-  // Override with SPRING2_MAX_REORDER_SHIFT (0 = uncapped, or a positive int).
-  // Override shift search with SPRING2_REORDER_SHIFT_STEP (positive int; 1 =
-  // full sensitivity). Invalid values keep the defaults and are logged as
-  // ignored, not as successful configuration.
-  const char *max_shift_env = std::getenv("SPRING2_MAX_REORDER_SHIFT");
-  const char *shift_step_env = std::getenv("SPRING2_REORDER_SHIFT_STEP");
+  // Reorder shift policy from read length + --level (see
+  // reorder_shift_config.h). Default level 6 uses dense 1 bp search for
+  // Illumina-scale reads (<=300 bp), recovering SPRING1-like archive size
+  // without env overrides. Lower levels keep the faster coarse path for reads
+  // >100 bp; level 9 is always dense.
   const ReorderShiftSettings shift_settings = compute_reorder_shift_settings(
-      rg.max_readlen, max_shift_env, shift_step_env);
+      rg.max_readlen, cp.encoding.compression_level);
   rg.maxshift = shift_settings.maxshift;
   rg.shift_step = shift_settings.shift_step;
 
-  if (shift_settings.invalid_max_shift_override) {
+  if (shift_settings.dense) {
     SPRING_LOG_INFO(
-        "Ignoring invalid SPRING2_MAX_REORDER_SHIFT; using default cap " +
-        std::to_string(kDefaultMaxReorderShift));
-  } else if (shift_settings.max_shift_overridden) {
+        "Reorder shift search: dense (step=" + std::to_string(rg.shift_step) +
+        ", maxshift=" + std::to_string(rg.maxshift) +
+        ", readlen=" + std::to_string(rg.max_readlen) +
+        " bp, level=" + std::to_string(cp.encoding.compression_level) + ")");
+  } else {
     SPRING_LOG_INFO(
-        "Reorder maxshift configured by SPRING2_MAX_REORDER_SHIFT: " +
-        std::to_string(rg.maxshift) +
-        (shift_settings.max_shift_uncapped ? " (uncapped)" : ""));
-  } else if (rg.max_readlen / 2 > kDefaultMaxReorderShift) {
-    SPRING_LOG_INFO("Reorder maxshift capped at " +
-                    std::to_string(kDefaultMaxReorderShift) +
-                    " (uncapped: " + std::to_string(rg.max_readlen / 2) +
-                    " for " + std::to_string(rg.max_readlen) + " bp reads)");
-  }
-  if (shift_settings.invalid_shift_step_override) {
-    SPRING_LOG_INFO(
-        "Ignoring invalid SPRING2_REORDER_SHIFT_STEP; using default " +
-        std::to_string(rg.shift_step));
-  } else if (shift_settings.shift_step_overridden) {
-    SPRING_LOG_INFO(
-        "Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
-        std::to_string(rg.shift_step));
-  } else if (rg.shift_step > 1) {
-    SPRING_LOG_INFO("Reorder shift step: " + std::to_string(rg.shift_step) +
-                    " (read length " + std::to_string(rg.max_readlen) +
-                    " bp, ~" + std::to_string(rg.maxshift / rg.shift_step + 1) +
-                    " shift iterations instead of " +
-                    std::to_string(rg.maxshift) + ")");
+        "Reorder shift search: coarse (step=" + std::to_string(rg.shift_step) +
+        ", maxshift=" + std::to_string(rg.maxshift) +
+        ", readlen=" + std::to_string(rg.max_readlen) +
+        " bp, level=" + std::to_string(cp.encoding.compression_level) + ", ~" +
+        std::to_string(rg.maxshift / rg.shift_step + 1) + " iterations vs " +
+        std::to_string(rg.max_readlen / 2) + " dense)");
   }
   rg.numreads =
       cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
