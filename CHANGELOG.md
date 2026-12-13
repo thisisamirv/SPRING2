@@ -2,6 +2,23 @@
 
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides for read-reordering sensitivity. Unset variables keep the previous defaults (`shift_step` 2 for reads longer than 100 bp, `maxshift` capped at 50). `SPRING2_MAX_REORDER_SHIFT=0` removes the cap (`maxshift = readlen/2`). Invalid values are ignored and logged as such.
+
+### Changed
+
+- Updated Linux ARM64 CI and release runners to Ubuntu 26.04 and the Intel macOS release runner to macOS 26.
+
+### Fixed
+
+- Fixed a 32-bit overflow in `finalize_bucket_offsets` per-thread range math (`thread_id * scan_length`) that could corrupt `startpos` and segfault on large dictionaries with high thread counts.
+- Fixed Windows GCC test shutdown hangs by using POSIX-threaded WinLibs in CI and releases; the MCF runtime accessed destroyed TLS while cleaning up OpenMP work on C++ threads.
+- Fixed vendored libdeflate failing to compile when BMI2 is enabled by default; CI now checks both native BMI2 and runtime-dispatch builds.
+- Updated Windows CI to use a ClangCL version compatible with the MSVC standard library and a clang-tidy matched to the MSYS2 Clang toolchain.
+
 ## V1.4.0
 
 ### Added

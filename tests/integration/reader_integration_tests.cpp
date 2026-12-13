@@ -32,9 +32,7 @@ TEST_CASE("SpringReader Integration Test") {
     SpringReader reader(archive_spring, 1);
 
     CHECK_THROWS_WITH(
-        [&]() -> lossless_digest_check {
-          return reader.verify_digests();
-        }(),
+        [&]() -> lossless_digest_check { return reader.verify_digests(); }(),
         "SpringReader digests are only available after the archive has "
         "been fully consumed.");
 
@@ -143,12 +141,10 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
   run_spring(compress_cmd.str());
 
   // Non-grouped paired archive: Read3/Index are unavailable.
-  CHECK_THROWS_AS(
-      SpringReader(archive_path, SpringReaderLane::Read3, 1),
-      std::runtime_error);
-  CHECK_THROWS_AS(
-      SpringReader(archive_path, SpringReaderLane::Index, 1),
-      std::runtime_error);
+  CHECK_THROWS_AS(SpringReader(archive_path, SpringReaderLane::Read3, 1),
+                  std::runtime_error);
+  CHECK_THROWS_AS(SpringReader(archive_path, SpringReaderLane::Index, 1),
+                  std::runtime_error);
 
   fs::remove_all(test_dir);
 }

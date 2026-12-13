@@ -16,7 +16,8 @@ verify_sink_digests(const NullDecompressionSink &sink,
                     const compression_params &cp) {
   const digest_channel_mask channels = digest_channels_for_archive(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
-      cp.encoding.preserve_id, cp.quality.ill_bin_flag, cp.quality.bin_thr_flag);
+      cp.encoding.preserve_id, cp.quality.ill_bin_flag,
+      cp.quality.bin_thr_flag);
   uint32_t seq_crc[2] = {0, 0};
   uint32_t qual_crc[2] = {0, 0};
   uint32_t id_crc[2] = {0, 0};
@@ -74,9 +75,9 @@ void finish_audit_digest_outcome(const std::string &archive_label,
               << archive_label << std::endl;
     return;
   case digest_check_status::skipped_no_digests:
-    throw std::runtime_error(
-        "Audit failed: archive has verifiable channels but no stored digests (" +
-        archive_label + ").");
+    throw std::runtime_error("Audit failed: archive has verifiable channels "
+                             "but no stored digests (" +
+                             archive_label + ").");
   case digest_check_status::mismatch: {
     uint32_t seq_crc[2] = {0, 0};
     uint32_t qual_crc[2] = {0, 0};
@@ -151,8 +152,7 @@ void perform_audit(const std::string &archive_path) {
       return member_it->second;
     };
 
-    const std::string &read_member =
-        require_member(manifest.read_archive_name);
+    const std::string &read_member = require_member(manifest.read_archive_name);
     perform_audit_standard_bytes(read_member, manifest.read_archive_name);
     if (manifest.has_r3) {
       if (!manifest.read3_alias_source.empty()) {

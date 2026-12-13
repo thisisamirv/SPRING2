@@ -60,9 +60,9 @@ TEST_CASE("ATAC strip sample can disable on sparse evidence at EOF") {
 
 TEST_CASE("ATAC strip sample decides early on short/EOF step") {
   AtacAdapterStripSample sample;
-  CHECK(update_atac_adapter_strip_sample(
-      sample, 50, 50 * 12, /*end_of_input=*/true,
-      kAtacAdapterStripMinSampleReads));
+  CHECK(update_atac_adapter_strip_sample(sample, 50, 50 * 12,
+                                         /*end_of_input=*/true,
+                                         kAtacAdapterStripMinSampleReads));
   CHECK(sample.decided);
   CHECK(sample.active);
 }
@@ -132,9 +132,8 @@ TEST_CASE("PE poly-A on one mate is not diluted by the other") {
   pe.r1_lengths.assign(100, 28); // barcode mate: no poly-A
   pe.r2_lengths.assign(100, 90);
   pe.poly_a_tails_r2 = 12; // 12% of R2 — should stay >5% high band
-  const auto pe_score =
-      score_rna_assay(pe, /*reference_loaded=*/false,
-                      /*suppress_poly_a_signal=*/false);
+  const auto pe_score = score_rna_assay(pe, /*reference_loaded=*/false,
+                                        /*suppress_poly_a_signal=*/false);
   CHECK(pe_score.score == 80.0);
 
   // Both mates at 3%: old hits/fragments = 6%. Max rate = 3% → medium band.

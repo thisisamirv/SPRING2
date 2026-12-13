@@ -74,9 +74,8 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
 
   const decompression_io_config io_config = resolve_decompression_io(
       input_paths, output_paths, paired_end, cp.gzip.streams[0].was_gzipped,
-      cp.gzip.streams[1].was_gzipped, unzip_flag,
-      cp.read_info.input_filename_1, cp.read_info.input_filename_2,
-      cp.encoding.fasta_mode);
+      cp.gzip.streams[1].was_gzipped, unzip_flag, cp.read_info.input_filename_1,
+      cp.read_info.input_filename_2, cp.encoding.fasta_mode);
   validate_output_targets(
       io_config.archive_path,
       paired_end ? std::vector<std::string>{io_config.output_path_1,
@@ -115,7 +114,8 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
 
   const digest_channel_mask channels = digest_channels_for_archive(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
-      cp.encoding.preserve_id, cp.quality.ill_bin_flag, cp.quality.bin_thr_flag);
+      cp.encoding.preserve_id, cp.quality.ill_bin_flag,
+      cp.quality.bin_thr_flag);
   // Only show the timed "Verifying integrity" step when a real CRC compare
   // will run. Lossy / no-digest archives skip without a no-op timed stage.
   if (!channels.any()) {
@@ -245,7 +245,8 @@ void materialize_aliased_group_output_from_memory(
 
   const digest_channel_mask channels = digest_channels_for_archive(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
-      cp.encoding.preserve_id, cp.quality.ill_bin_flag, cp.quality.bin_thr_flag);
+      cp.encoding.preserve_id, cp.quality.ill_bin_flag,
+      cp.quality.bin_thr_flag);
   uint32_t seq_crc[2] = {0, 0};
   uint32_t qual_crc[2] = {0, 0};
   uint32_t id_crc[2] = {0, 0};

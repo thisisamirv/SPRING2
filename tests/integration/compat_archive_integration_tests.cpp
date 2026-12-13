@@ -122,8 +122,8 @@ std::string load_restored_bytes(const fs::path &path) {
     return normalize_newlines(bytes);
   }
   const fs::path gzip_path = path.generic_string() + ".gz";
-  REQUIRE_MESSAGE(fs::exists(gzip_path),
-                  "Missing restored output " << path.generic_string() << " or "
+  REQUIRE_MESSAGE(fs::exists(gzip_path), "Missing restored output "
+                                             << path.generic_string() << " or "
                                              << gzip_path.generic_string());
   return normalize_newlines(read_gzip_file_binary(gzip_path.generic_string()));
 }

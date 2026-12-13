@@ -687,8 +687,7 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
         const bool step_reached_eof =
             reads_in_step < static_cast<uint32_t>(num_reads_per_step);
         const bool treat_as_eof =
-            step_reached_eof &&
-            (!cp.encoding.paired_end || stream_index == 1);
+            step_reached_eof && (!cp.encoding.paired_end || stream_index == 1);
         if (update_atac_adapter_strip_sample(
                 atac_adapter_strip_sample, eligible_reads, stripped_bases,
                 treat_as_eof, kAtacAdapterStripMinSampleReads,
@@ -908,7 +907,8 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                 if (!(stream_index == 0 &&
                       defer_stream0_id_write_for_index_suffix)) {
                   add_archive_member(
-                      thread_archive_members_data[static_cast<size_t>(thread_id)],
+                      thread_archive_members_data[static_cast<size_t>(
+                          thread_id)],
                       std::filesystem::path(
                           block_file_path(paths.id_output_paths[stream_index],
                                           num_blocks_done +
@@ -926,7 +926,8 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                                             num_reads_per_block, thread_id);
                   if (deferred_thread_read_count > 0) {
                     add_archive_member(
-                        thread_archive_members_data[static_cast<size_t>(thread_id)],
+                        thread_archive_members_data[static_cast<size_t>(
+                            thread_id)],
                         std::filesystem::path(
                             block_file_path(
                                 paths.id_output_paths[0],

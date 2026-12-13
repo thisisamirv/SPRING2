@@ -1113,10 +1113,10 @@ reorder_compress_streams(const compression_params &cp,
                                  read_index == current_block.begin,
                                  position_by_read[read_index],
                                  previous_position);
-          write_noise_for_read(
-              block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-              noise_codes, noise_positions, noise_offset_by_read,
-              noise_count_by_read, read_index);
+          write_noise_for_read(block_buffers.noise_bytes,
+                               block_buffers.noise_position_bytes, noise_codes,
+                               noise_positions, noise_offset_by_read,
+                               noise_count_by_read, read_index);
         } else {
           block_buffers.flag_bytes.push_back('2');
           write_unaligned_read(block_buffers.unaligned_bytes, unaligned_chars,
@@ -1167,10 +1167,10 @@ reorder_compress_streams(const compression_params &cp,
                                  read_index == current_block.begin,
                                  position_by_read[read_index],
                                  previous_position);
-          write_noise_for_read(
-              block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-              noise_codes, noise_positions, noise_offset_by_read,
-              noise_count_by_read, read_index);
+          write_noise_for_read(block_buffers.noise_bytes,
+                               block_buffers.noise_position_bytes, noise_codes,
+                               noise_positions, noise_offset_by_read,
+                               noise_count_by_read, read_index);
           block_buffers.orientation_bytes.push_back(
               orientation_by_read[read_index]);
         } else {
@@ -1180,10 +1180,10 @@ reorder_compress_streams(const compression_params &cp,
         }
 
         if (read_flag == 0 || read_flag == 1 || read_flag == 4) {
-          write_noise_for_read(
-              block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-              noise_codes, noise_positions, noise_offset_by_read,
-              noise_count_by_read, mate_read_index);
+          write_noise_for_read(block_buffers.noise_bytes,
+                               block_buffers.noise_position_bytes, noise_codes,
+                               noise_positions, noise_offset_by_read,
+                               noise_count_by_read, mate_read_index);
           if (read_flag == 1 || read_flag == 4) {
             append_binary(block_buffers.position_bytes,
                           position_by_read[mate_read_index]);

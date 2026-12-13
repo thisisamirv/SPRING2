@@ -6,9 +6,9 @@
 
 #include <sstream>
 
+using spring::apply_bisulfite_auto_config;
 using spring::AssayDetectionStats;
 using spring::AssayDetector;
-using spring::apply_bisulfite_auto_config;
 using spring::compression_params;
 using spring::score_bisulfite_assay;
 
@@ -117,7 +117,8 @@ TEST_CASE("SE bisulfite mirrors depleted base into stream 1") {
   CHECK(score.depleted_base_by_stream[1] == 'C');
 }
 
-TEST_CASE("Small bisulfite libraries still score without a 500-fragment floor") {
+TEST_CASE(
+    "Small bisulfite libraries still score without a 500-fragment floor") {
   AssayDetectionStats stats;
   stats.total_reads = 40; // previously ignored entirely
   stats.r1_C = 5;

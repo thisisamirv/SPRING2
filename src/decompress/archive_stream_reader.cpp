@@ -1,8 +1,8 @@
 // Streaming archive reader utilities and DecompressionSink implementations
 // used to pull records out of SPRING archives for library-style consumers.
 #include "archive_stream_reader.h"
-#include "archive_record_reconstruction.h"
 #include "archive_integrity.h"
+#include "archive_record_reconstruction.h"
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
 #include "params.h"

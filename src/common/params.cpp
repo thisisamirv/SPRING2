@@ -287,16 +287,14 @@ void write_compression_params_body(std::ostream &out,
   const uint32_t trailer_len = static_cast<uint32_t>(trailer_bytes.size());
   out.write(byte_ptr(&trailer_len), sizeof(uint32_t));
   if (trailer_len > 0) {
-    out.write(trailer_bytes.data(),
-              static_cast<std::streamsize>(trailer_len));
+    out.write(trailer_bytes.data(), static_cast<std::streamsize>(trailer_len));
   }
 }
 
 void read_digest_block(std::istream &in, compression_params &cp) {
   char block[kDigestBlockBytes];
   in.read(block, static_cast<std::streamsize>(kDigestBlockBytes));
-  if (!in ||
-      in.gcount() != static_cast<std::streamsize>(kDigestBlockBytes)) {
+  if (!in || in.gcount() != static_cast<std::streamsize>(kDigestBlockBytes)) {
     throw std::runtime_error(
         "Corrupt archive: truncated digest block in metadata.");
   }
@@ -555,8 +553,7 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
     std::string trailer(trailer_len, '\0');
     if (trailer_len > 0) {
       in.read(trailer.data(), static_cast<std::streamsize>(trailer_len));
-      if (!in ||
-          in.gcount() != static_cast<std::streamsize>(trailer_len)) {
+      if (!in || in.gcount() != static_cast<std::streamsize>(trailer_len)) {
         throw std::runtime_error(
             "Corrupt archive: truncated metadata extension trailer.");
       }

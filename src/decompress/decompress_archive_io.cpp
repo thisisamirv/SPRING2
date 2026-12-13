@@ -404,12 +404,11 @@ std::string decode_packed_sequence_chunk_bytes(
     const std::vector<char> &packed_bytes, const int encoding_thread_id,
     const uint64_t num_bases, const bool bisulfite_ternary,
     const char bisulfite_ternary_escape_base) {
-  SPRING_LOG_DEBUG(
-      "decode_packed_sequence_chunk start: chunk=" +
-      std::to_string(encoding_thread_id) +
-      ", num_bases=" + std::to_string(num_bases) +
-      ", ternary=" + (bisulfite_ternary ? "yes" : "no") +
-      ", escape_base=" + std::string(1, bisulfite_ternary_escape_base));
+  SPRING_LOG_DEBUG("decode_packed_sequence_chunk start: chunk=" +
+                   std::to_string(encoding_thread_id) +
+                   ", num_bases=" + std::to_string(num_bases) + ", ternary=" +
+                   (bisulfite_ternary ? "yes" : "no") + ", escape_base=" +
+                   std::string(1, bisulfite_ternary_escape_base));
   static const char base_lookup[4] = {'A', 'G', 'C', 'T'};
   // escape 'C' => {A,G,T}; escape 'G' => {A,C,T}. Legacy default is 'C'.
   const char ternary_bases[3] = {

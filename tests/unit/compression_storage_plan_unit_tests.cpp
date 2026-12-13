@@ -68,8 +68,8 @@ TEST_CASE("Compression storage route override bypasses auto planner") {
 
 TEST_CASE("Compression workspace dir honors --tmp-dir/-w override") {
   const std::filesystem::path archive = "outdir/sample.sp";
-  const auto default_work = spring::resolve_compression_workspace_dir(
-      archive, "", ".work-tmp");
+  const auto default_work =
+      spring::resolve_compression_workspace_dir(archive, "", ".work-tmp");
   CHECK(default_work == std::filesystem::path("outdir/sample.sp.work-tmp"));
 
   const auto overridden = spring::resolve_compression_workspace_dir(

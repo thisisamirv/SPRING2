@@ -67,7 +67,8 @@ void Logger::log_debug(const std::string &msg) {
 }
 
 void Logger::log_warning(const std::string &msg) {
-  // Match info: quiet mode (default CLI / tests) stays silent; -v shows warnings.
+  // Match info: quiet mode (default CLI / tests) stays silent; -v shows
+  // warnings.
   if (!is_info_enabled()) {
     return;
   }

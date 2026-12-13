@@ -52,27 +52,25 @@ TEST_CASE("Auto medium-confidence sc-rna never strips CB prefix") {
 }
 
 TEST_CASE("External CB source disables R1 CB strip") {
-  compression_params cp =
-      make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
+  compression_params cp = make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
   cp.encoding.cb_prefix_source_external = true;
   CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 
 TEST_CASE("Index-group archives do not strip R1 CB prefix") {
-  compression_params cp =
-      make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
+  compression_params cp = make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
   cp.read_info.note = "index-group";
   CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 
 TEST_CASE("Read3-group archives do not strip R1 CB prefix") {
-  compression_params cp =
-      make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
+  compression_params cp = make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
   cp.read_info.note = "read3-group";
   CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 
-TEST_CASE("Grouped secondary notes disable poly-A strip despite inherited assay") {
+TEST_CASE(
+    "Grouped secondary notes disable poly-A strip despite inherited assay") {
   compression_params cp{};
   cp.encoding.long_flag = false;
   cp.encoding.preserve_order = false;

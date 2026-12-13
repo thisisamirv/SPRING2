@@ -32,6 +32,7 @@
 # Local build outputs and tool state
 out/
 build/
+target/
 dist/
 CMakeUserPresets.json
 .clangd

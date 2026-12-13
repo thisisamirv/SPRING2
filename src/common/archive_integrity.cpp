@@ -53,8 +53,8 @@ sha256_digest compute_integrity_root(
   return sha256_bytes(canonical);
 }
 
-std::string serialize_integrity_manifest(
-    const archive_integrity_manifest &manifest) {
+std::string
+serialize_integrity_manifest(const archive_integrity_manifest &manifest) {
   std::ostringstream output;
   output << "version=" << manifest.version << "\n";
   output << "root=" << sha256_to_hex(manifest.root) << "\n";
@@ -127,9 +127,8 @@ parse_integrity_manifest(const std::string &content) {
             });
   for (size_t i = 1; i < manifest.members.size(); ++i) {
     if (manifest.members[i].path == manifest.members[i - 1].path) {
-      throw std::runtime_error(
-          "integrity.meta lists duplicate member path: " +
-          manifest.members[i].path);
+      throw std::runtime_error("integrity.meta lists duplicate member path: " +
+                               manifest.members[i].path);
     }
   }
 
@@ -243,8 +242,8 @@ archive_integrity_result verify_archive_integrity(
       auto file_it = files.find(expected.path);
       if (file_it == files.end()) {
         result.status = archive_integrity_status::mismatch;
-        result.detail = "missing member listed in integrity.meta: " +
-                        expected.path;
+        result.detail =
+            "missing member listed in integrity.meta: " + expected.path;
         return result;
       }
       const sha256_digest actual = sha256_bytes(file_it->second);
@@ -277,8 +276,8 @@ archive_integrity_result verify_archive_integrity(
     }
 
     result.status = archive_integrity_status::verified;
-    result.detail = "root=" + sha256_to_hex(manifest.root) + ", members=" +
-                    std::to_string(manifest.members.size());
+    result.detail = "root=" + sha256_to_hex(manifest.root) +
+                    ", members=" + std::to_string(manifest.members.size());
     return result;
   } catch (const std::exception &ex) {
     result.status = archive_integrity_status::mismatch;
@@ -298,17 +297,16 @@ void require_archive_integrity(
     return;
   case archive_integrity_status::skipped_absent:
     if (warn_if_absent) {
-      Logger::log_warning(
-          "Archive has no integrity.meta; container SHA-256 was not verified (" +
-          archive_label + ").");
+      Logger::log_warning("Archive has no integrity.meta; container SHA-256 "
+                          "was not verified (" +
+                          archive_label + ").");
     }
     return;
   case archive_integrity_status::mismatch:
     Logger::log_error("Container integrity check failed for " + archive_label +
                       ": " + result.detail);
-    throw std::runtime_error(
-        "ARCHIVE CONTAINER INTEGRITY CHECK FAILED: " + result.detail + " (" +
-        archive_label + ")");
+    throw std::runtime_error("ARCHIVE CONTAINER INTEGRITY CHECK FAILED: " +
+                             result.detail + " (" + archive_label + ")");
   }
 }
 

@@ -126,9 +126,7 @@ void Sha256::update(const void *data, std::size_t length) {
   }
 }
 
-void Sha256::update(std::string_view data) {
-  update(data.data(), data.size());
-}
+void Sha256::update(std::string_view data) { update(data.data(), data.size()); }
 
 sha256_digest Sha256::final() {
   const uint64_t message_bits = bit_length_;

@@ -23,7 +23,6 @@
 
 #if defined(deflate_decompress_bmi2) && HAVE_BMI2_NATIVE
 #define DEFAULT_IMPL deflate_decompress_bmi2
-#define LIBDEFLATE_HAVE_ARCH_SELECT_DECOMPRESS_FUNC
 #else
 static inline decompress_func_t arch_select_decompress_func(void) {
 #ifdef deflate_decompress_bmi2

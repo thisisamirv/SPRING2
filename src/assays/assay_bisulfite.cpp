@@ -57,15 +57,14 @@ score_bisulfite_assay(const AssayDetectionStats &stats) {
         choose_depleted(r1_c_strong, r1_g_strong, r1_c_ratio, r1_g_ratio);
     result.breakdown.score += 80.0;
     result.breakdown.evidence.push_back("R1 " + std::string(1, depleted) +
-                                         "-depletion");
+                                        "-depletion");
     result.depleted_base_by_stream[0] = depleted;
   } else if (r1_c_moderate || r1_g_moderate) {
-    const char depleted = choose_depleted(r1_c_moderate, r1_g_moderate,
-                                          r1_c_ratio, r1_g_ratio);
+    const char depleted =
+        choose_depleted(r1_c_moderate, r1_g_moderate, r1_c_ratio, r1_g_ratio);
     result.breakdown.score += 40.0;
-    result.breakdown.evidence.push_back("R1 moderate " +
-                                         std::string(1, depleted) +
-                                         "-depletion");
+    result.breakdown.evidence.push_back(
+        "R1 moderate " + std::string(1, depleted) + "-depletion");
     result.depleted_base_by_stream[0] = depleted;
   }
 
@@ -74,15 +73,14 @@ score_bisulfite_assay(const AssayDetectionStats &stats) {
         choose_depleted(r2_c_strong, r2_g_strong, r2_c_ratio, r2_g_ratio);
     result.breakdown.score += 80.0;
     result.breakdown.evidence.push_back("R2 " + std::string(1, depleted) +
-                                         "-depletion");
+                                        "-depletion");
     result.depleted_base_by_stream[1] = depleted;
   } else if (r2_c_moderate || r2_g_moderate) {
-    const char depleted = choose_depleted(r2_c_moderate, r2_g_moderate,
-                                          r2_c_ratio, r2_g_ratio);
+    const char depleted =
+        choose_depleted(r2_c_moderate, r2_g_moderate, r2_c_ratio, r2_g_ratio);
     result.breakdown.score += 40.0;
-    result.breakdown.evidence.push_back("R2 moderate " +
-                                         std::string(1, depleted) +
-                                         "-depletion");
+    result.breakdown.evidence.push_back(
+        "R2 moderate " + std::string(1, depleted) + "-depletion");
     result.depleted_base_by_stream[1] = depleted;
   }
 

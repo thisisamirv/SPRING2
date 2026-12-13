@@ -964,8 +964,7 @@ void compress(const CompressOptions &options) {
   Logger::set_level(options.verbosity);
   throw_if_interrupted();
   if (options.num_threads <= 0) {
-    throw std::runtime_error(
-        "Number of compression threads must be positive.");
+    throw std::runtime_error("Number of compression threads must be positive.");
   }
   if (!options.temp_dir.empty() &&
       options.compression_route == CompressionStorageRoute::memory) {
@@ -999,8 +998,8 @@ void compress(const CompressOptions &options) {
       ", level=" + std::to_string(options.compression_level) +
       ", strip_order=" + std::string(options.strip_order ? "true" : "false") +
       ", strip_quality=" +
-      std::string(options.strip_quality ? "true" : "false") + ", strip_ids=" +
-      std::string(options.strip_ids ? "true" : "false") +
+      std::string(options.strip_quality ? "true" : "false") +
+      ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
       ", audit=" + std::string(options.audit ? "true" : "false"));
 
   SPRING_LOG_INFO(
@@ -1146,24 +1145,22 @@ void compress(const CompressOptions &options) {
           .has_index = has_i1,
           .index_archive_name = has_i1 ? index_archive_name : std::string(),
           .has_i2 = has_i2,
-          .r1_name = std::filesystem::path(options.input_paths[0])
-                         .filename()
-                         .string(),
-          .r2_name = std::filesystem::path(options.input_paths[1])
-                         .filename()
-                         .string(),
-          .r3_name = has_r3 ? std::filesystem::path(options.r3_path)
-                                  .filename()
-                                  .string()
-                            : std::string(),
-          .i1_name = has_i1 ? std::filesystem::path(options.i1_path)
-                                  .filename()
-                                  .string()
-                            : std::string(),
-          .i2_name = has_i2 ? std::filesystem::path(options.i2_path)
-                                  .filename()
-                                  .string()
-                            : std::string()};
+          .r1_name =
+              std::filesystem::path(options.input_paths[0]).filename().string(),
+          .r2_name =
+              std::filesystem::path(options.input_paths[1]).filename().string(),
+          .r3_name =
+              has_r3
+                  ? std::filesystem::path(options.r3_path).filename().string()
+                  : std::string(),
+          .i1_name =
+              has_i1
+                  ? std::filesystem::path(options.i1_path).filename().string()
+                  : std::string(),
+          .i2_name =
+              has_i2
+                  ? std::filesystem::path(options.i2_path).filename().string()
+                  : std::string()};
       if (!read3_alias_source.empty()) {
         populate_read3_alias_digests_from_read_archive(manifest,
                                                        read_archive_path);

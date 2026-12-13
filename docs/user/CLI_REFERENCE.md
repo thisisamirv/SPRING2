@@ -79,6 +79,15 @@ spring2 --preview -i <archive.sp> [--audit]
 - `sc-atac`
 - `sc-bisulfite`
 
+## Environment Variables
+
+Compression-time tuning (unset keeps defaults):
+
+- `SPRING2_REORDER_SHIFT_STEP`: positive integer shift search step (`1` = 1 bp). Default is 2 for reads longer than 100 bp, otherwise 1.
+- `SPRING2_MAX_REORDER_SHIFT`: nonnegative `maxshift` cap (`0` = uncapped at `readlen/2`). Default cap is 50. Invalid values are ignored.
+
+See [Compression Guide](COMPRESSION.md) for examples.
+
 ## Output Naming Notes
 
 - For paired-end or grouped archives, `-o prefix` expands to lane-specific suffixes such as `.R1`, `.R2`, and (when present) `.R3`, `.I1`, and `.I2`.

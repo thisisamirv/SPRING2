@@ -97,12 +97,12 @@ inline void apply_bisulfite_depleted_key_mask(uint64_t &key,
 }
 
 template <size_t bitset_size>
-void compute_dictionary_keys(
-    std::bitset<bitset_size> *read_bits,
-    const std::bitset<bitset_size> &index_mask, const int start_base,
-    const uint32_t read_count, const int bits_per_base,
-    uint64_t *dictionary_keys, const char depleted_base_by_stream[2],
-    const uint32_t stream0_read_count) {
+void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
+                             const std::bitset<bitset_size> &index_mask,
+                             const int start_base, const uint32_t read_count,
+                             const int bits_per_base, uint64_t *dictionary_keys,
+                             const char depleted_base_by_stream[2],
+                             const uint32_t stream0_read_count) {
   const std::bitset<bitset_size> local_index_mask = index_mask;
   const uint32_t local_read_count = read_count;
   const int local_bits_per_base = bits_per_base;
@@ -181,7 +181,8 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
 
 #pragma omp parallel for schedule(static)
     for (int chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
-      const uint64_t begin = chunk_boundaries_data[static_cast<size_t>(chunk_index)];
+      const uint64_t begin =
+          chunk_boundaries_data[static_cast<size_t>(chunk_index)];
       const uint64_t end =
           chunk_boundaries_data[static_cast<size_t>(chunk_index) + 1];
       if (begin < end) {
@@ -324,14 +325,16 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   auto *const block_offsets_data = block_offsets.data();
 
 #pragma omp parallel num_threads(thread_count) default(none)                   \
-    shared(startpos_raw, block_totals_data, block_offsets_data, scan_length)  \
+    shared(startpos_raw, block_totals_data, block_offsets_data, scan_length)   \
     firstprivate(thread_count)
   {
     const int thread_id = omp_get_thread_num();
-    const uint32_t begin =
-        static_cast<uint32_t>(thread_id) * scan_length / thread_count;
-    const uint32_t end =
-        static_cast<uint32_t>(thread_id + 1) * scan_length / thread_count;
+    // 64-bit math via split_thread_range: thread_id * scan_length overflows
+    // uint32_t for large dictionaries with high thread counts.
+    const thread_range range =
+        split_thread_range(scan_length, thread_id, thread_count);
+    const uint32_t begin = static_cast<uint32_t>(range.begin);
+    const uint32_t end = static_cast<uint32_t>(range.end);
 
     uint32_t running_sum = 0;
     for (uint32_t local_index = begin; local_index < end; local_index++) {
@@ -433,7 +436,8 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
   for (int64_t bucket_index = 0;
        bucket_index < static_cast<int64_t>(local_dictionary->numkeys);
        bucket_index++) {
-    const uint32_t begin = bucket_starts_data[static_cast<size_t>(bucket_index)];
+    const uint32_t begin =
+        bucket_starts_data[static_cast<size_t>(bucket_index)];
     const uint32_t end =
         bucket_starts_data[static_cast<size_t>(bucket_index) + 1];
     if (end > begin + 1) {

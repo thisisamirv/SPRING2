@@ -115,6 +115,23 @@ spring2 -c --R1 reads.fastq -o /data/reads.sp -r disk -w /dev/shm
 
 `-w` / `--tmp-dir` only affects disk-path workspaces (`.work-tmp` / `.grouped-tmp`). It is ignored when `-r memory` / `--compression-route memory` is selected.
 
+### Reorder sensitivity (environment)
+
+Read reordering searches nearby shifts when aligning similar reads. Defaults favor speed: `shift_step` is 2 for reads longer than 100 bp (otherwise 1), and `maxshift` is `min(readlen/2, 50)`.
+
+To close the archive-size gap versus SPRING1 on short Illumina data, you can override those limits:
+
+```bash
+# 1 bp shift search and a 75 bp cap (or 0 to uncap, i.e. readlen/2)
+SPRING2_REORDER_SHIFT_STEP=1 SPRING2_MAX_REORDER_SHIFT=75 \
+  spring2 -c --R1 reads_1.fastq --R2 reads_2.fastq -o reads.sp
+```
+
+- `SPRING2_REORDER_SHIFT_STEP`: positive integer step; `1` is full 1 bp sensitivity. Invalid or non-positive values keep the default.
+- `SPRING2_MAX_REORDER_SHIFT`: nonnegative cap; `0` removes the cap. The effective value is always `min(readlen/2, cap)` when the cap is positive. Invalid values keep the default of 50.
+
+When a valid override is set, the effective value is logged at `--verbose info`. Invalid overrides are logged as ignored rather than as configuration.
+
 ### Compression Level
 
 Use `--level 1..9` to change the archive compression level used for gzip-style formatting and the internal scaling used for other streams:
