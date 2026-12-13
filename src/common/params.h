@@ -124,6 +124,9 @@ struct compression_params {
     // Must point at reorder_artifact_dir; the workflow detects pre-spilled
     // artifacts and skips the duplicate spill_reorder_encoder_artifact call.
     std::string reorder_spill_dir;
+    // Compression-time only: memory budget from --memory / detected free RAM.
+    // Used by reorder_main to optionally raise the chunk read cap above 50M.
+    uint64_t available_memory_bytes = 0;
   } encoding;
 
   struct QualityConfig {

@@ -11,6 +11,7 @@
 #include "progress.h"
 #include "raii.h"
 #include "read_reordering.h"
+#include "reorder_chunk_config.h"
 #include "reorder_shift_config.h"
 #include <algorithm>
 #include <array>
@@ -1155,29 +1156,53 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   rg.num_thr = cp.encoding.num_thr;
   rg.paired_end = cp.encoding.paired_end;
   // Reorder shift policy from read length + --level (see
-  // reorder_shift_config.h). Default level 6 uses dense 1 bp search for
-  // Illumina-scale reads (<=300 bp), recovering SPRING1-like archive size
-  // without env overrides. Lower levels keep the faster coarse path for reads
-  // >100 bp; level 9 is always dense.
+  // reorder_shift_config.h). Optional SPRING2_MAX_REORDER_SHIFT /
+  // SPRING2_REORDER_SHIFT_STEP overrides replace the auto values when valid.
+  const char *max_shift_env = std::getenv("SPRING2_MAX_REORDER_SHIFT");
+  const char *shift_step_env = std::getenv("SPRING2_REORDER_SHIFT_STEP");
   const ReorderShiftSettings shift_settings = compute_reorder_shift_settings(
-      rg.max_readlen, cp.encoding.compression_level);
+      rg.max_readlen, cp.encoding.compression_level, max_shift_env,
+      shift_step_env);
   rg.maxshift = shift_settings.maxshift;
   rg.shift_step = shift_settings.shift_step;
 
-  if (shift_settings.dense) {
+  if (shift_settings.invalid_max_shift_override) {
     SPRING_LOG_INFO(
-        "Reorder shift search: dense (step=" + std::to_string(rg.shift_step) +
-        ", maxshift=" + std::to_string(rg.maxshift) +
-        ", readlen=" + std::to_string(rg.max_readlen) +
-        " bp, level=" + std::to_string(cp.encoding.compression_level) + ")");
-  } else {
+        "Ignoring invalid SPRING2_MAX_REORDER_SHIFT; using auto maxshift " +
+        std::to_string(rg.maxshift));
+  } else if (shift_settings.max_shift_overridden) {
     SPRING_LOG_INFO(
-        "Reorder shift search: coarse (step=" + std::to_string(rg.shift_step) +
-        ", maxshift=" + std::to_string(rg.maxshift) +
-        ", readlen=" + std::to_string(rg.max_readlen) +
-        " bp, level=" + std::to_string(cp.encoding.compression_level) + ", ~" +
-        std::to_string(rg.maxshift / rg.shift_step + 1) + " iterations vs " +
-        std::to_string(rg.max_readlen / 2) + " dense)");
+        "Reorder maxshift configured by SPRING2_MAX_REORDER_SHIFT: " +
+        std::to_string(rg.maxshift) +
+        (shift_settings.max_shift_uncapped ? " (uncapped)" : ""));
+  }
+  if (shift_settings.invalid_shift_step_override) {
+    SPRING_LOG_INFO(
+        "Ignoring invalid SPRING2_REORDER_SHIFT_STEP; using auto step " +
+        std::to_string(rg.shift_step));
+  } else if (shift_settings.shift_step_overridden) {
+    SPRING_LOG_INFO(
+        "Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
+        std::to_string(rg.shift_step));
+  }
+  if (!shift_settings.max_shift_overridden &&
+      !shift_settings.shift_step_overridden) {
+    if (shift_settings.dense) {
+      SPRING_LOG_INFO(
+          "Reorder shift search: dense (step=" + std::to_string(rg.shift_step) +
+          ", maxshift=" + std::to_string(rg.maxshift) +
+          ", readlen=" + std::to_string(rg.max_readlen) +
+          " bp, level=" + std::to_string(cp.encoding.compression_level) + ")");
+    } else {
+      SPRING_LOG_INFO(
+          "Reorder shift search: coarse (step=" +
+          std::to_string(rg.shift_step) +
+          ", maxshift=" + std::to_string(rg.maxshift) +
+          ", readlen=" + std::to_string(rg.max_readlen) +
+          " bp, level=" + std::to_string(cp.encoding.compression_level) +
+          ", ~" + std::to_string(rg.maxshift / rg.shift_step + 1) +
+          " iterations vs " + std::to_string(rg.max_readlen / 2) + " dense)");
+    }
   }
   rg.numreads =
       cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
@@ -1193,23 +1218,28 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   omp_set_num_threads(rg.num_thr);
   setglobalarrays(rg);
 
-  // Chunk large read pools so the bitset<N> read array stays ~2 GB per chunk.
-  // At 40 bytes/read (bitset<320>), 50 M reads = 2 GB — well within the range
-  // where random MPHF lookups hit L3 cache rather than saturating main memory.
-  // SPRING2_REORDER_CHUNK_SIZE env var overrides the threshold (for testing).
-  static constexpr uint32_t kDefaultReorderChunkReads = 50'000'000;
-  const uint32_t kReorderChunkReads = []() -> uint32_t {
+  // Chunk large read pools so the bitset working set stays bounded. Default
+  // cap is 50 M reads (~2 GB at 40 bytes/read). Larger --memory / detected RAM
+  // budgets may raise the cap (never below 50 M). SPRING2_REORDER_CHUNK_SIZE
+  // remains an absolute override for tests.
+  const uint32_t kReorderChunkReads = [](uint64_t memory_budget) -> uint32_t {
     const char *env = std::getenv("SPRING2_REORDER_CHUNK_SIZE");
     if (env) {
       const long v = std::strtol(env, nullptr, 10);
       if (v > 0)
         return static_cast<uint32_t>(v);
     }
-    return kDefaultReorderChunkReads;
-  }();
+    return compute_reorder_chunk_reads(memory_budget);
+  }(cp.encoding.available_memory_bytes);
   const uint32_t total0 = rg.numreads_array[0];
   const uint32_t total1 = rg.numreads_array[1];
   const bool use_chunked = (rg.numreads > kReorderChunkReads);
+  if (kReorderChunkReads > kDefaultReorderChunkReads) {
+    SPRING_LOG_INFO(
+        "Reorder chunk cap raised to " + std::to_string(kReorderChunkReads) +
+        " reads from memory budget (" +
+        std::to_string(cp.encoding.available_memory_bytes >> 20) + " MiB)");
+  }
   if (use_chunked) {
     const uint32_t num_chunks =
         (rg.numreads + kReorderChunkReads - 1) / kReorderChunkReads;

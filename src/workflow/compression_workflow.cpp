@@ -484,6 +484,7 @@ void compress_standard(
     cp.encoding.num_reads_per_block_long = NUM_READS_PER_BLOCK_LONG;
     cp.encoding.num_thr = num_thr;
     cp.encoding.compression_level = compression_level;
+    cp.encoding.available_memory_bytes = available_memory_bytes;
     cp.read_info.note = note;
 
     std::string final_assay = assay_type;

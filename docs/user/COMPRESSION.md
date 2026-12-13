@@ -81,13 +81,15 @@ Compression is bit-deterministic for both short-read and long-read paths: two ru
 
 ### Memory Budget
 
-Use `--memory` to cap effective worker concurrency based on an approximate memory budget:
+Use `--memory` to set an approximate memory budget in GB (default: detected free RAM):
 
 ```bash
 spring2 -c --R1 reads.fastq --R2 reads_2.fastq -o reads.sp --memory 8
 ```
 
-Set `--memory 0` to disable this safety knob.
+That budget drives adaptive memory vs disk routing, thread capping on tight hosts, and the read-reordering chunk size. The chunk cap defaults to 50 M reads (~2 GB bitset working set) and may rise with larger budgets (up to 250 M) using half the budget at 40 bytes/read — so a high-RAM run of ~145 M reads can stay in one reorder neighborhood. The cap is never lowered below 50 M automatically. `SPRING2_REORDER_CHUNK_SIZE` remains a testing override.
+
+Set `--memory 0` to skip an explicit cap and use detected free RAM for these decisions.
 
 ### Adaptive Memory and Disk Routing
 
@@ -130,6 +132,17 @@ Dense search matches SPRING1-like sensitivity and typically shrinks short Illumi
 ```bash
 spring2 -c --R1 reads.fastq -o reads.sp --level 9
 ```
+
+Optional environment overrides replace the auto `maxshift` / `shift_step` when set:
+
+```bash
+# Force 1 bp search with a 75 bp cap (or 0 to uncap, i.e. readlen/2)
+SPRING2_REORDER_SHIFT_STEP=1 SPRING2_MAX_REORDER_SHIFT=75 \
+  spring2 -c --R1 reads_1.fastq --R2 reads_2.fastq -o reads.sp --level 1
+```
+
+- `SPRING2_REORDER_SHIFT_STEP`: positive integer step; `1` is full 1 bp sensitivity. Invalid or non-positive values keep the auto step.
+- `SPRING2_MAX_REORDER_SHIFT`: nonnegative cap; `0` removes the cap. The effective value is always `min(readlen/2, cap)` when the cap is positive. Invalid values keep the auto maxshift.
 
 ## Notes and Metadata
 

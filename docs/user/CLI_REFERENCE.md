@@ -28,7 +28,7 @@ spring2 --preview -i <archive.sp> [--audit]
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s)
 - `-t`, `--threads <arg>`: number of worker threads
-- `-m`, `--memory <arg>`: approximate memory budget in GB; `0` disables the thread-cap limit (auto compression routing still uses detected free RAM)
+- `-m`, `--memory <arg>`: approximate memory budget in GB; `0` uses detected free RAM for those decisions
 - `-v`, `--verbose [info|debug]`: logging level
 
 ## Compression Options
@@ -78,6 +78,16 @@ spring2 --preview -i <archive.sp> [--audit]
 - `sc-rna`
 - `sc-atac`
 - `sc-bisulfite`
+
+## Environment Variables
+
+Compression-time tuning (unset keeps the auto `--level` / read-length policy):
+
+- `SPRING2_REORDER_SHIFT_STEP`: positive integer shift search step (`1` = 1 bp).
+- `SPRING2_MAX_REORDER_SHIFT`: nonnegative `maxshift` cap (`0` = uncapped at `readlen/2`). Invalid values are ignored.
+- `SPRING2_REORDER_CHUNK_SIZE`: absolute reorder chunk-size override (testing).
+
+See [Compression Guide](COMPRESSION.md) for examples.
 
 ## Output Naming Notes
 
