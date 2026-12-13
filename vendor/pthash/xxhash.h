@@ -1,4 +1,4 @@
-﻿/*
+/*
  * xxHash - Extremely Fast Hash algorithm
  * Header File
  * Copyright (C) 2012-2023 Yann Collet
@@ -33,300 +33,23 @@
  *   - xxHash source repository: https://github.com/Cyan4973/xxHash
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
-
-
-
-
-
-
-
-
 #ifdef XXH_DOXYGEN
-
-
-
-
-
-
-
-
-
-
-
 
 #define XXH_STATIC_LINKING_ONLY
 
-
-
-
-
-
-
-
-
-
-
-
 #define XXH_IMPLEMENTATION
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #define XXH_INLINE_ALL
 #undef XXH_INLINE_ALL
 
-
-
 #define XXH_PRIVATE_API
 #undef XXH_PRIVATE_API
 
-
-
-
-
-
-
-
-
-
-
-
-
-#define XXH_NAMESPACE 
+#define XXH_NAMESPACE
 #undef XXH_NAMESPACE
 #endif
 
@@ -335,14 +58,14 @@ extern "C" {
 
 #define XXH_INLINE_ALL_31684351384
 
-#undef XXH_STATIC_LINKING_ONLY 
+#undef XXH_STATIC_LINKING_ONLY
 #define XXH_STATIC_LINKING_ONLY
 
 #undef XXH_PUBLIC_API
 #if defined(__GNUC__)
 #define XXH_PUBLIC_API static __inline __attribute__((__unused__))
 #elif defined(__cplusplus) ||                                                  \
-    (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L) )
+    (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L))
 #define XXH_PUBLIC_API static inline
 #elif defined(_MSC_VER)
 #define XXH_PUBLIC_API static __inline
@@ -350,19 +73,6 @@ extern "C" {
 
 #define XXH_PUBLIC_API static
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #undef XXH_versionNumber
 
@@ -417,14 +127,7 @@ extern "C" {
 
 #undef XXH_NAMESPACE
 
-
 #define XXH_NAMESPACE XXH_INLINE_
-
-
-
-
-
-
 
 #define XXH_IPREF(Id) XXH_NAMESPACE##Id
 #define XXH_OK XXH_IPREF(XXH_OK)
@@ -443,14 +146,10 @@ extern "C" {
 
 #undef XXHASH_H_5627135585666179
 #undef XXHASH_H_STATIC_13879238742
-#endif 
-
-
-
+#endif
 
 #ifndef XXHASH_H_5627135585666179
 #define XXHASH_H_5627135585666179 1
-
 
 #if !defined(XXH_INLINE_ALL) && !defined(XXH_PRIVATE_API)
 #if defined(_WIN32) && defined(_MSC_VER) &&                                    \
@@ -461,7 +160,7 @@ extern "C" {
 #define XXH_PUBLIC_API __declspec(dllimport)
 #endif
 #else
-#define XXH_PUBLIC_API 
+#define XXH_PUBLIC_API
 #endif
 #endif
 
@@ -539,11 +238,6 @@ extern "C" {
   XXH_NAME2(XXH_NAMESPACE, XXH128_hashFromCanonical)
 #endif
 
-
-
-
-
-
 #if !defined(XXH_INLINE_ALL) && !defined(XXH_PRIVATE_API)
 #if defined(_WIN32) && defined(_MSC_VER) &&                                    \
     (defined(XXH_IMPORT) || defined(XXH_EXPORT))
@@ -553,7 +247,7 @@ extern "C" {
 #define XXH_PUBLIC_API __declspec(dllimport)
 #endif
 #else
-#define XXH_PUBLIC_API 
+#define XXH_PUBLIC_API
 #endif
 #endif
 
@@ -562,13 +256,10 @@ extern "C" {
 #define XXH_PUREF __attribute__((__pure__))
 #define XXH_MALLOCF __attribute__((__malloc__))
 #else
-#define XXH_CONSTF 
+#define XXH_CONSTF
 #define XXH_PUREF
 #define XXH_MALLOCF
 #endif
-
-
-
 
 #define XXH_VERSION_MAJOR 0
 #define XXH_VERSION_MINOR 8
@@ -578,42 +269,19 @@ extern "C" {
   (XXH_VERSION_MAJOR * 100 * 100 + XXH_VERSION_MINOR * 100 +                   \
    XXH_VERSION_RELEASE)
 
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_CONSTF unsigned XXH_versionNumber(void);
 
+#include <stddef.h>
 
+typedef enum { XXH_OK = 0, XXH_ERROR } XXH_errorcode;
 
-
-#include <stddef.h> 
-
-
-
-typedef enum {
-  XXH_OK = 0, 
-  XXH_ERROR   
-} XXH_errorcode;
-
-
-
-
-#if defined(XXH_DOXYGEN) 
-
-
-
-
+#if defined(XXH_DOXYGEN)
 
 typedef uint32_t XXH32_hash_t;
 
 #elif !defined(__VMS) &&                                                       \
     (defined(__cplusplus) ||                                                   \
-     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L) ))
+     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)))
 #ifdef _AIX
 #include <inttypes.h>
 #else
@@ -632,192 +300,39 @@ typedef unsigned long XXH32_hash_t;
 #endif
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH32_hash_t XXH32(const void *input, size_t length,
                                             XXH32_hash_t seed);
 
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-
 typedef struct XXH32_state_s XXH32_state_t;
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_MALLOCF XXH32_state_t *XXH32_createState(void);
 
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH32_freeState(XXH32_state_t *statePtr);
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API void XXH32_copyState(XXH32_state_t *dst_state,
                                     const XXH32_state_t *src_state);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH32_reset(XXH32_state_t *statePtr,
                                          XXH32_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode XXH32_update(XXH32_state_t *statePtr,
                                           const void *input, size_t length);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH32_hash_t
 XXH32_digest(const XXH32_state_t *statePtr);
-#endif 
-
-
-
-
-
+#endif
 
 typedef struct {
-  unsigned char digest[4]; 
+  unsigned char digest[4];
 } XXH32_canonical_t;
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API void XXH32_canonicalFromHash(XXH32_canonical_t *dst,
                                             XXH32_hash_t hash);
 
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH32_hash_t
 XXH32_hashFromCanonical(const XXH32_canonical_t *src);
-
 
 #ifdef __has_attribute
 #define XXH_HAS_ATTRIBUTE(x) __has_attribute(x)
@@ -825,17 +340,7 @@ XXH32_hashFromCanonical(const XXH32_canonical_t *src);
 #define XXH_HAS_ATTRIBUTE(x) 0
 #endif
 
-
-
-
-
-
-
-
 #define XXH_C23_VN 201711L
-
-
-
 
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= XXH_C23_VN) &&           \
     defined(__has_c_attribute)
@@ -844,36 +349,19 @@ XXH32_hashFromCanonical(const XXH32_canonical_t *src);
 #define XXH_HAS_C_ATTRIBUTE(x) 0
 #endif
 
-
-
 #if defined(__cplusplus) && defined(__has_cpp_attribute)
 #define XXH_HAS_CPP_ATTRIBUTE(x) __has_cpp_attribute(x)
 #else
 #define XXH_HAS_CPP_ATTRIBUTE(x) 0
 #endif
 
-
-
-
-
-
-
-
-
 #if XXH_HAS_C_ATTRIBUTE(fallthrough) || XXH_HAS_CPP_ATTRIBUTE(fallthrough)
 #define XXH_FALLTHROUGH [[fallthrough]]
 #elif XXH_HAS_ATTRIBUTE(__fallthrough__)
 #define XXH_FALLTHROUGH __attribute__((__fallthrough__))
 #else
-#define XXH_FALLTHROUGH 
+#define XXH_FALLTHROUGH
 #endif
-
-
-
-
-
-
-
 
 #if XXH_HAS_ATTRIBUTE(noescape)
 #define XXH_NOESCAPE __attribute__((__noescape__))
@@ -881,27 +369,14 @@ XXH32_hashFromCanonical(const XXH32_canonical_t *src);
 #define XXH_NOESCAPE
 #endif
 
-
-
-
-
-
-
-
 #ifndef XXH_NO_LONG_LONG
 
-
-
-#if defined(XXH_DOXYGEN) 
-
-
-
-
+#if defined(XXH_DOXYGEN)
 
 typedef uint64_t XXH64_hash_t;
 #elif !defined(__VMS) &&                                                       \
     (defined(__cplusplus) ||                                                   \
-     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L) ))
+     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)))
 #ifdef _AIX
 #include <inttypes.h>
 #else
@@ -919,866 +394,169 @@ typedef unsigned long long XXH64_hash_t;
 #endif
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t XXH64(XXH_NOESCAPE const void *input,
                                             size_t length, XXH64_hash_t seed);
 
-
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-typedef struct XXH64_state_s XXH64_state_t; 
-
-
-
-
-
-
-
-
-
-
+typedef struct XXH64_state_s XXH64_state_t;
 
 XXH_PUBLIC_API XXH_MALLOCF XXH64_state_t *XXH64_createState(void);
 
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH64_freeState(XXH64_state_t *statePtr);
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API void XXH64_copyState(XXH_NOESCAPE XXH64_state_t *dst_state,
                                     const XXH64_state_t *src_state);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH64_reset(XXH_NOESCAPE XXH64_state_t *statePtr,
                                          XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode XXH64_update(XXH_NOESCAPE XXH64_state_t *statePtr,
                                           XXH_NOESCAPE const void *input,
                                           size_t length);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t
 XXH64_digest(XXH_NOESCAPE const XXH64_state_t *statePtr);
-#endif 
-
-
-
-
+#endif
 
 typedef struct {
   unsigned char digest[sizeof(XXH64_hash_t)];
 } XXH64_canonical_t;
 
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API void XXH64_canonicalFromHash(XXH_NOESCAPE XXH64_canonical_t *dst,
                                             XXH64_hash_t hash);
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t
 XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src);
 
 #ifndef XXH_NO_XXH3
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t
 XXH3_64bits(XXH_NOESCAPE const void *input, size_t length);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t XXH3_64bits_withSeed(
     XXH_NOESCAPE const void *input, size_t length, XXH64_hash_t seed);
 
-
-
-
-
-
-
-
 #define XXH3_SECRET_SIZE_MIN 136
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t
 XXH3_64bits_withSecret(XXH_NOESCAPE const void *data, size_t len,
                        XXH_NOESCAPE const void *secret, size_t secretSize);
 
-
 #ifndef XXH_NO_STREAM
-
-
-
-
-
-
-
-
-
-
-
-
 
 typedef struct XXH3_state_s XXH3_state_t;
 XXH_PUBLIC_API XXH_MALLOCF XXH3_state_t *XXH3_createState(void);
 XXH_PUBLIC_API XXH_errorcode XXH3_freeState(XXH3_state_t *statePtr);
 
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API void XXH3_copyState(XXH_NOESCAPE XXH3_state_t *dst_state,
                                    XXH_NOESCAPE const XXH3_state_t *src_state);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode
 XXH3_64bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecret(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
     size_t secretSize);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode
 XXH3_64bits_update(XXH_NOESCAPE XXH3_state_t *statePtr,
                    XXH_NOESCAPE const void *input, size_t length);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t
 XXH3_64bits_digest(XXH_NOESCAPE const XXH3_state_t *statePtr);
-#endif 
-
-
-
-
-
-
-
-
-
-
-
-
-
+#endif
 
 typedef struct {
-  XXH64_hash_t low64;  
-  XXH64_hash_t high64; 
+  XXH64_hash_t low64;
+  XXH64_hash_t high64;
 } XXH128_hash_t;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t
 XXH3_128bits(XXH_NOESCAPE const void *data, size_t len);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t XXH3_128bits_withSeed(
     XXH_NOESCAPE const void *data, size_t len, XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t
 XXH3_128bits_withSecret(XXH_NOESCAPE const void *data, size_t len,
                         XXH_NOESCAPE const void *secret, size_t secretSize);
 
-
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-XXH_PUBLIC_API XXH_errorcode
-XXH3_128bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+XXH_PUBLIC_API
+XXH_errorcode XXH3_128bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr);
 
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecret(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
     size_t secretSize);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode
 XXH3_128bits_update(XXH_NOESCAPE XXH3_state_t *statePtr,
                     XXH_NOESCAPE const void *input, size_t length);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t
 XXH3_128bits_digest(XXH_NOESCAPE const XXH3_state_t *statePtr);
-#endif 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#endif
 
 XXH_PUBLIC_API XXH_PUREF int XXH128_isEqual(XXH128_hash_t h1, XXH128_hash_t h2);
 
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF int XXH128_cmp(XXH_NOESCAPE const void *h128_1,
                                         XXH_NOESCAPE const void *h128_2);
-
 
 typedef struct {
   unsigned char digest[sizeof(XXH128_hash_t)];
 } XXH128_canonical_t;
 
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API void
 XXH128_canonicalFromHash(XXH_NOESCAPE XXH128_canonical_t *dst,
                          XXH128_hash_t hash);
 
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t
 XXH128_hashFromCanonical(XXH_NOESCAPE const XXH128_canonical_t *src);
 
-#endif 
-#endif 
+#endif
+#endif
 
-
-
-
-#endif 
+#endif
 
 #if defined(XXH_STATIC_LINKING_ONLY) && !defined(XXHASH_H_STATIC_13879238742)
 #define XXHASH_H_STATIC_13879238742
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 struct XXH32_state_s {
-  XXH32_hash_t total_len_32; 
-  XXH32_hash_t large_len;    
+  XXH32_hash_t total_len_32;
+  XXH32_hash_t large_len;
 
-  XXH32_hash_t v[4];         
-  XXH32_hash_t mem32[4];     
+  XXH32_hash_t v[4];
+  XXH32_hash_t mem32[4];
 
-  XXH32_hash_t memsize;      
-  XXH32_hash_t reserved; 
-}; 
+  XXH32_hash_t memsize;
+  XXH32_hash_t reserved;
+};
 
-#ifndef XXH_NO_LONG_LONG 
-
-
-
-
-
-
-
-
-
-
-
-
+#ifndef XXH_NO_LONG_LONG
 
 struct XXH64_state_s {
-  XXH64_hash_t total_len;  
-  XXH64_hash_t v[4];       
-  XXH64_hash_t mem64[4];   
+  XXH64_hash_t total_len;
+  XXH64_hash_t v[4];
+  XXH64_hash_t mem64[4];
 
-  XXH32_hash_t memsize;    
-  XXH32_hash_t reserved32; 
-  XXH64_hash_t reserved64; 
-}; 
+  XXH32_hash_t memsize;
+  XXH32_hash_t reserved32;
+  XXH64_hash_t reserved64;
+};
 
 #ifndef XXH_NO_XXH3
 
-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) 
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 #define XXH_ALIGN(n) _Alignas(n)
-#elif defined(__cplusplus) && (__cplusplus >= 201103L) 
+#elif defined(__cplusplus) && (__cplusplus >= 201103L)
 
 #define XXH_ALIGN(n) alignas(n)
 #elif defined(__GNUC__)
@@ -1786,102 +564,47 @@ struct XXH64_state_s {
 #elif defined(_MSC_VER)
 #define XXH_ALIGN(n) __declspec(align(n))
 #else
-#define XXH_ALIGN(n) 
+#define XXH_ALIGN(n)
 #endif
 
-
-#if !(defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L))    \
-    && !(defined(__cplusplus) && (__cplusplus >= 201103L))       \
-    && defined(__GNUC__)
+#if !(defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)) &&           \
+    !(defined(__cplusplus) && (__cplusplus >= 201103L)) && defined(__GNUC__)
 #define XXH_ALIGN_MEMBER(align, type) type XXH_ALIGN(align)
 #else
 #define XXH_ALIGN_MEMBER(align, type) XXH_ALIGN(align) type
 #endif
 
-
-
-
-
-
-
-
 #define XXH3_INTERNALBUFFER_SIZE 256
-
-
-
-
-
-
-
-
 
 #define XXH3_SECRET_DEFAULT_SIZE 192
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 struct XXH3_state_s {
   XXH_ALIGN_MEMBER(64, XXH64_hash_t acc[8]);
-  
 
   XXH_ALIGN_MEMBER(64, unsigned char customSecret[XXH3_SECRET_DEFAULT_SIZE]);
-  
+
   XXH_ALIGN_MEMBER(64, unsigned char buffer[XXH3_INTERNALBUFFER_SIZE]);
-  
+
   XXH32_hash_t bufferedSize;
-  
+
   XXH32_hash_t useSeed;
-  
+
   size_t nbStripesSoFar;
-  
+
   XXH64_hash_t totalLen;
-  
+
   size_t nbStripesPerBlock;
-  
+
   size_t secretLimit;
-  
+
   XXH64_hash_t seed;
-  
 
   XXH64_hash_t reserved64;
-  
-  const unsigned char *extSecret;
-  
 
-  
-}; 
+  const unsigned char *extSecret;
+};
 
 #undef XXH_ALIGN_MEMBER
-
-
-
-
-
-
-
-
-
-
-
 
 #define XXH3_INITSTATE(XXH3_state_ptr)                                         \
   do {                                                                         \
@@ -1890,198 +613,22 @@ struct XXH3_state_s {
     tmp_xxh3_state_ptr->extSecret = NULL;                                      \
   } while (0)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t XXH128(XXH_NOESCAPE const void *data,
                                               size_t len, XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode
 XXH3_generateSecret(XXH_NOESCAPE void *secretBuffer, size_t secretSize,
                     XXH_NOESCAPE const void *customSeed, size_t customSeedSize);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API void
 XXH3_generateSecret_fromSeed(XXH_NOESCAPE void *secretBuffer,
                              XXH64_hash_t seed);
 
-
-
-
 #define XXH3_MIDSIZE_MAX 240
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH64_hash_t XXH3_64bits_withSecretandSeed(
     XXH_NOESCAPE const void *data, size_t len, XXH_NOESCAPE const void *secret,
     size_t secretSize, XXH64_hash_t seed);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_PUREF XXH128_hash_t XXH3_128bits_withSecretandSeed(
     XXH_NOESCAPE const void *input, size_t length,
@@ -2089,304 +636,54 @@ XXH_PUBLIC_API XXH_PUREF XXH128_hash_t XXH3_128bits_withSecretandSeed(
 
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecretandSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
     size_t secretSize, XXH64_hash_t seed64);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
     size_t secretSize, XXH64_hash_t seed64);
 
-#endif 
+#endif
 
-#endif 
-#endif 
+#endif
+#endif
 #if defined(XXH_INLINE_ALL) || defined(XXH_PRIVATE_API)
 #define XXH_IMPLEMENTATION
 #endif
 
-#endif 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#endif
 
 #if (defined(XXH_INLINE_ALL) || defined(XXH_PRIVATE_API) ||                    \
      defined(XXH_IMPLEMENTATION)) &&                                           \
     !defined(XXH_IMPLEM_13a8737387)
 #define XXH_IMPLEM_13a8737387
 
-
-
-
-
-
-
-
-
-
-
 #ifdef XXH_DOXYGEN
 
-
-
-
-
-
 #define XXH_NO_LONG_LONG
-#undef XXH_NO_LONG_LONG 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#undef XXH_NO_LONG_LONG
 
 #define XXH_FORCE_MEMORY_ACCESS 0
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #define XXH_SIZE_OPT 0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #define XXH_FORCE_ALIGN_CHECK 0
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #define XXH_NO_INLINE_HINTS 0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #define XXH3_INLINE_SECRET 0
 
-
-
-
-
-
-
-
-
-
-
 #define XXH32_ENDJMP 0
 
-
-
-
-
-
-
-
 #define XXH_OLD_NAMES
-#undef XXH_OLD_NAMES 
-
-
-
-
-
-
-
-
-
+#undef XXH_OLD_NAMES
 
 #define XXH_NO_STREAM
-#undef XXH_NO_STREAM 
-#endif               
+#undef XXH_NO_STREAM
+#endif
 
-
-
-
-#ifndef XXH_FORCE_MEMORY_ACCESS 
-
-
-
+#ifndef XXH_FORCE_MEMORY_ACCESS
 
 #if defined(__GNUC__) && !(defined(__ARM_ARCH) && __ARM_ARCH < 7 &&            \
                            defined(__ARM_FEATURE_UNALIGNED))
@@ -2403,13 +700,12 @@ XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
 #endif
 #endif
 
-#ifndef XXH_FORCE_ALIGN_CHECK 
-
+#ifndef XXH_FORCE_ALIGN_CHECK
 
 #if XXH_SIZE_OPT >= 1 || defined(__i386) || defined(__x86_64__) ||             \
     defined(__aarch64__) || defined(__ARM_FEATURE_UNALIGNED) ||                \
     defined(_M_IX86) || defined(_M_X64) || defined(_M_ARM64) ||                \
-    defined(_M_ARM) 
+    defined(_M_ARM)
 #define XXH_FORCE_ALIGN_CHECK 0
 #else
 #define XXH_FORCE_ALIGN_CHECK 1
@@ -2417,7 +713,7 @@ XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
 #endif
 
 #ifndef XXH_NO_INLINE_HINTS
-#if XXH_SIZE_OPT >= 1 || defined(__NO_INLINE__) 
+#if XXH_SIZE_OPT >= 1 || defined(__NO_INLINE__)
 #define XXH_NO_INLINE_HINTS 1
 #else
 #define XXH_NO_INLINE_HINTS 0
@@ -2438,26 +734,9 @@ XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
 #define XXH32_ENDJMP 0
 #endif
 
-
-
-
-
-
-
-
-
 #if defined(XXH_NO_STREAM)
 
 #elif defined(XXH_NO_STDLIB)
-
-
-
-
-
-
-
-
-
 
 static XXH_CONSTF void *XXH_malloc(size_t s) {
   (void)s;
@@ -2467,47 +746,27 @@ static void XXH_free(void *p) { (void)p; }
 
 #else
 
-
-
-
-
 #include <stdlib.h>
-
-
-
-
 
 static XXH_MALLOCF void *XXH_malloc(size_t s) { return malloc(s); }
 
-
-
-
-
 static void XXH_free(void *p) { free(p); }
 
-#endif 
+#endif
 
 #include <string.h>
-
-
-
-
 
 static void *XXH_memcpy(void *dest, const void *src, size_t size) {
   return memcpy(dest, src, size);
 }
 
-#include <limits.h> 
+#include <limits.h>
 
-
-
-
-#ifdef _MSC_VER 
-#pragma warning(                                                               \
-    disable : 4127) 
+#ifdef _MSC_VER
+#pragma warning(disable : 4127)
 #endif
 
-#if XXH_NO_INLINE_HINTS 
+#if XXH_NO_INLINE_HINTS
 #if defined(__GNUC__) || defined(__clang__)
 #define XXH_FORCE_INLINE static __attribute__((__unused__))
 #else
@@ -2519,11 +778,11 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #define XXH_FORCE_INLINE                                                       \
   static __inline__ __attribute__((__always_inline__, __unused__))
 #define XXH_NO_INLINE static __attribute__((__noinline__))
-#elif defined(_MSC_VER) 
+#elif defined(_MSC_VER)
 #define XXH_FORCE_INLINE static __forceinline
 #define XXH_NO_INLINE static __declspec(noinline)
 #elif defined(__cplusplus) ||                                                  \
-    (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)) 
+    (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L))
 #define XXH_FORCE_INLINE static inline
 #define XXH_NO_INLINE static
 #else
@@ -2537,19 +796,8 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #define XXH3_WITH_SECRET_INLINE XXH_NO_INLINE
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
 #ifndef XXH_DEBUGLEVEL
-#ifdef DEBUGLEVEL 
+#ifdef DEBUGLEVEL
 #define XXH_DEBUGLEVEL DEBUGLEVEL
 #else
 #define XXH_DEBUGLEVEL 0
@@ -2557,7 +805,7 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #endif
 
 #if (XXH_DEBUGLEVEL >= 1)
-#include <assert.h> 
+#include <assert.h>
 #define XXH_ASSERT(c) assert(c)
 #else
 #if defined(__INTEL_COMPILER)
@@ -2567,14 +815,13 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #endif
 #endif
 
-
 #ifndef XXH_STATIC_ASSERT
-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) 
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
 #define XXH_STATIC_ASSERT_WITH_MESSAGE(c, m)                                   \
   do {                                                                         \
     _Static_assert((c), m);                                                    \
   } while (0)
-#elif defined(__cplusplus) && (__cplusplus >= 201103L) 
+#elif defined(__cplusplus) && (__cplusplus >= 201103L)
 #define XXH_STATIC_ASSERT_WITH_MESSAGE(c, m)                                   \
   do {                                                                         \
     static_assert((c), m);                                                     \
@@ -2590,29 +837,11 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #define XXH_STATIC_ASSERT(c) XXH_STATIC_ASSERT_WITH_MESSAGE((c), #c)
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if defined(__GNUC__) || defined(__clang__)
 #define XXH_COMPILER_GUARD(var) __asm__("" : "+r"(var))
 #else
 #define XXH_COMPILER_GUARD(var) ((void)0)
 #endif
-
-
 
 #if defined(__clang__) && defined(__ARM_ARCH) && !defined(__wasm__)
 #define XXH_COMPILER_GUARD_CLANG_NEON(var) __asm__("" : "+w"(var))
@@ -2620,12 +849,9 @@ static void *XXH_memcpy(void *dest, const void *src, size_t size) {
 #define XXH_COMPILER_GUARD_CLANG_NEON(var) ((void)0)
 #endif
 
-
-
-
 #if !defined(__VMS) &&                                                         \
     (defined(__cplusplus) ||                                                   \
-     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L) ))
+     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)))
 #ifdef _AIX
 #include <inttypes.h>
 #else
@@ -2645,81 +871,15 @@ typedef XXH32_hash_t xxh_u32;
 #define U32 xxh_u32
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 3))
 
-
-
-
 #elif (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 2))
-
-
-
-
 
 static xxh_u32 XXH_read32(const void *memPtr) {
   return *(const xxh_u32 *)memPtr;
 }
 
 #elif (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 1))
-
-
-
-
-
-
-
 
 #ifdef XXH_OLD_NAMES
 typedef union {
@@ -2733,44 +893,17 @@ static xxh_u32 XXH_read32(const void *ptr) {
 
 #else
 
-
-
-
-
-
 static xxh_u32 XXH_read32(const void *memPtr) {
   xxh_u32 val;
   XXH_memcpy(&val, memPtr, sizeof(val));
   return val;
 }
 
-#endif 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#endif
 
 #ifndef XXH_CPU_LITTLE_ENDIAN
 
-
-
-
-#if defined(_WIN32)                       \
-    || defined(__LITTLE_ENDIAN__) ||                                           \
+#if defined(_WIN32) || defined(__LITTLE_ENDIAN__) ||                           \
     (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
 #define XXH_CPU_LITTLE_ENDIAN 1
 #elif defined(__BIG_ENDIAN__) ||                                               \
@@ -2778,15 +911,7 @@ static xxh_u32 XXH_read32(const void *memPtr) {
 #define XXH_CPU_LITTLE_ENDIAN 0
 #else
 
-
-
-
-
-
 static int XXH_isLittleEndian(void) {
-  
-
-
 
   const union {
     xxh_u32 u;
@@ -2798,9 +923,6 @@ static int XXH_isLittleEndian(void) {
 #endif
 #endif
 
-
-
-
 #define XXH_GCC_VERSION (__GNUC__ * 100 + __GNUC_MINOR__)
 
 #ifdef __has_builtin
@@ -2808,33 +930,6 @@ static int XXH_isLittleEndian(void) {
 #else
 #define XXH_HAS_BUILTIN(x) 0
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #if XXH_HAS_BUILTIN(__builtin_unreachable)
 #define XXH_UNREACHABLE() __builtin_unreachable()
@@ -2855,24 +950,10 @@ static int XXH_isLittleEndian(void) {
   }
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if !defined(NO_CLANG_BUILTIN) && XXH_HAS_BUILTIN(__builtin_rotateleft32) &&   \
     XXH_HAS_BUILTIN(__builtin_rotateleft64)
 #define XXH_rotl32 __builtin_rotateleft32
 #define XXH_rotl64 __builtin_rotateleft64
-
 
 #elif defined(_MSC_VER)
 #define XXH_rotl32(x, r) _rotl(x, r)
@@ -2882,15 +963,7 @@ static int XXH_isLittleEndian(void) {
 #define XXH_rotl64(x, r) (((x) << (r)) | ((x) >> (64 - (r))))
 #endif
 
-
-
-
-
-
-
-
-
-#if defined(_MSC_VER) 
+#if defined(_MSC_VER)
 #define XXH_swap32 _byteswap_ulong
 #elif XXH_GCC_VERSION >= 403
 #define XXH_swap32 __builtin_bswap32
@@ -2901,23 +974,7 @@ static xxh_u32 XXH_swap32(xxh_u32 x) {
 }
 #endif
 
-
-
-
-
-
-
-
-
-typedef enum {
-  XXH_aligned,  
-  XXH_unaligned 
-} XXH_alignment;
-
-
-
-
-
+typedef enum { XXH_aligned, XXH_unaligned } XXH_alignment;
 
 #if (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 3))
 
@@ -2953,29 +1010,13 @@ XXH_FORCE_INLINE xxh_u32 XXH_readLE32_align(const void *ptr,
   }
 }
 
-
-
-
-
 XXH_PUBLIC_API unsigned XXH_versionNumber(void) { return XXH_VERSION_NUMBER; }
 
-
-
-
-
-
-
-
-
-
-
-
-
-#define XXH_PRIME32_1 0x9E3779B1U 
-#define XXH_PRIME32_2 0x85EBCA77U 
-#define XXH_PRIME32_3 0xC2B2AE3DU 
-#define XXH_PRIME32_4 0x27D4EB2FU 
-#define XXH_PRIME32_5 0x165667B1U 
+#define XXH_PRIME32_1 0x9E3779B1U
+#define XXH_PRIME32_2 0x85EBCA77U
+#define XXH_PRIME32_3 0xC2B2AE3DU
+#define XXH_PRIME32_4 0x27D4EB2FU
+#define XXH_PRIME32_5 0x165667B1U
 
 #ifdef XXH_OLD_NAMES
 #define PRIME32_1 XXH_PRIME32_1
@@ -2985,17 +1026,6 @@ XXH_PUBLIC_API unsigned XXH_versionNumber(void) { return XXH_VERSION_NUMBER; }
 #define PRIME32_5 XXH_PRIME32_5
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
 static xxh_u32 XXH32_round(xxh_u32 acc, xxh_u32 input) {
   acc += input * XXH_PRIME32_2;
   acc = XXH_rotl32(acc, 13);
@@ -3003,56 +1033,11 @@ static xxh_u32 XXH32_round(xxh_u32 acc, xxh_u32 input) {
 #if (defined(__SSE4_1__) || defined(__aarch64__) ||                            \
      defined(__wasm_simd128__)) &&                                             \
     !defined(XXH_ENABLE_AUTOVECTORIZE)
-  
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   XXH_COMPILER_GUARD(acc);
 #endif
   return acc;
 }
-
-
-
-
-
-
-
-
-
-
 
 static xxh_u32 XXH32_avalanche(xxh_u32 hash) {
   hash ^= hash >> 15;
@@ -3064,21 +1049,6 @@ static xxh_u32 XXH32_avalanche(xxh_u32 hash) {
 }
 
 #define XXH_get32bits(p) XXH_readLE32_align(p, align)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
                                         size_t len, XXH_alignment align) {
@@ -3098,7 +1068,6 @@ static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
   if (ptr == NULL)
     XXH_ASSERT(len == 0);
 
-  
   if (!XXH32_ENDJMP) {
     len &= 15;
     while (len >= 4) {
@@ -3111,23 +1080,23 @@ static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
     }
     return XXH32_avalanche(hash);
   } else {
-    switch (len & 15)  {
+    switch (len & 15) {
     case 12:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 8:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 4:
       XXH_PROCESS4;
       return XXH32_avalanche(hash);
 
     case 13:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 9:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 5:
       XXH_PROCESS4;
       XXH_PROCESS1;
@@ -3135,10 +1104,10 @@ static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
 
     case 14:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 10:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 6:
       XXH_PROCESS4;
       XXH_PROCESS1;
@@ -3147,27 +1116,27 @@ static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
 
     case 15:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 11:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 7:
       XXH_PROCESS4;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 3:
       XXH_PROCESS1;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 2:
       XXH_PROCESS1;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 1:
       XXH_PROCESS1;
-      XXH_FALLTHROUGH; 
+      XXH_FALLTHROUGH;
     case 0:
       return XXH32_avalanche(hash);
     }
     XXH_ASSERT(0);
-    return hash; 
+    return hash;
   }
 }
 
@@ -3178,14 +1147,6 @@ static XXH_PUREF xxh_u32 XXH32_finalize(xxh_u32 hash, const xxh_u8 *ptr,
 #undef XXH_PROCESS1
 #undef XXH_PROCESS4
 #endif
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE XXH_PUREF xxh_u32 XXH32_endian_align(const xxh_u8 *input,
                                                       size_t len, xxh_u32 seed,
@@ -3225,11 +1186,9 @@ XXH_FORCE_INLINE XXH_PUREF xxh_u32 XXH32_endian_align(const xxh_u8 *input,
   return XXH32_finalize(h32, input, len & 15, align);
 }
 
-
 XXH_PUBLIC_API XXH32_hash_t XXH32(const void *input, size_t len,
                                   XXH32_hash_t seed) {
 #if !defined(XXH_NO_STREAM) && XXH_SIZE_OPT >= 2
-  
 
   XXH32_state_t state;
   XXH32_reset(&state, seed);
@@ -3237,8 +1196,7 @@ XXH_PUBLIC_API XXH32_hash_t XXH32(const void *input, size_t len,
   return XXH32_digest(&state);
 #else
   if (XXH_FORCE_ALIGN_CHECK) {
-    if ((((size_t)input) & 3) ==
-        0) { 
+    if ((((size_t)input) & 3) == 0) {
       return XXH32_endian_align((const xxh_u8 *)input, len, seed, XXH_aligned);
     }
   }
@@ -3246,7 +1204,6 @@ XXH_PUBLIC_API XXH32_hash_t XXH32(const void *input, size_t len,
   return XXH32_endian_align((const xxh_u8 *)input, len, seed, XXH_unaligned);
 #endif
 }
-
 
 #ifndef XXH_NO_STREAM
 
@@ -3259,16 +1216,15 @@ XXH_PUBLIC_API XXH_errorcode XXH32_freeState(XXH32_state_t *statePtr) {
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API void XXH32_copyState(XXH32_state_t *dstState,
                                     const XXH32_state_t *srcState) {
   XXH_memcpy(dstState, srcState, sizeof(*dstState));
 }
 
-
 XXH_PUBLIC_API XXH_errorcode XXH32_reset(XXH32_state_t *statePtr,
                                          XXH32_hash_t seed) {
-  if (statePtr == NULL) return XXH_ERROR;
+  if (statePtr == NULL)
+    return XXH_ERROR;
   memset(statePtr, 0, sizeof(*statePtr));
   statePtr->v[0] = seed + XXH_PRIME32_1 + XXH_PRIME32_2;
   statePtr->v[1] = seed + XXH_PRIME32_2;
@@ -3276,7 +1232,6 @@ XXH_PUBLIC_API XXH_errorcode XXH32_reset(XXH32_state_t *statePtr,
   statePtr->v[3] = seed - XXH_PRIME32_1;
   return XXH_OK;
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH32_update(XXH32_state_t *state,
                                           const void *input, size_t len) {
@@ -3293,13 +1248,13 @@ XXH_PUBLIC_API XXH_errorcode XXH32_update(XXH32_state_t *state,
     state->large_len |=
         (XXH32_hash_t)((len >= 16) | (state->total_len_32 >= 16));
 
-    if (state->memsize + len < 16) { 
+    if (state->memsize + len < 16) {
       XXH_memcpy((xxh_u8 *)(state->mem32) + state->memsize, input, len);
       state->memsize += (XXH32_hash_t)len;
       return XXH_OK;
     }
 
-    if (state->memsize) { 
+    if (state->memsize) {
       XXH_memcpy((xxh_u8 *)(state->mem32) + state->memsize, input,
                  16 - state->memsize);
       {
@@ -3340,7 +1295,6 @@ XXH_PUBLIC_API XXH_errorcode XXH32_update(XXH32_state_t *state,
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API XXH32_hash_t XXH32_digest(const XXH32_state_t *state) {
   xxh_u32 h32;
 
@@ -3348,7 +1302,7 @@ XXH_PUBLIC_API XXH32_hash_t XXH32_digest(const XXH32_state_t *state) {
     h32 = XXH_rotl32(state->v[0], 1) + XXH_rotl32(state->v[1], 7) +
           XXH_rotl32(state->v[2], 12) + XXH_rotl32(state->v[3], 18);
   } else {
-    h32 = state->v[2]  + XXH_PRIME32_5;
+    h32 = state->v[2] + XXH_PRIME32_5;
   }
 
   h32 += state->total_len_32;
@@ -3356,10 +1310,7 @@ XXH_PUBLIC_API XXH32_hash_t XXH32_digest(const XXH32_state_t *state) {
   return XXH32_finalize(h32, (const xxh_u8 *)state->mem32, state->memsize,
                         XXH_aligned);
 }
-#endif 
-
-
-
+#endif
 
 XXH_PUBLIC_API void XXH32_canonicalFromHash(XXH32_canonical_t *dst,
                                             XXH32_hash_t hash) {
@@ -3376,16 +1327,6 @@ XXH32_hashFromCanonical(const XXH32_canonical_t *src) {
 
 #ifndef XXH_NO_LONG_LONG
 
-
-
-
-
-
-
-
-
-
-
 typedef XXH64_hash_t xxh_u64;
 
 #ifdef XXH_OLD_NAMES
@@ -3394,25 +1335,13 @@ typedef XXH64_hash_t xxh_u64;
 
 #if (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 3))
 
-
-
-
 #elif (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 2))
-
-
 
 static xxh_u64 XXH_read64(const void *memPtr) {
   return *(const xxh_u64 *)memPtr;
 }
 
 #elif (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 1))
-
-
-
-
-
-
-
 
 #ifdef XXH_OLD_NAMES
 typedef union {
@@ -3427,20 +1356,15 @@ static xxh_u64 XXH_read64(const void *ptr) {
 
 #else
 
-
-
-
-
-
 static xxh_u64 XXH_read64(const void *memPtr) {
   xxh_u64 val;
   XXH_memcpy(&val, memPtr, sizeof(val));
   return val;
 }
 
-#endif 
+#endif
 
-#if defined(_MSC_VER) 
+#if defined(_MSC_VER)
 #define XXH_swap64 _byteswap_uint64
 #elif XXH_GCC_VERSION >= 403
 #define XXH_swap64 __builtin_bswap64
@@ -3456,7 +1380,6 @@ static xxh_u64 XXH_swap64(xxh_u64 x) {
          ((x >> 56) & 0x00000000000000ffULL);
 }
 #endif
-
 
 #if (defined(XXH_FORCE_MEMORY_ACCESS) && (XXH_FORCE_MEMORY_ACCESS == 3))
 
@@ -3495,36 +1418,15 @@ XXH_FORCE_INLINE xxh_u64 XXH_readLE64_align(const void *ptr,
                                  : XXH_swap64(*(const xxh_u64 *)ptr);
 }
 
+#define XXH_PRIME64_1 0x9E3779B185EBCA87ULL
 
+#define XXH_PRIME64_2 0xC2B2AE3D27D4EB4FULL
 
+#define XXH_PRIME64_3 0x165667B19E3779F9ULL
 
+#define XXH_PRIME64_4 0x85EBCA77C2B2AE63ULL
 
-
-
-
-
-
-
-#define XXH_PRIME64_1                                                                         \
-  0x9E3779B185EBCA87ULL 
-
-
-#define XXH_PRIME64_2                                                                         \
-  0xC2B2AE3D27D4EB4FULL 
-
-
-#define XXH_PRIME64_3                                                                         \
-  0x165667B19E3779F9ULL 
-
-
-#define XXH_PRIME64_4                                                                         \
-  0x85EBCA77C2B2AE63ULL 
-
-
-#define XXH_PRIME64_5                                                                         \
-  0x27D4EB2F165667C5ULL 
-
-
+#define XXH_PRIME64_5 0x27D4EB2F165667C5ULL
 
 #ifdef XXH_OLD_NAMES
 #define PRIME64_1 XXH_PRIME64_1
@@ -3534,26 +1436,11 @@ XXH_FORCE_INLINE xxh_u64 XXH_readLE64_align(const void *ptr,
 #define PRIME64_5 XXH_PRIME64_5
 #endif
 
-
 static xxh_u64 XXH64_round(xxh_u64 acc, xxh_u64 input) {
   acc += input * XXH_PRIME64_2;
   acc = XXH_rotl64(acc, 31);
   acc *= XXH_PRIME64_1;
 #if (defined(__AVX512F__)) && !defined(XXH_ENABLE_AUTOVECTORIZE)
-  
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   XXH_COMPILER_GUARD(acc);
 #endif
@@ -3567,7 +1454,6 @@ static xxh_u64 XXH64_mergeRound(xxh_u64 acc, xxh_u64 val) {
   return acc;
 }
 
-
 static xxh_u64 XXH64_avalanche(xxh_u64 hash) {
   hash ^= hash >> 33;
   hash *= XXH_PRIME64_2;
@@ -3578,21 +1464,6 @@ static xxh_u64 XXH64_avalanche(xxh_u64 hash) {
 }
 
 #define XXH_get64bits(p) XXH_readLE64_align(p, align)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 static XXH_PUREF xxh_u64 XXH64_finalize(xxh_u64 hash, const xxh_u8 *ptr,
                                         size_t len, XXH_alignment align) {
@@ -3629,14 +1500,6 @@ static XXH_PUREF xxh_u64 XXH64_finalize(xxh_u64 hash, const xxh_u8 *ptr,
 #undef XXH_PROCESS4_64
 #undef XXH_PROCESS8_64
 #endif
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE XXH_PUREF xxh_u64 XXH64_endian_align(const xxh_u8 *input,
                                                       size_t len, xxh_u64 seed,
@@ -3680,11 +1543,9 @@ XXH_FORCE_INLINE XXH_PUREF xxh_u64 XXH64_endian_align(const xxh_u8 *input,
   return XXH64_finalize(h64, input, len, align);
 }
 
-
 XXH_PUBLIC_API XXH64_hash_t XXH64(XXH_NOESCAPE const void *input, size_t len,
                                   XXH64_hash_t seed) {
 #if !defined(XXH_NO_STREAM) && XXH_SIZE_OPT >= 2
-  
 
   XXH64_state_t state;
   XXH64_reset(&state, seed);
@@ -3692,8 +1553,7 @@ XXH_PUBLIC_API XXH64_hash_t XXH64(XXH_NOESCAPE const void *input, size_t len,
   return XXH64_digest(&state);
 #else
   if (XXH_FORCE_ALIGN_CHECK) {
-    if ((((size_t)input) & 7) ==
-        0) { 
+    if ((((size_t)input) & 7) == 0) {
       return XXH64_endian_align((const xxh_u8 *)input, len, seed, XXH_aligned);
     }
   }
@@ -3702,7 +1562,6 @@ XXH_PUBLIC_API XXH64_hash_t XXH64(XXH_NOESCAPE const void *input, size_t len,
 
 #endif
 }
-
 
 #ifndef XXH_NO_STREAM
 
@@ -3715,16 +1574,15 @@ XXH_PUBLIC_API XXH_errorcode XXH64_freeState(XXH64_state_t *statePtr) {
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API void XXH64_copyState(XXH_NOESCAPE XXH64_state_t *dstState,
                                     const XXH64_state_t *srcState) {
   XXH_memcpy(dstState, srcState, sizeof(*dstState));
 }
 
-
 XXH_PUBLIC_API XXH_errorcode XXH64_reset(XXH_NOESCAPE XXH64_state_t *statePtr,
                                          XXH64_hash_t seed) {
-  if (statePtr == NULL) return XXH_ERROR;
+  if (statePtr == NULL)
+    return XXH_ERROR;
   memset(statePtr, 0, sizeof(*statePtr));
   statePtr->v[0] = seed + XXH_PRIME64_1 + XXH_PRIME64_2;
   statePtr->v[1] = seed + XXH_PRIME64_2;
@@ -3732,7 +1590,6 @@ XXH_PUBLIC_API XXH_errorcode XXH64_reset(XXH_NOESCAPE XXH64_state_t *statePtr,
   statePtr->v[3] = seed - XXH_PRIME64_1;
   return XXH_OK;
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH64_update(XXH_NOESCAPE XXH64_state_t *state,
                                           XXH_NOESCAPE const void *input,
@@ -3748,13 +1605,13 @@ XXH_PUBLIC_API XXH_errorcode XXH64_update(XXH_NOESCAPE XXH64_state_t *state,
 
     state->total_len += len;
 
-    if (state->memsize + len < 32) { 
+    if (state->memsize + len < 32) {
       XXH_memcpy(((xxh_u8 *)state->mem64) + state->memsize, input, len);
       state->memsize += (xxh_u32)len;
       return XXH_OK;
     }
 
-    if (state->memsize) { 
+    if (state->memsize) {
       XXH_memcpy(((xxh_u8 *)state->mem64) + state->memsize, input,
                  32 - state->memsize);
       state->v[0] = XXH64_round(state->v[0], XXH_readLE64(state->mem64 + 0));
@@ -3789,7 +1646,6 @@ XXH_PUBLIC_API XXH_errorcode XXH64_update(XXH_NOESCAPE XXH64_state_t *state,
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API XXH64_hash_t
 XXH64_digest(XXH_NOESCAPE const XXH64_state_t *state) {
   xxh_u64 h64;
@@ -3802,7 +1658,7 @@ XXH64_digest(XXH_NOESCAPE const XXH64_state_t *state) {
     h64 = XXH64_mergeRound(h64, state->v[2]);
     h64 = XXH64_mergeRound(h64, state->v[3]);
   } else {
-    h64 = state->v[2]  + XXH_PRIME64_5;
+    h64 = state->v[2] + XXH_PRIME64_5;
   }
 
   h64 += (xxh_u64)state->total_len;
@@ -3810,10 +1666,7 @@ XXH64_digest(XXH_NOESCAPE const XXH64_state_t *state) {
   return XXH64_finalize(h64, (const xxh_u8 *)state->mem64,
                         (size_t)state->total_len, XXH_aligned);
 }
-#endif 
-
-
-
+#endif
 
 XXH_PUBLIC_API void XXH64_canonicalFromHash(XXH_NOESCAPE XXH64_canonical_t *dst,
                                             XXH64_hash_t hash) {
@@ -3823,7 +1676,6 @@ XXH_PUBLIC_API void XXH64_canonicalFromHash(XXH_NOESCAPE XXH64_canonical_t *dst,
   XXH_memcpy(dst, &hash, sizeof(*dst));
 }
 
-
 XXH_PUBLIC_API XXH64_hash_t
 XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src) {
   return XXH_readBE64(src);
@@ -3831,36 +1683,19 @@ XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src) {
 
 #ifndef XXH_NO_XXH3
 
+#if ((defined(sun) || defined(__sun)) && __cplusplus)
 
-
-
-
-
-
-
-
-
-
-
-
-
-#if ((defined(sun) || defined(__sun)) &&                                       \
-     __cplusplus) 
-
-#define XXH_RESTRICT                                           
-#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L 
+#define XXH_RESTRICT
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #define XXH_RESTRICT restrict
 #elif (defined(__GNUC__) &&                                                    \
        ((__GNUC__ > 3) || (__GNUC__ == 3 && __GNUC_MINOR__ >= 1))) ||          \
     (defined(__clang__)) || (defined(_MSC_VER) && (_MSC_VER >= 1400)) ||       \
     (defined(__INTEL_COMPILER) && (__INTEL_COMPILER >= 1300))
 
-
-
-
 #define XXH_RESTRICT __restrict
 #else
-#define XXH_RESTRICT 
+#define XXH_RESTRICT
 #endif
 
 #if (defined(__GNUC__) && (__GNUC__ >= 3)) ||                                  \
@@ -3876,9 +1711,6 @@ XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src) {
 #ifndef XXH_HAS_INCLUDE
 #ifdef __has_include
 
-
-
-
 #define XXH_HAS_INCLUDE __has_include
 #else
 #define XXH_HAS_INCLUDE(x) 0
@@ -3892,9 +1724,8 @@ XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src) {
 #if defined(__ARM_NEON__) || defined(__ARM_NEON) ||                            \
     (defined(_M_ARM) && _M_ARM >= 7) || defined(_M_ARM64) ||                   \
     defined(_M_ARM64EC) ||                                                     \
-    (defined(__wasm_simd128__) &&                                              \
-     XXH_HAS_INCLUDE(<arm_neon.h>)) 
-#define inline __inline__           
+    (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>))
+#define inline __inline__
 #include <arm_neon.h>
 #undef inline
 #elif defined(__AVX2__)
@@ -3908,135 +1739,28 @@ XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_canonical_t *src) {
 #include <intrin.h>
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if defined(__thumb__) && !defined(__thumb2__) && defined(__ARM_ARCH_ISA_ARM)
 #warning "XXH3 is highly inefficient without ARM or Thumb-2."
 #endif
 
-
-
-
-
 #ifdef XXH_DOXYGEN
-
-
-
-
-
-
-
-
-
 
 #define XXH_VECTOR XXH_SCALAR
 
+enum XXH_VECTOR_TYPE {
+  XXH_SCALAR = 0,
+  XXH_SSE2 = 1,
 
+  XXH_AVX2 = 2,
+  XXH_AVX512 = 3,
+  XXH_NEON = 4,
 
-
-
-
-
-
-
-enum XXH_VECTOR_TYPE  {
-  XXH_SCALAR = 0, 
-  XXH_SSE2 = 1,   
-
-
-
-
-
-  XXH_AVX2 = 2,   
-  XXH_AVX512 = 3, 
-  XXH_NEON = 4,   
-
-
-
-
-  XXH_VSX = 5,    
-  XXH_SVE = 6,    
+  XXH_VSX = 5,
+  XXH_SVE = 6,
 };
-
-
-
-
-
-
-
-
 
 #define XXH_ACC_ALIGN 8
 #endif
-
 
 #ifndef XXH_DOXYGEN
 #define XXH_SCALAR 0
@@ -4048,17 +1772,13 @@ enum XXH_VECTOR_TYPE  {
 #define XXH_SVE 6
 #endif
 
-#ifndef XXH_VECTOR 
+#ifndef XXH_VECTOR
 #if defined(__ARM_FEATURE_SVE)
 #define XXH_VECTOR XXH_SVE
-#elif (defined(__ARM_NEON__) || defined(__ARM_NEON)                   \
-       || defined(_M_ARM) || defined(_M_ARM64) ||                              \
-       defined(_M_ARM64EC)                                           \
-       || (defined(__wasm_simd128__) &&                                        \
-           XXH_HAS_INCLUDE(<arm_neon.h>))          \
-       ) &&                                                                    \
-    (defined(_WIN32) || defined(__LITTLE_ENDIAN__)     \
-     ||                                                                        \
+#elif (defined(__ARM_NEON__) || defined(__ARM_NEON) || defined(_M_ARM) ||      \
+       defined(_M_ARM64) || defined(_M_ARM64EC) ||                             \
+       (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>))) &&        \
+    (defined(_WIN32) || defined(__LITTLE_ENDIAN__) ||                          \
      (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__))
 #define XXH_VECTOR XXH_NEON
 #elif defined(__AVX512F__)
@@ -4069,14 +1789,12 @@ enum XXH_VECTOR_TYPE  {
     (defined(_M_IX86_FP) && (_M_IX86_FP == 2))
 #define XXH_VECTOR XXH_SSE2
 #elif (defined(__PPC64__) && defined(__POWER8_VECTOR__)) ||                    \
-    (defined(__s390x__) && defined(__VEC__)) &&                                \
-        defined(__GNUC__) 
+    (defined(__s390x__) && defined(__VEC__)) && defined(__GNUC__)
 #define XXH_VECTOR XXH_VSX
 #else
 #define XXH_VECTOR XXH_SCALAR
 #endif
 #endif
-
 
 #if (XXH_VECTOR == XXH_SVE) && !defined(__ARM_FEATURE_SVE)
 #ifdef _MSC_VER
@@ -4088,26 +1806,22 @@ enum XXH_VECTOR_TYPE  {
 #define XXH_VECTOR XXH_SCALAR
 #endif
 
-
-
-
-
 #ifndef XXH_ACC_ALIGN
 #if defined(XXH_X86DISPATCH)
-#define XXH_ACC_ALIGN 64       
-#elif XXH_VECTOR == XXH_SCALAR 
-#define XXH_ACC_ALIGN 8
-#elif XXH_VECTOR == XXH_SSE2 
-#define XXH_ACC_ALIGN 16
-#elif XXH_VECTOR == XXH_AVX2 
-#define XXH_ACC_ALIGN 32
-#elif XXH_VECTOR == XXH_NEON 
-#define XXH_ACC_ALIGN 16
-#elif XXH_VECTOR == XXH_VSX 
-#define XXH_ACC_ALIGN 16
-#elif XXH_VECTOR == XXH_AVX512 
 #define XXH_ACC_ALIGN 64
-#elif XXH_VECTOR == XXH_SVE 
+#elif XXH_VECTOR == XXH_SCALAR
+#define XXH_ACC_ALIGN 8
+#elif XXH_VECTOR == XXH_SSE2
+#define XXH_ACC_ALIGN 16
+#elif XXH_VECTOR == XXH_AVX2
+#define XXH_ACC_ALIGN 32
+#elif XXH_VECTOR == XXH_NEON
+#define XXH_ACC_ALIGN 16
+#elif XXH_VECTOR == XXH_VSX
+#define XXH_ACC_ALIGN 16
+#elif XXH_VECTOR == XXH_AVX512
+#define XXH_ACC_ALIGN 64
+#elif XXH_VECTOR == XXH_SVE
 #define XXH_ACC_ALIGN 64
 #endif
 #endif
@@ -4124,65 +1838,22 @@ enum XXH_VECTOR_TYPE  {
 #if defined(__GNUC__) || defined(__clang__)
 #define XXH_ALIASING __attribute__((__may_alias__))
 #else
-#define XXH_ALIASING 
+#define XXH_ALIASING
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#if XXH_VECTOR == XXH_AVX2                                           \
-    && defined(__GNUC__) && !defined(__clang__)            \
-    && defined(__OPTIMIZE__) && XXH_SIZE_OPT <= 0 
+#if XXH_VECTOR == XXH_AVX2 && defined(__GNUC__) && !defined(__clang__) &&      \
+    defined(__OPTIMIZE__) && XXH_SIZE_OPT <= 0
 #pragma GCC push_options
 #pragma GCC optimize("-O2")
 #endif
 
 #if XXH_VECTOR == XXH_NEON
 
-
-
-
-
-
-
-
 typedef uint64x2_t xxh_aliasing_uint64x2_t XXH_ALIASING;
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__)
 XXH_FORCE_INLINE
-    uint64x2_t XXH_vld1q_u64(void const *ptr) 
-{
+uint64x2_t XXH_vld1q_u64(void const *ptr) {
   return *(xxh_aliasing_uint64x2_t const *)ptr;
 }
 #else
@@ -4191,25 +1862,17 @@ XXH_FORCE_INLINE uint64x2_t XXH_vld1q_u64(void const *ptr) {
 }
 #endif
 
-
-
-
-
-
-
-
-
 #if defined(__aarch64__) && defined(__GNUC__) && !defined(__clang__) &&        \
     __GNUC__ < 11
 XXH_FORCE_INLINE uint64x2_t XXH_vmlal_low_u32(uint64x2_t acc, uint32x4_t lhs,
                                               uint32x4_t rhs) {
-  
+
   __asm__("umlal   %0.2d, %1.2s, %2.2s" : "+w"(acc) : "w"(lhs), "w"(rhs));
   return acc;
 }
 XXH_FORCE_INLINE uint64x2_t XXH_vmlal_high_u32(uint64x2_t acc, uint32x4_t lhs,
                                                uint32x4_t rhs) {
-  
+
   return vmlal_high_u32(acc, lhs, rhs);
 }
 #else
@@ -4219,55 +1882,11 @@ XXH_FORCE_INLINE uint64x2_t XXH_vmlal_low_u32(uint64x2_t acc, uint32x4_t lhs,
   return vmlal_u32(acc, vget_low_u32(lhs), vget_low_u32(rhs));
 }
 
-
 XXH_FORCE_INLINE uint64x2_t XXH_vmlal_high_u32(uint64x2_t acc, uint32x4_t lhs,
                                                uint32x4_t rhs) {
   return vmlal_u32(acc, vget_high_u32(lhs), vget_high_u32(rhs));
 }
 #endif
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #ifndef XXH3_NEON_LANES
 #if (defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64) ||        \
@@ -4278,24 +1897,9 @@ XXH_FORCE_INLINE uint64x2_t XXH_vmlal_high_u32(uint64x2_t acc, uint32x4_t lhs,
 #define XXH3_NEON_LANES XXH_ACC_NB
 #endif
 #endif
-#endif 
-
-
-
-
-
-
-
-
+#endif
 
 #if XXH_VECTOR == XXH_VSX
-
-
-
-
-
-
-
 
 #pragma push_macro("bool")
 #pragma push_macro("vector")
@@ -4311,7 +1915,6 @@ XXH_FORCE_INLINE uint64x2_t XXH_vmlal_high_u32(uint64x2_t acc, uint32x4_t lhs,
 #include <altivec.h>
 #endif
 
-
 #pragma pop_macro("pixel")
 #pragma pop_macro("vector")
 #pragma pop_macro("bool")
@@ -4319,10 +1922,6 @@ XXH_FORCE_INLINE uint64x2_t XXH_vmlal_high_u32(uint64x2_t acc, uint32x4_t lhs,
 typedef __vector unsigned long long xxh_u64x2;
 typedef __vector unsigned char xxh_u8x16;
 typedef __vector unsigned xxh_u32x4;
-
-
-
-
 
 typedef xxh_u64x2 xxh_aliasing_u64x2 XXH_ALIASING;
 
@@ -4337,14 +1936,12 @@ typedef xxh_u64x2 xxh_aliasing_u64x2 XXH_ALIASING;
 #else
 #define XXH_VSX_BE 0
 #endif
-#endif 
+#endif
 
 #if XXH_VSX_BE
 #if defined(__POWER9_VECTOR__) || (defined(__clang__) && defined(__s390x__))
 #define XXH_vec_revb vec_revb
 #else
-
-
 
 XXH_FORCE_INLINE xxh_u64x2 XXH_vec_revb(xxh_u64x2 val) {
   xxh_u8x16 const vByteSwap = {0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x00,
@@ -4352,10 +1949,7 @@ XXH_FORCE_INLINE xxh_u64x2 XXH_vec_revb(xxh_u64x2 val) {
   return vec_perm(val, val, vByteSwap);
 }
 #endif
-#endif 
-
-
-
+#endif
 
 XXH_FORCE_INLINE xxh_u64x2 XXH_vec_loadu(const void *ptr) {
   xxh_u64x2 ret;
@@ -4366,12 +1960,6 @@ XXH_FORCE_INLINE xxh_u64x2 XXH_vec_loadu(const void *ptr) {
   return ret;
 }
 
-
-
-
-
-
-
 #if defined(__s390x__)
 
 #define XXH_vec_mulo vec_mulo
@@ -4379,14 +1967,9 @@ XXH_FORCE_INLINE xxh_u64x2 XXH_vec_loadu(const void *ptr) {
 #elif defined(__clang__) && XXH_HAS_BUILTIN(__builtin_altivec_vmuleuw) &&      \
     !defined(__ibmxl__)
 
-
-
-
 #define XXH_vec_mulo __builtin_altivec_vmulouw
 #define XXH_vec_mule __builtin_altivec_vmuleuw
 #else
-
-
 
 XXH_FORCE_INLINE xxh_u64x2 XXH_vec_mulo(xxh_u32x4 a, xxh_u32x4 b) {
   xxh_u64x2 result;
@@ -4398,8 +1981,8 @@ XXH_FORCE_INLINE xxh_u64x2 XXH_vec_mule(xxh_u32x4 a, xxh_u32x4 b) {
   __asm__("vmuleuw %0, %1, %2" : "=v"(result) : "v"(a), "v"(b));
   return result;
 }
-#endif 
-#endif 
+#endif
+#endif
 
 #if XXH_VECTOR == XXH_SVE
 #define ACCRND(acc, offset)                                                    \
@@ -4413,39 +1996,29 @@ XXH_FORCE_INLINE xxh_u64x2 XXH_vec_mule(xxh_u32x4 a, xxh_u32x4 b) {
     svuint64_t mul = svmad_u64_x(mask, mixed_lo, mixed_hi, swapped);           \
     acc = svadd_u64_x(mask, acc, mul);                                         \
   } while (0)
-#endif 
-
-
+#endif
 
 #if defined(XXH_NO_PREFETCH)
-#define XXH_PREFETCH(ptr) (void)(ptr) 
+#define XXH_PREFETCH(ptr) (void)(ptr)
 #else
 #if XXH_SIZE_OPT >= 1
 #define XXH_PREFETCH(ptr) (void)(ptr)
-#elif defined(_MSC_VER) &&                                                     \
-    (defined(_M_X64) ||                                                        \
-     defined(_M_IX86)) 
-#include <mmintrin.h> 
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <mmintrin.h>
 #define XXH_PREFETCH(ptr) _mm_prefetch((const char *)(ptr), _MM_HINT_T0)
 #elif defined(__GNUC__) &&                                                     \
     ((__GNUC__ >= 4) || ((__GNUC__ == 3) && (__GNUC_MINOR__ >= 1)))
-#define XXH_PREFETCH(ptr)                                                      \
-  __builtin_prefetch((ptr), 0 , 3 )
+#define XXH_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
 #else
-#define XXH_PREFETCH(ptr) (void)(ptr) 
+#define XXH_PREFETCH(ptr) (void)(ptr)
 #endif
-#endif 
+#endif
 
-
-
-
-
-#define XXH_SECRET_DEFAULT_SIZE 192 
+#define XXH_SECRET_DEFAULT_SIZE 192
 
 #if (XXH_SECRET_DEFAULT_SIZE < XXH3_SECRET_SIZE_MIN)
 #error "default keyset is not large enough"
 #endif
-
 
 XXH_ALIGN(64)
 static const xxh_u8 XXH3_kSecret[XXH_SECRET_DEFAULT_SIZE] = {
@@ -4467,33 +2040,15 @@ static const xxh_u8 XXH3_kSecret[XXH_SECRET_DEFAULT_SIZE] = {
     0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e,
 };
 
-static const xxh_u64 PRIME_MX1 = 0x165667919E3779F9ULL; 
+static const xxh_u64 PRIME_MX1 = 0x165667919E3779F9ULL;
 
-
-static const xxh_u64 PRIME_MX2 = 0x9FB21C651E98DF25ULL; 
-
-
+static const xxh_u64 PRIME_MX2 = 0x9FB21C651E98DF25ULL;
 
 #ifdef XXH_OLD_NAMES
 #define kSecret XXH3_kSecret
 #endif
 
 #ifdef XXH_DOXYGEN
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE xxh_u64 XXH_mult32to64(xxh_u64 x, xxh_u64 y) {
   return (x & 0xFFFFFFFF) * (y & 0xFFFFFFFF);
@@ -4502,39 +2057,10 @@ XXH_FORCE_INLINE xxh_u64 XXH_mult32to64(xxh_u64 x, xxh_u64 y) {
 #define XXH_mult32to64(x, y) __emulu((unsigned)(x), (unsigned)(y))
 #else
 
-
-
-
-
-
-
 #define XXH_mult32to64(x, y) ((xxh_u64)(xxh_u32)(x) * (xxh_u64)(xxh_u32)(y))
 #endif
 
-
-
-
-
-
-
-
-
-
 static XXH128_hash_t XXH_mult64to128(xxh_u64 lhs, xxh_u64 rhs) {
-  
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(__wasm__) &&         \
         defined(__SIZEOF_INT128__) ||                                          \
@@ -4545,14 +2071,6 @@ static XXH128_hash_t XXH_mult64to128(xxh_u64 lhs, xxh_u64 rhs) {
   r128.low64 = (xxh_u64)(product);
   r128.high64 = (xxh_u64)(product >> 64);
   return r128;
-
-  
-
-
-
-
-
-
 
 #elif (defined(_M_X64) || defined(_M_IA64)) && !defined(_M_ARM64EC)
 
@@ -4566,11 +2084,6 @@ static XXH128_hash_t XXH_mult64to128(xxh_u64 lhs, xxh_u64 rhs) {
   r128.high64 = product_high;
   return r128;
 
-  
-
-
-
-
 #elif defined(_M_ARM64) || defined(_M_ARM64EC)
 
 #ifndef _MSC_VER
@@ -4582,56 +2095,12 @@ static XXH128_hash_t XXH_mult64to128(xxh_u64 lhs, xxh_u64 rhs) {
   return r128;
 
 #else
-  
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  
   xxh_u64 const lo_lo = XXH_mult32to64(lhs & 0xFFFFFFFF, rhs & 0xFFFFFFFF);
   xxh_u64 const hi_lo = XXH_mult32to64(lhs >> 32, rhs & 0xFFFFFFFF);
   xxh_u64 const lo_hi = XXH_mult32to64(lhs & 0xFFFFFFFF, rhs >> 32);
   xxh_u64 const hi_hi = XXH_mult32to64(lhs >> 32, rhs >> 32);
 
-  
   xxh_u64 const cross = (lo_lo >> 32) + (hi_lo & 0xFFFFFFFF) + lo_hi;
   xxh_u64 const upper = (hi_lo >> 32) + (cross >> 32) + hi_hi;
   xxh_u64 const lower = (cross << 32) | (lo_lo & 0xFFFFFFFF);
@@ -4643,31 +2112,15 @@ static XXH128_hash_t XXH_mult64to128(xxh_u64 lhs, xxh_u64 rhs) {
 #endif
 }
 
-
-
-
-
-
-
-
-
-
-
-
 static xxh_u64 XXH3_mul128_fold64(xxh_u64 lhs, xxh_u64 rhs) {
   XXH128_hash_t product = XXH_mult64to128(lhs, rhs);
   return product.low64 ^ product.high64;
 }
 
-
 XXH_FORCE_INLINE XXH_CONSTF xxh_u64 XXH_xorshift64(xxh_u64 v64, int shift) {
   XXH_ASSERT(0 <= shift && shift < 64);
   return v64 ^ (v64 >> (shift & 63));
 }
-
-
-
-
 
 static XXH64_hash_t XXH3_avalanche(xxh_u64 h64) {
   h64 = XXH_xorshift64(h64, 37);
@@ -4676,13 +2129,8 @@ static XXH64_hash_t XXH3_avalanche(xxh_u64 h64) {
   return h64;
 }
 
-
-
-
-
-
 static XXH64_hash_t XXH3_rrmxmx(xxh_u64 h64, xxh_u64 len) {
-  
+
   h64 ^= XXH_rotl64(h64, 49) ^ XXH_rotl64(h64, 24);
   h64 *= PRIME_MX2;
   h64 ^= (h64 >> 35) + len;
@@ -4690,51 +2138,14 @@ static XXH64_hash_t XXH3_rrmxmx(xxh_u64 h64, xxh_u64 len) {
   return XXH_xorshift64(h64, 28);
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_FORCE_INLINE XXH_PUREF XXH64_hash_t XXH3_len_1to3_64b(const xxh_u8 *input,
                                                           size_t len,
                                                           const xxh_u8 *secret,
                                                           XXH64_hash_t seed) {
   XXH_ASSERT(input != NULL);
   XXH_ASSERT(1 <= len && len <= 3);
-  if (secret == NULL) return 0;
-  
-
-
-
+  if (secret == NULL)
+    return 0;
 
   {
     xxh_u8 const c1 = input[0];
@@ -4805,53 +2216,11 @@ XXH_FORCE_INLINE XXH_PUREF XXH64_hash_t XXH3_len_0to16_64b(const xxh_u8 *input,
   }
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_FORCE_INLINE xxh_u64 XXH3_mix16B(const xxh_u8 *XXH_RESTRICT input,
                                      const xxh_u8 *XXH_RESTRICT secret,
                                      xxh_u64 seed64) {
-#if defined(__GNUC__) && !defined(__clang__)               \
-    && defined(__i386__) && defined(__SSE2__)                  \
-    &&                                                                         \
-    !defined(XXH_ENABLE_AUTOVECTORIZE) 
-  
-
-
-
-
-
-
-
-
-
-
-
-
-
+#if defined(__GNUC__) && !defined(__clang__) && defined(__i386__) &&           \
+    defined(__SSE2__) && !defined(XXH_ENABLE_AUTOVECTORIZE)
 
   XXH_COMPILER_GUARD(seed64);
 #endif
@@ -4863,7 +2232,6 @@ XXH_FORCE_INLINE xxh_u64 XXH3_mix16B(const xxh_u8 *XXH_RESTRICT input,
   }
 }
 
-
 XXH_FORCE_INLINE XXH_PUREF XXH64_hash_t XXH3_len_17to128_64b(
     const xxh_u8 *XXH_RESTRICT input, size_t len,
     const xxh_u8 *XXH_RESTRICT secret, size_t secretSize, XXH64_hash_t seed) {
@@ -4874,7 +2242,7 @@ XXH_FORCE_INLINE XXH_PUREF XXH64_hash_t XXH3_len_17to128_64b(
   {
     xxh_u64 acc = len * XXH_PRIME64_1;
 #if XXH_SIZE_OPT >= 1
-    
+
     unsigned int i = (unsigned int)(len - 1) / 32;
     do {
       acc += XXH3_mix16B(input + 16 * i, secret + 32 * i, seed);
@@ -4920,41 +2288,18 @@ XXH_NO_INLINE XXH_PUREF XXH64_hash_t XXH3_len_129to240_64b(
     for (i = 0; i < 8; i++) {
       acc += XXH3_mix16B(input + (16 * i), secret + (16 * i), seed);
     }
-    
+
     acc_end = XXH3_mix16B(
         input + len - 16,
         secret + XXH3_SECRET_SIZE_MIN - XXH3_MIDSIZE_LASTOFFSET, seed);
     XXH_ASSERT(nbRounds >= 8);
     acc = XXH3_avalanche(acc);
-#if defined(__clang__)                                              \
-    && (defined(__ARM_NEON) || defined(__ARM_NEON__))                \
-    && !defined(XXH_ENABLE_AUTOVECTORIZE)             
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#if defined(__clang__) && (defined(__ARM_NEON) || defined(__ARM_NEON__)) &&    \
+    !defined(XXH_ENABLE_AUTOVECTORIZE)
 
 #pragma clang loop vectorize(disable)
 #endif
     for (i = 8; i < nbRounds; i++) {
-      
-
-
 
       XXH_COMPILER_GUARD(acc);
       acc_end +=
@@ -4965,11 +2310,8 @@ XXH_NO_INLINE XXH_PUREF XXH64_hash_t XXH3_len_129to240_64b(
   }
 }
 
-
-
 #define XXH_STRIPE_LEN 64
-#define XXH_SECRET_CONSUME_RATE                                                \
-  8 
+#define XXH_SECRET_CONSUME_RATE 8
 #define XXH_ACC_NB (XXH_STRIPE_LEN / sizeof(xxh_u64))
 
 #ifdef XXH_OLD_NAMES
@@ -4986,18 +2328,8 @@ XXH_NO_INLINE XXH_PUREF XXH64_hash_t XXH3_len_129to240_64b(
 #else
 #define XXH_PREFETCH_DIST 384
 #endif
-#endif 
-#endif 
-
-
-
-
-
-
-
-
-
-
+#endif
+#endif
 
 #define XXH3_ACCUMULATE_TEMPLATE(name)                                         \
   void XXH3_accumulate_##name(                                                 \
@@ -5018,50 +2350,20 @@ XXH_FORCE_INLINE void XXH_writeLE64(void *dst, xxh_u64 v64) {
   XXH_memcpy(dst, &v64, sizeof(v64));
 }
 
-
-
-
-
-
 #if !defined(__VMS) &&                                                         \
     (defined(__cplusplus) ||                                                   \
-     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L) ))
+     (defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 199901L)))
 typedef int64_t xxh_i64;
 #else
 
 typedef long long xxh_i64;
 #endif
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #if (XXH_VECTOR == XXH_AVX512) ||                                              \
     (defined(XXH_DISPATCH_AVX512) && XXH_DISPATCH_AVX512 != 0)
 
 #ifndef XXH_TARGET_AVX512
-#define XXH_TARGET_AVX512 
+#define XXH_TARGET_AVX512
 #endif
 
 XXH_FORCE_INLINE XXH_TARGET_AVX512 void
@@ -5073,48 +2375,25 @@ XXH3_accumulate_512_avx512(void *XXH_RESTRICT acc,
   XXH_STATIC_ASSERT(XXH_STRIPE_LEN == sizeof(__m512i));
 
   {
-    
+
     __m512i const data_vec = _mm512_loadu_si512(input);
-    
+
     __m512i const key_vec = _mm512_loadu_si512(secret);
-    
+
     __m512i const data_key = _mm512_xor_si512(data_vec, key_vec);
-    
+
     __m512i const data_key_lo = _mm512_srli_epi64(data_key, 32);
-    
+
     __m512i const product = _mm512_mul_epu32(data_key, data_key_lo);
-    
+
     __m512i const data_swap =
         _mm512_shuffle_epi32(data_vec, (_MM_PERM_ENUM)_MM_SHUFFLE(1, 0, 3, 2));
     __m512i const sum = _mm512_add_epi64(*xacc, data_swap);
-    
+
     *xacc = _mm512_add_epi64(product, sum);
   }
 }
 XXH_FORCE_INLINE XXH_TARGET_AVX512 XXH3_ACCUMULATE_TEMPLATE(avx512)
-
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     XXH_FORCE_INLINE XXH_TARGET_AVX512
     void XXH3_scrambleAcc_avx512(void *XXH_RESTRICT acc,
@@ -5125,15 +2404,13 @@ XXH_FORCE_INLINE XXH_TARGET_AVX512 XXH3_ACCUMULATE_TEMPLATE(avx512)
     __m512i *const xacc = (__m512i *)acc;
     const __m512i prime32 = _mm512_set1_epi32((int)XXH_PRIME32_1);
 
-    
     __m512i const acc_vec = *xacc;
     __m512i const shifted = _mm512_srli_epi64(acc_vec, 47);
-    
-    __m512i const key_vec = _mm512_loadu_si512(secret);
-    __m512i const data_key = _mm512_ternarylogic_epi32(
-        key_vec, acc_vec, shifted, 0x96 );
 
-    
+    __m512i const key_vec = _mm512_loadu_si512(secret);
+    __m512i const data_key =
+        _mm512_ternarylogic_epi32(key_vec, acc_vec, shifted, 0x96);
+
     __m512i const data_key_hi = _mm512_srli_epi64(data_key, 32);
     __m512i const prod_lo = _mm512_mul_epu32(data_key, prime32);
     __m512i const prod_hi = _mm512_mul_epu32(data_key_hi, prime32);
@@ -5156,7 +2433,7 @@ XXH3_initCustomSecret_avx512(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     const __m512i *const src = (const __m512i *)((const void *)XXH3_kSecret);
     __m512i *const dest = (__m512i *)customSecret;
     int i;
-    XXH_ASSERT(((size_t)src & 63) == 0); 
+    XXH_ASSERT(((size_t)src & 63) == 0);
     XXH_ASSERT(((size_t)dest & 63) == 0);
     for (i = 0; i < nbRounds; ++i) {
       dest[i] = _mm512_add_epi64(_mm512_load_si512(src + i), seed);
@@ -5170,7 +2447,7 @@ XXH3_initCustomSecret_avx512(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     (defined(XXH_DISPATCH_AVX2) && XXH_DISPATCH_AVX2 != 0)
 
 #ifndef XXH_TARGET_AVX2
-#define XXH_TARGET_AVX2 
+#define XXH_TARGET_AVX2
 #endif
 
 XXH_FORCE_INLINE XXH_TARGET_AVX2 void
@@ -5179,31 +2456,28 @@ XXH3_accumulate_512_avx2(void *XXH_RESTRICT acc, const void *XXH_RESTRICT input,
   XXH_ASSERT((((size_t)acc) & 31) == 0);
   {
     __m256i *const xacc = (__m256i *)acc;
-    
-
 
     const __m256i *const xinput = (const __m256i *)input;
-    
 
     const __m256i *const xsecret = (const __m256i *)secret;
 
     size_t i;
     for (i = 0; i < XXH_STRIPE_LEN / sizeof(__m256i); i++) {
-      
+
       __m256i const data_vec = _mm256_loadu_si256(xinput + i);
-      
+
       __m256i const key_vec = _mm256_loadu_si256(xsecret + i);
-      
+
       __m256i const data_key = _mm256_xor_si256(data_vec, key_vec);
-      
+
       __m256i const data_key_lo = _mm256_srli_epi64(data_key, 32);
-      
+
       __m256i const product = _mm256_mul_epu32(data_key, data_key_lo);
-      
+
       __m256i const data_swap =
           _mm256_shuffle_epi32(data_vec, _MM_SHUFFLE(1, 0, 3, 2));
       __m256i const sum = _mm256_add_epi64(xacc[i], data_swap);
-      
+
       xacc[i] = _mm256_add_epi64(product, sum);
     }
   }
@@ -5216,22 +2490,20 @@ XXH_FORCE_INLINE XXH_TARGET_AVX2 XXH3_ACCUMULATE_TEMPLATE(avx2)
   XXH_ASSERT((((size_t)acc) & 31) == 0);
   {
     __m256i *const xacc = (__m256i *)acc;
-    
 
     const __m256i *const xsecret = (const __m256i *)secret;
     const __m256i prime32 = _mm256_set1_epi32((int)XXH_PRIME32_1);
 
     size_t i;
     for (i = 0; i < XXH_STRIPE_LEN / sizeof(__m256i); i++) {
-      
+
       __m256i const acc_vec = xacc[i];
       __m256i const shifted = _mm256_srli_epi64(acc_vec, 47);
       __m256i const data_vec = _mm256_xor_si256(acc_vec, shifted);
-      
+
       __m256i const key_vec = _mm256_loadu_si256(xsecret + i);
       __m256i const data_key = _mm256_xor_si256(data_vec, key_vec);
 
-      
       __m256i const data_key_hi = _mm256_srli_epi64(data_key, 32);
       __m256i const prod_lo = _mm256_mul_epu32(data_key, prime32);
       __m256i const prod_hi = _mm256_mul_epu32(data_key_hi, prime32);
@@ -5256,17 +2528,12 @@ XXH3_initCustomSecret_avx2(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     __m256i *dest = (__m256i *)customSecret;
 
 #if defined(__GNUC__) || defined(__clang__)
-    
-
-
-
 
     XXH_COMPILER_GUARD(dest);
 #endif
-    XXH_ASSERT(((size_t)src & 31) == 0); 
+    XXH_ASSERT(((size_t)src & 31) == 0);
     XXH_ASSERT(((size_t)dest & 31) == 0);
 
-    
     dest[0] = _mm256_add_epi64(_mm256_load_si256(src + 0), seed);
     dest[1] = _mm256_add_epi64(_mm256_load_si256(src + 1), seed);
     dest[2] = _mm256_add_epi64(_mm256_load_si256(src + 2), seed);
@@ -5278,45 +2545,42 @@ XXH3_initCustomSecret_avx2(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
 
 #endif
 
-
 #if (XXH_VECTOR == XXH_SSE2) || defined(XXH_X86DISPATCH)
 
 #ifndef XXH_TARGET_SSE2
-#define XXH_TARGET_SSE2 
+#define XXH_TARGET_SSE2
 #endif
 
 XXH_FORCE_INLINE XXH_TARGET_SSE2 void
 XXH3_accumulate_512_sse2(void *XXH_RESTRICT acc, const void *XXH_RESTRICT input,
                          const void *XXH_RESTRICT secret) {
-  
+
   XXH_ASSERT((((size_t)acc) & 15) == 0);
   {
     __m128i *const xacc = (__m128i *)acc;
-    
 
     const __m128i *const xinput = (const __m128i *)input;
-    
 
     const __m128i *const xsecret = (const __m128i *)secret;
 
     size_t i;
     for (i = 0; i < XXH_STRIPE_LEN / sizeof(__m128i); i++) {
-      
+
       __m128i const data_vec = _mm_loadu_si128(xinput + i);
-      
+
       __m128i const key_vec = _mm_loadu_si128(xsecret + i);
-      
+
       __m128i const data_key = _mm_xor_si128(data_vec, key_vec);
-      
+
       __m128i const data_key_lo =
           _mm_shuffle_epi32(data_key, _MM_SHUFFLE(0, 3, 0, 1));
-      
+
       __m128i const product = _mm_mul_epu32(data_key, data_key_lo);
-      
+
       __m128i const data_swap =
           _mm_shuffle_epi32(data_vec, _MM_SHUFFLE(1, 0, 3, 2));
       __m128i const sum = _mm_add_epi64(xacc[i], data_swap);
-      
+
       xacc[i] = _mm_add_epi64(product, sum);
     }
   }
@@ -5329,22 +2593,20 @@ XXH_FORCE_INLINE XXH_TARGET_SSE2 XXH3_ACCUMULATE_TEMPLATE(sse2)
   XXH_ASSERT((((size_t)acc) & 15) == 0);
   {
     __m128i *const xacc = (__m128i *)acc;
-    
 
     const __m128i *const xsecret = (const __m128i *)secret;
     const __m128i prime32 = _mm_set1_epi32((int)XXH_PRIME32_1);
 
     size_t i;
     for (i = 0; i < XXH_STRIPE_LEN / sizeof(__m128i); i++) {
-      
+
       __m128i const acc_vec = xacc[i];
       __m128i const shifted = _mm_srli_epi64(acc_vec, 47);
       __m128i const data_vec = _mm_xor_si128(acc_vec, shifted);
-      
+
       __m128i const key_vec = _mm_loadu_si128(xsecret + i);
       __m128i const data_key = _mm_xor_si128(data_vec, key_vec);
 
-      
       __m128i const data_key_hi =
           _mm_shuffle_epi32(data_key, _MM_SHUFFLE(0, 3, 0, 1));
       __m128i const prod_lo = _mm_mul_epu32(data_key, prime32);
@@ -5362,7 +2624,7 @@ XXH3_initCustomSecret_sse2(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     int const nbRounds = XXH_SECRET_DEFAULT_SIZE / sizeof(__m128i);
 
 #if defined(_MSC_VER) && defined(_M_IX86) && _MSC_VER < 1900
-    
+
     XXH_ALIGN(16)
     const xxh_i64 seed64x2[2] = {(xxh_i64)seed64, (xxh_i64)(0U - seed64)};
     __m128i const seed = _mm_load_si128((__m128i const *)seed64x2);
@@ -5375,14 +2637,10 @@ XXH3_initCustomSecret_sse2(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     const void *const src16 = XXH3_kSecret;
     __m128i *dst16 = (__m128i *)customSecret;
 #if defined(__GNUC__) || defined(__clang__)
-    
-
-
-
 
     XXH_COMPILER_GUARD(dst16);
 #endif
-    XXH_ASSERT(((size_t)src16 & 15) == 0); 
+    XXH_ASSERT(((size_t)src16 & 15) == 0);
     XXH_ASSERT(((size_t)dst16 & 15) == 0);
 
     for (i = 0; i < nbRounds; ++i) {
@@ -5396,7 +2654,6 @@ XXH3_initCustomSecret_sse2(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
 
 #if (XXH_VECTOR == XXH_NEON)
 
-
 XXH_FORCE_INLINE void XXH3_scalarRound(void *XXH_RESTRICT acc,
                                        void const *XXH_RESTRICT input,
                                        void const *XXH_RESTRICT secret,
@@ -5406,154 +2663,80 @@ XXH_FORCE_INLINE void XXH3_scalarScrambleRound(void *XXH_RESTRICT acc,
                                                void const *XXH_RESTRICT secret,
                                                size_t lane);
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_FORCE_INLINE void
 XXH3_accumulate_512_neon(void *XXH_RESTRICT acc, const void *XXH_RESTRICT input,
                          const void *XXH_RESTRICT secret) {
   XXH_ASSERT((((size_t)acc) & 15) == 0);
   XXH_STATIC_ASSERT(XXH3_NEON_LANES > 0 && XXH3_NEON_LANES <= XXH_ACC_NB &&
                     XXH3_NEON_LANES % 2 == 0);
-  { 
+  {
     xxh_aliasing_uint64x2_t *const xacc = (xxh_aliasing_uint64x2_t *)acc;
-    
 
     uint8_t const *xinput = (const uint8_t *)input;
     uint8_t const *xsecret = (const uint8_t *)secret;
 
     size_t i;
 #ifdef __wasm_simd128__
-    
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     XXH_COMPILER_GUARD(xsecret);
 #endif
-    
+
     for (i = XXH3_NEON_LANES; i < XXH_ACC_NB; i++) {
       XXH3_scalarRound(acc, input, secret, i);
     }
     i = 0;
-    
+
     for (; i + 1 < XXH3_NEON_LANES / 2; i += 2) {
-      
+
       uint64x2_t data_vec_1 = XXH_vld1q_u64(xinput + (i * 16));
       uint64x2_t data_vec_2 = XXH_vld1q_u64(xinput + ((i + 1) * 16));
-      
+
       uint64x2_t key_vec_1 = XXH_vld1q_u64(xsecret + (i * 16));
       uint64x2_t key_vec_2 = XXH_vld1q_u64(xsecret + ((i + 1) * 16));
-      
+
       uint64x2_t data_swap_1 = vextq_u64(data_vec_1, data_vec_1, 1);
       uint64x2_t data_swap_2 = vextq_u64(data_vec_2, data_vec_2, 1);
-      
+
       uint64x2_t data_key_1 = veorq_u64(data_vec_1, key_vec_1);
       uint64x2_t data_key_2 = veorq_u64(data_vec_2, key_vec_2);
 
-      
-
-
-
-
-
-
-
-
-
-
-
-
       uint32x4x2_t unzipped = vuzpq_u32(vreinterpretq_u32_u64(data_key_1),
                                         vreinterpretq_u32_u64(data_key_2));
-      
+
       uint32x4_t data_key_lo = unzipped.val[0];
-      
+
       uint32x4_t data_key_hi = unzipped.val[1];
-      
-
-
-
-
-
-
 
       uint64x2_t sum_1 =
           XXH_vmlal_low_u32(data_swap_1, data_key_lo, data_key_hi);
       uint64x2_t sum_2 =
           XXH_vmlal_high_u32(data_swap_2, data_key_lo, data_key_hi);
-      
-
-
-
-
-
-
-
-
-
-
 
       XXH_COMPILER_GUARD_CLANG_NEON(sum_1);
       XXH_COMPILER_GUARD_CLANG_NEON(sum_2);
-      
+
       xacc[i] = vaddq_u64(xacc[i], sum_1);
       xacc[i + 1] = vaddq_u64(xacc[i + 1], sum_2);
     }
-    
+
     for (; i < XXH3_NEON_LANES / 2; i++) {
-      
+
       uint64x2_t data_vec = XXH_vld1q_u64(xinput + (i * 16));
-      
+
       uint64x2_t key_vec = XXH_vld1q_u64(xsecret + (i * 16));
-      
+
       uint64x2_t data_swap = vextq_u64(data_vec, data_vec, 1);
-      
+
       uint64x2_t data_key = veorq_u64(data_vec, key_vec);
-      
-      
+
       uint32x2_t data_key_lo = vmovn_u64(data_key);
-      
+
       uint32x2_t data_key_hi = vshrn_n_u64(data_key, 32);
-      
+
       uint64x2_t sum = vmlal_u32(data_swap, data_key_lo, data_key_hi);
-      
+
       XXH_COMPILER_GUARD_CLANG_NEON(sum);
-      
+
       xacc[i] = vaddq_u64(xacc[i], sum);
     }
   }
@@ -5570,49 +2753,36 @@ XXH_FORCE_INLINE XXH3_ACCUMULATE_TEMPLATE(neon)
     uint8_t const *xsecret = (uint8_t const *)secret;
 
     size_t i;
-    
+
 #ifndef __wasm_simd128__
-    
+
     uint32x2_t const kPrimeLo = vdup_n_u32(XXH_PRIME32_1);
-    
+
     uint32x4_t const kPrimeHi =
         vreinterpretq_u32_u64(vdupq_n_u64((xxh_u64)XXH_PRIME32_1 << 32));
 #endif
 
-    
     for (i = XXH3_NEON_LANES; i < XXH_ACC_NB; i++) {
       XXH3_scalarScrambleRound(acc, secret, i);
     }
     for (i = 0; i < XXH3_NEON_LANES / 2; i++) {
-      
+
       uint64x2_t acc_vec = xacc[i];
       uint64x2_t shifted = vshrq_n_u64(acc_vec, 47);
       uint64x2_t data_vec = veorq_u64(acc_vec, shifted);
 
-      
       uint64x2_t key_vec = XXH_vld1q_u64(xsecret + (i * 16));
       uint64x2_t data_key = veorq_u64(data_vec, key_vec);
-      
+
 #ifdef __wasm_simd128__
-      
 
       xacc[i] = data_key * XXH_PRIME32_1;
 #else
-      
-
-
-
-
-
-
-
-
-
 
       uint32x4_t prod_hi = vmulq_u32(vreinterpretq_u32_u64(data_key), kPrimeHi);
-      
+
       uint32x2_t data_key_lo = vmovn_u64(data_key);
-      
+
       xacc[i] =
           vmlal_u32(vreinterpretq_u64_u32(prod_hi), data_key_lo, kPrimeLo);
 #endif
@@ -5626,30 +2796,26 @@ XXH_FORCE_INLINE XXH3_ACCUMULATE_TEMPLATE(neon)
 XXH_FORCE_INLINE void XXH3_accumulate_512_vsx(void *XXH_RESTRICT acc,
                                               const void *XXH_RESTRICT input,
                                               const void *XXH_RESTRICT secret) {
-  
+
   xxh_aliasing_u64x2 *const xacc = (xxh_aliasing_u64x2 *)acc;
-  xxh_u8 const *const xinput =
-      (xxh_u8 const *)input; 
-  xxh_u8 const *const xsecret =
-      (xxh_u8 const *)secret; 
+  xxh_u8 const *const xinput = (xxh_u8 const *)input;
+  xxh_u8 const *const xsecret = (xxh_u8 const *)secret;
   xxh_u64x2 const v32 = {32, 32};
   size_t i;
   for (i = 0; i < XXH_STRIPE_LEN / sizeof(xxh_u64x2); i++) {
-    
+
     xxh_u64x2 const data_vec = XXH_vec_loadu(xinput + 16 * i);
-    
+
     xxh_u64x2 const key_vec = XXH_vec_loadu(xsecret + 16 * i);
     xxh_u64x2 const data_key = data_vec ^ key_vec;
-    
+
     xxh_u32x4 const shuffled = (xxh_u32x4)vec_rl(data_key, v32);
-    
 
     xxh_u64x2 const product = XXH_vec_mulo((xxh_u32x4)data_key, shuffled);
-    
+
     xxh_u64x2 acc_vec = xacc[i];
     acc_vec += product;
 
-    
 #ifdef __s390x__
     acc_vec += vec_permi(data_vec, data_vec, 2);
 #else
@@ -5668,26 +2834,22 @@ XXH_FORCE_INLINE XXH3_ACCUMULATE_TEMPLATE(vsx)
   {
     xxh_aliasing_u64x2 *const xacc = (xxh_aliasing_u64x2 *)acc;
     const xxh_u8 *const xsecret = (const xxh_u8 *)secret;
-    
+
     xxh_u64x2 const v32 = {32, 32};
     xxh_u64x2 const v47 = {47, 47};
     xxh_u32x4 const prime = {XXH_PRIME32_1, XXH_PRIME32_1, XXH_PRIME32_1,
                              XXH_PRIME32_1};
     size_t i;
     for (i = 0; i < XXH_STRIPE_LEN / sizeof(xxh_u64x2); i++) {
-      
+
       xxh_u64x2 const acc_vec = xacc[i];
       xxh_u64x2 const data_vec = acc_vec ^ (acc_vec >> v47);
 
-      
       xxh_u64x2 const key_vec = XXH_vec_loadu(xsecret + 16 * i);
       xxh_u64x2 const data_key = data_vec ^ key_vec;
 
-      
-      
-
       xxh_u64x2 const prod_even = XXH_vec_mule((xxh_u32x4)data_key, prime);
-      
+
       xxh_u64x2 const prod_odd = XXH_vec_mulo((xxh_u32x4)data_key, prime);
       xacc[i] = prod_odd + (prod_even << v32);
     }
@@ -5711,7 +2873,7 @@ XXH_FORCE_INLINE void XXH3_accumulate_512_sve(void *XXH_RESTRICT acc,
     svuint64_t vacc = svld1_u64(mask, xacc);
     ACCRND(vacc, 0);
     svst1_u64(mask, xacc, vacc);
-  } else if (element_count == 2) { 
+  } else if (element_count == 2) {
     svbool_t mask = svptrue_pat_b64(SV_VL2);
     svuint64_t acc0 = svld1_u64(mask, xacc + 0);
     svuint64_t acc1 = svld1_u64(mask, xacc + 2);
@@ -5750,7 +2912,7 @@ XXH_FORCE_INLINE void XXH3_accumulate_sve(xxh_u64 *XXH_RESTRICT acc,
       svbool_t mask = svptrue_pat_b64(SV_VL8);
       svuint64_t vacc = svld1_u64(mask, xacc + 0);
       do {
-        
+
         svprfd(mask, xinput + 128, SV_PLDL1STRM);
         ACCRND(vacc, 0);
         xinput += 8;
@@ -5759,7 +2921,7 @@ XXH_FORCE_INLINE void XXH3_accumulate_sve(xxh_u64 *XXH_RESTRICT acc,
       } while (nbStripes != 0);
 
       svst1_u64(mask, xacc + 0, vacc);
-    } else if (element_count == 2) { 
+    } else if (element_count == 2) {
       svbool_t mask = svptrue_pat_b64(SV_VL2);
       svuint64_t acc0 = svld1_u64(mask, xacc + 0);
       svuint64_t acc1 = svld1_u64(mask, xacc + 2);
@@ -5801,27 +2963,12 @@ XXH_FORCE_INLINE void XXH3_accumulate_sve(xxh_u64 *XXH_RESTRICT acc,
 
 #endif
 
-
-
 #if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE xxh_u64 XXH_mult32to64_add64(xxh_u64 lhs, xxh_u64 rhs,
                                               xxh_u64 acc) {
   xxh_u64 ret;
-  
+
   __asm__("umaddl %x0, %w1, %w2, %x3"
           : "=r"(ret)
           : "r"(lhs), "r"(rhs), "r"(acc));
@@ -5833,13 +2980,6 @@ XXH_FORCE_INLINE xxh_u64 XXH_mult32to64_add64(xxh_u64 lhs, xxh_u64 rhs,
   return XXH_mult32to64((xxh_u32)lhs, (xxh_u32)rhs) + acc;
 }
 #endif
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE void XXH3_scalarRound(void *XXH_RESTRICT acc,
                                        void const *XXH_RESTRICT input,
@@ -5853,28 +2993,20 @@ XXH_FORCE_INLINE void XXH3_scalarRound(void *XXH_RESTRICT acc,
   {
     xxh_u64 const data_val = XXH_readLE64(xinput + lane * 8);
     xxh_u64 const data_key = data_val ^ XXH_readLE64(xsecret + lane * 8);
-    xacc[lane ^ 1] += data_val; 
-    xacc[lane] = XXH_mult32to64_add64(data_key ,
-                                      data_key >> 32, xacc[lane]);
+    xacc[lane ^ 1] += data_val;
+    xacc[lane] = XXH_mult32to64_add64(data_key, data_key >> 32, xacc[lane]);
   }
 }
-
-
-
-
 
 XXH_FORCE_INLINE void
 XXH3_accumulate_512_scalar(void *XXH_RESTRICT acc,
                            const void *XXH_RESTRICT input,
                            const void *XXH_RESTRICT secret) {
   size_t i;
-  
 
 #if defined(__GNUC__) && !defined(__clang__) &&                                \
     (defined(__arm__) || defined(__thumb2__)) &&                               \
-    defined(                                                                   \
-        __ARM_FEATURE_UNALIGNED)    \
-    && XXH_SIZE_OPT <= 0
+    defined(__ARM_FEATURE_UNALIGNED) && XXH_SIZE_OPT <= 0
 #pragma GCC unroll 8
 #endif
   for (i = 0; i < XXH_ACC_NB; i++) {
@@ -5883,20 +3015,12 @@ XXH3_accumulate_512_scalar(void *XXH_RESTRICT acc,
 }
 XXH_FORCE_INLINE XXH3_ACCUMULATE_TEMPLATE(scalar)
 
-    
-
-
-
-
-
-
     XXH_FORCE_INLINE
     void XXH3_scalarScrambleRound(void *XXH_RESTRICT acc,
                                   void const *XXH_RESTRICT secret,
                                   size_t lane) {
-  xxh_u64 *const xacc = (xxh_u64 *)acc; 
-  const xxh_u8 *const xsecret =
-      (const xxh_u8 *)secret; 
+  xxh_u64 *const xacc = (xxh_u64 *)acc;
+  const xxh_u8 *const xsecret = (const xxh_u8 *)secret;
   XXH_ASSERT((((size_t)acc) & (XXH_ACC_ALIGN - 1)) == 0);
   XXH_ASSERT(lane < XXH_ACC_NB);
   {
@@ -5909,10 +3033,6 @@ XXH_FORCE_INLINE XXH3_ACCUMULATE_TEMPLATE(scalar)
   }
 }
 
-
-
-
-
 XXH_FORCE_INLINE void XXH3_scrambleAcc_scalar(void *XXH_RESTRICT acc,
                                               const void *XXH_RESTRICT secret) {
   size_t i;
@@ -5923,46 +3043,11 @@ XXH_FORCE_INLINE void XXH3_scrambleAcc_scalar(void *XXH_RESTRICT acc,
 
 XXH_FORCE_INLINE void
 XXH3_initCustomSecret_scalar(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
-  
-
-
-
 
   const xxh_u8 *kSecretPtr = XXH3_kSecret;
   XXH_STATIC_ASSERT((XXH_SECRET_DEFAULT_SIZE & 15) == 0);
 
 #if defined(__GNUC__) && defined(__aarch64__)
-  
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   XXH_COMPILER_GUARD(kSecretPtr);
 #endif
@@ -5970,11 +3055,6 @@ XXH3_initCustomSecret_scalar(void *XXH_RESTRICT customSecret, xxh_u64 seed64) {
     int const nbRounds = XXH_SECRET_DEFAULT_SIZE / 16;
     int i;
     for (i = 0; i < nbRounds; i++) {
-      
-
-
-
-
 
       xxh_u64 lo = XXH_readLE64(kSecretPtr + 16 * i) + seed64;
       xxh_u64 hi = XXH_readLE64(kSecretPtr + 16 * i + 8) - seed64;
@@ -6031,7 +3111,7 @@ typedef void (*XXH3_f_initCustomSecret)(void *XXH_RESTRICT, xxh_u64);
 #define XXH3_scrambleAcc XXH3_scrambleAcc_scalar
 #define XXH3_initCustomSecret XXH3_initCustomSecret_scalar
 
-#else 
+#else
 
 #define XXH3_accumulate_512 XXH3_accumulate_512_scalar
 #define XXH3_accumulate XXH3_accumulate_scalar
@@ -6040,7 +3120,7 @@ typedef void (*XXH3_f_initCustomSecret)(void *XXH_RESTRICT, xxh_u64);
 
 #endif
 
-#if XXH_SIZE_OPT >= 1 
+#if XXH_SIZE_OPT >= 1
 #undef XXH3_initCustomSecret
 #define XXH3_initCustomSecret XXH3_initCustomSecret_scalar
 #endif
@@ -6063,7 +3143,6 @@ XXH_FORCE_INLINE void XXH3_hashLong_internal_loop(
     f_scramble(acc, secret + secretSize - XXH_STRIPE_LEN);
   }
 
-  
   XXH_ASSERT(len > XXH_STRIPE_LEN);
   {
     size_t const nbStripes =
@@ -6071,11 +3150,9 @@ XXH_FORCE_INLINE void XXH3_hashLong_internal_loop(
     XXH_ASSERT(nbStripes <= (secretSize / XXH_SECRET_CONSUME_RATE));
     f_acc(acc, input + nb_blocks * block_len, secret, nbStripes);
 
-    
     {
       const xxh_u8 *const p = input + len - XXH_STRIPE_LEN;
-#define XXH_SECRET_LASTACC_START                                               \
-  7 
+#define XXH_SECRET_LASTACC_START 7
       XXH3_accumulate_512(acc, p,
                           secret + secretSize - XXH_STRIPE_LEN -
                               XXH_SECRET_LASTACC_START);
@@ -6097,17 +3174,9 @@ static XXH64_hash_t XXH3_mergeAccs(const xxh_u64 *XXH_RESTRICT acc,
 
   for (i = 0; i < 4; i++) {
     result64 += XXH3_mix2Accs(acc + 2 * i, secret + 16 * i);
-#if defined(__clang__)                                              \
-    && (defined(__arm__) || defined(__thumb__))                     \
-    && (defined(__ARM_NEON) || defined(__ARM_NEON__))                \
-    && !defined(XXH_ENABLE_AUTOVECTORIZE)             
-    
-
-
-
-
-
-
+#if defined(__clang__) && (defined(__arm__) || defined(__thumb__)) &&          \
+    (defined(__ARM_NEON) || defined(__ARM_NEON__)) &&                          \
+    !defined(XXH_ENABLE_AUTOVECTORIZE)
 
     XXH_COMPILER_GUARD(result64);
 #endif
@@ -6129,22 +3198,14 @@ XXH_FORCE_INLINE XXH64_hash_t XXH3_hashLong_64b_internal(
                               (const xxh_u8 *)secret, secretSize, f_acc,
                               f_scramble);
 
-  
   XXH_STATIC_ASSERT(sizeof(acc) == 64);
-  
+
 #define XXH_SECRET_MERGEACCS_START 11
   XXH_ASSERT(secretSize >= sizeof(acc) + XXH_SECRET_MERGEACCS_START);
   return XXH3_mergeAccs(acc,
                         (const xxh_u8 *)secret + XXH_SECRET_MERGEACCS_START,
                         (xxh_u64)len * XXH_PRIME64_1);
 }
-
-
-
-
-
-
-
 
 XXH3_WITH_SECRET_INLINE XXH64_hash_t XXH3_hashLong_64b_withSecret(
     const void *XXH_RESTRICT input, size_t len, XXH64_hash_t seed64,
@@ -6153,13 +3214,6 @@ XXH3_WITH_SECRET_INLINE XXH64_hash_t XXH3_hashLong_64b_withSecret(
   return XXH3_hashLong_64b_internal(input, len, secret, secretLen,
                                     XXH3_accumulate, XXH3_scrambleAcc);
 }
-
-
-
-
-
-
-
 
 XXH_NO_INLINE XXH_PUREF XXH64_hash_t XXH3_hashLong_64b_default(
     const void *XXH_RESTRICT input, size_t len, XXH64_hash_t seed64,
@@ -6171,17 +3225,6 @@ XXH_NO_INLINE XXH_PUREF XXH64_hash_t XXH3_hashLong_64b_default(
                                     sizeof(XXH3_kSecret), XXH3_accumulate,
                                     XXH3_scrambleAcc);
 }
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE XXH64_hash_t XXH3_hashLong_64b_withSeed_internal(
     const void *input, size_t len, XXH64_hash_t seed, XXH3_f_accumulate f_acc,
@@ -6198,9 +3241,6 @@ XXH_FORCE_INLINE XXH64_hash_t XXH3_hashLong_64b_withSeed_internal(
                                       f_scramble);
   }
 }
-
-
-
 
 XXH_NO_INLINE XXH64_hash_t XXH3_hashLong_64b_withSeed(
     const void *XXH_RESTRICT input, size_t len, XXH64_hash_t seed,
@@ -6221,12 +3261,6 @@ XXH3_64bits_internal(const void *XXH_RESTRICT input, size_t len,
                      XXH64_hash_t seed64, const void *XXH_RESTRICT secret,
                      size_t secretLen, XXH3_hashLong64_f f_hashLong) {
   XXH_ASSERT(secretLen >= XXH3_SECRET_SIZE_MIN);
-  
-
-
-
-
-
 
   if (len <= 16)
     return XXH3_len_0to16_64b((const xxh_u8 *)input, len,
@@ -6240,15 +3274,11 @@ XXH3_64bits_internal(const void *XXH_RESTRICT input, size_t len,
   return f_hashLong(input, len, seed64, (const xxh_u8 *)secret, secretLen);
 }
 
-
-
-
 XXH_PUBLIC_API XXH64_hash_t XXH3_64bits(XXH_NOESCAPE const void *input,
                                         size_t length) {
   return XXH3_64bits_internal(input, length, 0, XXH3_kSecret,
                               sizeof(XXH3_kSecret), XXH3_hashLong_64b_default);
 }
-
 
 XXH_PUBLIC_API XXH64_hash_t
 XXH3_64bits_withSecret(XXH_NOESCAPE const void *input, size_t length,
@@ -6256,7 +3286,6 @@ XXH3_64bits_withSecret(XXH_NOESCAPE const void *input, size_t length,
   return XXH3_64bits_internal(input, length, 0, secret, secretSize,
                               XXH3_hashLong_64b_withSecret);
 }
-
 
 XXH_PUBLIC_API XXH64_hash_t XXH3_64bits_withSeed(XXH_NOESCAPE const void *input,
                                                  size_t length,
@@ -6275,51 +3304,22 @@ XXH_PUBLIC_API XXH64_hash_t XXH3_64bits_withSecretandSeed(
                                       (const xxh_u8 *)secret, secretSize);
 }
 
-
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 static XXH_MALLOCF void *XXH_alignedMalloc(size_t s, size_t align) {
-  XXH_ASSERT(align <= 128 && align >= 8); 
-  XXH_ASSERT((align & (align - 1)) == 0); 
-  XXH_ASSERT(s != 0 && s < (s + align));  
-  { 
+  XXH_ASSERT(align <= 128 && align >= 8);
+  XXH_ASSERT((align & (align - 1)) == 0);
+  XXH_ASSERT(s != 0 && s < (s + align));
+  {
     xxh_u8 *base = (xxh_u8 *)XXH_malloc(s + align);
     if (base != NULL) {
-      
 
+      size_t offset = align - ((size_t)base & (align - 1));
 
-
-
-
-      size_t offset = align - ((size_t)base & (align - 1)); 
-      
       xxh_u8 *ptr = base + offset;
 
       XXH_ASSERT((size_t)ptr % align == 0);
 
-      
       ptr[-1] = (xxh_u8)offset;
       return ptr;
     }
@@ -6327,29 +3327,16 @@ static XXH_MALLOCF void *XXH_alignedMalloc(size_t s, size_t align) {
   }
 }
 
-
-
-
 static void XXH_alignedFree(void *p) {
   if (p != NULL) {
     xxh_u8 *ptr = (xxh_u8 *)p;
-    
+
     xxh_u8 offset = ptr[-1];
-    
+
     xxh_u8 *base = ptr - offset;
     XXH_free(base);
   }
 }
-
-
-
-
-
-
-
-
-
-
 
 XXH_PUBLIC_API XXH3_state_t *XXH3_createState(void) {
   XXH3_state_t *const state =
@@ -6360,24 +3347,10 @@ XXH_PUBLIC_API XXH3_state_t *XXH3_createState(void) {
   return state;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 XXH_PUBLIC_API XXH_errorcode XXH3_freeState(XXH3_state_t *statePtr) {
   XXH_alignedFree(statePtr);
   return XXH_OK;
 }
-
 
 XXH_PUBLIC_API void XXH3_copyState(XXH_NOESCAPE XXH3_state_t *dst_state,
                                    XXH_NOESCAPE const XXH3_state_t *src_state) {
@@ -6390,8 +3363,9 @@ static void XXH3_reset_internal(XXH3_state_t *statePtr, XXH64_hash_t seed,
   size_t const initLength =
       offsetof(XXH3_state_t, nbStripesPerBlock) - initStart;
   XXH_ASSERT(offsetof(XXH3_state_t, nbStripesPerBlock) > initStart);
-  if (statePtr == NULL) return;
-  
+  if (statePtr == NULL)
+    return;
+
   memset((char *)statePtr + initStart, 0, initLength);
   statePtr->acc[0] = XXH_PRIME32_3;
   statePtr->acc[1] = XXH_PRIME64_1;
@@ -6409,7 +3383,6 @@ static void XXH3_reset_internal(XXH3_state_t *statePtr, XXH64_hash_t seed,
   statePtr->nbStripesPerBlock = statePtr->secretLimit / XXH_SECRET_CONSUME_RATE;
 }
 
-
 XXH_PUBLIC_API XXH_errorcode
 XXH3_64bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr) {
   if (statePtr == NULL)
@@ -6417,7 +3390,6 @@ XXH3_64bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr) {
   XXH3_reset_internal(statePtr, 0, XXH3_kSecret, XXH_SECRET_DEFAULT_SIZE);
   return XXH_OK;
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecret(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
@@ -6432,7 +3404,6 @@ XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecret(
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH64_hash_t seed) {
   if (statePtr == NULL)
@@ -6445,7 +3416,6 @@ XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSeed(
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecretandSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
     size_t secretSize, XXH64_hash_t seed64) {
@@ -6456,28 +3426,9 @@ XXH_PUBLIC_API XXH_errorcode XXH3_64bits_reset_withSecretandSeed(
   if (secretSize < XXH3_SECRET_SIZE_MIN)
     return XXH_ERROR;
   XXH3_reset_internal(statePtr, seed64, secret, secretSize);
-  statePtr->useSeed = 1; 
+  statePtr->useSeed = 1;
   return XXH_OK;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 XXH_FORCE_INLINE const xxh_u8 *XXH3_consumeStripes(
     xxh_u64 *XXH_RESTRICT acc, size_t *XXH_RESTRICT nbStripesSoFarPtr,
@@ -6486,41 +3437,38 @@ XXH_FORCE_INLINE const xxh_u8 *XXH3_consumeStripes(
     XXH3_f_accumulate f_acc, XXH3_f_scrambleAcc f_scramble) {
   const xxh_u8 *initialSecret =
       secret + *nbStripesSoFarPtr * XXH_SECRET_CONSUME_RATE;
-  
+
   if (nbStripes >= (nbStripesPerBlock - *nbStripesSoFarPtr)) {
-    
+
     size_t nbStripesThisIter = nbStripesPerBlock - *nbStripesSoFarPtr;
 
     do {
-      
+
       f_acc(acc, input, initialSecret, nbStripesThisIter);
       f_scramble(acc, secret + secretLimit);
       input += nbStripesThisIter * XXH_STRIPE_LEN;
       nbStripes -= nbStripesThisIter;
-      
+
       nbStripesThisIter = nbStripesPerBlock;
       initialSecret = secret;
     } while (nbStripes >= nbStripesPerBlock);
     *nbStripesSoFarPtr = 0;
   }
-  
+
   if (nbStripes > 0) {
     f_acc(acc, input, initialSecret, nbStripes);
     input += nbStripes * XXH_STRIPE_LEN;
     *nbStripesSoFarPtr += nbStripes;
   }
-  
+
   return input;
 }
 
 #ifndef XXH3_STREAM_USE_STACK
-#if XXH_SIZE_OPT <= 0 &&                                                       \
-    !defined(__clang__) 
+#if XXH_SIZE_OPT <= 0 && !defined(__clang__)
 #define XXH3_STREAM_USE_STACK 1
 #endif
 #endif
-
-
 
 XXH_FORCE_INLINE XXH_errorcode XXH3_update(
     XXH3_state_t *XXH_RESTRICT const state, const xxh_u8 *XXH_RESTRICT input,
@@ -6530,15 +3478,13 @@ XXH_FORCE_INLINE XXH_errorcode XXH3_update(
     return XXH_OK;
   }
 
-  if (state == NULL) return XXH_OK;
+  if (state == NULL)
+    return XXH_OK;
   {
     const xxh_u8 *const bEnd = input + len;
     const unsigned char *const secret =
         (state->extSecret == NULL) ? state->customSecret : state->extSecret;
 #if defined(XXH3_STREAM_USE_STACK) && XXH3_STREAM_USE_STACK >= 1
-    
-
-
 
     XXH_ALIGN(XXH_ACC_ALIGN) xxh_u64 acc[8];
     XXH_memcpy(acc, state->acc, sizeof(acc));
@@ -6548,21 +3494,14 @@ XXH_FORCE_INLINE XXH_errorcode XXH3_update(
     state->totalLen += len;
     XXH_ASSERT(state->bufferedSize <= XXH3_INTERNALBUFFER_SIZE);
 
-    
     if (len <= XXH3_INTERNALBUFFER_SIZE - state->bufferedSize) {
       XXH_memcpy(state->buffer + state->bufferedSize, input, len);
       state->bufferedSize += (XXH32_hash_t)len;
       return XXH_OK;
     }
 
-
 #define XXH3_INTERNALBUFFER_STRIPES (XXH3_INTERNALBUFFER_SIZE / XXH_STRIPE_LEN)
-    XXH_STATIC_ASSERT(XXH3_INTERNALBUFFER_SIZE % XXH_STRIPE_LEN ==
-                      0); 
-
-    
-
-
+    XXH_STATIC_ASSERT(XXH3_INTERNALBUFFER_SIZE % XXH_STRIPE_LEN == 0);
 
     if (state->bufferedSize) {
       size_t const loadSize = XXH3_INTERNALBUFFER_SIZE - state->bufferedSize;
@@ -6582,21 +3521,20 @@ XXH_FORCE_INLINE XXH_errorcode XXH3_update(
       XXH_memcpy(state->buffer + sizeof(state->buffer) - XXH_STRIPE_LEN,
                  input - XXH_STRIPE_LEN, XXH_STRIPE_LEN);
     }
-    
+
     XXH_ASSERT(input < bEnd);
     XXH_ASSERT(bEnd - input <= XXH3_INTERNALBUFFER_SIZE);
     XXH_ASSERT(state->bufferedSize == 0);
     XXH_memcpy(state->buffer, input, (size_t)(bEnd - input));
     state->bufferedSize = (XXH32_hash_t)(bEnd - input);
 #if defined(XXH3_STREAM_USE_STACK) && XXH3_STREAM_USE_STACK >= 1
-    
+
     XXH_memcpy(state->acc, acc, sizeof(acc));
 #endif
   }
 
   return XXH_OK;
 }
-
 
 XXH_PUBLIC_API XXH_errorcode
 XXH3_64bits_update(XXH_NOESCAPE XXH3_state_t *state,
@@ -6611,34 +3549,28 @@ XXH_FORCE_INLINE void XXH3_digest_long(XXH64_hash_t *acc,
   xxh_u8 lastStripe[XXH_STRIPE_LEN];
   const xxh_u8 *lastStripePtr;
 
-  
-
-
-
   XXH_memcpy(acc, state->acc, sizeof(state->acc));
   if (state->bufferedSize >= XXH_STRIPE_LEN) {
-    
+
     size_t const nbStripes = (state->bufferedSize - 1) / XXH_STRIPE_LEN;
     size_t nbStripesSoFar = state->nbStripesSoFar;
     XXH3_consumeStripes(acc, &nbStripesSoFar, state->nbStripesPerBlock,
                         state->buffer, nbStripes, secret, state->secretLimit,
                         XXH3_accumulate, XXH3_scrambleAcc);
     lastStripePtr = state->buffer + state->bufferedSize - XXH_STRIPE_LEN;
-  } else { 
-    
+  } else {
+
     size_t const catchupSize = XXH_STRIPE_LEN - state->bufferedSize;
-    XXH_ASSERT(state->bufferedSize >
-               0); 
+    XXH_ASSERT(state->bufferedSize > 0);
     XXH_memcpy(lastStripe, state->buffer + sizeof(state->buffer) - catchupSize,
                catchupSize);
     XXH_memcpy(lastStripe + catchupSize, state->buffer, state->bufferedSize);
     lastStripePtr = lastStripe;
   }
-  
+
   XXH3_accumulate_512(acc, lastStripePtr,
                       secret + state->secretLimit - XXH_SECRET_LASTACC_START);
 }
-
 
 XXH_PUBLIC_API XXH64_hash_t
 XXH3_64bits_digest(XXH_NOESCAPE const XXH3_state_t *state) {
@@ -6650,42 +3582,24 @@ XXH3_64bits_digest(XXH_NOESCAPE const XXH3_state_t *state) {
     return XXH3_mergeAccs(acc, secret + XXH_SECRET_MERGEACCS_START,
                           (xxh_u64)state->totalLen * XXH_PRIME64_1);
   }
-  
+
   if (state->useSeed)
     return XXH3_64bits_withSeed(state->buffer, (size_t)state->totalLen,
                                 state->seed);
   return XXH3_64bits_withSecret(state->buffer, (size_t)(state->totalLen),
                                 secret, state->secretLimit + XXH_STRIPE_LEN);
 }
-#endif 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+#endif
 
 XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_1to3_128b(
     const xxh_u8 *input, size_t len, const xxh_u8 *secret, XXH64_hash_t seed) {
-  
+
   XXH_ASSERT(input != NULL);
   XXH_ASSERT(1 <= len && len <= 3);
-  if (secret == NULL) { XXH128_hash_t const h = {0, 0}; return h; }
-  
-
-
-
+  if (secret == NULL) {
+    XXH128_hash_t const h = {0, 0};
+    return h;
+  }
 
   {
     xxh_u8 const c1 = input[0];
@@ -6721,8 +3635,6 @@ XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_4to8_128b(
         (XXH_readLE64(secret + 16) ^ XXH_readLE64(secret + 24)) + seed;
     xxh_u64 const keyed = input_64 ^ bitflip;
 
-    
-
     XXH128_hash_t m128 = XXH_mult64to128(keyed, XXH_PRIME64_1 + (len << 2));
 
     m128.high64 += (m128.low64 << 1);
@@ -6750,61 +3662,23 @@ XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_9to16_128b(
     xxh_u64 input_hi = XXH_readLE64(input + len - 8);
     XXH128_hash_t m128 =
         XXH_mult64to128(input_lo ^ input_hi ^ bitflipl, XXH_PRIME64_1);
-    
-
-
 
     m128.low64 += (xxh_u64)(len - 1) << 54;
     input_hi ^= bitfliph;
-    
 
-
-
-
-
-
-    if (sizeof(void *) < sizeof(xxh_u64)) { 
-      
-
-
-
-
+    if (sizeof(void *) < sizeof(xxh_u64)) {
 
       m128.high64 += (input_hi & 0xFFFFFFFF00000000ULL) +
                      XXH_mult32to64((xxh_u32)input_hi, XXH_PRIME32_2);
     } else {
-      
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
       m128.high64 +=
           input_hi + XXH_mult32to64((xxh_u32)input_hi, XXH_PRIME32_2 - 1);
     }
-    
+
     m128.low64 ^= XXH_swap64(m128.high64);
 
-    { 
+    {
       XXH128_hash_t h128 = XXH_mult64to128(m128.low64, XXH_PRIME64_2);
       h128.high64 += m128.high64 * XXH_PRIME64_2;
 
@@ -6814,9 +3688,6 @@ XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_9to16_128b(
     }
   }
 }
-
-
-
 
 XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_0to16_128b(
     const xxh_u8 *input, size_t len, const xxh_u8 *secret, XXH64_hash_t seed) {
@@ -6840,9 +3711,6 @@ XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_0to16_128b(
     }
   }
 }
-
-
-
 
 XXH_FORCE_INLINE XXH128_hash_t XXH128_mix32B(XXH128_hash_t acc,
                                              const xxh_u8 *input_1,
@@ -6870,7 +3738,7 @@ XXH_FORCE_INLINE XXH_PUREF XXH128_hash_t XXH3_len_17to128_128b(
 
 #if XXH_SIZE_OPT >= 1
     {
-      
+
       unsigned int i = (unsigned int)(len - 1) / 32;
       do {
         acc = XXH128_mix32B(acc, input + 16 * i, input + len - 16 * (i + 1),
@@ -6915,11 +3783,6 @@ XXH_NO_INLINE XXH_PUREF XXH128_hash_t XXH3_len_129to240_128b(
     unsigned i;
     acc.low64 = len * XXH_PRIME64_1;
     acc.high64 = 0;
-    
-
-
-
-
 
     for (i = 32; i < 160; i += 32) {
       acc = XXH128_mix32B(acc, input + i - 32, input + i - 16, secret + i - 32,
@@ -6927,16 +3790,12 @@ XXH_NO_INLINE XXH_PUREF XXH128_hash_t XXH3_len_129to240_128b(
     }
     acc.low64 = XXH3_avalanche(acc.low64);
     acc.high64 = XXH3_avalanche(acc.high64);
-    
-
-
-
 
     for (i = 160; i <= len; i += 32) {
       acc = XXH128_mix32B(acc, input + i - 32, input + i - 16,
                           secret + XXH3_MIDSIZE_STARTOFFSET + i - 160, seed);
     }
-    
+
     acc = XXH128_mix32B(acc, input + len - 16, input + len - 32,
                         secret + XXH3_SECRET_SIZE_MIN -
                             XXH3_MIDSIZE_LASTOFFSET - 16,
@@ -6963,7 +3822,6 @@ XXH_FORCE_INLINE XXH128_hash_t XXH3_hashLong_128b_internal(
   XXH3_hashLong_internal_loop(acc, (const xxh_u8 *)input, len, secret,
                               secretSize, f_acc, f_scramble);
 
-  
   XXH_STATIC_ASSERT(sizeof(acc) == 64);
   XXH_ASSERT(secretSize >= sizeof(acc) + XXH_SECRET_MERGEACCS_START);
   {
@@ -6977,9 +3835,6 @@ XXH_FORCE_INLINE XXH128_hash_t XXH3_hashLong_128b_internal(
   }
 }
 
-
-
-
 XXH_NO_INLINE XXH_PUREF XXH128_hash_t XXH3_hashLong_128b_default(
     const void *XXH_RESTRICT input, size_t len, XXH64_hash_t seed64,
     const void *XXH_RESTRICT secret, size_t secretLen) {
@@ -6990,13 +3845,6 @@ XXH_NO_INLINE XXH_PUREF XXH128_hash_t XXH3_hashLong_128b_default(
                                      sizeof(XXH3_kSecret), XXH3_accumulate,
                                      XXH3_scrambleAcc);
 }
-
-
-
-
-
-
-
 
 XXH3_WITH_SECRET_INLINE XXH128_hash_t XXH3_hashLong_128b_withSecret(
     const void *XXH_RESTRICT input, size_t len, XXH64_hash_t seed64,
@@ -7022,9 +3870,6 @@ XXH_FORCE_INLINE XXH128_hash_t XXH3_hashLong_128b_withSeed_internal(
   }
 }
 
-
-
-
 XXH_NO_INLINE XXH128_hash_t
 XXH3_hashLong_128b_withSeed(const void *input, size_t len, XXH64_hash_t seed64,
                             const void *XXH_RESTRICT secret, size_t secretLen) {
@@ -7044,11 +3889,6 @@ XXH3_128bits_internal(const void *input, size_t len, XXH64_hash_t seed64,
                       const void *XXH_RESTRICT secret, size_t secretLen,
                       XXH3_hashLong128_f f_hl128) {
   XXH_ASSERT(secretLen >= XXH3_SECRET_SIZE_MIN);
-  
-
-
-
-
 
   if (len <= 16)
     return XXH3_len_0to16_128b((const xxh_u8 *)input, len,
@@ -7062,16 +3902,12 @@ XXH3_128bits_internal(const void *input, size_t len, XXH64_hash_t seed64,
   return f_hl128(input, len, seed64, secret, secretLen);
 }
 
-
-
-
 XXH_PUBLIC_API XXH128_hash_t XXH3_128bits(XXH_NOESCAPE const void *input,
                                           size_t len) {
   return XXH3_128bits_internal(input, len, 0, XXH3_kSecret,
                                sizeof(XXH3_kSecret),
                                XXH3_hashLong_128b_default);
 }
-
 
 XXH_PUBLIC_API XXH128_hash_t
 XXH3_128bits_withSecret(XXH_NOESCAPE const void *input, size_t len,
@@ -7080,14 +3916,12 @@ XXH3_128bits_withSecret(XXH_NOESCAPE const void *input, size_t len,
                                secretSize, XXH3_hashLong_128b_withSecret);
 }
 
-
 XXH_PUBLIC_API XXH128_hash_t XXH3_128bits_withSeed(
     XXH_NOESCAPE const void *input, size_t len, XXH64_hash_t seed) {
   return XXH3_128bits_internal(input, len, seed, XXH3_kSecret,
                                sizeof(XXH3_kSecret),
                                XXH3_hashLong_128b_withSeed);
 }
-
 
 XXH_PUBLIC_API XXH128_hash_t XXH3_128bits_withSecretandSeed(
     XXH_NOESCAPE const void *input, size_t len, XXH_NOESCAPE const void *secret,
@@ -7098,25 +3932,17 @@ XXH_PUBLIC_API XXH128_hash_t XXH3_128bits_withSecretandSeed(
   return XXH3_hashLong_128b_withSecret(input, len, seed, secret, secretSize);
 }
 
-
 XXH_PUBLIC_API XXH128_hash_t XXH128(XXH_NOESCAPE const void *input, size_t len,
                                     XXH64_hash_t seed) {
   return XXH3_128bits_withSeed(input, len, seed);
 }
 
-
 #ifndef XXH_NO_STREAM
 
-
-
-
-
-
-XXH_PUBLIC_API XXH_errorcode
-XXH3_128bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr) {
+XXH_PUBLIC_API
+XXH_errorcode XXH3_128bits_reset(XXH_NOESCAPE XXH3_state_t *statePtr) {
   return XXH3_64bits_reset(statePtr);
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecret(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
@@ -7124,12 +3950,10 @@ XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecret(
   return XXH3_64bits_reset_withSecret(statePtr, secret, secretSize);
 }
 
-
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH64_hash_t seed) {
   return XXH3_64bits_reset_withSeed(statePtr, seed);
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
     XXH_NOESCAPE XXH3_state_t *statePtr, XXH_NOESCAPE const void *secret,
@@ -7138,13 +3962,11 @@ XXH_PUBLIC_API XXH_errorcode XXH3_128bits_reset_withSecretandSeed(
                                              seed);
 }
 
-
 XXH_PUBLIC_API XXH_errorcode
 XXH3_128bits_update(XXH_NOESCAPE XXH3_state_t *state,
                     XXH_NOESCAPE const void *input, size_t len) {
   return XXH3_64bits_update(state, input, len);
 }
-
 
 XXH_PUBLIC_API XXH128_hash_t
 XXH3_128bits_digest(XXH_NOESCAPE const XXH3_state_t *state) {
@@ -7167,42 +3989,32 @@ XXH3_128bits_digest(XXH_NOESCAPE const XXH3_state_t *state) {
       return h128;
     }
   }
-  
+
   if (state->useSeed)
     return XXH3_128bits_withSeed(state->buffer, (size_t)state->totalLen,
                                  state->seed);
   return XXH3_128bits_withSecret(state->buffer, (size_t)(state->totalLen),
                                  secret, state->secretLimit + XXH_STRIPE_LEN);
 }
-#endif 
+#endif
 
-
-#include <string.h> 
-
-
+#include <string.h>
 
 XXH_PUBLIC_API int XXH128_isEqual(XXH128_hash_t h1, XXH128_hash_t h2) {
-  
+
   return !(memcmp(&h1, &h2, sizeof(h1)));
 }
-
-
-
-
-
 
 XXH_PUBLIC_API int XXH128_cmp(XXH_NOESCAPE const void *h128_1,
                               XXH_NOESCAPE const void *h128_2) {
   XXH128_hash_t const h1 = *(const XXH128_hash_t *)h128_1;
   XXH128_hash_t const h2 = *(const XXH128_hash_t *)h128_2;
   int const hcmp = (h1.high64 > h2.high64) - (h2.high64 > h1.high64);
-  
+
   if (hcmp)
     return hcmp;
   return (h1.low64 > h2.low64) - (h2.low64 > h1.low64);
 }
-
-
 
 XXH_PUBLIC_API void
 XXH128_canonicalFromHash(XXH_NOESCAPE XXH128_canonical_t *dst,
@@ -7217,7 +4029,6 @@ XXH128_canonicalFromHash(XXH_NOESCAPE XXH128_canonical_t *dst,
              sizeof(hash.low64));
 }
 
-
 XXH_PUBLIC_API XXH128_hash_t
 XXH128_hashFromCanonical(XXH_NOESCAPE const XXH128_canonical_t *src) {
   XXH128_hash_t h;
@@ -7226,17 +4037,12 @@ XXH128_hashFromCanonical(XXH_NOESCAPE const XXH128_canonical_t *src) {
   return h;
 }
 
-
-
-
-
 #define XXH_MIN(x, y) (((x) > (y)) ? (y) : (x))
 
 XXH_FORCE_INLINE void XXH3_combine16(void *dst, XXH128_hash_t h128) {
   XXH_writeLE64(dst, XXH_readLE64(dst) ^ h128.low64);
   XXH_writeLE64((char *)dst + 8, XXH_readLE64((char *)dst + 8) ^ h128.high64);
 }
-
 
 XXH_PUBLIC_API XXH_errorcode XXH3_generateSecret(
     XXH_NOESCAPE void *secretBuffer, size_t secretSize,
@@ -7245,7 +4051,7 @@ XXH_PUBLIC_API XXH_errorcode XXH3_generateSecret(
   XXH_ASSERT(secretBuffer != NULL);
   XXH_ASSERT(secretSize >= XXH3_SECRET_SIZE_MIN);
 #else
-  
+
   if (secretBuffer == NULL)
     return XXH_ERROR;
   if (secretSize < XXH3_SECRET_SIZE_MIN)
@@ -7263,7 +4069,6 @@ XXH_PUBLIC_API XXH_errorcode XXH3_generateSecret(
     return XXH_ERROR;
 #endif
 
-  
   {
     size_t pos = 0;
     while (pos < secretSize) {
@@ -7282,39 +4087,34 @@ XXH_PUBLIC_API XXH_errorcode XXH3_generateSecret(
       XXH128_hash_t const h128 = XXH128(&scrambler, sizeof(scrambler), n);
       XXH3_combine16((char *)secretBuffer + n * 16, h128);
     }
-    
+
     XXH3_combine16((char *)secretBuffer + secretSize - 16,
                    XXH128_hashFromCanonical(&scrambler));
   }
   return XXH_OK;
 }
 
-
 XXH_PUBLIC_API void
 XXH3_generateSecret_fromSeed(XXH_NOESCAPE void *secretBuffer,
                              XXH64_hash_t seed) {
-  if (secretBuffer == NULL) return;
+  if (secretBuffer == NULL)
+    return;
   XXH_ALIGN(XXH_SEC_ALIGN) xxh_u8 secret[XXH_SECRET_DEFAULT_SIZE];
   XXH3_initCustomSecret(secret, seed);
   memcpy(secretBuffer, secret, XXH_SECRET_DEFAULT_SIZE);
 }
 
-
-#if XXH_VECTOR == XXH_AVX2                                           \
-    && defined(__GNUC__) && !defined(__clang__)            \
-    && defined(__OPTIMIZE__) && XXH_SIZE_OPT <= 0 
+#if XXH_VECTOR == XXH_AVX2 && defined(__GNUC__) && !defined(__clang__) &&      \
+    defined(__OPTIMIZE__) && XXH_SIZE_OPT <= 0
 #pragma GCC pop_options
 #endif
 
-#endif 
+#endif
 
-#endif 
+#endif
 
-
-
-
-#endif 
+#endif
 
 #if defined(__cplusplus)
-} 
+}
 #endif

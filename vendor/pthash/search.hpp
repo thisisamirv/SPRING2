@@ -11,7 +11,6 @@
 #include "hasher.hpp"
 #include "search_util.hpp"
 
-
 namespace pthash {
 
 template <typename BucketsIterator, typename PilotsBuffer>

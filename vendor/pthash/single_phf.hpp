@@ -7,7 +7,6 @@
 #include "external_memory_builder_single_phf.hpp"
 #include "internal_memory_builder_single_phf.hpp"
 
-
 namespace pthash {
 
 template <typename Hasher, typename Bucketer, typename Encoder, bool Minimal>

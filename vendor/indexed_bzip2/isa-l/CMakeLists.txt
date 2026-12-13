@@ -116,43 +116,43 @@ add_library(
 set_target_properties(
     isal
     PROPERTIES
-        VERSION
-            ${LIBISAL_VERSION_MAJOR}.${LIBISAL_VERSION_MINOR}.${LIBISAL_VERSION_PATCH}
-        SOVERSION ${LIBISAL_VERSION_MAJOR}
-        PUBLIC_HEADER "${EXTERN_HEADERS}"
+    VERSION
+    ${LIBISAL_VERSION_MAJOR}.${LIBISAL_VERSION_MINOR}.${LIBISAL_VERSION_PATCH}
+    SOVERSION ${LIBISAL_VERSION_MAJOR}
+    PUBLIC_HEADER "${EXTERN_HEADERS}"
 )
 if(
     WIN32
     AND CMAKE_C_COMPILER_ID STREQUAL "Clang"
     AND (
         MSVC
-        OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
-        OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
+         OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+         OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
     )
 )
     target_compile_options(
         isal
         PRIVATE
-            -Wno-cast-align
-            -Wno-cast-qual
-            -Wno-conditional-uninitialized
-            -Wno-declaration-after-statement
-            -Wno-implicit-fallthrough
-            -Wno-implicit-int-conversion
-            -Wno-microsoft-enum-value
-            -Wno-missing-prototypes
-            -Wno-missing-variable-declarations
-            -Wno-padded
-            -Wno-reserved-identifier
-            -Wno-reserved-macro-identifier
-            -Wno-shorten-64-to-32
-            -Wno-sign-conversion
-            -Wno-switch-default
-            -Wno-unreachable-code
-            -Wno-unsafe-buffer-usage
-            # ClangCL does not recognize GCC's -Wno-c++-keyword.
-            -Wno-c++-compat
-            -Wno-unused-macros
+        -Wno-cast-align
+        -Wno-cast-qual
+        -Wno-conditional-uninitialized
+        -Wno-declaration-after-statement
+        -Wno-implicit-fallthrough
+        -Wno-implicit-int-conversion
+        -Wno-microsoft-enum-value
+        -Wno-missing-prototypes
+        -Wno-missing-variable-declarations
+        -Wno-padded
+        -Wno-reserved-identifier
+        -Wno-reserved-macro-identifier
+        -Wno-shorten-64-to-32
+        -Wno-sign-conversion
+        -Wno-switch-default
+        -Wno-unreachable-code
+        -Wno-unsafe-buffer-usage
+        # ClangCL does not recognize GCC's -Wno-c++-keyword.
+        -Wno-c++-compat
+        -Wno-unused-macros
     )
 endif()
 if(CPU_X86_64 AND USE_NASM)
@@ -160,19 +160,19 @@ if(CPU_X86_64 AND USE_NASM)
         source
         IN
         LISTS
-            ERASURE_CODE_SOURCES
-            RAID_SOURCES
-            CRC_SOURCES
-            IGZIP_SOURCES
-            MEM_SOURCES
+        ERASURE_CODE_SOURCES
+        RAID_SOURCES
+        CRC_SOURCES
+        IGZIP_SOURCES
+        MEM_SOURCES
     )
         if(source MATCHES "\\.asm$")
             get_filename_component(source_dir ${source} DIRECTORY)
             set_source_files_properties(
                 ${source}
                 PROPERTIES
-                    INCLUDE_DIRECTORIES
-                        "${CMAKE_CURRENT_SOURCE_DIR}/include;${CMAKE_CURRENT_SOURCE_DIR}/${source_dir}"
+                INCLUDE_DIRECTORIES
+                "${CMAKE_CURRENT_SOURCE_DIR}/include;${CMAKE_CURRENT_SOURCE_DIR}/${source_dir}"
             )
         endif()
     endforeach()
@@ -180,9 +180,9 @@ endif()
 target_include_directories(
     isal
     PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
-        $<INSTALL_INTERFACE:include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    $<INSTALL_INTERFACE:include>
 )
 set(ISAL_HEADER "${CMAKE_BINARY_DIR}/isa-l.h")
 configure_file(

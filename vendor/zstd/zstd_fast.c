@@ -808,23 +808,24 @@ _cleanup:
 
 _offset:
 
-{
-  U32 const offset = current0 - idx;
-  const BYTE *const lowMatchPtr =
-      idx < prefixStartIndex ? dictStart : prefixStart;
-  matchEnd = idx < prefixStartIndex ? dictEnd : iend;
-  match0 = idxBase + idx;
-  offset_2 = offset_1;
-  offset_1 = offset;
-  offcode = OFFSET_TO_OFFBASE(offset);
-  mLength = 4;
+  {
+    U32 const offset = current0 - idx;
+    const BYTE *const lowMatchPtr =
+        idx < prefixStartIndex ? dictStart : prefixStart;
+    matchEnd = idx < prefixStartIndex ? dictEnd : iend;
+    match0 = idxBase + idx;
+    offset_2 = offset_1;
+    offset_1 = offset;
+    offcode = OFFSET_TO_OFFBASE(offset);
+    mLength = 4;
 
-  while (((ip0 > anchor) & (match0 > lowMatchPtr)) && (ip0[-1] == match0[-1])) {
-    ip0--;
-    match0--;
-    mLength++;
+    while (((ip0 > anchor) & (match0 > lowMatchPtr)) &&
+           (ip0[-1] == match0[-1])) {
+      ip0--;
+      match0--;
+      mLength++;
+    }
   }
-}
 
 _match:
 

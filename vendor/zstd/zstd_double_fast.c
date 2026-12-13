@@ -458,52 +458,53 @@ size_t ZSTD_compressBlock_doubleFast_dictMatchState_generic(
 #endif
     continue;
 
-  _search_next_long: {
-    size_t const hl3 = ZSTD_hashPtr(ip + 1, hBitsL, 8);
-    size_t const dictHashAndTagL3 = ZSTD_hashPtr(ip + 1, dictHBitsL, 8);
-    U32 const matchIndexL3 = hashLong[hl3];
-    U32 const dictMatchIndexAndTagL3 =
-        dictHashLong[dictHashAndTagL3 >> ZSTD_SHORT_CACHE_TAG_BITS];
-    int const dictTagsMatchL3 =
-        ZSTD_comparePackedTags(dictMatchIndexAndTagL3, dictHashAndTagL3);
-    const BYTE *matchL3 = base + matchIndexL3;
-    hashLong[hl3] = curr + 1;
+  _search_next_long:
+    {
+      size_t const hl3 = ZSTD_hashPtr(ip + 1, hBitsL, 8);
+      size_t const dictHashAndTagL3 = ZSTD_hashPtr(ip + 1, dictHBitsL, 8);
+      U32 const matchIndexL3 = hashLong[hl3];
+      U32 const dictMatchIndexAndTagL3 =
+          dictHashLong[dictHashAndTagL3 >> ZSTD_SHORT_CACHE_TAG_BITS];
+      int const dictTagsMatchL3 =
+          ZSTD_comparePackedTags(dictMatchIndexAndTagL3, dictHashAndTagL3);
+      const BYTE *matchL3 = base + matchIndexL3;
+      hashLong[hl3] = curr + 1;
 
-    if ((matchIndexL3 >= prefixLowestIndex) &&
-        (MEM_read64(matchL3) == MEM_read64(ip + 1))) {
-      mLength = ZSTD_count(ip + 9, matchL3 + 8, iend) + 8;
-      ip++;
-      offset = (U32)(ip - matchL3);
-      while (((ip > anchor) & (matchL3 > prefixLowest)) &&
-             (ip[-1] == matchL3[-1])) {
-        ip--;
-        matchL3--;
-        mLength++;
-      }
-      goto _match_found;
-    } else if (dictTagsMatchL3) {
-
-      U32 const dictMatchIndexL3 =
-          dictMatchIndexAndTagL3 >> ZSTD_SHORT_CACHE_TAG_BITS;
-      const BYTE *dictMatchL3 = dictBase + dictMatchIndexL3;
-      assert(dictMatchL3 < dictEnd);
-      if (dictMatchL3 > dictStart &&
-          MEM_read64(dictMatchL3) == MEM_read64(ip + 1)) {
-        mLength = ZSTD_count_2segments(ip + 1 + 8, dictMatchL3 + 8, iend,
-                                       dictEnd, prefixLowest) +
-                  8;
+      if ((matchIndexL3 >= prefixLowestIndex) &&
+          (MEM_read64(matchL3) == MEM_read64(ip + 1))) {
+        mLength = ZSTD_count(ip + 9, matchL3 + 8, iend) + 8;
         ip++;
-        offset = (U32)(curr + 1 - dictMatchIndexL3 - dictIndexDelta);
-        while (((ip > anchor) & (dictMatchL3 > dictStart)) &&
-               (ip[-1] == dictMatchL3[-1])) {
+        offset = (U32)(ip - matchL3);
+        while (((ip > anchor) & (matchL3 > prefixLowest)) &&
+               (ip[-1] == matchL3[-1])) {
           ip--;
-          dictMatchL3--;
+          matchL3--;
           mLength++;
         }
         goto _match_found;
+      } else if (dictTagsMatchL3) {
+
+        U32 const dictMatchIndexL3 =
+            dictMatchIndexAndTagL3 >> ZSTD_SHORT_CACHE_TAG_BITS;
+        const BYTE *dictMatchL3 = dictBase + dictMatchIndexL3;
+        assert(dictMatchL3 < dictEnd);
+        if (dictMatchL3 > dictStart &&
+            MEM_read64(dictMatchL3) == MEM_read64(ip + 1)) {
+          mLength = ZSTD_count_2segments(ip + 1 + 8, dictMatchL3 + 8, iend,
+                                         dictEnd, prefixLowest) +
+                    8;
+          ip++;
+          offset = (U32)(curr + 1 - dictMatchIndexL3 - dictIndexDelta);
+          while (((ip > anchor) & (dictMatchL3 > dictStart)) &&
+                 (ip[-1] == dictMatchL3[-1])) {
+            ip--;
+            dictMatchL3--;
+            mLength++;
+          }
+          goto _match_found;
+        }
       }
     }
-  }
 
     if (matchIndexS < prefixLowestIndex) {
       mLength =

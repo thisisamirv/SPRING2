@@ -2,7 +2,7 @@ function(GetZstdLibraryVersion _header _major _minor _patch)
     file(READ ${_header} CONTENT)
     string(
         REGEX MATCH
-            ".*define ZSTD_VERSION_MAJOR *([0-9]+).*define ZSTD_VERSION_MINOR *([0-9]+).*define ZSTD_VERSION_RELEASE *([0-9]+)"
+        ".*define ZSTD_VERSION_MAJOR *([0-9]+).*define ZSTD_VERSION_MINOR *([0-9]+).*define ZSTD_VERSION_RELEASE *([0-9]+)"
         VERSION_REGEX
         "${CONTENT}"
     )

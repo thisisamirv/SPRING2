@@ -270,22 +270,23 @@ less_than_vl_remaining:
 #if VL == 16
   x0 = v0;
 #else
-{
+  {
 #if VL == 32
-  __m256i y0 = v0;
+    __m256i y0 = v0;
 #else
-  const __m256i mults_256b = _mm256_set_epi64x(
-      CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
-  __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
-                           _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-  if (len & 32) {
-    y0 = fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
-    p += 32;
-  }
+    const __m256i mults_256b = _mm256_set_epi64x(
+        CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
+    __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
+                             _mm512_extracti64x4_epi64(v0, 1), mults_256b);
+    if (len & 32) {
+      y0 =
+          fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
+      p += 32;
+    }
 #endif
-  x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
-                   _mm256_extracti128_si256(y0, 1), mults_128b);
-}
+    x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
+                     _mm256_extracti128_si256(y0, 1), mults_128b);
+  }
   if (len & 16) {
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
     p += 16;

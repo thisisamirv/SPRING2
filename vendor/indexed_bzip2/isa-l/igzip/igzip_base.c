@@ -61,7 +61,6 @@ void isal_deflate_body_base(struct isal_zstream *stream) {
     dist = (next_in - file_start - last_seen[hash]) & 0xFFFF;
     last_seen[hash] = (uint64_t)(next_in - file_start);
 
-    
     if (dist - 1 < hist_size) {
       assert(dist != 0);
 
@@ -141,8 +140,7 @@ void isal_deflate_finish_base(struct isal_zstream *stream) {
       dist = (next_in - file_start - last_seen[hash]) & 0xFFFF;
       last_seen[hash] = (uint64_t)(next_in - file_start);
 
-      if (dist - 1 <
-          hist_size) { 
+      if (dist - 1 < hist_size) {
         match_length = compare258(next_in - dist, next_in, end_in - next_in);
 
         if (match_length >= SHORTEST_MATCH) {

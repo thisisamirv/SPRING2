@@ -7,7 +7,6 @@
 #include "ranked_sequence.hpp"
 #include "rice_sequence.hpp"
 
-
 #include <cassert>
 #include <vector>
 

@@ -53,8 +53,8 @@ if(
     AND CMAKE_C_COMPILER_ID STREQUAL "Clang"
     AND (
         MSVC
-        OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
-        OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
+         OR CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+         OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC"
     )
 )
     target_compile_options(libbsc PRIVATE -Wno-unused-variable)
