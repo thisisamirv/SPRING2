@@ -15,8 +15,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_BUILD_DIR = ROOT_DIR / "out" / "build"
@@ -400,10 +400,13 @@ def sanitize_arguments(arguments: list[str]) -> list[str]:
     while index < len(arguments):
         argument = arguments[index]
 
-        if argument in ("-include", "-include-pch") and index + 1 < len(arguments):
-            if is_pch_path(arguments[index + 1]):
-                index += 2
-                continue
+        if (
+            argument in ("-include", "-include-pch")
+            and index + 1 < len(arguments)
+            and is_pch_path(arguments[index + 1])
+        ):
+            index += 2
+            continue
 
         if argument == "-Xclang" and index + 1 < len(arguments):
             next_argument = arguments[index + 1]
@@ -571,7 +574,7 @@ def _is_clangcl_compile_db() -> bool:
             first_token = pathlib.Path(split_command(command)[0]).name.lower()
             return "clang-cl" in first_token
     except Exception:  # noqa: BLE001
-        pass
+        return False
     return False
 
 

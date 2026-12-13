@@ -10,9 +10,9 @@ import time
 from bench_common import (
     ROOT_DIR,
     default_spring_binary,
-    env_or_default_path,
     ensure_directory,
     ensure_spring_binary,
+    env_or_default_path,
     run_logged_process,
 )
 

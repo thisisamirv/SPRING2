@@ -95,12 +95,12 @@ SPRING2_CASES = (
 )
 
 LEGACY_ROWS = (
-    "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t"
+    "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t",
     "legacy spring\ttest_1.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n",
-    "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t"
+    "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t",
     "legacy spring\ttest_1.fasta\t\t\t\t\t0\tdecompress,preview\t\n",
-    "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t"
-    "legacy spring\ttest_3_R1.fastq.gz\ttest_3_R2.fastq.gz\t\t\t\t1\t"
+    "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t",
+    "legacy spring\ttest_3_R1.fastq.gz\ttest_3_R2.fastq.gz\t\t\t\t1\t",
     "decompress,reader\t\n",
 )
 
@@ -183,9 +183,7 @@ def lane_args(lanes: dict[str, str], *, use_wsl: bool) -> list[str]:
         if role not in lanes:
             continue
         path = DATA_DIR / lanes[role]
-        args.extend(
-            [f"--{role}", windows_to_wsl(path) if use_wsl else str(path)]
-        )
+        args.extend([f"--{role}", windows_to_wsl(path) if use_wsl else str(path)])
     return args
 
 

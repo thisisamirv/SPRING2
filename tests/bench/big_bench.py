@@ -86,8 +86,11 @@ def show_step_timing_summary(log_path: pathlib.Path) -> None:
                 pending = None
                 continue
             if stripped.startswith(
-                "Total time for compression:"
-            ) or stripped.startswith("Total time for decompression:"):
+                (
+                    "Total time for compression:",
+                    "Total time for decompression:",
+                )
+            ):
                 summary.append(f"  {len(summary) + 1:02d}. {stripped}")
     print("\nStep timings")
     if not summary:

@@ -14,8 +14,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 try:
     import resource
@@ -442,11 +442,11 @@ def write_gzip_from_bytes(data: bytes, output_path: pathlib.Path) -> None:
     """Write deterministic gzip output from in-memory bytes."""
 
     ensure_directory(output_path.parent)
-    with output_path.open("wb") as raw_output:
-        with gzip.GzipFile(
-            filename="", mode="wb", fileobj=raw_output, mtime=0
-        ) as handle:
-            handle.write(data)
+    with (
+        output_path.open("wb") as raw_output,
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw_output, mtime=0) as handle,
+    ):
+        handle.write(data)
 
 
 def decompress_gzip_to_file(
