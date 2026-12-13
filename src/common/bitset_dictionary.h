@@ -310,8 +310,10 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
       empty_bin_data[key_index] = 1;
   }
 
-  const uint32_t scan_length =
-      (local_dictionary->numkeys > 0) ? local_dictionary->numkeys - 1 : 0;
+  // Prefix-sum counts at startpos[1..numkeys] into cumulative ends. Must
+  // include startpos[numkeys] so bucket_starts[numkeys] (used to sort the last
+  // bucket) is the total dict_numreads, not the raw last-bucket count.
+  const uint32_t scan_length = local_dictionary->numkeys;
   if (scan_length == 0)
     return;
 

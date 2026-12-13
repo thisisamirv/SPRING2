@@ -2,10 +2,11 @@
 // serialization used throughout compression and decompression.
 
 #include "dna_utils.h"
-#include <cstdint>
 
 namespace spring {
 
+// Indexed by uppercase A/C/G/T/N only. Callers must uppercase first (see
+// complement_base); size 128 keeps ASCII lookups in-bounds after that.
 const char chartorevchar[128] = {
     0, 0,   0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0,
     0, 0,   0, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0,   0, 0, 0, 0, 0, 0,   0, 0, 0,
@@ -19,8 +20,7 @@ namespace {
 void fill_reverse_complement(const char *input_bases, char *output_bases,
                              const int readlen) {
   for (int i = 0; i < readlen; i++)
-    output_bases[readlen - 1 - i] =
-        chartorevchar[static_cast<uint8_t>(input_bases[i])];
+    output_bases[readlen - 1 - i] = complement_base(input_bases[i]);
 }
 
 } // namespace

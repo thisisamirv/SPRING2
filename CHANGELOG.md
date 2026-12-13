@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- Fixed `finalize_bucket_offsets` omitting the last MPHF bucket from the prefix sum (`scan_length` was `numkeys-1`), which left the last bucket unsorted and broke `remove()`/`lower_bound`.
+- Fixed `bbhashdict::remove` shrinking a bin when the target read id was not found.
+- Fixed `extract_gzip_detailed_info` never copying `flg`/`mtime`/`xfl`/`os` from the gzip header (left 0), and hardened extra-field parsing against mid-stream I/O failures.
+- Fixed reverse-complement treating lowercase DNA as NUL and indexing `chartorevchar` with high-bit bytes (OOB); `complement_base` uppercases and clamps first.
+- Fixed `read_files_from_tar_impl` still calling `archive_read_data_skip` for skipped entries despite `drain_archive_entry` existing for Windows ARM64 / memory-backed crash avoidance.
+- Fixed ID-block decompress indexing alpha/non-alpha columns from unchecked `counts_ptr` values and scanning past column ends on corrupt input.
+- Fixed `sha256_file` returning a digest after mid-stream read errors (truncated payloads could enter integrity manifests).
 - Fixed SE / absent-R2 bisulfite ratio collapse: `c_ratio`/`g_ratio` no longer take `min` with `0/(0+1)`, so moderate SE depletion cannot falsely arm ternary packing.
 - Fixed poly-A/T mates scoring as C/G depletion (and suppressing real RNA poly-A evidence): depletion calls now require complementary-alphabet context.
 - Fixed RNA poly-A and ATAC adapter stripping being able to leave empty reads; full-homopolymer / adapter-only reads are left intact, and sc-ATAC now reuses the bulk ATAC strip helpers.

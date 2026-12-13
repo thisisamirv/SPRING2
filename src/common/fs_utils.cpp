@@ -394,12 +394,12 @@ read_files_from_tar_impl(struct archive *archive_reader,
 
     const std::string entry_name = normalize_archive_entry_name(pathname);
     if (entry_name.empty()) {
-      archive_read_data_skip(archive_reader);
+      drain_archive_entry(archive_reader);
       continue;
     }
     validate_archive_entry_name(entry_name);
     if (!read_all && !targets.contains(entry_name)) {
-      archive_read_data_skip(archive_reader);
+      drain_archive_entry(archive_reader);
       continue;
     }
 

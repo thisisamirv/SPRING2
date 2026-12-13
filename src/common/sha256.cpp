@@ -178,6 +178,11 @@ sha256_digest sha256_file(const std::string &path) {
       hasher.update(buffer, static_cast<std::size_t>(got));
     }
   }
+  // Normal EOF sets failbit after the last short read; badbit means a real
+  // mid-stream I/O error — do not silently hash a truncated payload.
+  if (input.bad() || (input.fail() && !input.eof())) {
+    throw std::runtime_error("Failed to read file for SHA-256: " + path);
+  }
   return hasher.final();
 }
 

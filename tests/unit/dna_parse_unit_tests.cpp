@@ -18,6 +18,20 @@ TEST_CASE("Testing reverse_complement") {
 
   SUBCASE("Sequences with N") { CHECK(reverse_complement("ANN", 3) == "NNT"); }
 
+  SUBCASE("Lowercase FASTQ bases complement correctly") {
+    CHECK(reverse_complement("atgc", 4) == "GCAT");
+    CHECK(complement_base('a') == 'T');
+    CHECK(complement_base('c') == 'G');
+    CHECK(complement_base('g') == 'C');
+    CHECK(complement_base('t') == 'A');
+    CHECK(complement_base('n') == 'N');
+  }
+
+  SUBCASE("High-bit bytes do not OOB chartorevchar") {
+    CHECK(complement_base(static_cast<char>(0x80)) == 'N');
+    CHECK(complement_base(static_cast<char>(0xFF)) == 'N');
+  }
+
   SUBCASE("Empty string") { CHECK(reverse_complement("", 0) == ""); }
 }
 

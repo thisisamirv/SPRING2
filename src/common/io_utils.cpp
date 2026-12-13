@@ -971,6 +971,7 @@ void decompress_id_block_bytes(std::string_view input_bytes,
   curr += count_sz;
 
   std::vector<const char *> nalpha_ptrs(num_nalpha);
+  std::vector<const char *> nalpha_ends(num_nalpha);
   for (uint32_t i = 0; i < num_nalpha; ++i) {
     uint32_t len = read_u32();
     if (curr + len > end) {
@@ -983,10 +984,12 @@ void decompress_id_block_bytes(std::string_view input_bytes,
       throw std::runtime_error("Truncated ID non-alpha column");
     }
     nalpha_ptrs[i] = curr;
+    nalpha_ends[i] = curr + len;
     curr += len;
   }
 
   std::vector<const char *> alpha_ptrs(num_alpha);
+  std::vector<const char *> alpha_ends(num_alpha);
   std::vector<uint32_t> alpha_lens(num_alpha);
   std::vector<uint8_t> alpha_fmts(num_alpha);
   std::vector<uint32_t> alpha_last_vals(num_alpha, 0);
@@ -1015,32 +1018,58 @@ void decompress_id_block_bytes(std::string_view input_bytes,
     }
     alpha_lens[i] = len;
     alpha_ptrs[i] = curr;
+    alpha_ends[i] = curr + len;
     curr += len;
   }
 
   for (uint32_t i = 0; i < num_ids; i++) {
     id_array[i].clear();
-    uint8_t count = counts_ptr[i];
+    const uint8_t count = counts_ptr[i];
+    if (static_cast<uint32_t>(count) > num_nalpha ||
+        static_cast<uint32_t>(count) > num_alpha) {
+      SPRING_LOG_DEBUG(
+          "block_id=io-utils:id-decompress, decompress_id_block column "
+          "count OOB: path=" +
+          block_path + ", count=" + std::to_string(count) +
+          ", num_nalpha=" + std::to_string(num_nalpha) + ", num_alpha=" +
+          std::to_string(num_alpha) + ", index=" + std::to_string(i));
+      throw std::runtime_error("Corrupt ID block: column count out of range");
+    }
     for (uint8_t c = 0; c < count; ++c) {
       // read non-alpha
       const char *str = nalpha_ptrs[c];
-      while (*str) {
+      const char *const nalpha_end = nalpha_ends[c];
+      while (str < nalpha_end && *str != '\0') {
         id_array[i].push_back(*str++);
+      }
+      if (str >= nalpha_end) {
+        throw std::runtime_error(
+            "Corrupt ID block: non-alpha column missing NUL");
       }
       nalpha_ptrs[c] = str + 1;
 
       // read alpha
-      uint8_t fmt = alpha_fmts[c];
+      const uint8_t fmt = alpha_fmts[c];
       if (fmt == 0) {
         str = alpha_ptrs[c];
-        while (*str) {
+        const char *const alpha_end = alpha_ends[c];
+        while (str < alpha_end && *str != '\0') {
           id_array[i].push_back(*str++);
+        }
+        if (str >= alpha_end) {
+          throw std::runtime_error(
+              "Corrupt ID block: alpha column missing NUL");
         }
         alpha_ptrs[c] = str + 1;
       } else {
-        uint32_t idx = alpha_col_idx[c]++;
+        const uint32_t idx = alpha_col_idx[c]++;
         const uint8_t *raw = reinterpret_cast<const uint8_t *>(alpha_ptrs[c]);
-        uint32_t n = alpha_lens[c] / 4;
+        const uint32_t n = alpha_lens[c] / 4;
+        if (idx >= n || raw + (3 * n + idx) >=
+                            reinterpret_cast<const uint8_t *>(alpha_ends[c])) {
+          throw std::runtime_error(
+              "Corrupt ID block: alpha delta index out of range");
+        }
         uint8_t b0 = raw[idx];
         uint8_t b1 = raw[n + idx];
         uint8_t b2 = raw[2 * n + idx];
@@ -1464,25 +1493,48 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
     const uint8_t current_flg = header[3];
     uint16_t current_bsiz = 0;
 
+    // Gzip header: ID1 ID2 CM FLG MTIME(4 LE) XFL OS — publish first member.
+    if (member_count == 1) {
+      flg = current_flg;
+      mtime = static_cast<uint32_t>(header[4]) |
+              (static_cast<uint32_t>(header[5]) << 8) |
+              (static_cast<uint32_t>(header[6]) << 16) |
+              (static_cast<uint32_t>(header[7]) << 24);
+      xfl = header[8];
+      os = header[9];
+    }
+
     if (current_flg & 0x04) {
-      uint16_t xlen;
-      fin.read(reinterpret_cast<char *>(&xlen), 2);
+      uint16_t xlen = 0;
+      if (!fin.read(reinterpret_cast<char *>(&xlen), 2))
+        break;
       const std::streampos extra_start = fin.tellg();
-      while (fin.tellg() - extra_start < xlen) {
-        char si1, si2;
-        uint16_t slen;
-        fin.read(&si1, 1);
-        fin.read(&si2, 1);
-        fin.read(reinterpret_cast<char *>(&slen), 2);
+      if (extra_start < 0)
+        break;
+      while (fin &&
+             (fin.tellg() - extra_start) < static_cast<std::streamoff>(xlen)) {
+        char si1 = 0;
+        char si2 = 0;
+        uint16_t slen = 0;
+        if (!fin.read(&si1, 1) || !fin.read(&si2, 1) ||
+            !fin.read(reinterpret_cast<char *>(&slen), 2)) {
+          break;
+        }
         if (si1 == 'B' && si2 == 'C' && slen == 2) {
-          fin.read(reinterpret_cast<char *>(&current_bsiz), 2);
+          if (!fin.read(reinterpret_cast<char *>(&current_bsiz), 2))
+            break;
           if (member_count == 1) {
             is_bgzf = true;
             bgzf_block_size = current_bsiz + 1;
           }
-        } else
+        } else {
           fin.seekg(slen, std::ios::cur);
+          if (!fin)
+            break;
+        }
       }
+      if (!fin)
+        break;
     }
     if (current_flg & 0x08) {
       char c;
@@ -1490,14 +1542,21 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
         if (member_count == 1)
           name += c;
       }
+      if (!fin)
+        break;
     }
     if (current_flg & 0x10) {
       char c;
       while (fin.read(&c, 1) && c != '\0')
         ;
+      if (!fin)
+        break;
     }
-    if (current_flg & 0x02)
+    if (current_flg & 0x02) {
       fin.seekg(2, std::ios::cur);
+      if (!fin)
+        break;
+    }
 
     uncompressed_size = count_gzip_uncompressed_bytes(path);
     break;

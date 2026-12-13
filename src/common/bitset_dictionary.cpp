@@ -90,6 +90,11 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
                        [](const uint32_t lhs, const int64_t rhs) {
                          return std::cmp_less(lhs, rhs);
                        });
+  if (remove_it == logical_end_it ||
+      std::cmp_not_equal(*remove_it, read_id_to_remove)) {
+    // Miss: do not shrink the logical bin (would drop an unrelated entry).
+    return;
+  }
   const int64_t remove_offset = std::distance(bin_begin_it, remove_it);
 
   for (int64_t index = bin_begin + remove_offset; index < logical_end - 1;

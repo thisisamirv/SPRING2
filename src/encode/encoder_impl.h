@@ -697,8 +697,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     uint8_t)reference_contig[window_start + eg.max_readlen]];
                 reverse_bitset <<= 3;
                 reverse_bitset = reverse_bitset & length_masks_row0[0];
-                reverse_bitset |= egb.basemask[0][(uint8_t)chartorevchar[(
-                    uint8_t)reference_contig[window_start + eg.max_readlen]]];
+                reverse_bitset |= egb.basemask[0][(uint8_t)complement_base(
+                    reference_contig[window_start + eg.max_readlen])];
               }
             }
           }

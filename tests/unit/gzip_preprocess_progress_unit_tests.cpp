@@ -4,7 +4,9 @@
 #include "progress.h"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <streambuf>
@@ -143,6 +145,47 @@ TEST_CASE("Preprocess gzip progress stays within bounds") {
     CHECK(percent >= 0);
     CHECK(percent <= 100);
   }
+
+  std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("extract_gzip_detailed_info copies flg/mtime/xfl/os from header") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path gzip_path = test_dir / "probe.fastq.gz";
+  write_gzip_fastq(gzip_path, 1);
+
+  unsigned char header[10] = {};
+  {
+    std::ifstream raw(gzip_path, std::ios::binary);
+    REQUIRE(static_cast<bool>(raw.read(reinterpret_cast<char *>(header), 10)));
+  }
+
+  bool is_gzipped = false;
+  bool is_bgzf = false;
+  uint8_t flg = 0;
+  uint32_t mtime = 0;
+  uint8_t xfl = 0;
+  uint8_t os = 0;
+  std::string name;
+  uint16_t bgzf_block_size = 0;
+  uint64_t uncompressed_size = 0;
+  uint64_t compressed_size = 0;
+  uint32_t member_count = 0;
+
+  extract_gzip_detailed_info(gzip_path.string(), is_gzipped, flg, mtime, xfl,
+                             os, name, is_bgzf, bgzf_block_size,
+                             uncompressed_size, compressed_size, member_count);
+
+  REQUIRE(is_gzipped);
+  CHECK(member_count >= 1);
+  CHECK(flg == header[3]);
+  CHECK(xfl == header[8]);
+  CHECK(os == header[9]);
+  const uint32_t expected_mtime = static_cast<uint32_t>(header[4]) |
+                                  (static_cast<uint32_t>(header[5]) << 8) |
+                                  (static_cast<uint32_t>(header[6]) << 16) |
+                                  (static_cast<uint32_t>(header[7]) << 24);
+  CHECK(mtime == expected_mtime);
 
   std::filesystem::remove_all(test_dir);
 }
