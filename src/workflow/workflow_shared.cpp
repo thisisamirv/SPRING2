@@ -404,8 +404,8 @@ int read3_alias_stream_index(const std::string &alias_source) {
   if (alias_source == "R1") {
     return 0;
   }
-  throw std::runtime_error(
-      "Invalid read3 alias source (expected R1 or R2): " + alias_source);
+  throw std::runtime_error("Invalid read3 alias source (expected R1 or R2): " +
+                           alias_source);
 }
 
 } // namespace
@@ -496,10 +496,9 @@ uint64_t resolve_compression_memory_budget_bytes(const double memory_cap_gb) {
   return detect_available_memory_bytes();
 }
 
-compression_storage_plan
-build_compression_storage_plan(const string_list &input_paths,
-                               const double memory_cap_gb,
-                               const CompressionStorageRoute compression_route) {
+compression_storage_plan build_compression_storage_plan(
+    const string_list &input_paths, const double memory_cap_gb,
+    const CompressionStorageRoute compression_route) {
   compression_storage_plan plan;
   plan.estimated_input_bytes = estimate_total_input_size_bytes(input_paths);
   plan.estimated_peak_intermediate_bytes =
@@ -1023,10 +1022,11 @@ std::vector<tar_archive_source> build_archive_sources(
   }
   // unordered_map iteration order is not part of the C++ contract; sort so
   // tar member order is bit-stable across runs and standard libraries.
-  std::sort(sources.begin(), sources.end(),
-            [](const tar_archive_source &left, const tar_archive_source &right) {
-              return left.archive_path < right.archive_path;
-            });
+  std::sort(
+      sources.begin(), sources.end(),
+      [](const tar_archive_source &left, const tar_archive_source &right) {
+        return left.archive_path < right.archive_path;
+      });
   return sources;
 }
 
@@ -1040,10 +1040,11 @@ std::vector<tar_archive_source> build_archive_sources_from_disk(
                        .contents = std::string(),
                        .from_memory = false});
   }
-  std::sort(sources.begin(), sources.end(),
-            [](const tar_archive_source &left, const tar_archive_source &right) {
-              return left.archive_path < right.archive_path;
-            });
+  std::sort(
+      sources.begin(), sources.end(),
+      [](const tar_archive_source &left, const tar_archive_source &right) {
+        return left.archive_path < right.archive_path;
+      });
   return sources;
 }
 

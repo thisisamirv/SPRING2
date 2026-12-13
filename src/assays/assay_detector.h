@@ -39,16 +39,13 @@ struct AssayDetectionStats {
 
 // Max of per-lane hit rates so PE cannot exceed 1.0 (unlike hits/fragments),
 // a signal on only one mate is preserved, and multiome R3 chemistry counts.
-[[nodiscard]] inline double max_lane_signal_rate(uint64_t r1_hits,
-                                                 uint64_t r2_hits,
-                                                 uint64_t r3_hits,
-                                                 const AssayDetectionStats
-                                                     &stats) {
+[[nodiscard]] inline double
+max_lane_signal_rate(uint64_t r1_hits, uint64_t r2_hits, uint64_t r3_hits,
+                     const AssayDetectionStats &stats) {
   auto rate = [](uint64_t hits, const std::vector<int> &lengths) {
-    return lengths.empty()
-               ? 0.0
-               : static_cast<double>(hits) /
-                     static_cast<double>(lengths.size());
+    return lengths.empty() ? 0.0
+                           : static_cast<double>(hits) /
+                                 static_cast<double>(lengths.size());
   };
   const double r1_rate = rate(r1_hits, stats.r1_lengths);
   const double r2_rate = rate(r2_hits, stats.r2_lengths);
@@ -83,9 +80,10 @@ detect_single_cell_layout(const AssayDetectionStats &stats,
 // Specialty assay with the highest score (>= min_score). On exact ties, prefer
 // sequence evidence (atac, then rna) over composition (bisulfite). Returns
 // nullptr when no specialty score clears min_score (caller treats as dna).
-[[nodiscard]] const char *
-pick_specialty_assay(double bisulfite_score, double atac_score,
-                     double rna_score, double min_score = 20.0);
+[[nodiscard]] const char *pick_specialty_assay(double bisulfite_score,
+                                               double atac_score,
+                                               double rna_score,
+                                               double min_score = 20.0);
 
 class AssayDetector {
 public:

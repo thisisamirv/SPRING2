@@ -35,22 +35,21 @@ TEST_CASE("bundle_manifest serializes aliased R3 mate digests") {
 }
 
 TEST_CASE("bundle_manifest rejects incomplete aliased R3 digests") {
-  const std::string text =
-      "version=SPRING2_BUNDLE_V1\n"
-      "read_archive=reads.sp\n"
-      "has_r3=1\n"
-      "read3_archive=\n"
-      "read3_alias_source=R1\n"
-      "read3_alias_digests=1\n"
-      "read3_alias_sequence_crc=1\n"
-      "has_index=0\n"
-      "index_archive=\n"
-      "has_i2=0\n"
-      "r1_name=r1.fastq\n"
-      "r2_name=r2.fastq\n"
-      "r3_name=r3.fastq\n"
-      "i1_name=\n"
-      "i2_name=\n";
+  const std::string text = "version=SPRING2_BUNDLE_V1\n"
+                           "read_archive=reads.sp\n"
+                           "has_r3=1\n"
+                           "read3_archive=\n"
+                           "read3_alias_source=R1\n"
+                           "read3_alias_digests=1\n"
+                           "read3_alias_sequence_crc=1\n"
+                           "has_index=0\n"
+                           "index_archive=\n"
+                           "has_i2=0\n"
+                           "r1_name=r1.fastq\n"
+                           "r2_name=r2.fastq\n"
+                           "r3_name=r3.fastq\n"
+                           "i1_name=\n"
+                           "i2_name=\n";
   CHECK_THROWS_AS(spring::read_bundle_manifest_from_string(text),
                   std::runtime_error);
 }

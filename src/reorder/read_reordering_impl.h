@@ -11,6 +11,7 @@
 #include "progress.h"
 #include "raii.h"
 #include "read_reordering.h"
+#include "reorder_shift_config.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -1006,7 +1007,8 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
 
 #pragma omp parallel for schedule(static)
   for (int tid = 0; tid < rg.num_thr; tid++) {
-    reorder_encoder_shard &shard = aligned_shards_data[static_cast<size_t>(tid)];
+    reorder_encoder_shard &shard =
+        aligned_shards_data[static_cast<size_t>(tid)];
     const size_t aligned_count = shard.orientation_bytes.size();
     if (shard.order_bytes.size() != aligned_count * sizeof(uint32_t)) {
       write_errors_data[static_cast<size_t>(tid)] =
@@ -1154,59 +1156,40 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   rg.paired_end = cp.encoding.paired_end;
   // Cap maxshift so 150+ bp datasets don't take proportionally longer.
   // Override with SPRING2_MAX_REORDER_SHIFT (0 = uncapped, or a positive int).
-  static constexpr int kDefaultMaxReorderShift = 50;
-  const bool max_shift_overridden =
-      std::getenv("SPRING2_MAX_REORDER_SHIFT") != nullptr;
-  const int max_reorder_shift_cap = []() -> int {
-    const char *env = std::getenv("SPRING2_MAX_REORDER_SHIFT");
-    if (env) {
-       std::istringstream value(env);
-       int v = 0;
-       if ((value >> v) && value.eof() && v >= 0)
-         return v;
-    }
-    return kDefaultMaxReorderShift;
-  }();
-  rg.maxshift = max_reorder_shift_cap > 0
-                    ? std::min(rg.max_readlen / 2, max_reorder_shift_cap)
-                    : rg.max_readlen / 2;
+  // Override shift search with SPRING2_REORDER_SHIFT_STEP (positive int; 1 =
+  // full sensitivity). Invalid values keep the defaults and are logged as
+  // ignored, not as successful configuration.
+  const char *max_shift_env = std::getenv("SPRING2_MAX_REORDER_SHIFT");
+  const char *shift_step_env = std::getenv("SPRING2_REORDER_SHIFT_STEP");
+  const ReorderShiftSettings shift_settings = compute_reorder_shift_settings(
+      rg.max_readlen, max_shift_env, shift_step_env);
+  rg.maxshift = shift_settings.maxshift;
+  rg.shift_step = shift_settings.shift_step;
 
-  // For long reads, try every other shift position — halves inner-loop
-  // iterations with minimal compression loss at high coverage.
-  // Override with SPRING2_REORDER_SHIFT_STEP (positive int; 1 = full
-  // sensitivity).
-  static constexpr int kDefaultReorderShiftStep = 2;
-  const int shift_step_override = [&rg]() -> int {
-    const char *env = std::getenv("SPRING2_REORDER_SHIFT_STEP");
-    if (env) {
-      std::istringstream value(env);
-      int v = 0;
-      if ((value >> v) && value.eof() && v >= 1)
-        return std::min(v, std::max(1, rg.maxshift));
-    }
-    return -1;
-  }();
-  if (shift_step_override >= 1) {
-    rg.shift_step = shift_step_override;
+  if (shift_settings.invalid_max_shift_override) {
     SPRING_LOG_INFO(
-        "Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
-        std::to_string(rg.shift_step));
-  } else {
-    rg.shift_step = (rg.max_readlen > 100) ? kDefaultReorderShiftStep : 1;
-  }
-
-  if (max_shift_overridden) {
+        "Ignoring invalid SPRING2_MAX_REORDER_SHIFT; using default cap " +
+        std::to_string(kDefaultMaxReorderShift));
+  } else if (shift_settings.max_shift_overridden) {
     SPRING_LOG_INFO(
         "Reorder maxshift configured by SPRING2_MAX_REORDER_SHIFT: " +
         std::to_string(rg.maxshift) +
-        (max_reorder_shift_cap == 0 ? " (uncapped)" : ""));
+        (shift_settings.max_shift_uncapped ? " (uncapped)" : ""));
   } else if (rg.max_readlen / 2 > kDefaultMaxReorderShift) {
     SPRING_LOG_INFO("Reorder maxshift capped at " +
                     std::to_string(kDefaultMaxReorderShift) +
                     " (uncapped: " + std::to_string(rg.max_readlen / 2) +
                     " for " + std::to_string(rg.max_readlen) + " bp reads)");
   }
-  if (rg.shift_step > 1 && shift_step_override < 1) {
+  if (shift_settings.invalid_shift_step_override) {
+    SPRING_LOG_INFO(
+        "Ignoring invalid SPRING2_REORDER_SHIFT_STEP; using default " +
+        std::to_string(rg.shift_step));
+  } else if (shift_settings.shift_step_overridden) {
+    SPRING_LOG_INFO(
+        "Reorder shift step overridden by SPRING2_REORDER_SHIFT_STEP: " +
+        std::to_string(rg.shift_step));
+  } else if (rg.shift_step > 1) {
     SPRING_LOG_INFO("Reorder shift step: " + std::to_string(rg.shift_step) +
                     " (read length " + std::to_string(rg.max_readlen) +
                     " bp, ~" + std::to_string(rg.maxshift / rg.shift_step + 1) +

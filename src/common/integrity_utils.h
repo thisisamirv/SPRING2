@@ -25,8 +25,9 @@ namespace spring {
 inline void update_record_crc(uint32_t &crc, const std::string &data,
                               const bool length_framed = true) {
   if (length_framed) {
-    const uint32_t len = static_cast<uint32_t>(std::min(
-        data.size(), static_cast<size_t>(std::numeric_limits<uint32_t>::max())));
+    const uint32_t len = static_cast<uint32_t>(
+        std::min(data.size(),
+                 static_cast<size_t>(std::numeric_limits<uint32_t>::max())));
     const uint8_t len_bytes[4] = {
         static_cast<uint8_t>(len),
         static_cast<uint8_t>(len >> 8),
@@ -42,8 +43,7 @@ inline void update_record_crc(uint32_t &crc, const std::string &data,
   while (remaining > 0) {
     const uInt chunk = static_cast<uInt>(std::min(
         remaining, static_cast<size_t>(std::numeric_limits<uInt>::max())));
-    crc = static_cast<uint32_t>(
-        crc32(static_cast<uLong>(crc), ptr, chunk));
+    crc = static_cast<uint32_t>(crc32(static_cast<uLong>(crc), ptr, chunk));
     ptr += chunk;
     remaining -= chunk;
   }
@@ -103,9 +103,10 @@ struct digest_verification_result {
  * Requires preserved order (CRC is order-sensitive). Quality is only checked
  * when preserved and not quality-binned.
  */
-inline digest_channel_mask digest_channels_for_archive(
-    const bool preserve_order, const bool preserve_quality,
-    const bool preserve_id, const bool ill_bin_flag, const bool bin_thr_flag) {
+inline digest_channel_mask
+digest_channels_for_archive(const bool preserve_order,
+                            const bool preserve_quality, const bool preserve_id,
+                            const bool ill_bin_flag, const bool bin_thr_flag) {
   digest_channel_mask channels;
   if (!preserve_order) {
     return channels;
@@ -130,9 +131,11 @@ inline bool archive_supports_digest_check(const bool preserve_order,
 }
 
 // Backward-compatible name used by existing call sites.
-inline bool archive_supports_lossless_digest_check(
-    const bool preserve_order, const bool preserve_quality,
-    const bool preserve_id, const bool ill_bin_flag, const bool bin_thr_flag) {
+inline bool archive_supports_lossless_digest_check(const bool preserve_order,
+                                                   const bool preserve_quality,
+                                                   const bool preserve_id,
+                                                   const bool ill_bin_flag,
+                                                   const bool bin_thr_flag) {
   return archive_supports_digest_check(preserve_order, preserve_quality,
                                        preserve_id, ill_bin_flag, bin_thr_flag);
 }
@@ -207,10 +210,9 @@ inline digest_verification_result verify_reconstructed_digests(
     result.status = digest_check_status::skipped_no_digests;
     return result;
   }
-  result.check =
-      check_lossless_digests(true, paired_end, channels, stored_seq,
-                             stored_qual, stored_id, actual_seq, actual_qual,
-                             actual_id);
+  result.check = check_lossless_digests(true, paired_end, channels, stored_seq,
+                                        stored_qual, stored_id, actual_seq,
+                                        actual_qual, actual_id);
   result.status = result.check.mismatch ? digest_check_status::mismatch
                                         : digest_check_status::verified;
   return result;

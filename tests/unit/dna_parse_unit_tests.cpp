@@ -2,6 +2,8 @@
 #include "dna_utils.h"
 #include "parse_utils.h"
 
+#include <stdexcept>
+
 using namespace spring;
 
 namespace {

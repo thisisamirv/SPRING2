@@ -273,8 +273,8 @@ bool find_v2_trailer(const std::string &v2_bytes, size_t &trailer_len_pos,
   return found;
 }
 
-std::string serialize_v1_peek_archive_metadata(
-    const spring::compression_params &cp) {
+std::string
+serialize_v1_peek_archive_metadata(const spring::compression_params &cp) {
   // Format v1 layout: core + digests + extensions without a length prefix or
   // digests_present flag (presence inferred via peek).
   std::ostringstream v2_stream(std::ios::binary);
@@ -285,10 +285,10 @@ std::string serialize_v1_peek_archive_metadata(
   uint32_t trailer_len = 0;
   REQUIRE(find_v2_trailer(v2_bytes, trailer_len_pos, trailer_len));
   const std::string core = v2_bytes.substr(8, trailer_len_pos - 8);
-  const std::string trailer =
-      v2_bytes.substr(trailer_len_pos + 4, trailer_len);
+  const std::string trailer = v2_bytes.substr(trailer_len_pos + 4, trailer_len);
   REQUIRE(!trailer.empty());
-  // Drop leading digests_present=true byte; v1 starts with the raw digest block.
+  // Drop leading digests_present=true byte; v1 starts with the raw digest
+  // block.
   REQUIRE(static_cast<unsigned char>(trailer[0]) == 1);
   const std::string v1_trailer = trailer.substr(1);
 

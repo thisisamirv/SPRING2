@@ -33,9 +33,9 @@ AssayScoreBreakdown score_atac_assay(const AssayDetectionStats &stats,
 
   // Max per-lane rate: PE both-mates hits no longer score as ~2x SE; a signal
   // on only one mate or on multiome R3 still counts at that lane's rate.
-  const double atac_adapter_frac = max_lane_signal_rate(
-      stats.atac_adapters_r1, stats.atac_adapters_r2, stats.atac_adapters_r3,
-      stats);
+  const double atac_adapter_frac =
+      max_lane_signal_rate(stats.atac_adapters_r1, stats.atac_adapters_r2,
+                           stats.atac_adapters_r3, stats);
   if (atac_adapter_frac > 0.05) {
     result.score += 90.0;
     result.evidence.emplace_back("Tn5 adapters (>5%)");
@@ -68,8 +68,8 @@ bool has_atac_adapter(const std::string &seq) {
   if (seq.size() > std::numeric_limits<uint32_t>::max()) {
     return false;
   }
-  return detect_atac_adapter_tail_info(
-             seq, static_cast<uint32_t>(seq.size())) != 0;
+  return detect_atac_adapter_tail_info(seq,
+                                       static_cast<uint32_t>(seq.size())) != 0;
 }
 
 bool should_consider_atac_adapter_stripping(const compression_params &cp,

@@ -317,9 +317,8 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
                       .c_str()) == 0);
   fs::rename(fs::path(extract_dir) / "_repack_tmp.tar", flipped_archive);
 
-  const std::string audit_cmd = std::string(SPRING2_EXECUTABLE) +
-                                " -p -a -i " + flipped_archive + " > " +
-                                audit_log + " 2>&1";
+  const std::string audit_cmd = std::string(SPRING2_EXECUTABLE) + " -p -a -i " +
+                                flipped_archive + " > " + audit_log + " 2>&1";
   CHECK(std::system(audit_cmd.c_str()) != 0);
 
   const std::string decompress_cmd =

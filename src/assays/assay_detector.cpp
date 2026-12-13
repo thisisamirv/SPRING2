@@ -210,10 +210,9 @@ void AssayDetector::load_reference() {
 
   std::string raw(kEmbeddedReferenceUncompressedSize, '\0');
   uLongf dest_len = static_cast<uLongf>(kEmbeddedReferenceUncompressedSize);
-  const int zlib_rc =
-      uncompress(reinterpret_cast<Bytef *>(raw.data()), &dest_len,
-                 kEmbeddedReference,
-                 static_cast<uLong>(kEmbeddedReferenceCompressedSize));
+  const int zlib_rc = uncompress(
+      reinterpret_cast<Bytef *>(raw.data()), &dest_len, kEmbeddedReference,
+      static_cast<uLong>(kEmbeddedReferenceCompressedSize));
   if (zlib_rc != Z_OK) {
     SPRING_LOG_INFO(
         "Assay reference inflate failed (zlib rc=" + std::to_string(zlib_rc) +
@@ -676,10 +675,9 @@ AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
 
   // Only rna/atac/bisulfite have sc-* CLI/transform counterparts. Prefixing
   // dna would invent "sc-dna", which is not a -y choice and arms nothing.
-  const bool promote_to_sc =
-      sc_layout.is_single_cell &&
-      (base_assay == "rna" || base_assay == "atac" ||
-       base_assay == "bisulfite");
+  const bool promote_to_sc = sc_layout.is_single_cell &&
+                             (base_assay == "rna" || base_assay == "atac" ||
+                              base_assay == "bisulfite");
   res.assay = promote_to_sc ? ("sc-" + base_assay) : base_assay;
 
   // Build confidence string

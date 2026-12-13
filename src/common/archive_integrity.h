@@ -31,9 +31,9 @@ struct archive_integrity_manifest {
 };
 
 enum class archive_integrity_status {
-  verified,        // Manifest present and all digests match
-  skipped_absent,  // No integrity.meta (legacy archive)
-  mismatch,        // Manifest present but digests/root failed
+  verified,       // Manifest present and all digests match
+  skipped_absent, // No integrity.meta (legacy archive)
+  mismatch,       // Manifest present but digests/root failed
 };
 
 struct archive_integrity_result {
@@ -44,11 +44,10 @@ struct archive_integrity_result {
 sha256_digest compute_integrity_root(
     const std::vector<archive_member_digest> &sorted_members);
 
-std::string serialize_integrity_manifest(
-    const archive_integrity_manifest &manifest);
+std::string
+serialize_integrity_manifest(const archive_integrity_manifest &manifest);
 
-archive_integrity_manifest
-parse_integrity_manifest(const std::string &content);
+archive_integrity_manifest parse_integrity_manifest(const std::string &content);
 
 archive_integrity_manifest build_integrity_manifest_from_memory(
     const std::unordered_map<std::string, std::string> &members);

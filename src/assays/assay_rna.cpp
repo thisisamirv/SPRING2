@@ -34,9 +34,9 @@ AssayScoreBreakdown score_rna_assay(const AssayDetectionStats &stats,
   // Max per-lane rate: PE both-mates hits no longer score as ~2x SE; a signal
   // on only one mate (typical sc-RNA poly-A on R2) or R3 is preserved.
   // Thresholds are calibrated to contiguous-run rates (same as strip).
-  const double poly_a_frac = max_lane_signal_rate(
-      stats.poly_a_tails_r1, stats.poly_a_tails_r2, stats.poly_a_tails_r3,
-      stats);
+  const double poly_a_frac =
+      max_lane_signal_rate(stats.poly_a_tails_r1, stats.poly_a_tails_r2,
+                           stats.poly_a_tails_r3, stats);
   if (!suppress_poly_a_signal) {
     if (poly_a_frac > 0.05) {
       result.score += 80.0;
@@ -63,8 +63,7 @@ AssayScoreBreakdown score_rna_assay(const AssayDetectionStats &stats,
 
 uint16_t detect_rna_tail_info(const std::string &read_str,
                               uint32_t read_length) {
-  if (read_length <= POLY_AT_TAIL_MIN_LEN ||
-      read_length > read_str.size()) {
+  if (read_length <= POLY_AT_TAIL_MIN_LEN || read_length > read_str.size()) {
     return 0;
   }
   const char last = dna_ascii_upper(read_str[read_length - 1]);
@@ -83,8 +82,9 @@ uint16_t detect_rna_tail_info(const std::string &read_str,
 }
 
 bool has_poly_a_tail(const std::string &seq) {
-  // Same criterion as strip: contiguous terminal A/T run > POLY_AT_TAIL_MIN_LEN.
-  // Composition counts in a fixed window can label RNA from non-strippable tails.
+  // Same criterion as strip: contiguous terminal A/T run >
+  // POLY_AT_TAIL_MIN_LEN. Composition counts in a fixed window can label RNA
+  // from non-strippable tails.
   if (seq.size() > std::numeric_limits<uint32_t>::max()) {
     return false;
   }

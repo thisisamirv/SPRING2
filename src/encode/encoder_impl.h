@@ -568,9 +568,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     continue;
                   // Wait for the lock instead of skipping: try-lock skips made
                   // singleton absorption schedule-dependent across threads.
-                  omp_set_lock(dictionary_locks[detail::lock_shard(
-                                                    bucket_start_index)]
-                                   .get());
+                  omp_set_lock(
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .get());
                   dictionaries[dictionary_index].findpos(bucket_range,
                                                          bucket_start_index);
                   if (dictionaries[dictionary_index]
@@ -607,13 +607,13 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         hamming = static_cast<int>(
                             ((forward_bitset ^ reads[read_id]) &
                              length_masks_row0[eg.max_readlen -
-                                             read_lengths[read_id]])
+                                               read_lengths[read_id]])
                                 .count());
                       else
                         hamming = static_cast<int>(
                             ((reverse_bitset ^ reads[read_id]) &
                              length_masks_row0[eg.max_readlen -
-                                             read_lengths[read_id]])
+                                               read_lengths[read_id]])
                                 .count());
                       if (hamming <= thresh_s) {
                         omp_set_lock(
@@ -666,17 +666,16 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     for (auto deleted_it =
                              deleted_rids[delete_dict_index].begin();
                          deleted_it != deleted_rids[delete_dict_index].end();) {
-                      masked_window_bits =
-                          reads[*deleted_it] & index_masks_data[delete_dict_index];
+                      masked_window_bits = reads[*deleted_it] &
+                                           index_masks_data[delete_dict_index];
                       lookup_key = (masked_window_bits >>
                                     3 * dictionaries[delete_dict_index].start)
                                        .to_ullong();
                       bucket_start_index =
                           (*dictionaries[delete_dict_index].bphf)(lookup_key);
-                      omp_set_lock(
-                          dictionary_locks[detail::lock_shard(
-                                               bucket_start_index)]
-                              .get());
+                      omp_set_lock(dictionary_locks[detail::lock_shard(
+                                                        bucket_start_index)]
+                                       .get());
                       dictionaries[delete_dict_index].findpos(
                           bucket_range, bucket_start_index);
                       // Remove matched singletons once they have been absorbed.
@@ -739,8 +738,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
     // files.
     if (flush_metadata) {
       if (!detail::flush_thread_metadata_to_disk(
-              thread_metadata, flush_pos_out, flush_noise_out, flush_noisepos_out,
-              flush_orient_out, flush_readlen_out, flush_readorder_out) &&
+              thread_metadata, flush_pos_out, flush_noise_out,
+              flush_noisepos_out, flush_orient_out, flush_readlen_out,
+              flush_readorder_out) &&
           open_stream_errors_data[static_cast<size_t>(thread_id)].empty()) {
         open_stream_errors_data[static_cast<size_t>(thread_id)] =
             std::string("Thread ") + std::to_string(thread_id) +

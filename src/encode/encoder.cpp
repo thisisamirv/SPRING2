@@ -51,7 +51,8 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
 
   // Ternary digit for bases in the non-escape alphabet.
   // escape 'C' => {A,G,T} as 0,1,2; escape 'G' => {A,C,T} as 0,1,2.
-  const bool escape_g = bisulfite_ternary && bisulfite_ternary_escape_base == 'G';
+  const bool escape_g =
+      bisulfite_ternary && bisulfite_ternary_escape_base == 'G';
   auto ternary_digit = [escape_g](char base) -> uint8_t {
     const char upper = (base >= 'a' && base <= 'z')
                            ? static_cast<char>(base - 'a' + 'A')
@@ -192,11 +193,11 @@ std::string pack_compress_seq(
         "block_id=enc-pack-chunk-" + std::to_string(tid) +
         ", pack_sequence_chunk start: bytes=" +
         std::to_string(thread_metadata_outputs[tid].sequence_bytes.size()));
-    const uint64_t sequence_length = write_packed_sequence(
-        thread_metadata_outputs[tid].sequence_bytes,
-        packed_chunks[static_cast<size_t>(tid)],
-        encoder_state.bisulfite_ternary,
-        encoder_state.bisulfite_ternary_escape_base);
+    const uint64_t sequence_length =
+        write_packed_sequence(thread_metadata_outputs[tid].sequence_bytes,
+                              packed_chunks[static_cast<size_t>(tid)],
+                              encoder_state.bisulfite_ternary,
+                              encoder_state.bisulfite_ternary_escape_base);
     thread_sequence_lengths[tid] = sequence_length;
     if (sequence_length != thread_metadata_outputs[tid].sequence_base_count) {
       throw std::runtime_error(
