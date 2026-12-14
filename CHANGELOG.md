@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- Fixed encoder disk-path merge deleting per-thread spill dirs after unchecked writes; merge now fails closed on partial I/O before `remove_all`.
+- Fixed `writecontig` indexing the consensus ref before the bounds check (UB on oversized/negative positions).
+- Fixed `correct_order` / `getDataParams` accepting out-of-range order ids and underflowing `uint32_t` read-count subtractions.
+- Fixed encoder `contig_read_count` double-counting flag-`1` reads (early 10 M force-break) and passing a wrong size into `buildcontig`.
+- Fixed packed-sequence encoding silently mapping non-ACGT (incl. `N`) to `A` and indexing a 128-entry table with high-bit bytes; invalid bases now throw and the table is 256-wide.
+- Fixed encoder OpenMP workers throwing across the parallel region (now caught per-thread / via `exception_ptr`) and progress dividing by `numreads==0`.
+- Fixed singleton / N-read ingest accepting lengths above `max_readlen` before `stringtobitset` / Hamming mask indexing.
 - Fixed decompress noise-table UB: `set_dec_noise_array` zero-fills the lookup before filling ACGTN×`0-3`, and reconstruction rejects `'\0'` noise results instead of writing indeterminate bases.
 - Fixed decompress accepting `num_reads_per_block` / `num_reads_per_block_long` ≤ 0 (division by zero / huge `uint32_t` casts) and odd paired-end `num_reads` (silent mate drop).
 - Fixed `memory_cursor` bounds checks that could wrap `size_t` on `offset_ + count` and bypass truncated-archive detection.

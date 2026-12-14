@@ -10,11 +10,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <list>
 #include <omp.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -36,8 +38,10 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
                                bool bisulfite_ternary,
                                char bisulfite_ternary_escape_base) {
   // DNA 2-bit indices used for non-ternary and for escape payloads.
-  static const std::array<uint8_t, 128> base_to_int = []() {
-    std::array<uint8_t, 128> table{};
+  // 256 entries so high-bit bytes never index OOB; 255 = invalid (not ACGT).
+  static const std::array<uint8_t, 256> base_to_int = []() {
+    std::array<uint8_t, 256> table{};
+    table.fill(255);
     table[static_cast<uint8_t>('A')] = 0;
     table[static_cast<uint8_t>('a')] = 0;
     table[static_cast<uint8_t>('C')] = 2;
@@ -48,6 +52,15 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
     table[static_cast<uint8_t>('t')] = 3;
     return table;
   }();
+  auto require_acgt_digit = [&](char base, const char *context) -> uint8_t {
+    const uint8_t digit = base_to_int[static_cast<uint8_t>(base)];
+    if (digit == 255) {
+      throw std::runtime_error(std::string("Invalid DNA base '") + base +
+                               "' in " + context +
+                               "; packed contig sequences only support ACGT");
+    }
+    return digit;
+  };
 
   // Ternary digit for bases in the non-escape alphabet.
   // escape 'C' => {A,G,T} as 0,1,2; escape 'G' => {A,C,T} as 0,1,2.
@@ -110,11 +123,11 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
       }
 
       if (!bisulfite_ternary) {
-        packed_bytes.push_back(
-            static_cast<char>(64 * base_to_int[(uint8_t)trailing_bases[3]] +
-                              16 * base_to_int[(uint8_t)trailing_bases[2]] +
-                              4 * base_to_int[(uint8_t)trailing_bases[1]] +
-                              base_to_int[(uint8_t)trailing_bases[0]]));
+        packed_bytes.push_back(static_cast<char>(
+            64 * require_acgt_digit(trailing_bases[3], "DNA pack") +
+            16 * require_acgt_digit(trailing_bases[2], "DNA pack") +
+            4 * require_acgt_digit(trailing_bases[1], "DNA pack") +
+            require_acgt_digit(trailing_bases[0], "DNA pack")));
       } else {
         bool needs_escape = false;
         for (int k = 0; k < 5; k++) {
@@ -128,6 +141,11 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
           uint8_t p3 = 1;
           for (int k = 0; k < 5; k++) {
             const uint8_t val = ternary_digit(trailing_bases[k]);
+            if (val == 255) {
+              throw std::runtime_error(
+                  std::string("Invalid DNA base '") + trailing_bases[k] +
+                  "' in ternary pack; expected ACGT alphabet bases");
+            }
             packed = static_cast<uint8_t>(packed + val * p3);
             p3 = static_cast<uint8_t>(p3 * 3);
           }
@@ -136,7 +154,8 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
           packed_bytes.push_back(static_cast<char>(243));
           uint16_t escape = 0;
           for (int k = 0; k < 5; k++) {
-            uint8_t val = base_to_int[static_cast<uint8_t>(trailing_bases[k])];
+            const uint8_t val =
+                require_acgt_digit(trailing_bases[k], "ternary escape pack");
             escape |= static_cast<uint16_t>(val << (2 * k));
           }
           const size_t old_size = packed_bytes.size();
@@ -153,14 +172,18 @@ uint64_t write_packed_sequence(const std::string &sequence_bytes,
     if (!bisulfite_ternary) {
       uint8_t packed_byte = 0;
       for (size_t i = 0; i < trailing_count; ++i) {
-        packed_byte |= (base_to_int[(uint8_t)trailing_bases[i]] << (2 * i));
+        packed_byte = static_cast<uint8_t>(
+            packed_byte |
+            (require_acgt_digit(trailing_bases[i], "DNA pack tail")
+             << (2 * i)));
       }
       packed_bytes.push_back(static_cast<char>(packed_byte));
     } else {
       packed_bytes.push_back(static_cast<char>(243));
       uint16_t escape = 0;
       for (size_t i = 0; i < trailing_count; ++i) {
-        uint8_t val = base_to_int[static_cast<uint8_t>(trailing_bases[i])];
+        const uint8_t val =
+            require_acgt_digit(trailing_bases[i], "ternary escape pack tail");
         escape |= static_cast<uint16_t>(val << (2 * i));
       }
       const size_t old_size = packed_bytes.size();
@@ -187,25 +210,38 @@ std::string pack_compress_seq(
                    std::to_string(encoder_state.num_thr));
   std::vector<std::vector<char>> packed_chunks(
       static_cast<size_t>(encoder_state.num_thr));
+  std::exception_ptr pack_exception;
 #pragma omp parallel for schedule(static)
   for (int tid = 0; tid < encoder_state.num_thr; tid++) {
-    SPRING_LOG_DEBUG(
-        "block_id=enc-pack-chunk-" + std::to_string(tid) +
-        ", pack_sequence_chunk start: bytes=" +
-        std::to_string(thread_metadata_outputs[tid].sequence_bytes.size()));
-    const uint64_t sequence_length =
-        write_packed_sequence(thread_metadata_outputs[tid].sequence_bytes,
-                              packed_chunks[static_cast<size_t>(tid)],
-                              encoder_state.bisulfite_ternary,
-                              encoder_state.bisulfite_ternary_escape_base);
-    thread_sequence_lengths[tid] = sequence_length;
-    if (sequence_length != thread_metadata_outputs[tid].sequence_base_count) {
-      throw std::runtime_error(
-          "Sequence base count mismatch while packing encoder output.");
+    try {
+      SPRING_LOG_DEBUG(
+          "block_id=enc-pack-chunk-" + std::to_string(tid) +
+          ", pack_sequence_chunk start: bytes=" +
+          std::to_string(thread_metadata_outputs[tid].sequence_bytes.size()));
+      const uint64_t sequence_length =
+          write_packed_sequence(thread_metadata_outputs[tid].sequence_bytes,
+                                packed_chunks[static_cast<size_t>(tid)],
+                                encoder_state.bisulfite_ternary,
+                                encoder_state.bisulfite_ternary_escape_base);
+      thread_sequence_lengths[tid] = sequence_length;
+      if (sequence_length != thread_metadata_outputs[tid].sequence_base_count) {
+        throw std::runtime_error(
+            "Sequence base count mismatch while packing encoder output.");
+      }
+      SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
+                       ", pack_sequence_chunk done: seq_bases=" +
+                       std::to_string(sequence_length));
+    } catch (...) {
+#pragma omp critical
+      {
+        if (!pack_exception) {
+          pack_exception = std::current_exception();
+        }
+      }
     }
-    SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
-                     ", pack_sequence_chunk done: seq_bases=" +
-                     std::to_string(sequence_length));
+  }
+  if (pack_exception) {
+    std::rethrow_exception(pack_exception);
   }
   SPRING_LOG_DEBUG("block_id=enc-pack-main, per-thread packing complete.");
 
@@ -339,6 +375,15 @@ void writecontig(const std::string &ref,
   uint64_t absolute_current_position;
   for (; current_contig_it != current_contig.end(); ++current_contig_it) {
     current_position = (*current_contig_it).pos;
+    if (current_position < 0 || static_cast<uint64_t>(current_position) +
+                                        (*current_contig_it).read_length >
+                                    ref.size()) {
+      throw std::runtime_error(
+          "writecontig: read at pos=" + std::to_string(current_position) +
+          " + len=" + std::to_string((*current_contig_it).read_length) +
+          " exceeds ref.size()=" + std::to_string(ref.size()) +
+          ", abs_pos=" + std::to_string(abs_pos));
+    }
     previous_noise_offset = 0;
     for (size_t read_offset = 0;
          read_offset < static_cast<size_t>((*current_contig_it).read_length);
@@ -354,15 +399,6 @@ void writecontig(const std::string &ref,
     }
     metadata_output.noise_serialized.push_back('\n');
     absolute_current_position = abs_pos + current_position;
-    if (static_cast<uint64_t>(current_position) +
-            (*current_contig_it).read_length >
-        ref.size()) {
-      throw std::runtime_error(
-          "writecontig: read at pos=" + std::to_string(current_position) +
-          " + len=" + std::to_string((*current_contig_it).read_length) +
-          " exceeds ref.size()=" + std::to_string(ref.size()) +
-          ", abs_pos=" + std::to_string(abs_pos));
-    }
     metadata_output.position_entries.push_back(absolute_current_position);
     metadata_output.read_order_entries.push_back((*current_contig_it).order);
     metadata_output.read_length_entries.push_back(
@@ -375,14 +411,26 @@ void writecontig(const std::string &ref,
 
 void getDataParams(encoder_global &eg, const compression_params &cp,
                    const reorder_encoder_artifact &reorder_artifact) {
-  uint32_t clean_read_count;
-  uint32_t total_read_count;
-  clean_read_count =
+  const uint32_t clean_read_count =
       cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
-  total_read_count = cp.read_info.num_reads;
+  const uint32_t total_read_count = cp.read_info.num_reads;
+  const uint32_t singleton_count = reorder_artifact.singleton_count;
 
-  eg.numreads_s = reorder_artifact.singleton_count;
-  eg.numreads = clean_read_count - eg.numreads_s;
+  if (singleton_count > clean_read_count) {
+    throw std::runtime_error(
+        "Encoder metadata inconsistency: singleton_count (" +
+        std::to_string(singleton_count) + ") exceeds clean_read_count (" +
+        std::to_string(clean_read_count) + ")");
+  }
+  if (clean_read_count > total_read_count) {
+    throw std::runtime_error(
+        "Encoder metadata inconsistency: clean_read_count (" +
+        std::to_string(clean_read_count) + ") exceeds total_read_count (" +
+        std::to_string(total_read_count) + ")");
+  }
+
+  eg.numreads_s = singleton_count;
+  eg.numreads = clean_read_count - singleton_count;
   eg.numreads_N = total_read_count - clean_read_count;
   eg.bisulfite_ternary = cp.encoding.bisulfite_ternary;
   eg.bisulfite_ternary_escape_base = cp.encoding.bisulfite_ternary_escape_base;
@@ -393,7 +441,14 @@ void correct_order(uint32_t *order_s, const encoder_global &eg,
   uint32_t total_read_count = eg.numreads + eg.numreads_s + eg.numreads_N;
   std::vector<uint8_t> is_n_read(total_read_count, 0);
   for (uint32_t i = 0; i < eg.numreads_N; i++) {
-    is_n_read[order_s[eg.numreads_s + i]] = 1;
+    const uint32_t order_id = order_s[eg.numreads_s + i];
+    if (order_id >= total_read_count) {
+      throw std::runtime_error("correct_order: N-read order id " +
+                               std::to_string(order_id) +
+                               " is out of range for total_read_count=" +
+                               std::to_string(total_read_count));
+    }
+    is_n_read[order_id] = 1;
   }
 
   std::vector<uint32_t> cumulative_N_reads(eg.numreads + eg.numreads_s, 0);
@@ -408,8 +463,16 @@ void correct_order(uint32_t *order_s, const encoder_global &eg,
 
   // Insert the removed N-read slots back into singleton and clean-read
   // orderings.
-  for (uint32_t i = 0; i < eg.numreads_s; i++)
-    order_s[i] += cumulative_N_reads[order_s[i]];
+  for (uint32_t i = 0; i < eg.numreads_s; i++) {
+    const uint32_t order_id = order_s[i];
+    if (order_id >= cumulative_N_reads.size()) {
+      throw std::runtime_error(
+          "correct_order: singleton order id " + std::to_string(order_id) +
+          " is out of range for cumulative_N_reads.size()=" +
+          std::to_string(cumulative_N_reads.size()));
+    }
+    order_s[i] += cumulative_N_reads[order_id];
+  }
 
   for (reorder_encoder_shard &shard : reorder_artifact.aligned_shards) {
     if (!shard.order_bytes.empty()) {
@@ -419,11 +482,15 @@ void correct_order(uint32_t *order_s, const encoder_global &eg,
         uint32_t read_position = 0;
         std::memcpy(&read_position, shard.order_bytes.data() + offset,
                     sizeof(uint32_t));
-        if (read_position < cumulative_N_reads.size()) {
-          read_position += cumulative_N_reads[read_position];
-          std::memcpy(shard.order_bytes.data() + offset, &read_position,
-                      sizeof(uint32_t));
+        if (read_position >= cumulative_N_reads.size()) {
+          throw std::runtime_error(
+              "correct_order: shard order id " + std::to_string(read_position) +
+              " is out of range for cumulative_N_reads.size()=" +
+              std::to_string(cumulative_N_reads.size()));
         }
+        read_position += cumulative_N_reads[read_position];
+        std::memcpy(shard.order_bytes.data() + offset, &read_position,
+                    sizeof(uint32_t));
       }
     } else if (!shard.order_file.empty()) {
       // Disk-path: read all order values from file, adjust, write back.
@@ -443,9 +510,15 @@ void correct_order(uint32_t *order_s, const encoder_global &eg,
           while (in.read(reinterpret_cast<char *>(&val), sizeof(uint32_t)))
             order_vals.push_back(val);
         }
-        for (uint32_t &rp : order_vals)
-          if (rp < cumulative_N_reads.size())
-            rp += cumulative_N_reads[rp];
+        for (uint32_t &rp : order_vals) {
+          if (rp >= cumulative_N_reads.size()) {
+            throw std::runtime_error(
+                "correct_order: disk shard order id " + std::to_string(rp) +
+                " is out of range for cumulative_N_reads.size()=" +
+                std::to_string(cumulative_N_reads.size()));
+          }
+          rp += cumulative_N_reads[rp];
+        }
         {
           std::ofstream out(shard.order_file,
                             std::ios::binary | std::ios::trunc);

@@ -313,454 +313,484 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
   // a bare #pragma omp parallel region.
 #pragma omp parallel for schedule(static, 1) num_threads(eg.num_thr)
   for (int thread_id = 0; thread_id < eg.num_thr; ++thread_id) {
-    bool done = false;
-    const std::string block_id =
-        std::string("enc-thread-") + std::to_string(thread_id);
-    encoded_metadata_buffer thread_metadata;
-    if (static_cast<size_t>(thread_id) >=
-        reorder_artifact.aligned_shards.size()) {
-      open_stream_errors_data[static_cast<size_t>(thread_id)] =
-          std::string("Thread ") + std::to_string(thread_id) +
-          ": Missing reorder shard.";
-      done = true;
-    }
-    const reorder_encoder_shard *input_shard =
-        done ? nullptr
-             : &reorder_artifact.aligned_shards[static_cast<size_t>(thread_id)];
-    const bool shard_on_disk =
-        (input_shard != nullptr && !input_shard->flag_file.empty());
-    // File streams for the disk-streaming path (one per shard, no contention).
-    std::ifstream shard_flag_in, shard_read_in, shard_orientation_in,
-        shard_position_in, shard_order_in, shard_read_length_in;
-    if (shard_on_disk && !done) {
-      shard_flag_in.open(input_shard->flag_file, std::ios::binary);
-      shard_read_in.open(input_shard->read_file, std::ios::binary);
-      shard_orientation_in.open(input_shard->orientation_file,
-                                std::ios::binary);
-      shard_position_in.open(input_shard->position_file, std::ios::binary);
-      shard_order_in.open(input_shard->order_file, std::ios::binary);
-      shard_read_length_in.open(input_shard->read_length_file,
-                                std::ios::binary);
-      if (!shard_flag_in || !shard_read_in || !shard_orientation_in ||
-          !shard_position_in || !shard_order_in || !shard_read_length_in) {
+    // Catch inside the OpenMP body: throwing across the parallel region is
+    // not portable and can abort instead of surfacing a clean error.
+    try {
+      bool done = false;
+      const std::string block_id =
+          std::string("enc-thread-") + std::to_string(thread_id);
+      encoded_metadata_buffer thread_metadata;
+      if (static_cast<size_t>(thread_id) >=
+          reorder_artifact.aligned_shards.size()) {
         open_stream_errors_data[static_cast<size_t>(thread_id)] =
             std::string("Thread ") + std::to_string(thread_id) +
-            ": Failed to open shard files for streaming.";
+            ": Missing reorder shard.";
         done = true;
-      } else {
-        SPRING_LOG_INFO("Streaming aligned shard " + std::to_string(thread_id) +
-                        " from disk.");
       }
-    }
-    // Byte-buffer cursors used in the in-memory path only.
-    size_t read_cursor = 0;
-    size_t flag_cursor = 0;
-    size_t position_cursor = 0;
-    size_t order_cursor = 0;
-    size_t orientation_cursor = 0;
-    size_t read_length_cursor = 0;
-    // Disk-flush file handles (disk-path only; kept open for the thread's
-    // lifetime to avoid repeated open/close overhead).
-    const bool flush_metadata = !eg.metadata_spill_dir.empty();
-    std::ofstream flush_pos_out, flush_noise_out, flush_noisepos_out,
-        flush_orient_out, flush_readlen_out, flush_readorder_out;
-    if (flush_metadata && !done) {
-      const std::string tdir =
-          eg.metadata_spill_dir + "/threads/" + std::to_string(thread_id) + "/";
-      std::error_code mkdir_ec;
-      std::filesystem::create_directories(tdir, mkdir_ec);
-      if (mkdir_ec) {
-        open_stream_errors_data[static_cast<size_t>(thread_id)] =
-            std::string("Thread ") + std::to_string(thread_id) +
-            ": Failed to create metadata spill dir: " + mkdir_ec.message();
-        done = true;
-      } else {
-        flush_pos_out.open(tdir + "position_entries.bin", std::ios::binary);
-        flush_noise_out.open(tdir + "noise_serialized.bin", std::ios::binary);
-        flush_noisepos_out.open(tdir + "noise_positions.bin", std::ios::binary);
-        flush_orient_out.open(tdir + "orientation_entries.bin",
-                              std::ios::binary);
-        flush_readlen_out.open(tdir + "read_length_entries.bin",
-                               std::ios::binary);
-        flush_readorder_out.open(tdir + "read_order_entries.bin",
-                                 std::ios::binary);
-        if (!flush_pos_out || !flush_noise_out || !flush_noisepos_out ||
-            !flush_orient_out || !flush_readlen_out || !flush_readorder_out) {
+      const reorder_encoder_shard *input_shard =
+          done ? nullptr
+               : &reorder_artifact
+                      .aligned_shards[static_cast<size_t>(thread_id)];
+      const bool shard_on_disk =
+          (input_shard != nullptr && !input_shard->flag_file.empty());
+      // File streams for the disk-streaming path (one per shard, no
+      // contention).
+      std::ifstream shard_flag_in, shard_read_in, shard_orientation_in,
+          shard_position_in, shard_order_in, shard_read_length_in;
+      if (shard_on_disk && !done) {
+        shard_flag_in.open(input_shard->flag_file, std::ios::binary);
+        shard_read_in.open(input_shard->read_file, std::ios::binary);
+        shard_orientation_in.open(input_shard->orientation_file,
+                                  std::ios::binary);
+        shard_position_in.open(input_shard->position_file, std::ios::binary);
+        shard_order_in.open(input_shard->order_file, std::ios::binary);
+        shard_read_length_in.open(input_shard->read_length_file,
+                                  std::ios::binary);
+        if (!shard_flag_in || !shard_read_in || !shard_orientation_in ||
+            !shard_position_in || !shard_order_in || !shard_read_length_in) {
           open_stream_errors_data[static_cast<size_t>(thread_id)] =
               std::string("Thread ") + std::to_string(thread_id) +
-              ": Failed to open metadata flush files.";
+              ": Failed to open shard files for streaming.";
           done = true;
+        } else {
+          SPRING_LOG_INFO("Streaming aligned shard " +
+                          std::to_string(thread_id) + " from disk.");
         }
       }
-    }
-    int64_t bucket_range[2];
-    uint64_t bucket_start_index;
-    uint64_t lookup_key;
-    uint64_t abs_pos = 0;
-    bool matched_read = 0;
-    std::string current_read, reference_contig;
-    std::bitset<bitset_size> forward_bitset, reverse_bitset, masked_window_bits;
-    char read_flag = '0', orientation = 'd';
-    std::list<contig_reads> current_contig;
-    int64_t relative_position = 0;
-    uint16_t read_length = 0;
-    uint32_t read_order = 0, contig_read_count = 0;
-    std::array<std::list<uint32_t>, NUM_DICT_ENCODER> deleted_rids;
-    uint64_t thread_contig_flush_count = 0;
-    uint64_t thread_forced_break_count = 0;
-    uint64_t thread_singleton_absorbed = 0;
+      // Byte-buffer cursors used in the in-memory path only.
+      size_t read_cursor = 0;
+      size_t flag_cursor = 0;
+      size_t position_cursor = 0;
+      size_t order_cursor = 0;
+      size_t orientation_cursor = 0;
+      size_t read_length_cursor = 0;
+      // Disk-flush file handles (disk-path only; kept open for the thread's
+      // lifetime to avoid repeated open/close overhead).
+      const bool flush_metadata = !eg.metadata_spill_dir.empty();
+      std::ofstream flush_pos_out, flush_noise_out, flush_noisepos_out,
+          flush_orient_out, flush_readlen_out, flush_readorder_out;
+      if (flush_metadata && !done) {
+        const std::string tdir = eg.metadata_spill_dir + "/threads/" +
+                                 std::to_string(thread_id) + "/";
+        std::error_code mkdir_ec;
+        std::filesystem::create_directories(tdir, mkdir_ec);
+        if (mkdir_ec) {
+          open_stream_errors_data[static_cast<size_t>(thread_id)] =
+              std::string("Thread ") + std::to_string(thread_id) +
+              ": Failed to create metadata spill dir: " + mkdir_ec.message();
+          done = true;
+        } else {
+          flush_pos_out.open(tdir + "position_entries.bin", std::ios::binary);
+          flush_noise_out.open(tdir + "noise_serialized.bin", std::ios::binary);
+          flush_noisepos_out.open(tdir + "noise_positions.bin",
+                                  std::ios::binary);
+          flush_orient_out.open(tdir + "orientation_entries.bin",
+                                std::ios::binary);
+          flush_readlen_out.open(tdir + "read_length_entries.bin",
+                                 std::ios::binary);
+          flush_readorder_out.open(tdir + "read_order_entries.bin",
+                                   std::ios::binary);
+          if (!flush_pos_out || !flush_noise_out || !flush_noisepos_out ||
+              !flush_orient_out || !flush_readlen_out || !flush_readorder_out) {
+            open_stream_errors_data[static_cast<size_t>(thread_id)] =
+                std::string("Thread ") + std::to_string(thread_id) +
+                ": Failed to open metadata flush files.";
+            done = true;
+          }
+        }
+      }
+      int64_t bucket_range[2];
+      uint64_t bucket_start_index;
+      uint64_t lookup_key;
+      uint64_t abs_pos = 0;
+      bool matched_read = 0;
+      std::string current_read, reference_contig;
+      std::bitset<bitset_size> forward_bitset, reverse_bitset,
+          masked_window_bits;
+      char read_flag = '0', orientation = 'd';
+      std::list<contig_reads> current_contig;
+      int64_t relative_position = 0;
+      uint16_t read_length = 0;
+      uint32_t read_order = 0, contig_read_count = 0;
+      std::array<std::list<uint32_t>, NUM_DICT_ENCODER> deleted_rids;
+      uint64_t thread_contig_flush_count = 0;
+      uint64_t thread_forced_break_count = 0;
+      uint64_t thread_singleton_absorbed = 0;
 
-    while (!done) {
-      if (shard_on_disk) {
-        char flag_byte;
-        if (!detail::read_file_value(shard_flag_in, flag_byte)) {
-          done = true;
-        } else {
-          read_flag = flag_byte;
-        }
-      } else {
-        if (flag_cursor >= input_shard->flag_bytes.size()) {
-          done = true;
-        } else {
-          read_flag = input_shard->flag_bytes[flag_cursor++];
-        }
-      }
-      if (!done) {
-        contig_read_count++;
+      while (!done) {
         if (shard_on_disk) {
-          if (!detail::read_file_record(shard_read_in, current_read)) {
-            throw std::runtime_error(
-                "Failed to stream read from shard file at read count " +
-                std::to_string(contig_read_count));
-          }
-          char o;
-          if (!detail::read_file_value(shard_orientation_in, o)) {
-            throw std::runtime_error(
-                "Failed to stream orientation from shard file at read count " +
-                std::to_string(contig_read_count));
-          }
-          orientation = o;
-          if (!detail::read_file_value(shard_position_in, relative_position)) {
-            throw std::runtime_error(
-                "Failed to stream position from shard file at read count " +
-                std::to_string(contig_read_count));
-          }
-          if (!detail::read_file_value(shard_order_in, read_order)) {
-            throw std::runtime_error(
-                "Failed to stream order from shard file at read count " +
-                std::to_string(contig_read_count));
-          }
-          if (!detail::read_file_value(shard_read_length_in, read_length)) {
-            throw std::runtime_error(
-                "Failed to stream length from shard file at read count " +
-                std::to_string(contig_read_count));
-          }
-          uint32_t total = ++total_reads_encoded;
-          if (total % 100000 == 0) {
-            if (auto *progress = ProgressBar::GlobalInstance()) {
-              progress->update(static_cast<float>(total) / eg.numreads);
-            }
+          char flag_byte;
+          if (!detail::read_file_value(shard_flag_in, flag_byte)) {
+            done = true;
+          } else {
+            read_flag = flag_byte;
           }
         } else {
-          if (!detail::read_buffer_record(input_shard->read_bytes, read_cursor,
-                                          current_read)) {
-            throw std::runtime_error(
-                "Failed to read reordered read shard at read count " +
-                std::to_string(contig_read_count));
-          }
-          if (orientation_cursor >= input_shard->orientation_bytes.size()) {
-            throw std::runtime_error(
-                "Failed to read orientation from in-memory shard at read "
-                "count " +
-                std::to_string(contig_read_count));
-          }
-          orientation = input_shard->orientation_bytes[orientation_cursor++];
-          if (!detail::read_buffer_value(input_shard->position_bytes,
-                                         position_cursor, relative_position)) {
-            throw std::runtime_error(
-                "Failed to read position from in-memory shard at read count " +
-                std::to_string(contig_read_count));
-          }
-          if (!detail::read_buffer_value(input_shard->order_bytes, order_cursor,
-                                         read_order)) {
-            throw std::runtime_error(
-                "Failed to read order from in-memory shard at read count " +
-                std::to_string(contig_read_count));
-          }
-          if (detail::read_buffer_value(input_shard->read_length_bytes,
-                                        read_length_cursor, read_length)) {
-            uint32_t total = ++total_reads_encoded;
-            if (total % 100000 == 0) {
-              if (auto *progress = ProgressBar::GlobalInstance()) {
-                progress->update(static_cast<float>(total) / eg.numreads);
-              }
-            }
+          if (flag_cursor >= input_shard->flag_bytes.size()) {
+            done = true;
           } else {
-            throw std::runtime_error(
-                "Failed to read length from in-memory shard at read count " +
-                std::to_string(contig_read_count));
-          }
-        }
-      }
-      // Safety check: force a contig break if the relative position is
-      // excessively large, which could lead to massive memory allocation for
-      // the consensus.
-      bool excessive_growth = (relative_position > MAX_CONTIG_GROWTH);
-
-      if (read_flag == '0' || done || contig_read_count > 10000000 ||
-          excessive_growth) {
-        if (!done)
-          thread_contig_flush_count++;
-        if (excessive_growth && !done && read_flag != '0') {
-          thread_forced_break_count++;
-          std::cerr << "Warning: Forcing contig break due to excessive growth ("
-                    << relative_position << " > " << MAX_CONTIG_GROWTH
-                    << ") at read count " << contig_read_count << "\n";
-        }
-        if (!current_contig.empty()) {
-          current_contig.sort([](const contig_reads &a, const contig_reads &b) {
-            return a.pos < b.pos;
-          });
-          auto contig_it = current_contig.begin();
-          int64_t first_pos = (*contig_it).pos;
-          for (; contig_it != current_contig.end(); ++contig_it)
-            (*contig_it).pos -= first_pos;
-
-          reference_contig = buildcontig(current_contig, contig_read_count);
-          if ((int64_t)reference_contig.size() >= eg.max_readlen &&
-              (eg.numreads_s + eg.numreads_N > 0)) {
-            // Scan each contig window for singleton reads that can be folded
-            // in.
-            forward_bitset.reset();
-            reverse_bitset.reset();
-            stringtobitset(reference_contig.substr(0, eg.max_readlen),
-                           static_cast<uint16_t>(eg.max_readlen),
-                           forward_bitset,
-                           const_cast<std::bitset<bitset_size> **>(
-                               egb.basemask_ptrs.data()));
-            stringtobitset(
-                reverse_complement(reference_contig.substr(0, eg.max_readlen),
-                                   eg.max_readlen),
-                static_cast<uint16_t>(eg.max_readlen), reverse_bitset,
-                const_cast<std::bitset<bitset_size> **>(
-                    egb.basemask_ptrs.data()));
-            for (long window_start = 0;
-                 window_start <
-                 (int64_t)reference_contig.size() - eg.max_readlen + 1;
-                 window_start++) {
-              for (int orientation_index = 0; orientation_index < 2;
-                   orientation_index++) {
-                for (int dictionary_index = 0; dictionary_index < eg.numdict_s;
-                     dictionary_index++) {
-                  if (!orientation_index)
-                    masked_window_bits =
-                        forward_bitset & index_masks_data[dictionary_index];
-                  else
-                    masked_window_bits =
-                        reverse_bitset & index_masks_data[dictionary_index];
-                  lookup_key = (masked_window_bits >>
-                                3 * dictionaries[dictionary_index].start)
-                                   .to_ullong();
-                  bucket_start_index =
-                      (*dictionaries[dictionary_index].bphf)(lookup_key);
-                  if (bucket_start_index >=
-                      dictionaries[dictionary_index].numkeys)
-                    continue;
-                  // Wait for the lock instead of skipping: try-lock skips made
-                  // singleton absorption schedule-dependent across threads.
-                  omp_set_lock(
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .get());
-                  dictionaries[dictionary_index].findpos(bucket_range,
-                                                         bucket_start_index);
-                  if (dictionaries[dictionary_index]
-                          .empty_bin[bucket_start_index]) {
-                    omp_unset_lock(
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .get());
-                    continue;
-                  }
-                  if (!detail::valid_bucket_range(
-                          dictionaries[dictionary_index], bucket_range)) {
-                    dictionaries[dictionary_index]
-                        .empty_bin[bucket_start_index] = true;
-                    omp_unset_lock(
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .get());
-                    continue;
-                  }
-                  uint64_t candidate_key =
-                      ((reads[dictionaries[dictionary_index]
-                                  .read_id[bucket_range[0]]] &
-                        index_masks_data[dictionary_index]) >>
-                       3 * dictionaries[dictionary_index].start)
-                          .to_ullong();
-                  if (lookup_key == candidate_key) {
-                    for (int64_t bucket_index = bucket_range[1] - 1;
-                         bucket_index >= bucket_range[0] &&
-                         bucket_index >= bucket_range[1] - maxsearch;
-                         bucket_index--) {
-                      auto read_id =
-                          dictionaries[dictionary_index].read_id[bucket_index];
-                      int hamming;
-                      if (!orientation_index)
-                        hamming = static_cast<int>(
-                            ((forward_bitset ^ reads[read_id]) &
-                             length_masks_row0[eg.max_readlen -
-                                               read_lengths[read_id]])
-                                .count());
-                      else
-                        hamming = static_cast<int>(
-                            ((reverse_bitset ^ reads[read_id]) &
-                             length_masks_row0[eg.max_readlen -
-                                               read_lengths[read_id]])
-                                .count());
-                      if (hamming <= thresh_s) {
-                        omp_set_lock(
-                            read_locks[detail::lock_shard(read_id)].get());
-                        if (remaining_reads[read_id]) {
-                          remaining_reads[read_id] = 0;
-                          matched_read = 1;
-                        }
-                        omp_unset_lock(
-                            read_locks[detail::lock_shard(read_id)].get());
-                      }
-                      if (matched_read == 1) {
-                        matched_read = 0;
-                        thread_singleton_absorbed++;
-                        contig_read_count++;
-                        char matched_orientation =
-                            orientation_index ? 'r' : 'd';
-                        long matched_position =
-                            orientation_index ? (window_start + eg.max_readlen -
-                                                 read_lengths[read_id])
-                                              : window_start;
-                        std::string read_string =
-                            orientation_index
-                                ? reverse_complement(
-                                      bitsettostring<bitset_size>(
-                                          reads[read_id], read_lengths[read_id],
-                                          egb),
-                                      read_lengths[read_id])
-                                : bitsettostring<bitset_size>(
-                                      reads[read_id], read_lengths[read_id],
-                                      egb);
-                        current_contig.push_back(
-                            {read_string, matched_position, matched_orientation,
-                             read_orders[read_id], read_lengths[read_id]});
-                        for (int delete_dict_index = 0;
-                             delete_dict_index < eg.numdict_s;
-                             delete_dict_index++) {
-                          if (read_lengths[read_id] >
-                              dictionaries[delete_dict_index].end)
-                            deleted_rids[delete_dict_index].push_back(read_id);
-                        }
-                      }
-                    }
-                  }
-                  omp_unset_lock(
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .get());
-                  for (int delete_dict_index = 0;
-                       delete_dict_index < eg.numdict_s; delete_dict_index++)
-                    for (auto deleted_it =
-                             deleted_rids[delete_dict_index].begin();
-                         deleted_it != deleted_rids[delete_dict_index].end();) {
-                      masked_window_bits = reads[*deleted_it] &
-                                           index_masks_data[delete_dict_index];
-                      lookup_key = (masked_window_bits >>
-                                    3 * dictionaries[delete_dict_index].start)
-                                       .to_ullong();
-                      bucket_start_index =
-                          (*dictionaries[delete_dict_index].bphf)(lookup_key);
-                      omp_set_lock(dictionary_locks[detail::lock_shard(
-                                                        bucket_start_index)]
-                                       .get());
-                      dictionaries[delete_dict_index].findpos(
-                          bucket_range, bucket_start_index);
-                      // Remove matched singletons once they have been absorbed.
-                      dictionaries[delete_dict_index].remove(
-                          bucket_range, bucket_start_index, *deleted_it);
-                      deleted_it =
-                          deleted_rids[delete_dict_index].erase(deleted_it);
-                      omp_unset_lock(dictionary_locks[detail::lock_shard(
-                                                          bucket_start_index)]
-                                         .get());
-                    }
-                }
-              }
-              if (window_start !=
-                  (int64_t)reference_contig.size() - eg.max_readlen) {
-                forward_bitset >>= 3;
-                forward_bitset = forward_bitset & length_masks_row0[0];
-                forward_bitset |= egb.basemask[eg.max_readlen - 1][(
-                    uint8_t)reference_contig[window_start + eg.max_readlen]];
-                reverse_bitset <<= 3;
-                reverse_bitset = reverse_bitset & length_masks_row0[0];
-                reverse_bitset |= egb.basemask[0][(uint8_t)complement_base(
-                    reference_contig[window_start + eg.max_readlen])];
-              }
-            }
-          }
-          current_contig.sort([](const contig_reads &a, const contig_reads &b) {
-            return a.pos < b.pos;
-          });
-          writecontig(reference_contig, current_contig, thread_metadata, eg,
-                      abs_pos);
-          // Disk-path: flush accumulated metadata to per-thread files once
-          // the threshold is reached, keeping per-thread peak RAM < ~7 MB.
-          if (flush_metadata && thread_metadata.read_order_entries.size() >=
-                                    detail::kMetadataFlushThreshold) {
-            if (!detail::flush_thread_metadata_to_disk(
-                    thread_metadata, flush_pos_out, flush_noise_out,
-                    flush_noisepos_out, flush_orient_out, flush_readlen_out,
-                    flush_readorder_out)) {
-              open_stream_errors_data[static_cast<size_t>(thread_id)] =
-                  std::string("Thread ") + std::to_string(thread_id) +
-                  ": Failed writing metadata flush files.";
-              done = true;
-            }
+            read_flag = input_shard->flag_bytes[flag_cursor++];
           }
         }
         if (!done) {
-          current_contig = {{current_read, relative_position, orientation,
-                             read_order, read_length}};
-          contig_read_count = 1;
+          contig_read_count++;
+          if (shard_on_disk) {
+            if (!detail::read_file_record(shard_read_in, current_read)) {
+              throw std::runtime_error(
+                  "Failed to stream read from shard file at read count " +
+                  std::to_string(contig_read_count));
+            }
+            char o;
+            if (!detail::read_file_value(shard_orientation_in, o)) {
+              throw std::runtime_error("Failed to stream orientation from "
+                                       "shard file at read count " +
+                                       std::to_string(contig_read_count));
+            }
+            orientation = o;
+            if (!detail::read_file_value(shard_position_in,
+                                         relative_position)) {
+              throw std::runtime_error(
+                  "Failed to stream position from shard file at read count " +
+                  std::to_string(contig_read_count));
+            }
+            if (!detail::read_file_value(shard_order_in, read_order)) {
+              throw std::runtime_error(
+                  "Failed to stream order from shard file at read count " +
+                  std::to_string(contig_read_count));
+            }
+            if (!detail::read_file_value(shard_read_length_in, read_length)) {
+              throw std::runtime_error(
+                  "Failed to stream length from shard file at read count " +
+                  std::to_string(contig_read_count));
+            }
+            uint32_t total = ++total_reads_encoded;
+            if (total % 100000 == 0 && eg.numreads > 0) {
+              if (auto *progress = ProgressBar::GlobalInstance()) {
+                progress->update(static_cast<float>(total) /
+                                 static_cast<float>(eg.numreads));
+              }
+            }
+          } else {
+            if (!detail::read_buffer_record(input_shard->read_bytes,
+                                            read_cursor, current_read)) {
+              throw std::runtime_error(
+                  "Failed to read reordered read shard at read count " +
+                  std::to_string(contig_read_count));
+            }
+            if (orientation_cursor >= input_shard->orientation_bytes.size()) {
+              throw std::runtime_error(
+                  "Failed to read orientation from in-memory shard at read "
+                  "count " +
+                  std::to_string(contig_read_count));
+            }
+            orientation = input_shard->orientation_bytes[orientation_cursor++];
+            if (!detail::read_buffer_value(input_shard->position_bytes,
+                                           position_cursor,
+                                           relative_position)) {
+              throw std::runtime_error("Failed to read position from in-memory "
+                                       "shard at read count " +
+                                       std::to_string(contig_read_count));
+            }
+            if (!detail::read_buffer_value(input_shard->order_bytes,
+                                           order_cursor, read_order)) {
+              throw std::runtime_error(
+                  "Failed to read order from in-memory shard at read count " +
+                  std::to_string(contig_read_count));
+            }
+            if (detail::read_buffer_value(input_shard->read_length_bytes,
+                                          read_length_cursor, read_length)) {
+              uint32_t total = ++total_reads_encoded;
+              if (total % 100000 == 0 && eg.numreads > 0) {
+                if (auto *progress = ProgressBar::GlobalInstance()) {
+                  progress->update(static_cast<float>(total) /
+                                   static_cast<float>(eg.numreads));
+                }
+              }
+            } else {
+              throw std::runtime_error(
+                  "Failed to read length from in-memory shard at read count " +
+                  std::to_string(contig_read_count));
+            }
+          }
         }
-      } else if (read_flag == '1') // read found during rightward search
-      {
-        current_contig.push_back({current_read, relative_position, orientation,
-                                  read_order, read_length});
-        contig_read_count++;
+        // Safety check: force a contig break if the relative position is
+        // excessively large, which could lead to massive memory allocation for
+        // the consensus.
+        bool excessive_growth = (relative_position > MAX_CONTIG_GROWTH);
+
+        if (read_flag == '0' || done || current_contig.size() > 10000000 ||
+            excessive_growth) {
+          if (!done)
+            thread_contig_flush_count++;
+          if (excessive_growth && !done && read_flag != '0') {
+            thread_forced_break_count++;
+            std::cerr
+                << "Warning: Forcing contig break due to excessive growth ("
+                << relative_position << " > " << MAX_CONTIG_GROWTH
+                << ") at read count " << contig_read_count << "\n";
+          }
+          if (!current_contig.empty()) {
+            current_contig.sort(
+                [](const contig_reads &a, const contig_reads &b) {
+                  return a.pos < b.pos;
+                });
+            auto contig_it = current_contig.begin();
+            int64_t first_pos = (*contig_it).pos;
+            for (; contig_it != current_contig.end(); ++contig_it)
+              (*contig_it).pos -= first_pos;
+
+            reference_contig = buildcontig(
+                current_contig, static_cast<uint32_t>(current_contig.size()));
+            if ((int64_t)reference_contig.size() >= eg.max_readlen &&
+                (eg.numreads_s + eg.numreads_N > 0)) {
+              // Scan each contig window for singleton reads that can be folded
+              // in.
+              forward_bitset.reset();
+              reverse_bitset.reset();
+              stringtobitset(reference_contig.substr(0, eg.max_readlen),
+                             static_cast<uint16_t>(eg.max_readlen),
+                             forward_bitset,
+                             const_cast<std::bitset<bitset_size> **>(
+                                 egb.basemask_ptrs.data()));
+              stringtobitset(
+                  reverse_complement(reference_contig.substr(0, eg.max_readlen),
+                                     eg.max_readlen),
+                  static_cast<uint16_t>(eg.max_readlen), reverse_bitset,
+                  const_cast<std::bitset<bitset_size> **>(
+                      egb.basemask_ptrs.data()));
+              for (long window_start = 0;
+                   window_start <
+                   (int64_t)reference_contig.size() - eg.max_readlen + 1;
+                   window_start++) {
+                for (int orientation_index = 0; orientation_index < 2;
+                     orientation_index++) {
+                  for (int dictionary_index = 0;
+                       dictionary_index < eg.numdict_s; dictionary_index++) {
+                    if (!orientation_index)
+                      masked_window_bits =
+                          forward_bitset & index_masks_data[dictionary_index];
+                    else
+                      masked_window_bits =
+                          reverse_bitset & index_masks_data[dictionary_index];
+                    lookup_key = (masked_window_bits >>
+                                  3 * dictionaries[dictionary_index].start)
+                                     .to_ullong();
+                    bucket_start_index =
+                        (*dictionaries[dictionary_index].bphf)(lookup_key);
+                    if (bucket_start_index >=
+                        dictionaries[dictionary_index].numkeys)
+                      continue;
+                    // Wait for the lock instead of skipping: try-lock skips
+                    // made singleton absorption schedule-dependent across
+                    // threads.
+                    omp_set_lock(
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .get());
+                    dictionaries[dictionary_index].findpos(bucket_range,
+                                                           bucket_start_index);
+                    if (dictionaries[dictionary_index]
+                            .empty_bin[bucket_start_index]) {
+                      omp_unset_lock(dictionary_locks[detail::lock_shard(
+                                                          bucket_start_index)]
+                                         .get());
+                      continue;
+                    }
+                    if (!detail::valid_bucket_range(
+                            dictionaries[dictionary_index], bucket_range)) {
+                      dictionaries[dictionary_index]
+                          .empty_bin[bucket_start_index] = true;
+                      omp_unset_lock(dictionary_locks[detail::lock_shard(
+                                                          bucket_start_index)]
+                                         .get());
+                      continue;
+                    }
+                    uint64_t candidate_key =
+                        ((reads[dictionaries[dictionary_index]
+                                    .read_id[bucket_range[0]]] &
+                          index_masks_data[dictionary_index]) >>
+                         3 * dictionaries[dictionary_index].start)
+                            .to_ullong();
+                    if (lookup_key == candidate_key) {
+                      for (int64_t bucket_index = bucket_range[1] - 1;
+                           bucket_index >= bucket_range[0] &&
+                           bucket_index >= bucket_range[1] - maxsearch;
+                           bucket_index--) {
+                        auto read_id = dictionaries[dictionary_index]
+                                           .read_id[bucket_index];
+                        int hamming;
+                        if (!orientation_index)
+                          hamming = static_cast<int>(
+                              ((forward_bitset ^ reads[read_id]) &
+                               length_masks_row0[eg.max_readlen -
+                                                 read_lengths[read_id]])
+                                  .count());
+                        else
+                          hamming = static_cast<int>(
+                              ((reverse_bitset ^ reads[read_id]) &
+                               length_masks_row0[eg.max_readlen -
+                                                 read_lengths[read_id]])
+                                  .count());
+                        if (hamming <= thresh_s) {
+                          omp_set_lock(
+                              read_locks[detail::lock_shard(read_id)].get());
+                          if (remaining_reads[read_id]) {
+                            remaining_reads[read_id] = 0;
+                            matched_read = 1;
+                          }
+                          omp_unset_lock(
+                              read_locks[detail::lock_shard(read_id)].get());
+                        }
+                        if (matched_read == 1) {
+                          matched_read = 0;
+                          thread_singleton_absorbed++;
+                          contig_read_count++;
+                          char matched_orientation =
+                              orientation_index ? 'r' : 'd';
+                          long matched_position =
+                              orientation_index
+                                  ? (window_start + eg.max_readlen -
+                                     read_lengths[read_id])
+                                  : window_start;
+                          std::string read_string =
+                              orientation_index
+                                  ? reverse_complement(
+                                        bitsettostring<bitset_size>(
+                                            reads[read_id],
+                                            read_lengths[read_id], egb),
+                                        read_lengths[read_id])
+                                  : bitsettostring<bitset_size>(
+                                        reads[read_id], read_lengths[read_id],
+                                        egb);
+                          current_contig.push_back(
+                              {read_string, matched_position,
+                               matched_orientation, read_orders[read_id],
+                               read_lengths[read_id]});
+                          for (int delete_dict_index = 0;
+                               delete_dict_index < eg.numdict_s;
+                               delete_dict_index++) {
+                            if (read_lengths[read_id] >
+                                dictionaries[delete_dict_index].end)
+                              deleted_rids[delete_dict_index].push_back(
+                                  read_id);
+                          }
+                        }
+                      }
+                    }
+                    omp_unset_lock(
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .get());
+                    for (int delete_dict_index = 0;
+                         delete_dict_index < eg.numdict_s; delete_dict_index++)
+                      for (auto deleted_it =
+                               deleted_rids[delete_dict_index].begin();
+                           deleted_it !=
+                           deleted_rids[delete_dict_index].end();) {
+                        masked_window_bits =
+                            reads[*deleted_it] &
+                            index_masks_data[delete_dict_index];
+                        lookup_key = (masked_window_bits >>
+                                      3 * dictionaries[delete_dict_index].start)
+                                         .to_ullong();
+                        bucket_start_index =
+                            (*dictionaries[delete_dict_index].bphf)(lookup_key);
+                        omp_set_lock(dictionary_locks[detail::lock_shard(
+                                                          bucket_start_index)]
+                                         .get());
+                        dictionaries[delete_dict_index].findpos(
+                            bucket_range, bucket_start_index);
+                        // Remove matched singletons once they have been
+                        // absorbed.
+                        dictionaries[delete_dict_index].remove(
+                            bucket_range, bucket_start_index, *deleted_it);
+                        deleted_it =
+                            deleted_rids[delete_dict_index].erase(deleted_it);
+                        omp_unset_lock(dictionary_locks[detail::lock_shard(
+                                                            bucket_start_index)]
+                                           .get());
+                      }
+                  }
+                }
+                if (window_start !=
+                    (int64_t)reference_contig.size() - eg.max_readlen) {
+                  forward_bitset >>= 3;
+                  forward_bitset = forward_bitset & length_masks_row0[0];
+                  forward_bitset |= egb.basemask[eg.max_readlen - 1][(
+                      uint8_t)reference_contig[window_start + eg.max_readlen]];
+                  reverse_bitset <<= 3;
+                  reverse_bitset = reverse_bitset & length_masks_row0[0];
+                  reverse_bitset |= egb.basemask[0][(uint8_t)complement_base(
+                      reference_contig[window_start + eg.max_readlen])];
+                }
+              }
+            }
+            current_contig.sort(
+                [](const contig_reads &a, const contig_reads &b) {
+                  return a.pos < b.pos;
+                });
+            writecontig(reference_contig, current_contig, thread_metadata, eg,
+                        abs_pos);
+            // Disk-path: flush accumulated metadata to per-thread files once
+            // the threshold is reached, keeping per-thread peak RAM < ~7 MB.
+            if (flush_metadata && thread_metadata.read_order_entries.size() >=
+                                      detail::kMetadataFlushThreshold) {
+              if (!detail::flush_thread_metadata_to_disk(
+                      thread_metadata, flush_pos_out, flush_noise_out,
+                      flush_noisepos_out, flush_orient_out, flush_readlen_out,
+                      flush_readorder_out)) {
+                open_stream_errors_data[static_cast<size_t>(thread_id)] =
+                    std::string("Thread ") + std::to_string(thread_id) +
+                    ": Failed writing metadata flush files.";
+                done = true;
+              }
+            }
+          }
+          if (!done) {
+            current_contig = {{current_read, relative_position, orientation,
+                               read_order, read_length}};
+            contig_read_count = 1;
+          }
+        } else if (read_flag == '1') // read found during rightward search
+        {
+          // contig_read_count already advanced when the record was read.
+          current_contig.push_back({current_read, relative_position,
+                                    orientation, read_order, read_length});
+        }
       }
-    }
-    // Disk-path: final flush of any remaining metadata + close per-thread
-    // files.
-    if (flush_metadata) {
-      if (!detail::flush_thread_metadata_to_disk(
-              thread_metadata, flush_pos_out, flush_noise_out,
-              flush_noisepos_out, flush_orient_out, flush_readlen_out,
-              flush_readorder_out) &&
-          open_stream_errors_data[static_cast<size_t>(thread_id)].empty()) {
-        open_stream_errors_data[static_cast<size_t>(thread_id)] =
-            std::string("Thread ") + std::to_string(thread_id) +
-            ": Failed writing final metadata flush files.";
+      // Disk-path: final flush of any remaining metadata + close per-thread
+      // files.
+      if (flush_metadata) {
+        if (!detail::flush_thread_metadata_to_disk(
+                thread_metadata, flush_pos_out, flush_noise_out,
+                flush_noisepos_out, flush_orient_out, flush_readlen_out,
+                flush_readorder_out) &&
+            open_stream_errors_data[static_cast<size_t>(thread_id)].empty()) {
+          open_stream_errors_data[static_cast<size_t>(thread_id)] =
+              std::string("Thread ") + std::to_string(thread_id) +
+              ": Failed writing final metadata flush files.";
+        }
+        flush_pos_out.close();
+        flush_noise_out.close();
+        flush_noisepos_out.close();
+        flush_orient_out.close();
+        flush_readlen_out.close();
+        flush_readorder_out.close();
       }
-      flush_pos_out.close();
-      flush_noise_out.close();
-      flush_noisepos_out.close();
-      flush_orient_out.close();
-      flush_readlen_out.close();
-      flush_readorder_out.close();
+      thread_metadata_outputs_data[static_cast<size_t>(thread_id)] =
+          std::move(thread_metadata);
+      SPRING_LOG_DEBUG(
+          "block_id=" + block_id + ", Encoder thread " +
+          std::to_string(thread_id) + " summary: contig_flushes=" +
+          std::to_string(thread_contig_flush_count) +
+          ", forced_breaks=" + std::to_string(thread_forced_break_count) +
+          ", absorbed_singletons=" + std::to_string(thread_singleton_absorbed));
+    } catch (const std::exception &ex) {
+      open_stream_errors_data[static_cast<size_t>(thread_id)] =
+          std::string("Thread ") + std::to_string(thread_id) + ": " + ex.what();
+    } catch (...) {
+      open_stream_errors_data[static_cast<size_t>(thread_id)] =
+          std::string("Thread ") + std::to_string(thread_id) +
+          ": unknown encoder failure.";
     }
-    thread_metadata_outputs_data[static_cast<size_t>(thread_id)] =
-        std::move(thread_metadata);
-    SPRING_LOG_DEBUG(
-        "block_id=" + block_id + ", Encoder thread " +
-        std::to_string(thread_id) + " summary: contig_flushes=" +
-        std::to_string(thread_contig_flush_count) +
-        ", forced_breaks=" + std::to_string(thread_forced_break_count) +
-        ", absorbed_singletons=" + std::to_string(thread_singleton_absorbed));
   }
 
   std::string encode_errors;
@@ -862,6 +892,11 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
         throw std::runtime_error(
             "Failed reading singleton read from file stream.");
       }
+      if (s.size() > static_cast<size_t>(eg.max_readlen)) {
+        throw std::runtime_error(
+            "Singleton read length " + std::to_string(s.size()) +
+            " exceeds max_readlen=" + std::to_string(eg.max_readlen));
+      }
       read_lengths_s[i] = static_cast<uint16_t>(s.size());
       stringtobitset<bitset_size>(s, read_lengths_s[i], read[i], basemask_ptrs);
     }
@@ -872,6 +907,11 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
                                       singleton_cursor, s)) {
         throw std::runtime_error(
             "Failed reading singleton read from in-memory reorder artifact.");
+      }
+      if (s.size() > static_cast<size_t>(eg.max_readlen)) {
+        throw std::runtime_error(
+            "Singleton read length " + std::to_string(s.size()) +
+            " exceeds max_readlen=" + std::to_string(eg.max_readlen));
       }
       read_lengths_s[i] = static_cast<uint16_t>(s.size());
       stringtobitset<bitset_size>(s, read_lengths_s[i], read[i], basemask_ptrs);
@@ -892,6 +932,11 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
       }
       const uint16_t encoded_byte_count =
           static_cast<uint16_t>((readlen + 1U) / 2U);
+      if (readlen > static_cast<uint16_t>(eg.max_readlen)) {
+        throw std::runtime_error(
+            "N-read length " + std::to_string(readlen) +
+            " exceeds max_readlen=" + std::to_string(eg.max_readlen));
+      }
       if (encoded_byte_count > sizeof(encoded_read_bytes)) {
         throw std::runtime_error(
             "Corrupted DNA+N stream: record length exceeds decoder buffer.");
@@ -918,6 +963,11 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
       if (!detail::read_buffer_value(reorder_artifact.n_read_bytes,
                                      n_read_cursor, readlen)) {
         throw std::runtime_error("Failed reading readlen from DNA+N stream.");
+      }
+      if (readlen > static_cast<uint16_t>(eg.max_readlen)) {
+        throw std::runtime_error(
+            "N-read length " + std::to_string(readlen) +
+            " exceeds max_readlen=" + std::to_string(eg.max_readlen));
       }
       const uint16_t encoded_byte_count =
           static_cast<uint16_t>((readlen + 1U) / 2U);
@@ -1132,6 +1182,14 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
     auto readlen_out = open_bin_out("read_length_entries.bin");
     auto readorder_out = open_bin_out("read_order_entries.bin");
 
+    auto require_merge_ok = [](const std::ofstream &out, const char *label) {
+      if (!out || out.bad()) {
+        throw std::runtime_error(
+            std::string("encoder_main: failed merging ") + label +
+            " (partial write; refusing to delete per-thread spill copies)");
+      }
+    };
+
     for (int tid = 0; tid < eg.num_thr; tid++) {
       const uint64_t thread_base =
           thread_sequence_bases[static_cast<size_t>(tid)];
@@ -1145,11 +1203,20 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
           pos_out.write(reinterpret_cast<const char *>(&pos), sizeof(uint64_t));
         }
       }
+      require_merge_ok(pos_out, "position_entries.bin");
       concat_file(noise_out, tdir + "noise_serialized.bin");
+      require_merge_ok(noise_out, "noise_serialized.bin");
       concat_file(noisepos_out, tdir + "noise_positions.bin");
+      require_merge_ok(noisepos_out, "noise_positions.bin");
       concat_file(orient_out, tdir + "orientation_entries.bin");
+      require_merge_ok(orient_out, "orientation_entries.bin");
       concat_file(readlen_out, tdir + "read_length_entries.bin");
+      require_merge_ok(readlen_out, "read_length_entries.bin");
       concat_file(readorder_out, tdir + "read_order_entries.bin");
+      require_merge_ok(readorder_out, "read_order_entries.bin");
+      // Only delete the per-thread spill after a successful merge of every
+      // stream for this thread — otherwise a disk-full failure would destroy
+      // the only complete copies.
       std::error_code ec;
       std::filesystem::remove_all(tdir, ec);
     }
@@ -1172,6 +1239,11 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
             readorder_out, readlen_out, uout, read.data(), order_s.data(),
             read_lengths_s.data(), remaining_reads, egb, eg.numreads_s,
             eg.numreads_s + eg.numreads_N, len_unaligned);
+    if (!readorder_out || readorder_out.bad() || !readlen_out ||
+        readlen_out.bad() || !uout || uout.bad()) {
+      throw std::runtime_error(
+          "encoder_main: failed writing residual unaligned metadata/streams");
+    }
     pos_out.close();
     noise_out.close();
     noisepos_out.close();
