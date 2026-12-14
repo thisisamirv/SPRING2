@@ -87,8 +87,6 @@ AllowShortLoopsOnASingleLine: false
 AllowShortNamespacesOnASingleLine: false
 AlwaysBreakAfterDefinitionReturnType: None
 AlwaysBreakBeforeMultilineStrings: false
-AttributeMacros:
-  - __capability
 BinPackArguments: true
 BinPackLongBracedList: true
 BinPackParameters: BinPack
@@ -153,24 +151,18 @@ EmptyLineBeforeAccessModifier: LogicalBlock
 EnumTrailingComma: Leave
 ExperimentalAutoDetectBinPacking: false
 FixNamespaceComments: true
-ForEachMacros:
-  - foreach
-  - Q_FOREACH
-  - BOOST_FOREACH
-IfMacros:
-  - KJ_IF_MAYBE
 IncludeBlocks: Preserve
 IncludeCategories:
-  - Regex: '^"(llvm|llvm-c|clang|clang-c)/'
+  - Regex: '^<.*'
     Priority: 2
     SortPriority: 0
     CaseSensitive: false
-  - Regex: '^(<|"(gtest|gmock|isl|json)/)'
-    Priority: 3
+  - Regex: '^".*"'
+    Priority: 1
     SortPriority: 0
     CaseSensitive: false
   - Regex: ".*"
-    Priority: 1
+    Priority: 3
     SortPriority: 0
     CaseSensitive: false
 IncludeIsMainRegex: "(Test)?$"
@@ -186,7 +178,7 @@ IndentRequiresClause: true
 IndentWidth: 2
 IndentWrappedFunctionNames: false
 InsertBraces: false
-InsertNewlineAtEOF: false
+InsertNewlineAtEOF: true
 InsertTrailingCommas: None
 IntegerLiteralSeparator:
   Binary: 0
@@ -201,15 +193,13 @@ IntegerLiteralSeparator:
   BinaryMinDigits: 0
   DecimalMinDigits: 0
   HexMinDigits: 0
-JavaScriptQuotes: Leave
-JavaScriptWrapImports: true
 KeepEmptyLines:
   AtEndOfFile: false
   AtStartOfBlock: true
   AtStartOfFile: true
 KeepFormFeed: false
 LambdaBodyIndentation: Signature
-LineEnding: DeriveLF
+LineEnding: LF
 MacroBlockBegin: ""
 MacroBlockEnd: ""
 MainIncludeChar: Quote
@@ -220,11 +210,6 @@ NumericLiteralCase:
   HexDigit: Leave
   Prefix: Leave
   Suffix: Leave
-ObjCBinPackProtocolList: Auto
-ObjCBlockIndentWidth: 2
-ObjCBreakBeforeNestedBlockParam: true
-ObjCSpaceAfterProperty: false
-ObjCSpaceBeforeProtocolList: true
 OneLineFormatOffRegex: ""
 PackConstructorInitializers: BinPack
 PenaltyBreakAssignment: 2
@@ -257,7 +242,6 @@ SortIncludes:
   Enabled: true
   IgnoreCase: false
   IgnoreExtension: false
-SortJavaStaticImport: Before
 SortUsingDeclarations: LexicographicNumeric
 SpaceAfterCStyleCast: false
 SpaceAfterLogicalNot: false
@@ -300,20 +284,11 @@ SpacesInParensOptions:
   InEmptyParentheses: false
   Other: false
 SpacesInSquareBrackets: false
-Standard: Latest
-StatementAttributeLikeMacros:
-  - Q_EMIT
-StatementMacros:
-  - Q_UNUSED
-  - QT_REQUIRE_VERSION
-TableGenBreakInsideDAGArg: DontBreak
+Standard: c++20
 TabWidth: 8
 UseTab: Never
-VerilogBreakBetweenInstancePorts: true
 WhitespaceSensitiveMacros:
   - BOOST_PP_STRINGIZE
-  - CF_SWIFT_NAME
-  - NS_SWIFT_NAME
   - PP_STRINGIZE
   - STRINGIZE
 WrapNamespaceBodyWithEmptyLines: Leave

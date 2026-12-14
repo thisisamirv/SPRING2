@@ -18,10 +18,10 @@
 *.app
 
 # Editor and IDE state
-.vscode/
-.cursor/
+.vscode/*
 !.vscode/launch.json
 !.vscode/tasks.json
+.cursor/
 .idea/
 *.swp
 *.swo
@@ -34,6 +34,7 @@ out/
 build/
 target/
 dist/
+site/
 CMakeUserPresets.json
 .clangd
 compile_commands.json
@@ -50,12 +51,12 @@ Thumbs.db
 
 # Local benchmark fixtures and helper artifacts
 tests/fixtures/
-plan.md
+/plan.md
 
 # Python helpers
 __pycache__/
 *.pyc
 
-# Patch artifacts
-*.patch
-*.diff
+# Patch artifacts (repo root only)
+/*.patch
+/*.diff

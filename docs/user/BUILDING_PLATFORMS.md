@@ -109,7 +109,7 @@ cmake --install out/build-clangcl --config Release --prefix out
 
 ## Notes
 
-- CMake 4.2 or newer is required.
+- CMake 3.31 or newer is required.
 - A C++20-capable compiler is required.
 - OpenMP is required.
 - Vendored Ninja and NASM are used automatically from `tools/host/` when available on supported hosts.

@@ -9,7 +9,7 @@ This page is the entry point for building SPRING2 from source.
 SPRING2 currently requires:
 
 - A C++20-capable compiler
-- CMake 4.2 or newer
+- CMake 3.31 or newer
 - OpenMP
 
 Supported compiler frontends include:
