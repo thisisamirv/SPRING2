@@ -42,6 +42,7 @@ struct preprocess_paths {
   std::array<std::string, 2> quality_output_paths;
   std::array<std::string, 2> read_block_paths;
   std::array<std::string, 2> read_length_paths;
+  std::array<std::string, 2> fasta_layout_paths;
 };
 
 std::string block_file_path(const std::string &base_path,
@@ -113,6 +114,9 @@ preprocess_paths build_preprocess_paths(const std::string &input_path_1,
                             std::string(kInMemoryBaseDir) + "/read_2"};
   paths.read_length_paths = {std::string(kInMemoryBaseDir) + "/readlength_1",
                              std::string(kInMemoryBaseDir) + "/readlength_2"};
+  paths.fasta_layout_paths = {std::string(kInMemoryBaseDir) + "/fasta_layout_1",
+                              std::string(kInMemoryBaseDir) +
+                                  "/fasta_layout_2"};
   return paths;
 }
 
@@ -667,6 +671,10 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                                     : nullptr;
       uint32_t *sequence_crc_output = &cp.read_info.sequence_crc[stream_index];
       bool block_saw_crlf = false;
+      FastaLineSegments fasta_line_segments;
+      FastaLineSegments *fasta_segments_out =
+          (fasta_input && cp.encoding.preserve_order) ? &fasta_line_segments
+                                                      : nullptr;
       uint32_t reads_in_step = read_fastq_block(
           input_streams[stream_index], id_array, read_array.data(),
           quality_array.empty() ? nullptr : quality_array.data(),
@@ -674,7 +682,10 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
           read_lengths_array.data(), contains_n_output,
           sequence_crc_output, // Compute CRC on original data before stripping
           quality_crc_output, id_crc_output, cp.encoding.preserve_quality,
-          &block_saw_crlf);
+          &block_saw_crlf, fasta_segments_out);
+      if (fasta_segments_out != nullptr) {
+        fasta_line_segments.resize(reads_in_step);
+      }
 
       observed_summary.use_crlf_by_stream[stream_index] =
           observed_summary.use_crlf_by_stream[stream_index] || block_saw_crlf;
@@ -712,6 +723,10 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
           step_tail_info[ri] = strip_info;
           if ((strip_info >> 1) > 0) {
             any_stripped = true;
+            if (ri < fasta_line_segments.size()) {
+              // Sequence length changed; drop layout (emit single-line FASTA).
+              fasta_line_segments[ri].clear();
+            }
           }
         }
         if (any_stripped)
@@ -800,6 +815,9 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                                       step_atac_adapter_info[ri]);
             }
             any_stripped = true;
+            if (ri < fasta_line_segments.size()) {
+              fasta_line_segments[ri].clear();
+            }
           }
           if (any_stripped)
             cp.encoding.atac_adapter_stripped = true;
@@ -1030,6 +1048,36 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                         compress_id_block_bytes(
                             id_array + thread_id * num_reads_per_block,
                             thread_read_count));
+                  }
+                  if (fasta_input && !fasta_line_segments.empty()) {
+                    bool block_needs_layout = false;
+                    const uint32_t seg_base =
+                        static_cast<uint32_t>(thread_id * num_reads_per_block);
+                    for (uint32_t i = 0; i < thread_read_count; ++i) {
+                      const uint32_t idx = seg_base + i;
+                      if (idx < fasta_line_segments.size() &&
+                          !fasta_line_segments_are_trivial(
+                              fasta_line_segments[idx],
+                              read_array[idx].size())) {
+                        block_needs_layout = true;
+                        break;
+                      }
+                    }
+                    if (block_needs_layout) {
+                      add_archive_member(
+                          thread_archive_members_data[static_cast<size_t>(
+                              thread_id)],
+                          std::filesystem::path(
+                              block_file_path(
+                                  paths.fasta_layout_paths[stream_index],
+                                  num_blocks_done +
+                                      static_cast<uint32_t>(thread_id)))
+                              .filename()
+                              .string(),
+                          bsc_compress_bytes(build_fasta_layout_block_bytes(
+                              fasta_line_segments, seg_base,
+                              thread_read_count)));
+                    }
                   }
                   if (stream_index == 1 &&
                       defer_stream0_id_write_for_index_suffix) {

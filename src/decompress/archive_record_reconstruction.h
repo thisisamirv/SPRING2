@@ -5,6 +5,7 @@
 #define SPRING_ARCHIVE_RECORD_RECONSTRUCTION_H_
 
 #include "integrity_utils.h"
+#include "io_utils.h"
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -55,6 +56,10 @@ public:
   virtual void consume_step(std::string *id_buffer, std::string *read_buffer,
                             const std::string *quality_buffer, uint32_t count,
                             int stream_index) = 0;
+
+  // Optional FASTA blank/wrap layout for the next consume_step. Default:
+  // ignore.
+  virtual void set_fasta_layout_for_next_step(const FastaLineSegments *) {}
 
   /**
    * @brief Finalizes and returns the computed integrity digests.
@@ -109,6 +114,13 @@ public:
                     const std::string *quality_buffer, uint32_t count,
                     int stream_index) override;
 
+  // Optional per-read FASTA line-segment layout for the next consume_step.
+  // Cleared after consume. DNA stays clean; layout restores blank/wrap lines.
+  void
+  set_fasta_layout_for_next_step(const FastaLineSegments *layout) override {
+    pending_fasta_layout_ = layout;
+  }
+
 private:
   std::ofstream output_streams[2];
   bool should_gzip[2];
@@ -120,6 +132,7 @@ private:
   int compression_level_[2];
   int num_thr;
   bool paired_end;
+  const FastaLineSegments *pending_fasta_layout_ = nullptr;
 };
 
 /**

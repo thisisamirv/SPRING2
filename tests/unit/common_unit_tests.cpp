@@ -43,6 +43,29 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   CHECK(restored == input);
 }
 
+TEST_CASE("FASTA layout round-trips blank and wrap segments") {
+  FastaLineSegments segments = {
+      {100},         // trivial single line
+      {100, 0, 100}, // blank between wraps
+      {0},           // empty record
+  };
+  const auto bytes = build_fasta_layout_block_bytes(segments, 0, 3);
+  REQUIRE_FALSE(bytes.empty());
+  const auto compressed = bsc_compress_bytes(bytes);
+  const auto restored_bytes = bsc_decompress_bytes(compressed);
+  FastaLineSegments decoded;
+  decode_fasta_layout_block_bytes(
+      std::string_view(restored_bytes.data(), restored_bytes.size()), decoded,
+      3);
+  REQUIRE(decoded.size() == 3);
+  CHECK(decoded[0] == segments[0]);
+  CHECK(decoded[1] == segments[1]);
+  CHECK(decoded[2] == segments[2]);
+  CHECK(fasta_line_segments_are_trivial(decoded[0], 100));
+  CHECK_FALSE(fasta_line_segments_are_trivial(decoded[1], 200));
+  CHECK(fasta_line_segments_are_trivial(decoded[2], 0));
+}
+
 TEST_CASE("safe_bsc_str_array_decompress accepts trailing empty strings") {
   std::string values[3] = {"abc", "de", ""};
   uint32_t lengths[3] = {3, 2, 0};

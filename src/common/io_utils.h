@@ -74,6 +74,21 @@ private:
 
 std::string gzip_compress_string(const std::string &input, int level);
 
+// Per-read FASTA sequence line lengths (0 = blank line). Empty / single full
+// length means "write the clean DNA as one line" (default).
+using FastaLineSegments = std::vector<std::vector<uint32_t>>;
+
+bool fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
+                                     std::size_t sequence_length);
+
+std::vector<char>
+build_fasta_layout_block_bytes(const FastaLineSegments &segments,
+                               uint32_t start_index, uint32_t num_reads);
+
+void decode_fasta_layout_block_bytes(std::string_view bytes,
+                                     FastaLineSegments &segments_out,
+                                     uint32_t num_reads);
+
 // FASTQ block helpers.
 uint32_t read_fastq_block(
     std::istream *input_stream, std::string *id_array, std::string *read_array,
@@ -81,7 +96,8 @@ uint32_t read_fastq_block(
     const bool &fasta_flag, uint32_t *read_lengths = nullptr,
     uint8_t *read_contains_n = nullptr, uint32_t *sequence_crc = nullptr,
     uint32_t *quality_crc = nullptr, uint32_t *id_crc = nullptr,
-    bool validate_quality_length = false, bool *saw_crlf = nullptr);
+    bool validate_quality_length = false, bool *saw_crlf = nullptr,
+    FastaLineSegments *fasta_line_segments = nullptr);
 
 void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        std::string *read_array,
@@ -90,7 +106,8 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        const bool &gzip_flag, const bool &bgzf_flag,
                        const int &compression_level, const bool use_crlf,
                        const bool fasta_mode,
-                       const bool quality_header_has_id = false);
+                       const bool quality_header_has_id = false,
+                       const FastaLineSegments *fasta_line_segments = nullptr);
 
 void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
                             std::string *read_array,

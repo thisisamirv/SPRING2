@@ -135,9 +135,11 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
     SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
                      "channels (e.g. order stripped).");
   } else if (!cp.read_info.digests_present) {
-    throw std::runtime_error(
-        "ARCHIVE INTEGRITY CHECK FAILED: archive has verifiable channels but "
-        "no stored digests.");
+    // Legacy Spring / pre-digest SPRING2 archives: decompress still succeeds;
+    // --audit is the hard gate for missing digests on lossless channels.
+    Logger::log_warning(
+        "Archive has verifiable channels but no stored digests; skipping "
+        "reconstructed-digest verification.");
   } else {
     run_timed_step("Verifying integrity ...", "Integrity check", [&] {
       uint32_t seq_crc[2] = {0, 0};
@@ -275,9 +277,10 @@ void materialize_aliased_group_output_from_memory(
   case digest_check_status::skipped_lossy:
     break;
   case digest_check_status::skipped_no_digests:
-    throw std::runtime_error(
-        "ARCHIVE INTEGRITY CHECK FAILED: archive has verifiable channels but "
-        "no stored digests.");
+    Logger::log_warning(
+        "Archive has verifiable channels but no stored digests; skipping "
+        "reconstructed-digest verification.");
+    break;
   case digest_check_status::mismatch:
     for (int i = 0; i < result.check.stream_count; ++i) {
       if (result.check.sequence_mismatch[i]) {

@@ -189,12 +189,36 @@ void append_fastq_record(std::string &out, const std::string &id,
                          const std::string &read,
                          const std::string *quality_or_null,
                          const bool use_crlf, const bool fasta_mode,
-                         const bool quality_header_has_id) {
+                         const bool quality_header_has_id,
+                         const std::vector<uint32_t> *fasta_segments) {
   const char *eol = use_crlf ? "\r\n" : "\n";
   out += id;
   out += eol;
-  out += read;
-  out += eol;
+  if (fasta_mode && fasta_segments != nullptr &&
+      !fasta_line_segments_are_trivial(*fasta_segments, read.size())) {
+    size_t cursor = 0;
+    uint64_t dna_total = 0;
+    for (uint32_t len : *fasta_segments) {
+      dna_total += len;
+    }
+    if (dna_total != read.size()) {
+      // Layout no longer matches (e.g. assay strip); fall back to one line.
+      out += read;
+      out += eol;
+    } else {
+      for (size_t seg_i = 0; seg_i < fasta_segments->size(); ++seg_i) {
+        const uint32_t len = (*fasta_segments)[seg_i];
+        if (len > 0) {
+          out.append(read, cursor, len);
+          cursor += len;
+        }
+        out += eol;
+      }
+    }
+  } else {
+    out += read;
+    out += eol;
+  }
   if (!fasta_mode) {
     if (quality_header_has_id) {
       // Restore the ID on the quality header line
@@ -217,19 +241,23 @@ void append_fastq_record(std::string &out, const std::string &id,
   }
 }
 
-void append_fastq_records_range(std::string &output_buffer,
-                                std::string *id_array, std::string *read_array,
-                                const std::string *quality_or_null,
-                                const uint64_t start_read_index,
-                                const uint64_t end_read_index,
-                                const bool use_crlf, const bool fasta_mode,
-                                const bool quality_header_has_id = false) {
+void append_fastq_records_range(
+    std::string &output_buffer, std::string *id_array, std::string *read_array,
+    const std::string *quality_or_null, const uint64_t start_read_index,
+    const uint64_t end_read_index, const bool use_crlf, const bool fasta_mode,
+    const bool quality_header_has_id = false,
+    const FastaLineSegments *fasta_line_segments = nullptr) {
   for (uint64_t read_index = start_read_index; read_index < end_read_index;
        read_index++) {
+    const std::vector<uint32_t> *segs =
+        (fasta_line_segments != nullptr &&
+         read_index < fasta_line_segments->size())
+            ? &(*fasta_line_segments)[static_cast<size_t>(read_index)]
+            : nullptr;
     append_fastq_record(
         output_buffer, id_array[read_index], read_array[read_index],
         quality_or_null == nullptr ? nullptr : &quality_or_null[read_index],
-        use_crlf, fasta_mode, quality_header_has_id);
+        use_crlf, fasta_mode, quality_header_has_id, segs);
   }
 }
 
@@ -326,6 +354,89 @@ size_t total_string_array_bytes(uint32_t num_strings,
 }
 
 } // namespace
+
+bool fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
+                                     const std::size_t sequence_length) {
+  if (segments.empty()) {
+    return true;
+  }
+  return segments.size() == 1 &&
+         static_cast<std::size_t>(segments[0]) == sequence_length;
+}
+
+std::vector<char>
+build_fasta_layout_block_bytes(const FastaLineSegments &segments,
+                               const uint32_t start_index,
+                               const uint32_t num_reads) {
+  if (start_index > segments.size() ||
+      static_cast<uint64_t>(start_index) + num_reads > segments.size()) {
+    throw std::runtime_error("FASTA layout block out of range.");
+  }
+  std::vector<char> bytes;
+  bytes.reserve(static_cast<size_t>(num_reads) * 8u);
+  auto append_u16 = [&](uint16_t value) {
+    bytes.push_back(static_cast<char>(value & 0xff));
+    bytes.push_back(static_cast<char>((value >> 8) & 0xff));
+  };
+  auto append_u32 = [&](uint32_t value) {
+    bytes.push_back(static_cast<char>(value & 0xff));
+    bytes.push_back(static_cast<char>((value >> 8) & 0xff));
+    bytes.push_back(static_cast<char>((value >> 16) & 0xff));
+    bytes.push_back(static_cast<char>((value >> 24) & 0xff));
+  };
+  for (uint32_t i = 0; i < num_reads; ++i) {
+    const auto &segs = segments[start_index + i];
+    if (segs.size() > std::numeric_limits<uint16_t>::max()) {
+      throw std::runtime_error("FASTA layout has too many line segments.");
+    }
+    append_u16(static_cast<uint16_t>(segs.size()));
+    for (uint32_t len : segs) {
+      append_u32(len);
+    }
+  }
+  return bytes;
+}
+
+void decode_fasta_layout_block_bytes(const std::string_view bytes,
+                                     FastaLineSegments &segments_out,
+                                     const uint32_t num_reads) {
+  segments_out.assign(num_reads, {});
+  size_t cursor = 0;
+  auto read_u16 = [&]() -> uint16_t {
+    if (cursor + 2 > bytes.size()) {
+      throw std::runtime_error(
+          "Corrupt FASTA layout: truncated segment count.");
+    }
+    const auto value = static_cast<uint16_t>(
+        static_cast<uint8_t>(bytes[cursor]) |
+        (static_cast<uint16_t>(static_cast<uint8_t>(bytes[cursor + 1])) << 8));
+    cursor += 2;
+    return value;
+  };
+  auto read_u32 = [&]() -> uint32_t {
+    if (cursor + 4 > bytes.size()) {
+      throw std::runtime_error(
+          "Corrupt FASTA layout: truncated segment length.");
+    }
+    const auto value = static_cast<uint32_t>(
+        static_cast<uint8_t>(bytes[cursor]) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 1])) << 8) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 2])) << 16) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 3])) << 24));
+    cursor += 4;
+    return value;
+  };
+  for (uint32_t i = 0; i < num_reads; ++i) {
+    const uint16_t nseg = read_u16();
+    segments_out[i].resize(nseg);
+    for (uint16_t s = 0; s < nseg; ++s) {
+      segments_out[i][s] = read_u32();
+    }
+  }
+  if (cursor != bytes.size()) {
+    throw std::runtime_error("Corrupt FASTA layout: trailing bytes remain.");
+  }
+}
 
 gzip_istreambuf::gzip_istreambuf() : file_(nullptr), buffer_{} {}
 
@@ -493,7 +604,8 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
                           uint32_t *read_lengths, uint8_t *read_contains_n,
                           uint32_t *sequence_crc, uint32_t *quality_crc,
                           uint32_t *id_crc, const bool validate_quality_length,
-                          bool *saw_crlf) {
+                          bool *saw_crlf,
+                          FastaLineSegments *fasta_line_segments) {
   if (!fasta_flag && quality_array == nullptr) {
     throw std::runtime_error(
         "Quality output buffer is required when reading FASTQ blocks.");
@@ -501,6 +613,9 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
 
   if (saw_crlf != nullptr) {
     *saw_crlf = false;
+  }
+  if (fasta_line_segments != nullptr) {
+    fasta_line_segments->assign(num_reads, {});
   }
 
   uint32_t reads_processed = 0;
@@ -558,6 +673,14 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
           *saw_crlf = true;
         }
         remove_CR_from_end(line);
+        if (fasta_line_segments != nullptr) {
+          if (line.size() > std::numeric_limits<uint32_t>::max()) {
+            throw std::runtime_error(
+                "FASTA sequence line exceeds supported length.");
+          }
+          (*fasta_line_segments)[reads_processed].push_back(
+              static_cast<uint32_t>(line.size()));
+        }
         if (line.empty()) {
           continue;
         }
@@ -654,8 +777,8 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        const uint32_t &num_reads, const int &num_thr,
                        const bool &gzip_flag, const bool &bgzf_flag,
                        const int &compression_level, const bool use_crlf,
-                       const bool fasta_mode,
-                       const bool quality_header_has_id) {
+                       const bool fasta_mode, const bool quality_header_has_id,
+                       const FastaLineSegments *fasta_line_segments) {
   if (num_reads == 0)
     return;
 
@@ -688,7 +811,8 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
         const read_range &range = thread_ranges[static_cast<size_t>(tid)];
         append_fastq_records_range(local_buf, id_array, read_array,
                                    quality_array, range.start, range.end,
-                                   use_crlf, fasta_mode, quality_header_has_id);
+                                   use_crlf, fasta_mode, quality_header_has_id,
+                                   fasta_line_segments);
         compressed[tid] = gzip_compress_string(local_buf, compression_level);
       } catch (const std::exception &ex) {
 #pragma omp critical(spring_write_fastq_gzip_error)
@@ -725,9 +849,13 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     uint64_t total_plain_bytes = 0;
     for (uint32_t i = 0; i < num_reads; i++) {
       std::string rec;
+      const std::vector<uint32_t> *segs =
+          (fasta_line_segments != nullptr && i < fasta_line_segments->size())
+              ? &(*fasta_line_segments)[i]
+              : nullptr;
       append_fastq_record(rec, id_array[i], read_array[i],
                           quality_array ? &quality_array[i] : nullptr, use_crlf,
-                          fasta_mode, quality_header_has_id);
+                          fasta_mode, quality_header_has_id, segs);
       total_plain_bytes += rec.size();
       output_stream.write(rec.data(), rec.size());
     }

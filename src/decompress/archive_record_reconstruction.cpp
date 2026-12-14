@@ -140,6 +140,8 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
                                          std::string *read_buffer,
                                          const std::string *quality_buffer,
                                          uint32_t count, int stream_index) {
+  const FastaLineSegments *layout = pending_fasta_layout_;
+  pending_fasta_layout_ = nullptr;
   for (uint32_t i = 0; i < count; ++i) {
     update_stream_digests(stream_index, read_buffer[i],
                           quality_buffer ? &quality_buffer[i] : nullptr,
@@ -152,7 +154,7 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
                     quality_buffer, count, num_thr, should_gzip[stream_index],
                     should_bgzf[stream_index], compression_level_[stream_index],
                     use_crlf_[stream_index], fasta_mode,
-                    quality_header_has_id_[stream_index]);
+                    quality_header_has_id_[stream_index], layout);
   output_streams[stream_index].flush();
   if (!output_streams[stream_index] || output_streams[stream_index].bad()) {
     throw std::runtime_error("Failed to write decompressed output for stream " +
@@ -706,6 +708,48 @@ void decompress_short(const decompression_archive_artifact &artifact,
         }
       }
 
+      FastaLineSegments step_fasta_layout;
+      bool have_fasta_layout = false;
+      if (cp.encoding.fasta_mode && cp.encoding.preserve_order &&
+          !cp.read_info.legacy_spring) {
+        const std::string layout_prefix =
+            (stream_index == 0) ? "fasta_layout_1." : "fasta_layout_2.";
+        step_fasta_layout.assign(num_reads_cur_step, {});
+        for (int thread_id_int = 0; thread_id_int < num_blocks_in_step;
+             ++thread_id_int) {
+          const uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
+          if (thread_id * num_reads_per_block >= num_reads_cur_step) {
+            continue;
+          }
+          const uint32_t thread_read_count = compute_thread_read_count(
+              num_reads_cur_step, num_reads_per_block, thread_id);
+          const uint32_t block_num =
+              num_blocks_done + static_cast<uint32_t>(thread_id);
+          const std::string layout_member =
+              layout_prefix + std::to_string(block_num);
+          if (!artifact.contains(layout_member)) {
+            continue;
+          }
+          const std::string &compressed_layout =
+              artifact.require(layout_member);
+          const std::vector<char> layout_bytes =
+              bsc_decompress_bytes(std::vector<char>(compressed_layout.begin(),
+                                                     compressed_layout.end()));
+          FastaLineSegments block_layout;
+          decode_fasta_layout_block_bytes(
+              std::string_view(layout_bytes.data(), layout_bytes.size()),
+              block_layout, thread_read_count);
+          const uint64_t buffer_offset = thread_id * num_reads_per_block;
+          for (uint32_t i = 0; i < thread_read_count; ++i) {
+            step_fasta_layout[static_cast<size_t>(buffer_offset + i)] =
+                std::move(block_layout[i]);
+          }
+          have_fasta_layout = true;
+        }
+      }
+      if (have_fasta_layout) {
+        sink.set_fasta_layout_for_next_step(&step_fasta_layout);
+      }
       sink.consume_step(id_buffer.data(), read_buffer_ptr, quality_buffer_ptr,
                         num_reads_cur_step, stream_index);
     }
