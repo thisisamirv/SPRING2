@@ -19,6 +19,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
@@ -39,6 +40,8 @@
 namespace {
 
 constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
+// Hard ceiling for --threads; prevents accidental OpenMP/worker blowups.
+constexpr int kMaxNumThreads = 512;
 
 int default_num_threads() {
   const unsigned int hardware_threads = std::thread::hardware_concurrency();
@@ -70,6 +73,7 @@ struct command_line_options {
   int num_threads = default_num_threads();
   bool num_threads_was_explicit = false;
   double memory_cap_gb = 0.0;
+  bool memory_cap_was_explicit = false;
   spring::CompressionStorageRoute compression_route =
       spring::CompressionStorageRoute::automatic;
   bool compression_route_was_explicit = false;
@@ -112,7 +116,8 @@ std::string build_options_description() {
       << "                                      grouped also adds optional "
          ".R3 / .I1 / .I2\n"
       << "  -t [ --threads ] arg            number of threads (default:\n"
-      << "                                  min(max(1, hw_threads - 1), 16))\n"
+      << "                                  min(max(1, hw_threads - 1), 16);\n"
+      << "                                  max " << kMaxNumThreads << ")\n"
       << "  -m [ --memory ] arg (=0)        approximate memory budget in GB; "
          "also\n"
       << "                                  caps threads at about 1 GB per "
@@ -185,6 +190,7 @@ std::string build_options_description() {
       << "* Decompression Options:\n"
       << "  -d [ --decompress ]             decompress\n"
       << "  -i [ --input ] arg              input archive file (.sp)\n"
+      << "                                  or pass <archive.sp> positionally\n"
       << "  -a [ --audit ]                  run a full archive integrity "
          "audit\n"
       << "                                  before writing outputs\n"
@@ -206,10 +212,6 @@ std::string build_options_description() {
   return options.str();
 }
 
-bool is_option_token(const std::string &token) {
-  return !token.empty() && token[0] == '-';
-}
-
 std::string strip_quotes(const std::string &value) {
   if (value.size() >= 2 && ((value.front() == '"' && value.back() == '"') ||
                             (value.front() == '\'' && value.back() == '\''))) {
@@ -227,7 +229,12 @@ void require_value(const std::vector<std::string> &args, size_t index,
 std::vector<std::string>
 collect_option_values(const std::vector<std::string> &args, size_t &index) {
   std::vector<std::string> values;
-  while (index < args.size() && !is_option_token(args[index])) {
+  // Always take the first value (caller used require_value). Paths may start
+  // with '-' (e.g. -out.sp); further values stop at real option tokens.
+  if (index < args.size()) {
+    values.push_back(args[index++]);
+  }
+  while (index < args.size() && !spring::is_cli_option_token(args[index])) {
     values.push_back(args[index]);
     index++;
   }
@@ -289,15 +296,26 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       }
     } else if (arg == "-t" || arg == "--threads") {
       require_value(args, index, "--threads");
+      if (options.num_threads_was_explicit) {
+        throw std::runtime_error("--threads/-t can only be specified once.");
+      }
       options.num_threads = spring::parse_int_or_throw(
           args[index++], "Invalid number of threads.");
       options.num_threads_was_explicit = true;
     } else if (arg == "-m" || arg == "--memory") {
       require_value(args, index, "--memory");
+      if (options.memory_cap_was_explicit) {
+        throw std::runtime_error("--memory/-m can only be specified once.");
+      }
       options.memory_cap_gb =
           spring::parse_double_or_throw(args[index++], "Invalid memory cap.");
+      options.memory_cap_was_explicit = true;
     } else if (arg == "-r" || arg == "--compression-route") {
       require_value(args, index, "--compression-route");
+      if (options.compression_route_was_explicit) {
+        throw std::runtime_error(
+            "--compression-route/-r can only be specified once.");
+      }
       const std::string route = strip_quotes(args[index++]);
       if (route == "auto") {
         options.compression_route = spring::CompressionStorageRoute::automatic;
@@ -322,6 +340,9 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       }
     } else if (arg == "-l" || arg == "--level") {
       require_value(args, index, "--level");
+      if (options.compression_level_was_explicit) {
+        throw std::runtime_error("--level/-l can only be specified once.");
+      }
       options.compression_level = spring::parse_int_or_throw(
           args[index++], "Invalid compression level.");
       if (options.compression_level < 1 || options.compression_level > 9)
@@ -374,7 +395,10 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       // Fixed arity per mode so a following path is not swallowed:
       // lossless / ill_bin take only the mode token; binary takes thr high low.
       require_value(args, index, "--qmod");
-      if (is_option_token(args[index])) {
+      if (!options.quality_options.empty()) {
+        throw std::runtime_error("--qmod/-q can only be specified once.");
+      }
+      if (spring::is_cli_option_token(args[index])) {
         throw std::runtime_error(
             "--qmod requires a mode: lossless, ill_bin, or binary.");
       }
@@ -389,7 +413,8 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
         // No further arguments.
       } else if (mode == "binary") {
         for (const char *name : {"threshold", "high", "low"}) {
-          if (index >= args.size() || is_option_token(args[index])) {
+          if (index >= args.size() ||
+              spring::is_cli_option_token(args[index])) {
             throw std::runtime_error(
                 std::string("--qmod binary requires three integers: thr high "
                             "low (missing ") +
@@ -407,6 +432,9 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       options.note = strip_quotes(args[index++]);
     } else if (arg == "-y" || arg == "--assay") {
       require_value(args, index, "--assay");
+      if (options.assay_was_explicit) {
+        throw std::runtime_error("--assay/-y can only be specified once.");
+      }
       options.assay = strip_quotes(args[index++]);
       const std::vector<std::string> valid_assays = {
           "auto",      "dna",    "rna",     "atac",
@@ -420,6 +448,9 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       options.assay_was_explicit = true;
     } else if (arg == "-b" || arg == "--cb-len") {
       require_value(args, index, "--cb-len");
+      if (options.cb_len_was_explicit) {
+        throw std::runtime_error("--cb-len/-b can only be specified once.");
+      }
       const int raw = spring::parse_int_or_throw(
           strip_quotes(args[index++]),
           "Invalid --cb-len value. Expected an integer between 1 and 64.");
@@ -432,7 +463,7 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       // level. Otherwise leave it as a positional path so
       // `spring -d -v sample.sp` still treats sample.sp as the archive.
       options.log_level = spring::log_level::info;
-      if (index < args.size() && !is_option_token(args[index]) &&
+      if (index < args.size() && !spring::is_cli_option_token(args[index]) &&
           is_verbose_level_token(args[index])) {
         options.log_level = parse_log_level(args[index++]);
       }
@@ -461,7 +492,7 @@ bool has_exactly_one_mode(const command_line_options &options) {
 }
 
 bool has_valid_thread_count(const command_line_options &options) {
-  return options.num_threads > 0;
+  return options.num_threads > 0 && options.num_threads <= kMaxNumThreads;
 }
 
 bool has_valid_memory_cap(const command_line_options &options) {
@@ -621,10 +652,23 @@ void validate_io_parameters(const command_line_options &options) {
     if (path.empty()) {
       throw std::runtime_error("Input path cannot be empty.");
     }
-    if (!std::filesystem::exists(path)) {
+    std::error_code exists_ec;
+    const bool input_exists = std::filesystem::exists(path, exists_ec);
+    if (exists_ec) {
+      throw std::runtime_error("Unable to access input path: " + path + " (" +
+                               exists_ec.message() + ")");
+    }
+    if (!input_exists) {
       throw std::runtime_error("Input file does not exist: " + path);
     }
-    if (!std::filesystem::is_regular_file(path)) {
+    std::error_code regular_ec;
+    const bool input_regular =
+        std::filesystem::is_regular_file(path, regular_ec);
+    if (regular_ec) {
+      throw std::runtime_error("Unable to access input path: " + path + " (" +
+                               regular_ec.message() + ")");
+    }
+    if (!input_regular) {
       throw std::runtime_error("Input path is not a regular file: " + path);
     }
   }
@@ -637,9 +681,19 @@ void validate_io_parameters(const command_line_options &options) {
       }
       const std::filesystem::path output_path(path);
       const std::filesystem::path parent_dir = output_path.parent_path();
-      if (!parent_dir.empty() && !std::filesystem::exists(parent_dir)) {
-        throw std::runtime_error("Output directory does not exist: " +
-                                 parent_dir.generic_string());
+      if (!parent_dir.empty()) {
+        std::error_code parent_ec;
+        const bool parent_exists =
+            std::filesystem::exists(parent_dir, parent_ec);
+        if (parent_ec) {
+          throw std::runtime_error("Unable to access output directory: " +
+                                   parent_dir.generic_string() + " (" +
+                                   parent_ec.message() + ")");
+        }
+        if (!parent_exists) {
+          throw std::runtime_error("Output directory does not exist: " +
+                                   parent_dir.generic_string());
+        }
       }
     }
   }
@@ -807,11 +861,9 @@ int handle_run_exception(const std::exception &e) {
       std::string("Program terminated unexpectedly with error: ") + e.what());
 }
 
-} // namespace
-
 // Async-signal-safe: only touch an atomic flag. A second Ctrl+C restores the
 // default handler and re-raises so the process can be force-killed.
-void signalHandler(int signum) {
+void signal_handler(int signum) {
   if (spring::interrupt_requested()) {
     std::signal(signum, SIG_DFL);
     std::raise(signum);
@@ -820,9 +872,21 @@ void signalHandler(int signum) {
   spring::request_interrupt();
 }
 
+} // namespace
+
 int main(int argc, char **argv) {
+  if (argc <= 0 || argv == nullptr) {
+    std::cerr << "Invalid argument vector.\n";
+    return 1;
+  }
+
   spring::clear_interrupt();
-  std::signal(SIGINT, signalHandler);
+  std::signal(SIGINT, signal_handler);
+#ifdef _WIN32
+  std::signal(SIGBREAK, signal_handler);
+#else
+  std::signal(SIGTERM, signal_handler);
+#endif
 
 #ifdef _WIN32
   // Make stdout/stderr fully unbuffered so every write is immediately
@@ -831,11 +895,19 @@ int main(int argc, char **argv) {
   setvbuf(stderr, nullptr, _IONBF, 0);
   std::cout << std::unitbuf;
   std::cerr << std::unitbuf;
+  // Prefer UTF-8 console I/O; the embedded UTF-8 activeCodePage manifest
+  // also makes narrow main() argv UTF-8 on Windows 10 1903+.
+  SetConsoleCP(CP_UTF8);
+  SetConsoleOutputCP(CP_UTF8);
   // Set the LLVM libomp worker-thread stack size via the Windows env API.
   // libomp reads env vars through GetEnvironmentVariableW (not the CRT's
   // getenv), so _putenv_s has no effect; SetEnvironmentVariableA must be
   // used.  64 MiB gives ample headroom when /Od enlarges stack frames.
-  SetEnvironmentVariableA("KMP_STACKSIZE", "67108864");
+  // Do not clobber a user/parent KMP_STACKSIZE already present in the process.
+  if (GetEnvironmentVariableA("KMP_STACKSIZE", nullptr, 0) == 0 &&
+      GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+    SetEnvironmentVariableA("KMP_STACKSIZE", "67108864");
+  }
 #endif
 
   command_line_options options;
@@ -844,7 +916,7 @@ int main(int argc, char **argv) {
   try {
     parse_command_line(argc, argv, options);
     spring::Logger::set_level(options.log_level);
-  } catch (const std::runtime_error &e) {
+  } catch (const std::exception &e) {
     std::cout << e.what() << "\n";
     std::cout << options_description << "\n";
     return 1;
@@ -863,7 +935,8 @@ int main(int argc, char **argv) {
     return print_invalid_mode_and_exit(options_description);
 
   if (!has_valid_thread_count(options)) {
-    std::cout << "Number of threads must be positive.\n";
+    std::cout << "Number of threads must be between 1 and " << kMaxNumThreads
+              << ".\n";
     return 1;
   }
 
@@ -874,7 +947,7 @@ int main(int argc, char **argv) {
 
   try {
     normalize_mode_specific_inputs(options);
-  } catch (const std::runtime_error &e) {
+  } catch (const std::exception &e) {
     std::cout << e.what() << "\n";
     std::cout << options_description << "\n";
     return 1;
@@ -885,7 +958,7 @@ int main(int argc, char **argv) {
   // not a parameter issue.
   try {
     validate_io_parameters(options);
-  } catch (const std::runtime_error &e) {
+  } catch (const std::exception &e) {
     std::cout << e.what() << "\n";
     std::cout << options_description << "\n";
     return 1;

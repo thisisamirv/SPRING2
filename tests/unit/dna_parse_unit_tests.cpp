@@ -61,4 +61,17 @@ TEST_CASE("Testing uint64 parsing") {
   CHECK_THROWS_AS(parse_uint64_or_throw("-1", "err"), std::runtime_error);
 }
 
+TEST_CASE("is_cli_option_token treats numeric literals as values") {
+  CHECK(is_cli_option_token("-t"));
+  CHECK(is_cli_option_token("--threads"));
+  CHECK(is_cli_option_token("--"));
+  CHECK_FALSE(is_cli_option_token("sample.sp"));
+  CHECK_FALSE(is_cli_option_token("-5"));
+  CHECK_FALSE(is_cli_option_token("-1.5"));
+  CHECK_FALSE(is_cli_option_token("-.5"));
+  CHECK_FALSE(is_cli_option_token("+3"));
+  CHECK(is_cli_option_token("-out.sp"));
+  CHECK(is_cli_option_token("--5"));
+}
+
 } // namespace

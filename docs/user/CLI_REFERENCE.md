@@ -14,6 +14,7 @@ Decompression:
 
 ```bash
 spring2 -d -i <archive.sp> [-o <outputs...>] [--unzip]
+# or: spring2 -d <archive.sp> [-o <outputs...>] [--unzip]
 ```
 
 Preview:
@@ -28,7 +29,7 @@ spring2 --preview -i <archive.sp> [--audit]
 - `-h`, `--help`: show command-line help
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s)
-- `-t`, `--threads <arg>`: number of worker threads
+- `-t`, `--threads <arg>`: number of worker threads (`1..512`; default `min(max(1, hw_threads - 1), 16)`)
 - `-m`, `--memory <arg>`: approximate memory budget in GB; also caps threads at about 1 GB per worker. `0` uses detected free RAM for routing and skips that thread cap
 - `-v`, `--verbose [info|debug]`: logging level
 
@@ -53,7 +54,7 @@ spring2 --preview -i <archive.sp> [--audit]
 ## Decompression Options
 
 - `-d`, `--decompress`: decompression mode
-- `-i`, `--input <arg>`: input archive path
+- `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-a`, `--audit`: run a full in-memory archive integrity audit before writing outputs
 - `-u`, `--unzip`: force plain-text output even if the original input was gzipped
 

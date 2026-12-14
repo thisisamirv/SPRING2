@@ -30,6 +30,15 @@ std::filesystem::path make_test_directory(const char *tag) {
 
 } // namespace
 
+TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
+  const std::vector<char> input = {'A', 'C', 'G', 'T', 'A', 'C', 'G', 'T',
+                                   'N', 'N', 'A', 'A', 'C', 'C', 'G', 'G'};
+  const std::vector<char> compressed = bsc_compress_bytes(input);
+  REQUIRE_FALSE(compressed.empty());
+  const std::vector<char> restored = bsc_decompress_bytes(compressed);
+  CHECK(restored == input);
+}
+
 TEST_CASE("safe_bsc_str_array_decompress accepts trailing empty strings") {
   std::string values[3] = {"abc", "de", ""};
   uint32_t lengths[3] = {3, 2, 0};

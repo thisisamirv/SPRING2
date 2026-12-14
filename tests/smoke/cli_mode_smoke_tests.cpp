@@ -176,4 +176,25 @@ TEST_CASE("Smoke decompress with --audit runs audit then restores") {
   expect_text_match(output, asset_path("test_1.fastq"));
 }
 
+TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
+  CHECK(run_spring_exit_code({"-c", "-t", "999999"}) != 0);
+  CHECK(run_spring_exit_code({"-c", "-t", "2", "-t", "4", "--R1",
+                              asset_path("test_1.fastq")}) != 0);
+}
+
+TEST_CASE("Smoke CLI parses negative --qmod binary threshold as a value") {
+  // Regression: leading '-' used to make thr look like a switch ("missing
+  // threshold"). Parsing now accepts -5; quality range validation still
+  // rejects values outside [0, 94].
+  SmokeWorkspace workspace("qmod_negative_thr");
+  CHECK(run_spring_exit_code({"-c", "-q", "binary", "-5", "40", "10", "--R1",
+                              asset_path("test_1.fastq"), "-o",
+                              workspace.path("archive.sp")}) != 0);
+}
+
+TEST_CASE("Smoke CLI rejects duplicate --assay") {
+  CHECK(run_spring_exit_code({"-c", "--R1", asset_path("test_1.fastq"), "-y",
+                              "dna", "-y", "rna"}) != 0);
+}
+
 } // namespace

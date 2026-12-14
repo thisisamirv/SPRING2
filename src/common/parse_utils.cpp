@@ -2,6 +2,7 @@
 // FASTQ parsing, and metadata handling.
 
 #include "parse_utils.h"
+#include <cctype>
 #include <stdexcept>
 #include <string>
 
@@ -16,6 +17,68 @@ bool has_suffix(const std::string &value, const std::string &suffix) {
   if (suffix.size() > value.size())
     return false;
   return value.ends_with(suffix);
+}
+
+namespace {
+
+bool looks_like_numeric_literal(const std::string &token) {
+  size_t index = 0;
+  if (token[index] == '+' || token[index] == '-') {
+    ++index;
+  }
+  if (index >= token.size()) {
+    return false;
+  }
+
+  bool saw_digit = false;
+  bool saw_dot = false;
+  for (; index < token.size(); ++index) {
+    const unsigned char ch = static_cast<unsigned char>(token[index]);
+    if (std::isdigit(ch)) {
+      saw_digit = true;
+      continue;
+    }
+    if (ch == '.' && !saw_dot) {
+      saw_dot = true;
+      continue;
+    }
+    if ((ch == 'e' || ch == 'E') && saw_digit) {
+      ++index;
+      if (index < token.size() &&
+          (token[index] == '+' || token[index] == '-')) {
+        ++index;
+      }
+      if (index >= token.size() ||
+          !std::isdigit(static_cast<unsigned char>(token[index]))) {
+        return false;
+      }
+      for (; index < token.size(); ++index) {
+        if (!std::isdigit(static_cast<unsigned char>(token[index]))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  return saw_digit;
+}
+
+} // namespace
+
+bool is_cli_option_token(const std::string &token) {
+  if (token.empty() || token[0] != '-') {
+    return false;
+  }
+  // Long options (--foo) and the end-of-options marker (--) stay switches.
+  if (token.size() >= 2 && token[1] == '-') {
+    return true;
+  }
+  // Single-dash numeric literals are values: -5, -1.5, -.5
+  if (looks_like_numeric_literal(token)) {
+    return false;
+  }
+  return true;
 }
 
 int parse_int_or_throw(const std::string &value, const char *error_message) {

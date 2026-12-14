@@ -18,6 +18,11 @@ double parse_double_or_throw(const std::string &value,
 uint64_t parse_uint64_or_throw(const std::string &value,
                                const char *error_message);
 
+// True for CLI switch tokens (-t, --threads, --). False for bare values and
+// numeric literals that start with '-' (e.g. -5, -1.5) so arity parsers do not
+// treat negative numbers as missing option arguments.
+bool is_cli_option_token(const std::string &token);
+
 // ID pattern recognition.
 uint8_t find_id_pattern(const std::string &id_1, const std::string &id_2);
 bool check_id_pattern(const std::string &id_1, const std::string &id_2,

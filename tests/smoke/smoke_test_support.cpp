@@ -20,6 +20,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <sys/wait.h>
 #endif
 
 namespace smoke_test_support {
@@ -266,14 +268,30 @@ int run_process_windows(const fs::path &executable,
 }
 #endif
 
-void run_command(const fs::path &executable, std::vector<std::string> args,
-                 const fs::path *capture_path = nullptr) {
+int normalize_process_exit_status(int status) {
+#ifdef _WIN32
+  return status;
+#else
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  return status == 0 ? 0 : status;
+#endif
+}
+
+struct CommandRunResult {
+  int status = 1;
+  std::string command;
+  std::string captured;
+};
+
+CommandRunResult run_command_result(const fs::path &executable,
+                                    std::vector<std::string> args,
+                                    const fs::path *capture_path = nullptr) {
   args = prepare_command_args(std::move(args));
 
   // When no external capture path is provided, redirect subprocess
   // stdout/stderr to a temp file so it does not flood the console.
-  // The captured text is attached via INFO() so doctest surfaces it only
-  // when the test fails.
   static std::atomic<unsigned> tmp_counter{0};
   fs::path own_capture_path;
   const bool using_own_capture = (capture_path == nullptr);
@@ -284,38 +302,51 @@ void run_command(const fs::path &executable, std::vector<std::string> args,
     capture_path = &own_capture_path;
   }
 
-  const std::string command =
-      build_command_string(executable, args, capture_path);
-  INFO(command);
+  CommandRunResult result;
+  result.command = build_command_string(executable, args, capture_path);
   int status = 0;
 #ifdef _WIN32
   if (get_env("SPRING_BIN_WRAPPER").empty()) {
     status = run_process_windows(executable, args, capture_path);
   } else {
-    status = std::system(command.c_str());
+    status = std::system(result.command.c_str());
   }
 #else
-  status = std::system(command.c_str());
+  status = std::system(result.command.c_str());
 #endif
 
   if (using_own_capture) {
-    std::string captured;
     {
       std::ifstream log_file(own_capture_path);
       if (log_file.is_open()) {
-        captured.assign(std::istreambuf_iterator<char>(log_file),
-                        std::istreambuf_iterator<char>());
+        result.captured.assign(std::istreambuf_iterator<char>(log_file),
+                               std::istreambuf_iterator<char>());
       }
     }
     std::error_code ec;
     fs::remove(own_capture_path, ec);
-    INFO(captured);
   }
 
+  result.status = normalize_process_exit_status(status);
+  return result;
+}
+
+int run_command_status(const fs::path &executable,
+                       std::vector<std::string> args,
+                       const fs::path *capture_path = nullptr) {
+  return run_command_result(executable, std::move(args), capture_path).status;
+}
+
+void run_command(const fs::path &executable, std::vector<std::string> args,
+                 const fs::path *capture_path = nullptr) {
+  const CommandRunResult result =
+      run_command_result(executable, std::move(args), capture_path);
+  INFO(result.command);
+  INFO(result.captured);
   const std::string failure_message =
-      std::string("Smoke command failed: ") + command;
+      std::string("Smoke command failed: ") + result.command;
   INFO(failure_message);
-  REQUIRE(status == 0);
+  REQUIRE(result.status == 0);
 }
 
 std::string read_file_binary(const fs::path &path) {
@@ -457,6 +488,10 @@ std::string asset_path(const std::string &name) {
 
 void run_spring(const std::vector<std::string> &args) {
   run_command(spring_binary_path(), args);
+}
+
+int run_spring_exit_code(const std::vector<std::string> &args) {
+  return run_command_status(spring_binary_path(), args);
 }
 
 std::string run_preview_capture(const std::string &archive_path) {

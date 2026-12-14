@@ -30,6 +30,8 @@ struct SmokeWorkspace {
 
 std::string asset_path(const std::string &name);
 void run_spring(const std::vector<std::string> &args);
+// Returns the process exit code (0 on success). Does not REQUIRE success.
+int run_spring_exit_code(const std::vector<std::string> &args);
 std::string run_preview_capture(const std::string &archive_path);
 
 void expect_text_match(const std::string &actual_path,

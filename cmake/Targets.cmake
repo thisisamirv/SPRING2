@@ -134,6 +134,16 @@ if(WIN32)
         spring2
         PRIVATE IDOFILE_PATH_ROOT=".spring-idtmp/idoFile."
     )
+    # Merge UTF-8 activeCodePage into the linker-embedded app manifest so
+    # narrow main() argv uses UTF-8 on Windows 10 1903+ (avoid embedding the
+    # same RT_MANIFEST via .rc, which duplicates CMake's /MANIFEST:EMBED).
+    if(MSVC)
+        target_link_options(
+            spring2
+            PRIVATE
+            "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/spring2.manifest"
+        )
+    endif()
 endif()
 
 # =============================================================================
