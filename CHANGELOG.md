@@ -7,96 +7,26 @@
 ### Added
 
 - Preserve dirty FASTA line layout on compress/decompress when `preserve_order` is on: optional BSC archive members `fasta_layout_1.*` / `fasta_layout_2.*` store per-record segment lengths (including empty lines), DNA stays clean, and writers restore the original wrapping/blank lines. Archives without those members keep the previous single-line FASTA write-back.
-- Added `tools/host/ninja/VERSION.txt` (`1.13.2`) and `tools/host/nasm/VERSION.txt` (`3.01`) so vendored host-tool revisions are explicit in-tree.
-- Added `tests/support/VERSION.txt` (`2.5.0`) for the in-tree doctest single-header and included it in `check_vendor_versions.py` / monthly `vendor-updates`.
-- Added `VERSION.txt` files under each `vendor/` library (`zstd` 1.6.0, `libdeflate` 1.25, `libarchive` 3.8.6, `libbsc` 3.3.12, `cloudflare_zlib` 1.2.8, `indexed_bzip2`/rapidgzip 0.16.0, nested `isa-l` 2.31.0, `pthash` core `1bbe0af` post-v2.0.0 lambda/PHOBIC API). Named `VERSION.txt` (not `VERSION`) so Windows case-insensitive includes do not shadow C++ `<version>` via `-I vendor/zstd`.
-- Added monthly `vendor-updates` workflow plus `tools/dev/check_vendor_versions.py` to compare vendored/`tools/host`/doctest `VERSION.txt` files to upstream and open a `deps:vendor` issue when updates exist (Dependabot remains for Actions + docs pip only).
+- Added in-tree `VERSION.txt` pins for vendored libraries, host tools, and doctest, plus a monthly `vendor-updates` check so those revisions stay current.
 - Add optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides on top of the auto `--level` / read-length shift policy. Unset keeps auto defaults; `SPRING2_MAX_REORDER_SHIFT=0` uncapped at `readlen/2`. Invalid values are ignored and logged.
 
 ### Changed
 
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
-- Updated Linux ARM64 CI and release runners to Ubuntu 26.04 and the Intel macOS release runner to macOS 26.
 
 ### Fixed
 
-- Decompress again warns (does not fail) when lossless channels lack stored digests, restoring legacy Spring / pre-digest archive compatibility; `--audit` remains the hard gate.
-- Hardened repo config: move MkDocs config to root `mkdocs.yml` (`docs_dir: docs`) so Read the Docs can build; release Linux arm64 CMake flags no longer embed literal quotes via `CMAKE_EXTRA_FLAGS`; CI/release `Invoke-Winget` keeps `--id` via `ValueFromRemainingArguments`; vendor-updates uses `upload-artifact@v7`; ignore local `.env`/credential globs; attribute `*.manifest`/`*.cmd`; RTD image `ubuntu-24.04`.
-- Hardened `tests/`: disk-path thread-cap unit test matches production zero-budget→1-thread behavior; integration shell commands quote `spring2`/paths via `shell_quote`/`system_status`; chunked-reorder env uses `ScopedEnvVar` and asserts FASTQ round-trips; smoke Windows launch uses UTF-8 `CreateProcessW`; gzip smoke restores into the workspace; `read_file_binary` fails closed; real-data assay fixtures are required; smoke thread env parse is non-throwing.
-- Hardened CMake: keep bundling OpenMP DLLs when `SPRING_STATIC_RUNTIMES` only static-links libgcc/libstdc++; define `HAVE_WCRTOMB`/`HAVE_WCTOMB` on vendored libarchive; gate LLD to non-Windows; warn when native+portability are both ON; validate `CMAKE_MAKE_PROGRAM` before `REAL_PATH`; declare `SPRING_DISABLE_OPENMP` / `SPRING_BUILD_TESTS` / `SPRING_WRITE_CLANGD`; guard manual OpenMP flags with `COMPILE_LANGUAGE`; write build-tree `.clangd` copy; drop dead `IDOFILE_PATH_ROOT` and unused Utilities helpers.
-- Hardened `tools/`: sanitize mint `--version` paths and defer stale `*.sp` deletion; lint no longer force-reconfigures with `-G Ninja` or mis-routes unmatched sources into `-p` mode; vendor version compare treats releases above prereleases, paginates tags, requires 7-char SHAs, and fails on lookup errors; valgrind suppressions path is shell-quoted; conda builds disable runtime-lib bundling (`SPRING_BUNDLE_RUNTIME_LIBS=OFF`), require conda nasm, set Release, and bound `CPU_COUNT`; embed_reference writes atomically with a size guard.
-- Hardened CLI/`main.cpp`/`pch.h`/`spring2.rc`: negative `--qmod binary` thresholds and dash-prefixed `-o`/`-i` values parse correctly; `--threads` capped at 512 and duplicate `-t`/`-m`/`-l`/`-y`/`-b`/`-r`/`-q` rejected; Windows UTF-8 argv via activeCodePage manifest + console CP; `KMP_STACKSIZE` set only when unset; SIGTERM/SIGBREAK hooked; `argc<=0` guarded; filesystem checks use `error_code`; parse/validate catch `std::exception`; decompress help documents positional archives; VERSIONINFO gains `LegalCopyright`.
-- Hardened `src/workflow`: work/temp `create_directories` fail closed; intermediate meta parses via `from_chars` with range checks; archive `file_size` uses `error_code`; `omp_set_dynamic(0)` restored on exit; grouped gzip naming fails closed on bad `cp.bin`; `compress()` rejects compression levels outside 1–9; temp cleanup logs remove failures; disk-path thread cap falls back to 1 when RAM budget is unknown.
-- Hardened `src/reorder`: `basemask` is 256-wide; `chartobitset` uppercases and rejects non-ACGTN; reorder/stream/quality-id restore OpenMP thread count; quality/id and in-memory stream compress catch OpenMP worker failures; spill writes fail closed; unaligned/noise lengths reject `>uint16`; aligned position encoding handles backward jumps explicitly; invalid orientation bytes fail closed; zero-length spilled fread skipped; ID block sizes recorded after the parallel region (no shared `cp` race).
-- Hardened `src/preprocess`: wrapped FASTA ingest matches pre-scan (`>`/`@` record boundaries); preprocess restores OpenMP thread count; `reads_for_thread_step` no longer underflows for idle threads; short-mode DNA pack rejects lengths `>65535`; raw string blocks reject claimed lengths past string size; paired-ID detection fails closed on I/O errors; CB strip validates quality length and keeps `uint32_t` lengths; N-read mate merge checks uint32 overflow; conflicting `ill_bin`+`binary` quality modes throw; removed unreachable preserve-order poly-A archive path.
-- Hardened `src/encode`: `enc_noise`/`basemask` are 256-wide; `stringtobitset` uppercases and rejects non-ACGTN; `writecontig` rejects empty noise codes; encoder restores OpenMP thread count; ultra-short dict windows no longer invert; unexpected shard flags fail closed; disk merge distinguishes missing vs failed inputs; `bitsettostring` rejects corrupt 3-bit patterns; `correct_order` checks disk read errors.
-- Hardened `src/decompress`: noise lookup table is 256×256 (no OOB on high-bit codes); decompress restores OpenMP thread count on throw; packed sequence decode rejects trailing bytes; legacy packed decode respects `file_len_seq_thr` and checks temp-file reads; PE progress uses pair counts; file sink flushes after each step; SpringReader skips empty batches instead of treating them as EOF.
-- Hardened `src/common` I/O: BSC string-array decompress accepts trailing/all-empty strings; ID token-pair counts reject >255 runs; gzip member counting walks concatenated/BGZF members; gzip size probe and `gzip_ostream::close` surface errors; FASTQ ID-line I/O failures no longer look like EOF; quality binning tables cover 0–255; OpenMP gzip/BGZF writers catch and rethrow; BSC block offsets reject non-contiguous gaps; dictionary build restores OpenMP thread count on throw; `empty_bin` uses atomic loads/stores; tar drain throws on read errors; extract rejects escaping hard links and non-file/dir types; BGZF writers append the EOF marker; nested tar reads drain outer padding; bundle alias CRCs parse strictly via `from_chars`.
-- Hardened assay helpers: ignore undersampled lanes in `max_lane_signal_rate` (<50 reads), bound-check ATAC detect `read_length`, disable poly-A strip in FASTA mode, veto sc-ATAC strip on grouped notes, validate restore quality lengths, clamp RNA tail packing, treat `is_bisulfite_assay` as bulk+sc, and use post-strip lengths for long-mode max-read checks in detector/preprocess.
-- Fixed multi-thread compress (`-t > 1`) crashing inside `libsais_main_8u` when outer OpenMP workers called libbsc concurrently with `LIBSAIS_OPENMP` enabled; `SPRING_DISABLE_LIBBSC_OPENMP` now defaults ON so app OpenMP stays and inner libbsc/libsais OpenMP is suppressed.
-- Updated the maxshift integration log check for the level/read-length coarse-search message (`-l 5`, 120 bp) after the dense Illumina-scale default made the old “capped at 50” strings unreachable.
-- Fixed repo hygiene: mark `*.sp`/`*.spring`/`*.bin` binary in `.gitattributes`, force LF for `*.asm`/`*.supp`, ignore MkDocs `site/`, restore working `.vscode` exceptions, restrict doc snippets, and align build docs with CMake 3.31+.
-- Raised docs `pymdown-extensions` floor to `>=14.0` (compatible with current MkDocs Material extensions in use).
-- Fixed docs accuracy: WinLibs POSIX (not MCF), creator semver through 1.4, poly-A requires `--strip o`, INSTALLING/DEVELOPMENT markdown collapses, assay-ref path/sketch size, grouped `.gz` examples, decompress `--audit`, and disk-path MPHF routing.
-- Fixed README platform claims (no macOS universal binary; Windows MSVC/ClangCL), stale embedded `--help`, and clarified `--memory 0` routing vs thread-cap behavior in CLI help.
-- Fixed CI sanitizer failure artifacts uploading a literal `$BUILD_DIR` path; valgrind now requires prior success; winget “already installed” is handled without swallowing real failures; MSVC/ClangCL cppcheck uses `setup-msys2`.
-- Fixed release packaging: pin `linuxdeploy` (not `continuous`), pass macOS `OpenMP_ROOT`, strip `v` from CFBundle version, make bioconda PR creation idempotent, and accept `vX.Y.Z-rc.N` tags.
-- Fixed `mint_compat_fixtures.py` `LEGACY_ROWS` being split into truncated TSV fragments (commas between adjacent strings), which would corrupt `compat/manifest.tsv` on re-mint; exposed `--expected-version` and improved WSL UNC path mapping.
-- Fixed lint/cppcheck vendor `-I` roots (`libarchive`/`zstd`), clang-tidy hardcoded `x86_64` triples on ARM hosts, and `CPPCHECK=` env paths that do not exist.
-- Fixed Windows `build.bat` missing conda NASM pin, `embed_reference` missing-input handling, and `valgrind_smoke.py` lacking `--build-dir`.
-- Fixed CMake GNU Debug builds inheriting a global `-O3` (Debug is no longer force-optimized); OpenMP flags are target-scoped instead of duplicated on every TU.
-- Fixed MSVC ARM64 disabling OpenMP for the whole app (now keeps app OpenMP and only suppresses libbsc/libsais OpenMP defs that ICE).
-- Fixed `integration-tests` missing a `spring2` build dependency; `/STACK:8388608` now applies to all MSVC-frontend executables; ClangCL multi-config CRT uses a Debug-aware genex.
-- Fixed ISA-L defaulting on for non-x86 hosts, clangd hardcoding `-fopenmp`, `SPRING_STATIC_RUNTIMES` using full `-static`, and Linux aarch64 being offered the x86 vendored NASM.
-- Fixed CLI accepting removed `--qmod qvz` and only failing later in the workflow; parse now rejects it immediately with the unsupported-mode message.
-- Fixed compression allowing multiple `--output` paths past CLI validation (failed later in workflow); compress now accepts at most one archive path up front.
-- Fixed Windows PCH/`omp.h` possibly defining `min`/`max` macros without `NOMINMAX`, which can break `std::min`/`std::max` in PCH translation units.
-- Fixed Windows `VERSIONINFO` resource being omitted entirely when `logo.ico` was missing; version metadata is always embedded, and the icon line is optional.
-- Fixed Windows version resource `FILEOS` and missing `VS_FF_PRERELEASE` for `*-rc.N` builds; paths/`--strip`/`positional` CLI edge cases (quote stripping, empty strip, clearer compress positional error).
-- Fixed grouped primary compression omitting `--R3`/`--I2` from assay startup sampling (empty paths), so auto assay could miss multiome/SC layout signals and inherit the wrong label onto R3/index members.
-- Fixed workflow `compress()` API allowing I2 without I1 (manifest `has_i2=1`/`has_index=0`), which later fails bundle parse; now matches the CLI guard.
-- Fixed content format sniff classifying truncated `@`-prefixed files as FASTA (would drop qualities); incomplete `@` records now error instead.
-- Fixed grouped archive preview soft-skipping missing R3/index `cp.bin` entries and continuing with empty params; missing lane metadata now fails closed.
-- Fixed `rounded_bitset_size` wrapping on `max_readlen == 0` into a huge request and opaque `"Wrong bitset size."` error.
-- Fixed disk-path stream reorder underflowing `unaligned_read_count` when aligned orientation entries exceed `num_reads` (now rejects like the in-memory path).
-- Fixed quality/id batch reload reading past truncated spill payloads and writing OOB `relative_position` slots.
-- Fixed quality/id order maps accepting incomplete/duplicate permutations (slot 0 collisions); empty `num_reads` no longer underflows `compute_batch_size`.
-- Fixed reorder dictionary windows inverting for ultra-short `max_readlen`, OpenMP throws aborting stream rebuild, and a FILE leak when only one spilled chunk stream opens.
-- Fixed PE/deferred ATAC adapter strip emitting a side stream only after the latch: pre-latch reads are now counted and padded with zero-info records when stripping activates so mate-1 / earlier steps stay 1:1 with `file_read_count`.
-- Fixed FASTA pairing-only (`!preserve_order`) indexing an empty `quality_array` when building raw quality streams.
-- Fixed clean/N-read DNA packers mapping lowercase bases to `A` and indexing a 128-entry table with high-bit bytes; packers uppercase first, use a 256-wide table, and reject invalid bases. N-detection also treats lowercase `n`.
-- Fixed quality-header probing leaving the input mid-record when the first FASTQ record is truncated (now resets the stream).
-- Fixed preprocess OpenMP workers throwing across parallel regions (read-length / strip-quality errors); failures are collected per-thread and rethrown after the region.
-- Fixed encoder disk-path merge deleting per-thread spill dirs after unchecked writes; merge now fails closed on partial I/O before `remove_all`.
-- Fixed `writecontig` indexing the consensus ref before the bounds check (UB on oversized/negative positions).
-- Fixed `correct_order` / `getDataParams` accepting out-of-range order ids and underflowing `uint32_t` read-count subtractions.
-- Fixed encoder `contig_read_count` double-counting flag-`1` reads (early 10 M force-break) and passing a wrong size into `buildcontig`.
-- Fixed packed-sequence encoding silently mapping non-ACGT (incl. `N`) to `A` and indexing a 128-entry table with high-bit bytes; invalid bases now throw and the table is 256-wide.
-- Fixed encoder OpenMP workers throwing across the parallel region (now caught per-thread / via `exception_ptr`) and progress dividing by `numreads==0`.
-- Fixed singleton / N-read ingest accepting lengths above `max_readlen` before `stringtobitset` / Hamming mask indexing.
-- Fixed decompress noise-table UB: `set_dec_noise_array` zero-fills the lookup before filling ACGTN×`0-3`, and reconstruction rejects `'\0'` noise results instead of writing indeterminate bases.
-- Fixed decompress accepting `num_reads_per_block` / `num_reads_per_block_long` ≤ 0 (division by zero / huge `uint32_t` casts) and odd paired-end `num_reads` (silent mate drop).
-- Fixed `memory_cursor` bounds checks that could wrap `size_t` on `offset_ + count` and bypass truncated-archive detection.
-- Fixed `SpringReader` silently skipping empty mate records; empty id+sequence now throws as corrupt.
-- Fixed short-read decompress accepting trailing bytes in flag/noise/pos/orientation/unaligned/length/mate/tail/adapter streams, and long-read length/sequence/quality streams.
-- Fixed silent truncated FASTQ output on disk-full / write failures in plain, gzip, and BGZF writers and `FileDecompressionSink`.
-- Fixed legacy Spring unpack treating a missing middle packed-sequence chunk as empty (coordinate shift); internal holes are now rejected while trailing empties remain allowed.
-- Fixed `finalize_bucket_offsets` omitting the last MPHF bucket from the prefix sum (`scan_length` was `numkeys-1`), which left the last bucket unsorted and broke `remove()`/`lower_bound`.
-- Fixed `bbhashdict::remove` shrinking a bin when the target read id was not found.
-- Fixed `extract_gzip_detailed_info` never copying `flg`/`mtime`/`xfl`/`os` from the gzip header (left 0), and hardened extra-field parsing against mid-stream I/O failures.
-- Fixed reverse-complement treating lowercase DNA as NUL and indexing `chartorevchar` with high-bit bytes (OOB); `complement_base` uppercases and clamps first.
-- Fixed `read_files_from_tar_impl` still calling `archive_read_data_skip` for skipped entries despite `drain_archive_entry` existing for Windows ARM64 / memory-backed crash avoidance.
-- Fixed ID-block decompress indexing alpha/non-alpha columns from unchecked `counts_ptr` values and scanning past column ends on corrupt input.
-- Fixed `sha256_file` returning a digest after mid-stream read errors (truncated payloads could enter integrity manifests).
-- Fixed SE / absent-R2 bisulfite ratio collapse: `c_ratio`/`g_ratio` no longer take `min` with `0/(0+1)`, so moderate SE depletion cannot falsely arm ternary packing.
-- Fixed poly-A/T mates scoring as C/G depletion (and suppressing real RNA poly-A evidence): depletion calls now require complementary-alphabet context.
-- Fixed RNA poly-A and ATAC adapter stripping being able to leave empty reads; full-homopolymer / adapter-only reads are left intact, and sc-ATAC now reuses the bulk ATAC strip helpers.
-- Fixed R3 chemistry sampling counting CB/UMI header tags toward sc layout fractions without incrementing `total_reads`.
-- Fixed a 32-bit overflow in `finalize_bucket_offsets` per-thread range math (`thread_id * scan_length`) that could corrupt `startpos` and segfault on large dictionaries with high thread counts.
-- Fixed Windows GCC test shutdown hangs by using POSIX-threaded WinLibs in CI and releases; the MCF runtime accessed destroyed TLS while cleaning up OpenMP work on C++ threads.
-- Fixed vendored libdeflate failing to compile when BMI2 is enabled by default; CI now checks both native BMI2 and runtime-dispatch builds.
-- Updated Windows CI to use a ClangCL version compatible with the MSVC standard library and a clang-tidy matched to the MSYS2 Clang toolchain.
+- Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.
+- Hardened CLI parsing and Windows process setup: reject removed `--qmod qvz` and multiple compress outputs up front, cap/dedupe common flags, fix path/`--strip` edge cases, UTF-8 argv, signals, and VERSIONINFO/`NOMINMAX` footguns.
+- Hardened workflow fail-closed behavior (temps, levels, grouped gzip/`cp.bin`, I1/I2 pairing, preview lane metadata) and disk-path thread-cap fallback when RAM budget is unknown.
+- Hardened preprocess/encode DNA paths: reject invalid/lowercase bases, wrapped FASTA/`@` sniff edge cases, empty quality indexing in pairing-only FASTA, OpenMP worker exceptions, contig/order/pack bugs, and disk-merge partial writes.
+- Hardened reorder/MPHF: table widths and ACGTN validation, spill/order-map bounds, ultra-short dict windows, last-bucket/`remove` correctness, and 32-bit `finalize_bucket_offsets` overflow under high thread counts.
+- Hardened decompress/reader against corrupt or truncated streams (noise tables, trailing bytes, PE parity, `memory_cursor`, ID blocks, empty mates, legacy packed holes) and surface disk-full write failures instead of silently truncating FASTQ.
+- Hardened shared I/O: gzip/BGZF/tar extract, reverse-complement on lowercase/high-bit bytes, and `sha256_file` failing closed on mid-stream read errors.
+- Hardened assay detect/strip: grouped R3/I2 sampling, SE bisulfite ratios, poly-A false depletion, empty-read strip guards, deferred ATAC latch padding, and R3 CB/UMI counting.
+- Fixed multi-thread compress (`-t > 1`) crashing in libbsc/libsais OpenMP; inner libbsc OpenMP is off by default while app OpenMP stays on.
+- Fixed build/release footguns that affect shipped binaries: OpenMP DLL bundling with static libgcc/libstdc++, MSVC ARM64 keeping app OpenMP, ISA-L x86-only defaults, BMI2 libdeflate, WinLibs POSIX (not MCF) on Windows GCC, and release packaging pins/`-rc` tags.
 
 ## V1.4.0
 
