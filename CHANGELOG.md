@@ -16,6 +16,8 @@
 
 ### Fixed
 
+- Fixed CI sanitizer failure artifacts uploading a literal `$BUILD_DIR` path; valgrind now requires prior success; winget “already installed” is handled without swallowing real failures; MSVC/ClangCL cppcheck uses `setup-msys2`.
+- Fixed release packaging: pin `linuxdeploy` (not `continuous`), pass macOS `OpenMP_ROOT`, strip `v` from CFBundle version, make bioconda PR creation idempotent, and accept `vX.Y.Z-rc.N` tags.
 - Fixed `mint_compat_fixtures.py` `LEGACY_ROWS` being split into truncated TSV fragments (commas between adjacent strings), which would corrupt `compat/manifest.tsv` on re-mint; exposed `--expected-version` and improved WSL UNC path mapping.
 - Fixed lint/cppcheck vendor `-I` roots (`libarchive`/`zstd`), clang-tidy hardcoded `x86_64` triples on ARM hosts, and `CPPCHECK=` env paths that do not exist.
 - Fixed Windows `build.bat` missing conda NASM pin, `embed_reference` missing-input handling, and `valgrind_smoke.py` lacking `--build-dir`.

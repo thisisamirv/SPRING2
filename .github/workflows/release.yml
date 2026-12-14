@@ -115,8 +115,9 @@ jobs:
             fi && \
             patchelf --remove-rpath out/bin/spring2 && \
             export LINUXDEPLOY_DEBUG=1 && \
+            LINUXDEPLOY_TAG='1-alpha-20251107-1' && \
             URL='https://github.com/linuxdeploy/linuxdeploy/' && \
-            URL=\"\${URL}releases/download/continuous/\" && \
+            URL=\"\${URL}releases/download/\${LINUXDEPLOY_TAG}/\" && \
             URL=\"\${URL}linuxdeploy-\$ARCH_SUFFIX.AppImage\" && \
             wget \"\$URL\" -O linuxdeploy && \
             chmod +x linuxdeploy && \
@@ -193,8 +194,21 @@ jobs:
           )
 
           # Match CI's POSIX runtime for std::thread/OpenMP TLS compatibility.
-          winget install --id BrechtSanders.WinLibs.POSIX.UCRT @wingetFlags
-          winget install --id Git.Git @wingetFlags
+          # winget exits 0x8A15002B when already installed at latest; treat only
+          # that as success (same as CI Invoke-Winget).
+          function Invoke-Winget {
+            param([string[]]$Args)
+            winget install @Args
+            if ($LASTEXITCODE -eq 0) { return }
+            if ($LASTEXITCODE -eq -1978335189 -or $LASTEXITCODE -eq 0x8A15002B) {
+              Write-Host "winget: package already installed (exit $LASTEXITCODE); continuing"
+              $global:LASTEXITCODE = 0
+              return
+            }
+            throw "winget install failed with exit code $LASTEXITCODE"
+          }
+          Invoke-Winget --id BrechtSanders.WinLibs.POSIX.UCRT @wingetFlags
+          Invoke-Winget --id Git.Git @wingetFlags
 
           Write-Host 'Configuring PATH for WinLibs GCC toolchain'
           $searchRoots = @(
@@ -302,20 +316,15 @@ jobs:
           }
 
           $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/winarm64/ninja.exe'
-          $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
           if (-not (Test-Path $vendoredNinja)) {
             throw "Unable to locate vendored Ninja for Windows arm64 at $vendoredNinja"
           }
-          if (-not (Test-Path $vendoredNasm)) {
-            throw "Unable to locate vendored NASM at $vendoredNasm"
-          }
+          # Skip win64 NASM on ARM64 hosts (x86_64 binary; ISA-L is off anyway).
 
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_VSDEVCMD=$vsDevCmd"
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NINJA=$vendoredNinja"
-          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NASM=$vendoredNasm"
           Write-Host "Using Visual Studio environment: $vsDevCmd"
           Write-Host "Using vendored Ninja executable: $vendoredNinja"
-          Write-Host "Using vendored NASM executable: $vendoredNasm"
 
       # Build jobs (Non-Windows)
       - name: Configure (macOS)
@@ -323,6 +332,7 @@ jobs:
         run: |
           cmake -S . -B out/build -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/mac/ninja" \
+            -DOpenMP_ROOT="$MACOS_LIBOMP_PREFIX" \
             -DSPRING_ENABLE_COMPILER_CACHE=OFF
 
       - name: Build and Strip (macOS)
@@ -334,6 +344,8 @@ jobs:
 
       - name: Create macOS .app bundle
         if: matrix.name == 'macos'
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           APP_ROOT="out/app/SPRING2.app"
           CONTENTS_DIR="$APP_ROOT/Contents"
@@ -357,7 +369,9 @@ jobs:
           rm -rf spring2.iconset
           mv spring2.icns "$CONTENTS_DIR/Resources/spring2.icns"
 
-          cat > "$CONTENTS_DIR/Info.plist" <<'EOF'
+          # Strip leading v from tags (v1.4.0 -> 1.4.0) for CFBundleShortVersionString.
+          BUNDLE_VERSION="${RELEASE_TAG#v}"
+          cat > "$CONTENTS_DIR/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -368,7 +382,7 @@ jobs:
               <key>CFBundleIdentifier</key><string>io.github.thisisamirv.spring2</string>
               <key>CFBundleName</key><string>SPRING2</string>
               <key>CFBundlePackageType</key><string>APPL</string>
-              <key>CFBundleShortVersionString</key><string>${{ github.ref_name }}</string>
+              <key>CFBundleShortVersionString</key><string>${BUNDLE_VERSION}</string>
               <key>CFBundleVersion</key><string>${{ github.run_number }}</string>
               <key>LSMinimumSystemVersion</key><string>11.0</string>
           </dict>
@@ -430,8 +444,7 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=arm64 -host_arch=arm64 && set CC=cl && set CXX=cl && cmake -S . -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`" -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=arm64 -host_arch=arm64 && set CC=cl && set CXX=cl && cmake -S . -B out/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`""
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

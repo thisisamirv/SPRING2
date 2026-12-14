@@ -168,14 +168,17 @@ jobs:
           )
 
           # winget exits with 0x8A15002B (-1978335189) when the package is already
-          # installed and no upgrade is available. Treat that as success.
+          # installed and no upgrade is available. Treat only that as success.
           function Invoke-Winget {
             param([string[]]$Args)
             winget install @Args
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "winget exited with code $LASTEXITCODE (may already be installed at latest version)"
+            if ($LASTEXITCODE -eq 0) { return }
+            if ($LASTEXITCODE -eq -1978335189 -or $LASTEXITCODE -eq 0x8A15002B) {
+              Write-Host "winget: package already installed (exit $LASTEXITCODE); continuing"
+              $global:LASTEXITCODE = 0
+              return
             }
-            $global:LASTEXITCODE = 0
+            throw "winget install failed with exit code $LASTEXITCODE"
           }
 
           # MCF threads destroy TLS before winpthreads runs OpenMP destructors.
@@ -223,15 +226,25 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
           Write-Host "WinLibs GCC directory: $($gcc.DirectoryName)"
 
-      - name: Set up MSYS2 for Windows Clang or analysis
+      - name: Set up MSYS2 for Windows Clang, MinGW analysis, or MSVC cppcheck
         id: setup-msys2
-        if: matrix.windows_toolchain == 'msys2-clang' || (runner.os == 'Windows' && matrix.windows_toolchain == 'mingw')
+        if: >
+          matrix.windows_toolchain == 'msys2-clang' ||
+          matrix.windows_toolchain == 'mingw' ||
+          matrix.windows_toolchain == 'msvc' ||
+          matrix.windows_toolchain == 'clangcl'
         uses: msys2/setup-msys2@v2
         with:
           msystem: ${{ matrix.windows_toolchain == 'msys2-clang' && 'CLANG64' || 'UCRT64' }}
           update: false
           install: >-
-            ${{ matrix.windows_toolchain == 'msys2-clang' && 'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-llvm-openmp mingw-w64-clang-x86_64-cppcheck' || 'mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' }}
+            ${{
+              matrix.windows_toolchain == 'msys2-clang' &&
+              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-llvm-openmp mingw-w64-clang-x86_64-cppcheck' ||
+              matrix.windows_toolchain == 'mingw' &&
+              'mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' ||
+              'mingw-w64-ucrt-x86_64-cppcheck'
+            }}
 
       - name: Expose MSYS2 tools on PATH
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -269,20 +282,20 @@ jobs:
             Write-Host "Re-prepending WinLibs GCC ahead of MSYS2: $env:SPRING_WINLIBS_BIN"
           }
 
-      - name: Install cppcheck via MSYS2 for MSVC analysis
-        if: runner.os == 'Windows' && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl')
+      - name: Expose MSYS2 UCRT64 cppcheck for MSVC / ClangCL analysis
+        if: matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl'
         shell: powershell
         run: |
-          # The WinLibs cppcheck pre-installed on the runner image was compiled
-          # with FILESDIR=R:/winlibs64ucrt_stage/... which does not exist on CI
-          # runners, causing it to fail immediately with "Failed to load std.cfg".
-          # Install the MSYS2 UCRT64 cppcheck (properly configured) so it can be
-          # used directly in the cppcheck run step. Try both C: and D: since
-          # the MSYS2 root varies across runner images.
-          $bashExe = @('C:\msys64\usr\bin\bash.exe', 'D:\msys64\usr\bin\bash.exe') |
-            Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $bashExe) { Write-Error 'MSYS2 bash.exe not found'; exit 1 }
-          & $bashExe -lc 'pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-cppcheck'
+          # Prefer the setup-msys2 root so analysis does not depend on a
+          # preinstalled C:\msys64 / D:\msys64 layout.
+          $msys2Root = '${{ steps.setup-msys2.outputs.msys2-location }}'
+          if (-not $msys2Root -or -not (Test-Path $msys2Root)) {
+            $msys2Root = @('C:\msys64', 'D:\msys64') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $msys2Root) { throw 'MSYS2 root not found after setup-msys2' }
+          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_MSYS2_ROOT=$msys2Root"
+          Add-Content -Path $env:GITHUB_PATH -Value "$msys2Root\ucrt64\bin"
+          Write-Host "MSYS2 root for cppcheck: $msys2Root"
 
       - name: Install compatible LLVM for ClangCL
         if: matrix.windows_toolchain == 'clangcl'
@@ -349,7 +362,8 @@ jobs:
             throw "Unable to locate VsDevCmd.bat under $installationPath"
           }
 
-          $ninjaPath = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') {
+          $isArm64 = '${{ matrix.windows_toolchain }}' -eq 'msvc-arm64'
+          $ninjaPath = if ($isArm64) {
             'tools/host/ninja/winarm64/ninja.exe'
           } else {
             'tools/host/ninja/win/ninja.exe'
@@ -360,16 +374,21 @@ jobs:
           if (-not (Test-Path $vendoredNinja)) {
             throw "Unable to locate vendored Ninja at $vendoredNinja"
           }
-          if (-not (Test-Path $vendoredNasm)) {
+          # win64 NASM is an x86_64 binary; only require it on x64 hosts.
+          if (-not $isArm64 -and -not (Test-Path $vendoredNasm)) {
             throw "Unable to locate vendored NASM at $vendoredNasm"
           }
 
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_VSDEVCMD=$vsDevCmd"
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NINJA=$vendoredNinja"
-          Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NASM=$vendoredNasm"
+          if (-not $isArm64) {
+            Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NASM=$vendoredNasm"
+          }
           Write-Host "Using Visual Studio environment: $vsDevCmd"
           Write-Host "Using vendored Ninja: $vendoredNinja"
-          Write-Host "Using vendored NASM: $vendoredNasm"
+          if (-not $isArm64) {
+            Write-Host "Using vendored NASM: $vendoredNasm"
+          }
 
       - name: Install CMake on Windows
         if: runner.os == 'Windows'
@@ -524,13 +543,17 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
           $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $buildType = 'Release'
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`" -DSPRING_NASM_EXECUTABLE=`"$nasmExe`"$compilerArgs"
+          $nasmArgs = ''
+          if ($env:SPRING_WINDOWS_NASM) {
+            $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
+            $nasmArgs = " -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
+          }
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -620,10 +643,10 @@ jobs:
           if [[ -n "${HOMEBREW_LLVM_BIN:-}" ]]; then
             export PATH="$HOMEBREW_LLVM_BIN:$PATH"
           fi
-          if ! command -v clang-tidy >/dev/null 2>&1; then
-            echo "clang-tidy not installed on this runner; skipping lint."
-            exit 0
-          fi
+          command -v clang-tidy >/dev/null 2>&1 || {
+            echo "clang-tidy not found after brew install llvm" >&2
+            exit 1
+          }
           python3 tools/dev/lint/lint.py --build-dir ${{ matrix.build_dir }}
 
       - name: Run lint on Windows
@@ -648,10 +671,10 @@ jobs:
         if: success() && runner.os == 'macOS'
         shell: bash
         run: |
-          if ! command -v cppcheck >/dev/null 2>&1; then
-            echo "cppcheck not installed on this runner; skipping."
-            exit 0
-          fi
+          command -v cppcheck >/dev/null 2>&1 || {
+            echo "cppcheck not found after brew install cppcheck" >&2
+            exit 1
+          }
           python3 tools/dev/lint/cppcheck.py
 
       - name: Run cppcheck on Windows
@@ -691,8 +714,8 @@ jobs:
           py -3 .\tools\dev\lint\cppcheck.py
 
       - name: Run valgrind smoke test on Linux x64
-        if: matrix.name == 'Linux x64 GCC'
-        run: python3 tools/dev/smoke/valgrind_smoke.py
+        if: success() && matrix.name == 'Linux x64 GCC'
+        run: python3 tools/dev/smoke/valgrind_smoke.py --build-dir ${{ matrix.build_dir }}
 
   conda-build-and-test:
     name: Conda / ${{ matrix.name }}
@@ -840,9 +863,7 @@ jobs:
             build_dir: out/build-tsan
             san_flags: "-g -O1 -fno-omit-frame-pointer -fsanitize=thread -Wno-stringop-overflow -Wno-array-bounds"
             ld_flags: "-fsanitize=thread"
-            options:
-              "TSAN_OPTIONS=halt_on_error=1:suppressions=${{ github.workspace
-              }}/tests/support/tsan.supp"
+            options: "TSAN_OPTIONS=halt_on_error=1:suppressions=${{ github.workspace }}/tests/support/tsan.supp"
     env:
       BUILD_DIR: ${{ matrix.build_dir }}
     steps:
@@ -900,5 +921,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.sanitizer }}-build-artifacts
-          path: |
-            $BUILD_DIR
+          path: ${{ matrix.build_dir }}
+          if-no-files-found: warn
