@@ -69,6 +69,15 @@ elseif(UNIX)
     )
 endif()
 
+# Standalone tarball/AppImage installs may ship compiler OpenMP/GCC DLLs next
+# to spring2. Conda/package managers that already depend on libgomp/llvm-openmp
+# (run_exports) must disable this to avoid clobbering host libs in the prefix.
+option(
+    SPRING_BUNDLE_RUNTIME_LIBS
+    "Install bundled compiler/OpenMP shared runtimes with spring2"
+    ON
+)
+
 set(INSTALL_TARGETS spring2)
 install(
     TARGETS ${INSTALL_TARGETS}
@@ -77,22 +86,24 @@ install(
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
 
-if((APPLE OR (UNIX AND NOT WIN32)) AND SPRING_OPENMP_RUNTIME_LIB)
-    install(
-        FILES "${SPRING_OPENMP_RUNTIME_LIB}"
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    )
-elseif(APPLE OR (UNIX AND NOT WIN32))
-    message(
-        NOTICE
-        "SPRING: OpenMP runtime library not found for install bundling"
-    )
-endif()
+if(SPRING_BUNDLE_RUNTIME_LIBS)
+    if((APPLE OR (UNIX AND NOT WIN32)) AND SPRING_OPENMP_RUNTIME_LIB)
+        install(
+            FILES "${SPRING_OPENMP_RUNTIME_LIB}"
+            DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        )
+    elseif(APPLE OR (UNIX AND NOT WIN32))
+        message(
+            NOTICE
+            "SPRING: OpenMP runtime library not found for install bundling"
+        )
+    endif()
 
-if(WIN32 AND NOT SPRING_STATIC_RUNTIMES)
-    foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
-        if(EXISTS "${_src}")
-            install(FILES "${_src}" DESTINATION ${CMAKE_INSTALL_BINDIR})
-        endif()
-    endforeach()
+    if(WIN32 AND NOT SPRING_STATIC_RUNTIMES)
+        foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
+            if(EXISTS "${_src}")
+                install(FILES "${_src}" DESTINATION ${CMAKE_INSTALL_BINDIR})
+            endif()
+        endforeach()
+    endif()
 endif()

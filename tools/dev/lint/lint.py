@@ -15,6 +15,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -252,12 +253,12 @@ def resolve_parallel_job_count() -> int:
 
 
 def find_required_command(candidates: Iterable[str], description: str) -> str:
-    """Return the first available executable from a candidate list."""
+    """Return the resolved path of the first available executable."""
 
     for candidate in candidates:
         resolved = shutil.which(candidate)
         if resolved:
-            return candidate
+            return resolved
     print_error(f"Missing required command: {description}")
     raise SystemExit(1)
 
@@ -298,6 +299,8 @@ def discover_vendor_tidy_exclusions(clang_tidy_bin: str) -> str:
         [clang_tidy_bin, "--list-checks", "-checks=*"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if process.returncode != 0:
@@ -369,20 +372,27 @@ def collect_python_sources(targets: list[str]) -> list[pathlib.Path]:
 def split_command(command: str) -> list[str]:
     """Split a compile command using host-appropriate shell rules."""
 
-    if os.name != "nt":
-        return shlex.split(command)
+    # MSYS/Cygwin Python reports os.name == "posix" but still sees MSVC-style
+    # compile_commands.json; prefer CommandLineToArgvW whenever available.
+    if os.name == "nt" or IS_MSYS_WINDOWS:
+        try:
+            command_line_to_argv = ctypes.windll.shell32.CommandLineToArgvW
+            command_line_to_argv.restype = ctypes.POINTER(ctypes.c_wchar_p)
+            command_line_to_argv.argtypes = [
+                ctypes.c_wchar_p,
+                ctypes.POINTER(ctypes.c_int),
+            ]
+            argc = ctypes.c_int(0)
+            argv_ptr = command_line_to_argv(command, ctypes.byref(argc))
+            if argv_ptr:
+                try:
+                    return [argv_ptr[index] for index in range(argc.value)]
+                finally:
+                    ctypes.windll.kernel32.LocalFree(argv_ptr)
+        except (AttributeError, OSError, ValueError):
+            pass
 
-    command_line_to_argv = ctypes.windll.shell32.CommandLineToArgvW
-    command_line_to_argv.restype = ctypes.POINTER(ctypes.c_wchar_p)
-    command_line_to_argv.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)]
-    argc = ctypes.c_int(0)
-    argv_ptr = command_line_to_argv(command, ctypes.byref(argc))
-    if not argv_ptr:
-        return shlex.split(command)
-    try:
-        return [argv_ptr[index] for index in range(argc.value)]
-    finally:
-        ctypes.windll.kernel32.LocalFree(argv_ptr)
+    return shlex.split(command)
 
 
 def is_pch_path(argument: str) -> bool:
@@ -453,10 +463,20 @@ def ensure_compile_commands() -> pathlib.Path:
         ),
     )
     if not BUILD_COMPILE_COMMANDS.exists() and not WORKSPACE_COMPILE_COMMANDS.exists():
+        cache_file = BUILD_DIR / "CMakeCache.txt"
+        if not cache_file.exists():
+            print_error(
+                "compile_commands.json not found and build dir has no CMakeCache.txt.\n"
+                f"Configure SPRING2 first (with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON), "
+                f"for example: cmake -S {ROOT_DIR} -B {BUILD_DIR}"
+            )
+            raise SystemExit(1)
         print(
-            "compile_commands.json not found; re-running CMake configure with export enabled...",
+            "compile_commands.json not found; re-running CMake configure in-place "
+            "with export enabled (preserving the existing generator)...",
             file=sys.stderr,
         )
+        # Do not pass -G: forcing Ninja would clobber Visual Studio / multi-config trees.
         configure_result = subprocess.run(
             [
                 "cmake",
@@ -464,12 +484,12 @@ def ensure_compile_commands() -> pathlib.Path:
                 str(ROOT_DIR),
                 "-B",
                 str(BUILD_DIR),
-                "-G",
-                "Ninja",
                 "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             ],
             cwd=ROOT_DIR,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if configure_result.returncode != 0:
@@ -500,8 +520,11 @@ def sanitize_compile_commands(
                 sanitized_arguments = sanitize_arguments(split_command(command))
                 entry.pop("command", None)
                 entry["arguments"] = sanitized_arguments
-            except ValueError:
-                pass
+            except ValueError as exc:
+                print_error(
+                    f"Warning: leaving unsanitized compile command for "
+                    f"{entry.get('file', '<unknown>')}: {exc}"
+                )
 
     target_db.parent.mkdir(parents=True, exist_ok=True)
     target_db.write_text(json.dumps(entries, indent=2), encoding="utf-8")
@@ -536,6 +559,8 @@ def discover_linux_system_include_dirs() -> list[str]:
         [gxx, "-E", "-x", "c++", "-", "-v"],
         input="",
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
@@ -655,6 +680,8 @@ def build_clang_tidy_common_args() -> list[str]:
                 [xcrun, "--sdk", "macosx", "--show-sdk-path"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             sdk_root = sdk_process.stdout.strip()
@@ -664,6 +691,8 @@ def build_clang_tidy_common_args() -> list[str]:
                 [xcrun, "--sdk", "macosx", "--find", "clang++"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             apple_clangxx_path = clangxx_process.stdout.strip()
@@ -700,6 +729,8 @@ def build_clang_tidy_common_args() -> list[str]:
             [linux_gxx, "-print-libgcc-file-name"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         libgcc_path = libgcc_process.stdout.strip()
@@ -719,6 +750,8 @@ def build_clang_tidy_common_args() -> list[str]:
             [clangxx_bin, "-print-resource-dir"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         resource_dir = resource_process.stdout.strip()
@@ -761,7 +794,13 @@ def run_command(command: list[str], label: str) -> CommandResult:
     """Execute one lint command and capture filtered output."""
 
     process = subprocess.run(
-        command, cwd=ROOT_DIR, capture_output=True, text=True, check=False
+        command,
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
     )
     combined_output = []
     if process.stdout:
@@ -810,6 +849,8 @@ def run_parallel_jobs(work_items: list[tuple[str, list[str]]], job_count: int) -
                 overall_status = 1
         return overall_status
 
+    print_lock = threading.Lock()
+
     for start_index in range(0, len(work_items), job_count):
         batch = work_items[start_index : start_index + job_count]
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as executor:
@@ -818,15 +859,16 @@ def run_parallel_jobs(work_items: list[tuple[str, list[str]]], job_count: int) -
             ]
             results = [future.result() for future in futures]
 
-        for result in results:
-            processed_count += 1
-            print(format_progress(processed_count, total_count))
-            if result.output:
-                print(f"Diagnostics for {result.label}:")
-                for line in result.output:
-                    print(line)
-            if result.exit_code != 0:
-                overall_status = 1
+        with print_lock:
+            for result in results:
+                processed_count += 1
+                print(format_progress(processed_count, total_count))
+                if result.output:
+                    print(f"Diagnostics for {result.label}:")
+                    for line in result.output:
+                        print(line)
+                if result.exit_code != 0:
+                    overall_status = 1
 
     return overall_status
 
@@ -903,13 +945,11 @@ def main() -> int:
         if not compile_db_files and standalone_files:
             print(
                 (
-                    "No files matched compile_commands.json directly; falling back "
-                    "to compilation-database mode for all files."
+                    "No files matched compile_commands.json; using standalone "
+                    "clang-tidy driver flags for unmatched sources."
                 ),
                 file=sys.stderr,
             )
-            compile_db_files = list(standalone_files)
-            standalone_files = []
 
     compile_db_work: list[tuple[str, list[str]]] = []
     for file_path in compile_db_files:

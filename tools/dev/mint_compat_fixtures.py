@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +31,9 @@ MANIFEST_HEADER = (
     "id\tkind\tarchive\texpected_version\tref_r1\tref_r2\tref_r3\tref_i1\t"
     "ref_i2\trefs_gzipped\tchecks\texpected_assay\n"
 )
+
+# Creator version directory names only: no path separators or '..'.
+VERSION_DIR_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
 
 # Assay-oriented goldens. Explicit -y keeps the stored assay label stable.
 SPRING2_CASES = (
@@ -132,9 +136,30 @@ def windows_to_wsl(path: Path) -> str:
     return text
 
 
+def validate_version_dirname(version: str) -> str:
+    """Reject version strings that could escape tests/data/compat/."""
+    if (
+        not version
+        or not VERSION_DIR_RE.fullmatch(version)
+        or ".." in version
+        or "/" in version
+        or "\\" in version
+    ):
+        raise ValueError(
+            f"Invalid version directory name {version!r}; expected a semver-like "
+            "token without path separators (e.g. 1.4.0 or 1.4.0-rc.1)."
+        )
+    return version
+
+
 def run(cmd: list[str]) -> str:
     completed = subprocess.run(
-        cmd, check=True, capture_output=True, text=True, encoding="utf-8"
+        cmd,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return (completed.stdout or "") + (completed.stderr or "")
 
@@ -223,15 +248,15 @@ def mint(
     version; pass a different value when a release binary embeds a mismatched
     creator string (e.g. tag v1.0.2 reporting 1.0.1).
     """
-    embedded = expected_version or version
+    version = validate_version_dirname(version)
+    embedded = validate_version_dirname(expected_version or version)
     out_dir = COMPAT_DIR / version
     out_dir.mkdir(parents=True, exist_ok=True)
     new_rows: list[str] = []
+    produced: list[Path] = []
 
-    # Drop previous goldens for this version so renamed suffixes do not linger.
-    for old in out_dir.glob("*.sp"):
-        old.unlink()
-
+    # Mint all archives first; only remove stale *.sp after success so a
+    # mid-run failure does not wipe existing goldens.
     for case in SPRING2_CASES:
         lanes: dict[str, str] = case["lanes"]  # type: ignore[assignment]
         for rel in lanes.values():
@@ -260,6 +285,7 @@ def mint(
         run(cmd)
         if not archive_path.exists() or archive_path.stat().st_size == 0:
             raise RuntimeError(f"Mint failed to produce {archive_path}")
+        produced.append(archive_path.resolve())
 
         fixture_id = (
             f"spring2_{version.replace('.', '_').replace('-', '_')}_{case['suffix']}"
@@ -272,6 +298,11 @@ def mint(
             f"{manifest_lane(lanes, 'I2')}\t{gzip_flag}\t{case['checks']}\t"
             f"{case['assay']}\n"
         )
+
+    produced_set = {path.resolve() for path in produced}
+    for old in out_dir.glob("*.sp"):
+        if old.resolve() not in produced_set:
+            old.unlink()
 
     rows = ensure_legacy_rows(load_manifest_rows())
     rows = upsert_rows(rows, new_rows, version)
@@ -311,12 +342,26 @@ def main() -> int:
     if not spring2.exists():
         print(f"spring2 not found: {spring2}", file=sys.stderr)
         return 1
-    version = args.version or detect_version(spring2, use_wsl=args.wsl)
+    if args.wsl and shutil.which("wsl") is None:
+        print("--wsl requires the Windows 'wsl' command on PATH", file=sys.stderr)
+        return 1
+    try:
+        version = validate_version_dirname(
+            args.version or detect_version(spring2, use_wsl=args.wsl)
+        )
+        expected = (
+            validate_version_dirname(args.expected_version)
+            if args.expected_version
+            else None
+        )
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     mint(
         spring2,
         version,
         use_wsl=args.wsl,
-        expected_version=args.expected_version,
+        expected_version=expected,
     )
     return 0
 

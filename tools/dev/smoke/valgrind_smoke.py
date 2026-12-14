@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -58,23 +59,38 @@ def build_smoke_tests(build_dir: pathlib.Path) -> None:
 def require_smoke_test_binary(build_dir: pathlib.Path) -> pathlib.Path:
     """Return the smoke-test executable path after validating its presence."""
 
-    smoke_test_bin = build_dir / "smoke-tests"
-    candidate_paths = [smoke_test_bin, smoke_test_bin.with_suffix(".exe")]
-    for candidate in candidate_paths:
-        if candidate.exists():
+    candidates = [
+        build_dir / "smoke-tests",
+        build_dir / "smoke-tests.exe",
+        # Multi-config generators (Visual Studio / Xcode).
+        build_dir / "Release" / "smoke-tests",
+        build_dir / "Release" / "smoke-tests.exe",
+        build_dir / "Debug" / "smoke-tests",
+        build_dir / "Debug" / "smoke-tests.exe",
+        build_dir / "RelWithDebInfo" / "smoke-tests",
+        build_dir / "RelWithDebInfo" / "smoke-tests.exe",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
             return candidate
-    print_error(f"Expected smoke test binary at {smoke_test_bin}")
+    print_error(f"Expected smoke test binary under {build_dir}")
     raise SystemExit(1)
 
 
 def run_smoke_tests(smoke_test_bin: pathlib.Path, build_dir: pathlib.Path) -> int:
     """Run the smoke-test binary with the valgrind wrapper environment."""
 
+    if not VALGRIND_SUPPRESSIONS.is_file():
+        print_error(f"Missing valgrind suppressions file: {VALGRIND_SUPPRESSIONS}")
+        raise SystemExit(1)
+
+    # Quote the suppressions path so spaces in the repo path survive std::system.
+    suppressions = shlex.quote(str(VALGRIND_SUPPRESSIONS))
     env = os.environ.copy()
     env["SPRING_BIN_WRAPPER"] = (
         "valgrind --leak-check=full --show-leak-kinds=definite,indirect,possible "
         "--errors-for-leak-kinds=definite,indirect "
-        f"--suppressions={VALGRIND_SUPPRESSIONS} --error-exitcode=1 --quiet"
+        f"--suppressions={suppressions} --error-exitcode=1 --quiet"
     )
     env["RUNNING_ON_VALGRIND"] = "1"
     env["BUILD_DIR"] = str(build_dir)

@@ -21,6 +21,8 @@ requirements:
   build:
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
+    # conda-forge feedstock supplies the c_stdlib variant; CI/local rattler
+    # builds strip this line (see .github/workflows/ci.yml).
     - ${{ stdlib('c') }}
     - cmake >=3.31
     - nasm

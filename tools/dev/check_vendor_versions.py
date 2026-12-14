@@ -9,7 +9,8 @@ Examples:
   python tools/dev/check_vendor_versions.py --markdown out/vendor-report.md
 
 Exit codes:
-  0  checks completed (updates/errors are reported via output / markdown)
+  0  checks completed (updates reported via output / markdown; no lookup errors)
+  1  one or more VERSION lookups failed
 """
 
 from __future__ import annotations
@@ -176,17 +177,32 @@ def parse_version_tuple(version: str) -> tuple[int, ...]:
     return tuple(nums)
 
 
+def version_sort_key(version: str) -> tuple[tuple[int, ...], int, tuple[int, ...]]:
+    """Semver-ish ordering: 1.4.0 > 1.4.0-rc.1 (release after prerelease)."""
+    normalized = normalize_tag(version)
+    match = re.match(r"^(\d+(?:\.\d+)*)(?:[-_.]+(.+))?$", normalized)
+    if not match:
+        return (parse_version_tuple(normalized), 1, ())
+    base = tuple(int(part) for part in match.group(1).split("."))
+    prerelease = match.group(2)
+    if prerelease is None:
+        return (base, 1, ())
+    pre_nums = tuple(int(x) for x in re.findall(r"\d+", prerelease))
+    return (base, 0, pre_nums)
+
+
 def version_is_newer(upstream: str, local: str) -> bool:
     try:
-        return parse_version_tuple(upstream) > parse_version_tuple(local)
+        return version_sort_key(upstream) > version_sort_key(local)
     except ValueError:
-        return upstream != local
+        return normalize_tag(upstream) != normalize_tag(local)
 
 
 def commit_is_current(local: str, tip_sha: str) -> bool:
     local = local.lower().strip()
     tip = tip_sha.lower().strip()
-    if not local or not tip:
+    # Require a real short SHA prefix so "abc" cannot false-match tip "abcdef...".
+    if len(local) < 7 or not tip:
         return False
     n = min(len(local), len(tip))
     return tip[:n] == local[:n]
@@ -202,21 +218,25 @@ def latest_release_tag(repo: str) -> tuple[str, str]:
 
 
 def latest_stable_tag(repo: str) -> tuple[str, str]:
-    tags = github_get(f"/repos/{repo}/tags?per_page=40")
-    if not isinstance(tags, list) or not tags:
-        raise RuntimeError(f"no tags for {repo}")
     candidates: list[str] = []
-    for entry in tags:
-        name = entry.get("name") or ""
-        if not name or is_prerelease_tag(name):
-            continue
-        if not re.search(r"\d", name):
-            continue
-        candidates.append(name)
+    page = 1
+    while page <= 10:
+        tags = github_get(f"/repos/{repo}/tags?per_page=100&page={page}")
+        if not isinstance(tags, list) or not tags:
+            break
+        for entry in tags:
+            name = entry.get("name") or ""
+            if not name or is_prerelease_tag(name):
+                continue
+            if not re.search(r"\d", name):
+                continue
+            candidates.append(name)
+        if len(tags) < 100:
+            break
+        page += 1
     if not candidates:
         raise RuntimeError(f"no stable version-like tags for {repo}")
-    # Prefer highest numeric version among the newest page of tags.
-    best = max(candidates, key=lambda t: parse_version_tuple(normalize_tag(t)))
+    best = max(candidates, key=lambda t: version_sort_key(t))
     return best, f"https://github.com/{repo}/releases/tag/{best}"
 
 
@@ -261,15 +281,15 @@ def run_check(check: Check) -> Result:
             upstream = normalize_tag(raw)
             local_n = normalize_tag(local)
             try:
-                up_t = parse_version_tuple(upstream)
-                loc_t = parse_version_tuple(local_n)
+                up_key = version_sort_key(upstream)
+                loc_key = version_sort_key(local_n)
             except ValueError:
                 status = "update" if upstream != local_n else "current"
                 detail = f"latest {source} {raw}"
             else:
-                if up_t > loc_t:
+                if up_key > loc_key:
                     status, detail = "update", f"latest {source} {raw}"
-                elif up_t == loc_t:
+                elif up_key == loc_key:
                     status, detail = "current", f"latest {source} {raw}"
                 else:
                     status, detail = (
@@ -379,9 +399,8 @@ def main(argv: list[str] | None = None) -> int:
         payload = [asdict(r) for r in results]
         args.json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
-    # Always succeed so CI can open/update the tracking issue from outputs.
-    _ = errors
-    return 0
+    # CI reads GITHUB_OUTPUT even when this process exits non-zero.
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

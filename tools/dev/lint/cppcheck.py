@@ -19,7 +19,8 @@ LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
-BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "src"
+BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2"
+BZIP2_SRC_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "src"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash" / "include"
 PTHASH_EXTERNAL_DIR = ROOT_DIR / "vendor" / "pthash" / "external"
 
@@ -32,6 +33,7 @@ INCLUDE_DIRS = (
     LIBARCHIVE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     BZIP2_INCLUDE_DIR,
+    BZIP2_SRC_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
     PTHASH_EXTERNAL_DIR / "xxHash",
     PTHASH_EXTERNAL_DIR / "bits" / "include",
@@ -136,8 +138,12 @@ def build_cppcheck_command(cppcheck_bin: str, targets: list[pathlib.Path]) -> li
         cppcheck_bin,
         "--error-exitcode=1",
         "--enable=warning,performance,portability",
-        "-D__BYTE_ORDER__=1",
-        "-D__ORDER_LITTLE_ENDIAN__=1",
+        # Assume little-endian like all supported SPRING2 CI/release hosts.
+        # Big-endian analysis would need a separate configure; do not pretend
+        # to be portable across endianness with forced macros alone.
+        "-D__BYTE_ORDER__=__ORDER_LITTLE_ENDIAN__",
+        "-D__ORDER_LITTLE_ENDIAN__=1234",
+        "-D__ORDER_BIG_ENDIAN__=4321",
     ]
     command.extend(f"--suppress={suppression}" for suppression in SUPPRESSIONS)
     for include_dir in INCLUDE_DIRS:
@@ -155,6 +161,8 @@ def run_cppcheck(command: list[str]) -> int:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
 
     assert process.stdout is not None

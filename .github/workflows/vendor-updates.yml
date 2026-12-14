@@ -41,7 +41,8 @@ jobs:
           if-no-files-found: warn
 
       - name: Open or update tracking issue
-        if: steps.check.outputs.updates == 'true'
+        # Outputs are written before a non-zero exit on lookup errors.
+        if: always() && steps.check.outputs.updates == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPORT_PATH: ${{ runner.temp }}/vendor-report.md
