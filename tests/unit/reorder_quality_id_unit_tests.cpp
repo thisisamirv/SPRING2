@@ -8,6 +8,7 @@
 #include "read_reordering_impl.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -88,4 +89,29 @@ TEST_CASE("initialize_reorder_dict_ranges clamps ultra-short reads") {
   initialize_reorder_dict_ranges(dict, 151);
   CHECK(dict[0].start <= dict[0].end);
   CHECK(dict[1].start <= dict[1].end);
+}
+
+TEST_CASE("chartobitset uppercases and rejects invalid bases") {
+  reorder_global<64> rg(4);
+  setglobalarrays(rg);
+  auto **const basemask_ptrs =
+      const_cast<std::bitset<64> **>(rg.basemask_ptrs.data());
+
+  char lower[] = "acgt";
+  std::bitset<64> lower_bits;
+  chartobitset(lower, 4, lower_bits, basemask_ptrs);
+
+  char upper[] = "ACGT";
+  std::bitset<64> upper_bits;
+  chartobitset(upper, 4, upper_bits, basemask_ptrs);
+  CHECK(lower_bits == upper_bits);
+
+  char invalid[] = "ACGX";
+  std::bitset<64> invalid_bits;
+  CHECK_THROWS_AS(chartobitset(invalid, 4, invalid_bits, basemask_ptrs),
+                  std::runtime_error);
+
+  char high_bit[] = {'A', static_cast<char>(0x80), 'C', 'T', '\0'};
+  CHECK_THROWS_AS(chartobitset(high_bit, 4, invalid_bits, basemask_ptrs),
+                  std::runtime_error);
 }

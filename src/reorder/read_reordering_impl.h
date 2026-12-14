@@ -45,7 +45,9 @@ template <size_t bitset_size> struct reorder_global {
   std::bitset<bitset_size> mask64;
   std::bitset<bitset_size> mask_lsb;
   char depleted_base_by_stream[2];
-  std::vector<std::array<std::bitset<bitset_size>, 128>> basemask;
+  // 256 entries so any uint8_t DNA index is in-bounds; chartobitset uppercases
+  // and rejects non-ACGTN before indexing.
+  std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   [[nodiscard]] char depleted_base_for_read(uint32_t read_id) const {
     return read_id < numreads_array[0] ? depleted_base_by_stream[0]
@@ -407,8 +409,11 @@ void readDnaFileChunkFromFile(std::bitset<bitset_size> *read,
     for (uint32_t i = 0; i < count; i++) {
       if (std::fread(&lens[i], sizeof(uint16_t), 1, f) != 1)
         throw std::runtime_error("Truncated spilled stream at read length.");
-      uint16_t nbytes =
+      const uint16_t nbytes =
           static_cast<uint16_t>((static_cast<uint32_t>(lens[i]) + 4 - 1) / 4);
+      if (nbytes == 0) {
+        continue;
+      }
       if (std::fread(byte_ptr(&reads[i]), nbytes, 1, f) != 1)
         throw std::runtime_error("Truncated spilled stream at read payload.");
     }
@@ -1049,11 +1054,16 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
         break;
       }
       bitsettostring<bitset_size>(read[current], s, read_lengths[current], rg);
-      if (shard.orientation_bytes[read_index] == 'd') {
+      const char orientation = shard.orientation_bytes[read_index];
+      if (orientation == 'd') {
         detail::append_encoded_read(encoded_reads, s, read_lengths[current]);
-      } else {
+      } else if (orientation == 'r') {
         reverse_complement(s, s1, read_lengths[current]);
         detail::append_encoded_read(encoded_reads, s1, read_lengths[current]);
+      } else {
+        write_errors_data[static_cast<size_t>(tid)] =
+            "Reorder shard has invalid orientation byte (expected 'd' or 'r').";
+        break;
       }
     }
     shard.read_bytes = std::move(encoded_reads);
@@ -1234,6 +1244,12 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
                    ", clean_reads=" + std::to_string(rg.numreads));
   SPRING_LOG_INFO("Reorder mode: deterministic");
 
+  struct OmpMaxThreadsRestorer {
+    int previous;
+    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
+    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
+  };
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(rg.num_thr);
   setglobalarrays(rg);
 
@@ -1287,6 +1303,8 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
       throw std::runtime_error("Cannot write spill file: " + p.string());
     if (!data.empty())
       f.write(data.data(), static_cast<std::streamsize>(data.size()));
+    if (!f)
+      throw std::runtime_error("Failed writing spill file: " + p.string());
   };
 
   auto spill_append = [&spill_dir](const std::string &name,
@@ -1298,6 +1316,8 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     if (!f)
       throw std::runtime_error("Cannot append to spill file: " + p.string());
     f.write(data.data(), static_cast<std::streamsize>(data.size()));
+    if (!f)
+      throw std::runtime_error("Failed appending spill file: " + p.string());
   };
 
   // FILE* handles for reading spilled streams; non-null only in use_spill mode.
@@ -1316,6 +1336,9 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
           throw std::runtime_error("Cannot spill read stream: " + path);
         if (!data.empty())
           f.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!f)
+          throw std::runtime_error("Failed writing spilled read stream: " +
+                                   path);
       };
       write_stream(s0, input_artifact.clean_read_streams[0]);
       std::string().swap(input_artifact.clean_read_streams[0]);

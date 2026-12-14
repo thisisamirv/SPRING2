@@ -629,9 +629,18 @@ template <size_t bitset_size>
 void chartobitset(char *s, const int readlen, std::bitset<bitset_size> &b,
                   std::bitset<bitset_size> **basemask) {
   b.reset();
-  for (int i = 0; i < readlen; i++)
-    b |= basemask[i][(uint8_t)s[i]];
-  return;
+  for (int i = 0; i < readlen; i++) {
+    const unsigned char upper =
+        static_cast<unsigned char>(dna_ascii_upper(s[i]));
+    // Match stringtobitset: uppercase then reject before indexing so both
+    // 128- and 256-wide basemask tables stay in-bounds.
+    if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
+                         upper != 'T' && upper != 'N')) {
+      throw std::runtime_error(std::string("Invalid DNA base '") + s[i] +
+                               "' while packing bitset (expected ACGTN)");
+    }
+    b |= basemask[i][upper];
+  }
 }
 
 } // namespace spring
