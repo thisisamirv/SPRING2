@@ -3,10 +3,52 @@
 
 #include "preprocess_artifacts.h"
 
+#include "dna_utils.h"
+
 #include <array>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 
 namespace spring {
+
+namespace {
+
+// 256-wide so high-bit bytes never index OOB; 255 = invalid after uppercasing.
+const std::array<uint8_t, 256> &dna_acgt_table() {
+  static const std::array<uint8_t, 256> table = []() {
+    std::array<uint8_t, 256> t{};
+    t.fill(255);
+    t[static_cast<uint8_t>('A')] = 0;
+    t[static_cast<uint8_t>('C')] = 2;
+    t[static_cast<uint8_t>('G')] = 1;
+    t[static_cast<uint8_t>('T')] = 3;
+    return t;
+  }();
+  return table;
+}
+
+const std::array<uint8_t, 256> &dna_acgtn_table() {
+  static const std::array<uint8_t, 256> table = []() {
+    std::array<uint8_t, 256> t = dna_acgt_table();
+    t[static_cast<uint8_t>('N')] = 4;
+    return t;
+  }();
+  return table;
+}
+
+uint8_t encode_dna_base(char base, const std::array<uint8_t, 256> &table,
+                        const char *context) {
+  const char upper = dna_ascii_upper(base);
+  const uint8_t encoded = table[static_cast<uint8_t>(upper)];
+  if (encoded == 255) {
+    throw std::runtime_error(std::string("Invalid DNA base '") + base +
+                             "' in " + context);
+  }
+  return encoded;
+}
+
+} // namespace
 
 void add_archive_member(std::unordered_map<std::string, std::string> &members,
                         const std::string &path,
@@ -19,15 +61,7 @@ void append_uint16(std::string &buffer, const uint16_t value) {
 }
 
 void append_encoded_dna_bits(std::string &buffer, const std::string &read) {
-  static const std::array<uint8_t, 128> dna_to_int = []() {
-    std::array<uint8_t, 128> table{};
-    table[static_cast<uint8_t>('A')] = 0;
-    table[static_cast<uint8_t>('C')] = 2;
-    table[static_cast<uint8_t>('G')] = 1;
-    table[static_cast<uint8_t>('T')] = 3;
-    return table;
-  }();
-
+  const auto &dna_to_int = dna_acgt_table();
   const uint16_t readlen = static_cast<uint16_t>(read.size());
   append_uint16(buffer, readlen);
   const uint32_t encoded_bytes = (static_cast<uint32_t>(readlen) + 3U) / 4U;
@@ -42,7 +76,8 @@ void append_encoded_dna_bits(std::string &buffer, const std::string &read) {
       if (read_index >= readlen)
         break;
       const uint8_t encoded =
-          dna_to_int[static_cast<uint8_t>(read[read_index])] & 0x03;
+          encode_dna_base(read[read_index], dna_to_int, "clean-read pack") &
+          0x03;
       packed |= static_cast<uint8_t>(encoded << (2U * base_index));
     }
     out[byte_index] = packed;
@@ -50,16 +85,7 @@ void append_encoded_dna_bits(std::string &buffer, const std::string &read) {
 }
 
 void append_encoded_dna_n_bits(std::string &buffer, const std::string &read) {
-  static const std::array<uint8_t, 128> dna_n_to_int = []() {
-    std::array<uint8_t, 128> table{};
-    table[static_cast<uint8_t>('A')] = 0;
-    table[static_cast<uint8_t>('C')] = 2;
-    table[static_cast<uint8_t>('G')] = 1;
-    table[static_cast<uint8_t>('T')] = 3;
-    table[static_cast<uint8_t>('N')] = 4;
-    return table;
-  }();
-
+  const auto &dna_n_to_int = dna_acgtn_table();
   const uint16_t readlen = static_cast<uint16_t>(read.size());
   append_uint16(buffer, readlen);
   const uint32_t encoded_bytes = (static_cast<uint32_t>(readlen) + 1U) / 2U;
@@ -74,7 +100,7 @@ void append_encoded_dna_n_bits(std::string &buffer, const std::string &read) {
       if (read_index >= readlen)
         break;
       const uint8_t encoded =
-          dna_n_to_int[static_cast<uint8_t>(read[read_index])] & 0x0F;
+          encode_dna_base(read[read_index], dna_n_to_int, "N-read pack") & 0x0F;
       packed |= static_cast<uint8_t>(encoded << (4U * base_index));
     }
     out[byte_index] = packed;

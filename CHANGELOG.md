@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- Fixed PE/deferred ATAC adapter strip emitting a side stream only after the latch: pre-latch reads are now counted and padded with zero-info records when stripping activates so mate-1 / earlier steps stay 1:1 with `file_read_count`.
+- Fixed FASTA pairing-only (`!preserve_order`) indexing an empty `quality_array` when building raw quality streams.
+- Fixed clean/N-read DNA packers mapping lowercase bases to `A` and indexing a 128-entry table with high-bit bytes; packers uppercase first, use a 256-wide table, and reject invalid bases. N-detection also treats lowercase `n`.
+- Fixed quality-header probing leaving the input mid-record when the first FASTQ record is truncated (now resets the stream).
+- Fixed preprocess OpenMP workers throwing across parallel regions (read-length / strip-quality errors); failures are collected per-thread and rethrown after the region.
 - Fixed encoder disk-path merge deleting per-thread spill dirs after unchecked writes; merge now fails closed on partial I/O before `remove_all`.
 - Fixed `writecontig` indexing the consensus ref before the bounds check (UB on oversized/negative positions).
 - Fixed `correct_order` / `getDataParams` accepting out-of-range order ids and underflowing `uint32_t` read-count subtractions.

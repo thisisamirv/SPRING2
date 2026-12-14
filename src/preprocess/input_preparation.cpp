@@ -178,6 +178,12 @@ void detect_quality_header_format(
     if (!std::getline(*input_streams[stream_index], line) ||
         !std::getline(*input_streams[stream_index], line) ||
         !std::getline(*input_streams[stream_index], line)) {
+      // Truncated first record: rewind so main ingest does not start
+      // mid-record.
+      reset_input_stream(input_files[stream_index], input_streams[stream_index],
+                         gzip_streams[stream_index],
+                         paths.input_paths[stream_index],
+                         gzip_enabled[stream_index]);
       continue;
     }
 
@@ -447,6 +453,10 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
     atac_adapter_strip_sample.decided = true;
   }
   bool atac_adapter_strip_active = false;
+  // Reads flushed before the ATAC latch without adapter side-stream bytes.
+  // When stripping later activates, pad that many zero-info records so
+  // reorder/decompress still see one record per read.
+  std::array<uint32_t, 2> atac_adapter_unrecorded_reads = {0, 0};
 
   if (apply_poly_at) {
     SPRING_LOG_DEBUG("poly-A/T tail stripping enabled (min run length > " +
@@ -693,6 +703,27 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                 treat_as_eof, kAtacAdapterStripMinSampleReads,
                 kMinAtacAdapterBasesPerRead)) {
           atac_adapter_strip_active = atac_adapter_strip_sample.active;
+          if (atac_adapter_strip_active) {
+            // Pad both streams for reads already flushed without adapter
+            // records (includes PE mate-1 from this and earlier steps).
+            for (int pad_stream = 0; pad_stream < 2; ++pad_stream) {
+              if (pad_stream == 1 && !cp.encoding.paired_end) {
+                continue;
+              }
+              const uint32_t pad_count =
+                  atac_adapter_unrecorded_reads[static_cast<size_t>(
+                      pad_stream)];
+              if (pad_count == 0) {
+                continue;
+              }
+              output_artifact.post_encode_side_streams
+                  .compressed_atac_adapter_streams[static_cast<size_t>(
+                      pad_stream)]
+                  .append(pad_count, '\0');
+              atac_adapter_unrecorded_reads[static_cast<size_t>(pad_stream)] =
+                  0;
+            }
+          }
           const double avg_stripped_bases_per_read =
               atac_adapter_strip_sample.eligible_reads == 0
                   ? 0.0
@@ -727,7 +758,14 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
           if (any_stripped)
             cp.encoding.atac_adapter_stripped = true;
         } else {
+          // Not stripping yet: do not emit real strip info (sequences still
+          // contain adapters). Count these reads so a later latch can pad
+          // zero-info side-stream records and keep 1:1 with file_read_count.
           step_atac_adapter_info.clear();
+          if (!atac_adapter_strip_sample.decided) {
+            atac_adapter_unrecorded_reads[static_cast<size_t>(stream_index)] +=
+                reads_in_step;
+          }
         }
       }
 
@@ -861,85 +899,136 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
       // Use parallel for so every thread_id slot is processed even when
       // ClangCL/libomp on Windows creates fewer threads than requested inside
       // a bare #pragma omp parallel region.
+      std::vector<std::string> parallel_step_errors(
+          static_cast<size_t>(cp.encoding.num_thr));
+      auto *const parallel_step_errors_data = parallel_step_errors.data();
 #pragma omp parallel for schedule(static, 1)
       for (int thread_id_int = 0; thread_id_int < cp.encoding.num_thr;
            ++thread_id_int) {
-        uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
-        bool thread_done = false;
-        if (stream_index == 1)
-          paired_id_match_array_data[thread_id] = paired_id_match ? 1 : 0;
-        if (thread_id * num_reads_per_block >= reads_in_step)
-          thread_done = true;
-        const uint32_t block_num =
-            num_blocks_done + static_cast<uint32_t>(thread_id);
-        const uint32_t thread_read_count = reads_for_thread_step(
-            reads_in_step, num_reads_per_block, thread_id);
-        if (!thread_done) {
-          for (uint32_t read_index =
-                   static_cast<uint32_t>(thread_id * num_reads_per_block);
-               read_index < thread_id * num_reads_per_block + thread_read_count;
-               read_index++) {
-            const uint32_t read_length = read_lengths_array[read_index];
-            if (read_length > MAX_READ_LEN_LONG) {
-              std::cerr << "Max read length for long mode is "
-                        << MAX_READ_LEN_LONG << ", but found read of length "
-                        << read_length << "\n";
-              throw std::runtime_error("Too long read length");
+        try {
+          uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
+          bool thread_done = false;
+          if (stream_index == 1)
+            paired_id_match_array_data[thread_id] = paired_id_match ? 1 : 0;
+          if (thread_id * num_reads_per_block >= reads_in_step)
+            thread_done = true;
+          const uint32_t block_num =
+              num_blocks_done + static_cast<uint32_t>(thread_id);
+          const uint32_t thread_read_count = reads_for_thread_step(
+              reads_in_step, num_reads_per_block, thread_id);
+          if (!thread_done) {
+            for (uint32_t read_index =
+                     static_cast<uint32_t>(thread_id * num_reads_per_block);
+                 read_index <
+                 thread_id * num_reads_per_block + thread_read_count;
+                 read_index++) {
+              const uint32_t read_length = read_lengths_array[read_index];
+              if (read_length > MAX_READ_LEN_LONG) {
+                throw std::runtime_error(
+                    "Too long read length: max for long mode is " +
+                    std::to_string(MAX_READ_LEN_LONG) + ", found " +
+                    std::to_string(read_length));
+              }
+
+              if (stream_index == 1 && paired_id_match_array_data[thread_id] &&
+                  !grouped_index_id_suffix_strip_active)
+                paired_id_match_array_data[thread_id] =
+                    check_id_pattern(id_array_1[read_index],
+                                     id_array_2[read_index], paired_id_code);
             }
+            if (cp.encoding.preserve_quality &&
+                (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag))
+              quantize_quality(quality_array.data() +
+                                   thread_id * num_reads_per_block,
+                               thread_read_count, quality_binning_table.data());
 
-            if (stream_index == 1 && paired_id_match_array_data[thread_id] &&
-                !grouped_index_id_suffix_strip_active)
-              paired_id_match_array_data[thread_id] =
-                  check_id_pattern(id_array_1[read_index],
-                                   id_array_2[read_index], paired_id_code);
-          }
-          if (cp.encoding.preserve_quality &&
-              (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag))
-            quantize_quality(quality_array.data() +
-                                 thread_id * num_reads_per_block,
-                             thread_read_count, quality_binning_table.data());
-
-          if (!cp.encoding.long_flag) {
-            if (cp.encoding.preserve_order) {
-              if (cp.encoding.preserve_id) {
-                // Skip stream-0 IDs when paired index-suffix strip is pending;
-                // they are written below after I2-verified stripping.
-                if (!(stream_index == 0 &&
-                      defer_stream0_id_write_for_index_suffix)) {
-                  add_archive_member(
-                      thread_archive_members_data[static_cast<size_t>(
-                          thread_id)],
-                      std::filesystem::path(
-                          block_file_path(paths.id_output_paths[stream_index],
-                                          num_blocks_done +
-                                              static_cast<uint32_t>(thread_id)))
-                          .filename()
-                          .string(),
-                      compress_id_block_bytes(
-                          id_array + thread_id * num_reads_per_block,
-                          thread_read_count));
-                }
-                if (stream_index == 1 &&
-                    defer_stream0_id_write_for_index_suffix) {
-                  const uint32_t deferred_thread_read_count =
-                      reads_for_thread_step(deferred_stream0_id_reads_in_step,
-                                            num_reads_per_block, thread_id);
-                  if (deferred_thread_read_count > 0) {
+            if (!cp.encoding.long_flag) {
+              if (cp.encoding.preserve_order) {
+                if (cp.encoding.preserve_id) {
+                  // Skip stream-0 IDs when paired index-suffix strip is
+                  // pending; they are written below after I2-verified
+                  // stripping.
+                  if (!(stream_index == 0 &&
+                        defer_stream0_id_write_for_index_suffix)) {
                     add_archive_member(
                         thread_archive_members_data[static_cast<size_t>(
                             thread_id)],
                         std::filesystem::path(
                             block_file_path(
-                                paths.id_output_paths[0],
+                                paths.id_output_paths[stream_index],
                                 num_blocks_done +
                                     static_cast<uint32_t>(thread_id)))
                             .filename()
                             .string(),
                         compress_id_block_bytes(
-                            id_array_1.data() + thread_id * num_reads_per_block,
-                            deferred_thread_read_count));
+                            id_array + thread_id * num_reads_per_block,
+                            thread_read_count));
+                  }
+                  if (stream_index == 1 &&
+                      defer_stream0_id_write_for_index_suffix) {
+                    const uint32_t deferred_thread_read_count =
+                        reads_for_thread_step(deferred_stream0_id_reads_in_step,
+                                              num_reads_per_block, thread_id);
+                    if (deferred_thread_read_count > 0) {
+                      add_archive_member(
+                          thread_archive_members_data[static_cast<size_t>(
+                              thread_id)],
+                          std::filesystem::path(
+                              block_file_path(
+                                  paths.id_output_paths[0],
+                                  num_blocks_done +
+                                      static_cast<uint32_t>(thread_id)))
+                              .filename()
+                              .string(),
+                          compress_id_block_bytes(id_array_1.data() +
+                                                      thread_id *
+                                                          num_reads_per_block,
+                                                  deferred_thread_read_count));
+                    }
                   }
                 }
+                if (cp.encoding.preserve_quality) {
+                  add_archive_member(
+                      thread_archive_members_data[static_cast<size_t>(
+                          thread_id)],
+                      std::filesystem::path(
+                          block_file_path(
+                              paths.quality_output_paths[stream_index],
+                              num_blocks_done +
+                                  static_cast<uint32_t>(thread_id)))
+                          .filename()
+                          .string(),
+                      bsc_str_array_compress_bytes(
+                          quality_array.data() +
+                              thread_id * num_reads_per_block,
+                          thread_read_count,
+                          read_lengths_array.data() +
+                              thread_id * num_reads_per_block));
+                }
+              }
+            } else {
+              add_archive_member(
+                  thread_archive_members_data[static_cast<size_t>(thread_id)],
+                  std::filesystem::path(
+                      compressed_block_file_path(
+                          paths.read_length_paths[stream_index], block_num))
+                      .filename()
+                      .string(),
+                  bsc_compress_bytes(build_read_length_block_bytes(
+                      read_lengths_array.data() +
+                          thread_id * num_reads_per_block,
+                      thread_read_count)));
+              if (cp.encoding.preserve_id) {
+                add_archive_member(
+                    thread_archive_members_data[static_cast<size_t>(thread_id)],
+                    std::filesystem::path(
+                        compressed_block_file_path(
+                            paths.id_output_paths[stream_index], block_num))
+                        .filename()
+                        .string(),
+                    compress_id_block_bytes(id_array +
+                                                thread_id * num_reads_per_block,
+                                            thread_read_count));
               }
               if (cp.encoding.preserve_quality) {
                 add_archive_member(
@@ -947,66 +1036,50 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                     std::filesystem::path(
                         block_file_path(
                             paths.quality_output_paths[stream_index],
-                            num_blocks_done + static_cast<uint32_t>(thread_id)))
+                            block_num))
                         .filename()
                         .string(),
-                    bsc_str_array_compress_bytes(
+                    bsc_compress_bytes(build_raw_string_block_bytes(
                         quality_array.data() + thread_id * num_reads_per_block,
                         thread_read_count,
                         read_lengths_array.data() +
-                            thread_id * num_reads_per_block));
+                            thread_id * num_reads_per_block)));
               }
-            }
-          } else {
-            add_archive_member(
-                thread_archive_members_data[static_cast<size_t>(thread_id)],
-                std::filesystem::path(
-                    compressed_block_file_path(
-                        paths.read_length_paths[stream_index], block_num))
-                    .filename()
-                    .string(),
-                bsc_compress_bytes(build_read_length_block_bytes(
-                    read_lengths_array.data() + thread_id * num_reads_per_block,
-                    thread_read_count)));
-            if (cp.encoding.preserve_id) {
               add_archive_member(
                   thread_archive_members_data[static_cast<size_t>(thread_id)],
                   std::filesystem::path(
                       compressed_block_file_path(
-                          paths.id_output_paths[stream_index], block_num))
-                      .filename()
-                      .string(),
-                  compress_id_block_bytes(id_array +
-                                              thread_id * num_reads_per_block,
-                                          thread_read_count));
-            }
-            if (cp.encoding.preserve_quality) {
-              add_archive_member(
-                  thread_archive_members_data[static_cast<size_t>(thread_id)],
-                  std::filesystem::path(
-                      block_file_path(paths.quality_output_paths[stream_index],
-                                      block_num))
+                          paths.read_block_paths[stream_index], block_num))
                       .filename()
                       .string(),
                   bsc_compress_bytes(build_raw_string_block_bytes(
-                      quality_array.data() + thread_id * num_reads_per_block,
+                      read_array.data() + thread_id * num_reads_per_block,
                       thread_read_count,
                       read_lengths_array.data() +
                           thread_id * num_reads_per_block)));
             }
-            add_archive_member(
-                thread_archive_members_data[static_cast<size_t>(thread_id)],
-                std::filesystem::path(
-                    compressed_block_file_path(
-                        paths.read_block_paths[stream_index], block_num))
-                    .filename()
-                    .string(),
-                bsc_compress_bytes(build_raw_string_block_bytes(
-                    read_array.data() + thread_id * num_reads_per_block,
-                    thread_read_count,
-                    read_lengths_array.data() +
-                        thread_id * num_reads_per_block)));
           }
+        } catch (const std::exception &ex) {
+          parallel_step_errors_data[static_cast<size_t>(thread_id_int)] =
+              ex.what();
+        } catch (...) {
+          parallel_step_errors_data[static_cast<size_t>(thread_id_int)] =
+              "unknown preprocess failure";
+        }
+      }
+      {
+        std::string step_errors;
+        for (const std::string &error_msg : parallel_step_errors) {
+          if (error_msg.empty()) {
+            continue;
+          }
+          if (!step_errors.empty()) {
+            step_errors.push_back('\n');
+          }
+          step_errors += error_msg;
+        }
+        if (!step_errors.empty()) {
+          throw std::runtime_error(step_errors);
         }
       }
       for (std::unordered_map<std::string, std::string> &thread_members :
@@ -1035,101 +1108,126 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
         }
 
         auto *const short_read_buffers_data = short_read_buffers.data();
+        std::vector<std::string> short_pack_errors(
+            static_cast<size_t>(cp.encoding.num_thr));
+        auto *const short_pack_errors_data = short_pack_errors.data();
 #pragma omp parallel for schedule(static)
         for (int thread_id = 0; thread_id < cp.encoding.num_thr; thread_id++) {
-          const uint32_t begin_read =
-              static_cast<uint32_t>(thread_id) * num_reads_per_block;
-          if (begin_read >= reads_in_step)
-            continue;
-          const uint32_t end_read =
-              std::min(begin_read + num_reads_per_block, reads_in_step);
+          try {
+            const uint32_t begin_read =
+                static_cast<uint32_t>(thread_id) * num_reads_per_block;
+            if (begin_read >= reads_in_step)
+              continue;
+            const uint32_t end_read =
+                std::min(begin_read + num_reads_per_block, reads_in_step);
 
-          short_read_thread_buffers &thread_buffer =
-              short_read_buffers_data[static_cast<size_t>(thread_id)];
-          const uint32_t thread_read_count = end_read - begin_read;
-          thread_buffer.n_read_positions.reserve(thread_read_count / 2 + 1);
+            short_read_thread_buffers &thread_buffer =
+                short_read_buffers_data[static_cast<size_t>(thread_id)];
+            const uint32_t thread_read_count = end_read - begin_read;
+            thread_buffer.n_read_positions.reserve(thread_read_count / 2 + 1);
 
-          for (uint32_t read_index = begin_read; read_index < end_read;
-               read_index++) {
-            if (read_contains_N_array[read_index] == 0) {
-              append_encoded_dna_bits(thread_buffer.clean_read_bytes,
-                                      read_array[read_index]);
-              thread_buffer.clean_read_count++;
-            } else {
-              thread_buffer.n_read_positions.push_back(
-                  static_cast<uint32_t>(num_reads[stream_index] + read_index));
-              append_encoded_dna_n_bits(thread_buffer.n_read_bytes,
+            for (uint32_t read_index = begin_read; read_index < end_read;
+                 read_index++) {
+              if (read_contains_N_array[read_index] == 0) {
+                append_encoded_dna_bits(thread_buffer.clean_read_bytes,
                                         read_array[read_index]);
-            }
-            // Record tail info for all reads (0 when stripping disabled or
-            // N-read).
-            if (apply_poly_at) {
-              uint16_t info = 0;
-              if (read_contains_N_array[read_index] == 0 &&
-                  !step_tail_info.empty()) {
-                info = step_tail_info[read_index];
-                const uint32_t tail_len = info >> 1;
-                if (tail_len > 0) {
-                  append_uint16(thread_buffer.tail_info_bytes, info);
-                  if (!quality_array.empty()) {
-                    // Preserve stripped tail quality bytes so decompression can
-                    // consume the side stream consistently.
-                    std::string &qual = quality_array[read_index];
-                    if (tail_len > qual.size()) {
-                      throw std::runtime_error(
-                          "RNA tail stripping exceeded available quality "
-                          "length");
+                thread_buffer.clean_read_count++;
+              } else {
+                thread_buffer.n_read_positions.push_back(static_cast<uint32_t>(
+                    num_reads[stream_index] + read_index));
+                append_encoded_dna_n_bits(thread_buffer.n_read_bytes,
+                                          read_array[read_index]);
+              }
+              // Record tail info for all reads (0 when stripping disabled or
+              // N-read).
+              if (apply_poly_at) {
+                uint16_t info = 0;
+                if (read_contains_N_array[read_index] == 0 &&
+                    !step_tail_info.empty()) {
+                  info = step_tail_info[read_index];
+                  const uint32_t tail_len = info >> 1;
+                  if (tail_len > 0) {
+                    append_uint16(thread_buffer.tail_info_bytes, info);
+                    if (!quality_array.empty()) {
+                      // Preserve stripped tail quality bytes so decompression
+                      // can consume the side stream consistently.
+                      std::string &qual = quality_array[read_index];
+                      if (tail_len > qual.size()) {
+                        throw std::runtime_error(
+                            "RNA tail stripping exceeded available quality "
+                            "length");
+                      }
+                      const auto tail_begin =
+                          qual.end() - static_cast<std::ptrdiff_t>(tail_len);
+                      thread_buffer.tail_info_bytes.append(tail_begin,
+                                                           qual.end());
+                      qual.erase(tail_begin, qual.end());
+                    } else {
+                      for (uint32_t index = 0; index < tail_len; ++index) {
+                        thread_buffer.tail_info_bytes.push_back('I');
+                      }
                     }
-                    const auto tail_begin =
-                        qual.end() - static_cast<std::ptrdiff_t>(tail_len);
-                    thread_buffer.tail_info_bytes.append(tail_begin,
-                                                         qual.end());
-                    qual.erase(tail_begin, qual.end());
                   } else {
-                    for (uint32_t index = 0; index < tail_len; ++index) {
-                      thread_buffer.tail_info_bytes.push_back('I');
-                    }
+                    append_uint16(thread_buffer.tail_info_bytes, 0);
                   }
                 } else {
                   append_uint16(thread_buffer.tail_info_bytes, 0);
                 }
-              } else {
-                append_uint16(thread_buffer.tail_info_bytes, 0);
               }
-            }
-            if (atac_adapter_strip_active) {
-              uint8_t info = 0;
-              if (read_contains_N_array[read_index] == 0 &&
-                  !step_atac_adapter_info.empty()) {
-                info = step_atac_adapter_info[read_index];
-                const uint32_t strip_len = info >> 1;
-                if (strip_len > 0) {
-                  thread_buffer.atac_adapter_bytes.push_back(
-                      static_cast<char>(info));
-                  if (!quality_array.empty()) {
-                    std::string &qual = quality_array[read_index];
-                    if (strip_len > qual.size()) {
-                      throw std::runtime_error(
-                          "ATAC adapter stripping exceeded available "
-                          "quality length");
+              if (atac_adapter_strip_active) {
+                uint8_t info = 0;
+                if (read_contains_N_array[read_index] == 0 &&
+                    !step_atac_adapter_info.empty()) {
+                  info = step_atac_adapter_info[read_index];
+                  const uint32_t strip_len = info >> 1;
+                  if (strip_len > 0) {
+                    thread_buffer.atac_adapter_bytes.push_back(
+                        static_cast<char>(info));
+                    if (!quality_array.empty()) {
+                      std::string &qual = quality_array[read_index];
+                      if (strip_len > qual.size()) {
+                        throw std::runtime_error(
+                            "ATAC adapter stripping exceeded available "
+                            "quality length");
+                      }
+                      const auto strip_begin =
+                          qual.end() - static_cast<std::ptrdiff_t>(strip_len);
+                      thread_buffer.atac_adapter_bytes.append(strip_begin,
+                                                              qual.end());
+                      qual.erase(strip_begin, qual.end());
+                    } else {
+                      for (uint32_t index = 0; index < strip_len; ++index) {
+                        thread_buffer.atac_adapter_bytes.push_back('I');
+                      }
                     }
-                    const auto strip_begin =
-                        qual.end() - static_cast<std::ptrdiff_t>(strip_len);
-                    thread_buffer.atac_adapter_bytes.append(strip_begin,
-                                                            qual.end());
-                    qual.erase(strip_begin, qual.end());
                   } else {
-                    for (uint32_t index = 0; index < strip_len; ++index) {
-                      thread_buffer.atac_adapter_bytes.push_back('I');
-                    }
+                    thread_buffer.atac_adapter_bytes.push_back('\0');
                   }
                 } else {
                   thread_buffer.atac_adapter_bytes.push_back('\0');
                 }
-              } else {
-                thread_buffer.atac_adapter_bytes.push_back('\0');
               }
             }
+          } catch (const std::exception &ex) {
+            short_pack_errors_data[static_cast<size_t>(thread_id)] = ex.what();
+          } catch (...) {
+            short_pack_errors_data[static_cast<size_t>(thread_id)] =
+                "unknown short-read pack failure";
+          }
+        }
+        {
+          std::string pack_errors;
+          for (const std::string &error_msg : short_pack_errors) {
+            if (error_msg.empty()) {
+              continue;
+            }
+            if (!pack_errors.empty()) {
+              pack_errors.push_back('\n');
+            }
+            pack_errors += error_msg;
+          }
+          if (!pack_errors.empty()) {
+            throw std::runtime_error(pack_errors);
           }
         }
 
@@ -1147,19 +1245,23 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
         if (!cp.encoding.preserve_order) {
           quality_chunk.clear();
           id_chunk.clear();
-          if (quality_chunk.capacity() <
-              static_cast<size_t>(reads_in_step) * 32U)
-            quality_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
           if (id_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U)
             id_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
-          for (uint32_t read_index = 0; read_index < reads_in_step;
-               read_index++) {
-            quality_chunk.append(quality_array[read_index]);
-            quality_chunk.push_back('\n');
+          // FASTA leaves quality_array empty; pairing-only still uses this
+          // !preserve_order path and must not index it.
+          if (!quality_array.empty()) {
+            if (quality_chunk.capacity() <
+                static_cast<size_t>(reads_in_step) * 32U)
+              quality_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
+            for (uint32_t read_index = 0; read_index < reads_in_step;
+                 read_index++) {
+              quality_chunk.append(quality_array[read_index]);
+              quality_chunk.push_back('\n');
+            }
+            output_artifact.post_encode_side_streams
+                .raw_quality_streams[stream_index]
+                .append(quality_chunk);
           }
-          output_artifact.post_encode_side_streams
-              .raw_quality_streams[stream_index]
-              .append(quality_chunk);
 
           for (uint32_t read_index = 0; read_index < reads_in_step;
                read_index++) {

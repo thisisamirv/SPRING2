@@ -450,9 +450,11 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
     if (read_lengths != nullptr)
       read_lengths[reads_processed] =
           static_cast<uint32_t>(read_array[reads_processed].size());
-    if (read_contains_n != nullptr)
-      read_contains_n[reads_processed] =
-          read_array[reads_processed].find('N') != std::string::npos;
+    if (read_contains_n != nullptr) {
+      const std::string &seq = read_array[reads_processed];
+      read_contains_n[reads_processed] = seq.find('N') != std::string::npos ||
+                                         seq.find('n') != std::string::npos;
+    }
 
     if (fasta_flag)
       continue;
