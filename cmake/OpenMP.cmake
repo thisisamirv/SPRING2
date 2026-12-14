@@ -4,6 +4,16 @@
 # OpenMP configuration
 # =============================================================================
 
+# Spring parallelizes across blocks with outer OpenMP and calls libbsc/libsais
+# from those workers. LIBSAIS_OPENMP is not re-entrant under concurrent outer
+# teams (segfault in libsais_main_8u / ACCESS_VIOLATION on Windows). Keep app
+# OpenMP; suppress inner libbsc/libsais OpenMP by default.
+option(
+    SPRING_DISABLE_LIBBSC_OPENMP
+    "Disable OpenMP inside vendored libbsc/libsais (required for safe -t > 1)"
+    ON
+)
+
 # OpenMP is required across Spring and several bundled compression components.
 if(
     WIN32
@@ -77,14 +87,13 @@ elseif(
     CMAKE_C_COMPILER_ID STREQUAL "MSVC"
     OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
 )
-    # MSVC ARM64 ICEs in libbsc/libsais.c when LIBSAIS_OPENMP is enabled.
-    # Keep OpenMP for the application; only suppress libbsc/libsais OpenMP.
+    # MSVC ARM64 also ICEs in libbsc/libsais.c when LIBSAIS_OPENMP is enabled;
+    # SPRING_DISABLE_LIBBSC_OPENMP already defaults ON for all platforms.
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
         message(
             NOTICE
-            "Enabling OpenMP for MSVC ARM64 but disabling libbsc/libsais OpenMP due to compiler bug"
+            "Configuring OpenMP for MSVC ARM64 (libbsc/libsais OpenMP suppressed)"
         )
-        set(SPRING_DISABLE_LIBBSC_OPENMP ON)
         set(OpenMP_RUNTIME_MSVC llvm)
         set(SPRING_OPENMP_COMPONENTS C CXX)
     else()

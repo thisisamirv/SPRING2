@@ -6,9 +6,9 @@
 
 ### Added
 
-- Added `tools/host/ninja/VERSION` (`1.13.2`) and `tools/host/nasm/VERSION` (`3.01`) so vendored host-tool revisions are explicit in-tree.
-- Added `VERSION` files under each `vendor/` library (`zstd` 1.6.0, `libdeflate` 1.25, `libarchive` 3.8.6, `libbsc` 3.3.12, `cloudflare_zlib` 1.2.8, `indexed_bzip2`/rapidgzip 0.16.0, nested `isa-l` 2.31.0, `pthash` core `1bbe0af` post-v2.0.0 lambda/PHOBIC API).
-- Added monthly `vendor-updates` workflow plus `tools/dev/check_vendor_versions.py` to compare vendored/`tools/host` `VERSION` files to upstream and open a `deps:vendor` issue when updates exist (Dependabot remains for Actions + docs pip only).
+- Added `tools/host/ninja/VERSION.txt` (`1.13.2`) and `tools/host/nasm/VERSION.txt` (`3.01`) so vendored host-tool revisions are explicit in-tree.
+- Added `VERSION.txt` files under each `vendor/` library (`zstd` 1.6.0, `libdeflate` 1.25, `libarchive` 3.8.6, `libbsc` 3.3.12, `cloudflare_zlib` 1.2.8, `indexed_bzip2`/rapidgzip 0.16.0, nested `isa-l` 2.31.0, `pthash` core `1bbe0af` post-v2.0.0 lambda/PHOBIC API). Named `VERSION.txt` (not `VERSION`) so Windows case-insensitive includes do not shadow C++ `<version>` via `-I vendor/zstd`.
+- Added monthly `vendor-updates` workflow plus `tools/dev/check_vendor_versions.py` to compare vendored/`tools/host` `VERSION.txt` files to upstream and open a `deps:vendor` issue when updates exist (Dependabot remains for Actions + docs pip only).
 - Add optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides on top of the auto `--level` / read-length shift policy. Unset keeps auto defaults; `SPRING2_MAX_REORDER_SHIFT=0` uncapped at `readlen/2`. Invalid values are ignored and logged.
 
 ### Changed
@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- Fixed multi-thread compress (`-t > 1`) crashing inside `libsais_main_8u` when outer OpenMP workers called libbsc concurrently with `LIBSAIS_OPENMP` enabled; `SPRING_DISABLE_LIBBSC_OPENMP` now defaults ON so app OpenMP stays and inner libbsc/libsais OpenMP is suppressed.
+- Updated the maxshift integration log check for the level/read-length coarse-search message (`-l 5`, 120 bp) after the dense Illumina-scale default made the old “capped at 50” strings unreachable.
 - Fixed repo hygiene: mark `*.sp`/`*.spring`/`*.bin` binary in `.gitattributes`, force LF for `*.asm`/`*.supp`, ignore MkDocs `site/`, restore working `.vscode` exceptions, restrict doc snippets, and align build docs with CMake 3.31+.
 - Raised docs `pymdown-extensions` floor to `>=14.0` (compatible with current MkDocs Material extensions in use).
 - Fixed docs accuracy: WinLibs POSIX (not MCF), creator semver through 1.4, poly-A requires `--strip o`, INSTALLING/DEVELOPMENT markdown collapses, assay-ref path/sketch size, grouped `.gz` examples, decompress `--audit`, and disk-path MPHF routing.

@@ -370,19 +370,19 @@ TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
   const std::string log = test_dir + "/out.log";
 
   fs::create_directories(test_dir);
-  // 120 bp reads: uncapped maxshift would be 60 > 50, so the cap fires.
+  // 120 bp + --level < 6 selects coarse search: maxshift=min(60,50)=50,
+  // shift_step=2. Default level 6 keeps Illumina-scale reads in dense mode.
   create_custom_fastq(input, 200, false, false, 120);
 
   const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
                           input + " -o " + archive +
-                          " -t 1 -m 1024 -v info > " + log + " 2>&1";
+                          " -t 1 -l 5 -m 1024 -v info > " + log + " 2>&1";
   REQUIRE(std::system(cmd.c_str()) == 0);
 
   const std::string log_contents = read_file_binary(log);
-  CHECK(log_contents.find("Reorder maxshift capped at 50") !=
-        std::string::npos);
-  // Shift step = 2 must also fire for reads > 100 bp.
-  CHECK(log_contents.find("Reorder shift step: 2") != std::string::npos);
+  CHECK(
+      log_contents.find("Reorder shift search: coarse (step=2, maxshift=50") !=
+      std::string::npos);
 
   fs::remove_all(test_dir);
 }

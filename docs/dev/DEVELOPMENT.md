@@ -47,7 +47,7 @@ For Linux-only leak checking, the valgrind smoke entrypoint is:
 python tools/dev/smoke/valgrind_smoke.py
 ```
 
-To compare vendored library and `tools/host` `VERSION` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
+To compare vendored library and `tools/host` `VERSION.txt` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
 
 ```bash
 python tools/dev/check_vendor_versions.py

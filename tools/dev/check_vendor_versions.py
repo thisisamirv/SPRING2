@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare vendored library / host-tool VERSION files to upstream.
+"""Compare vendored library / host-tool VERSION.txt files to upstream.
 
-Reads each tracked VERSION file, queries GitHub for the latest release tag
+Reads each tracked VERSION.txt file, queries GitHub for the latest release tag
 (or tip commit), and reports whether an update appears available.
 
 Examples:
@@ -41,50 +41,57 @@ class Check:
 # Kind meanings:
 #   release_tag  – GitHub "latest" release tag_name
 #   tag          – newest non-prerelease-looking tag (for repos without Releases)
-#   commit       – compare VERSION (short SHA) to tip of ref (default master)
-#   tip_info     – report tip commit only; VERSION is an API string that rarely
-#                  moves (e.g. cloudflare/zlib stays on zlib 1.2.8)
+#   commit       – compare VERSION.txt (short SHA) to tip of ref (default master)
+#   tip_info     – report tip commit only; VERSION.txt is an API string that
+#                  rarely moves (e.g. cloudflare/zlib stays on zlib 1.2.8)
 CHECKS: tuple[Check, ...] = (
-    Check("vendor/zstd/VERSION", "facebook/zstd", "release_tag", "zstd"),
+    # Use VERSION.txt (not VERSION): on Windows case-insensitive FS, a bare
+    # VERSION next to -I vendor/zstd shadows the C++20 <version> header.
+    Check("vendor/zstd/VERSION.txt", "facebook/zstd", "release_tag", "zstd"),
     Check(
-        "vendor/libdeflate/VERSION", "ebiggers/libdeflate", "release_tag", "libdeflate"
+        "vendor/libdeflate/VERSION.txt",
+        "ebiggers/libdeflate",
+        "release_tag",
+        "libdeflate",
     ),
     Check(
-        "vendor/libarchive/VERSION",
+        "vendor/libarchive/VERSION.txt",
         "libarchive/libarchive",
         "release_tag",
         "libarchive",
     ),
-    Check("vendor/libbsc/VERSION", "IlyaGrebnov/libbsc", "release_tag", "libbsc"),
+    Check("vendor/libbsc/VERSION.txt", "IlyaGrebnov/libbsc", "release_tag", "libbsc"),
     Check(
-        "vendor/cloudflare_zlib/VERSION",
+        "vendor/cloudflare_zlib/VERSION.txt",
         "cloudflare/zlib",
         "tip_info",
         "cloudflare_zlib",
-        note="VERSION is the zlib API string; Cloudflare rarely bumps it.",
+        note="VERSION.txt is the zlib API string; Cloudflare rarely bumps it.",
     ),
     Check(
-        "vendor/indexed_bzip2/VERSION",
+        "vendor/indexed_bzip2/VERSION.txt",
         "mxmlnkn/rapidgzip",
         "release_tag",
         "indexed_bzip2 (rapidgzip)",
     ),
     Check(
-        "vendor/indexed_bzip2/isa-l/VERSION",
+        "vendor/indexed_bzip2/isa-l/VERSION.txt",
         "intel/isa-l",
         "release_tag",
         "isa-l",
     ),
     Check(
-        "vendor/pthash/VERSION",
+        "vendor/pthash/VERSION.txt",
         "jermp/pthash",
         "commit",
         "pthash",
         note="Post-v2.0.0 lambda/PHOBIC line; compare short SHA to master tip.",
     ),
-    Check("tools/host/ninja/VERSION", "ninja-build/ninja", "release_tag", "ninja"),
     Check(
-        "tools/host/nasm/VERSION",
+        "tools/host/ninja/VERSION.txt", "ninja-build/ninja", "release_tag", "ninja"
+    ),
+    Check(
+        "tools/host/nasm/VERSION.txt",
         "netwide-assembler/nasm",
         "tag",
         "nasm",
@@ -107,7 +114,7 @@ class Result:
 def read_version(path: Path) -> str:
     text = path.read_text(encoding="utf-8").strip()
     if not text:
-        raise ValueError(f"empty VERSION file: {path}")
+        raise ValueError(f"empty VERSION.txt file: {path}")
     return text.splitlines()[0].strip()
 
 
