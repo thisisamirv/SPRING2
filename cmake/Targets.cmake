@@ -18,14 +18,7 @@ endfunction()
 
 set(win_resources "")
 if(WIN32)
-    if(EXISTS "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico")
-        set(win_resources "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc")
-    else()
-        message(
-            NOTICE
-            "logo.ico not found in docs/assets/icons, skipping Windows icon resource"
-        )
-    endif()
+    set(win_resources "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc")
 endif()
 
 # =============================================================================

@@ -267,6 +267,10 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
     } else if (arg == "-s" || arg == "--strip") {
       require_value(args, index, "--strip");
       const std::string strip_options = args[index++];
+      if (strip_options.empty()) {
+        throw std::runtime_error("--strip requires a non-empty value. Valid "
+                                 "characters are: i, o, q.");
+      }
       for (const char c : strip_options) {
         switch (c) {
         case 'i':
@@ -327,43 +331,45 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
       require_value(args, index, "--R1");
       if (!options.r1_path.empty())
         throw std::runtime_error("--R1 can only be specified once.");
-      options.r1_path = args[index++];
+      options.r1_path = strip_quotes(args[index++]);
     } else if (arg == "-R2" || arg == "--R2") {
       require_value(args, index, "--R2");
       if (!options.r2_path.empty())
         throw std::runtime_error("--R2 can only be specified once.");
-      options.r2_path = args[index++];
+      options.r2_path = strip_quotes(args[index++]);
     } else if (arg == "-R3" || arg == "--R3") {
       require_value(args, index, "--R3");
       if (!options.r3_path.empty())
         throw std::runtime_error("--R3 can only be specified once.");
-      options.r3_path = args[index++];
+      options.r3_path = strip_quotes(args[index++]);
     } else if (arg == "-I1" || arg == "--I1") {
       require_value(args, index, "--I1");
       if (!options.i1_path.empty())
         throw std::runtime_error("--I1 can only be specified once.");
-      options.i1_path = args[index++];
+      options.i1_path = strip_quotes(args[index++]);
     } else if (arg == "-I2" || arg == "--I2") {
       require_value(args, index, "--I2");
       if (!options.i2_path.empty())
         throw std::runtime_error("--I2 can only be specified once.");
-      options.i2_path = args[index++];
+      options.i2_path = strip_quotes(args[index++]);
     } else if (arg == "-i" || arg == "--input") {
       require_value(args, index, "--input");
       const std::vector<std::string> values =
           collect_option_values(args, index);
       if (values.empty())
         throw std::runtime_error("--input requires at least 1 value.");
-      options.input_paths.insert(options.input_paths.end(), values.begin(),
-                                 values.end());
+      for (const std::string &value : values) {
+        options.input_paths.push_back(strip_quotes(value));
+      }
     } else if (arg == "-o" || arg == "--output") {
       require_value(args, index, "--output");
       const std::vector<std::string> values =
           collect_option_values(args, index);
       if (values.empty())
         throw std::runtime_error("--output requires at least 1 value.");
-      options.output_paths.insert(options.output_paths.end(), values.begin(),
-                                  values.end());
+      for (const std::string &value : values) {
+        options.output_paths.push_back(strip_quotes(value));
+      }
     } else if (arg == "-q" || arg == "--qmod") {
       // Fixed arity per mode so a following path is not swallowed:
       // lossless / ill_bin take only the mode token; binary takes thr high low.
@@ -373,8 +379,13 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
             "--qmod requires a mode: lossless, ill_bin, or binary.");
       }
       const std::string mode = args[index++];
+      if (mode == "qvz") {
+        throw std::runtime_error(
+            "QVZ lossy compression is no longer supported. Use ill_bin or "
+            "binary quality modes instead.");
+      }
       options.quality_options = {mode};
-      if (mode == "lossless" || mode == "ill_bin" || mode == "qvz") {
+      if (mode == "lossless" || mode == "ill_bin") {
         // No further arguments.
       } else if (mode == "binary") {
         for (const char *name : {"threshold", "high", "low"}) {
@@ -430,7 +441,7 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
     } else if (arg == "-u" || arg == "--unzip") {
       options.unzip_flag = true;
     } else if (!arg.empty() && arg[0] != '-') {
-      options.input_paths.push_back(arg);
+      options.input_paths.push_back(strip_quotes(arg));
     } else {
       throw std::runtime_error(std::string("Unknown option: ") + arg);
     }
@@ -551,8 +562,8 @@ void normalize_mode_specific_inputs(command_line_options &options) {
   if (options.compress_flag) {
     if (!options.input_paths.empty()) {
       throw std::runtime_error(
-          "Compression no longer accepts --input. Use --R1 (required) and "
-          "--R2 (optional).");
+          "Compression does not accept positional paths or --input. Use "
+          "--R1 (required) and --R2 (optional).");
     }
     if (options.r1_path.empty()) {
       throw std::runtime_error(
@@ -640,6 +651,12 @@ void validate_io_parameters(const command_line_options &options) {
     throw std::runtime_error(
         "Compression accepts between 1 and 5 input files, but " +
         std::to_string(options.input_paths.size()) + " provided.");
+  }
+
+  if (options.compress_flag && options.output_paths.size() > 1) {
+    throw std::runtime_error(
+        "Compression accepts at most 1 output archive, but " +
+        std::to_string(options.output_paths.size()) + " specified.");
   }
 
   if (options.decompress_flag && options.input_paths.size() != 1) {

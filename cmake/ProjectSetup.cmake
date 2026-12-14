@@ -60,20 +60,38 @@ set(SPRING_WINDOWS_FILE_DESCRIPTION "SPRING2 FASTQ/FASTA compressor")
 set(SPRING_WINDOWS_INTERNAL_NAME "spring2")
 set(SPRING_WINDOWS_ORIGINAL_FILENAME "spring2.exe")
 set(SPRING_WINDOWS_PROJECT_URL "https://github.com/thisisamirv/SPRING2")
+if(SPRING_VERSION_PRERELEASE GREATER 0)
+    set(SPRING_WINDOWS_PRERELEASE_FLAG "VS_FF_PRERELEASE")
+else()
+    set(SPRING_WINDOWS_PRERELEASE_FLAG "0x0L")
+endif()
 
-if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico")
+# Always emit VERSIONINFO on Windows. The icon line is optional so a missing
+# logo.ico does not drop FileVersion / ProductVersion from the binary.
+if(WIN32)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    file(
-        TO_NATIVE_PATH
-        "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico"
-        SPRING_WINDOWS_ICON_NATIVE_PATH
-    )
-    string(
-        REPLACE "\\"
-        "\\\\"
-        SPRING_WINDOWS_ICON_RESOURCE_PATH
-        "${SPRING_WINDOWS_ICON_NATIVE_PATH}"
-    )
+    set(SPRING_WINDOWS_ICON_BLOCK "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico")
+        file(
+            TO_NATIVE_PATH
+            "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico"
+            SPRING_WINDOWS_ICON_NATIVE_PATH
+        )
+        string(
+            REPLACE "\\"
+            "\\\\"
+            SPRING_WINDOWS_ICON_RESOURCE_PATH
+            "${SPRING_WINDOWS_ICON_NATIVE_PATH}"
+        )
+        set(SPRING_WINDOWS_ICON_BLOCK
+            "#define IDI_ICON1 101\nIDI_ICON1 ICON \"${SPRING_WINDOWS_ICON_RESOURCE_PATH}\""
+        )
+    else()
+        message(
+            NOTICE
+            "logo.ico not found in docs/assets/icons; embedding VERSIONINFO without icon"
+        )
+    endif()
     configure_file(
         "${CMAKE_SOURCE_DIR}/src/spring2.rc"
         "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc"

@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- Fixed CLI accepting removed `--qmod qvz` and only failing later in the workflow; parse now rejects it immediately with the unsupported-mode message.
+- Fixed compression allowing multiple `--output` paths past CLI validation (failed later in workflow); compress now accepts at most one archive path up front.
+- Fixed Windows PCH/`omp.h` possibly defining `min`/`max` macros without `NOMINMAX`, which can break `std::min`/`std::max` in PCH translation units.
+- Fixed Windows `VERSIONINFO` resource being omitted entirely when `logo.ico` was missing; version metadata is always embedded, and the icon line is optional.
+- Fixed Windows version resource `FILEOS` and missing `VS_FF_PRERELEASE` for `*-rc.N` builds; paths/`--strip`/`positional` CLI edge cases (quote stripping, empty strip, clearer compress positional error).
 - Fixed grouped primary compression omitting `--R3`/`--I2` from assay startup sampling (empty paths), so auto assay could miss multiome/SC layout signals and inherit the wrong label onto R3/index members.
 - Fixed workflow `compress()` API allowing I2 without I1 (manifest `has_i2=1`/`has_index=0`), which later fails bundle parse; now matches the CLI guard.
 - Fixed content format sniff classifying truncated `@`-prefixed files as FASTA (would drop qualities); incomplete `@` records now error instead.
