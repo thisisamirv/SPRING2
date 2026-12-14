@@ -57,6 +57,19 @@ tests/fixtures/
 __pycache__/
 *.pyc
 
+# Local secrets / credentials (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_rsa.pub
+*.key
+credentials.json
+secrets.json
+
 # Patch artifacts (repo root only)
 /*.patch
 /*.diff

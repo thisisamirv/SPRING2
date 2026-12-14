@@ -3,8 +3,8 @@ site_description: User and developer documentation for SPRING2.
 repo_url: https://github.com/thisisamirv/SPRING2
 repo_name: thisisamirv/SPRING2
 edit_uri: edit/main/docs/
-site_dir: ../site
-docs_dir: .
+site_dir: site
+docs_dir: docs
 
 theme:
   name: material

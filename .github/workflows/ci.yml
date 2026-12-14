@@ -170,8 +170,11 @@ jobs:
           # winget exits with 0x8A15002B (-1978335189) when the package is already
           # installed and no upgrade is available. Treat only that as success.
           function Invoke-Winget {
-            param([string[]]$Args)
-            winget install @Args
+            param(
+              [Parameter(Mandatory = $true, ValueFromRemainingArguments = $true)]
+              [string[]]$WingetArgs
+            )
+            winget install @WingetArgs
             if ($LASTEXITCODE -eq 0) { return }
             if ($LASTEXITCODE -eq -1978335189 -or $LASTEXITCODE -eq 0x8A15002B) {
               Write-Host "winget: package already installed (exit $LASTEXITCODE); continuing"
@@ -183,7 +186,7 @@ jobs:
 
           # MCF threads destroy TLS before winpthreads runs OpenMP destructors.
           Invoke-Winget --id BrechtSanders.WinLibs.POSIX.UCRT @wingetFlags
-          Invoke-Winget --id Mozilla.sccache --exact @wingetFlags
+          Invoke-Winget --id Mozilla.sccache @wingetFlags
           Invoke-Winget --id Git.Git @wingetFlags
 
           Write-Host 'Configuring PATH for WinLibs GCC toolchain'
