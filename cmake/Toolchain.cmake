@@ -10,44 +10,46 @@ if(MSVC)
     # ensures it also takes effect for local/IDE builds where the -D arg is
     # not provided.
     #
-    # ClangCL uses LLVM libomp, which creates OMP worker threads via the raw
-    # Win32 CreateThread() API rather than _beginthreadex(). With the static
-    # CRT (/MT), the MSVC per-thread runtime state (_tiddata) is not
-    # initialised via DllMain(DLL_THREAD_ATTACH) for those worker threads,
-    # because static CRT code lives in the EXE rather than a DLL. Clang's
-    # C++ exception-handling frames interact with that uninitialised state in
-    # a way that causes 0xC0000005 (ACCESS_VIOLATION) crashes inside OMP
-    # parallel regions. The dynamic CRT (/MD) avoids this because
-    # vcruntime140.dll's DllMain fires DLL_THREAD_ATTACH for every thread,
-    # including CreateThread-created worker threads, and fully initialises
-    # per-thread state before any user code runs.
+    # LLVM libomp (ClangCL, and MSVC via OpenMP_RUNTIME_MSVC=llvm) creates OMP
+    # worker threads via raw CreateThread() rather than _beginthreadex(). With
+    # the static CRT (/MT), per-thread runtime state (_tiddata) is not
+    # initialised via DllMain(DLL_THREAD_ATTACH) for those workers (static CRT
+    # lives in the EXE). That has caused ACCESS_VIOLATION on ClangCL and hung
+    # unit_tests on MSVC ARM64. Dynamic CRT (/MD) fixes it: vcruntime's
+    # DllMain fires DLL_THREAD_ATTACH for every CreateThread worker.
     #
-    # MSVC uses vcomp.dll for OpenMP, which calls _beginthreadex() and
-    # therefore initialises per-thread CRT state correctly even with /MT.
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-        # ClangCL: dynamic CRT (/MD, /MDd).
+    # x64 MSVC historically kept /MT and still passes CI; ARM64 MSVC must use
+    # /MD with LLVM OpenMP. ClangCL always uses /MD.
+    if(
+        CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+        OR (
+            CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
+             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
+        )
+    )
+        # Dynamic CRT (/MD, /MDd).
         # Single-config generators (Ninja): pick from CMAKE_BUILD_TYPE so
         # try_compile probes do not see a config genex that some ClangCL
         # C ABI checks mishandle.
         # Multi-config generators (Visual Studio): must use a genex so Debug
         # configs actually get MultiThreadedDLLDebug.
         if(CMAKE_CONFIGURATION_TYPES)
-            set(_spring_clangcl_crt
+            set(_spring_llvm_omp_crt
                 "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>"
             )
         elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_spring_clangcl_crt "MultiThreadedDLLDebug")
+            set(_spring_llvm_omp_crt "MultiThreadedDLLDebug")
         else()
-            set(_spring_clangcl_crt "MultiThreadedDLL")
+            set(_spring_llvm_omp_crt "MultiThreadedDLL")
         endif()
         set(CMAKE_MSVC_RUNTIME_LIBRARY
-            "${_spring_clangcl_crt}"
+            "${_spring_llvm_omp_crt}"
             CACHE STRING
             "MSVC runtime library"
             FORCE
         )
     else()
-        # MSVC: static CRT (/MT, /MTd)
+        # MSVC x64: static CRT (/MT, /MTd)
         set(CMAKE_MSVC_RUNTIME_LIBRARY
             "MultiThreaded$<$<CONFIG:Debug>:Debug>"
             CACHE STRING
