@@ -326,57 +326,13 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   // Prefix-sum counts at startpos[1..numkeys] into cumulative ends. Must
   // include startpos[numkeys] so bucket_starts[numkeys] (used to sort the last
   // bucket) is the total dict_numreads, not the raw last-bucket count.
+  // Serial on purpose: a parallel prefix over numkeys is not worthwhile, and
+  // ClangCL/libomp has flaked on the prior blocked parallel scan in unit tests.
   const uint32_t scan_length = local_dictionary->numkeys;
-  if (scan_length == 0)
-    return;
-
-  const int thread_count =
-      std::max(1, std::min<int>(omp_get_max_threads(), scan_length));
-  std::vector<uint32_t> block_totals(static_cast<size_t>(thread_count), 0);
-  std::vector<uint32_t> block_offsets(static_cast<size_t>(thread_count), 0);
-  // ClangCL/libomp worker threads can get garbage shared std::vector captures;
-  // hoist .data() before the bare parallel region (same pattern as reorder).
-  auto *const block_totals_data = block_totals.data();
-  auto *const block_offsets_data = block_offsets.data();
-
-#pragma omp parallel num_threads(thread_count) default(none)                   \
-    shared(startpos_raw, block_totals_data, block_offsets_data, scan_length)   \
-    firstprivate(thread_count)
-  {
-    const int thread_id = omp_get_thread_num();
-    // 64-bit math via split_thread_range: thread_id * scan_length overflows
-    // uint32_t for large dictionaries with high thread counts.
-    const thread_range range =
-        split_thread_range(scan_length, thread_id, thread_count);
-    const uint32_t begin = static_cast<uint32_t>(range.begin);
-    const uint32_t end = static_cast<uint32_t>(range.end);
-
-    uint32_t running_sum = 0;
-    for (uint32_t local_index = begin; local_index < end; local_index++) {
-      const uint32_t startpos_index = local_index + 1;
-      running_sum += startpos_raw[startpos_index];
-      startpos_raw[startpos_index] = running_sum;
-    }
-    block_totals_data[static_cast<size_t>(thread_id)] = running_sum;
-
-#pragma omp barrier
-
-#pragma omp single
-    {
-      uint32_t prefix_sum = 0;
-      for (int block_index = 0; block_index < thread_count; block_index++) {
-        block_offsets_data[static_cast<size_t>(block_index)] = prefix_sum;
-        prefix_sum += block_totals_data[static_cast<size_t>(block_index)];
-      }
-    }
-
-    const uint32_t carry = block_offsets_data[static_cast<size_t>(thread_id)];
-    if (carry != 0) {
-      for (uint32_t local_index = begin; local_index < end; local_index++) {
-        const uint32_t startpos_index = local_index + 1;
-        startpos_raw[startpos_index] += carry;
-      }
-    }
+  uint32_t running_sum = 0;
+  for (uint32_t key_index = 1; key_index <= scan_length; ++key_index) {
+    running_sum += startpos_raw[key_index];
+    startpos_raw[key_index] = running_sum;
   }
 }
 

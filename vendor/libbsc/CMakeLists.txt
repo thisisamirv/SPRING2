@@ -90,14 +90,14 @@ if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
     set_source_files_properties(libsais.c PROPERTIES COMPILE_OPTIONS "/Od")
 endif()
 
-# Workaround for ClangCL miscompilation of libbsc on Windows x64.
-# ClangCL with /O2 miscompiles libsais.c (suffix array construction) for
-# complex real-world inputs (varied sequences, complex read IDs), causing
-# access violations (0xC0000005). Simple/uniform inputs happen to not
-# trigger the affected code path, which is why integration tests with
-# synthetic data pass. Override per-config flags in subdirectory scope.
+# Workaround for MSVC-frontend miscompilation of libbsc on Windows x64.
+# ClangCL and MSVC with /O2 can miscompile libsais/BSC paths: ClangCL often
+# access-violates; MSVC x64 fails decompress with "libbsc decompression failed
+# for in-memory data" on round-trips that pass under MinGW/ClangCL+/Od.
+# Override per-config flags in subdirectory scope (ARM64 already handled above).
 if(
-    SPRING_LIBBSC_IS_CLANGCL
+    WIN32
+    AND (SPRING_LIBBSC_IS_CLANGCL OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
 )
     foreach(cfg RELEASE RELWITHDEBINFO MINSIZEREL)
@@ -128,6 +128,6 @@ if(
     endforeach()
     message(
         NOTICE
-        "Using /Od (no optimization) for libbsc on Windows ClangCL x64 to avoid access violations"
+        "Using /Od (no optimization) for libbsc on Windows MSVC-frontend x64 to avoid miscompilation"
     )
 endif()

@@ -45,7 +45,10 @@ TEST_CASE("memory_cursor ensure_available survives near-end large counts") {
   cursor.read_bytes(sink, 8, "all");
   CHECK(cursor.exhausted());
   CHECK_THROWS_AS(cursor.read_bytes(sink, 1, "one past"), std::runtime_error);
-  CHECK_THROWS_AS(cursor.read_bytes(sink, SIZE_MAX, "wrap bait"),
+  // Runtime (non-constant) huge count: avoid fortified-memcpy compile-time
+  // -Werror=restrict on a literal SIZE_MAX that never reaches memcpy.
+  volatile size_t wrap_bait = SIZE_MAX;
+  CHECK_THROWS_AS(cursor.read_bytes(sink, wrap_bait, "wrap bait"),
                   std::runtime_error);
 }
 

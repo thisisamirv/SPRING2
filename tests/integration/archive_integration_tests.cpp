@@ -51,8 +51,9 @@ TEST_CASE("Archive Integrity Verification Test") {
   fs::resize_file(cp_path, cp_size / 2);
 
   std::string corrupted_sp = test_dir + "/corrupted.sp";
-  std::string retar_cmd = "cd " + q(corrupt_dir) + " && tar -cf " +
-                          q(fs::absolute(corrupted_sp).string()) + " *";
+  // Relative archive path: GNU tar treats "D:/..." as a remote host on Windows.
+  std::string retar_cmd =
+      "cd " + q(corrupt_dir) + " && tar -cf " + q("../corrupted.sp") + " *";
   REQUIRE(system_status(retar_cmd) == 0);
 
   std::string audit_log = test_dir + "/corrupt_audit.log";

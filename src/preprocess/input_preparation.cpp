@@ -1473,22 +1473,20 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
 
   // poly-A strip requires !preserve_order; only ATAC side streams are archived
   // from this preserve-order path.
-  if (cp.encoding.preserve_order) {
-    if (cp.encoding.atac_adapter_stripped) {
-      for (int stream_index = 0; stream_index < 2; ++stream_index) {
-        if (stream_index == 1 && !cp.encoding.paired_end)
-          continue;
-        const std::string adapter_path =
-            "atac_adapter_" + std::to_string(stream_index + 1) + ".bin";
-        const std::string &adapter_bytes =
-            output_artifact.post_encode_side_streams
-                .compressed_atac_adapter_streams[stream_index];
-        if (adapter_bytes.empty()) {
-          output_artifact.archive_members[adapter_path] = std::string();
-          continue;
-        }
-        output_artifact.archive_members[adapter_path + ".bsc"] = adapter_bytes;
+  if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
+    for (int stream_index = 0; stream_index < 2; ++stream_index) {
+      if (stream_index == 1 && !cp.encoding.paired_end)
+        continue;
+      const std::string adapter_path =
+          "atac_adapter_" + std::to_string(stream_index + 1) + ".bin";
+      const std::string &adapter_bytes =
+          output_artifact.post_encode_side_streams
+              .compressed_atac_adapter_streams[stream_index];
+      if (adapter_bytes.empty()) {
+        output_artifact.archive_members[adapter_path] = std::string();
+        continue;
       }
+      output_artifact.archive_members[adapter_path + ".bsc"] = adapter_bytes;
     }
   }
   close_preprocess_streams(input_files, input_streams, gzip_streams, cp,

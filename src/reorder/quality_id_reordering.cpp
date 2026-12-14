@@ -189,6 +189,9 @@ uint32_t block_read_count(const uint64_t block_begin,
 
 uint32_t batch_count_for_reads(const uint32_t total_reads,
                                const uint32_t batch_size) {
+  if (batch_size == 0) {
+    return 0;
+  }
   return (total_reads + batch_size - 1) / batch_size;
 }
 
