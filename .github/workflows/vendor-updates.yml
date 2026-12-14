@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   check:
-    name: Check vendor / host VERSION.txt files
+    name: Check vendor / host / doctest VERSION.txt files
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

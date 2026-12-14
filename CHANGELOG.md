@@ -7,8 +7,9 @@
 ### Added
 
 - Added `tools/host/ninja/VERSION.txt` (`1.13.2`) and `tools/host/nasm/VERSION.txt` (`3.01`) so vendored host-tool revisions are explicit in-tree.
+- Added `tests/support/VERSION.txt` (`2.5.0`) for the in-tree doctest single-header and included it in `check_vendor_versions.py` / monthly `vendor-updates`.
 - Added `VERSION.txt` files under each `vendor/` library (`zstd` 1.6.0, `libdeflate` 1.25, `libarchive` 3.8.6, `libbsc` 3.3.12, `cloudflare_zlib` 1.2.8, `indexed_bzip2`/rapidgzip 0.16.0, nested `isa-l` 2.31.0, `pthash` core `1bbe0af` post-v2.0.0 lambda/PHOBIC API). Named `VERSION.txt` (not `VERSION`) so Windows case-insensitive includes do not shadow C++ `<version>` via `-I vendor/zstd`.
-- Added monthly `vendor-updates` workflow plus `tools/dev/check_vendor_versions.py` to compare vendored/`tools/host` `VERSION.txt` files to upstream and open a `deps:vendor` issue when updates exist (Dependabot remains for Actions + docs pip only).
+- Added monthly `vendor-updates` workflow plus `tools/dev/check_vendor_versions.py` to compare vendored/`tools/host`/doctest `VERSION.txt` files to upstream and open a `deps:vendor` issue when updates exist (Dependabot remains for Actions + docs pip only).
 - Add optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides on top of the auto `--level` / read-length shift policy. Unset keeps auto defaults; `SPRING2_MAX_REORDER_SHIFT=0` uncapped at `readlen/2`. Invalid values are ignored and logged.
 
 ### Changed

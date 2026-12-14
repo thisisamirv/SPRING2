@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare vendored library / host-tool VERSION.txt files to upstream.
+"""Compare vendored library / host-tool / test-support VERSION.txt files to upstream.
 
 Reads each tracked VERSION.txt file, queries GitHub for the latest release tag
 (or tip commit), and reports whether an update appears available.
@@ -87,15 +87,20 @@ CHECKS: tuple[Check, ...] = (
         "pthash",
         note="Post-v2.0.0 lambda/PHOBIC line; compare short SHA to master tip.",
     ),
-    Check(
-        "tools/host/ninja/VERSION.txt", "ninja-build/ninja", "release_tag", "ninja"
-    ),
+    Check("tools/host/ninja/VERSION.txt", "ninja-build/ninja", "release_tag", "ninja"),
     Check(
         "tools/host/nasm/VERSION.txt",
         "netwide-assembler/nasm",
         "tag",
         "nasm",
         note="Uses git tags (nasm-X.Y); Releases API is empty.",
+    ),
+    Check(
+        "tests/support/VERSION.txt",
+        "doctest/doctest",
+        "release_tag",
+        "doctest",
+        note="Single-header copy at tests/support/doctest.h.",
     ),
 )
 

@@ -1,7 +1,8 @@
 version: 2
-# Vendored C++ libraries and tools/host binaries are not Dependabot ecosystems.
-# They are checked monthly by .github/workflows/vendor-updates.yml via
-# tools/dev/check_vendor_versions.py against each VERSION.txt file.
+# Vendored C++ libraries, tools/host binaries, and tests/support/doctest are not
+# Dependabot ecosystems. They are checked monthly by
+# .github/workflows/vendor-updates.yml via tools/dev/check_vendor_versions.py
+# against each VERSION.txt file.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"

@@ -47,13 +47,13 @@ For Linux-only leak checking, the valgrind smoke entrypoint is:
 python tools/dev/smoke/valgrind_smoke.py
 ```
 
-To compare vendored library and `tools/host` `VERSION.txt` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
+To compare vendored library, `tools/host`, and `tests/support` (doctest) `VERSION.txt` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
 
 ```bash
 python tools/dev/check_vendor_versions.py
 ```
 
-Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it does not track the vendored C++ trees or host binaries.
+Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it does not track the vendored C++ trees, host binaries, or doctest.
 
 Run at least one build before linting so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
 
