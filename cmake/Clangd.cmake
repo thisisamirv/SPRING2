@@ -4,6 +4,12 @@
 # Editor integration (clangd)
 # =============================================================================
 
+option(
+    SPRING_WRITE_CLANGD
+    "Write a generated .clangd config into the source tree (gitignored)"
+    ON
+)
+
 # Emit a matching clangd configuration so editor diagnostics see the same
 # compiler include path and OpenMP flags as the CMake build.
 set(SPRING_CLANGD_FLAGS
@@ -40,12 +46,22 @@ set(CLANGD_CONTENT
     "CompileFlags:\n  Add: [${SPRING_CLANGD_FLAGS}, \"-Wno-empty-translation-unit\"]\n  Remove: [\"-Winvalid-pch\", \"-include\", \"-include-pch\"]\n---\nIf:\n  PathMatch: ['.*\\.(hpp|cpp|cc|cxx)$', 'src/.*\\.h$']\nCompileFlags:\n  Add: [\"-std=c++20\"]\n---\nIf:\n  PathMatch: .*\\.in$\nDiagnostics:\n  Suppress: '*'\n---\nIf:\n  PathMatch: vendor/.*\nDiagnostics:\n  UnusedIncludes: None\n  MissingIncludes: None\n"
 )
 
-if(EXISTS "${CMAKE_SOURCE_DIR}/.clangd")
-    file(READ "${CMAKE_SOURCE_DIR}/.clangd" EXISTING_CLANGD_CONTENT)
+# Always keep a build-tree copy (works on read-only source checkouts).
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/clangd")
+file(WRITE "${CMAKE_BINARY_DIR}/clangd/.clangd" "${CLANGD_CONTENT}")
+
+# Optionally mirror to the gitignored source-tree .clangd for editor discovery.
+# Disable with -DSPRING_WRITE_CLANGD=OFF on read-only trees.
+if(SPRING_WRITE_CLANGD)
+    set(EXISTING_CLANGD_CONTENT "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/.clangd")
+        file(READ "${CMAKE_SOURCE_DIR}/.clangd" EXISTING_CLANGD_CONTENT)
+    endif()
+    if(NOT CLANGD_CONTENT STREQUAL EXISTING_CLANGD_CONTENT)
+        file(WRITE "${CMAKE_SOURCE_DIR}/.clangd" "${CLANGD_CONTENT}")
+    endif()
 endif()
-if(NOT CLANGD_CONTENT STREQUAL EXISTING_CLANGD_CONTENT)
-    file(WRITE "${CMAKE_SOURCE_DIR}/.clangd" "${CLANGD_CONTENT}")
-endif()
+
 # Keep a workspace-stable compile_commands.json copy under out/clangd.
 # This avoids symlink permission/portability issues across platforms.
 if(

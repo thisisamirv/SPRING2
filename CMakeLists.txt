@@ -23,7 +23,6 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 include(ProjectSetup)
 include(Toolchain)
-include(Utilities)
 include(Compiler)
 include(OpenMP)
 include(HostTools)

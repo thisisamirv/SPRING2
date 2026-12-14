@@ -186,14 +186,8 @@ if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
         PRIVATE ${SPRING_LIBBSC_OPENMP_DEFINITIONS}
     )
 endif()
-check_symbol_exists(wcrtomb wchar.h HAVE_WCRTOMB)
-if(HAVE_WCRTOMB)
-    set(HAVE_WCRTOMB 1 CACHE INTERNAL "Have wcrtomb" FORCE)
-    message(
-        NOTICE
-        "Detected wcrtomb; enabling libarchive's preferred wide-character conversion path."
-    )
-endif()
+check_symbol_exists(wcrtomb wchar.h SPRING_HAVE_WCRTOMB)
+check_symbol_exists(wctomb wchar.h SPRING_HAVE_WCTOMB)
 
 set(LIBDEFLATE_BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
 set(LIBDEFLATE_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
@@ -208,3 +202,22 @@ add_vendor_subdirectory_no_install("${INDEXED_BZIP2_DIR}" "${CMAKE_BINARY_DIR}/i
 # Standard archive support via vendored libarchive.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 add_vendor_subdirectory_no_install("${LIBARCHIVE_DIR}" "${CMAKE_BINARY_DIR}/libarchive-build" EXCLUDE_FROM_ALL)
+
+# Vendored libarchive ships without a generated config.h feature set for
+# wchar conversion. Push the probe results onto archive_static so Unix builds
+# do not fall through to the ENOSYS stub in archive_string_append_from_wcs.
+if(TARGET archive_static)
+    if(SPRING_HAVE_WCRTOMB)
+        target_compile_definitions(archive_static PRIVATE HAVE_WCRTOMB=1)
+        message(
+            NOTICE
+            "Detected wcrtomb; enabling libarchive's preferred wide-character conversion path."
+        )
+    elseif(SPRING_HAVE_WCTOMB)
+        target_compile_definitions(archive_static PRIVATE HAVE_WCTOMB=1)
+        message(
+            NOTICE
+            "Detected wctomb; enabling libarchive wide-character conversion via wctomb."
+        )
+    endif()
+endif()

@@ -61,6 +61,7 @@ if(SPRING_ENABLE_FAST_LINKER)
     if(
         SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS
         AND NOT APPLE
+        AND NOT WIN32
         AND NOT SPRING_FAST_LINKER_FLAG
     )
         find_program(SPRING_LLD_PROGRAM NAMES ld.lld lld)
@@ -113,6 +114,13 @@ option(
     "Build with -msse4.1 (Maximum portability)"
     ON
 )
+if(spring_optimize_for_portability AND spring_optimize_for_native)
+    message(
+        WARNING
+        "Both spring_optimize_for_portability and spring_optimize_for_native are ON; "
+        "using portability (-msse4.1). Set -Dspring_optimize_for_portability=OFF to enable -march=native."
+    )
+endif()
 
 set(SPRING_X86_FAMILY FALSE)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i[3-6]86)$")

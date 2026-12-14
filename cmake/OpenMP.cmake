@@ -14,6 +14,12 @@ option(
     ON
 )
 
+option(
+    SPRING_DISABLE_OPENMP
+    "Build without OpenMP (not recommended; disables parallel compression paths)"
+    OFF
+)
+
 # OpenMP is required across Spring and several bundled compression components.
 if(
     WIN32
@@ -87,20 +93,11 @@ elseif(
     CMAKE_C_COMPILER_ID STREQUAL "MSVC"
     OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
 )
-    # MSVC ARM64 also ICEs in libbsc/libsais.c when LIBSAIS_OPENMP is enabled;
-    # SPRING_DISABLE_LIBBSC_OPENMP already defaults ON for all platforms.
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
-        message(
-            NOTICE
-            "Configuring OpenMP for MSVC ARM64 (libbsc/libsais OpenMP suppressed)"
-        )
-        set(OpenMP_RUNTIME_MSVC llvm)
-        set(SPRING_OPENMP_COMPONENTS C CXX)
-    else()
-        message(NOTICE "Configuring OpenMP for MSVC using the LLVM runtime")
-        set(OpenMP_RUNTIME_MSVC llvm)
-        set(SPRING_OPENMP_COMPONENTS C CXX)
-    endif()
+    # SPRING_DISABLE_LIBBSC_OPENMP already defaults ON (needed on MSVC ARM64
+    # where LIBSAIS_OPENMP ICEs, and for safe -t > 1 on all hosts).
+    message(NOTICE "Configuring OpenMP for MSVC using the LLVM runtime")
+    set(OpenMP_RUNTIME_MSVC llvm)
+    set(SPRING_OPENMP_COMPONENTS C CXX)
 elseif(
     WIN32
     AND (
@@ -186,7 +183,7 @@ if(NOT SPRING_DISABLE_OPENMP)
                 OpenMP::OpenMP_CXX
                 PROPERTIES
                 INTERFACE_COMPILE_OPTIONS
-                "${SPRING_OPENMP_MANUAL_COMPILE_FLAG}"
+                "$<$<COMPILE_LANGUAGE:C,CXX>:${SPRING_OPENMP_MANUAL_COMPILE_FLAG}>"
                 INTERFACE_LINK_LIBRARIES "${SPRING_OPENMP_MANUAL_LIBRARY}"
             )
         endif()
@@ -244,4 +241,5 @@ if(NOT SPRING_DISABLE_OPENMP)
 else()
     message(NOTICE "OpenMP disabled")
     set(SPRING_LIBBSC_OPENMP_DEFINITIONS "")
+    set(SPRING_OPENMP_INCLUDE_DIRS)
 endif()

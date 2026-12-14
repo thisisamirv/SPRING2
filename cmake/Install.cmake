@@ -99,7 +99,9 @@ if(SPRING_BUNDLE_RUNTIME_LIBS)
         )
     endif()
 
-    if(WIN32 AND NOT SPRING_STATIC_RUNTIMES)
+    # Include any remaining shared runtimes (notably OpenMP on MinGW/ClangCL
+    # even when libgcc/libstdc++ were linked statically).
+    if(WIN32)
         foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
             if(EXISTS "${_src}")
                 install(FILES "${_src}" DESTINATION ${CMAKE_INSTALL_BINDIR})

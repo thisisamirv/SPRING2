@@ -43,6 +43,12 @@ if(CMAKE_GENERATOR MATCHES "^Ninja")
     endif()
 
     if(CMAKE_MAKE_PROGRAM)
+        if(NOT EXISTS "${CMAKE_MAKE_PROGRAM}")
+            message(
+                FATAL_ERROR
+                "CMAKE_MAKE_PROGRAM does not exist: ${CMAKE_MAKE_PROGRAM}"
+            )
+        endif()
         file(
             REAL_PATH "${CMAKE_MAKE_PROGRAM}"
             SPRING_CONFIGURED_NINJA_EXECUTABLE_REAL

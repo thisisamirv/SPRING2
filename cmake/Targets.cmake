@@ -4,18 +4,6 @@
 # Target helper functions
 # =============================================================================
 
-# Convenience targets for repository development checks.
-function(add_dev_script_target target_name script_path)
-    if(EXISTS "${CMAKE_SOURCE_DIR}/${script_path}")
-        add_custom_target(
-            ${target_name}
-            COMMAND ${CMAKE_SOURCE_DIR}/${script_path}
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-            USES_TERMINAL
-        )
-    endif()
-endfunction()
-
 set(win_resources "")
 if(WIN32)
     set(win_resources "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc")
@@ -130,10 +118,6 @@ spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)
 
 if(WIN32)
-    target_compile_definitions(
-        spring2
-        PRIVATE IDOFILE_PATH_ROOT=".spring-idtmp/idoFile."
-    )
     # Merge UTF-8 activeCodePage into the linker-embedded app manifest so
     # narrow main() argv uses UTF-8 on Windows 10 1903+ (avoid embedding the
     # same RT_MANIFEST via .rc, which duplicates CMake's /MANIFEST:EMBED).
@@ -150,25 +134,33 @@ endif()
 # Windows runtime DLL bundling
 # =============================================================================
 
-if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    # Base GCC runtime set. OpenMP runtime is additionally resolved below from
-    # compiler/OpenMP metadata to support toolchain variations.
-    set(SPRING_RUNTIME_DLLS
-        libstdc++-6.dll
-        libgcc_s_seh-1.dll
-        libwinpthread-1.dll
+# Populated for install/copy even when some CRT pieces are statically linked.
+# OpenMP is often still a DLL on MinGW/ClangCL and must ship next to spring2.
+set(SPRING_RUNTIME_DLL_PATHS "")
+
+function(spring_library_implies_shared_dll lib_path out_var)
+    if(
+        lib_path MATCHES "\\.dll(\\.a)?$"
+        OR lib_path MATCHES "\\.so(\\.[0-9]+)*$"
+        OR lib_path MATCHES "\\.dylib$"
     )
+        set(${out_var} TRUE PARENT_SCOPE)
+    else()
+        set(${out_var} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
 
-    function(resolve_gcc_runtime_dll dll_name out_path)
-        get_filename_component(_gcc_bin_dir "${CMAKE_C_COMPILER}" DIRECTORY)
-        set(_candidate "${_gcc_bin_dir}/${dll_name}")
-        if(EXISTS "${_candidate}")
-            set(${out_path} "${_candidate}" PARENT_SCOPE)
-            return()
-        endif()
+function(spring_resolve_compiler_dll dll_name out_path)
+    get_filename_component(_compiler_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(_candidate "${_compiler_bin_dir}/${dll_name}")
+    if(EXISTS "${_candidate}")
+        set(${out_path} "${_candidate}" PARENT_SCOPE)
+        return()
+    endif()
 
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         execute_process(
-            COMMAND "${CMAKE_C_COMPILER}" -print-file-name=${dll_name}
+            COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${dll_name}
             OUTPUT_VARIABLE _print_path
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
@@ -181,60 +173,77 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             set(${out_path} "${_print_path}" PARENT_SCOPE)
             return()
         endif()
+    endif()
 
-        set(${out_path} "" PARENT_SCOPE)
-    endfunction()
+    set(${out_path} "" PARENT_SCOPE)
+endfunction()
 
-    function(resolve_openmp_runtime_dll out_path)
-        set(_openmp_candidates
-            libgomp-1.dll
-            libgomp.dll
-            libomp.dll
-            libomp-1.dll
-        )
+function(spring_resolve_openmp_runtime_dll out_path)
+    set(_openmp_candidates libgomp-1.dll libgomp.dll libomp.dll libomp-1.dll)
 
-        if(DEFINED OpenMP_CXX_LIB_NAMES)
-            foreach(_omp_name IN LISTS OpenMP_CXX_LIB_NAMES)
-                list(APPEND _openmp_candidates "lib${_omp_name}-1.dll")
-                list(APPEND _openmp_candidates "lib${_omp_name}.dll")
-            endforeach()
-        endif()
-        list(REMOVE_DUPLICATES _openmp_candidates)
-
-        foreach(_candidate IN LISTS _openmp_candidates)
-            resolve_gcc_runtime_dll("${_candidate}" _resolved)
-            if(_resolved)
-                set(${out_path} "${_resolved}" PARENT_SCOPE)
-                return()
-            endif()
+    if(DEFINED OpenMP_CXX_LIB_NAMES)
+        foreach(_omp_name IN LISTS OpenMP_CXX_LIB_NAMES)
+            list(APPEND _openmp_candidates "lib${_omp_name}-1.dll")
+            list(APPEND _openmp_candidates "lib${_omp_name}.dll")
+            list(APPEND _openmp_candidates "${_omp_name}.dll")
         endforeach()
+    endif()
+    list(REMOVE_DUPLICATES _openmp_candidates)
 
-        set(${out_path} "" PARENT_SCOPE)
-    endfunction()
+    # Prefer locating the DLL beside a known OpenMP link library.
+    set(_omp_lib_hints "")
+    if(DEFINED SPRING_OPENMP_MANUAL_LIBRARY AND SPRING_OPENMP_MANUAL_LIBRARY)
+        list(APPEND _omp_lib_hints "${SPRING_OPENMP_MANUAL_LIBRARY}")
+    endif()
+    if(DEFINED OpenMP_CXX_LIBRARIES)
+        list(APPEND _omp_lib_hints ${OpenMP_CXX_LIBRARIES})
+    endif()
+    if(DEFINED OpenMP_omp_LIBRARY)
+        list(APPEND _omp_lib_hints "${OpenMP_omp_LIBRARY}")
+    endif()
+    if(DEFINED OpenMP_gomp_LIBRARY)
+        list(APPEND _omp_lib_hints "${OpenMP_gomp_LIBRARY}")
+    endif()
 
-    set(SPRING_RUNTIME_DLL_PATHS)
-    foreach(_dll IN LISTS SPRING_RUNTIME_DLLS)
-        resolve_gcc_runtime_dll("${_dll}" _resolved_dll_path)
-        if(_resolved_dll_path)
-            list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_dll_path}")
-        else()
-            message(NOTICE "SPRING: runtime DLL ${_dll} not found for bundling")
+    foreach(_hint IN LISTS _omp_lib_hints)
+        if(NOT _hint OR NOT EXISTS "${_hint}")
+            continue()
+        endif()
+        spring_library_implies_shared_dll("${_hint}" _hint_shared)
+        if(NOT _hint_shared AND NOT _hint MATCHES "\\.lib$")
+            # Static .a with no DLL dependency.
+            continue()
+        endif()
+        get_filename_component(_hint_dir "${_hint}" DIRECTORY)
+        foreach(_cand IN LISTS _openmp_candidates)
+            foreach(_subdir IN ITEMS "" "/../bin" "/bin")
+                set(_cand_path "${_hint_dir}${_subdir}/${_cand}")
+                if(EXISTS "${_cand_path}")
+                    file(REAL_PATH "${_cand_path}" _cand_real)
+                    set(${out_path} "${_cand_real}" PARENT_SCOPE)
+                    return()
+                endif()
+            endforeach()
+        endforeach()
+    endforeach()
+
+    foreach(_candidate IN LISTS _openmp_candidates)
+        spring_resolve_compiler_dll("${_candidate}" _resolved)
+        if(_resolved)
+            set(${out_path} "${_resolved}" PARENT_SCOPE)
+            return()
         endif()
     endforeach()
 
-    resolve_openmp_runtime_dll(_resolved_openmp_runtime)
-    if(_resolved_openmp_runtime)
-        list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_openmp_runtime}")
-    else()
-        message(NOTICE "SPRING: OpenMP runtime DLL not found for bundling")
-    endif()
-    list(REMOVE_DUPLICATES SPRING_RUNTIME_DLL_PATHS)
+    set(${out_path} "" PARENT_SCOPE)
+endfunction()
 
+if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     if(SPRING_STATIC_RUNTIMES)
-        message(NOTICE "SPRING: linking libgcc/libstdc++/libgomp statically")
+        message(NOTICE "SPRING: linking libgcc/libstdc++ statically")
         # Match the option text: static libgcc/libstdc++, not a fully static
-        # binary (-static). libgomp is already resolved as a static archive
-        # via OpenMP::OpenMP_CXX on this toolchain.
+        # binary (-static). OpenMP may still be a DLL on shared MinGW toolchains;
+        # that DLL is resolved and bundled below when present.
         target_link_options(
             spring2
             PRIVATE
@@ -242,25 +251,87 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             -static-libstdc++
         )
     else()
-        # Convenience target to copy commonly required GCC runtime DLLs for
-        # all distributed Windows binaries.
-        add_custom_target(
-            copy_runtime_dlls
-            ALL
-            COMMENT "Copying GCC runtime DLLs next to spring2 executable"
+        set(_spring_gcc_runtime_dlls
+            libstdc++-6.dll
+            libgcc_s_seh-1.dll
+            libwinpthread-1.dll
         )
-        add_dependencies(copy_runtime_dlls spring2)
-        foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
-            get_filename_component(_dll "${_src}" NAME)
-            if(EXISTS "${_src}")
-                add_custom_command(
-                    TARGET copy_runtime_dlls
-                    POST_BUILD
-                    COMMAND
-                    ${CMAKE_COMMAND} -E copy_if_different "${_src}"
-                    "$<TARGET_FILE_DIR:spring2>/${_dll}"
-                )
+        foreach(_dll IN LISTS _spring_gcc_runtime_dlls)
+            spring_resolve_compiler_dll("${_dll}" _resolved_dll_path)
+            if(_resolved_dll_path)
+                list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_dll_path}")
+            else()
+                message(NOTICE "SPRING: runtime DLL ${_dll} not found for bundling")
             endif()
         endforeach()
     endif()
+endif()
+
+if(WIN32 AND NOT SPRING_DISABLE_OPENMP)
+    # Detect whether OpenMP was linked as a static archive (.a) or needs a DLL.
+    set(_spring_openmp_needs_dll FALSE)
+    set(_spring_openmp_link_libs "")
+    if(DEFINED SPRING_OPENMP_MANUAL_LIBRARY AND SPRING_OPENMP_MANUAL_LIBRARY)
+        list(APPEND _spring_openmp_link_libs "${SPRING_OPENMP_MANUAL_LIBRARY}")
+    endif()
+    if(DEFINED OpenMP_gomp_LIBRARY)
+        list(APPEND _spring_openmp_link_libs "${OpenMP_gomp_LIBRARY}")
+    endif()
+    if(DEFINED OpenMP_omp_LIBRARY)
+        list(APPEND _spring_openmp_link_libs "${OpenMP_omp_LIBRARY}")
+    endif()
+    if(DEFINED OpenMP_CXX_LIBRARIES)
+        list(APPEND _spring_openmp_link_libs ${OpenMP_CXX_LIBRARIES})
+    endif()
+
+    if(_spring_openmp_link_libs)
+        foreach(_omp_lib IN LISTS _spring_openmp_link_libs)
+            spring_library_implies_shared_dll("${_omp_lib}" _omp_shared)
+            if(_omp_shared OR _omp_lib MATCHES "\\.lib$")
+                set(_spring_openmp_needs_dll TRUE)
+                break()
+            endif()
+        endforeach()
+    else()
+        # No library metadata (unusual); try to find a DLL anyway for bundling.
+        set(_spring_openmp_needs_dll TRUE)
+    endif()
+
+    if(_spring_openmp_needs_dll)
+        spring_resolve_openmp_runtime_dll(_resolved_openmp_runtime)
+        if(_resolved_openmp_runtime)
+            list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_openmp_runtime}")
+            message(NOTICE "SPRING: bundling OpenMP runtime ${_resolved_openmp_runtime}")
+        else()
+            message(
+                WARNING
+                "SPRING: OpenMP appears to require a shared runtime DLL, but none was found for bundling"
+            )
+        endif()
+    else()
+        message(NOTICE "SPRING: OpenMP linked as a static archive; no OpenMP DLL to bundle")
+    endif()
+endif()
+
+list(REMOVE_DUPLICATES SPRING_RUNTIME_DLL_PATHS)
+
+if(WIN32 AND SPRING_RUNTIME_DLL_PATHS)
+    add_custom_target(
+        copy_runtime_dlls
+        ALL
+        COMMENT "Copying runtime DLLs next to spring2 executable"
+    )
+    add_dependencies(copy_runtime_dlls spring2)
+    foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
+        get_filename_component(_dll "${_src}" NAME)
+        if(EXISTS "${_src}")
+            add_custom_command(
+                TARGET copy_runtime_dlls
+                POST_BUILD
+                COMMAND
+                ${CMAKE_COMMAND} -E copy_if_different "${_src}"
+                "$<TARGET_FILE_DIR:spring2>/${_dll}"
+            )
+        endif()
+    endforeach()
 endif()
