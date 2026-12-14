@@ -145,7 +145,7 @@ That same `out/build` tree is also the default source for `out/clangd/compile_co
 - **Unit Tests**: `tests/unit/*.cpp` (Split by low-level helpers and assay detection behavior).
 - **Integration Tests**: `tests/integration/*.cpp` (Split by archive integrity, reader behavior, assay workflows, and grouped archive scenarios).
 - **Smoke Tests**: `tests/smoke/*.cpp` (Split C++ CLI behavioral validation executed through the `smoke-tests` binary).
-- **Determinism**: `tests/smoke/determinism_smoke_tests.cpp` asserts bit-identical dual compress for short-read (`test_3`) and long-read (`sample.fastq`) paths at `-t 1` and multi-thread, and that short-read multi-thread decompresses to the same mates as `-t 1`.
+- **Determinism**: `tests/smoke/cli_smoke_tests.cpp` (determinism cases) asserts bit-identical dual compress for short-read (`test_3`) and long-read (`sample.fastq`) paths at `-t 1` and multi-thread, and that short-read multi-thread decompresses to the same mates as `-t 1`.
 
 ### Archive Metadata Version Compatibility
 
@@ -162,9 +162,9 @@ There are three layers to keep straight:
 2. **Creator semver** stored in metadata (`1.0`–`1.4` supported; `2.0.0` rejected).
 3. **Container side-cars** (`integrity.meta` / `bundle.meta` version strings). Absence of `integrity.meta` warns and skips; unknown side-car versions must fail closed.
 
-**Parser coverage** lives in `tests/unit/archive_metadata_version_unit_tests.cpp`. Update that test first when metadata layout, version parsing, preview version reporting, or decompression routing changes.
+**Parser coverage** lives in `tests/unit/archive_unit_tests.cpp` (metadata/version cases). Update that test first when metadata layout, version parsing, preview version reporting, or decompression routing changes.
 
-**End-to-end decompress coverage** lives in `tests/data/compat/` and `tests/integration/compat_archive_integration_tests.cpp`. The TSV manifest lists frozen archives (`compat/legacy/*.spring` for original Spring, plus assay-named SPRING2 `compat/<version>/{dna_*,bisulfite_*,sc_atac,sc_rna,sc_bisulfite_*}.sp`) and the checks to run (`decompress`, `preview`, `audit`, `reader`). Keep that harness as the single place for historical archive round-trips. Mint a new SPRING2 golden set before tagging a release:
+**End-to-end decompress coverage** lives in `tests/data/compat/` and `tests/integration/archive_integration_tests.cpp` (compat harness cases). The TSV manifest lists frozen archives (`compat/legacy/*.spring` for original Spring, plus assay-named SPRING2 `compat/<version>/{dna_*,bisulfite_*,sc_atac,sc_rna,sc_bisulfite_*}.sp`) and the checks to run (`decompress`, `preview`, `audit`, `reader`). Keep that harness as the single place for historical archive round-trips. Mint a new SPRING2 golden set before tagging a release:
 
 ```bash
 python tools/dev/mint_compat_fixtures.py --spring2 path/to/spring2

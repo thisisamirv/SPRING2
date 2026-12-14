@@ -1,11 +1,136 @@
-#include "../support/doctest.h"
-
+// Merged unit tests. Sources: archive_integrity_unit_tests.cpp,
+// archive_metadata_version_unit_tests.cpp, bundle_manifest_unit_tests.cpp
+#include "../../src/common/archive_integrity.h"
+#include "../../src/common/bundle_manifest.h"
 #include "../../src/common/params.h"
+#include "../../src/common/sha256.h"
 #include "../../src/workflow/workflow_internal.h"
-
+#include "../support/doctest.h"
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <vector>
+
+// --- from archive_integrity_unit_tests.cpp ---
+
+using spring::archive_integrity_status;
+using spring::sha256_digest;
+using spring::tar_archive_source;
+
+TEST_CASE("SHA-256 matches NIST empty and abc digests") {
+  CHECK(spring::sha256_to_hex(spring::sha256_bytes("")) ==
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  CHECK(spring::sha256_to_hex(spring::sha256_bytes("abc")) ==
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+TEST_CASE("SHA-256 hex round-trip") {
+  const sha256_digest digest = spring::sha256_bytes("spring2");
+  const std::string hex = spring::sha256_to_hex(digest);
+  sha256_digest parsed{};
+  REQUIRE(spring::sha256_from_hex(hex, parsed));
+  CHECK(parsed == digest);
+  CHECK_FALSE(spring::sha256_from_hex("zz", parsed));
+  CHECK_FALSE(spring::sha256_from_hex(hex.substr(0, 63), parsed));
+}
+
+TEST_CASE("integrity.meta serialize/parse and root of sorted digests") {
+  std::unordered_map<std::string, std::string> members = {
+      {"z.bin", "zzz"},
+      {"a.bin", "aaa"},
+      {"m.bin", "mmm"},
+  };
+  const spring::archive_integrity_manifest built =
+      spring::build_integrity_manifest_from_memory(members);
+  REQUIRE(built.members.size() == 3);
+  CHECK(built.members[0].path == "a.bin");
+  CHECK(built.members[1].path == "m.bin");
+  CHECK(built.members[2].path == "z.bin");
+  CHECK(built.root == spring::compute_integrity_root(built.members));
+
+  const std::string text = spring::serialize_integrity_manifest(built);
+  const spring::archive_integrity_manifest parsed =
+      spring::parse_integrity_manifest(text);
+  CHECK(parsed.version == spring::kIntegrityManifestVersion);
+  CHECK(parsed.root == built.root);
+  REQUIRE(parsed.members.size() == built.members.size());
+  for (size_t i = 0; i < parsed.members.size(); ++i) {
+    CHECK(parsed.members[i].path == built.members[i].path);
+    CHECK(parsed.members[i].digest == built.members[i].digest);
+  }
+}
+
+TEST_CASE("append_integrity_manifest_to_sources then verify") {
+  std::vector<tar_archive_source> sources = {
+      {.archive_path = "cp.bin",
+       .disk_path = std::string(),
+       .contents = "params",
+       .from_memory = true},
+      {.archive_path = "read_seq.bin",
+       .disk_path = std::string(),
+       .contents = "ACGT",
+       .from_memory = true},
+  };
+  spring::append_integrity_manifest_to_sources(sources);
+  REQUIRE(sources.size() == 3);
+  CHECK(sources.back().archive_path == spring::kIntegrityManifestName);
+  CHECK(sources.back().from_memory);
+
+  std::unordered_map<std::string, std::string> files;
+  for (const tar_archive_source &source : sources) {
+    files[source.archive_path] = source.contents;
+  }
+
+  const spring::archive_integrity_result ok =
+      spring::verify_archive_integrity(files);
+  CHECK(ok.status == archive_integrity_status::verified);
+  CHECK(ok.detail.find("members=2") != std::string::npos);
+
+  files["read_seq.bin"] = "ACGG";
+  const spring::archive_integrity_result bad =
+      spring::verify_archive_integrity(files);
+  CHECK(bad.status == archive_integrity_status::mismatch);
+  CHECK(bad.detail.find("read_seq.bin") != std::string::npos);
+}
+
+TEST_CASE("verify_archive_integrity skips legacy archives without manifest") {
+  std::unordered_map<std::string, std::string> files = {
+      {"cp.bin", "x"},
+  };
+  const spring::archive_integrity_result result =
+      spring::verify_archive_integrity(files);
+  CHECK(result.status == archive_integrity_status::skipped_absent);
+}
+
+TEST_CASE("verify_archive_integrity rejects undeclared members") {
+  std::unordered_map<std::string, std::string> members = {
+      {"a.bin", "a"},
+  };
+  const spring::archive_integrity_manifest manifest =
+      spring::build_integrity_manifest_from_memory(members);
+  std::unordered_map<std::string, std::string> files = members;
+  files[spring::kIntegrityManifestName] =
+      spring::serialize_integrity_manifest(manifest);
+  files["extra.bin"] = "sneaky";
+
+  const spring::archive_integrity_result result =
+      spring::verify_archive_integrity(files);
+  CHECK(result.status == archive_integrity_status::mismatch);
+  CHECK(result.detail.find("extra.bin") != std::string::npos);
+}
+
+TEST_CASE("parse_integrity_manifest rejects bad root") {
+  const std::string bad =
+      "version=SPRING2_INTEGRITY_V1\n"
+      "root=0000000000000000000000000000000000000000000000000000000000000000\n"
+      "member=a.bin\t" +
+      spring::sha256_to_hex(spring::sha256_bytes("a")) + "\n";
+  CHECK_THROWS_AS(spring::parse_integrity_manifest(bad), std::runtime_error);
+}
+
+// --- from archive_metadata_version_unit_tests.cpp ---
 
 namespace {
 
@@ -452,4 +577,70 @@ TEST_CASE("Legacy Spring raw metadata is detected") {
   CHECK(plan.is_legacy_spring);
   CHECK(plan.is_v1_0_0_rc1 == false);
   CHECK(spring::archive_decompression_route_name(plan) == "legacy spring");
+}
+
+// --- from bundle_manifest_unit_tests.cpp ---
+
+using spring::bundle_manifest;
+
+TEST_CASE("bundle_manifest serializes aliased R3 mate digests") {
+  bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.has_r3 = true;
+  manifest.read3_alias_source = "R1";
+  manifest.read3_alias_digests_present = true;
+  manifest.read3_alias_sequence_crc = 11;
+  manifest.read3_alias_quality_crc = 22;
+  manifest.read3_alias_id_crc = 33;
+  manifest.r1_name = "r1.fastq";
+  manifest.r2_name = "r2.fastq";
+  manifest.r3_name = "r3.fastq";
+
+  const std::string text = spring::serialize_bundle_manifest(manifest);
+  CHECK(text.find("read3_alias_digests=1") != std::string::npos);
+  CHECK(text.find("read3_alias_sequence_crc=11") != std::string::npos);
+
+  const bundle_manifest parsed = spring::read_bundle_manifest_from_string(text);
+  CHECK(parsed.read3_alias_source == "R1");
+  CHECK(parsed.read3_alias_digests_present);
+  CHECK(parsed.read3_alias_sequence_crc == 11);
+  CHECK(parsed.read3_alias_quality_crc == 22);
+  CHECK(parsed.read3_alias_id_crc == 33);
+}
+
+TEST_CASE("bundle_manifest rejects incomplete aliased R3 digests") {
+  const std::string text = "version=SPRING2_BUNDLE_V1\n"
+                           "read_archive=reads.sp\n"
+                           "has_r3=1\n"
+                           "read3_archive=\n"
+                           "read3_alias_source=R1\n"
+                           "read3_alias_digests=1\n"
+                           "read3_alias_sequence_crc=1\n"
+                           "has_index=0\n"
+                           "index_archive=\n"
+                           "has_i2=0\n"
+                           "r1_name=r1.fastq\n"
+                           "r2_name=r2.fastq\n"
+                           "r3_name=r3.fastq\n"
+                           "i1_name=\n"
+                           "i2_name=\n";
+  CHECK_THROWS_AS(spring::read_bundle_manifest_from_string(text),
+                  std::runtime_error);
+}
+
+TEST_CASE("verify_read3_alias_binding fails audit when mate digests absent") {
+  bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.has_r3 = true;
+  manifest.read3_alias_source = "R1";
+  manifest.read3_alias_digests_present = false;
+  manifest.r1_name = "r1.fastq";
+  manifest.r2_name = "r2.fastq";
+  manifest.r3_name = "r3.fastq";
+
+  CHECK_THROWS_AS(spring::verify_read3_alias_binding(manifest, "not-a-tar",
+                                                     /*require_digests=*/true),
+                  std::runtime_error);
 }

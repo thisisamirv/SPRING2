@@ -13,26 +13,14 @@ endif()
 enable_testing()
 set(unit_test_sources
     tests/unit/unit_tests.cpp
-    tests/unit/dna_parse_unit_tests.cpp
-    tests/unit/assay_detector_unit_tests.cpp
-    tests/unit/assay_detector_real_data_unit_tests.cpp
-    tests/unit/assay_atac_strip_unit_tests.cpp
-    tests/unit/assay_bisulfite_unit_tests.cpp
-    tests/unit/assay_sc_rna_cb_strip_unit_tests.cpp
-    tests/unit/compression_storage_plan_unit_tests.cpp
-    tests/unit/archive_metadata_version_unit_tests.cpp
-    tests/unit/archive_integrity_unit_tests.cpp
-    tests/unit/bundle_manifest_unit_tests.cpp
-    tests/unit/common_io_hardening_unit_tests.cpp
-    tests/unit/gzip_preprocess_progress_unit_tests.cpp
-    tests/unit/disk_path_memory_reduction_unit_tests.cpp
-    tests/unit/reorder_performance_unit_tests.cpp
-    tests/unit/bucket_offset_scan_unit_tests.cpp
-    tests/unit/decompress_archive_io_unit_tests.cpp
+    tests/unit/assay_unit_tests.cpp
+    tests/unit/archive_unit_tests.cpp
+    tests/unit/reorder_unit_tests.cpp
+    tests/unit/workflow_unit_tests.cpp
+    tests/unit/common_unit_tests.cpp
+    tests/unit/preprocess_unit_tests.cpp
     tests/unit/encoder_unit_tests.cpp
-    tests/unit/preprocess_artifacts_unit_tests.cpp
-    tests/unit/reorder_quality_id_unit_tests.cpp
-    tests/unit/workflow_hardening_unit_tests.cpp
+    tests/unit/decompress_archive_io_unit_tests.cpp
 )
 
 add_executable(unit-tests ${unit_test_sources} ${core_source_files})
@@ -55,12 +43,8 @@ set(integration_test_sources
     tests/integration/integration_tests.cpp
     tests/integration/integration_test_support.cpp
     tests/integration/archive_integration_tests.cpp
-    tests/integration/compat_archive_integration_tests.cpp
-    tests/integration/reader_integration_tests.cpp
-    tests/integration/storage_path_integration_tests.cpp
-    tests/integration/workflow_metadata_integration_tests.cpp
     tests/integration/assay_integration_tests.cpp
-    tests/integration/grouped_archive_integration_tests.cpp
+    tests/integration/workflow_integration_tests.cpp
 )
 add_executable(
     integration-tests
@@ -89,11 +73,8 @@ add_test(NAME integration_tests COMMAND integration-tests)
 set(smoke_test_sources
     tests/smoke/smoke_tests.cpp
     tests/smoke/smoke_test_support.cpp
-    tests/smoke/basic_roundtrip_smoke_tests.cpp
-    tests/smoke/grouped_roundtrip_smoke_tests.cpp
-    tests/smoke/gzip_roundtrip_smoke_tests.cpp
-    tests/smoke/cli_mode_smoke_tests.cpp
-    tests/smoke/determinism_smoke_tests.cpp
+    tests/smoke/roundtrip_smoke_tests.cpp
+    tests/smoke/cli_smoke_tests.cpp
 )
 add_executable(smoke-tests ${smoke_test_sources})
 add_dependencies(smoke-tests spring2)

@@ -1,0 +1,250 @@
+// Merged unit tests. Sources: workflow_hardening_unit_tests.cpp,
+// compression_storage_plan_unit_tests.cpp,
+// disk_path_memory_reduction_unit_tests.cpp
+#include "../../src/common/params.h"
+#include "../../src/workflow/workflow_internal.h"
+#include "../support/doctest.h"
+#include "compression_dispatch.h"
+#include "workflow_api.h"
+#include "workflow_internal.h"
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+
+// --- from workflow_hardening_unit_tests.cpp ---
+
+using namespace spring;
+
+namespace {
+
+std::filesystem::path write_temp_file(const std::string &name,
+                                      const std::string &contents) {
+  const auto path =
+      std::filesystem::temp_directory_path() / ("spring2_wf_" + name);
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << contents;
+  out.close();
+  return path;
+}
+
+} // namespace
+
+TEST_CASE("detect_input_format_from_content rejects truncated @ FASTQ") {
+  const auto path = write_temp_file("trunc.fastq", "@read1\nACGT\n");
+  bool detected = false;
+  CHECK_THROWS_AS(detect_input_format_from_content(path.string(), detected),
+                  std::runtime_error);
+  std::filesystem::remove(path);
+
+  const auto ok = write_temp_file("ok.fastq", "@read1\nACGT\n+\nIIII\n");
+  CHECK(detect_input_format_from_content(ok.string(), detected) ==
+        input_record_format::fastq);
+  CHECK(detected);
+  std::filesystem::remove(ok);
+
+  const auto fasta = write_temp_file("ok.fasta", ">read1\nACGT\n");
+  CHECK(detect_input_format_from_content(fasta.string(), detected) ==
+        input_record_format::fasta);
+  std::filesystem::remove(fasta);
+}
+
+TEST_CASE("rounded_bitset_size rejects zero encoded bits") {
+  CHECK_THROWS_AS((void)rounded_bitset_size(0), std::runtime_error);
+  CHECK(rounded_bitset_size(1) == 64);
+  CHECK(rounded_bitset_size(64) == 64);
+  CHECK(rounded_bitset_size(65) == 128);
+}
+
+TEST_CASE("compress rejects non-positive threads and out-of-range levels") {
+  CompressOptions options;
+  options.input_paths = {"missing.fastq"};
+  options.output_paths = {"out.sp"};
+  options.num_threads = 0;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
+
+  options.num_threads = 1;
+  options.compression_level = 0;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
+
+  options.compression_level = 10;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
+}
+
+// --- from compression_storage_plan_unit_tests.cpp ---
+
+namespace {
+
+std::string sample_asset_path(const std::string &name) {
+#ifdef UNIT_TEST_ASSET_DIR
+  return (std::filesystem::path(UNIT_TEST_ASSET_DIR) / name).generic_string();
+#else
+  return (std::filesystem::path("..") / ".." / "data" / "samples" / name)
+      .generic_string();
+#endif
+}
+
+double bytes_to_gib(const uint64_t bytes) {
+  return static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+}
+
+} // namespace
+
+TEST_CASE("Compression storage plan uses peak intermediate memory margin") {
+  const spring::string_list input_paths = {sample_asset_path("test_1.fastq")};
+  const spring::compression_storage_plan baseline_plan =
+      spring::build_compression_storage_plan(input_paths, 1024.0);
+
+  CHECK(baseline_plan.estimated_input_bytes > 0);
+  CHECK(baseline_plan.estimated_peak_intermediate_bytes >
+        baseline_plan.estimated_input_bytes);
+  CHECK(baseline_plan.safety_margin_bytes > 0);
+  CHECK(baseline_plan.required_peak_memory_bytes >
+        baseline_plan.estimated_peak_intermediate_bytes);
+
+  const uint64_t one_mebibyte = 1024ULL * 1024ULL;
+  REQUIRE(baseline_plan.required_peak_memory_bytes > one_mebibyte);
+
+  const spring::compression_storage_plan below_threshold_plan =
+      spring::build_compression_storage_plan(
+          input_paths, bytes_to_gib(baseline_plan.required_peak_memory_bytes -
+                                    one_mebibyte));
+  CHECK(below_threshold_plan.selected_path ==
+        spring::compression_storage_path::disk_path);
+
+  const spring::compression_storage_plan above_threshold_plan =
+      spring::build_compression_storage_plan(
+          input_paths, bytes_to_gib(baseline_plan.required_peak_memory_bytes +
+                                    one_mebibyte));
+  CHECK(above_threshold_plan.selected_path ==
+        spring::compression_storage_path::memory_path);
+}
+
+TEST_CASE("Compression storage route override bypasses auto planner") {
+  const spring::string_list input_paths = {sample_asset_path("test_1.fastq")};
+  const spring::compression_storage_plan tiny_budget_memory =
+      spring::build_compression_storage_plan(
+          input_paths, 0.00001, spring::CompressionStorageRoute::memory);
+  CHECK(tiny_budget_memory.selected_path ==
+        spring::compression_storage_path::memory_path);
+
+  const spring::compression_storage_plan huge_budget_disk =
+      spring::build_compression_storage_plan(
+          input_paths, 1024.0, spring::CompressionStorageRoute::disk);
+  CHECK(huge_budget_disk.selected_path ==
+        spring::compression_storage_path::disk_path);
+}
+
+TEST_CASE("Compression workspace dir honors --tmp-dir/-w override") {
+  const std::filesystem::path archive = "outdir/sample.sp";
+  const auto default_work =
+      spring::resolve_compression_workspace_dir(archive, "", ".work-tmp");
+  CHECK(default_work == std::filesystem::path("outdir/sample.sp.work-tmp"));
+
+  const auto overridden = spring::resolve_compression_workspace_dir(
+      archive, "/dev/shm", ".work-tmp");
+  CHECK(overridden == std::filesystem::path("/dev/shm/sample.sp.work-tmp"));
+
+  const auto grouped = spring::resolve_compression_workspace_dir(
+      archive, "/tmp/spring-work", ".grouped-tmp");
+  CHECK(grouped ==
+        std::filesystem::path("/tmp/spring-work/sample.sp.grouped-tmp"));
+}
+
+// --- from disk_path_memory_reduction_unit_tests.cpp ---
+
+namespace {
+
+// Replicate the constants from compression_workflow.cpp so the tests verify
+// the same arithmetic without creating a build dependency on that TU.
+constexpr uint64_t kExternalMphfBytesPerKey = 40;
+constexpr uint64_t kBytesPerEncoderThread = 4ULL << 30; // 4 GiB
+
+// Replicates the disk-space estimate formula from compress_standard.
+uint64_t estimate_external_mphf_disk_bytes(uint64_t total_clean_reads) {
+  return total_clean_reads * kExternalMphfBytesPerKey;
+}
+
+// Replicates the thread-capping formula from compress_standard
+// (compression_workflow.cpp): unknown RAM budget falls back to 1 thread.
+int compute_safe_thread_count(uint64_t available_memory_bytes,
+                              int current_threads) {
+  const uint64_t thread_budget =
+      available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
+  const int safe =
+      thread_budget > 0
+          ? static_cast<int>(
+                std::max(uint64_t{1}, thread_budget / kBytesPerEncoderThread))
+          : 1;
+  return safe < current_threads ? safe : current_threads;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// External-memory MPHF: disk-space estimate
+// ---------------------------------------------------------------------------
+
+TEST_CASE("External MPHF disk estimate scales linearly with read count") {
+  // 1 billion reads → 40 bytes each → 40 GB
+  CHECK(estimate_external_mphf_disk_bytes(1'000'000'000ULL) ==
+        40'000'000'000ULL);
+  // 500 million reads → 20 GB
+  CHECK(estimate_external_mphf_disk_bytes(500'000'000ULL) == 20'000'000'000ULL);
+  // Zero reads → zero bytes (no MPHF to build)
+  CHECK(estimate_external_mphf_disk_bytes(0) == 0);
+}
+
+TEST_CASE("External MPHF is selected when disk estimate is met") {
+  // If 100 GiB (107,374,182,400 bytes) is available, and 500M reads need
+  // 20 GB, external MPHF should be selected (20 GB < 107 GB).
+  const uint64_t available = 100ULL * 1024 * 1024 * 1024;
+  const uint64_t needed = estimate_external_mphf_disk_bytes(500'000'000ULL);
+  CHECK(available >= needed);
+}
+
+TEST_CASE("External MPHF is skipped when disk estimate is not met") {
+  // If only 10 GiB is free but 1B reads need 40 GB, external MPHF must not
+  // be selected.
+  const uint64_t available = 10ULL * 1024 * 1024 * 1024;
+  const uint64_t needed = estimate_external_mphf_disk_bytes(1'000'000'000ULL);
+  CHECK(available < needed);
+}
+
+// ---------------------------------------------------------------------------
+// Thread-count capping formula
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Thread count capping is proportional to available memory") {
+  // 100 GiB available → budget = 50 GiB → 50/4 = 12 threads
+  CHECK(compute_safe_thread_count(100ULL << 30, 20) == 12);
+  // 32 GiB available → budget = 16 GiB → 16/4 = 4 threads
+  CHECK(compute_safe_thread_count(32ULL << 30, 20) == 4);
+  // 8 GiB available → budget = 4 GiB → 4/4 = 1 thread
+  CHECK(compute_safe_thread_count(8ULL << 30, 20) == 1);
+}
+
+TEST_CASE("Thread count capping never goes below 1") {
+  // Even with a tiny memory budget, safe_threads >= 1.
+  CHECK(compute_safe_thread_count(1ULL << 20, 16) == 1); // 1 MiB available
+  // Unknown/zero RAM budget must not leave the requested thread count uncapped.
+  CHECK(compute_safe_thread_count(0, 8) == 1);
+}
+
+TEST_CASE("Thread count capping does not increase above current thread count") {
+  // If available memory would allow more threads than currently requested,
+  // the cap must not increase the count.
+  CHECK(compute_safe_thread_count(512ULL << 30, 4) == 4); // 512 GiB, 4 threads
+}
+
+// ---------------------------------------------------------------------------
+// EncodingConfig new fields
+// ---------------------------------------------------------------------------
+
+TEST_CASE("EncodingConfig use_external_mphf defaults to false") {
+  const spring::compression_params cp{};
+  CHECK(!cp.encoding.use_external_mphf);
+  CHECK(cp.encoding.mphf_tmp_dir.empty());
+}

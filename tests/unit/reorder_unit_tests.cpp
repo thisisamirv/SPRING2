@@ -1,14 +1,23 @@
-// Unit tests for reorder shift policy (read length + compression level) and
-// optional SPRING2_* environment overrides. Calls
-// compute_reorder_shift_settings — the same helper as reorder_main.
-
-#include "../support/doctest.h"
-
+// Merged unit tests. Sources: reorder_performance_unit_tests.cpp,
+// reorder_quality_id_unit_tests.cpp, bucket_offset_scan_unit_tests.cpp
+#include "../../src/common/bitset_dictionary.h"
 #include "../../src/reorder/reorder_chunk_config.h"
 #include "../../src/reorder/reorder_shift_config.h"
-
+#include "../support/doctest.h"
+#include "bitset_dictionary.h"
+#include "params.h"
+#include "quality_id_reordering.h"
+#include "read_reordering_impl.h"
+#include <array>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// --- from reorder_performance_unit_tests.cpp ---
 
 namespace {
 
@@ -302,4 +311,225 @@ TEST_CASE("Progress log interval resets after each log emission") {
 
   const auto check_90s = fire_time + seconds(90);
   CHECK_FALSE((check_90s - last_log_ts) >= seconds(60));
+}
+
+// --- from reorder_quality_id_unit_tests.cpp ---
+
+using namespace spring;
+using namespace spring::quality_id_detail;
+
+TEST_CASE("compute_batch_size handles empty inputs") {
+  CHECK(compute_batch_size(0, 100) == 0);
+  CHECK(compute_batch_size(10, 0) == 0);
+  CHECK(compute_batch_size(1, 100) == 100);
+  CHECK(compute_batch_size(101, 100) == 200);
+}
+
+TEST_CASE("generate_order_se rejects incomplete and duplicate permutations") {
+  std::vector<uint32_t> order = {0, 1, 2};
+  std::vector<uint32_t> positions(3);
+  generate_order_se(order, positions, 3);
+  CHECK(positions[0] == 0);
+  CHECK(positions[1] == 1);
+  CHECK(positions[2] == 2);
+
+  std::vector<uint32_t> incomplete = {0, 1}; // missing spot 2
+  CHECK_THROWS_AS(generate_order_se(incomplete, positions, 3),
+                  std::runtime_error);
+
+  std::vector<uint32_t> dup = {0, 0, 1};
+  CHECK_THROWS_AS(generate_order_se(dup, positions, 3), std::runtime_error);
+}
+
+TEST_CASE("generate_order_pe rejects incomplete R1 spot maps") {
+  // num_reads=4 → 2 spots; entries are absolute orders, R1 spots are < 2.
+  std::vector<uint32_t> order = {0, 2, 1, 3};
+  std::vector<uint32_t> positions(2);
+  generate_order_pe(order, positions, 4);
+  CHECK(positions[0] == 0);
+  CHECK(positions[1] == 1);
+
+  std::vector<uint32_t> only_mates = {2, 3, 2, 3}; // no R1 spots
+  CHECK_THROWS_AS(generate_order_pe(only_mates, positions, 4),
+                  std::runtime_error);
+}
+
+TEST_CASE("load_partitioned_batch_from_bytes bounds-checks payloads") {
+  std::vector<std::string> strings(2);
+  // relative_position=5, string_length=1 — out of range
+  std::string corrupt;
+  const uint32_t rel = 5;
+  const uint32_t len = 1;
+  corrupt.append(reinterpret_cast<const char *>(&rel), sizeof(rel));
+  corrupt.append(reinterpret_cast<const char *>(&len), sizeof(len));
+  corrupt.push_back('A');
+  CHECK_THROWS_AS(load_partitioned_batch_from_bytes(corrupt, 2, strings),
+                  std::runtime_error);
+
+  // Truncated header
+  CHECK_THROWS_AS(
+      load_partitioned_batch_from_bytes(std::string(3, '\0'), 2, strings),
+      std::runtime_error);
+}
+
+TEST_CASE("initialize_reorder_dict_ranges clamps ultra-short reads") {
+  std::array<bbhashdict, NUM_DICT_REORDER> dict{};
+  initialize_reorder_dict_ranges(dict, 0);
+  CHECK(dict[0].start == 0);
+  CHECK(dict[0].end == 0);
+  CHECK(dict[1].start <= dict[1].end);
+
+  initialize_reorder_dict_ranges(dict, 1);
+  CHECK(dict[0].start <= dict[0].end);
+  CHECK(dict[1].start <= dict[1].end);
+
+  initialize_reorder_dict_ranges(dict, 2);
+  CHECK(dict[0].start <= dict[0].end);
+  CHECK(dict[1].start <= dict[1].end);
+
+  initialize_reorder_dict_ranges(dict, 151);
+  CHECK(dict[0].start <= dict[0].end);
+  CHECK(dict[1].start <= dict[1].end);
+}
+
+TEST_CASE("chartobitset uppercases and rejects invalid bases") {
+  reorder_global<64> rg(4);
+  setglobalarrays(rg);
+  auto **const basemask_ptrs =
+      const_cast<std::bitset<64> **>(rg.basemask_ptrs.data());
+
+  char lower[] = "acgt";
+  std::bitset<64> lower_bits;
+  chartobitset(lower, 4, lower_bits, basemask_ptrs);
+
+  char upper[] = "ACGT";
+  std::bitset<64> upper_bits;
+  chartobitset(upper, 4, upper_bits, basemask_ptrs);
+  CHECK(lower_bits == upper_bits);
+
+  char invalid[] = "ACGX";
+  std::bitset<64> invalid_bits;
+  CHECK_THROWS_AS(chartobitset(invalid, 4, invalid_bits, basemask_ptrs),
+                  std::runtime_error);
+
+  char high_bit[] = {'A', static_cast<char>(0x80), 'C', 'T', '\0'};
+  CHECK_THROWS_AS(chartobitset(high_bit, 4, invalid_bits, basemask_ptrs),
+                  std::runtime_error);
+}
+
+// --- from bucket_offset_scan_unit_tests.cpp ---
+
+namespace {
+
+uint32_t wrapping_uint32_bound(int thread_id, uint32_t scan_length,
+                               int thread_count) {
+  return static_cast<uint32_t>(thread_id) * scan_length / thread_count;
+}
+
+} // namespace
+
+TEST_CASE("split_thread_range uses 64-bit math on the overflowing PR example") {
+  // ~96.1M MPHF keys with -t 120: thread 45 * scan_length exceeds 2^32 - 1.
+  const uint32_t scan_length = 96'135'622;
+  const int thread_id = 45;
+  const int thread_count = 120;
+
+  const uint64_t product = static_cast<uint64_t>(thread_id) * scan_length;
+  CHECK(product > 0xFFFFFFFFull);
+
+  const uint64_t expected_begin = product / thread_count;
+  const uint32_t wrapped =
+      wrapping_uint32_bound(thread_id, scan_length, thread_count);
+  CHECK(wrapped != static_cast<uint32_t>(expected_begin));
+  CHECK(wrapped == 259464);
+
+  const auto range =
+      spring::detail::split_thread_range(scan_length, thread_id, thread_count);
+  CHECK(range.begin == expected_begin);
+  CHECK(range.end ==
+        static_cast<uint64_t>(thread_id + 1) * scan_length / thread_count);
+  CHECK(range.begin < range.end);
+}
+
+TEST_CASE("64-bit scan ranges partition [0, scan_length) without gaps") {
+  const uint32_t scan_length = 96'135'622;
+  const int thread_count = 120;
+  uint64_t previous_end = 0;
+  int wrapping_mismatches = 0;
+  for (int thread_id = 0; thread_id < thread_count; ++thread_id) {
+    const auto range = spring::detail::split_thread_range(
+        scan_length, thread_id, thread_count);
+    CHECK(range.begin == previous_end);
+    CHECK(range.end >= range.begin);
+    if (wrapping_uint32_bound(thread_id, scan_length, thread_count) !=
+        static_cast<uint32_t>(range.begin)) {
+      ++wrapping_mismatches;
+    }
+    previous_end = range.end;
+  }
+  CHECK(previous_end == scan_length);
+  CHECK(wrapping_mismatches > 0);
+}
+
+TEST_CASE("split_thread_range last thread covers the remainder") {
+  const auto range = spring::detail::split_thread_range(10, 2, 3);
+  CHECK(range.begin == 6);
+  CHECK(range.end == 10);
+}
+
+TEST_CASE("finalize_bucket_offsets includes the last bucket end") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 3;
+  dictionary.startpos = std::make_unique<uint32_t[]>(4);
+  // Raw per-bucket counts at startpos[1..3] (startpos[0] stays 0).
+  dictionary.startpos[0] = 0;
+  dictionary.startpos[1] = 2;
+  dictionary.startpos[2] = 3;
+  dictionary.startpos[3] = 5;
+
+  spring::detail::finalize_bucket_offsets(dictionary);
+
+  CHECK(dictionary.startpos[0] == 0);
+  CHECK(dictionary.startpos[1] == 2);  // 2
+  CHECK(dictionary.startpos[2] == 5);  // 2+3
+  CHECK(dictionary.startpos[3] == 10); // 2+3+5 — previously left as raw 5
+  CHECK(dictionary.empty_bin.size() == 3);
+  CHECK_FALSE(dictionary.empty_bin[0]);
+  CHECK_FALSE(dictionary.empty_bin[1]);
+  CHECK_FALSE(dictionary.empty_bin[2]);
+}
+
+TEST_CASE("finalize_bucket_offsets handles a single key") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 1;
+  dictionary.startpos = std::make_unique<uint32_t[]>(2);
+  dictionary.startpos[0] = 0;
+  dictionary.startpos[1] = 7;
+
+  spring::detail::finalize_bucket_offsets(dictionary);
+  CHECK(dictionary.startpos[1] == 7);
+}
+
+TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 1;
+  dictionary.dict_numreads = 4;
+  dictionary.startpos = std::make_unique<uint32_t[]>(2);
+  dictionary.startpos[0] = 0;
+  dictionary.startpos[1] = 4;
+  dictionary.read_id = std::make_unique<uint32_t[]>(4);
+  dictionary.read_id[0] = 10;
+  dictionary.read_id[1] = 20;
+  dictionary.read_id[2] = 30;
+  dictionary.read_id[3] = 40;
+  dictionary.empty_bin.assign(1, false);
+
+  int64_t dictidx[2] = {0, 3}; // logical end before physical end marker slot
+  dictionary.remove(dictidx, /*startposidx=*/0, /*read_id_to_remove=*/999);
+
+  CHECK(dictionary.read_id[0] == 10);
+  CHECK(dictionary.read_id[1] == 20);
+  CHECK(dictionary.read_id[2] == 30);
+  CHECK(dictionary.read_id[3] == 40);
+  CHECK_FALSE(dictionary.empty_bin[0]);
 }

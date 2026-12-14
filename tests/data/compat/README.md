@@ -46,7 +46,7 @@ Current SPRING2 cases:
    reference bytes (newline-normalized for plain text; gzip-decoded when
    `refs_gzipped=1`).
 3. Parser-only coverage (format 0/1/2, creator semver gates) stays in
-   `tests/unit/archive_metadata_version_unit_tests.cpp`.
+   `tests/unit/archive_unit_tests.cpp` (metadata/version cases).
 4. Legacy / historical archive decompress coverage lives only in
-   `tests/integration/compat_archive_integration_tests.cpp` (do not re-add
+   `tests/integration/archive_integration_tests.cpp` (compat harness; do not re-add
    one-off fixture tests elsewhere).
