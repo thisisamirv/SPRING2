@@ -462,12 +462,12 @@ bool search_match(const std::bitset<bitset_size> &ref,
     size_t candidate_count = 0;
     bool bucket_matches_lookup = false;
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
-    if (dict[dictionary_index].empty_bin[bucket_start_index]) {
+    if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
       omp_unset_lock(dict_locks[detail::lock_shard(bucket_start_index)].get());
       continue;
     }
     if (!detail::valid_bucket_range(dict[dictionary_index], bucket_range)) {
-      dict[dictionary_index].empty_bin[bucket_start_index] = true;
+      dict[dictionary_index].mark_empty_bin(bucket_start_index);
       omp_unset_lock(dict_locks[detail::lock_shard(bucket_start_index)].get());
       continue;
     }
@@ -721,7 +721,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           dict[dictionary_index].findpos(bucket_range, pending_bucket_start);
           if (!detail::valid_bucket_range(dict[dictionary_index],
                                           bucket_range)) {
-            dict[dictionary_index].empty_bin[pending_bucket_start] = true;
+            dict[dictionary_index].mark_empty_bin(pending_bucket_start);
             pending_delete_it = pending_bin_deletions[dictionary_index].erase(
                 pending_delete_it);
             omp_unset_lock(
@@ -784,7 +784,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                               static_cast<uint32_t>(current_read_id)));
           bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
           if (bucket_start_index >= dict[dictionary_index].numkeys ||
-              dict[dictionary_index].empty_bin[bucket_start_index])
+              dict[dictionary_index].is_empty_bin(bucket_start_index))
             continue;
           if (!omp_test_lock(
                   dict_locks_data[detail::lock_shard(bucket_start_index)]
@@ -798,7 +798,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           dict[dictionary_index].findpos(bucket_range, bucket_start_index);
           if (!detail::valid_bucket_range(dict[dictionary_index],
                                           bucket_range)) {
-            dict[dictionary_index].empty_bin[bucket_start_index] = true;
+            dict[dictionary_index].mark_empty_bin(bucket_start_index);
             omp_unset_lock(
                 dict_locks_data[detail::lock_shard(bucket_start_index)].get());
             continue;

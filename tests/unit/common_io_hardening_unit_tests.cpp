@@ -1,0 +1,147 @@
+#include "../support/doctest.h"
+
+#include "../../src/common/bgzf.h"
+#include "../../src/common/bundle_manifest.h"
+#include "../../src/common/io_utils.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace spring;
+
+namespace {
+
+std::filesystem::path make_test_directory(const char *tag) {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path =
+      std::filesystem::temp_directory_path() /
+      (std::string("spring2-common-io-") + tag + "-" + std::to_string(tick));
+  std::filesystem::create_directories(path);
+  return path;
+}
+
+} // namespace
+
+TEST_CASE("safe_bsc_str_array_decompress accepts trailing empty strings") {
+  std::string values[3] = {"abc", "de", ""};
+  uint32_t lengths[3] = {3, 2, 0};
+  const std::vector<char> compressed =
+      bsc_str_array_compress_bytes(values, 3, lengths);
+  REQUIRE_FALSE(compressed.empty());
+
+  std::string decoded[3];
+  uint32_t decoded_lengths[3] = {3, 2, 0};
+  CHECK_NOTHROW(safe_bsc_str_array_decompress_bytes(
+      std::string_view(compressed.data(), compressed.size()), "test-trailing",
+      decoded, 3, decoded_lengths));
+  CHECK(decoded[0] == "abc");
+  CHECK(decoded[1] == "de");
+  CHECK(decoded[2].empty());
+}
+
+TEST_CASE("safe_bsc_str_array_decompress accepts all-empty payload") {
+  std::string values[2] = {"", ""};
+  uint32_t lengths[2] = {0, 0};
+  const std::vector<char> compressed =
+      bsc_str_array_compress_bytes(values, 2, lengths);
+  // All-empty may compress to header-only / empty payload.
+  std::string decoded[2];
+  uint32_t decoded_lengths[2] = {0, 0};
+  CHECK_NOTHROW(safe_bsc_str_array_decompress_bytes(
+      std::string_view(compressed.data(), compressed.size()), "test-all-empty",
+      decoded, 2, decoded_lengths));
+  CHECK(decoded[0].empty());
+  CHECK(decoded[1].empty());
+}
+
+TEST_CASE("compress_id_block_bytes rejects more than 255 token pairs") {
+  std::string id;
+  id.reserve(512);
+  for (int i = 0; i < 256; ++i) {
+    id.push_back('a');
+    id.push_back('!');
+  }
+  std::string ids[1] = {id};
+  CHECK_THROWS_AS(compress_id_block_bytes(ids, 1, false), std::runtime_error);
+}
+
+TEST_CASE("extract_gzip_detailed_info counts concatenated gzip members") {
+  const auto dir = make_test_directory("members");
+  const auto path = dir / "concat.fastq.gz";
+  {
+    const std::string a = gzip_compress_string("@a\nACGT\n+\nIIII\n", 1);
+    const std::string b = gzip_compress_string("@b\nTGCA\n+\nIIII\n", 1);
+    std::ofstream out(path, std::ios::binary);
+    out.write(a.data(), static_cast<std::streamsize>(a.size()));
+    out.write(b.data(), static_cast<std::streamsize>(b.size()));
+  }
+
+  bool is_gzipped = false;
+  bool is_bgzf = false;
+  uint8_t flg = 0;
+  uint32_t mtime = 0;
+  uint8_t xfl = 0;
+  uint8_t os = 0;
+  std::string name;
+  uint16_t bgzf_block_size = 0;
+  uint64_t uncompressed_size = 0;
+  uint64_t compressed_size = 0;
+  uint32_t member_count = 0;
+  extract_gzip_detailed_info(path.string(), is_gzipped, flg, mtime, xfl, os,
+                             name, is_bgzf, bgzf_block_size, uncompressed_size,
+                             compressed_size, member_count);
+  CHECK(is_gzipped);
+  CHECK(member_count == 2);
+  CHECK(uncompressed_size > 0);
+
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("quality binning tables cover full uint8_t range") {
+  std::array<char, 256> illumina{};
+  generate_illumina_binning_table(illumina.data());
+  CHECK(illumina[127] == static_cast<char>(33 + 40));
+  CHECK(illumina[255] == static_cast<char>(33 + 40));
+
+  std::array<char, 256> binary{};
+  generate_binary_binning_table(binary.data(), 20, 40, 2);
+  CHECK(binary[0] == static_cast<char>(33 + 2));
+  CHECK(binary[255] == static_cast<char>(33 + 40));
+}
+
+TEST_CASE("bgzf_eof_block is 28 bytes with BSIZE 27") {
+  const std::string eof = bgzf_eof_block();
+  REQUIRE(eof.size() == 28);
+  CHECK(static_cast<unsigned char>(eof[0]) == 0x1f);
+  CHECK(static_cast<unsigned char>(eof[1]) == 0x8b);
+  CHECK(static_cast<unsigned char>(eof[16]) == 0x1b);
+  CHECK(static_cast<unsigned char>(eof[17]) == 0x00);
+}
+
+TEST_CASE("bundle_manifest rejects trailing junk in alias CRC fields") {
+  const std::string text = "version=SPRING2_BUNDLE_V1\n"
+                           "read_archive=reads.sp\n"
+                           "has_r3=1\n"
+                           "read3_archive=\n"
+                           "read3_alias_source=R1\n"
+                           "read3_alias_digests=1\n"
+                           "read3_alias_sequence_crc=12abc\n"
+                           "read3_alias_quality_crc=22\n"
+                           "read3_alias_id_crc=33\n"
+                           "has_index=0\n"
+                           "index_archive=\n"
+                           "has_i2=0\n"
+                           "r1_name=r1.fastq\n"
+                           "r2_name=r2.fastq\n"
+                           "r3_name=r3.fastq\n"
+                           "i1_name=\n"
+                           "i2_name=\n";
+  CHECK_THROWS_AS(read_bundle_manifest_from_string(text), std::runtime_error);
+}

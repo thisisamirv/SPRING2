@@ -161,7 +161,8 @@ TEST_CASE("Lane signal rate ignores undersampled lanes") {
   tiny_r3.total_reads = 100;
   tiny_r3.r1_lengths.assign(100, 50);
   tiny_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate - 1, 50);
-  tiny_r3.atac_adapters_r3 = kMinLaneSamplesForSignalRate - 1; // rate would be 1.0
+  tiny_r3.atac_adapters_r3 =
+      kMinLaneSamplesForSignalRate - 1; // rate would be 1.0
   CHECK(max_lane_signal_rate(0, 0, tiny_r3.atac_adapters_r3, tiny_r3) == 0.0);
   CHECK(score_atac_assay(tiny_r3, false).score == 0.0);
 

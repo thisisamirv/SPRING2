@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cstring>
 #include <libdeflate.h>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <vector>
@@ -74,7 +75,8 @@ std::runtime_error gzip_runtime_error(gzFile file_handle,
 uint64_t count_gzip_uncompressed_bytes(const std::string &path) {
   gzFile file_handle = gzopen(path.c_str(), "rb");
   if (file_handle == nullptr) {
-    return 0;
+    throw std::runtime_error("Failed to open gzip file for size probe: " +
+                             path);
   }
 
   std::vector<char> buffer(static_cast<size_t>(kGzipChunkSize));
@@ -91,12 +93,81 @@ uint64_t count_gzip_uncompressed_bytes(const std::string &path) {
       break;
     }
 
+    const std::runtime_error error = gzip_runtime_error(
+        file_handle, "Failed reading gzip size probe for " + path);
     gzclose(file_handle);
-    return 0;
+    throw error;
   }
 
   gzclose(file_handle);
   return total_uncompressed_bytes;
+}
+
+// After the gzip header/optional fields are consumed, skip the deflate body and
+// 8-byte CRC/ISIZE trailer so the next concatenated member can be scanned.
+// BGZF members expose BSIZE (total member size - 1) and can seek directly.
+bool skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
+                           uint16_t bgzf_bsiz) {
+  if (bgzf_bsiz != 0) {
+    fin.clear();
+    fin.seekg(member_start + static_cast<std::streamoff>(bgzf_bsiz) +
+              static_cast<std::streamoff>(1));
+    return static_cast<bool>(fin);
+  }
+
+  z_stream stream{};
+  stream.zalloc = Z_NULL;
+  stream.zfree = Z_NULL;
+  stream.opaque = Z_NULL;
+  stream.avail_in = 0;
+  stream.next_in = Z_NULL;
+  // Raw deflate: gzip header already consumed by the caller.
+  if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
+    return false;
+  }
+
+  unsigned char input[4096];
+  unsigned char output[16384];
+  int inflate_status = Z_OK;
+  while (inflate_status != Z_STREAM_END) {
+    if (stream.avail_in == 0) {
+      fin.read(reinterpret_cast<char *>(input), sizeof(input));
+      const std::streamsize got = fin.gcount();
+      if (got <= 0) {
+        inflateEnd(&stream);
+        return false;
+      }
+      stream.avail_in = static_cast<uInt>(got);
+      stream.next_in = input;
+    }
+    stream.avail_out = sizeof(output);
+    stream.next_out = output;
+    inflate_status = inflate(&stream, Z_NO_FLUSH);
+    if (inflate_status == Z_STREAM_END) {
+      break;
+    }
+    if (inflate_status == Z_OK) {
+      continue;
+    }
+    if (inflate_status == Z_BUF_ERROR && stream.avail_in == 0) {
+      continue;
+    }
+    inflateEnd(&stream);
+    return false;
+  }
+
+  const std::streamoff unused = static_cast<std::streamoff>(stream.avail_in);
+  inflateEnd(&stream);
+  // A short final read may set eofbit; clear before relative seeks.
+  fin.clear();
+  if (unused > 0) {
+    fin.seekg(-unused, std::ios::cur);
+    if (!fin) {
+      return false;
+    }
+  }
+  fin.seekg(8, std::ios::cur); // CRC32 + ISIZE
+  return static_cast<bool>(fin);
 }
 
 void write_gzip_data(gzFile file_handle, const char *data,
@@ -337,7 +408,14 @@ gzip_ostream::gzip_ostream(const std::string &path, int level)
   open(path, level);
 }
 
-gzip_ostream::~gzip_ostream() { close(); }
+gzip_ostream::~gzip_ostream() {
+  // Destructors must not throw; drop flush errors after an explicit close()
+  // already reported them, or when the stream is abandoned.
+  if (file_ != nullptr) {
+    gzclose(file_);
+    file_ = nullptr;
+  }
+}
 
 bool gzip_ostream::open(const std::string &path, int level) {
   close();
@@ -361,9 +439,13 @@ void gzip_ostream::write(const char *data, std::streamsize size) {
 }
 
 void gzip_ostream::close() {
-  if (file_) {
-    gzclose(file_);
-    file_ = nullptr;
+  if (file_ == nullptr) {
+    return;
+  }
+  gzFile handle = file_;
+  file_ = nullptr;
+  if (gzclose(handle) != Z_OK) {
+    throw std::runtime_error("Failed closing gzip output stream.");
   }
 }
 
@@ -423,8 +505,18 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
 
   uint32_t reads_processed = 0;
   for (; reads_processed < num_reads; reads_processed++) {
-    if (!std::getline(*input_stream, id_array[reads_processed]))
+    if (!std::getline(*input_stream, id_array[reads_processed])) {
+      if (input_stream->bad() ||
+          (!input_stream->eof() && input_stream->fail())) {
+        SPRING_LOG_DEBUG(
+            "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
+            "path=id, index=" +
+            std::to_string(reads_processed));
+        throw std::runtime_error(
+            "Failed reading FASTQ(A) ID line (I/O error, not EOF).");
+      }
       break;
+    }
     if (saw_crlf != nullptr && !id_array[reads_processed].empty() &&
         id_array[reads_processed].back() == '\r') {
       *saw_crlf = true;
@@ -536,16 +628,36 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     // Use parallel for so every iteration executes even when OMP creates
     // fewer threads than requested (e.g. ClangCL/libomp on Windows).  Each
     // iteration writes to a distinct compressed[tid] slot (thread-safe).
+    std::string parallel_error;
 #pragma omp parallel for num_threads(num_thr) schedule(static, 1)
     for (int tid = 0; tid < num_thr; ++tid) {
-      // Declare local (not thread_local) to avoid TLS initialization issues
-      // with LLVM libomp worker threads under ClangCL.
-      std::string local_buf;
-      const read_range &range = thread_ranges[static_cast<size_t>(tid)];
-      append_fastq_records_range(local_buf, id_array, read_array, quality_array,
-                                 range.start, range.end, use_crlf, fasta_mode,
-                                 quality_header_has_id);
-      compressed[tid] = gzip_compress_string(local_buf, compression_level);
+      try {
+        // Declare local (not thread_local) to avoid TLS initialization issues
+        // with LLVM libomp worker threads under ClangCL.
+        std::string local_buf;
+        const read_range &range = thread_ranges[static_cast<size_t>(tid)];
+        append_fastq_records_range(local_buf, id_array, read_array,
+                                   quality_array, range.start, range.end,
+                                   use_crlf, fasta_mode, quality_header_has_id);
+        compressed[tid] = gzip_compress_string(local_buf, compression_level);
+      } catch (const std::exception &ex) {
+#pragma omp critical(spring_write_fastq_gzip_error)
+        {
+          if (parallel_error.empty()) {
+            parallel_error = ex.what();
+          }
+        }
+      } catch (...) {
+#pragma omp critical(spring_write_fastq_gzip_error)
+        {
+          if (parallel_error.empty()) {
+            parallel_error = "Unknown gzip FASTQ compression failure.";
+          }
+        }
+      }
+    }
+    if (!parallel_error.empty()) {
+      throw std::runtime_error(parallel_error);
     }
     uint64_t total_compressed_bytes = 0;
     for (int i = 0; i < num_thr; i++)
@@ -593,16 +705,36 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
   std::vector<std::vector<std::string>> bgzf_blocks(num_thr);
   // Use parallel for so every iteration executes even when OMP creates
   // fewer threads than requested (e.g. ClangCL/libomp on Windows).
+  std::string parallel_error;
 #pragma omp parallel for num_threads(num_thr) schedule(static, 1)
   for (int tid = 0; tid < num_thr; ++tid) {
-    // Declare local (not thread_local) to avoid TLS initialization issues
-    // with LLVM libomp worker threads under ClangCL.
-    std::string local_buf;
-    const read_range &range = thread_ranges[static_cast<size_t>(tid)];
-    append_fastq_records_range(local_buf, id_array, read_array, quality_array,
-                               range.start, range.end, use_crlf, fasta_mode,
-                               quality_header_has_id);
-    bgzf_blocks[tid] = bgzf_compress_buffer(local_buf, compression_level);
+    try {
+      // Declare local (not thread_local) to avoid TLS initialization issues
+      // with LLVM libomp worker threads under ClangCL.
+      std::string local_buf;
+      const read_range &range = thread_ranges[static_cast<size_t>(tid)];
+      append_fastq_records_range(local_buf, id_array, read_array, quality_array,
+                                 range.start, range.end, use_crlf, fasta_mode,
+                                 quality_header_has_id);
+      bgzf_blocks[tid] = bgzf_compress_buffer(local_buf, compression_level);
+    } catch (const std::exception &ex) {
+#pragma omp critical(spring_write_fastq_bgzf_error)
+      {
+        if (parallel_error.empty()) {
+          parallel_error = ex.what();
+        }
+      }
+    } catch (...) {
+#pragma omp critical(spring_write_fastq_bgzf_error)
+      {
+        if (parallel_error.empty()) {
+          parallel_error = "Unknown BGZF FASTQ compression failure.";
+        }
+      }
+    }
+  }
+  if (!parallel_error.empty()) {
+    throw std::runtime_error(parallel_error);
   }
 
   for (int i = 0; i < num_thr; i++) {
@@ -617,6 +749,10 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
         ", blocks=" + std::to_string(bgzf_blocks[i].size()) +
         ", bytes=" + std::to_string(thread_bytes));
   }
+  // One EOF marker for the concatenated stream (not per-thread chunk).
+  const std::string eof_block = bgzf_eof_block();
+  output_stream.write(eof_block.data(),
+                      static_cast<std::streamsize>(eof_block.size()));
   if (!output_stream || output_stream.bad()) {
     throw std::runtime_error("Failed to write BGZF FASTQ block");
   }
@@ -678,6 +814,10 @@ std::vector<char> compress_id_block_bytes(std::string *id_array,
         pos = end;
       } else {
         alpha_cols[num_pairs].push_back('\0'); // Empty alpha
+      }
+      if (num_pairs == std::numeric_limits<uint8_t>::max()) {
+        throw std::runtime_error(
+            "Read ID has too many alternating token pairs (max 255).");
       }
       num_pairs++;
     }
@@ -1275,11 +1415,22 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
     }
 
     const size_t output_offset = static_cast<size_t>(header.block_offset);
-    if (output_offset + static_cast<size_t>(data_size) > output_bytes.size()) {
-      output_bytes.resize(output_offset + static_cast<size_t>(data_size));
+    // Compressor emits contiguous offsets; rejecting gaps also blocks corrupt
+    // streams from requesting multi-terabyte sparse allocations.
+    if (output_offset > output_bytes.size()) {
+      throw std::runtime_error(
+          "Corrupt BSC byte stream: non-contiguous block offset.");
+    }
+    const size_t block_bytes_size = static_cast<size_t>(data_size);
+    if (output_offset + block_bytes_size < output_offset) {
+      throw std::runtime_error(
+          "Corrupt BSC byte stream: block offset/size overflow.");
+    }
+    if (output_offset + block_bytes_size > output_bytes.size()) {
+      output_bytes.resize(output_offset + block_bytes_size);
     }
     std::memcpy(output_bytes.data() + output_offset, block_bytes.data(),
-                static_cast<size_t>(data_size));
+                block_bytes_size);
     parsed_blocks++;
   }
 
@@ -1417,9 +1568,16 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                              ": block count does not match archive header.");
   }
 
-  if (num_strings > 0 &&
-      (pos_in_str_array != num_strings - 1 ||
-       pos_in_current_str != string_lengths[num_strings - 1])) {
+  // Zero-length strings emit no payload bytes.
+  // write_string_array_bytes_or_throw only advances past a finished string when
+  // more bytes arrive, so trailing empties (and all-empty payloads) never
+  // become current — walk them here.
+  while (pos_in_str_array < num_strings &&
+         pos_in_current_str == string_lengths[pos_in_str_array]) {
+    ++pos_in_str_array;
+    pos_in_current_str = 0;
+  }
+  if (num_strings > 0 && pos_in_str_array != num_strings) {
     throw std::runtime_error("Corrupt BSC byte stream for " +
                              std::string(input_label) +
                              ": decoded string payload length mismatch.");
@@ -1432,7 +1590,8 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
 }
 
 void generate_illumina_binning_table(char *illumina_binning_table) {
-  for (int i = 0; i < 128; i++) {
+  // Table is 256 entries so quantize_quality can index any uint8_t safely.
+  for (int i = 0; i < 256; i++) {
     if (i <= 33 + 1)
       illumina_binning_table[i] = (char)i;
     else if (i <= 33 + 9)
@@ -1457,9 +1616,12 @@ void generate_binary_binning_table(char *binary_binning_table,
                                    const unsigned int high,
                                    const unsigned int low) {
   unsigned int split = 33 + thr;
+  if (split > 256) {
+    split = 256;
+  }
   for (unsigned int i = 0; i < split; i++)
     binary_binning_table[i] = static_cast<char>(33 + low);
-  for (unsigned int i = split; i <= 127; i++)
+  for (unsigned int i = split; i < 256; i++)
     binary_binning_table[i] = static_cast<char>(33 + high);
 }
 
@@ -1491,6 +1653,10 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
   fin.seekg(0, std::ios::beg);
 
   while (true) {
+    const std::streampos member_start = fin.tellg();
+    if (member_start < 0)
+      break;
+
     unsigned char header[10];
     if (!fin.read(reinterpret_cast<char *>(header), 10))
       break;
@@ -1569,8 +1735,12 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
         break;
     }
 
+    if (!skip_gzip_member_body(fin, member_start, current_bsiz))
+      break;
+  }
+
+  if (is_gzipped) {
     uncompressed_size = count_gzip_uncompressed_bytes(path);
-    break;
   }
 }
 

@@ -4,10 +4,12 @@
 #ifndef SPRING_BUNDLE_MANIFEST_H_
 #define SPRING_BUNDLE_MANIFEST_H_
 
+#include <charconv>
 #include <cstdint>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 
 namespace spring {
@@ -79,17 +81,21 @@ inline bundle_manifest parse_bundle_manifest_map(
           "read3_alias_sequence_crc, read3_alias_quality_crc, and "
           "read3_alias_id_crc.");
     }
-    try {
-      manifest.read3_alias_sequence_crc =
-          static_cast<uint32_t>(std::stoul(alias_seq));
-      manifest.read3_alias_quality_crc =
-          static_cast<uint32_t>(std::stoul(alias_qual));
-      manifest.read3_alias_id_crc = static_cast<uint32_t>(std::stoul(alias_id));
-    } catch (const std::exception &) {
-      throw std::runtime_error(
-          "Invalid bundle manifest: aliased R3 digest values must be "
-          "unsigned integers.");
-    }
+    auto parse_u32_strict = [](const std::string &text) -> uint32_t {
+      uint32_t value = 0;
+      const char *begin = text.data();
+      const char *end = begin + text.size();
+      const auto result = std::from_chars(begin, end, value);
+      if (result.ec != std::errc() || result.ptr != end) {
+        throw std::runtime_error(
+            "Invalid bundle manifest: aliased R3 digest values must be "
+            "unsigned 32-bit integers.");
+      }
+      return value;
+    };
+    manifest.read3_alias_sequence_crc = parse_u32_strict(alias_seq);
+    manifest.read3_alias_quality_crc = parse_u32_strict(alias_qual);
+    manifest.read3_alias_id_crc = parse_u32_strict(alias_id);
     manifest.read3_alias_digests_present = true;
   }
   manifest.has_index = get("has_index") == "1";

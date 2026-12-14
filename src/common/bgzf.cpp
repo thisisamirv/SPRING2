@@ -23,7 +23,19 @@ constexpr size_t kBgzfMaxCompressedPayload =
 // Leave headroom for incompressible expansion (same default as htslib).
 constexpr size_t kBgzfMaxUncompressed = 0xff00;
 
+// Empty BGZF EOF marker: gzip header + BC extra with BSIZE=27 + empty stored
+// deflate block + zero CRC/ISIZE. Total 28 bytes.
+constexpr unsigned char kBgzfEofBlock[28] = {
+    0x1f, 0x8b, 0x08, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+    0x06, 0x00, 'B',  'C',  0x02, 0x00, 0x1b, 0x00, 0x03, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
 } // namespace
+
+std::string bgzf_eof_block() {
+  return std::string(reinterpret_cast<const char *>(kBgzfEofBlock),
+                     sizeof(kBgzfEofBlock));
+}
 
 std::vector<std::string> bgzf_compress_buffer(const std::string &buffer,
                                               int level) {

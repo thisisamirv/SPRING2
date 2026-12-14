@@ -588,8 +588,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                             .get());
                     dictionaries[dictionary_index].findpos(bucket_range,
                                                            bucket_start_index);
-                    if (dictionaries[dictionary_index]
-                            .empty_bin[bucket_start_index]) {
+                    if (dictionaries[dictionary_index].is_empty_bin(
+                            bucket_start_index)) {
                       omp_unset_lock(dictionary_locks[detail::lock_shard(
                                                           bucket_start_index)]
                                          .get());
@@ -597,8 +597,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     }
                     if (!detail::valid_bucket_range(
                             dictionaries[dictionary_index], bucket_range)) {
-                      dictionaries[dictionary_index]
-                          .empty_bin[bucket_start_index] = true;
+                      dictionaries[dictionary_index].mark_empty_bin(
+                          bucket_start_index);
                       omp_unset_lock(dictionary_locks[detail::lock_shard(
                                                           bucket_start_index)]
                                          .get());

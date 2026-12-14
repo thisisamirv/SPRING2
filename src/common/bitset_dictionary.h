@@ -5,6 +5,7 @@
 #define SPRING_BITSET_DICTIONARY_H_
 
 #include <algorithm>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
@@ -40,8 +41,18 @@ public:
   // std::vector<bool> packs bits into shared words which is not safe for
   // concurrent read/write on different elements (they share the same byte).
   // Use uint8_t so each element has its own byte and threads can safely
-  // access adjacent entries with different dict_locks shards.
+  // access adjacent entries with different dict_locks shards. Same-bin
+  // unlock/locked races still need atomic loads/stores via the helpers below.
   std::vector<uint8_t> empty_bin;
+  bool is_empty_bin(uint64_t startposidx) const {
+    return std::atomic_ref(const_cast<uint8_t &>(
+                               empty_bin[static_cast<size_t>(startposidx)]))
+               .load(std::memory_order_relaxed) != 0;
+  }
+  void mark_empty_bin(uint64_t startposidx) {
+    std::atomic_ref(empty_bin[static_cast<size_t>(startposidx)])
+        .store(1, std::memory_order_relaxed);
+  }
   void findpos(int64_t *dictidx, const uint64_t &startposidx);
   void remove(const int64_t *dictidx, const uint64_t &startposidx,
               const int64_t read_id_to_remove);
@@ -497,7 +508,12 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   // when the team size is >1 (atomics/vector hoists alone are not enough).
   // Keep MPHF/config single-threaded and force the surrounding OpenMP stages
   // to one worker as well; callers restore their own team size afterward.
-  const int previous_omp_threads = omp_get_max_threads();
+  struct OmpMaxThreadsRestorer {
+    int previous;
+    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
+    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
+  };
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(1);
 
   auto index_masks = std::make_unique<std::bitset<bitset_size>[]>(
@@ -579,7 +595,6 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   }
 
   SPRING_LOG_INFO("  Done finalization.");
-  omp_set_num_threads(previous_omp_threads);
   return;
 }
 

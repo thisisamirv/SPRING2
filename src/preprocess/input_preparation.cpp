@@ -520,7 +520,7 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
   uint8_t paired_id_code = 0;
   bool paired_id_match = false;
 
-  std::array<char, 128> quality_binning_table{};
+  std::array<char, 256> quality_binning_table{};
   if (cp.quality.ill_bin_flag)
     generate_illumina_binning_table(quality_binning_table.data());
   if (cp.quality.bin_thr_flag)

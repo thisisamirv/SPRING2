@@ -124,6 +124,7 @@ std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
 void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
                       char *quantization_table);
 
+// Callers must provide a 256-entry table; high bytes map to the top bin.
 void generate_illumina_binning_table(char *illumina_binning_table);
 
 void generate_binary_binning_table(char *binary_binning_table,

@@ -360,7 +360,15 @@ la_ssize_t nested_tar_read_callback(struct archive * /*inner*/,
 // archives opened via archive_read_open_memory with large preceding entries).
 void drain_archive_entry(struct archive *a) {
   char buf[65536];
-  while (archive_read_data(a, buf, sizeof(buf)) > 0) {
+  for (;;) {
+    const la_ssize_t n = archive_read_data(a, buf, sizeof(buf));
+    if (n == 0) {
+      return;
+    }
+    if (n < 0) {
+      throw std::runtime_error(std::string("Failed draining archive entry: ") +
+                               archive_error_string(a));
+    }
   }
 }
 
@@ -640,6 +648,9 @@ void extract_tar_archive(const std::string &archive_path,
   flags = ARCHIVE_EXTRACT_PERM;
   flags |= ARCHIVE_EXTRACT_SECURE_NODOTDOT;
   flags |= ARCHIVE_EXTRACT_SECURE_SYMLINKS;
+#ifdef ARCHIVE_EXTRACT_SECURE_NOABSOLUTEPATHS
+  flags |= ARCHIVE_EXTRACT_SECURE_NOABSOLUTEPATHS;
+#endif
 
   a = archive_read_new();
   archive_read_support_filter_gzip(a);
@@ -685,10 +696,25 @@ void extract_tar_archive(const std::string &archive_path,
                                  std::string(archive_error_string(a)));
       }
 
+      const char *entry_pathname = archive_entry_pathname(entry);
       const std::filesystem::path dest_path =
-          validated_archive_entry_destination(target_root,
-                                              archive_entry_pathname(entry));
+          validated_archive_entry_destination(target_root, entry_pathname);
       archive_entry_set_pathname(entry, dest_path.string().c_str());
+
+      const char *hardlink_target = archive_entry_hardlink(entry);
+      if (hardlink_target != nullptr && hardlink_target[0] != '\0') {
+        // Hard-link targets are a separate field and are not rewritten by
+        // set_pathname; reject unless the target also stays under target_root.
+        validated_archive_entry_destination(target_root, hardlink_target);
+      }
+
+      const auto entry_filetype = archive_entry_filetype(entry);
+      if (entry_filetype != AE_IFREG && entry_filetype != AE_IFDIR) {
+        throw std::runtime_error(
+            "Archive contains unsupported entry type (only regular files and "
+            "directories are allowed): " +
+            std::string(entry_pathname != nullptr ? entry_pathname : ""));
+      }
 
       r = archive_write_header(ext, entry);
       extracted_entry_count++;
@@ -955,6 +981,9 @@ std::unordered_map<std::string, std::string> read_files_from_nested_tars(
         throw;
       }
       close_inner();
+      // Nested reader may stop before outer entry EOF (padding). Drain so the
+      // next outer header is not parsed from mid-entry bytes.
+      drain_archive_entry(outer);
 
       if (++found == total_needed)
         break;

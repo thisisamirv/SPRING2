@@ -59,7 +59,8 @@ void bbhashdict::findpos(int64_t *dictidx, const uint64_t &startposidx) {
       std::min<uint32_t>(startpos[startposidx + 1], dict_numreads);
 
   dictidx[0] = bin_begin;
-  if (std::cmp_less(bin_begin, bucket_end_index) && !empty_bin[startposidx]) {
+  if (std::cmp_less(bin_begin, bucket_end_index) &&
+      !is_empty_bin(startposidx)) {
     dictidx[1] = logical_bin_end(read_id.get(), bin_begin, bucket_end_index);
   } else {
     dictidx[1] = bin_begin;
@@ -69,7 +70,7 @@ void bbhashdict::findpos(int64_t *dictidx, const uint64_t &startposidx) {
 void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
                         const int64_t read_id_to_remove) {
   if (!detail::valid_bucket_range(*this, dictidx)) {
-    empty_bin[startposidx] = true;
+    mark_empty_bin(startposidx);
     return;
   }
 
@@ -78,7 +79,7 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
   const int64_t bin_size = logical_end - bin_begin;
 
   if (bin_size == 1) {
-    empty_bin[startposidx] = true;
+    mark_empty_bin(startposidx);
     return;
   }
 
