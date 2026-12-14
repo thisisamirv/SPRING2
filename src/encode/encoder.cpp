@@ -2,6 +2,7 @@
 // writes the compressed sequence, position, noise, and unaligned side streams.
 
 #include "encoder.h"
+#include "dna_utils.h"
 #include "io_utils.h"
 #include "progress.h"
 #include <algorithm>
@@ -389,9 +390,19 @@ void writecontig(const std::string &ref,
          read_offset < static_cast<size_t>((*current_contig_it).read_length);
          ++read_offset) {
       const size_t pos = static_cast<size_t>(current_position) + read_offset;
-      if ((*current_contig_it).read[read_offset] != ref[pos]) {
-        metadata_output.noise_serialized.push_back(eg.enc_noise[(
-            uint8_t)ref[pos]][(uint8_t)(*current_contig_it).read[read_offset]]);
+      const char ref_base = dna_ascii_upper(ref[pos]);
+      const char read_base =
+          dna_ascii_upper((*current_contig_it).read[read_offset]);
+      if (read_base != ref_base) {
+        const char noise_code = eg.enc_noise[static_cast<uint8_t>(ref_base)]
+                                            [static_cast<uint8_t>(read_base)];
+        if (noise_code == '\0') {
+          throw std::runtime_error(
+              std::string("writecontig: unsupported noise substitution '") +
+              ref_base + "' -> '" + read_base + "' at read offset " +
+              std::to_string(read_offset));
+        }
+        metadata_output.noise_serialized.push_back(noise_code);
         pos_var = static_cast<uint16_t>(read_offset - previous_noise_offset);
         metadata_output.noise_positions.push_back(pos_var);
         previous_noise_offset = read_offset;
@@ -509,6 +520,11 @@ void correct_order(uint32_t *order_s, const encoder_global &eg,
           uint32_t val;
           while (in.read(reinterpret_cast<char *>(&val), sizeof(uint32_t)))
             order_vals.push_back(val);
+          if (in.bad() || (in.fail() && !in.eof())) {
+            throw std::runtime_error(
+                "correct_order: failed reading shard order file: " +
+                shard.order_file);
+          }
         }
         for (uint32_t &rp : order_vals) {
           if (rp >= cumulative_N_reads.size()) {

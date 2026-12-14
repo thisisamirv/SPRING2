@@ -31,7 +31,9 @@ struct encoder_global {
   int max_readlen = 0;
   int num_thr = 0;
 
-  char enc_noise[128][128] = {{0}};
+  // 256×256 so writecontig can index any uint8_t after uppercasing; unset
+  // entries stay '\0' and must be rejected rather than emitted.
+  char enc_noise[256][256] = {{0}};
   bool bisulfite_ternary = false;
   // 'C' => pack {A,G,T}; 'G' => pack {A,C,T}. Meaningful only when ternary.
   char bisulfite_ternary_escape_base = 'C';

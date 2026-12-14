@@ -27,7 +27,9 @@
 namespace spring {
 
 template <size_t bitset_size> struct encoder_global_b {
-  std::vector<std::array<std::bitset<bitset_size>, 128>> basemask;
+  // 256 entries so any uint8_t DNA index is in-bounds; stringtobitset
+  // uppercases and rejects non-ACGTN before indexing.
+  std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   int max_readlen;
   std::bitset<bitset_size> mask63;
@@ -93,13 +95,13 @@ uint32_t write_unaligned_range(
     const encoder_global_b<bitset_size> &encoder_bits,
     const uint32_t begin_read_index, const uint32_t end_read_index,
     uint64_t &unaligned_length) {
-  uint32_t aligned_read_count = 0;
+  uint32_t remaining_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
     if (!remaining_reads[read_index])
       continue;
 
-    aligned_read_count++;
+    remaining_read_count++;
     const std::string unaligned_read = bitsettostring<bitset_size>(
         reads[read_index], read_lengths[read_index], encoder_bits);
     artifact.read_order_entries.push_back(read_orders[read_index]);
@@ -119,7 +121,7 @@ uint32_t write_unaligned_range(
     unaligned_length += read_lengths[read_index];
   }
 
-  return aligned_read_count;
+  return remaining_read_count;
 }
 
 } // namespace detail
@@ -230,6 +232,10 @@ static constexpr size_t kMetadataFlushThreshold = 500'000;
 inline void
 initialize_encoder_dict_ranges(std::array<bbhashdict, NUM_DICT_ENCODER> &dict,
                                const int max_readlen) {
+  if (max_readlen <= 0) {
+    throw std::runtime_error(
+        "initialize_encoder_dict_ranges: max_readlen must be positive");
+  }
   if (max_readlen > 50) {
     dict[0].start = 0;
     dict[0].end = 20;
@@ -238,10 +244,12 @@ initialize_encoder_dict_ranges(std::array<bbhashdict, NUM_DICT_ENCODER> &dict,
     return;
   }
 
+  // Scale Illumina-style windows down for short reads. Clamp so dict[1] never
+  // inverts (e.g. max_readlen == 1 → both windows collapse to [0,0]).
   dict[0].start = 0;
   dict[0].end = 20 * max_readlen / 50;
-  dict[1].start = 20 * max_readlen / 50 + 1;
   dict[1].end = 41 * max_readlen / 50;
+  dict[1].start = std::min(dict[0].end + 1, dict[1].end);
 }
 
 template <size_t bitset_size>
@@ -258,7 +266,12 @@ std::string bitsettostring(std::bitset<bitset_size> encoded_bases,
     for (int read_index = 21 * block_index;
          read_index < 21 * block_index + 21 && read_index < readlen;
          read_index++) {
-      read_string[read_index] = reverse_base_lookup[packed_bases % 8];
+      const char base = reverse_base_lookup[packed_bases % 8];
+      if (base == '\0') {
+        throw std::runtime_error(
+            "Corrupt bit-packed DNA pattern while decoding bitset to string");
+      }
+      read_string[read_index] = base;
       packed_bases /= 8;
     }
   }
@@ -518,6 +531,13 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
         // the consensus.
         bool excessive_growth = (relative_position > MAX_CONTIG_GROWTH);
 
+        if (!done && read_flag != '0' && read_flag != '1') {
+          throw std::runtime_error(
+              std::string("Corrupt reorder shard: unexpected encoder flag '") +
+              read_flag + "' at read count " +
+              std::to_string(contig_read_count) + " (expected '0' or '1')");
+        }
+
         if (read_flag == '0' || done || current_contig.size() > 10000000 ||
             excessive_growth) {
           if (!done)
@@ -714,12 +734,14 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     (int64_t)reference_contig.size() - eg.max_readlen) {
                   forward_bitset >>= 3;
                   forward_bitset = forward_bitset & length_masks_row0[0];
-                  forward_bitset |= egb.basemask[eg.max_readlen - 1][(
-                      uint8_t)reference_contig[window_start + eg.max_readlen]];
+                  const unsigned char next_base =
+                      static_cast<unsigned char>(dna_ascii_upper(
+                          reference_contig[window_start + eg.max_readlen]));
+                  forward_bitset |= egb.basemask[eg.max_readlen - 1][next_base];
                   reverse_bitset <<= 3;
                   reverse_bitset = reverse_bitset & length_masks_row0[0];
-                  reverse_bitset |= egb.basemask[0][(uint8_t)complement_base(
-                      reference_contig[window_start + eg.max_readlen])];
+                  reverse_bitset |= egb.basemask[0][static_cast<unsigned char>(
+                      complement_base(static_cast<char>(next_base)))];
                 }
               }
             }
@@ -824,9 +846,8 @@ void setglobalarrays(encoder_global &eg, encoder_global_b<bitset_size> &egb) {
     egb.basemask[i][(uint8_t)'C'][3 * i] = 0;
     egb.basemask[i][(uint8_t)'C'][3 * i + 1] = 0;
     egb.basemask[i][(uint8_t)'C'][3 * i + 2] = 1;
+    // G encodes as bits 0,1,0 (value 2 in the 3-bit DNA packing).
     egb.basemask[i][(uint8_t)'G'][3 * i] = 0;
-    egb.basemask[i][(uint8_t)'G'][3 * i + 1] = 1;
-    egb.basemask[i][(uint8_t)'G'][3 * i + 2] = 1;
     egb.basemask[i][(uint8_t)'G'][3 * i + 1] = 1;
     egb.basemask[i][(uint8_t)'G'][3 * i + 2] = 0;
     egb.basemask[i][(uint8_t)'T'][3 * i] = 0;
@@ -1063,6 +1084,12 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   eg.num_thr = cp.encoding.num_thr;
   eg.metadata_spill_dir = cp.encoding.encoder_metadata_spill_dir;
 
+  struct OmpMaxThreadsRestorer {
+    int previous;
+    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
+    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
+  };
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(eg.num_thr);
   getDataParams(eg, cp, reorder_artifact); // populate numreads
   setglobalarrays<bitset_size>(eg, egb);
@@ -1164,13 +1191,30 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
       return f;
     };
     // Helper: stream-copy one binary file's content into an output stream.
+    // Missing per-thread files are valid (zero entries). Open/read failures on
+    // an existing path must not look like an empty stream.
     // NOTE: operator<<(streambuf*) sets failbit when the source has zero chars,
     // so we clear the failbit afterward — subsequent writes must still succeed.
     auto concat_file = [](std::ofstream &out, const std::string &path) {
+      std::error_code exists_ec;
+      if (!std::filesystem::exists(path, exists_ec)) {
+        if (exists_ec) {
+          throw std::runtime_error(
+              "encoder_main: failed stating merge input '" + path +
+              "': " + exists_ec.message());
+        }
+        return; // missing file = zero entries for this thread
+      }
       std::ifstream in(path, std::ios::binary);
-      if (!in)
-        return; // empty / missing files are valid (zero entries for a thread)
+      if (!in) {
+        throw std::runtime_error("encoder_main: failed opening merge input '" +
+                                 path + "'");
+      }
       out << in.rdbuf();
+      if (in.bad() || (in.fail() && !in.eof())) {
+        throw std::runtime_error("encoder_main: failed reading merge input '" +
+                                 path + "'");
+      }
       if (out.fail() && !out.bad())
         out.clear(); // empty source: clear harmless failbit, preserve badbit
     };

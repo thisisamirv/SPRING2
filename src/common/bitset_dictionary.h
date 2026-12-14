@@ -14,11 +14,13 @@
 #include <memory>
 #include <omp.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "bucketers.hpp"
 #include "core_utils.h"
+#include "dna_utils.h"
 #include "encoders.hpp"
 #include "hasher.hpp"
 #include "progress.h"
@@ -472,8 +474,19 @@ template <size_t bitset_size>
 void stringtobitset(const std::string &s, const uint16_t readlen,
                     std::bitset<bitset_size> &b,
                     std::bitset<bitset_size> **basemask) {
-  for (int i = 0; i < readlen; i++)
-    b |= basemask[i][(uint8_t)s[i]];
+  for (int i = 0; i < readlen; i++) {
+    const unsigned char upper =
+        static_cast<unsigned char>(dna_ascii_upper(s[static_cast<size_t>(i)]));
+    // Uppercase ACGTN are < 128, so both 128- and 256-wide basemask tables are
+    // safe. Reject high-bit / non-DNA before indexing.
+    if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
+                         upper != 'T' && upper != 'N')) {
+      throw std::runtime_error(std::string("Invalid DNA base '") +
+                               s[static_cast<size_t>(i)] +
+                               "' while packing bitset (expected ACGTN)");
+    }
+    b |= basemask[i][upper];
+  }
 }
 
 template <size_t bitset_size>

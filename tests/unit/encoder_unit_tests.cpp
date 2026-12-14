@@ -1,12 +1,14 @@
 // Unit tests for encoder hardening: metadata underflow, order bounds,
-// and writecontig range checks before ref indexing.
+// writecontig range/noise checks, and encoder dict window clamping.
 
 #include "../support/doctest.h"
 
 #include "encoder.h"
+#include "encoder_impl.h"
 #include "params.h"
 #include "read_reordering.h"
 
+#include <array>
 #include <cstdint>
 #include <list>
 #include <stdexcept>
@@ -94,4 +96,44 @@ TEST_CASE("writecontig bounds-checks before indexing ref") {
   CHECK(abs_pos == 4);
   CHECK(metadata.position_entries.size() == 1);
   CHECK(metadata.position_entries[0] == 0);
+}
+
+TEST_CASE("writecontig rejects unsupported noise substitutions") {
+  encoder_global eg{};
+  // Leave enc_noise unset so A->C has no code.
+  encoded_metadata_buffer metadata;
+  uint64_t abs_pos = 0;
+  const std::string ref = "ACGT";
+  std::list<contig_reads> mismatch = {
+      contig_reads{"CCGT", /*pos=*/0, 'd', 0, 4},
+  };
+  CHECK_THROWS_AS(writecontig(ref, mismatch, metadata, eg, abs_pos),
+                  std::runtime_error);
+}
+
+TEST_CASE("writecontig encodes uppercase noise for lowercase read bases") {
+  encoder_global eg{};
+  eg.enc_noise[static_cast<uint8_t>('A')][static_cast<uint8_t>('C')] = '0';
+  encoded_metadata_buffer metadata;
+  uint64_t abs_pos = 0;
+  const std::string ref = "ACGT";
+  std::list<contig_reads> mismatch = {
+      contig_reads{"cCGT", /*pos=*/0, 'd', 0, 4},
+  };
+  writecontig(ref, mismatch, metadata, eg, abs_pos);
+  REQUIRE(metadata.noise_serialized.size() >= 2);
+  CHECK(metadata.noise_serialized[0] == '0');
+  CHECK(metadata.noise_serialized.back() == '\n');
+}
+
+TEST_CASE("initialize_encoder_dict_ranges clamps ultra-short max_readlen") {
+  std::array<bbhashdict, NUM_DICT_ENCODER> dict{};
+  initialize_encoder_dict_ranges(dict, 1);
+  CHECK(dict[0].start == 0);
+  CHECK(dict[0].end == 0);
+  CHECK(dict[1].start == 0);
+  CHECK(dict[1].end == 0);
+  CHECK(dict[1].start <= dict[1].end);
+
+  CHECK_THROWS_AS(initialize_encoder_dict_ranges(dict, 0), std::runtime_error);
 }
