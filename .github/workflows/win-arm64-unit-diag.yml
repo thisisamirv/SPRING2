@@ -1,0 +1,117 @@
+# Diagnostic-only job for Windows ARM64 MSVC unit_tests hang.
+# Compares OpenMP on/off and OMP_NUM_THREADS=1 under a heartbeat watchdog.
+name: Win ARM64 unit hang diag
+
+"on":
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/win-arm64-unit-diag.yml"
+      - "tools/dev/win_arm64_unit_watchdog.ps1"
+      - "cmake/OpenMP.cmake"
+      - "cmake/Toolchain.cmake"
+      - "cmake/Tests.cmake"
+      - "src/common/bitset_dictionary.h"
+      - "tests/unit/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: ARM64 unit diag / ${{ matrix.label }}
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: openmp-on-default-threads
+            disable_openmp: "OFF"
+            omp_num_threads: ""
+          - label: openmp-on-threads-1
+            disable_openmp: "OFF"
+            omp_num_threads: "1"
+          - label: openmp-off
+            disable_openmp: "ON"
+            omp_num_threads: ""
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve Visual Studio ARM64 environment
+        shell: powershell
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $installPath = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 `
+            -property installationPath
+          if (-not $installPath) { throw 'VS ARM64 tools not found' }
+          $vsDevCmd = Join-Path $installPath 'Common7\Tools\VsDevCmd.bat'
+          if (-not (Test-Path $vsDevCmd)) { throw "VsDevCmd missing: $vsDevCmd" }
+          "SPRING_VSDEVCMD=$vsDevCmd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "VsDevCmd: $vsDevCmd"
+
+      - name: Install CMake
+        shell: powershell
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'cmake==4.2.0'
+          cmake --version
+
+      - name: Configure + build unit-tests
+        shell: powershell
+        run: |
+          $vsDevCmd = $env:SPRING_VSDEVCMD
+          $ninja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/winarm64/ninja.exe'
+          if (-not (Test-Path $ninja)) { throw "Missing ninja: $ninja" }
+          $buildDir = "out/build-arm64-diag-${{ matrix.label }}"
+          $cfg = @(
+            "call `"$vsDevCmd`" -no_logo -arch=arm64 -host_arch=arm64",
+            "set CC=cl",
+            "set CXX=cl",
+            "cmake -S . -B $buildDir -G Ninja",
+            "  -DCMAKE_BUILD_TYPE=Release",
+            "  -DCMAKE_MAKE_PROGRAM=`"$($ninja -replace '\\','/')`"",
+            "  -DSPRING_BUILD_TESTS=ON",
+            "  -DSPRING_DISABLE_OPENMP=${{ matrix.disable_openmp }}",
+            "&& cmake --build $buildDir --target unit-tests -j %NUMBER_OF_PROCESSORS%"
+          ) -join ' '
+          Write-Host $cfg
+          cmd /c $cfg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SPRING_DIAG_BUILD_DIR=$buildDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Dump unit-tests dependents
+        shell: powershell
+        run: |
+          $vsDevCmd = $env:SPRING_VSDEVCMD
+          $exe = Join-Path $env:GITHUB_WORKSPACE "$env:SPRING_DIAG_BUILD_DIR\unit-tests.exe"
+          $cmd = "call `"$vsDevCmd`" -no_logo -arch=arm64 -host_arch=arm64 && dumpbin /dependents `"$exe`""
+          cmd /c $cmd
+
+      - name: List doctest cases (60s watchdog)
+        shell: powershell
+        run: |
+          if ('${{ matrix.omp_num_threads }}' -ne '') {
+            $env:OMP_NUM_THREADS = '${{ matrix.omp_num_threads }}'
+          }
+          $exe = Join-Path $env:GITHUB_WORKSPACE "$env:SPRING_DIAG_BUILD_DIR\unit-tests.exe"
+          & "$env:GITHUB_WORKSPACE\tools\dev\win_arm64_unit_watchdog.ps1" `
+            -Exe $exe -Arguments @('--list-test-cases') `
+            -TimeoutSec 60 -HeartbeatSec 5 -Label "list-${{ matrix.label }}"
+
+      - name: Run unit-tests under watchdog (180s)
+        shell: powershell
+        run: |
+          if ('${{ matrix.omp_num_threads }}' -ne '') {
+            $env:OMP_NUM_THREADS = '${{ matrix.omp_num_threads }}'
+          }
+          $env:KMP_BLOCKTIME = '0'
+          $exe = Join-Path $env:GITHUB_WORKSPACE "$env:SPRING_DIAG_BUILD_DIR\unit-tests.exe"
+          & "$env:GITHUB_WORKSPACE\tools\dev\win_arm64_unit_watchdog.ps1" `
+            -Exe $exe -Arguments @() `
+            -TimeoutSec 180 -HeartbeatSec 10 -Label "run-${{ matrix.label }}"

@@ -551,12 +551,17 @@ jobs:
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
+          # Explicit on ARM64 so CI logs show the OpenMP-off hang workaround
+          # (matches cmake/OpenMP.cmake default for MSVC ARM64).
+          $openmpArgs = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') {
+            ' -DSPRING_DISABLE_OPENMP=ON'
+          } else { '' }
           $nasmArgs = ''
           if ($env:SPRING_WINDOWS_NASM) {
             $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
             $nasmArgs = " -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
           }
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs"
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs$openmpArgs"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
