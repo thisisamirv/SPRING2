@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -62,6 +63,10 @@ void append_uint16(std::string &buffer, const uint16_t value) {
 
 void append_encoded_dna_bits(std::string &buffer, const std::string &read) {
   const auto &dna_to_int = dna_acgt_table();
+  if (read.size() > std::numeric_limits<uint16_t>::max()) {
+    throw std::runtime_error(
+        "Read too long for short-mode clean-read DNA packing.");
+  }
   const uint16_t readlen = static_cast<uint16_t>(read.size());
   append_uint16(buffer, readlen);
   const uint32_t encoded_bytes = (static_cast<uint32_t>(readlen) + 3U) / 4U;
@@ -86,6 +91,10 @@ void append_encoded_dna_bits(std::string &buffer, const std::string &read) {
 
 void append_encoded_dna_n_bits(std::string &buffer, const std::string &read) {
   const auto &dna_n_to_int = dna_acgtn_table();
+  if (read.size() > std::numeric_limits<uint16_t>::max()) {
+    throw std::runtime_error(
+        "Read too long for short-mode N-read DNA packing.");
+  }
   const uint16_t readlen = static_cast<uint16_t>(read.size());
   append_uint16(buffer, readlen);
   const uint32_t encoded_bytes = (static_cast<uint32_t>(readlen) + 1U) / 2U;
@@ -142,6 +151,10 @@ std::vector<char> build_raw_string_block_bytes(std::string *strings,
                                                const uint32_t *string_lengths) {
   size_t total_size = 0;
   for (uint32_t i = 0; i < string_count; i++) {
+    if (string_lengths[i] > strings[i].size()) {
+      throw std::runtime_error(
+          "Raw string block length exceeds available string bytes.");
+    }
     total_size += string_lengths[i];
   }
 

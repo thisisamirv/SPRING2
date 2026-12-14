@@ -525,6 +525,59 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
     if (id_crc != nullptr)
       update_record_crc(*id_crc, id_array[reads_processed]);
 
+    if (fasta_flag) {
+      // Accept classic '>' FASTA and SPRING quality-less '@' headers. Consume
+      // wrapped sequence lines until the next record header or EOF so pre-scan
+      // max-length detection and ingest agree.
+      std::string &seq = read_array[reads_processed];
+      seq.clear();
+      while (true) {
+        const int next = input_stream->peek();
+        if (next == std::char_traits<char>::eof()) {
+          break;
+        }
+        const auto next_ch = static_cast<unsigned char>(next);
+        if (next_ch == static_cast<unsigned char>('>') ||
+            next_ch == static_cast<unsigned char>('@')) {
+          break;
+        }
+        std::string line;
+        if (!std::getline(*input_stream, line)) {
+          if (input_stream->bad() ||
+              (!input_stream->eof() && input_stream->fail())) {
+            SPRING_LOG_DEBUG(
+                "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
+                "path=fasta-sequence, index=" +
+                std::to_string(reads_processed));
+            throw std::runtime_error(
+                "Failed reading FASTA sequence line (I/O error, not EOF).");
+          }
+          break;
+        }
+        if (saw_crlf != nullptr && !line.empty() && line.back() == '\r') {
+          *saw_crlf = true;
+        }
+        remove_CR_from_end(line);
+        if (line.empty()) {
+          continue;
+        }
+        seq.append(line);
+      }
+      if (sequence_crc != nullptr)
+        update_record_crc(*sequence_crc, seq);
+      if (read_lengths != nullptr) {
+        if (seq.size() > std::numeric_limits<uint32_t>::max()) {
+          throw std::runtime_error("FASTA sequence exceeds supported length.");
+        }
+        read_lengths[reads_processed] = static_cast<uint32_t>(seq.size());
+      }
+      if (read_contains_n != nullptr) {
+        read_contains_n[reads_processed] = seq.find('N') != std::string::npos ||
+                                           seq.find('n') != std::string::npos;
+      }
+      continue;
+    }
+
     if (!std::getline(*input_stream, read_array[reads_processed])) {
       SPRING_LOG_DEBUG(
           "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
@@ -547,9 +600,6 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
       read_contains_n[reads_processed] = seq.find('N') != std::string::npos ||
                                          seq.find('n') != std::string::npos;
     }
-
-    if (fasta_flag)
-      continue;
 
     std::string plus_line;
     if (!std::getline(*input_stream, plus_line)) {

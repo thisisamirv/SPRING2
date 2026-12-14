@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <omp.h>
 #include <stdexcept>
@@ -118,9 +119,13 @@ preprocess_paths build_preprocess_paths(const std::string &input_path_1,
 uint32_t reads_for_thread_step(const uint32_t reads_in_step,
                                const uint32_t num_reads_per_block,
                                const uint64_t thread_id) {
-  return static_cast<uint32_t>(
-      std::min((uint64_t)reads_in_step, (thread_id + 1) * num_reads_per_block) -
-      thread_id * num_reads_per_block);
+  const uint64_t begin = thread_id * static_cast<uint64_t>(num_reads_per_block);
+  if (begin >= reads_in_step) {
+    return 0;
+  }
+  const uint64_t end = std::min<uint64_t>(
+      reads_in_step, begin + static_cast<uint64_t>(num_reads_per_block));
+  return static_cast<uint32_t>(end - begin);
 }
 
 void open_preprocess_streams(
@@ -219,10 +224,30 @@ void detect_paired_id_pattern(
 
   std::string id_1;
   std::string id_2;
-  std::getline(*input_streams[0], id_1);
-  std::getline(*input_streams[1], id_2);
-  paired_id_code = find_id_pattern(id_1, id_2);
-  paired_id_match = paired_id_code != 0;
+  const bool read_id_1 =
+      static_cast<bool>(std::getline(*input_streams[0], id_1));
+  const bool read_id_2 =
+      static_cast<bool>(std::getline(*input_streams[1], id_2));
+  auto throw_if_id_io_error = [](std::istream &stream, int stream_index) {
+    if (stream.bad() || (!stream.eof() && stream.fail())) {
+      throw std::runtime_error(
+          "Failed reading paired-end ID for pattern detection (stream " +
+          std::to_string(stream_index + 1) + ", I/O error, not EOF).");
+    }
+  };
+  if (!read_id_1) {
+    throw_if_id_io_error(*input_streams[0], 0);
+  }
+  if (!read_id_2) {
+    throw_if_id_io_error(*input_streams[1], 1);
+  }
+  if (read_id_1 && read_id_2) {
+    paired_id_code = find_id_pattern(id_1, id_2);
+    paired_id_match = paired_id_code != 0;
+  } else {
+    paired_id_code = 0;
+    paired_id_match = false;
+  }
 
   for (int stream_index = 0; stream_index < 2; stream_index++) {
     reset_input_stream(input_files[stream_index], input_streams[stream_index],
@@ -238,8 +263,17 @@ void merge_paired_n_reads(std::array<std::string, 2> &n_read_streams,
   n_read_streams[0].append(n_read_streams[1]);
   n_read_streams[1].clear();
 
+  if (num_reads[0] > std::numeric_limits<uint32_t>::max()) {
+    throw std::runtime_error(
+        "Mate-1 read count exceeds uint32 range for N-read merge.");
+  }
+  const uint32_t mate1_count = static_cast<uint32_t>(num_reads[0]);
   for (uint32_t &n_read_order : n_read_orders[1]) {
-    n_read_order += static_cast<uint32_t>(num_reads[0]);
+    if (n_read_order > std::numeric_limits<uint32_t>::max() - mate1_count) {
+      throw std::runtime_error(
+          "N-read order overflow while merging paired-end mates.");
+    }
+    n_read_order += mate1_count;
   }
   n_read_orders[0].insert(n_read_orders[0].end(), n_read_orders[1].begin(),
                           n_read_orders[1].end());
@@ -324,7 +358,9 @@ void detect_input_properties_in_file(const std::string &path,
       }
       if (line.empty())
         continue;
-      if (line[0] == '>') {
+      // Match ingest: both classic '>' FASTA and quality-less '@' headers
+      // start a new record so wrapped sequences are not fused with IDs.
+      if (line[0] == '>' || line[0] == '@') {
         summary.max_read_length =
             std::max(summary.max_read_length, current_len);
         current_len = 0;
@@ -521,6 +557,10 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
   bool paired_id_match = false;
 
   std::array<char, 256> quality_binning_table{};
+  if (cp.quality.ill_bin_flag && cp.quality.bin_thr_flag) {
+    throw std::runtime_error(
+        "Quality modes ill_bin and binary cannot both be enabled.");
+  }
   if (cp.quality.ill_bin_flag)
     generate_illumina_binning_table(quality_binning_table.data());
   if (cp.quality.bin_thr_flag)
@@ -593,6 +633,12 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
     short_read_buffers.resize(static_cast<size_t>(cp.encoding.num_thr));
   }
 
+  struct OmpMaxThreadsRestorer {
+    int previous;
+    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
+    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
+  };
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(cp.encoding.num_thr);
 
   uint32_t num_blocks_done = 0;
@@ -864,6 +910,11 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
           cb_seq_buffer.append(read_seq.substr(0, strip_len));
           if (cp.encoding.preserve_quality) {
             const std::string &qual = quality_array[ri];
+            if (qual.size() < strip_len) {
+              throw std::runtime_error(
+                  "CB prefix stripping requires quality length to match "
+                  "sequence length.");
+            }
             cb_qual_buffer.append(qual.substr(0, strip_len));
             // Strip CB from quality.
             quality_array[ri] = qual.substr(strip_len);
@@ -871,7 +922,7 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
           // Strip CB from read sequence.
           read_array[ri] = read_seq.substr(strip_len);
           // Update read length to reflect stripped read.
-          read_lengths_array[ri] = static_cast<uint16_t>(read_array[ri].size());
+          read_lengths_array[ri] = static_cast<uint32_t>(read_array[ri].size());
         }
         cb_seq_bytes.append(cb_seq_buffer);
         if (cp.encoding.preserve_quality) {
@@ -932,10 +983,17 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                  thread_id * num_reads_per_block + thread_read_count;
                  read_index++) {
               const uint32_t read_length = read_lengths_array[read_index];
-              if (read_length > MAX_READ_LEN_LONG) {
+              if (cp.encoding.long_flag) {
+                if (read_length > MAX_READ_LEN_LONG) {
+                  throw std::runtime_error(
+                      "Too long read length: max for long mode is " +
+                      std::to_string(MAX_READ_LEN_LONG) + ", found " +
+                      std::to_string(read_length));
+                }
+              } else if (read_length > MAX_READ_LEN) {
                 throw std::runtime_error(
-                    "Too long read length: max for long mode is " +
-                    std::to_string(MAX_READ_LEN_LONG) + ", found " +
+                    "Too long read length: max for short mode is " +
+                    std::to_string(MAX_READ_LEN) + ", found " +
                     std::to_string(read_length));
               }
 
@@ -1365,19 +1423,9 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
     }
   }
 
+  // poly-A strip requires !preserve_order; only ATAC side streams are archived
+  // from this preserve-order path.
   if (cp.encoding.preserve_order) {
-    if (cp.encoding.poly_at_stripped) {
-      for (int stream_index = 0; stream_index < 2; ++stream_index) {
-        if (stream_index == 1 && !cp.encoding.paired_end)
-          continue;
-        const std::string &tail_bytes = output_artifact.post_encode_side_streams
-                                            .raw_tail_streams[stream_index];
-        output_artifact
-            .archive_members["tail_" + std::to_string(stream_index + 1) +
-                             ".bin"] = tail_bytes;
-      }
-    }
-
     if (cp.encoding.atac_adapter_stripped) {
       for (int stream_index = 0; stream_index < 2; ++stream_index) {
         if (stream_index == 1 && !cp.encoding.paired_end)

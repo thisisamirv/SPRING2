@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -123,6 +124,41 @@ TEST_CASE("bgzf_eof_block is 28 bytes with BSIZE 27") {
   CHECK(static_cast<unsigned char>(eof[1]) == 0x8b);
   CHECK(static_cast<unsigned char>(eof[16]) == 0x1b);
   CHECK(static_cast<unsigned char>(eof[17]) == 0x00);
+}
+
+TEST_CASE("read_fastq_block concatenates wrapped FASTA sequences") {
+  std::istringstream input(">r1\nACGT\nTGCA\n>r2\nAA\n");
+  std::string ids[2];
+  std::string reads[2];
+  uint32_t lengths[2] = {0, 0};
+  uint8_t contains_n[2] = {0, 0};
+  const uint32_t count =
+      read_fastq_block(&input, ids, reads, nullptr, 2, true, lengths,
+                       contains_n, nullptr, nullptr, nullptr, false, nullptr);
+  REQUIRE(count == 2);
+  CHECK(ids[0] == ">r1");
+  CHECK(reads[0] == "ACGTTGCA");
+  CHECK(lengths[0] == 8);
+  CHECK(ids[1] == ">r2");
+  CHECK(reads[1] == "AA");
+  CHECK(lengths[1] == 2);
+}
+
+TEST_CASE("read_fastq_block keeps quality-less @ FASTA two-line records") {
+  std::istringstream input("@r1\nACGT\n@r2\nTTAA\n");
+  std::string ids[2];
+  std::string reads[2];
+  uint32_t lengths[2] = {0, 0};
+  const uint32_t count =
+      read_fastq_block(&input, ids, reads, nullptr, 2, true, lengths, nullptr,
+                       nullptr, nullptr, nullptr, false, nullptr);
+  REQUIRE(count == 2);
+  CHECK(ids[0] == "@r1");
+  CHECK(reads[0] == "ACGT");
+  CHECK(lengths[0] == 4);
+  CHECK(ids[1] == "@r2");
+  CHECK(reads[1] == "TTAA");
+  CHECK(lengths[1] == 4);
 }
 
 TEST_CASE("bundle_manifest rejects trailing junk in alias CRC fields") {
