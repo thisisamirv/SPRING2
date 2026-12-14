@@ -70,7 +70,7 @@ if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 # Workaround for MSVC ARM64 internal compiler error in libsais.c
-# Use /Od to avoid compiler bug (OpenMP is disabled globally for MSVC ARM64)
+# Use /Od to avoid compiler bug (libbsc OpenMP defs are suppressed on this host)
 if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
     foreach(
         flag_var

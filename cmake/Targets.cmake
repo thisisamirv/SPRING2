@@ -81,6 +81,17 @@ function(spring_apply_common_target_settings target_name)
             PRIVATE ${SPRING_OPENMP_INCLUDE_DIRS}
         )
     endif()
+
+    # On Windows with MSVC-frontend compilers (MSVC and ClangCL), the default
+    # thread stack is 1 MB. libsais recursion under /Od can exceed that and
+    # fault as 0xC0000005. Raise committed stack to 8 MB for every Spring
+    # executable (app + tests), not only spring2.
+    if(WIN32 AND MSVC)
+        get_target_property(_spring_target_type ${target_name} TYPE)
+        if(_spring_target_type STREQUAL "EXECUTABLE")
+            target_link_options(${target_name} PRIVATE /STACK:8388608)
+        endif()
+    endif()
 endfunction()
 
 function(spring_link_project_libraries target_name link_scope)
@@ -123,21 +134,6 @@ if(WIN32)
         spring2
         PRIVATE IDOFILE_PATH_ROOT=".spring-idtmp/idoFile."
     )
-endif()
-
-# On Windows with MSVC-frontend compilers (MSVC and ClangCL), the default
-# thread stack size is 1 MB. libsais.c (suffix array construction inside
-# libbsc) is recursively implemented and the recursion depth is proportional
-# to the entropy/complexity of the input. Real FASTQ data with varied
-# sequences and Illumina-style IDs drives significantly deeper recursion than
-# synthetic cycling test data. When /Od disables inlining, every call frame
-# is full size, further increasing stack consumption. Exceeding the stack
-# limit on Windows produces an access violation (0xC0000005) rather than
-# STATUS_STACK_OVERFLOW (0xC00000FD) because the guard page triggers first.
-# Raise the committed stack to 8 MB (8 * 1024 * 1024 = 8388608 bytes) to
-# provide headroom for worst-case recursion depths.
-if(WIN32 AND MSVC)
-    target_link_options(spring2 PRIVATE /STACK:8388608)
 endif()
 
 # =============================================================================
@@ -226,16 +222,15 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 
     if(SPRING_STATIC_RUNTIMES)
         message(NOTICE "SPRING: linking libgcc/libstdc++/libgomp statically")
-        # Prefer modern CMake link options when available
-        if(COMMAND target_link_options)
-            target_link_options(spring2 PRIVATE -static)
-        else()
-            set_property(
-                TARGET spring2
-                APPEND_STRING
-                PROPERTY LINK_FLAGS " -static"
-            )
-        endif()
+        # Match the option text: static libgcc/libstdc++, not a fully static
+        # binary (-static). libgomp is already resolved as a static archive
+        # via OpenMP::OpenMP_CXX on this toolchain.
+        target_link_options(
+            spring2
+            PRIVATE
+            -static-libgcc
+            -static-libstdc++
+        )
     else()
         # Convenience target to copy commonly required GCC runtime DLLs for
         # all distributed Windows binaries.

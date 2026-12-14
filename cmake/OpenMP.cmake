@@ -77,10 +77,16 @@ elseif(
     CMAKE_C_COMPILER_ID STREQUAL "MSVC"
     OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
 )
-    # MSVC ARM64 has internal compiler errors with OpenMP in libbsc/libsais.c
+    # MSVC ARM64 ICEs in libbsc/libsais.c when LIBSAIS_OPENMP is enabled.
+    # Keep OpenMP for the application; only suppress libbsc/libsais OpenMP.
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
-        message(NOTICE "Disabling OpenMP on MSVC ARM64 due to compiler bug")
-        set(SPRING_DISABLE_OPENMP ON)
+        message(
+            NOTICE
+            "Enabling OpenMP for MSVC ARM64 but disabling libbsc/libsais OpenMP due to compiler bug"
+        )
+        set(SPRING_DISABLE_LIBBSC_OPENMP ON)
+        set(OpenMP_RUNTIME_MSVC llvm)
+        set(SPRING_OPENMP_COMPONENTS C CXX)
     else()
         message(NOTICE "Configuring OpenMP for MSVC using the LLVM runtime")
         set(OpenMP_RUNTIME_MSVC llvm)
@@ -196,13 +202,18 @@ if(NOT SPRING_DISABLE_OPENMP)
     endif()
 
     message(NOTICE "OPENMP FOUND")
-    set(OpenMP_DEFINITIONS "-DLIBBSC_OPENMP_SUPPORT -DLIBSAIS_OPENMP")
-    set(CMAKE_CXX_FLAGS
-        "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS} ${OpenMP_DEFINITIONS}"
-    )
-    set(CMAKE_C_FLAGS
-        "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS} ${OpenMP_DEFINITIONS}"
-    )
+    # Prefer target-scoped OpenMP flags via OpenMP::OpenMP_CXX / OpenMP_C
+    # (linked from spring targets and libbsc) instead of stuffing -fopenmp into
+    # global CMAKE_<LANG>_FLAGS, which duplicated the flag on every TU.
+    if(SPRING_DISABLE_LIBBSC_OPENMP)
+        set(SPRING_LIBBSC_OPENMP_DEFINITIONS "")
+        message(NOTICE "libbsc/libsais OpenMP definitions suppressed")
+    else()
+        set(SPRING_LIBBSC_OPENMP_DEFINITIONS
+            LIBBSC_OPENMP_SUPPORT
+            LIBSAIS_OPENMP
+        )
+    endif()
 
     set(SPRING_OPENMP_INCLUDE_DIRS)
     if(OpenMP_C_INCLUDE_DIRS)
@@ -223,5 +234,5 @@ if(NOT SPRING_DISABLE_OPENMP)
     list(REMOVE_DUPLICATES SPRING_OPENMP_INCLUDE_DIRS)
 else()
     message(NOTICE "OpenMP disabled")
-    set(OpenMP_DEFINITIONS "")
+    set(SPRING_LIBBSC_OPENMP_DEFINITIONS "")
 endif()

@@ -61,6 +61,7 @@ add_executable(
     ${integration_test_sources}
     ${core_source_files}
 )
+add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
 target_include_directories(
     integration-tests
@@ -74,8 +75,8 @@ target_compile_definitions(
     integration-tests
     PRIVATE
     DOCTEST_CONFIG_USE_STD_HEADERS
-    SPRING2_EXECUTABLE=\"$<TARGET_FILE:spring2>\"
-    INTEGRATION_TEST_ASSET_DIR=\"${CMAKE_SOURCE_DIR}/tests/data\"
+    SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
+    INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
 add_test(NAME integration_tests COMMAND integration-tests)
 

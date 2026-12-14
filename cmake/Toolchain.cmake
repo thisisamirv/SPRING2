@@ -26,14 +26,16 @@ if(MSVC)
     # therefore initialises per-thread CRT state correctly even with /MT.
     if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
         # ClangCL: dynamic CRT (/MD, /MDd).
-        # Avoid a generator expression here: CMake 4.x's try_compile for
-        # indexed_bzip2's find_package(Threads) runs in Debug config and
-        # evaluates "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>" to
-        # "MultiThreadedDLLDebug", which is not accepted for the clang-cl
-        # C compiler in that context.  A plain conditional on CMAKE_BUILD_TYPE
-        # works correctly for the Ninja single-config generator used on CI and
-        # for local builds.
-        if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        # Single-config generators (Ninja): pick from CMAKE_BUILD_TYPE so
+        # try_compile probes do not see a config genex that some ClangCL
+        # C ABI checks mishandle.
+        # Multi-config generators (Visual Studio): must use a genex so Debug
+        # configs actually get MultiThreadedDLLDebug.
+        if(CMAKE_CONFIGURATION_TYPES)
+            set(_spring_clangcl_crt
+                "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>"
+            )
+        elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
             set(_spring_clangcl_crt "MultiThreadedDLLDebug")
         else()
             set(_spring_clangcl_crt "MultiThreadedDLL")
@@ -117,9 +119,15 @@ endif()
 # =============================================================================
 
 option(LIBRAPIDARCHIVE_WITH_ISAL "Build rapidgzip with Intel ISA-L support" ON)
-if(APPLE)
-    # ISA-L support is generally omitted on macOS to ensure build success across architectures.
+# Default ISA-L off outside x86_64/AMD64 (and always on Apple): local Linux
+# ARM builds previously required a manual -DLIBRAPIDARCHIVE_WITH_ISAL=OFF.
+if(
+    APPLE
+    OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
+)
     set(LIBRAPIDARCHIVE_WITH_ISAL OFF CACHE BOOL "" FORCE)
+endif()
+if(APPLE)
     # Several vendored libs (e.g. libdeflate) unconditionally compile both their
     # arm/ and x86/ CPU-feature-detection sources and rely on #ifdef guards to
     # make the non-matching one an empty translation unit. Apple's ranlib warns

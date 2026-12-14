@@ -120,12 +120,13 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|i[3-6]86)$")
 endif()
 
 message(NOTICE "Setting compiler flags")
-if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
-    set(FLAGS "${FLAGS} -O3")
-else()
+# Do not put -O3 into CMAKE_<LANG>_FLAGS: config-specific flags already supply
+# -O3/-O2/-Os for Release-like builds, and a global -O3 would force-optimize
+# Debug (where CMAKE_CXX_FLAGS_DEBUG is typically only -g).
+if(NOT SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
     message(
         NOTICE
-        "Skipping GNU-style optimization flags for the current compiler frontend"
+        "Skipping GNU-style architecture/aliasing flags for the current compiler frontend"
     )
 endif()
 if(spring_optimize_for_portability)
@@ -164,12 +165,6 @@ if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS AND NOT APPLE)
 endif()
 if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
     set(FLAGS "${FLAGS} -fstrict-aliasing")
-endif()
-
-if(CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo)$")
-    if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
-        set(FLAGS "${FLAGS} -g")
-    endif()
 endif()
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${FLAGS}")

@@ -127,7 +127,12 @@ else()
             "${tools_host_dir}/nasm/macosx/nasm"
         )
     elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
-        set(SPRING_VENDORED_NASM_EXECUTABLE "${tools_host_dir}/nasm/linux/nasm")
+        # Vendored NASM is an x86_64 ELF binary; only offer it on matching hosts.
+        if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            set(SPRING_VENDORED_NASM_EXECUTABLE
+                "${tools_host_dir}/nasm/linux/nasm"
+            )
+        endif()
     endif()
 
     if(

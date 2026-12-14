@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- Fixed CMake GNU Debug builds inheriting a global `-O3` (Debug is no longer force-optimized); OpenMP flags are target-scoped instead of duplicated on every TU.
+- Fixed MSVC ARM64 disabling OpenMP for the whole app (now keeps app OpenMP and only suppresses libbsc/libsais OpenMP defs that ICE).
+- Fixed `integration-tests` missing a `spring2` build dependency; `/STACK:8388608` now applies to all MSVC-frontend executables; ClangCL multi-config CRT uses a Debug-aware genex.
+- Fixed ISA-L defaulting on for non-x86 hosts, clangd hardcoding `-fopenmp`, `SPRING_STATIC_RUNTIMES` using full `-static`, and Linux aarch64 being offered the x86 vendored NASM.
 - Fixed CLI accepting removed `--qmod qvz` and only failing later in the workflow; parse now rejects it immediately with the unsupported-mode message.
 - Fixed compression allowing multiple `--output` paths past CLI validation (failed later in workflow); compress now accepts at most one archive path up front.
 - Fixed Windows PCH/`omp.h` possibly defining `min`/`max` macros without `NOMINMAX`, which can break `std::min`/`std::max` in PCH translation units.

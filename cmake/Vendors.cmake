@@ -180,6 +180,12 @@ if(TARGET libbsc AND SPRING_OPENMP_INCLUDE_DIRS)
         PRIVATE ${SPRING_OPENMP_INCLUDE_DIRS}
     )
 endif()
+if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
+    target_compile_definitions(
+        libbsc
+        PRIVATE ${SPRING_LIBBSC_OPENMP_DEFINITIONS}
+    )
+endif()
 check_symbol_exists(wcrtomb wchar.h HAVE_WCRTOMB)
 if(HAVE_WCRTOMB)
     set(HAVE_WCRTOMB 1 CACHE INTERNAL "Have wcrtomb" FORCE)
@@ -195,7 +201,8 @@ add_vendor_subdirectory_no_install("${LIBDEFLATE_DIR}" "${CMAKE_BINARY_DIR}/libd
 
 add_vendor_subdirectory_no_install("${CLOUDFLARE_ZLIB_DIR}" "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")
 
-set(LIBRAPIDARCHIVE_WITH_ISAL ON CACHE BOOL "Build with ISA-L support")
+# LIBRAPIDARCHIVE_WITH_ISAL is owned by Toolchain.cmake (defaults off outside
+# x86_64/Apple). Do not force ON here.
 add_vendor_subdirectory_no_install("${INDEXED_BZIP2_DIR}" "${CMAKE_BINARY_DIR}/indexed_bzip2-build" EXCLUDE_FROM_ALL)
 
 # Standard archive support via vendored libarchive.
