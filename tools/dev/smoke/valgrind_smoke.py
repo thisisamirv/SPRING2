@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import pathlib
 import shutil
@@ -11,26 +12,14 @@ import subprocess
 import sys
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[3]
-BUILD_DIR = ROOT_DIR / "out" / "build"
+DEFAULT_BUILD_DIR = ROOT_DIR / "out" / "build"
 VALGRIND_SUPPRESSIONS = pathlib.Path(__file__).resolve().with_name("valgrind.supp")
-SMOKE_TEST_BIN = BUILD_DIR / "smoke-tests"
 
 
 def print_error(message: str) -> None:
     """Write an error message to stderr."""
 
     print(message, file=sys.stderr)
-
-
-def require_no_targets(arguments: list[str]) -> None:
-    """Reject file or directory arguments for the smoke-test driver."""
-
-    if arguments:
-        print_error(
-            "valgrind_smoke.py does not accept file or directory targets; it only "
-            "runs the SPRING2 smoke test."
-        )
-        raise SystemExit(1)
 
 
 def require_command(command_name: str) -> None:
@@ -42,23 +31,23 @@ def require_command(command_name: str) -> None:
     raise SystemExit(1)
 
 
-def require_build_dir() -> None:
+def require_build_dir(build_dir: pathlib.Path) -> None:
     """Ensure the configured build directory exists."""
 
-    if BUILD_DIR.is_dir():
+    if build_dir.is_dir():
         return
     print_error(
-        f"Expected build directory at {BUILD_DIR}\n"
-        f"Configure SPRING2 first, for example: cmake -S {ROOT_DIR} -B {BUILD_DIR}"
+        f"Expected build directory at {build_dir}\n"
+        f"Configure SPRING2 first, for example: cmake -S {ROOT_DIR} -B {build_dir}"
     )
     raise SystemExit(1)
 
 
-def build_smoke_tests() -> None:
+def build_smoke_tests(build_dir: pathlib.Path) -> None:
     """Build the smoke-tests target before execution."""
 
     build_result = subprocess.run(
-        ["cmake", "--build", str(BUILD_DIR), "--target", "smoke-tests", "--parallel"],
+        ["cmake", "--build", str(build_dir), "--target", "smoke-tests", "--parallel"],
         cwd=ROOT_DIR,
         check=False,
     )
@@ -66,18 +55,19 @@ def build_smoke_tests() -> None:
         raise SystemExit(build_result.returncode)
 
 
-def require_smoke_test_binary() -> pathlib.Path:
+def require_smoke_test_binary(build_dir: pathlib.Path) -> pathlib.Path:
     """Return the smoke-test executable path after validating its presence."""
 
-    candidate_paths = [SMOKE_TEST_BIN, SMOKE_TEST_BIN.with_suffix(".exe")]
+    smoke_test_bin = build_dir / "smoke-tests"
+    candidate_paths = [smoke_test_bin, smoke_test_bin.with_suffix(".exe")]
     for candidate in candidate_paths:
         if candidate.exists():
             return candidate
-    print_error(f"Expected smoke test binary at {SMOKE_TEST_BIN}")
+    print_error(f"Expected smoke test binary at {smoke_test_bin}")
     raise SystemExit(1)
 
 
-def run_smoke_tests(smoke_test_bin: pathlib.Path) -> int:
+def run_smoke_tests(smoke_test_bin: pathlib.Path, build_dir: pathlib.Path) -> int:
     """Run the smoke-test binary with the valgrind wrapper environment."""
 
     env = os.environ.copy()
@@ -87,7 +77,7 @@ def run_smoke_tests(smoke_test_bin: pathlib.Path) -> int:
         f"--suppressions={VALGRIND_SUPPRESSIONS} --error-exitcode=1 --quiet"
     )
     env["RUNNING_ON_VALGRIND"] = "1"
-    env["BUILD_DIR"] = str(BUILD_DIR)
+    env["BUILD_DIR"] = str(build_dir)
 
     smoke_result = subprocess.run(
         [str(smoke_test_bin)], cwd=ROOT_DIR, env=env, check=False
@@ -95,15 +85,32 @@ def run_smoke_tests(smoke_test_bin: pathlib.Path) -> int:
     return smoke_result.returncode
 
 
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
+
+    parser = argparse.ArgumentParser(
+        description="Run the SPRING2 smoke test suite under valgrind."
+    )
+    parser.add_argument(
+        "--build-dir",
+        "-b",
+        type=pathlib.Path,
+        default=DEFAULT_BUILD_DIR,
+        help=f"Build directory containing smoke-tests (default: {DEFAULT_BUILD_DIR})",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
     """Build and run the Linux smoke test target under valgrind."""
 
-    require_no_targets(sys.argv[1:])
+    args = parse_args()
+    build_dir = args.build_dir.resolve()
     require_command("valgrind")
-    require_build_dir()
-    build_smoke_tests()
-    smoke_test_bin = require_smoke_test_binary()
-    return run_smoke_tests(smoke_test_bin)
+    require_build_dir(build_dir)
+    build_smoke_tests(build_dir)
+    smoke_test_bin = require_smoke_test_binary(build_dir)
+    return run_smoke_tests(smoke_test_bin, build_dir)
 
 
 if __name__ == "__main__":

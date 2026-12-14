@@ -16,6 +16,9 @@
 
 ### Fixed
 
+- Fixed `mint_compat_fixtures.py` `LEGACY_ROWS` being split into truncated TSV fragments (commas between adjacent strings), which would corrupt `compat/manifest.tsv` on re-mint; exposed `--expected-version` and improved WSL UNC path mapping.
+- Fixed lint/cppcheck vendor `-I` roots (`libarchive`/`zstd`), clang-tidy hardcoded `x86_64` triples on ARM hosts, and `CPPCHECK=` env paths that do not exist.
+- Fixed Windows `build.bat` missing conda NASM pin, `embed_reference` missing-input handling, and `valgrind_smoke.py` lacking `--build-dir`.
 - Fixed CMake GNU Debug builds inheriting a global `-O3` (Debug is no longer force-optimized); OpenMP flags are target-scoped instead of duplicated on every TU.
 - Fixed MSVC ARM64 disabling OpenMP for the whole app (now keeps app OpenMP and only suppresses libbsc/libsais OpenMP defs that ICE).
 - Fixed `integration-tests` missing a `spring2` build dependency; `/STACK:8388608` now applies to all MSVC-frontend executables; ClangCL multi-config CRT uses a Debug-aware genex.

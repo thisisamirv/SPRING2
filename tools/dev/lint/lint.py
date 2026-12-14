@@ -40,7 +40,7 @@ LINT_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "include"
 ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
-LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive" / "lib"
+LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2"
 BZIP2_ISAL_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "isa-l" / "include"
@@ -578,6 +578,26 @@ def _is_clangcl_compile_db() -> bool:
     return False
 
 
+def _host_cpu_arch() -> str:
+    """Return a clang-tidy CPU arch token for the current host."""
+
+    machine = os.environ.get("PROCESSOR_ARCHITECTURE", "")
+    if not machine:
+        machine = os.uname().machine if hasattr(os, "uname") else ""
+    if not machine:
+        import platform
+
+        machine = platform.machine()
+    normalized = machine.lower()
+    if normalized in {"amd64", "x86_64", "x64"}:
+        return "x86_64"
+    if normalized in {"arm64", "aarch64"}:
+        return "aarch64"
+    if normalized in {"x86", "i386", "i686"}:
+        return "i686"
+    return "x86_64"
+
+
 def build_clang_tidy_common_args() -> list[str]:
     """Build the host-specific clang-tidy argument prefix."""
 
@@ -588,6 +608,7 @@ def build_clang_tidy_common_args() -> list[str]:
         "-header-filter=^$",
         "--system-headers=false",
     ]
+    host_arch = _host_cpu_arch()
 
     if IS_WINDOWS:
         if _is_clangcl_compile_db():
@@ -595,9 +616,9 @@ def build_clang_tidy_common_args() -> list[str]:
             # the MinGW GNU triple those flags are not mapped to a C++ standard,
             # so C++20 features (starts_with, ranges, …) appear missing.  Use
             # the MSVC triple so clang-tidy interprets /std:c++20 correctly.
-            target = "x86_64-pc-windows-msvc"
+            target = f"{host_arch}-pc-windows-msvc"
         else:
-            target = "x86_64-w64-windows-gnu"
+            target = f"{host_arch}-w64-windows-gnu"
         args.extend(
             [
                 f"--extra-arg-before=--target={target}",
@@ -708,7 +729,7 @@ def build_clang_tidy_common_args() -> list[str]:
 
     args.extend(
         [
-            "--extra-arg-before=--target=x86_64-linux-gnu",
+            f"--extra-arg-before=--target={host_arch}-linux-gnu",
             f"--extra-arg=-I{LINT_INCLUDE_DIR}",
             "--extra-arg=-isystem",
             f"--extra-arg={ROOT_DIR / 'tests' / 'support'}",

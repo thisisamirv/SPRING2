@@ -14,10 +14,10 @@ ROOT_DIR = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_TARGETS = (ROOT_DIR / "src", ROOT_DIR / "vendor", ROOT_DIR / "tests")
 CHECKING_LINE_PREFIX = "Checking "
 
-ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd" / "lib"
+ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
-LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive" / "lib"
+LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "src"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash" / "include"
@@ -100,7 +100,11 @@ def require_cppcheck() -> str:
     # MSYS2-managed one.
     env_bin = os.environ.get("CPPCHECK")
     if env_bin:
-        return env_bin
+        env_path = pathlib.Path(env_bin)
+        if env_path.is_file() or shutil.which(env_bin):
+            return env_bin
+        print_error(f"CPPCHECK does not point to an executable: {env_bin}")
+        raise SystemExit(1)
     resolved = shutil.which("cppcheck")
     if resolved:
         return resolved

@@ -94,22 +94,41 @@ SPRING2_CASES = (
     },
 )
 
+# Parenthesize each multi-line TSV row so adjacent literals concatenate
+# intentionally (ISC004). Commas between fragments would truncate rows.
 LEGACY_ROWS = (
-    "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t",
-    "legacy spring\ttest_1.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n",
-    "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t",
-    "legacy spring\ttest_1.fasta\t\t\t\t\t0\tdecompress,preview\t\n",
-    "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t",
-    "legacy spring\ttest_3_R1.fastq.gz\ttest_3_R2.fastq.gz\t\t\t\t1\t",
-    "decompress,reader\t\n",
+    (
+        "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t"
+        "legacy spring\ttest_1.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n"
+    ),
+    (
+        "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t"
+        "legacy spring\ttest_1.fasta\t\t\t\t\t0\tdecompress,preview\t\n"
+    ),
+    (
+        "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t"
+        "legacy spring\ttest_3_R1.fastq.gz\ttest_3_R2.fastq.gz\t\t\t\t1\t"
+        "decompress,reader\t\n"
+    ),
 )
 
 
 def windows_to_wsl(path: Path) -> str:
+    """Map a Windows path to a WSL /mnt/<drive>/... path.
+
+    Drive-letter paths become /mnt/<letter>/.... UNC paths (\\\\server\\share)
+    become /mnt/wsl/UNC/server/share when that layout is available; otherwise
+    the unresolved path is returned with forward slashes so failures are
+    obvious rather than silently wrong.
+    """
     resolved = path.resolve()
     text = str(resolved).replace("\\", "/")
     if len(text) >= 2 and text[1] == ":":
         return f"/mnt/{text[0].lower()}{text[2:]}"
+    if text.startswith("//"):
+        # \\server\share\path → /mnt/wsl/UNC/server/share/path
+        unc = text.lstrip("/")
+        return f"/mnt/wsl/UNC/{unc}"
     return text
 
 
@@ -278,13 +297,27 @@ def main() -> int:
         action="store_true",
         help="Run a Linux AppImage through WSL (Windows host)",
     )
+    parser.add_argument(
+        "--expected-version",
+        default=None,
+        help=(
+            "Version string written to manifest expected_version "
+            "(default: --version / spring2 -V). Use when a release binary "
+            "embeds a mismatched creator string."
+        ),
+    )
     args = parser.parse_args()
     spring2 = args.spring2.resolve()
     if not spring2.exists():
         print(f"spring2 not found: {spring2}", file=sys.stderr)
         return 1
     version = args.version or detect_version(spring2, use_wsl=args.wsl)
-    mint(spring2, version, use_wsl=args.wsl)
+    mint(
+        spring2,
+        version,
+        use_wsl=args.wsl,
+        expected_version=args.expected_version,
+    )
     return 0
 
 
