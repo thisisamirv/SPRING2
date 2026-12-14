@@ -5,10 +5,21 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <atomic>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string_view>
 #include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <sys/wait.h>
+#endif
 
 namespace integration_test_support {
 
@@ -16,8 +27,8 @@ namespace fs = std::filesystem;
 
 std::string read_file_binary(const std::string &path) {
   std::ifstream input(path, std::ios::binary);
-  if (!input.is_open())
-    return "";
+  INFO("Unable to read file: " << path);
+  REQUIRE(input.is_open());
   return std::string((std::istreambuf_iterator<char>(input)),
                      std::istreambuf_iterator<char>());
 }
@@ -370,19 +381,130 @@ ScopedCurrentPath::~ScopedCurrentPath() {
   fs::current_path(original, ec);
 }
 
+std::string shell_quote(const std::string &value) {
+#ifdef _WIN32
+  if (value.find_first_of(" \t\"&|<>^%") == std::string::npos) {
+    return value;
+  }
+  std::string quoted = "\"";
+  size_t backslash_count = 0;
+  for (const char ch : value) {
+    if (ch == '\\') {
+      ++backslash_count;
+      continue;
+    }
+    if (ch == '"') {
+      quoted.append(backslash_count * 2 + 1, '\\');
+      quoted.push_back('"');
+      backslash_count = 0;
+      continue;
+    }
+    quoted.append(backslash_count, '\\');
+    backslash_count = 0;
+    quoted.push_back(ch);
+  }
+  quoted.append(backslash_count * 2, '\\');
+  quoted.push_back('"');
+  return quoted;
+#else
+  std::string quoted = "'";
+  for (const char ch : value) {
+    if (ch == '\'') {
+      quoted += "'\\''";
+      continue;
+    }
+    quoted.push_back(ch);
+  }
+  quoted.push_back('\'');
+  return quoted;
+#endif
+}
+
+std::string spring_exe() { return shell_quote(SPRING2_EXECUTABLE); }
+
+std::string spring_command(const std::vector<std::string> &args) {
+  std::ostringstream command;
+  command << spring_exe();
+  for (const std::string &arg : args) {
+    command << ' ' << shell_quote(arg);
+  }
+  return command.str();
+}
+
+int system_status(const std::string &cmd) {
+  const int status = std::system(cmd.c_str());
+#ifdef _WIN32
+  return status;
+#else
+  if (status == -1) {
+    return -1;
+  }
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  return status == 0 ? 0 : status;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+void set_env_var(const char *name, const char *value) {
+  if (value == nullptr) {
+    // NAME= removes the variable so getenv returns nullptr.
+    const std::string cleared = std::string(name) + "=";
+    _putenv(cleared.c_str());
+    SetEnvironmentVariableA(name, nullptr);
+    return;
+  }
+  _putenv_s(name, value);
+  SetEnvironmentVariableA(name, value);
+}
+} // namespace
+#endif
+
+ScopedEnvVar::ScopedEnvVar(const char *name, const char *value)
+    : name(name), had_prior(false) {
+  const char *existing = std::getenv(name);
+  if (existing != nullptr) {
+    had_prior = true;
+    prior = existing;
+  }
+#ifdef _WIN32
+  set_env_var(name, value);
+#else
+  if (value == nullptr) {
+    unsetenv(name);
+  } else {
+    setenv(name, value, 1);
+  }
+#endif
+}
+
+ScopedEnvVar::~ScopedEnvVar() {
+#ifdef _WIN32
+  if (had_prior) {
+    set_env_var(name, prior.c_str());
+  } else {
+    set_env_var(name, nullptr);
+  }
+#else
+  if (had_prior) {
+    setenv(name, prior.c_str(), 1);
+  } else {
+    unsetenv(name);
+  }
+#endif
+}
+
 void run_spring(const std::string &cmd) {
   static std::atomic<unsigned> counter{0};
   const fs::path tmp_log =
       fs::temp_directory_path() /
       ("spring2_int_" + std::to_string(counter.fetch_add(1)) + ".log");
 
-#ifdef _WIN32
-  const std::string quoted_log = "\"" + tmp_log.string() + "\"";
-#else
-  const std::string quoted_log = "'" + tmp_log.string() + "'";
-#endif
-  const std::string redirect_cmd = cmd + " > " + quoted_log + " 2>&1";
-  const int status = std::system(redirect_cmd.c_str());
+  const std::string redirect_cmd =
+      cmd + " > " + shell_quote(tmp_log.string()) + " 2>&1";
+  const int status = system_status(redirect_cmd);
 
   std::string captured;
   {

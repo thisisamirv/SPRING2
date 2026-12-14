@@ -6,6 +6,7 @@
 
 #include "../../src/common/params.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace {
@@ -20,15 +21,17 @@ uint64_t estimate_external_mphf_disk_bytes(uint64_t total_clean_reads) {
   return total_clean_reads * kExternalMphfBytesPerKey;
 }
 
-// Replicates the thread-capping formula from compress_standard.
+// Replicates the thread-capping formula from compress_standard
+// (compression_workflow.cpp): unknown RAM budget falls back to 1 thread.
 int compute_safe_thread_count(uint64_t available_memory_bytes,
                               int current_threads) {
-  if (available_memory_bytes == 0) {
-    return current_threads;
-  }
-  const uint64_t thread_budget = available_memory_bytes / 2;
-  const int safe = static_cast<int>(
-      std::max(uint64_t{1}, thread_budget / kBytesPerEncoderThread));
+  const uint64_t thread_budget =
+      available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
+  const int safe =
+      thread_budget > 0
+          ? static_cast<int>(
+                std::max(uint64_t{1}, thread_budget / kBytesPerEncoderThread))
+          : 1;
   return safe < current_threads ? safe : current_threads;
 }
 
@@ -80,7 +83,8 @@ TEST_CASE("Thread count capping is proportional to available memory") {
 TEST_CASE("Thread count capping never goes below 1") {
   // Even with a tiny memory budget, safe_threads >= 1.
   CHECK(compute_safe_thread_count(1ULL << 20, 16) == 1); // 1 MiB available
-  CHECK(compute_safe_thread_count(0, 8) == 8);           // zero means "no cap"
+  // Unknown/zero RAM budget must not leave the requested thread count uncapped.
+  CHECK(compute_safe_thread_count(0, 8) == 1);
 }
 
 TEST_CASE("Thread count capping does not increase above current thread count") {

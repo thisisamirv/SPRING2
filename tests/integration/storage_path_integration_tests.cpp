@@ -81,20 +81,20 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
   fs::create_directories(test_dir);
 
   const std::string memory_compress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input_fastq + " -o " +
-      memory_archive + " -t 1 -m 1024 > " + memory_log + " 2>&1";
+      spring_exe() + " -c --R1 " + q(input_fastq) + " -o " + q(memory_archive) +
+      " -t 1 -m 1024 > " + q(memory_log) + " 2>&1";
   const std::string disk_compress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input_fastq + " -o " +
-      disk_archive + " -t 1 -m 0.00001 > " + disk_log + " 2>&1";
-  const std::string memory_decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                            " -d -i " + memory_archive +
-                                            " -o " + memory_output + " -t 1";
-  const std::string disk_decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                          " -d -i " + disk_archive + " -o " +
-                                          disk_output + " -t 1";
+      spring_exe() + " -c --R1 " + q(input_fastq) + " -o " + q(disk_archive) +
+      " -t 1 -m 0.00001 > " + q(disk_log) + " 2>&1";
+  const std::string memory_decompress_cmd = spring_exe() + " -d -i " +
+                                            q(memory_archive) + " -o " +
+                                            q(memory_output) + " -t 1";
+  const std::string disk_decompress_cmd = spring_exe() + " -d -i " +
+                                          q(disk_archive) + " -o " +
+                                          q(disk_output) + " -t 1";
 
-  REQUIRE(std::system(memory_compress_cmd.c_str()) == 0);
-  REQUIRE(std::system(disk_compress_cmd.c_str()) == 0);
+  REQUIRE(system_status(memory_compress_cmd) == 0);
+  REQUIRE(system_status(disk_compress_cmd) == 0);
   run_spring(memory_decompress_cmd);
   run_spring(disk_decompress_cmd);
 
@@ -137,22 +137,20 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
   fs::create_directories(test_dir);
 
   const std::string memory_compress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input_r1 + " --R2 " +
-      input_r2 + " -o " + memory_archive + " -t 1 -m 1024 > " + memory_log +
-      " 2>&1";
+      spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
+      " -o " + q(memory_archive) + " -t 1 -m 1024 > " + q(memory_log) + " 2>&1";
   const std::string disk_compress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input_r1 + " --R2 " +
-      input_r2 + " -o " + disk_archive + " -t 1 -m 0.00001 > " + disk_log +
-      " 2>&1";
+      spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
+      " -o " + q(disk_archive) + " -t 1 -m 0.00001 > " + q(disk_log) + " 2>&1";
   const std::string memory_decompress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -d -i " + memory_archive + " -o " +
-      memory_r1 + " " + memory_r2 + " -t 1";
-  const std::string disk_decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                          " -d -i " + disk_archive + " -o " +
-                                          disk_r1 + " " + disk_r2 + " -t 1";
+      spring_exe() + " -d -i " + q(memory_archive) + " -o " + memory_r1 + " " +
+      memory_r2 + " -t 1";
+  const std::string disk_decompress_cmd = spring_exe() + " -d -i " +
+                                          q(disk_archive) + " -o " + disk_r1 +
+                                          " " + disk_r2 + " -t 1";
 
-  REQUIRE(std::system(memory_compress_cmd.c_str()) == 0);
-  REQUIRE(std::system(disk_compress_cmd.c_str()) == 0);
+  REQUIRE(system_status(memory_compress_cmd) == 0);
+  REQUIRE(system_status(disk_compress_cmd) == 0);
   run_spring(memory_decompress_cmd);
   run_spring(disk_decompress_cmd);
 
@@ -269,9 +267,9 @@ TEST_CASE(
     const std::string log_file = test_dir + "/" + v.name + ".log";
 
     const std::string compress_cmd =
-        std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input + " -o " +
-        archive + " " + v.compress_extra_flags + " > " + log_file + " 2>&1";
-    REQUIRE(std::system(compress_cmd.c_str()) == 0);
+        spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) + " " +
+        v.compress_extra_flags + " > " + log_file + " 2>&1";
+    REQUIRE(system_status(compress_cmd) == 0);
 
     if (!v.expected_log_fragments.empty()) {
       const std::string log_contents = read_file_binary(log_file);
@@ -285,9 +283,9 @@ TEST_CASE(
       CHECK(found_expected_fragment);
     }
 
-    const std::string decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                       " -d -i " + archive + " -o " + output +
-                                       " " + v.decompress_extra_flags;
+    const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
+                                       " -o " + q(output) + " " +
+                                       v.decompress_extra_flags;
     run_spring(decompress_cmd);
 
     if (v.sorted) {
@@ -348,10 +346,10 @@ TEST_CASE("Reorder stage info logs appear in verbose compression") {
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
 
-  const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                          input + " -o " + archive +
-                          " -t 1 -m 1024 -v info > " + log + " 2>&1";
-  REQUIRE(std::system(cmd.c_str()) == 0);
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
   // "Reordering reads" fires before the OMP region; "Reorder pass time:"
@@ -374,10 +372,10 @@ TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
   // shift_step=2. Default level 6 keeps Illumina-scale reads in dense mode.
   create_custom_fastq(input, 200, false, false, 120);
 
-  const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                          input + " -o " + archive +
-                          " -t 1 -l 5 -m 1024 -v info > " + log + " 2>&1";
-  REQUIRE(std::system(cmd.c_str()) == 0);
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -l 5 -m 1024 -v info > " +
+                          q(log) + " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(
@@ -397,10 +395,10 @@ TEST_CASE(
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
 
-  const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                          input + " -o " + archive +
-                          " -t 1 -m 0.00001 -v info > " + log + " 2>&1";
-  REQUIRE(std::system(cmd.c_str()) == 0);
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("preprocess archive members to work directory") !=
@@ -416,28 +414,19 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
   const std::string input = test_dir + "/reads.fastq";
   const std::string archive = test_dir + "/out.sp";
   const std::string log = test_dir + "/out.log";
+  const std::string restored = test_dir + "/decomp/out.fastq";
 
   fs::create_directories(test_dir);
   // 200 reads, 75 bp — comfortably above the forced chunk size of 10.
   create_custom_fastq(input, 200, false, false, 75);
 
   // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
-#if defined(_WIN32)
-  _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "10");
-#else
-  setenv("SPRING2_REORDER_CHUNK_SIZE", "10", 1);
-#endif
+  const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
 
-  const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                          input + " -o " + archive +
-                          " -t 1 -m 1024 -v info > " + log + " 2>&1";
-  REQUIRE(std::system(cmd.c_str()) == 0);
-
-#if defined(_WIN32)
-  _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "");
-#else
-  unsetenv("SPRING2_REORDER_CHUNK_SIZE");
-#endif
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("splitting") != std::string::npos);
@@ -445,12 +434,13 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
   CHECK(log_contents.find("Reorder chunk 1") != std::string::npos);
 
   // Verify the archive decompresses correctly even after chunked reorder.
-  const std::string out_dir = test_dir + "/decomp";
-  fs::create_directories(out_dir);
-  const std::string decomp_cmd = std::string(SPRING2_EXECUTABLE) + " -d -i " +
-                                 archive + " -o " + out_dir + "/out.fastq > " +
-                                 log + " 2>&1";
-  CHECK(std::system(decomp_cmd.c_str()) == 0);
+  fs::create_directories(test_dir + "/decomp");
+  const std::string decomp_cmd = spring_exe() + " -d -i " + q(archive) +
+                                 " -o " + q(restored) + " > " + q(log) +
+                                 " 2>&1";
+  REQUIRE(system_status(decomp_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "chunked reorder round-trip");
 
   fs::remove_all(test_dir);
 }
@@ -486,24 +476,14 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     create_chunk_order_fastq(input_r1, 1, variant.fixture);
     create_chunk_order_fastq(input_r2, 2, variant.fixture);
 
-#if defined(_WIN32)
-    _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "100");
-#else
-    setenv("SPRING2_REORDER_CHUNK_SIZE", "100", 1);
-#endif
+    const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "100");
 
     const std::string compress_cmd =
-        std::string(SPRING2_EXECUTABLE) + " -c --R1 " + input_r1 + " --R2 " +
-        input_r2 + " -o " + archive + " -t " + std::to_string(variant.threads) +
+        spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
+        " -o " + q(archive) + " -t " + std::to_string(variant.threads) +
         " -m " + variant.memory +
-        " --assay dna -q lossless --audit -v info > " + log + " 2>&1";
-    const int compress_status = std::system(compress_cmd.c_str());
-
-#if defined(_WIN32)
-    _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "");
-#else
-    unsetenv("SPRING2_REORDER_CHUNK_SIZE");
-#endif
+        " --assay dna -q lossless --audit -v info > " + q(log) + " 2>&1";
+    const int compress_status = system_status(compress_cmd);
 
     REQUIRE(compress_status == 0);
     const std::string log_contents = read_file_binary(log);
@@ -514,8 +494,8 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
         std::string::npos;
     CHECK(used_disk_path == variant.expect_disk_path);
 
-    run_spring(std::string(SPRING2_EXECUTABLE) + " -d -u -i " + archive +
-               " -o " + output_r1 + " " + output_r2 + " -t " +
+    run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " +
+               q(output_r1) + " " + q(output_r2) + " -t " +
                std::to_string(variant.threads));
     check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
                       "paired multi-chunk R1 round-trip");
@@ -531,28 +511,19 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   const std::string input = test_dir + "/reads.fastq";
   const std::string archive = test_dir + "/out.sp";
   const std::string log = test_dir + "/out.log";
+  const std::string restored = test_dir + "/decomp/out.fastq";
 
   fs::create_directories(test_dir);
   // 300 reads, 75 bp (all distinct so most will be singletons).
   create_custom_fastq(input, 300, false, false, 75);
 
   // Chunk size 10 → 30 chunks; -m 0.00001 forces disk_path mode → use_spill.
-#if defined(_WIN32)
-  _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "10");
-#else
-  setenv("SPRING2_REORDER_CHUNK_SIZE", "10", 1);
-#endif
+  const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
 
-  const std::string cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                          input + " -o " + archive +
-                          " -t 1 -m 0.00001 -v info > " + log + " 2>&1";
-  REQUIRE(std::system(cmd.c_str()) == 0);
-
-#if defined(_WIN32)
-  _putenv_s("SPRING2_REORDER_CHUNK_SIZE", "");
-#else
-  unsetenv("SPRING2_REORDER_CHUNK_SIZE");
-#endif
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
   CHECK(log_contents.find("Spilled read stream 0") != std::string::npos);
@@ -560,12 +531,13 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   CHECK(log_contents.find("pre-spilled to") != std::string::npos);
 
   // Verify round-trip correctness after chunked spill reorder.
-  const std::string out_dir = test_dir + "/decomp";
-  fs::create_directories(out_dir);
-  const std::string decomp_cmd = std::string(SPRING2_EXECUTABLE) + " -d -i " +
-                                 archive + " -o " + out_dir + "/out.fastq > " +
-                                 log + " 2>&1";
-  CHECK(std::system(decomp_cmd.c_str()) == 0);
+  fs::create_directories(test_dir + "/decomp");
+  const std::string decomp_cmd = spring_exe() + " -d -i " + q(archive) +
+                                 " -o " + q(restored) + " > " + q(log) +
+                                 " 2>&1";
+  REQUIRE(system_status(decomp_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "chunked spill reorder round-trip");
 
   fs::remove_all(test_dir);
 }

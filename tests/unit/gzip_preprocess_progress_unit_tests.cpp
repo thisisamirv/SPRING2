@@ -11,6 +11,7 @@
 #include <sstream>
 #include <streambuf>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using namespace spring;
@@ -24,7 +25,10 @@ public:
     std::filesystem::current_path(path);
   }
 
-  ~scoped_current_path() { std::filesystem::current_path(original_path_); }
+  ~scoped_current_path() {
+    std::error_code ec;
+    std::filesystem::current_path(original_path_, ec);
+  }
 
 private:
   std::filesystem::path original_path_;

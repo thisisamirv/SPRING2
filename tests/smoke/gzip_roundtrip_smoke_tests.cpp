@@ -1,7 +1,5 @@
 #include "smoke_test_support.h"
 
-#include <cstdio>
-
 using namespace smoke_test_support;
 
 namespace {
@@ -90,14 +88,13 @@ TEST_CASE("Smoke paired gzipped input restores .gz on generated prefix names") {
 TEST_CASE("Smoke single gzipped input restores default basename with .gz") {
   SmokeWorkspace workspace("single_gzip_default_basename_gz");
   const auto archive = workspace.path("archive.sp");
+  // Keep restore inside the workspace so a failed assert cannot leave
+  // test_1.fastq.gz in the process cwd (or clobber tests/data fixtures).
+  const auto restored = workspace.path("test_1.fastq.gz");
 
   run_spring({"-c", "--R1", asset_path("test_1.fastq.gz"), "-o", archive});
-  run_spring({"-d", "-i", archive});
-  // Stored input basename is test_1.fastq.gz; with no -o the restore lands in
-  // the process cwd under that name and is written gzipped.
-  const auto restored = "test_1.fastq.gz";
+  run_spring({"-d", "-i", archive, "-o", restored});
   expect_gzip_output_matches(restored, asset_path("test_1.fastq"));
-  std::remove(restored);
 }
 
 } // namespace

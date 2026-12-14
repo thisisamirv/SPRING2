@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <climits>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -176,47 +177,78 @@ std::string build_command_string(const fs::path &executable,
 }
 
 #ifdef _WIN32
-std::string quote_windows_command_arg(const std::string &value) {
-  if (value.find_first_of(" \t\"") == std::string::npos) {
+std::wstring utf8_to_wide(const std::string &value) {
+  if (value.empty()) {
+    return {};
+  }
+  const int needed =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                          static_cast<int>(value.size()), nullptr, 0);
+  if (needed <= 0) {
+    return {};
+  }
+  std::wstring wide(static_cast<size_t>(needed), L'\0');
+  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                          static_cast<int>(value.size()), wide.data(),
+                          needed) <= 0) {
+    return {};
+  }
+  return wide;
+}
+
+std::wstring quote_windows_command_arg_wide(const std::wstring &value) {
+  if (value.find_first_of(L" \t\"") == std::wstring::npos) {
     return value;
   }
 
-  std::string quoted = "\"";
+  std::wstring quoted = L"\"";
   size_t backslash_count = 0;
-  for (const char ch : value) {
-    if (ch == '\\') {
+  for (const wchar_t ch : value) {
+    if (ch == L'\\') {
       ++backslash_count;
       continue;
     }
 
-    if (ch == '"') {
-      quoted.append(backslash_count * 2 + 1, '\\');
-      quoted.push_back('"');
+    if (ch == L'"') {
+      quoted.append(backslash_count * 2 + 1, L'\\');
+      quoted.push_back(L'"');
       backslash_count = 0;
       continue;
     }
 
-    quoted.append(backslash_count, '\\');
+    quoted.append(backslash_count, L'\\');
     backslash_count = 0;
     quoted.push_back(ch);
   }
 
-  quoted.append(backslash_count * 2, '\\');
-  quoted.push_back('"');
+  quoted.append(backslash_count * 2, L'\\');
+  quoted.push_back(L'"');
   return quoted;
 }
 
 int run_process_windows(const fs::path &executable,
                         const std::vector<std::string> &args,
                         const fs::path *capture_path) {
-  std::string command_line = quote_windows_command_arg(executable.string());
-  for (const std::string &arg : args) {
-    command_line += ' ';
-    command_line += quote_windows_command_arg(arg);
+  // spring2 embeds a UTF-8 activeCodePage manifest; launch with wide APIs so
+  // non-ASCII build/asset/temp paths survive into the child argv.
+  const std::wstring exe_wide = utf8_to_wide(executable.string());
+  if (exe_wide.empty() && !executable.empty()) {
+    return -1;
   }
 
-  std::vector<char> mutable_command(command_line.begin(), command_line.end());
-  mutable_command.push_back('\0');
+  std::wstring command_line = quote_windows_command_arg_wide(exe_wide);
+  for (const std::string &arg : args) {
+    const std::wstring arg_wide = utf8_to_wide(arg);
+    if (arg_wide.empty() && !arg.empty()) {
+      return -1;
+    }
+    command_line.push_back(L' ');
+    command_line += quote_windows_command_arg_wide(arg_wide);
+  }
+
+  std::vector<wchar_t> mutable_command(command_line.begin(),
+                                       command_line.end());
+  mutable_command.push_back(L'\0');
 
   SECURITY_ATTRIBUTES security_attributes{};
   security_attributes.nLength = sizeof(security_attributes);
@@ -224,16 +256,19 @@ int run_process_windows(const fs::path &executable,
 
   HANDLE capture_handle = INVALID_HANDLE_VALUE;
   if (capture_path != nullptr) {
-    capture_handle =
-        CreateFileA(capture_path->string().c_str(), GENERIC_WRITE,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE, &security_attributes,
-                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const std::wstring capture_wide = utf8_to_wide(capture_path->string());
+    if (capture_wide.empty()) {
+      return -1;
+    }
+    capture_handle = CreateFileW(
+        capture_wide.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &security_attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (capture_handle == INVALID_HANDLE_VALUE) {
       return -1;
     }
   }
 
-  STARTUPINFOA startup_info{};
+  STARTUPINFOW startup_info{};
   startup_info.cb = sizeof(startup_info);
   if (capture_handle != INVALID_HANDLE_VALUE) {
     startup_info.dwFlags |= STARTF_USESTDHANDLES;
@@ -244,9 +279,9 @@ int run_process_windows(const fs::path &executable,
 
   PROCESS_INFORMATION process_info{};
   const BOOL created =
-      CreateProcessA(executable.string().c_str(), mutable_command.data(),
-                     nullptr, nullptr, capture_handle != INVALID_HANDLE_VALUE,
-                     0, nullptr, nullptr, &startup_info, &process_info);
+      CreateProcessW(exe_wide.c_str(), mutable_command.data(), nullptr, nullptr,
+                     capture_handle != INVALID_HANDLE_VALUE, 0, nullptr,
+                     nullptr, &startup_info, &process_info);
 
   if (!created) {
     if (capture_handle != INVALID_HANDLE_VALUE) {
@@ -437,7 +472,16 @@ unsigned capped_threads(const char *env_name, unsigned fallback) {
   const std::string requested_text = get_env(env_name);
   unsigned requested = fallback;
   if (!requested_text.empty()) {
-    requested = static_cast<unsigned>(std::max(1, std::stoi(requested_text)));
+    try {
+      size_t consumed = 0;
+      const unsigned long parsed = std::stoul(requested_text, &consumed);
+      if (consumed == requested_text.size() && parsed >= 1UL) {
+        requested = static_cast<unsigned>(
+            std::min(parsed, static_cast<unsigned long>(UINT_MAX)));
+      }
+    } catch (const std::exception &) {
+      requested = fallback;
+    }
   }
   return std::min(requested, detect_cpu_threads());
 }
@@ -551,10 +595,9 @@ void expect_files_identical(const std::string &left_path,
 #ifdef _WIN32
 void set_env_var(const char *name, const char *value) {
   if (value == nullptr) {
-    // Empty value via _putenv_s leaves a defined empty string; use NAME= to
-    // remove it so getenv returns nullptr (matches unsetenv on POSIX).
-    _putenv((std::string(name) + "=").c_str());
+    // Remove so getenv returns nullptr (matches unsetenv on POSIX).
     SetEnvironmentVariableA(name, nullptr);
+    _putenv_s(name, "");
     return;
   }
   _putenv_s(name, value);

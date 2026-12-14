@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "../support/doctest.h"
 
@@ -52,6 +53,33 @@ struct ScopedCurrentPath {
   ~ScopedCurrentPath();
 
   std::string original;
+};
+
+// Quote one argument for the platform shell used by std::system.
+std::string shell_quote(const std::string &value);
+// Quoted SPRING2_EXECUTABLE path suitable for std::system command lines.
+std::string spring_exe();
+// Shorthand for shell_quote — use for every filesystem path in a shell command.
+inline std::string q(const std::string &value) { return shell_quote(value); }
+
+// Build: <quoted spring2> <quoted args...>
+std::string spring_command(const std::vector<std::string> &args);
+
+// Normalized process exit code (0 == success on Windows and POSIX).
+int system_status(const std::string &cmd);
+
+// Temporarily set or clear an environment variable; restores prior value on
+// destruction (including when the variable was previously unset).
+struct ScopedEnvVar {
+  ScopedEnvVar(const char *name, const char *value);
+  ~ScopedEnvVar();
+
+  ScopedEnvVar(const ScopedEnvVar &) = delete;
+  ScopedEnvVar &operator=(const ScopedEnvVar &) = delete;
+
+  const char *name;
+  bool had_prior;
+  std::string prior;
 };
 
 // Run a spring2 subprocess, suppressing its stdout/stderr unless the command

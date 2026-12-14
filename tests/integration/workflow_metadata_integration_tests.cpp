@@ -28,13 +28,13 @@ TEST_CASE("Multi-thread compression compatibility") {
     std::string output_fastq =
         test_dir + "/output_t" + std::to_string(compress_threads) + ".fastq";
 
-    std::string compress_cmd = std::string(SPRING2_EXECUTABLE) + " -c --R1 " +
-                               input_fastq + " -o " + archive_sp + " -t " +
+    std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
+                               " -o " + q(archive_sp) + " -t " +
                                std::to_string(compress_threads);
     run_spring(compress_cmd);
 
-    std::string decompress_cmd = std::string(SPRING2_EXECUTABLE) + " -d -i " +
-                                 archive_sp + " -o " + output_fastq + " -t 1";
+    std::string decompress_cmd = spring_exe() + " -d -i " + q(archive_sp) +
+                                 " -o " + q(output_fastq) + " -t 1";
     run_spring(decompress_cmd);
   }
 
@@ -54,12 +54,12 @@ TEST_CASE("Paired FASTQ preserves per-stream plus lines and line endings") {
   create_custom_paired_fastqs(r1_fastq, r2_fastq, 1500, false, true, false,
                               true);
 
-  const std::string compress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                   " -c --R1 " + r1_fastq + " --R2 " +
-                                   r2_fastq + " -o " + archive_path + " -t 1";
-  const std::string decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                     " -d -i " + archive_path + " -o " +
-                                     out_r1 + " " + out_r2 + " -t 1";
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
+                                   " --R2 " + q(r2_fastq) + " -o " +
+                                   q(archive_path) + " -t 1";
+  const std::string decompress_cmd = spring_exe() + " -d -i " +
+                                     q(archive_path) + " -o " + out_r1 + " " +
+                                     out_r2 + " -t 1";
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -82,12 +82,11 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
 
   create_late_long_fastq(input_fastq, 10000, 10032, 80, 700);
 
-  const std::string compress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                   " -c --R1 " + input_fastq + " -o " +
-                                   archive_path + " -t 1";
-  const std::string decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                     " -d -i " + archive_path + " -o " +
-                                     output_fastq + " -t 1";
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
+                                   " -o " + q(archive_path) + " -t 1";
+  const std::string decompress_cmd = spring_exe() + " -d -i " +
+                                     q(archive_path) + " -o " +
+                                     q(output_fastq) + " -t 1";
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
@@ -115,9 +114,8 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
 
   create_delayed_crlf_fastq(input_fastq, 10040, 10000);
 
-  const std::string compress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                   " -c --R1 " + input_fastq + " -o " +
-                                   archive_path + " -t 1";
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
+                                   " -o " + q(archive_path) + " -t 1";
   run_spring(compress_cmd);
 
   auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
@@ -150,18 +148,18 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   create_gzip_copy(r1_fastq, baseline_r1, 1);
   create_gzip_copy(r2_fastq, baseline_r2, 9);
 
-  const std::string compress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                   " -c --R1 " + r1_fastq + " --R2 " +
-                                   r2_fastq + " -o " + archive_path + " -t 1";
-  const std::string decompress_cmd = std::string(SPRING2_EXECUTABLE) +
-                                     " -d -i " + archive_path + " -o " +
-                                     out_r1 + " " + out_r2 + " -t 1";
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
+                                   " --R2 " + q(r2_fastq) + " -o " +
+                                   q(archive_path) + " -t 1";
+  const std::string decompress_cmd = spring_exe() + " -d -i " +
+                                     q(archive_path) + " -o " + out_r1 + " " +
+                                     out_r2 + " -t 1";
 
   run_spring(compress_cmd);
 
   fs::create_directories(extract_dir);
-  REQUIRE(std::system(
-              ("tar -xf " + archive_path + " -C " + extract_dir).c_str()) == 0);
+  REQUIRE(system_status("tar -xf " + q(archive_path) + " -C " +
+                        q(extract_dir)) == 0);
 
   compression_params cp{};
   {
@@ -202,10 +200,9 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   }
 
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");
-  REQUIRE(
-      std::system(("cd " + extract_dir +
-                   " && tar -cf _repack_tmp.tar --exclude _repack_tmp.tar *")
-                      .c_str()) == 0);
+  REQUIRE(system_status(
+              "cd " + q(extract_dir) +
+              " && tar -cf _repack_tmp.tar --exclude _repack_tmp.tar *") == 0);
   fs::rename(fs::path(extract_dir) / "_repack_tmp.tar", archive_path);
 
   run_spring(decompress_cmd);

@@ -19,18 +19,18 @@ TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
 
   create_atac_like_fastq(input_fastq, 50000);
 
-  const std::string compress_atac_cmd = std::string(SPRING2_EXECUTABLE) +
-                                        " -c --R1 " + input_fastq + " -o " +
-                                        archive_atac + " -t 1 -y atac";
-  const std::string decompress_atac_cmd = std::string(SPRING2_EXECUTABLE) +
-                                          " -d -i " + archive_atac + " -o " +
-                                          output_fastq + " -t 1";
-  const std::string preview_cmd = std::string(SPRING2_EXECUTABLE) + " -p " +
-                                  archive_atac + " > " + preview_log + " 2>&1";
+  const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
+                                        q(input_fastq) + " -o " +
+                                        q(archive_atac) + " -t 1 -y atac";
+  const std::string decompress_atac_cmd = spring_exe() + " -d -i " +
+                                          q(archive_atac) + " -o " +
+                                          q(output_fastq) + " -t 1";
+  const std::string preview_cmd = spring_exe() + " -p " + q(archive_atac) +
+                                  " > " + q(preview_log) + " 2>&1";
 
   run_spring(compress_atac_cmd);
   run_spring(decompress_atac_cmd);
-  REQUIRE(std::system(preview_cmd.c_str()) == 0);
+  REQUIRE(system_status(preview_cmd) == 0);
 
   {
     std::ifstream preview_in(preview_log, std::ios::binary);
@@ -59,18 +59,18 @@ TEST_CASE("Sparse ATAC read-through keeps adapter stripping disabled") {
 
   create_sparse_atac_like_fastq(input_fastq, 50000);
 
-  const std::string compress_atac_cmd = std::string(SPRING2_EXECUTABLE) +
-                                        " -c --R1 " + input_fastq + " -o " +
-                                        archive_atac + " -t 1 -y atac";
-  const std::string decompress_atac_cmd = std::string(SPRING2_EXECUTABLE) +
-                                          " -d -i " + archive_atac + " -o " +
-                                          output_fastq + " -t 1";
-  const std::string preview_cmd = std::string(SPRING2_EXECUTABLE) + " -p " +
-                                  archive_atac + " > " + preview_log + " 2>&1";
+  const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
+                                        q(input_fastq) + " -o " +
+                                        q(archive_atac) + " -t 1 -y atac";
+  const std::string decompress_atac_cmd = spring_exe() + " -d -i " +
+                                          q(archive_atac) + " -o " +
+                                          q(output_fastq) + " -t 1";
+  const std::string preview_cmd = spring_exe() + " -p " + q(archive_atac) +
+                                  " > " + q(preview_log) + " 2>&1";
 
   run_spring(compress_atac_cmd);
   run_spring(decompress_atac_cmd);
-  REQUIRE(std::system(preview_cmd.c_str()) == 0);
+  REQUIRE(system_status(preview_cmd) == 0);
 
   {
     std::ifstream preview_in(preview_log, std::ios::binary);
@@ -109,19 +109,19 @@ TEST_CASE("Grouped sc-ATAC auto mode round-trips with N-containing reads") {
   create_dummy_fastq(r3_fastq, 2000);
   create_dummy_fastq(i1_fastq, 2000);
 
-  const std::string compress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + r1_fastq + " --R2 " +
-      r2_fastq + " --R3 " + r3_fastq + " --I1 " + i1_fastq + " -o " +
-      archive_path + " -t 1 -y auto";
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
+                                   " --R2 " + q(r2_fastq) + " --R3 " +
+                                   q(r3_fastq) + " --I1 " + q(i1_fastq) +
+                                   " -o " + q(archive_path) + " -t 1 -y auto";
   const std::string decompress_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -d -i " + archive_path + " -o " +
-      out_r1 + " " + out_r2 + " " + out_r3 + " " + out_i1 + " -t 1";
-  const std::string preview_cmd = std::string(SPRING2_EXECUTABLE) + " -p " +
-                                  archive_path + " > " + preview_log + " 2>&1";
+      spring_exe() + " -d -i " + q(archive_path) + " -o " + out_r1 + " " +
+      out_r2 + " " + out_r3 + " " + out_i1 + " -t 1";
+  const std::string preview_cmd = spring_exe() + " -p " + q(archive_path) +
+                                  " > " + q(preview_log) + " 2>&1";
 
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
-  REQUIRE(std::system(preview_cmd.c_str()) == 0);
+  REQUIRE(system_status(preview_cmd) == 0);
 
   {
     std::ifstream preview_in(preview_log, std::ios::binary);
@@ -172,39 +172,36 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
                                     5000);
 
   const std::string compress_auto_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + r1_fastq + " --R2 " +
-      r2_fastq + " --I1 " + i1_fastq + " --I2 " + i2_fastq + " -o " +
-      archive_auto + " -t 1 -y sc-rna";
+      spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
+      " --I1 " + q(i1_fastq) + " --I2 " + q(i2_fastq) + " -o " +
+      q(archive_auto) + " -t 1 -y sc-rna";
   const std::string compress_dna_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -c --R1 " + r1_fastq + " --R2 " +
-      r2_fastq + " --I1 " + i1_fastq + " --I2 " + i2_fastq + " -o " +
-      archive_dna + " -t 1 -y dna";
+      spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
+      " --I1 " + q(i1_fastq) + " --I2 " + q(i2_fastq) + " -o " +
+      q(archive_dna) + " -t 1 -y dna";
   const std::string decompress_auto_cmd =
-      std::string(SPRING2_EXECUTABLE) + " -d -i " + archive_auto + " -o " +
-      out_r1 + " " + out_r2 + " " + out_i1 + " " + out_i2 + " -t 1";
-  const std::string preview_cmd = std::string(SPRING2_EXECUTABLE) + " -p " +
-                                  archive_auto + " > " + preview_log + " 2>&1";
+      spring_exe() + " -d -i " + q(archive_auto) + " -o " + out_r1 + " " +
+      out_r2 + " " + out_i1 + " " + out_i2 + " -t 1";
+  const std::string preview_cmd = spring_exe() + " -p " + q(archive_auto) +
+                                  " > " + q(preview_log) + " 2>&1";
 
   run_spring(compress_auto_cmd);
   run_spring(compress_dna_cmd);
   run_spring(decompress_auto_cmd);
-  REQUIRE(std::system(preview_cmd.c_str()) == 0);
+  REQUIRE(system_status(preview_cmd) == 0);
 
   fs::create_directories(auto_extract_dir);
   fs::create_directories(dna_extract_dir);
-  REQUIRE(std::system(("tar -xf " + archive_auto + " -C " + auto_extract_dir)
-                          .c_str()) == 0);
-  REQUIRE(std::system(
-              ("tar -xf " + archive_dna + " -C " + dna_extract_dir).c_str()) ==
-          0);
+  REQUIRE(system_status("tar -xf " + q(archive_auto) + " -C " +
+                        q(auto_extract_dir)) == 0);
+  REQUIRE(system_status("tar -xf " + q(archive_dna) + " -C " +
+                        q(dna_extract_dir)) == 0);
   fs::create_directories(auto_index_extract_dir);
   fs::create_directories(dna_index_extract_dir);
-  REQUIRE(std::system(("tar -xf " + auto_extract_dir + "/index_group.sp -C " +
-                       auto_index_extract_dir)
-                          .c_str()) == 0);
-  REQUIRE(std::system(("tar -xf " + dna_extract_dir + "/index_group.sp -C " +
-                       dna_index_extract_dir)
-                          .c_str()) == 0);
+  REQUIRE(system_status("tar -xf " + q(auto_extract_dir + "/index_group.sp") +
+                        " -C " + q(auto_index_extract_dir)) == 0);
+  REQUIRE(system_status("tar -xf " + q(dna_extract_dir + "/index_group.sp") +
+                        " -C " + q(dna_index_extract_dir)) == 0);
 
   CHECK(fs::file_size(auto_index_extract_dir + "/id_1.0") <
         fs::file_size(dna_index_extract_dir + "/id_1.0"));

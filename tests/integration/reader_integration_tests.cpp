@@ -24,8 +24,8 @@ TEST_CASE("SpringReader Integration Test") {
   create_dummy_fastq(input_fastq, num_records);
 
   std::ostringstream compress_cmd;
-  compress_cmd << SPRING2_EXECUTABLE << " -c --R1 " << input_fastq << " -o "
-               << archive_spring << " -t 1";
+  compress_cmd << spring_exe() << " -c --R1 " << q(input_fastq) << " -o "
+               << q(archive_spring) << " -t 1";
   run_spring(compress_cmd.str());
 
   SUBCASE("Stream decompression (Single End)") {
@@ -83,9 +83,9 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
   create_dummy_fastq(i1_fastq, 120);
 
   std::ostringstream compress_cmd;
-  compress_cmd << SPRING2_EXECUTABLE << " -c --R1 " << r1_fastq << " --R2 "
-               << r2_fastq << " --R3 " << r3_fastq << " --I1 " << i1_fastq
-               << " -o " << archive_path << " -t 1";
+  compress_cmd << spring_exe() << " -c --R1 " << q(r1_fastq) << " --R2 "
+               << q(r2_fastq) << " --R3 " << q(r3_fastq) << " --I1 "
+               << q(i1_fastq) << " -o " << q(archive_path) << " -t 1";
   run_spring(compress_cmd.str());
 
   SpringReader reader(archive_path, 1);
@@ -136,8 +136,8 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
   create_dummy_fastq(r2_fastq, 40);
 
   std::ostringstream compress_cmd;
-  compress_cmd << SPRING2_EXECUTABLE << " -c --R1 " << r1_fastq << " --R2 "
-               << r2_fastq << " -o " << archive_path << " -t 1";
+  compress_cmd << spring_exe() << " -c --R1 " << q(r1_fastq) << " --R2 "
+               << q(r2_fastq) << " -o " << q(archive_path) << " -t 1";
   run_spring(compress_cmd.str());
 
   // Non-grouped paired archive: Read3/Index are unavailable.
