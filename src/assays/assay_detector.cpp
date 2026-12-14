@@ -302,9 +302,29 @@ AssayDetector::StartupAnalysisResult AssayDetector::analyze_startup_sample(
 
   auto record_sequence = [&](const std::string &header, const std::string &seq,
                              SampleLane lane) {
+    // Long-mode routing uses max_read_length. Prefer the post-strip estimate
+    // (Tn5 / poly-A tails that strip would remove) so a just-over-511 read that
+    // would shrink under assay strip does not force long mode from sampling
+    // alone. If strip never arms, preprocess retry still catches oversize.
+    uint32_t effective_len = static_cast<uint32_t>(
+        (std::min)(seq.size(),
+                   static_cast<size_t>(std::numeric_limits<uint32_t>::max())));
+    if (effective_len > 0) {
+      const uint8_t atac_info =
+          detect_atac_adapter_tail_info(seq, effective_len);
+      const uint32_t atac_strip = atac_info >> 1;
+      if (atac_strip > 0 && atac_strip < effective_len) {
+        effective_len -= atac_strip;
+      } else {
+        const uint16_t rna_info = detect_rna_tail_info(seq, effective_len);
+        const uint32_t rna_strip = static_cast<uint32_t>(rna_info) >> 1;
+        if (rna_strip > 0 && rna_strip < effective_len) {
+          effective_len -= rna_strip;
+        }
+      }
+    }
     result.input_summary.max_read_length =
-        std::max(result.input_summary.max_read_length,
-                 static_cast<uint32_t>(seq.size()));
+        std::max(result.input_summary.max_read_length, effective_len);
     if (!result.input_summary.contains_non_acgtn_symbols &&
         has_non_acgtn_symbol_for_sampling(seq)) {
       result.input_summary.contains_non_acgtn_symbols = true;

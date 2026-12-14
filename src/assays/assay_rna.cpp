@@ -5,6 +5,7 @@
 #include "dna_utils.h"
 
 #include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace spring {
@@ -14,6 +15,11 @@ bool should_enable_rna_tail_stripping(const compression_params &cp) {
   // apply genomic poly-A/T stripping to those lanes.
   if (cp.read_info.note.find("index-group") != std::string::npos ||
       cp.read_info.note.find("read3-group") != std::string::npos) {
+    return false;
+  }
+  // Match ATAC: FASTA has no qualities; skip strip rather than inventing
+  // filler side-stream quality bytes.
+  if (cp.encoding.fasta_mode) {
     return false;
   }
   return !cp.encoding.long_flag && !cp.encoding.preserve_order &&
@@ -76,7 +82,9 @@ uint16_t detect_rna_tail_info(const std::string &read_str,
     ++run;
   }
   // Leave at least one residual base so short-read encode never sees length 0.
-  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length) {
+  // Packed as (run << 1) | is_T into uint16_t — reject runs that would shift
+  // out of range (short-read MAX_READ_LEN is 511; this guards misuse).
+  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length || run > 32767U) {
     return 0;
   }
   return static_cast<uint16_t>((run << 1) | (last == 'T' ? 1 : 0));
@@ -110,6 +118,10 @@ void restore_rna_tail(std::string &read_str, std::string *quality_str,
     return;
   const char base = (tail_info & 1) ? 'T' : 'A';
   const uint32_t run = tail_info >> 1;
+  if (tail_qual != nullptr && tail_qual->size() != static_cast<size_t>(run)) {
+    throw std::runtime_error(
+        "Corrupt RNA tail metadata: quality length does not match run");
+  }
   read_str.append(run, base);
   if (quality_str) {
     if (tail_qual) {

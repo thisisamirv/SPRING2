@@ -84,6 +84,26 @@ TEST_CASE(
   CHECK_FALSE(should_enable_rna_tail_stripping(cp));
 }
 
+TEST_CASE("FASTA mode disables poly-A strip") {
+  compression_params cp{};
+  cp.encoding.long_flag = false;
+  cp.encoding.preserve_order = false;
+  cp.encoding.fasta_mode = true;
+  cp.read_info.assay = "rna";
+  cp.read_info.assay_confidence = "N/A";
+  CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+}
+
+TEST_CASE("RNA restore throws when quality length mismatches run") {
+  std::string seq = "ACGT";
+  std::string qual = "IIII";
+  const std::string bad_qual = "II";
+  // run=12, base=A → (12 << 1) | 0
+  const uint16_t info = static_cast<uint16_t>(12u << 1);
+  CHECK_THROWS_AS(spring::restore_rna_tail(seq, &qual, info, &bad_qual),
+                  std::runtime_error);
+}
+
 TEST_CASE("Poly-A detection matches contiguous strip, not composition window") {
   // 15 A's in the last 20 bases but broken by other bases — old detector
   // fired; strip requires a contiguous run > 20.

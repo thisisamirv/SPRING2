@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- Hardened assay helpers: ignore undersampled lanes in `max_lane_signal_rate` (<50 reads), bound-check ATAC detect `read_length`, disable poly-A strip in FASTA mode, veto sc-ATAC strip on grouped notes, validate restore quality lengths, clamp RNA tail packing, treat `is_bisulfite_assay` as bulk+sc, and use post-strip lengths for long-mode max-read checks in detector/preprocess.
 - Fixed multi-thread compress (`-t > 1`) crashing inside `libsais_main_8u` when outer OpenMP workers called libbsc concurrently with `LIBSAIS_OPENMP` enabled; `SPRING_DISABLE_LIBBSC_OPENMP` now defaults ON so app OpenMP stays and inner libbsc/libsais OpenMP is suppressed.
 - Updated the maxshift integration log check for the level/read-length coarse-search message (`-l 5`, 120 bp) after the dense Illumina-scale default made the old “capped at 50” strings unreachable.
 - Fixed repo hygiene: mark `*.sp`/`*.spring`/`*.bin` binary in `.gitattributes`, force LF for `*.asm`/`*.supp`, ignore MkDocs `site/`, restore working `.vscode` exceptions, restrict doc snippets, and align build docs with CMake 3.31+.

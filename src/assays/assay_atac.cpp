@@ -126,8 +126,9 @@ bool update_atac_adapter_strip_sample(AtacAdapterStripSample &sample,
 uint8_t detect_atac_adapter_tail_info(const std::string &read_str,
                                       uint32_t read_length) {
   // Leave at least one residual base so short-read encode never sees length 0.
-  if (read_length <= ATAC_ADAPTER_MIN_MATCH)
+  if (read_length <= ATAC_ADAPTER_MIN_MATCH || read_length > read_str.size()) {
     return 0;
+  }
 
   for (uint16_t adapter_id = 0; adapter_id < kAtacAdapters.size();
        ++adapter_id) {
@@ -177,6 +178,11 @@ void restore_atac_adapter_tail(std::string &read_str, std::string *quality_str,
   if (overlap > adapter.size()) {
     throw std::runtime_error("Corrupt ATAC adapter metadata: overlap exceeds "
                              "adapter length");
+  }
+  if (tail_qual != nullptr &&
+      tail_qual->size() != static_cast<size_t>(overlap)) {
+    throw std::runtime_error(
+        "Corrupt ATAC adapter metadata: quality length does not match overlap");
   }
 
   read_str.append(adapter.substr(0, overlap));

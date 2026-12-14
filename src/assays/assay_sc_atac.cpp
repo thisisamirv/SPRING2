@@ -9,6 +9,11 @@ namespace spring {
 
 bool should_consider_sc_atac_adapter_stripping(const compression_params &cp,
                                                bool fasta_input) {
+  // Same grouped-lane veto as bulk ATAC: index/read-3 members inherit the
+  // primary assay label but must not strip genomic Tn5 tails.
+  if (!grouped_archive_allows_atac_adapter_stripping(cp.read_info.note)) {
+    return false;
+  }
   return !fasta_input && !cp.encoding.long_flag &&
          cp.read_info.assay == "sc-atac" &&
          (cp.read_info.assay_confidence == "N/A" ||

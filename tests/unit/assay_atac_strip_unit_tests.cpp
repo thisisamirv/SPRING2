@@ -3,7 +3,10 @@
 #include "assay_atac.h"
 #include "assay_detector.h"
 #include "assay_rna.h"
+#include "assay_sc_atac.h"
 #include "params.h"
+
+#include <stdexcept>
 
 using spring::AssayDetectionStats;
 using spring::AtacAdapterStripSample;
@@ -148,6 +151,58 @@ TEST_CASE("PE ATAC adapter rate uses max per-mate rate not hits/fragments") {
   r3_only.r3_lengths.assign(100, 50);
   r3_only.atac_adapters_r3 = 5;
   CHECK(score_atac_assay(r3_only, false).score == pe_score.score);
+}
+
+TEST_CASE("Lane signal rate ignores undersampled lanes") {
+  using spring::kMinLaneSamplesForSignalRate;
+  using spring::max_lane_signal_rate;
+
+  AssayDetectionStats tiny_r3;
+  tiny_r3.total_reads = 100;
+  tiny_r3.r1_lengths.assign(100, 50);
+  tiny_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate - 1, 50);
+  tiny_r3.atac_adapters_r3 = kMinLaneSamplesForSignalRate - 1; // rate would be 1.0
+  CHECK(max_lane_signal_rate(0, 0, tiny_r3.atac_adapters_r3, tiny_r3) == 0.0);
+  CHECK(score_atac_assay(tiny_r3, false).score == 0.0);
+
+  AssayDetectionStats enough_r3;
+  enough_r3.total_reads = 100;
+  enough_r3.r1_lengths.assign(100, 50);
+  enough_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate, 50);
+  enough_r3.atac_adapters_r3 = 5; // 10% of 50
+  CHECK(max_lane_signal_rate(0, 0, enough_r3.atac_adapters_r3, enough_r3) ==
+        doctest::Approx(5.0 / kMinLaneSamplesForSignalRate));
+}
+
+TEST_CASE("ATAC detect rejects read_length past string size") {
+  const std::string read =
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT";
+  CHECK(spring::detect_atac_adapter_tail_info(
+            read, static_cast<uint32_t>(read.size())) != 0);
+  CHECK(spring::detect_atac_adapter_tail_info(
+            read, static_cast<uint32_t>(read.size()) + 10) == 0);
+}
+
+TEST_CASE("ATAC restore throws when quality length mismatches overlap") {
+  std::string seq = "ACGT";
+  std::string qual = "IIII";
+  const std::string bad_qual = "II"; // too short for overlap packed in info
+  // Build a valid adapter_info for overlap 12, adapter 0.
+  const uint8_t info = static_cast<uint8_t>(12u << 1);
+  CHECK_THROWS_AS(
+      spring::restore_atac_adapter_tail(seq, &qual, info, &bad_qual),
+      std::runtime_error);
+}
+
+TEST_CASE("sc-ATAC consider respects grouped archive notes") {
+  compression_params cp{};
+  cp.read_info.assay = "sc-atac";
+  cp.read_info.assay_confidence = "N/A";
+  CHECK(spring::should_consider_sc_atac_adapter_stripping(cp, false));
+  cp.read_info.note = "index-group";
+  CHECK_FALSE(spring::should_consider_sc_atac_adapter_stripping(cp, false));
+  cp.read_info.note = "read3-group";
+  CHECK_FALSE(spring::should_consider_sc_atac_adapter_stripping(cp, false));
 }
 
 TEST_CASE("PE poly-A on one mate is not diluted by the other") {

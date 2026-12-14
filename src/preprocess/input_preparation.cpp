@@ -635,17 +635,17 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
       observed_summary.sampled_fragments += reads_in_step;
 
       for (uint32_t ri = 0; ri < reads_in_step; ++ri) {
-        observed_summary.max_read_length =
-            std::max(observed_summary.max_read_length, read_lengths_array[ri]);
         if (!observed_summary.contains_non_acgtn_symbols &&
             has_non_acgtn_symbol(read_array[ri])) {
           observed_summary.contains_non_acgtn_symbols = true;
         }
       }
 
+      // Alphabet forces long mode immediately. Length is checked after
+      // poly-A/ATAC strip below so a just-over-511 read that shrinks under
+      // strip does not spuriously retry into long mode.
       if (expected_summary != nullptr && !cp.encoding.long_flag &&
-          (observed_summary.contains_non_acgtn_symbols ||
-           observed_summary.max_read_length > MAX_READ_LEN)) {
+          observed_summary.contains_non_acgtn_symbols) {
         throw preprocess_retry_exception(observed_summary);
       }
 
@@ -767,6 +767,15 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                 reads_in_step;
           }
         }
+      }
+
+      for (uint32_t ri = 0; ri < reads_in_step; ++ri) {
+        observed_summary.max_read_length =
+            std::max(observed_summary.max_read_length, read_lengths_array[ri]);
+      }
+      if (expected_summary != nullptr && !cp.encoding.long_flag &&
+          observed_summary.max_read_length > MAX_READ_LEN) {
+        throw preprocess_retry_exception(observed_summary);
       }
 
       // Sequence CRC was already computed by read_fastq_block above on original
