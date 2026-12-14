@@ -3,6 +3,7 @@
 #include "../support/doctest.h"
 
 #include "compression_dispatch.h"
+#include "workflow_api.h"
 #include "workflow_internal.h"
 
 #include <filesystem>
@@ -50,4 +51,19 @@ TEST_CASE("rounded_bitset_size rejects zero encoded bits") {
   CHECK(rounded_bitset_size(1) == 64);
   CHECK(rounded_bitset_size(64) == 64);
   CHECK(rounded_bitset_size(65) == 128);
+}
+
+TEST_CASE("compress rejects non-positive threads and out-of-range levels") {
+  CompressOptions options;
+  options.input_paths = {"missing.fastq"};
+  options.output_paths = {"out.sp"};
+  options.num_threads = 0;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
+
+  options.num_threads = 1;
+  options.compression_level = 0;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
+
+  options.compression_level = 10;
+  CHECK_THROWS_AS(compress(options), std::runtime_error);
 }

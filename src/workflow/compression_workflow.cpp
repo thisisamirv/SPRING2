@@ -17,11 +17,13 @@
 #include "version.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <omp.h>
 #include <sstream>
 #include <system_error>
@@ -29,6 +31,56 @@
 namespace spring {
 
 namespace {
+
+struct OmpDynamicRestorer {
+  int previous;
+  explicit OmpDynamicRestorer(int prev) : previous(prev) {}
+  ~OmpDynamicRestorer() { omp_set_dynamic(previous); }
+};
+
+[[nodiscard]] uint64_t parse_meta_u64(const std::string &text,
+                                      const char *field_name) {
+  const auto begin = text.data();
+  const auto end = text.data() + text.size();
+  uint64_t value = 0;
+  const auto parsed = std::from_chars(begin, end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end) {
+    throw std::runtime_error(std::string("Corrupt intermediate metadata for ") +
+                             field_name + ".");
+  }
+  return value;
+}
+
+[[nodiscard]] uint32_t parse_meta_u32(const std::string &text,
+                                      const char *field_name) {
+  const uint64_t value = parse_meta_u64(text, field_name);
+  if (value > std::numeric_limits<uint32_t>::max()) {
+    throw std::runtime_error(std::string("Intermediate metadata for ") +
+                             field_name + " exceeds uint32 range.");
+  }
+  return static_cast<uint32_t>(value);
+}
+
+[[nodiscard]] uint64_t file_size_or_throw(const std::filesystem::path &path,
+                                          const char *label) {
+  std::error_code file_ec;
+  const uint64_t size = std::filesystem::file_size(path, file_ec);
+  if (file_ec) {
+    throw std::runtime_error(std::string("Failed to stat ") + label + " '" +
+                             path.string() + "': " + file_ec.message());
+  }
+  return size;
+}
+
+void create_directories_or_throw(const std::filesystem::path &path,
+                                 const char *label) {
+  std::error_code create_ec;
+  std::filesystem::create_directories(path, create_ec);
+  if (create_ec) {
+    throw std::runtime_error(std::string("Failed to create ") + label + " '" +
+                             path.string() + "': " + create_ec.message());
+  }
+}
 
 void release_string(std::string &value) { std::string().swap(value); }
 
@@ -176,10 +228,14 @@ reorder_encoder_artifact
 load_reorder_encoder_artifact(const std::string &root_dir,
                               bool stream_from_disk = false) {
   reorder_encoder_artifact artifact;
-  artifact.singleton_count = static_cast<uint32_t>(std::stoul(read_binary_file(
-      resolve_archive_entry_disk_path(root_dir, "meta/singleton_count.txt"))));
-  const size_t shard_count = static_cast<size_t>(std::stoull(read_binary_file(
-      resolve_archive_entry_disk_path(root_dir, "meta/shard_count.txt"))));
+  artifact.singleton_count =
+      parse_meta_u32(read_binary_file(resolve_archive_entry_disk_path(
+                         root_dir, "meta/singleton_count.txt")),
+                     "meta/singleton_count.txt");
+  const size_t shard_count = static_cast<size_t>(
+      parse_meta_u64(read_binary_file(resolve_archive_entry_disk_path(
+                         root_dir, "meta/shard_count.txt")),
+                     "meta/shard_count.txt"));
   if (stream_from_disk) {
     // Record file paths so readsingletons() can stream directly — avoids
     // loading the full raw singleton bytes into RAM.
@@ -267,9 +323,10 @@ void spill_post_encode_side_stream_artifact(
 reordered_stream_artifact
 load_reordered_stream_artifact(const std::string &root_dir) {
   reordered_stream_artifact artifact;
-  artifact.unaligned_char_count = static_cast<uint64_t>(
-      std::stoull(read_binary_file(resolve_archive_entry_disk_path(
-          root_dir, "meta/unaligned_char_count.txt"))));
+  artifact.unaligned_char_count =
+      parse_meta_u64(read_binary_file(resolve_archive_entry_disk_path(
+                         root_dir, "meta/unaligned_char_count.txt")),
+                     "meta/unaligned_char_count.txt");
   artifact.orientation_entries =
       bytes_to_vector<char>(read_binary_file(resolve_archive_entry_disk_path(
                                 root_dir, "orientation_entries.bin")),
@@ -365,6 +422,11 @@ void compress_standard(
 
     std::error_code cleanup_ec;
     std::filesystem::remove_all(standard_work_dir, cleanup_ec);
+    if (cleanup_ec) {
+      Logger::log_warning("Failed to remove work directory '" +
+                          standard_work_dir.string() +
+                          "': " + cleanup_ec.message());
+    }
   };
   auto stage_archive_member = [&](const std::string &archive_path,
                                   const std::string &contents) {
@@ -404,7 +466,8 @@ void compress_standard(
       };
   if (use_disk_workspace) {
     cleanup_standard_work_dir();
-    std::filesystem::create_directories(standard_work_dir);
+    create_directories_or_throw(standard_work_dir,
+                                "disk-backed work directory");
     SPRING_LOG_INFO("Using disk-backed work directory: " +
                     standard_work_dir.string());
   }
@@ -739,11 +802,13 @@ void compress_standard(
           constexpr uint64_t kBytesPerThread = 4ULL << 30;
           const uint64_t thread_budget =
               available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
+          // No measured RAM budget: fall back to a single encoder thread so
+          // per-thread buffers cannot balloon unbounded.
           const int safe_threads =
               thread_budget > 0
                   ? static_cast<int>(
                         std::max(uint64_t{1}, thread_budget / kBytesPerThread))
-                  : cp.encoding.num_thr;
+                  : 1;
           if (safe_threads < cp.encoding.num_thr) {
             SPRING_LOG_INFO(
                 "disk_path: insufficient temp-disk for external MPHF "
@@ -943,7 +1008,8 @@ void compress_standard(
       } else {
         fs::path archive_file_path{io_config.archive_path};
         std::cout << "Total size: " << std::setw(12)
-                  << fs::file_size(archive_file_path) << " bytes\n";
+                  << file_size_or_throw(archive_file_path, "archive")
+                  << " bytes\n";
       }
     }
 
@@ -966,6 +1032,10 @@ void compress(const CompressOptions &options) {
   throw_if_interrupted();
   if (options.num_threads <= 0) {
     throw std::runtime_error("Number of compression threads must be positive.");
+  }
+  if (options.compression_level < 1 || options.compression_level > 9) {
+    throw std::runtime_error(
+        "Compression level must be between 1 and 9 (inclusive).");
   }
   if (!options.temp_dir.empty() &&
       options.compression_route == CompressionStorageRoute::memory) {
@@ -990,6 +1060,7 @@ void compress(const CompressOptions &options) {
   }
   ProgressBar progress(options.verbosity == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);
+  const OmpDynamicRestorer restore_omp_dynamic(omp_get_dynamic());
   omp_set_dynamic(0);
 
   SPRING_LOG_INFO("Starting compression...");
@@ -1069,7 +1140,7 @@ void compress(const CompressOptions &options) {
     const std::filesystem::path grouped_temp_dir =
         resolve_compression_workspace_dir(output_archive_fs_path,
                                           options.temp_dir, ".grouped-tmp");
-    std::filesystem::create_directories(grouped_temp_dir);
+    create_directories_or_throw(grouped_temp_dir, "grouped temp directory");
 
     const std::string read_archive_path =
         (grouped_temp_dir / read_archive_name).string();
@@ -1081,6 +1152,11 @@ void compress(const CompressOptions &options) {
     auto cleanup_grouped_temp = [&]() noexcept {
       std::error_code cleanup_ec;
       std::filesystem::remove_all(grouped_temp_dir, cleanup_ec);
+      if (cleanup_ec) {
+        Logger::log_warning("Failed to remove grouped temp directory '" +
+                            grouped_temp_dir.string() +
+                            "': " + cleanup_ec.message());
+      }
     };
 
     try {

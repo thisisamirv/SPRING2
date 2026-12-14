@@ -8,6 +8,8 @@
 
 #include <iostream>
 #include <omp.h>
+#include <stdexcept>
+#include <string>
 
 namespace spring {
 
@@ -16,11 +18,14 @@ namespace {
 bool peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
                                     const int stream_index) {
   if (stream_index < 0 || stream_index > 1) {
-    return false;
+    throw std::runtime_error(
+        "Invalid stream index while peeking gzip metadata.");
   }
   auto contents = read_files_from_tar_bytes(member_archive_bytes, {"cp.bin"});
   if (!contents.contains("cp.bin")) {
-    return false;
+    throw std::runtime_error(
+        "Could not find cp.bin while peeking gzip metadata for grouped "
+        "output naming.");
   }
   compression_params cp{};
   decompression_archive_artifact artifact;
@@ -28,11 +33,19 @@ bool peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
   artifact.scratch_dir.clear();
   try {
     read_archive_compression_params(artifact, cp);
-  } catch (const std::exception &) {
-    return false;
+  } catch (const std::exception &ex) {
+    throw std::runtime_error(
+        std::string("Could not parse cp.bin while peeking gzip metadata: ") +
+        ex.what());
   }
   return cp.gzip.streams[stream_index].was_gzipped;
 }
+
+struct OmpDynamicRestorer {
+  int previous;
+  explicit OmpDynamicRestorer(int prev) : previous(prev) {}
+  ~OmpDynamicRestorer() { omp_set_dynamic(previous); }
+};
 
 void decompress_archive_artifact(const decompression_archive_artifact &artifact,
                                  const std::vector<std::string> &input_paths,
@@ -122,9 +135,9 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
     SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
                      "channels (e.g. order stripped).");
   } else if (!cp.read_info.digests_present) {
-    Logger::log_warning(
-        "Archive has verifiable channels but no stored digests; integrity "
-        "was not verified.");
+    throw std::runtime_error(
+        "ARCHIVE INTEGRITY CHECK FAILED: archive has verifiable channels but "
+        "no stored digests.");
   } else {
     run_timed_step("Verifying integrity ...", "Integrity check", [&] {
       uint32_t seq_crc[2] = {0, 0};
@@ -262,10 +275,9 @@ void materialize_aliased_group_output_from_memory(
   case digest_check_status::skipped_lossy:
     break;
   case digest_check_status::skipped_no_digests:
-    Logger::log_warning(
-        "Archive has verifiable channels but no stored digests; integrity was "
-        "not verified.");
-    break;
+    throw std::runtime_error(
+        "ARCHIVE INTEGRITY CHECK FAILED: archive has verifiable channels but "
+        "no stored digests.");
   case digest_check_status::mismatch:
     for (int i = 0; i < result.check.stream_count; ++i) {
       if (result.check.sequence_mismatch[i]) {
@@ -301,6 +313,7 @@ void decompress(const std::vector<std::string> &input_paths,
 
   ProgressBar progress(verbosity_level == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);
+  const OmpDynamicRestorer restore_omp_dynamic(omp_get_dynamic());
   omp_set_dynamic(0);
 
   SPRING_LOG_INFO("Starting decompression...");

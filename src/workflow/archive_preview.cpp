@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 
 #include "archive_record_reconstruction.h"
@@ -28,6 +30,16 @@ std::string preview_archive_version(const compression_params &cp) {
   return cp.read_info.compressor_version.empty()
              ? "1.0.0-rc.1"
              : cp.read_info.compressor_version;
+}
+
+[[nodiscard]] uint64_t archive_file_size_or_throw(const std::string &path) {
+  std::error_code file_ec;
+  const uint64_t size = std::filesystem::file_size(path, file_ec);
+  if (file_ec) {
+    throw std::runtime_error("Failed to stat archive '" + path +
+                             "': " + file_ec.message());
+  }
+  return size;
 }
 
 } // namespace
@@ -127,7 +139,7 @@ void preview_single(const std::string &archive_path, bool audit_only) {
                 << "\n";
     }
   }
-  uint64_t archive_size = std::filesystem::file_size(archive_path);
+  uint64_t archive_size = archive_file_size_or_throw(archive_path);
   if (!cp.read_info.note.empty()) {
     std::cout << "Note:              " << cp.read_info.note << "\n";
   }
@@ -353,7 +365,7 @@ void preview(const std::string &archive_path, bool audit_only) {
       std::cout << "Original Input I2: " << manifest.i2_name << "\n";
     }
 
-    uint64_t archive_size = std::filesystem::file_size(archive_path);
+    uint64_t archive_size = archive_file_size_or_throw(archive_path);
     std::cout << "Assay Type:        "
               << (!cp_reads.read_info.assay.empty() ? cp_reads.read_info.assay
                                                     : "auto");
