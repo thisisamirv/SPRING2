@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Disabled OpenMP by default on MSVC Windows ARM64: LLVM `libomp` hung `unit_tests` on `windows-11-arm` even with `/MD`, and classic `-openmp` cannot compile `omp atomic update/capture`. Builds stay serial there (`-DSPRING_DISABLE_OPENMP=OFF` to override); unknown-`omp`-pragma noise is `/wd4068` when OpenMP is off.
 - Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.
 - Hardened CLI parsing and Windows process setup: reject removed `--qmod qvz` and multiple compress outputs up front, cap/dedupe common flags, fix path/`--strip` edge cases, UTF-8 argv, signals, and VERSIONINFO/`NOMINMAX` footguns.
 - Hardened workflow fail-closed behavior (temps, levels, grouped gzip/`cp.bin`, I1/I2 pairing, preview lane metadata) and disk-path thread-cap fallback when RAM budget is unknown.

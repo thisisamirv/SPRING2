@@ -14,10 +14,23 @@ option(
     ON
 )
 
+# MSVC ARM64 + LLVM libomp has hung unit_tests.exe on windows-11-arm (no
+# doctest banner for >1h) even with /MD. Classic -openmp cannot compile the
+# `#pragma omp atomic update/capture` uses in bitset_dictionary.h (C7660).
+# Default OpenMP off on that host; parallel fors become serial. Override with
+# -DSPRING_DISABLE_OPENMP=OFF if you have a working ARM64 OpenMP runtime.
+set(_spring_disable_openmp_default OFF)
+if(
+    WIN32
+    AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
+    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
+)
+    set(_spring_disable_openmp_default ON)
+endif()
 option(
     SPRING_DISABLE_OPENMP
     "Build without OpenMP (not recommended; disables parallel compression paths)"
-    OFF
+    ${_spring_disable_openmp_default}
 )
 
 # OpenMP is required across Spring and several bundled compression components.
@@ -244,4 +257,9 @@ else()
     message(NOTICE "OpenMP disabled")
     set(SPRING_LIBBSC_OPENMP_DEFINITIONS "")
     set(SPRING_OPENMP_INCLUDE_DIRS)
+    # Without -openmp, MSVC treats `#pragma omp ...` as unknown (C4068); /WX
+    # would fail the build. Silence that so serial fallbacks still compile.
+    if(MSVC)
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/wd4068>")
+    endif()
 endif()
