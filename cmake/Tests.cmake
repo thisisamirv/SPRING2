@@ -38,6 +38,8 @@ target_compile_definitions(
     UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/tools/assay-reference"
 )
 add_test(NAME unit_tests COMMAND unit-tests)
+# Bound runaway/hanging suites (default CTest timeout is ~116 days).
+set_tests_properties(unit_tests PROPERTIES TIMEOUT 1800)
 
 set(integration_test_sources
     tests/integration/integration_tests.cpp
@@ -69,6 +71,7 @@ target_compile_definitions(
     INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
 add_test(NAME integration_tests COMMAND integration-tests)
+set_tests_properties(integration_tests PROPERTIES TIMEOUT 3600)
 
 set(smoke_test_sources
     tests/smoke/smoke_tests.cpp
@@ -92,3 +95,4 @@ target_compile_definitions(
     SMOKE_TEST_OUTPUT_ROOT="${CMAKE_SOURCE_DIR}/out/tests/smoke"
 )
 add_test(NAME smoke_tests COMMAND smoke-tests)
+set_tests_properties(smoke_tests PROPERTIES TIMEOUT 3600)

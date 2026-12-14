@@ -626,10 +626,13 @@ jobs:
       - name: Run tests on Windows with MSVC toolchain
         if: success() && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64')
         shell: powershell
+        # Per-test TIMEOUT comes from cmake/Tests.cmake; --timeout is a
+        # belt-and-suspenders cap so a hung unit_tests.exe cannot burn the
+        # full job budget (seen on windows-11-arm with LLVM libomp+/MT).
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
-          $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose"
+          $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose --timeout 3600"
           cmd /c $testCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

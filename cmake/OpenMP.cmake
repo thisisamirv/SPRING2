@@ -95,8 +95,20 @@ elseif(
 )
     # SPRING_DISABLE_LIBBSC_OPENMP already defaults ON (needed on MSVC ARM64
     # where LIBSAIS_OPENMP ICEs, and for safe -t > 1 on all hosts).
-    message(NOTICE "Configuring OpenMP for MSVC using the LLVM runtime")
-    set(OpenMP_RUNTIME_MSVC llvm)
+    #
+    # x64 MSVC uses LLVM libomp (matches ClangCL). ARM64 must stay on MSVC
+    # vcomp: LLVM OpenMP + the static /MT CRT used for MSVC has hung
+    # unit_tests.exe at the first OpenMP region on windows-11-arm runners
+    # (no doctest banner for >1h; healthy ARM64 jobs finish in ~12m).
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+        message(
+            NOTICE
+            "Configuring OpenMP for MSVC ARM64 using the MSVC runtime (vcomp)"
+        )
+    else()
+        message(NOTICE "Configuring OpenMP for MSVC using the LLVM runtime")
+        set(OpenMP_RUNTIME_MSVC llvm)
+    endif()
     set(SPRING_OPENMP_COMPONENTS C CXX)
 elseif(
     WIN32
