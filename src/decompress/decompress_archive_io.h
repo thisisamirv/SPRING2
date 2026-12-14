@@ -48,9 +48,7 @@ public:
   explicit memory_cursor(const std::vector<char> &bytes) : bytes_(bytes) {}
 
   template <typename T> T read(const std::string &label) {
-    if (offset_ + sizeof(T) > bytes_.size()) {
-      throw std::runtime_error("Corrupt archive: truncated " + label);
-    }
+    ensure_available(sizeof(T), label);
     T value{};
     std::memcpy(&value, bytes_.data() + offset_, sizeof(T));
     offset_ += sizeof(T);
@@ -60,9 +58,7 @@ public:
   char read_char(const std::string &label) { return read<char>(label); }
 
   void read_bytes(char *destination, size_t count, const std::string &label) {
-    if (offset_ + count > bytes_.size()) {
-      throw std::runtime_error("Corrupt archive: truncated " + label);
-    }
+    ensure_available(count, label);
     if (count > 0) {
       std::memcpy(destination, bytes_.data() + offset_, count);
       offset_ += count;
@@ -74,11 +70,11 @@ public:
       throw std::runtime_error("Corrupt archive: truncated " + label);
     }
     const char *begin = bytes_.data() + offset_;
-    const size_t remaining = bytes_.size() - offset_;
-    const void *newline_ptr = std::memchr(begin, '\n', remaining);
+    const size_t remaining_bytes = remaining();
+    const void *newline_ptr = std::memchr(begin, '\n', remaining_bytes);
     const size_t line_len =
         newline_ptr == nullptr
-            ? remaining
+            ? remaining_bytes
             : static_cast<size_t>(static_cast<const char *>(newline_ptr) -
                                   begin);
     std::string line(begin, line_len);
@@ -89,7 +85,28 @@ public:
     return line;
   }
 
+  [[nodiscard]] size_t remaining() const {
+    return offset_ <= bytes_.size() ? bytes_.size() - offset_ : 0;
+  }
+
+  [[nodiscard]] bool exhausted() const { return remaining() == 0; }
+
+  void ensure_exhausted(const std::string &label) const {
+    if (!exhausted()) {
+      throw std::runtime_error("Corrupt archive: trailing bytes remain in " +
+                               label + " (" + std::to_string(remaining()) +
+                               " bytes)");
+    }
+  }
+
 private:
+  void ensure_available(size_t count, const std::string &label) const {
+    // Avoid size_t wrap in offset_ + count > size().
+    if (offset_ > bytes_.size() || count > bytes_.size() - offset_) {
+      throw std::runtime_error("Corrupt archive: truncated " + label);
+    }
+  }
+
   const std::vector<char> &bytes_;
   size_t offset_ = 0;
 };
@@ -155,6 +172,10 @@ uint32_t compute_num_reads_cur_step(const uint32_t num_reads,
                                     const bool paired_end);
 
 int resolve_archive_encoding_thread_count(const compression_params &cp);
+
+// Validates metadata block size (>0) and, for PE, that num_reads is even.
+[[nodiscard]] uint32_t resolve_num_reads_per_block(const compression_params &cp,
+                                                   bool long_mode);
 
 void set_dec_noise_array(std::array<std::array<char, 128>, 128> &dec_noise);
 

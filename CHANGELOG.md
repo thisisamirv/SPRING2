@@ -16,6 +16,13 @@
 
 ### Fixed
 
+- Fixed decompress noise-table UB: `set_dec_noise_array` zero-fills the lookup before filling ACGTN×`0-3`, and reconstruction rejects `'\0'` noise results instead of writing indeterminate bases.
+- Fixed decompress accepting `num_reads_per_block` / `num_reads_per_block_long` ≤ 0 (division by zero / huge `uint32_t` casts) and odd paired-end `num_reads` (silent mate drop).
+- Fixed `memory_cursor` bounds checks that could wrap `size_t` on `offset_ + count` and bypass truncated-archive detection.
+- Fixed `SpringReader` silently skipping empty mate records; empty id+sequence now throws as corrupt.
+- Fixed short-read decompress accepting trailing bytes in flag/noise/pos/orientation/unaligned/length/mate/tail/adapter streams, and long-read length/sequence/quality streams.
+- Fixed silent truncated FASTQ output on disk-full / write failures in plain, gzip, and BGZF writers and `FileDecompressionSink`.
+- Fixed legacy Spring unpack treating a missing middle packed-sequence chunk as empty (coordinate shift); internal holes are now rejected while trailing empties remain allowed.
 - Fixed `finalize_bucket_offsets` omitting the last MPHF bucket from the prefix sum (`scan_length` was `numkeys-1`), which left the last bucket unsorted and broke `remove()`/`lower_bound`.
 - Fixed `bbhashdict::remove` shrinking a bin when the target read id was not found.
 - Fixed `extract_gzip_detailed_info` never copying `flg`/`mtime`/`xfl`/`os` from the gzip header (left 0), and hardened extra-field parsing against mid-stream I/O failures.

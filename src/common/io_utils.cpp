@@ -550,6 +550,9 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
       total_compressed_bytes += compressed[i].size();
     for (int i = 0; i < num_thr; i++)
       output_stream.write(compressed[i].data(), compressed[i].size());
+    if (!output_stream || output_stream.bad()) {
+      throw std::runtime_error("Failed to write gzip FASTQ block");
+    }
     SPRING_LOG_DEBUG("block_id=io-utils:fastq-write, write_fastq_block gzip "
                      "summary: chunks=" +
                      std::to_string(num_thr) + ", total_compressed_bytes=" +
@@ -563,6 +566,9 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                           fasta_mode, quality_header_has_id);
       total_plain_bytes += rec.size();
       output_stream.write(rec.data(), rec.size());
+    }
+    if (!output_stream || output_stream.bad()) {
+      throw std::runtime_error("Failed to write plain FASTQ block");
     }
     SPRING_LOG_DEBUG("block_id=io-utils:fastq-write, write_fastq_block plain "
                      "summary: total_plain_bytes=" +
@@ -608,6 +614,9 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
         ", write_bgzf_fastq_block thread summary: index=" + std::to_string(i) +
         ", blocks=" + std::to_string(bgzf_blocks[i].size()) +
         ", bytes=" + std::to_string(thread_bytes));
+  }
+  if (!output_stream || output_stream.bad()) {
+    throw std::runtime_error("Failed to write BGZF FASTQ block");
   }
 }
 

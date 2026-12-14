@@ -63,9 +63,15 @@ void apply_noise_codes_to_read(
           "Corrupt archive: noise position " + std::to_string(noise_position) +
           " is out of range for read of length " + std::to_string(read.size()));
     }
-    read[noise_position] =
-        decoded_noise_table[static_cast<uint8_t>(read[noise_position])]
-                           [static_cast<uint8_t>(noise_code)];
+    const char base = read[noise_position];
+    const char decoded = decoded_noise_table[static_cast<uint8_t>(base)]
+                                            [static_cast<uint8_t>(noise_code)];
+    if (decoded == '\0') {
+      throw std::runtime_error("Corrupt archive: invalid noise code '" +
+                               std::string(1, noise_code) + "' for base '" +
+                               std::string(1, base) + "'");
+    }
+    read[noise_position] = decoded;
     previous_noise_position = noise_position;
   }
 }
@@ -122,6 +128,10 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
                     should_bgzf[stream_index], compression_level_[stream_index],
                     use_crlf_[stream_index], fasta_mode,
                     quality_header_has_id_[stream_index]);
+  if (!output_streams[stream_index] || output_streams[stream_index].bad()) {
+    throw std::runtime_error("Failed to write decompressed output for stream " +
+                             std::to_string(stream_index));
+  }
 }
 
 void write_step_output(std::ofstream &output_stream, std::string *id_buffer,
@@ -169,7 +179,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
   const uint32_t num_reads = cp.read_info.num_reads;
   const uint8_t paired_id_code = cp.read_info.paired_id_code;
   const bool paired_id_match = cp.read_info.paired_id_match;
-  const uint32_t num_reads_per_block = cp.encoding.num_reads_per_block;
+  const uint32_t num_reads_per_block =
+      resolve_num_reads_per_block(cp, /*long_mode=*/false);
   const bool paired_end = cp.encoding.paired_end;
   const bool preserve_id = cp.encoding.preserve_id;
   const bool preserve_quality = cp.encoding.preserve_quality;
@@ -507,6 +518,19 @@ void decompress_short(const decompression_archive_artifact &artifact,
                   }
                 }
               }
+              flag_cursor.ensure_exhausted("read flag stream");
+              noise_cursor.ensure_exhausted("noise code stream");
+              noisepos_cursor.ensure_exhausted("noise position stream");
+              pos_cursor.ensure_exhausted("position stream");
+              rc_cursor.ensure_exhausted("orientation stream");
+              unaligned_cursor.ensure_exhausted("unaligned read stream");
+              readlength_cursor.ensure_exhausted("read length stream");
+              if (pos_pair_cursor.has_value()) {
+                pos_pair_cursor->ensure_exhausted("mate position stream");
+              }
+              if (rc_pair_cursor.has_value()) {
+                rc_pair_cursor->ensure_exhausted("mate orientation stream");
+              }
             }
 
             if (preserve_quality) {
@@ -690,6 +714,22 @@ void decompress_short(const decompression_archive_artifact &artifact,
           "Corrupt archive: trailing CB prefix quality bytes remain");
     }
   }
+  if (poly_at_stripped) {
+    if (tail_cursor_1 != nullptr) {
+      tail_cursor_1->ensure_exhausted("tail_1 stream");
+    }
+    if (tail_cursor_2 != nullptr) {
+      tail_cursor_2->ensure_exhausted("tail_2 stream");
+    }
+  }
+  if (atac_adapter_stripped) {
+    if (adapter_cursor_1.has_value()) {
+      adapter_cursor_1->ensure_exhausted("atac_adapter_1 stream");
+    }
+    if (adapter_cursor_2.has_value()) {
+      adapter_cursor_2->ensure_exhausted("atac_adapter_2 stream");
+    }
+  }
   SPRING_LOG_DEBUG("decompress_short complete: total_reads_done=" +
                    std::to_string(num_reads_done));
 }
@@ -716,7 +756,8 @@ void decompress_long(const decompression_archive_artifact &artifact,
   const uint32_t num_reads = cp.read_info.num_reads;
   const uint8_t paired_id_code = cp.read_info.paired_id_code;
   const bool paired_id_match = cp.read_info.paired_id_match;
-  const uint32_t num_reads_per_block = cp.encoding.num_reads_per_block_long;
+  const uint32_t num_reads_per_block =
+      resolve_num_reads_per_block(cp, /*long_mode=*/true);
   const bool paired_end = cp.encoding.paired_end;
   const bool preserve_id = cp.encoding.preserve_id;
   const bool preserve_quality = cp.encoding.preserve_quality;
@@ -793,6 +834,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
               read_lengths_buffer[buffer_offset + read_index] =
                   read_length_cursor.read<uint32_t>("read length block");
             }
+            read_length_cursor.ensure_exhausted("long-read length stream");
 
             if (cp.read_info.legacy_spring) {
               const std::string read_member =
@@ -817,6 +859,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
                                        read_lengths_buffer[absolute_index],
                                        "long read block");
               }
+              read_cursor.ensure_exhausted("long-read sequence stream");
             }
 
             if (preserve_quality) {
@@ -841,6 +884,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
                       quality_buffer[absolute_index].data(),
                       read_lengths_buffer[absolute_index], "quality block");
                 }
+                quality_cursor.ensure_exhausted("long-read quality stream");
               }
             }
 

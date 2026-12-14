@@ -22,6 +22,7 @@ set(unit_test_sources
     tests/unit/disk_path_memory_reduction_unit_tests.cpp
     tests/unit/reorder_performance_unit_tests.cpp
     tests/unit/bucket_offset_scan_unit_tests.cpp
+    tests/unit/decompress_archive_io_unit_tests.cpp
 )
 
 add_executable(unit-tests ${unit_test_sources} ${core_source_files})

@@ -125,6 +125,7 @@ std::vector<std::string> decompress_legacy_unpack_seq_chunks(
               "chunk for " +
               tail_member);
         }
+        // Leave empty; trailing empties are allowed, internal holes are not.
         continue;
       }
 
@@ -149,6 +150,23 @@ std::vector<std::string> decompress_legacy_unpack_seq_chunks(
 
   if (omp_exception) {
     std::rethrow_exception(omp_exception);
+  }
+
+  // Reject internal holes (empty chunk between nonempty ones): those shift
+  // later chunk coordinates and silently reconstruct the wrong sequence.
+  int last_nonempty = -1;
+  for (int encoding_thread_id = 0; encoding_thread_id < encoding_thread_count;
+       ++encoding_thread_id) {
+    if (decoded_chunks[static_cast<size_t>(encoding_thread_id)].empty()) {
+      continue;
+    }
+    if (last_nonempty >= 0 && encoding_thread_id > last_nonempty + 1) {
+      throw std::runtime_error(
+          "Corrupt archive: missing legacy packed sequence chunk " +
+          std::to_string(last_nonempty + 1) + " (internal hole before chunk " +
+          std::to_string(encoding_thread_id) + ")");
+    }
+    last_nonempty = encoding_thread_id;
   }
 
   return decoded_chunks;
@@ -472,6 +490,10 @@ std::string decode_packed_sequence_chunk_bytes(
 uint64_t compute_num_reads_per_step(const uint32_t num_reads,
                                     const uint32_t num_reads_per_block,
                                     const int num_thr, const bool paired_end) {
+  if (num_reads_per_block == 0) {
+    throw std::runtime_error(
+        "Invalid num_reads_per_block in archive metadata: 0");
+  }
   uint64_t num_reads_per_step =
       static_cast<uint64_t>(num_thr) * num_reads_per_block;
   const uint64_t total_reads = paired_end ? num_reads / 2 : num_reads;
@@ -488,6 +510,23 @@ uint32_t compute_num_reads_cur_step(const uint32_t num_reads,
   if (num_reads_done + num_reads_per_step >= total_reads)
     return total_reads - num_reads_done;
   return static_cast<uint32_t>(num_reads_per_step);
+}
+
+uint32_t resolve_num_reads_per_block(const compression_params &cp,
+                                     const bool long_mode) {
+  const int declared = long_mode ? cp.encoding.num_reads_per_block_long
+                                 : cp.encoding.num_reads_per_block;
+  if (declared <= 0) {
+    throw std::runtime_error(
+        "Invalid num_reads_per_block in archive metadata: " +
+        std::to_string(declared));
+  }
+  if (cp.encoding.paired_end && (cp.read_info.num_reads % 2U) != 0U) {
+    throw std::runtime_error(
+        "Corrupt archive: paired-end num_reads must be even (got " +
+        std::to_string(cp.read_info.num_reads) + ")");
+  }
+  return static_cast<uint32_t>(declared);
 }
 
 int resolve_archive_encoding_thread_count(const compression_params &cp) {
@@ -614,6 +653,11 @@ std::vector<std::string> decompress_unpack_seq_chunks(
 }
 
 void set_dec_noise_array(std::array<std::array<char, 128>, 128> &dec_noise) {
+  // Zero-fill so corrupt codes / non-ACGTN bases never read indeterminate
+  // memory; apply_noise_codes_to_read rejects '\0' lookup results.
+  for (auto &row : dec_noise) {
+    row.fill('\0');
+  }
   dec_noise[(uint8_t)'A'][(uint8_t)'0'] = 'C';
   dec_noise[(uint8_t)'A'][(uint8_t)'1'] = 'G';
   dec_noise[(uint8_t)'A'][(uint8_t)'2'] = 'T';

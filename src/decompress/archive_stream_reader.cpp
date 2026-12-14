@@ -337,7 +337,9 @@ public:
         const bool empty_mate2 =
             !mate2 || (mate2->id.empty() && mate2->sequence.empty());
         if (empty_mate1 && empty_mate2) {
-          continue;
+          throw std::runtime_error(
+              "Corrupt archive: SpringReader encountered an empty record "
+              "(missing id and sequence); refusing to skip silently");
         }
 
         return true;
