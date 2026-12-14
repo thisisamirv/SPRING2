@@ -78,10 +78,11 @@ TEST_CASE("resolve_num_reads_per_block validates metadata") {
 }
 
 TEST_CASE("set_dec_noise_array zero-fills unset entries") {
-  std::array<std::array<char, 128>, 128> table{};
+  std::array<std::array<char, 256>, 256> table{};
   // Poison a slot that must be cleared.
   table[static_cast<uint8_t>('A')][static_cast<uint8_t>('9')] = 'Z';
   table[static_cast<uint8_t>('X')][static_cast<uint8_t>('0')] = 'Z';
+  table[255][255] = 'Z';
 
   set_dec_noise_array(table);
 
@@ -91,4 +92,26 @@ TEST_CASE("set_dec_noise_array zero-fills unset entries") {
   CHECK(table[static_cast<uint8_t>('A')][static_cast<uint8_t>('9')] == '\0');
   CHECK(table[static_cast<uint8_t>('X')][static_cast<uint8_t>('0')] == '\0');
   CHECK(table[static_cast<uint8_t>('a')][static_cast<uint8_t>('0')] == '\0');
+  // High-bit indexes are in-bounds and stay unset (reject path).
+  CHECK(table[255][255] == '\0');
+  CHECK(table[200][static_cast<uint8_t>('0')] == '\0');
+}
+
+TEST_CASE("decode_packed_sequence_chunk_bytes rejects trailing packed bytes") {
+  // One base needs at most one packed byte; an extra trailing byte is corrupt.
+  const std::vector<char> packed = {static_cast<char>(0x00),
+                                    static_cast<char>(0x00)};
+  CHECK_THROWS_AS(
+      decode_packed_sequence_chunk_bytes(packed, /*tid=*/0,
+                                         /*num_bases=*/1,
+                                         /*bisulfite_ternary=*/false),
+      std::runtime_error);
+}
+
+TEST_CASE("decode_packed_sequence_chunk_bytes accepts exact packed length") {
+  // 4 bases fill exactly one byte with pack order A,G,C,T (2 bits each).
+  const std::vector<char> packed = {static_cast<char>(0b11100100)};
+  const std::string decoded = decode_packed_sequence_chunk_bytes(
+      packed, /*tid=*/0, /*num_bases=*/4, /*bisulfite_ternary=*/false);
+  CHECK(decoded.size() == 4);
 }

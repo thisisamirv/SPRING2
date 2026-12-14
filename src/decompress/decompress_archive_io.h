@@ -177,7 +177,9 @@ int resolve_archive_encoding_thread_count(const compression_params &cp);
 [[nodiscard]] uint32_t resolve_num_reads_per_block(const compression_params &cp,
                                                    bool long_mode);
 
-void set_dec_noise_array(std::array<std::array<char, 128>, 128> &dec_noise);
+// 256×256 so apply_noise_codes_to_read can index any uint8_t safely; unset
+// entries stay '\0' and are rejected as invalid noise codes.
+void set_dec_noise_array(std::array<std::array<char, 256>, 256> &dec_noise);
 
 } // namespace spring
 

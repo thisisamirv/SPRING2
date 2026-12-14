@@ -64,8 +64,13 @@ std::vector<char> read_binary_temp_file(const std::filesystem::path &path) {
                              path.generic_string());
   }
 
-  return std::vector<char>((std::istreambuf_iterator<char>(input)),
-                           std::istreambuf_iterator<char>());
+  std::vector<char> bytes((std::istreambuf_iterator<char>(input)),
+                          std::istreambuf_iterator<char>());
+  if (input.bad() || (input.fail() && !input.eof())) {
+    throw std::runtime_error("Failed reading legacy decode output file: " +
+                             path.generic_string());
+  }
+  return bytes;
 }
 
 void cleanup_legacy_temp_files(const std::filesystem::path &input_path,
@@ -78,20 +83,39 @@ void cleanup_legacy_temp_files(const std::filesystem::path &input_path,
 
 std::string
 decode_legacy_packed_sequence_chunk_bytes(const std::vector<char> &packed_bytes,
-                                          const int encoding_thread_id) {
+                                          const int encoding_thread_id,
+                                          const uint64_t num_bases) {
   SPRING_LOG_DEBUG("decode_legacy_packed_sequence_chunk start: chunk=" +
                    std::to_string(encoding_thread_id) +
-                   ", packed_bytes=" + std::to_string(packed_bytes.size()));
+                   ", packed_bytes=" + std::to_string(packed_bytes.size()) +
+                   ", num_bases=" + std::to_string(num_bases));
   static const char base_lookup[4] = {'A', 'C', 'G', 'T'};
 
+  // When metadata provides a base count, stop there so padding bits in the last
+  // packed byte do not become part of the reference coordinate space.
+  const uint64_t bases_needed =
+      num_bases > 0 ? num_bases
+                    : static_cast<uint64_t>(packed_bytes.size()) * 4ULL;
+
   std::string decoded;
-  decoded.reserve(packed_bytes.size() * 4);
-  for (const char packed_char : packed_bytes) {
-    uint8_t byte = static_cast<uint8_t>(packed_char);
-    for (int i = 0; i < 4; ++i) {
+  decoded.reserve(static_cast<size_t>(bases_needed));
+  uint64_t bases_decoded = 0;
+  size_t packed_offset = 0;
+  while (packed_offset < packed_bytes.size() && bases_decoded < bases_needed) {
+    uint8_t byte = static_cast<uint8_t>(packed_bytes[packed_offset++]);
+    for (int i = 0; i < 4 && bases_decoded < bases_needed; ++i) {
       decoded.push_back(base_lookup[byte & 3]);
       byte >>= 2;
+      bases_decoded++;
     }
+  }
+  if (bases_decoded != bases_needed) {
+    throw std::runtime_error(
+        "Corrupt archive: legacy sequence chunk decoded base count mismatch.");
+  }
+  if (num_bases > 0 && packed_offset != packed_bytes.size()) {
+    throw std::runtime_error(
+        "Corrupt archive: trailing bytes in legacy packed sequence chunk.");
   }
 
   SPRING_LOG_DEBUG("decode_legacy_packed_sequence_chunk done: chunk=" +
@@ -103,7 +127,8 @@ decode_legacy_packed_sequence_chunk_bytes(const std::vector<char> &packed_bytes,
 std::vector<std::string> decompress_legacy_unpack_seq_chunks(
     const decompression_archive_artifact &artifact,
     const std::string &packed_seq_base_path, const int encoding_thread_count,
-    [[maybe_unused]] const int decoding_thread_count) {
+    [[maybe_unused]] const int decoding_thread_count,
+    const compression_params &cp) {
   std::vector<std::string> decoded_chunks(
       static_cast<size_t>(encoding_thread_count));
   std::string *const decoded_chunks_data = decoded_chunks.data();
@@ -131,8 +156,10 @@ std::vector<std::string> decompress_legacy_unpack_seq_chunks(
 
       std::vector<char> packed_bytes =
           decompress_legacy_archive_bsc_member(artifact, packed_member);
+      const uint64_t expected_bases =
+          cp.read_info.file_len_seq_thr[encoding_thread_id];
       std::string decoded = decode_legacy_packed_sequence_chunk_bytes(
-          packed_bytes, encoding_thread_id);
+          packed_bytes, encoding_thread_id, expected_bases);
       if (artifact.contains(tail_member)) {
         decoded.append(artifact.require(tail_member));
       }
@@ -303,7 +330,8 @@ reference_sequence_store::reference_sequence_store(
   std::vector<std::string> decoded_chunks;
   if (cp.read_info.legacy_spring) {
     decoded_chunks = decompress_legacy_unpack_seq_chunks(
-        artifact, packed_seq_path, encoding_thread_count, decode_thread_count);
+        artifact, packed_seq_path, encoding_thread_count, decode_thread_count,
+        cp);
   } else {
     decoded_chunks = decompress_unpack_seq_chunks(artifact, packed_seq_path,
                                                   encoding_thread_count,
@@ -484,6 +512,10 @@ std::string decode_packed_sequence_chunk_bytes(
     throw std::runtime_error(
         "Corrupt archive: sequence chunk decoded base count mismatch.");
   }
+  if (packed_offset != packed_bytes.size()) {
+    throw std::runtime_error(
+        "Corrupt archive: trailing bytes in packed sequence chunk.");
+  }
   return decoded;
 }
 
@@ -652,9 +684,10 @@ std::vector<std::string> decompress_unpack_seq_chunks(
   return decoded_chunks;
 }
 
-void set_dec_noise_array(std::array<std::array<char, 128>, 128> &dec_noise) {
+void set_dec_noise_array(std::array<std::array<char, 256>, 256> &dec_noise) {
   // Zero-fill so corrupt codes / non-ACGTN bases never read indeterminate
-  // memory; apply_noise_codes_to_read rejects '\0' lookup results.
+  // memory; apply_noise_codes_to_read rejects '\0' lookup results. Table is
+  // 256-wide so any uint8_t index is in-bounds.
   for (auto &row : dec_noise) {
     row.fill('\0');
   }

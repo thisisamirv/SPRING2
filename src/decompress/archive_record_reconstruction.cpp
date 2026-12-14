@@ -36,21 +36,13 @@
 
 namespace spring {
 
-void write_fastq_block(std::ostream &output_stream, std::string *id_buffer,
-                       std::string *read_buffer,
-                       const std::string *quality_array,
-                       uint32_t output_read_count, int num_thr,
-                       bool gzip_output, bool bgzf_output,
-                       int compression_level, bool use_crlf, bool fasta_mode,
-                       bool quality_header_has_id);
-
 // Applies noise-code deltas to a reconstructed read. Positions are cumulative
 // uint16 deltas (matching encoder writecontig). Bounds-check absolute positions
 // so a corrupt archive cannot write past the end of the read.
 void apply_noise_codes_to_read(
     std::string &read, const std::string &noise_codes,
     memory_cursor &noisepos_cursor,
-    const std::array<std::array<char, 128>, 128> &decoded_noise_table,
+    const std::array<std::array<char, 256>, 256> &decoded_noise_table,
     const char *position_label) {
   uint32_t previous_noise_position = 0;
   for (const char noise_code : noise_codes) {
@@ -75,6 +67,30 @@ void apply_noise_codes_to_read(
     previous_noise_position = noise_position;
   }
 }
+
+namespace {
+
+struct OmpMaxThreadsRestorer {
+  int previous;
+  explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
+  ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
+};
+
+void update_decompress_progress(uint32_t num_reads_done, uint32_t num_reads,
+                                bool paired_end) {
+  auto *progress = ProgressBar::GlobalInstance();
+  if (progress == nullptr) {
+    return;
+  }
+  const uint32_t progress_total = paired_end ? (num_reads / 2U) : num_reads;
+  if (progress_total == 0) {
+    return;
+  }
+  progress->update(static_cast<float>(num_reads_done) /
+                   static_cast<float>(progress_total));
+}
+
+} // namespace
 
 FileDecompressionSink::FileDecompressionSink(
     const std::string &outfile_1, const std::string &outfile_2,
@@ -109,7 +125,16 @@ FileDecompressionSink::FileDecompressionSink(
   }
 }
 
-FileDecompressionSink::~FileDecompressionSink() = default;
+FileDecompressionSink::~FileDecompressionSink() {
+  // Destructors must not throw; flush best-effort so buffers hit disk. Write
+  // errors are checked after each consume_step (including an explicit flush).
+  for (int stream_index = 0; stream_index < 2; ++stream_index) {
+    if (output_streams[stream_index].is_open()) {
+      output_streams[stream_index].flush();
+      output_streams[stream_index].close();
+    }
+  }
+}
 
 void FileDecompressionSink::consume_step(std::string *id_buffer,
                                          std::string *read_buffer,
@@ -128,24 +153,11 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
                     should_bgzf[stream_index], compression_level_[stream_index],
                     use_crlf_[stream_index], fasta_mode,
                     quality_header_has_id_[stream_index]);
+  output_streams[stream_index].flush();
   if (!output_streams[stream_index] || output_streams[stream_index].bad()) {
     throw std::runtime_error("Failed to write decompressed output for stream " +
                              std::to_string(stream_index));
   }
-}
-
-void write_step_output(std::ofstream &output_stream, std::string *id_buffer,
-                       std::string *read_buffer,
-                       const std::string *quality_array,
-                       const uint32_t output_read_count, const int num_thr,
-                       const bool gzip_output, const bool bgzf_output,
-                       const int compression_level, const bool use_crlf,
-                       const bool fasta_mode,
-                       const bool quality_header_has_id) {
-  write_fastq_block(output_stream, id_buffer, read_buffer, quality_array,
-                    output_read_count, num_thr, gzip_output, bgzf_output,
-                    compression_level, use_crlf, fasta_mode,
-                    quality_header_has_id);
 }
 
 void decompress_short(const decompression_archive_artifact &artifact,
@@ -279,9 +291,10 @@ void decompress_short(const decompression_archive_artifact &artifact,
   if (paired_end) {
     read_lengths_buffer_2.resize(static_cast<size_t>(num_reads_per_step));
   }
-  std::array<std::array<char, 128>, 128> decoded_noise_table;
+  std::array<std::array<char, 256>, 256> decoded_noise_table;
   set_dec_noise_array(decoded_noise_table);
 
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(resolved_decoding_thread_count);
   reference_sequence_store seq(artifact, file_seq,
                                archive_encoding_thread_count,
@@ -698,9 +711,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
     }
 
     num_reads_done += num_reads_cur_step;
-    if (auto *progress = ProgressBar::GlobalInstance()) {
-      progress->update(static_cast<float>(num_reads_done) / num_reads);
-    }
+    update_decompress_progress(num_reads_done, num_reads, paired_end);
     num_blocks_done += archive_encoding_thread_count;
   }
 
@@ -780,6 +791,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
   std::vector<uint32_t> read_lengths_buffer(
       static_cast<size_t>(num_reads_per_step));
 
+  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(resolved_decoding_thread_count);
 
   uint32_t num_blocks_done = 0;
@@ -943,9 +955,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
     }
 
     num_reads_done += num_reads_cur_step;
-    if (auto *progress = ProgressBar::GlobalInstance()) {
-      progress->update(static_cast<float>(num_reads_done) / num_reads);
-    }
+    update_decompress_progress(num_reads_done, num_reads, paired_end);
     num_blocks_done += archive_encoding_thread_count;
   }
 

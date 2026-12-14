@@ -399,8 +399,11 @@ public:
       }
 
       cache_pos_ = 0;
-      if (current_step_cache_.first.empty())
-        return false;
+      // Skip empty batches instead of treating them as EOF; a spurious empty
+      // push must not end the stream while the worker may still produce data.
+      if (current_step_cache_.first.empty()) {
+        continue;
+      }
     }
   }
 
