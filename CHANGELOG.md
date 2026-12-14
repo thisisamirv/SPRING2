@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- Fixed grouped primary compression omitting `--R3`/`--I2` from assay startup sampling (empty paths), so auto assay could miss multiome/SC layout signals and inherit the wrong label onto R3/index members.
+- Fixed workflow `compress()` API allowing I2 without I1 (manifest `has_i2=1`/`has_index=0`), which later fails bundle parse; now matches the CLI guard.
+- Fixed content format sniff classifying truncated `@`-prefixed files as FASTA (would drop qualities); incomplete `@` records now error instead.
+- Fixed grouped archive preview soft-skipping missing R3/index `cp.bin` entries and continuing with empty params; missing lane metadata now fails closed.
+- Fixed `rounded_bitset_size` wrapping on `max_readlen == 0` into a huge request and opaque `"Wrong bitset size."` error.
 - Fixed disk-path stream reorder underflowing `unaligned_read_count` when aligned orientation entries exceed `num_reads` (now rejects like the in-memory path).
 - Fixed quality/id batch reload reading past truncated spill payloads and writing OOB `relative_position` slots.
 - Fixed quality/id order maps accepting incomplete/duplicate permutations (slot 0 collisions); empty `num_reads` no longer underflows `compute_batch_size`.

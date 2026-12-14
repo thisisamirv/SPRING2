@@ -294,35 +294,42 @@ void preview(const std::string &archive_path, bool audit_only) {
     }
     build_archive_decompression_plan(cp_reads);
 
-    // Parse compression params from R3 archive cp.bin if present
+    // Parse compression params from R3 archive cp.bin when the lane is real
+    // (not an R1/R2 alias).
     compression_params cp_r3{};
     if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
       auto r3_it = cp_bin_map.find(manifest.read3_archive_name + "/cp.bin");
-      if (r3_it != cp_bin_map.end()) {
-        decompression_archive_artifact r3_artifact;
-        r3_artifact.files.emplace("cp.bin", r3_it->second);
-        r3_artifact.scratch_dir.clear();
-        try {
-          read_archive_compression_params(r3_artifact, cp_r3);
-        } catch (const std::exception &) {
-          throw std::runtime_error("Could not parse cp.bin in read3 archive.");
-        }
+      if (r3_it == cp_bin_map.end()) {
+        throw std::runtime_error(
+            "Grouped archive is missing cp.bin for read3 archive '" +
+            manifest.read3_archive_name + "'.");
+      }
+      decompression_archive_artifact r3_artifact;
+      r3_artifact.files.emplace("cp.bin", r3_it->second);
+      r3_artifact.scratch_dir.clear();
+      try {
+        read_archive_compression_params(r3_artifact, cp_r3);
+      } catch (const std::exception &) {
+        throw std::runtime_error("Could not parse cp.bin in read3 archive.");
       }
     }
 
-    // Parse compression params from index archive cp.bin if present
+    // Parse compression params from index archive cp.bin when present.
     compression_params cp_index{};
     if (manifest.has_index) {
       auto idx_it = cp_bin_map.find(manifest.index_archive_name + "/cp.bin");
-      if (idx_it != cp_bin_map.end()) {
-        decompression_archive_artifact index_artifact;
-        index_artifact.files.emplace("cp.bin", idx_it->second);
-        index_artifact.scratch_dir.clear();
-        try {
-          read_archive_compression_params(index_artifact, cp_index);
-        } catch (const std::exception &) {
-          throw std::runtime_error("Could not parse cp.bin in index archive.");
-        }
+      if (idx_it == cp_bin_map.end()) {
+        throw std::runtime_error(
+            "Grouped archive is missing cp.bin for index archive '" +
+            manifest.index_archive_name + "'.");
+      }
+      decompression_archive_artifact index_artifact;
+      index_artifact.files.emplace("cp.bin", idx_it->second);
+      index_artifact.scratch_dir.clear();
+      try {
+        read_archive_compression_params(index_artifact, cp_index);
+      } catch (const std::exception &) {
+        throw std::runtime_error("Could not parse cp.bin in index archive.");
       }
     }
 

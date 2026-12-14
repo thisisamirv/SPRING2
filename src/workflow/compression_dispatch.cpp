@@ -8,6 +8,11 @@
 namespace spring {
 
 size_t rounded_bitset_size(const size_t encoded_bits_per_read) {
+  if (encoded_bits_per_read == 0) {
+    throw std::runtime_error(
+        "Cannot select reorder/encoder bitset size: max_readlen is 0 (no "
+        "reads or empty sequences).");
+  }
   return (encoded_bits_per_read - 1) / dispatch_detail::kBitsetStep *
              dispatch_detail::kBitsetStep +
          dispatch_detail::kBitsetStep;

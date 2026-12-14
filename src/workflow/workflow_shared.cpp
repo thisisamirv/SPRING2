@@ -735,8 +735,14 @@ detect_input_format_from_content(const std::string &input_path,
           "Unable to detect whether input is FASTA or FASTQ: " + input_path);
     }
 
-    if (non_empty_lines.size() < 3)
-      return input_record_format::fasta;
+    // '@' strongly indicates FASTQ. Fewer than 3 lines is truncated/ambiguous;
+    // do not silently classify as FASTA (that would drop qualities).
+    if (non_empty_lines.size() < 3) {
+      throw std::runtime_error(
+          "Unable to detect whether input is FASTA or FASTQ (truncated or "
+          "incomplete '@' record): " +
+          input_path);
+    }
 
     if (!non_empty_lines[2].empty() && non_empty_lines[2][0] == '+')
       return input_record_format::fastq;

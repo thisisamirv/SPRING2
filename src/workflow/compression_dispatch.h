@@ -11,6 +11,9 @@ namespace spring {
 
 struct compression_params;
 
+// Testable helper: round encoded bits/read up to the next dispatch step.
+[[nodiscard]] size_t rounded_bitset_size(size_t encoded_bits_per_read);
+
 reorder_encoder_artifact call_reorder(reorder_input_artifact artifact,
                                       compression_params &cp);
 

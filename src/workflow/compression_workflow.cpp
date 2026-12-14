@@ -1026,6 +1026,10 @@ void compress(const CompressOptions &options) {
   const bool grouped_bundle = has_r3 || has_i1 || has_i2;
 
   if (grouped_bundle) {
+    if (has_i2 && !has_i1) {
+      throw std::runtime_error(
+          "Grouped compression: I2 requires I1 (set i1_path with i2_path).");
+    }
     if (options.input_paths.size() < 2) {
       throw std::runtime_error(
           "Grouped compression requires at least R1 and R2.");
@@ -1080,13 +1084,17 @@ void compress(const CompressOptions &options) {
     };
 
     try {
+      // Pass R3/I2 into primary compress so assay auto-detection can sample
+      // multiome / SC layout lanes. They are not encoded into the reads
+      // archive; only startup analysis uses these paths.
       compress_standard(
           read_inputs, {read_archive_path}, options.num_threads,
           options.strip_order, options.strip_quality, options.strip_ids,
           options.quality_options, options.compression_level, options.note,
-          options.verbosity, false, "", options.i1_path, "", options.assay,
-          options.i1_path, options.cb_len, options.cb_len_was_explicit, nullptr,
-          storage_plan.selected_path, storage_plan.available_memory_bytes);
+          options.verbosity, false, options.r3_path, options.i1_path,
+          options.i2_path, options.assay, options.i1_path, options.cb_len,
+          options.cb_len_was_explicit, nullptr, storage_plan.selected_path,
+          storage_plan.available_memory_bytes);
 
       // Keep R3/index assay labels consistent with the primary. After -y auto,
       // also inherit confidence so secondaries are not treated as explicit -y

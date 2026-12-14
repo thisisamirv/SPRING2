@@ -26,6 +26,7 @@ set(unit_test_sources
     tests/unit/encoder_unit_tests.cpp
     tests/unit/preprocess_artifacts_unit_tests.cpp
     tests/unit/reorder_quality_id_unit_tests.cpp
+    tests/unit/workflow_hardening_unit_tests.cpp
 )
 
 add_executable(unit-tests ${unit_test_sources} ${core_source_files})
