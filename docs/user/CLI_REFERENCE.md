@@ -20,6 +20,7 @@ Preview:
 
 ```bash
 spring2 --preview -i <archive.sp> [--audit]
+# or: spring2 --preview <archive.sp> [--audit]
 ```
 
 ## General Options
@@ -28,7 +29,7 @@ spring2 --preview -i <archive.sp> [--audit]
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s)
 - `-t`, `--threads <arg>`: number of worker threads
-- `-m`, `--memory <arg>`: approximate memory budget in GB; `0` uses detected free RAM for those decisions
+- `-m`, `--memory <arg>`: approximate memory budget in GB; also caps threads at about 1 GB per worker. `0` uses detected free RAM for routing and skips that thread cap
 - `-v`, `--verbose [info|debug]`: logging level
 
 ## Compression Options
@@ -59,7 +60,7 @@ spring2 --preview -i <archive.sp> [--audit]
 ## Preview Options
 
 - `-p`, `--preview`: inspect archive metadata without writing outputs
-- `-i`, `--input <arg>`: input archive path
+- `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-a`, `--audit`: perform full in-memory archive integrity audit
 
 ## Quality Mode Forms

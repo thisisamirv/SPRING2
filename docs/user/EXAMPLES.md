@@ -103,12 +103,12 @@ spring2 --preview -i donorA_scrna.sp
 spring2 -d -i donorA_scrna.sp -o donorA_scrna_restored
 ```
 
-Expected grouped outputs:
+Expected grouped outputs (inputs were gzipped, so generated names keep `.gz`):
 
-- `donorA_scrna_restored.R1`
-- `donorA_scrna_restored.R2`
-- `donorA_scrna_restored.I1`
-- `donorA_scrna_restored.I2`
+- `donorA_scrna_restored.R1.gz`
+- `donorA_scrna_restored.R2.gz`
+- `donorA_scrna_restored.I1.gz`
+- `donorA_scrna_restored.I2.gz`
 
 ## Single-Cell RNA-seq with Barcode in R1
 
@@ -187,13 +187,13 @@ spring2 --preview -i run42_grouped.sp
 spring2 -d -i run42_grouped.sp -o run42_restored
 ```
 
-Expected grouped outputs:
+Expected grouped outputs (inputs were gzipped, so generated names keep `.gz`):
 
-- `run42_restored.R1`
-- `run42_restored.R2`
-- `run42_restored.R3`
-- `run42_restored.I1`
-- `run42_restored.I2`
+- `run42_restored.R1.gz`
+- `run42_restored.R2.gz`
+- `run42_restored.R3.gz`
+- `run42_restored.I1.gz`
+- `run42_restored.I2.gz`
 
 ## FASTA Example
 

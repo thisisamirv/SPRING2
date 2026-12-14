@@ -4,7 +4,7 @@ This directory contains the end-user handbook for building, running, and inspect
 
 ## Start Here
 
-- [Installation Guide](INSTALLING.md): prebuilt binaries, installers, and platform-specific install notes.
+- [Installation Guide](INSTALLING.md): prebuilt binaries, conda, and platform-specific install notes.
 - [Building Overview](BUILDING.md): prerequisites, build strategy, and links to platform-specific build commands.
 - [Usage Overview](USAGE.md): quick-start examples and a map of the runtime guides.
 

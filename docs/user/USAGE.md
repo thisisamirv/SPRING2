@@ -63,7 +63,7 @@ When grouped lanes are present, a single archive can preserve the read pair, rea
 - `--verbose` or `--verbose info` prints step-by-step informational logs.
 - `--verbose debug` enables detailed troubleshooting diagnostics.
 - Standard decompression already verifies stored record digests.
-- `--audit` adds a verification pass after compression, or performs a full dry-run integrity audit when used with `--preview`.
+- `--audit` adds a verification pass after compression, runs a full in-memory integrity audit before writing outputs when used with decompress (`-d`), or performs a dry-run integrity audit when used with `--preview`.
 
 ## Related Documentation
 

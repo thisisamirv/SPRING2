@@ -18,6 +18,8 @@
 
 - Fixed repo hygiene: mark `*.sp`/`*.spring`/`*.bin` binary in `.gitattributes`, force LF for `*.asm`/`*.supp`, ignore MkDocs `site/`, restore working `.vscode` exceptions, restrict doc snippets, and align build docs with CMake 3.31+.
 - Raised docs `pymdown-extensions` floor to `>=14.0` (compatible with current MkDocs Material extensions in use).
+- Fixed docs accuracy: WinLibs POSIX (not MCF), creator semver through 1.4, poly-A requires `--strip o`, INSTALLING/DEVELOPMENT markdown collapses, assay-ref path/sketch size, grouped `.gz` examples, decompress `--audit`, and disk-path MPHF routing.
+- Fixed README platform claims (no macOS universal binary; Windows MSVC/ClangCL), stale embedded `--help`, and clarified `--memory 0` routing vs thread-cap behavior in CLI help.
 - Fixed CI sanitizer failure artifacts uploading a literal `$BUILD_DIR` path; valgrind now requires prior success; winget “already installed” is handled without swallowing real failures; MSVC/ClangCL cppcheck uses `setup-msys2`.
 - Fixed release packaging: pin `linuxdeploy` (not `continuous`), pass macOS `OpenMP_ROOT`, strip `v` from CFBundle version, make bioconda PR creation idempotent, and accept `vX.Y.Z-rc.N` tags.
 - Fixed `mint_compat_fixtures.py` `LEGACY_ROWS` being split into truncated TSV fragments (commas between adjacent strings), which would corrupt `compat/manifest.tsv` on re-mint; exposed `--expected-version` and improved WSL UNC path mapping.

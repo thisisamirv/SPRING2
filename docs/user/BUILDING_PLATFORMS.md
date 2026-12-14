@@ -65,7 +65,7 @@ cmake --install out/build --prefix out
 Install a native UCRT toolchain and CMake:
 
 ```powershell
-winget install --id BrechtSanders.WinLibs.MCF.UCRT -e
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e
 winget install --id Kitware.CMake -e
 winget install --id Git.Git -e
 ```

@@ -44,7 +44,7 @@ Depending on assay and confidence, SPRING2 can enable internal transforms that r
 
 Examples include:
 
-- RNA and scRNA: poly-A/T tail stripping when assay detection strongly suggests it is safe
+- RNA and scRNA: poly-A/T tail stripping when order is discarded (`--strip o` / `--strip` including `o`) and the assay is explicit (`-y rna` / `-y sc-rna`, confidence `N/A`) or auto-detected with high confidence. Lossless order-preserving runs never strip tails.
 - ATAC and scATAC: terminal adapter read-through stripping when the overlap is strong enough
 - scRNA: cellular barcode prefix extraction from R1 when no I1 lane is used — with explicit `-y sc-rna`, or with auto-detected high-confidence sc-rna plus an explicit `--cb-len` (the default length alone is not enough for auto)
 - grouped scRNA with index lanes: trailing index tokens in IDs can be reconstructed from decoded I1/I2 reads

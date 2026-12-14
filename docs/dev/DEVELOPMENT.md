@@ -10,7 +10,7 @@ This guide is for developers who want to contribute to SPRING2 or maintain the b
 - `docs/user/`, `docs/dev/`, `docs/assays/`: User, developer, and assay-specific documentation.
 - `tools/dev/`: Developer workflow entrypoints for linting and smoke checks.
 - `tools/assay-reference/`: Checked-in assay-detection reference assets consumed by code generation and real-data tests.
-- `tools/codegen/`: Native build-time generators and other source-producing helpers.
+- `tools/codegen/`: Build-time source generators (currently `embed_reference.py`).
 - `tools/host/`: Vendored host tools such as Ninja and NASM.
 - `tests/data/`: Checked-in sample inputs and archive fixtures used by unit, integration, smoke, and benchmark coverage.
 - `tests/`: Unit tests, integration tests, smoke tests, benchmarks, fixtures, and test support headers.
@@ -151,7 +151,7 @@ SPRING2 treats archive creator versioning as part of the compatibility contract:
 There are three layers to keep straight:
 
 1. **`cp.bin` format version** (0 headerless / 1 peek trailer / 2 length-prefixed trailer).
-2. **Creator semver** stored in metadata (`1.0`–`1.3` supported; `2.0.0` rejected).
+2. **Creator semver** stored in metadata (`1.0`–`1.4` supported; `2.0.0` rejected).
 3. **Container side-cars** (`integrity.meta` / `bundle.meta` version strings). Absence of `integrity.meta` warns and skips; unknown side-car versions must fail closed.
 
 **Parser coverage** lives in `tests/unit/archive_metadata_version_unit_tests.cpp`. Update that test first when metadata layout, version parsing, preview version reporting, or decompression routing changes.
@@ -199,4 +199,7 @@ The project uses GitHub Actions for automated multi-architecture releases.
 
 - **Runners**: Uses Linux, macOS, and Windows GitHub-hosted runners for `x86_64` and `arm64` targets.
 - **Environment**: Linux builds run inside **AlmaLinux 8** Docker containers to pin the GLIBC baseline to **2.28**, ensuring portability across enterprise distributions (RHEL 8+, Ubuntu 20.04+, etc.). macOS and Windows builds run natively on their respective hosted runners.
-- **Artifacts**: - Linux: AppImage per architecture (`spring2-linux-*.AppImage`) - macOS: zipped `.app` bundles per architecture (`spring2-macos-*.app.zip`) - Windows: standalone executable per architecture (`spring2-windows-*.exe`)
+- **Artifacts**:
+  - Linux: AppImage per architecture (`spring2-linux-*.AppImage`)
+  - macOS: zipped `.app` bundles per architecture (`spring2-macos-*.app.zip`)
+  - Windows: standalone executable per architecture (`spring2-windows-*.exe`)

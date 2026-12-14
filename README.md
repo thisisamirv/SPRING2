@@ -5,7 +5,7 @@
   <a href="https://github.com/thisisamirv/SPRING2/actions/workflows/ci.yml">
     <img src="https://github.com/thisisamirv/SPRING2/actions/workflows/ci.yml/badge.svg" alt="CI">
   </a>
-  <a href="https://anaconda.org/channels/bioconda/packages/spring2/overview">
+  <a href="https://anaconda.org/bioconda/spring2">
     <img src="https://img.shields.io/conda/vn/bioconda/spring2.svg?label=bioconda" alt="bioconda">
   </a>
   <a href="https://spring2.readthedocs.io/">
@@ -30,7 +30,7 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 - Automatic FASTQ versus FASTA detection, plain-text versus gzipped input handling, and gzip-aware output restoration
 - Support for grouped archives with `R1`/`R2` plus optional `R3`, `I1`, and `I2` lanes
 - Automatic and explicit assay handling for `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`
-- Adaptive memory and disk routing: selects in-memory, disk-backed with external MPHF, or thread-capped mode automatically based on available memory and disk budget
+- Adaptive memory and disk routing: selects a full in-memory path, or a disk path that may keep MPHF in RAM, use external MPHF, or thread-cap, based on available memory and disk budget
 - Preview mode for archive inspection and audit mode for dry-run integrity verification without full decompression
 - Per-member SHA-256 container digests (`integrity.meta`) plus record-level CRC32 verification for lossless archives during decompression and optional post-compression auditing
 - Cross-platform builds and CI coverage for Linux, macOS, and native Windows toolchains
@@ -41,8 +41,8 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 SPRING2 is built and validated on:
 
 - **Linux**: x86_64, ARM64
-- **macOS**: Universal (Intel/Apple Silicon)
-- **Windows**: Native via MinGW-w64, Native ARM64 via MSVC
+- **macOS**: arm64 and x86_64 (separate release artifacts per architecture)
+- **Windows**: x64 via MinGW-w64, MSVC, and ClangCL; ARM64 via MSVC
 
 ## Documentation
 
@@ -78,7 +78,7 @@ Current release artifacts include:
 
 For platform-specific installation steps, see [docs/user/INSTALLING.md](docs/user/INSTALLING.md).
 
-## Running SPRING
+## Running SPRING2
 
 Current command-line help:
 
@@ -97,10 +97,10 @@ Allowed options:
                                       grouped also adds optional .R3 / .I1 / .I2
   -t [ --threads ] arg            number of threads (default:
                                   min(max(1, hw_threads - 1), 16))
-  -m [ --memory ] arg (=0)        approximate memory budget in GB; reduces
-                                  effective thread count using about 1 GB per
-                                  worker thread (0 disables). Also influences
-                                  auto compression routing
+  -m [ --memory ] arg (=0)        approximate memory budget in GB; also
+                                  caps threads at about 1 GB per worker (0 uses
+                                  detected free RAM for routing and skips that
+                                  thread cap)
   -v [ --verbose ] [arg (=info)]  logging level: info or debug (default
                                   without -v: progress bar)
 --------------------------------------------------------------------------------
@@ -126,13 +126,20 @@ Allowed options:
   -y [ --assay ] arg (=auto)      specify assay type. Valid choices:
                                   auto, dna, rna, atac, bisulfite,
                                   sc-rna, sc-atac, sc-bisulfite
-  -b [ --cb-len ] arg (=16)       cellular barcode length in bases
+  -b [ --cb-len ] arg (=16)       cellular barcode length in bases.
+                                  With explicit -y sc-rna and no I1,
+                                  strips that many R1 prefix bases.
+                                  Auto-detected sc-rna also requires
+                                  this flag (high confidence). Ignored
+                                  when I1 is present.
   -r [ --compression-route ] arg (=auto)
                                   advanced: force compression route
-                                  auto | memory | disk (default: auto)
+                                  auto | memory | disk (default:
+                                  auto)
   -w [ --tmp-dir ] arg            advanced: directory for disk-path
-                                  workspaces (.work-tmp / .grouped-tmp);
-                                  default is beside the output archive
+                                  workspaces (.work-tmp /
+                                  .grouped-tmp); default is beside
+                                  the output archive
   -a [ --audit ]                  enable integrity verification; with --preview,
                                   perform full archive audit
 --------------------------------------------------------------------------------
@@ -153,9 +160,7 @@ Allowed options:
   -a [ --audit ]                  perform full archive integrity
                                   check without decompression
 
-Decompression with a single `-o <prefix>` expands to `prefix.R1` / `prefix.R2`
-for paired-end archives. Grouped archives (`--R3` and/or `--I1/--I2`) also add
-optional `.R3`, `.I1`, and `.I2` for present lanes.
+For full documentation and examples see: https://spring2.readthedocs.io/
 ```
 
 ## Previewing Archives
@@ -175,7 +180,7 @@ Example:
 ```text
 SPRING2 Archive Metadata Preview:
 --------------------------------
-Archive Version:   1.1.0
+Archive Version:   1.4.0
 Original Input 1:  file.fastq.gz
 Note:              My Note
 Assay Type:        sc-rna

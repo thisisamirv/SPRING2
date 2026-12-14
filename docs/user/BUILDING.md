@@ -64,8 +64,8 @@ That guide contains separate sections for:
 
 ## Editor Tooling
 
-If you want a compilation database for editor integration, build once and use `out/build/compile_commands.json`.
+If you want a compilation database for editor integration, build once and use `out/build/compile_commands.json`, or the stable copy at `out/clangd/compile_commands.json` when present.
 
 ## Installation Alternative
 
-If you do not need to build from source, prefer the prebuilt binaries and installers documented in [Installing SPRING2](INSTALLING.md).
+If you do not need to build from source, prefer the prebuilt binaries documented in [Installing SPRING2](INSTALLING.md).
