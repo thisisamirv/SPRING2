@@ -251,6 +251,11 @@ void partition_reordered_batches_from_buffer(
     const std::string &input_path, const std::string &input_bytes,
     const std::vector<uint32_t> &reordered_positions, const uint32_t batch_size,
     std::vector<std::string> &batch_buffers) {
+  if (batch_size == 0) {
+    throw std::runtime_error(
+        "Internal error: quality/id reorder batch_size is zero for " +
+        input_path);
+  }
   const uint32_t num_batches = batch_count_for_reads(
       static_cast<uint32_t>(reordered_positions.size()), batch_size);
   SPRING_LOG_DEBUG("block_id=reorder-partition, Partitioning reordered stream "
@@ -303,6 +308,11 @@ void partition_reordered_batches_from_file(
     const std::string &scratch_root_dir, const uint64_t memory_budget_bytes,
     std::vector<std::string> &batch_paths,
     std::vector<std::string> &batch_buffers, bool &spilled_any) {
+  if (batch_size == 0) {
+    throw std::runtime_error(
+        "Internal error: quality/id reorder batch_size is zero for " +
+        input_path);
+  }
   const uint32_t num_batches = batch_count_for_reads(
       static_cast<uint32_t>(reordered_positions.size()), batch_size);
   SPRING_LOG_DEBUG("block_id=reorder-partition, Partitioning reordered stream "
@@ -841,6 +851,11 @@ reorder_compress_quality_id(const post_encode_side_stream_artifact &artifact,
 
   const uint32_t batch_size =
       compute_batch_size(num_reads, num_reads_per_block);
+  if (batch_size == 0) {
+    throw std::runtime_error(
+        "Internal error: quality/id reorder batch_size is zero "
+        "(num_reads or num_reads_per_block was zero).");
+  }
   std::vector<std::string> reordered_strings(batch_size);
   // Bound the working set so this stage stays within the reorder memory budget.
 
@@ -1079,6 +1094,11 @@ std::unordered_map<std::string, std::string> reorder_compress_quality_id(
 
   const uint32_t batch_size =
       compute_batch_size(num_reads, num_reads_per_block);
+  if (batch_size == 0) {
+    throw std::runtime_error(
+        "Internal error: quality/id reorder batch_size is zero "
+        "(num_reads or num_reads_per_block was zero).");
+  }
   std::vector<std::string> reordered_strings(batch_size);
 
   if (preserve_quality) {
