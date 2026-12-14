@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- Fixed disk-path stream reorder underflowing `unaligned_read_count` when aligned orientation entries exceed `num_reads` (now rejects like the in-memory path).
+- Fixed quality/id batch reload reading past truncated spill payloads and writing OOB `relative_position` slots.
+- Fixed quality/id order maps accepting incomplete/duplicate permutations (slot 0 collisions); empty `num_reads` no longer underflows `compute_batch_size`.
+- Fixed reorder dictionary windows inverting for ultra-short `max_readlen`, OpenMP throws aborting stream rebuild, and a FILE leak when only one spilled chunk stream opens.
 - Fixed PE/deferred ATAC adapter strip emitting a side stream only after the latch: pre-latch reads are now counted and padded with zero-info records when stripping activates so mate-1 / earlier steps stay 1:1 with `file_read_count`.
 - Fixed FASTA pairing-only (`!preserve_order`) indexing an empty `quality_array` when building raw quality streams.
 - Fixed clean/N-read DNA packers mapping lowercase bases to `A` and indexing a 128-entry table with high-bit bytes; packers uppercase first, use a 256-wide table, and reject invalid bases. N-detection also treats lowercase `n`.

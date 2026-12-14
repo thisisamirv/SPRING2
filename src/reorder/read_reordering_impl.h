@@ -86,6 +86,16 @@ inline void append_encoded_read(std::string &buffer, const char *read_chars,
 inline void
 initialize_reorder_dict_ranges(std::array<bbhashdict, NUM_DICT_REORDER> &dict,
                                const int max_readlen) {
+  // Ultra-short reads make the half-window formulas invert (start > end) or
+  // produce end=-1; fall back to the full read span.
+  if (max_readlen < 2) {
+    const int end = std::max(max_readlen - 1, 0);
+    dict[0].start = 0;
+    dict[0].end = end;
+    dict[1].start = 0;
+    dict[1].end = end;
+    return;
+  }
   dict[0].start = max_readlen > 100 ? max_readlen / 2 - 32
                                     : max_readlen / 2 - max_readlen * 32 / 100;
   dict[0].end = max_readlen / 2 - 1;
@@ -93,6 +103,15 @@ initialize_reorder_dict_ranges(std::array<bbhashdict, NUM_DICT_REORDER> &dict,
   dict[1].end = max_readlen > 100
                     ? max_readlen / 2 - 1 + 32
                     : max_readlen / 2 - 1 + max_readlen * 32 / 100;
+  // max_readlen 2–3 can still invert the short-read formula; clamp windows.
+  if (dict[0].start > dict[0].end) {
+    dict[0].start = 0;
+    dict[0].end = max_readlen / 2 - 1;
+  }
+  if (dict[1].start > dict[1].end) {
+    dict[1].start = max_readlen / 2;
+    dict[1].end = max_readlen - 1;
+  }
 }
 
 template <size_t bitset_size>
@@ -1311,9 +1330,18 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     }
     stream_file0 = std::fopen(s0.c_str(), "rb");
     stream_file1 = std::fopen(s1.c_str(), "rb");
-    if (!stream_file0 || !stream_file1)
+    if (!stream_file0 || !stream_file1) {
+      if (stream_file0) {
+        std::fclose(stream_file0);
+        stream_file0 = nullptr;
+      }
+      if (stream_file1) {
+        std::fclose(stream_file1);
+        stream_file1 = nullptr;
+      }
       throw std::runtime_error(
           "Failed to open spilled stream files for reading.");
+    }
     // Truncate so append mode starts fresh on re-runs.
     spill_write("singleton_read_bytes.bin", "");
   }

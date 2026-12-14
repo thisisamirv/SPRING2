@@ -21,6 +21,21 @@ struct post_encode_side_stream_artifact {
   std::array<std::string, 2> compressed_atac_adapter_streams;
 };
 
+// Testable helpers used by quality/id reorder (also used internally).
+namespace quality_id_detail {
+[[nodiscard]] uint32_t compute_batch_size(uint32_t num_reads,
+                                          uint32_t num_reads_per_block);
+void generate_order_pe(const std::vector<uint32_t> &read_order_entries,
+                       std::vector<uint32_t> &reordered_positions,
+                       uint32_t num_reads);
+void generate_order_se(const std::vector<uint32_t> &read_order_entries,
+                       std::vector<uint32_t> &reordered_positions,
+                       uint32_t num_reads);
+void load_partitioned_batch_from_bytes(
+    const std::string &batch_bytes, uint32_t reads_in_batch,
+    std::vector<std::string> &reordered_strings);
+} // namespace quality_id_detail
+
 // Reorder preserved ids and qualities to match the post-reorder read layout.
 std::unordered_map<std::string, std::string>
 reorder_compress_quality_id(const post_encode_side_stream_artifact &artifact,

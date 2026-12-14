@@ -1,13 +1,16 @@
 // Reorders and compresses quality-value and identifier streams so they align
 // with Spring's reordered read layout before archive packaging.
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <omp.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,19 +26,131 @@ namespace spring {
 
 namespace {
 
+struct batch_record {
+  uint32_t relative_position;
+  uint32_t string_length;
+};
+
+} // namespace
+
+namespace quality_id_detail {
+
+uint32_t compute_batch_size(const uint32_t num_reads,
+                            const uint32_t num_reads_per_block) {
+  if (num_reads == 0 || num_reads_per_block == 0) {
+    return 0;
+  }
+  return (1 + (num_reads - 1) / num_reads_per_block) * num_reads_per_block;
+}
+
+void load_partitioned_batch_from_bytes(
+    const std::string &batch_bytes, const uint32_t reads_in_batch,
+    std::vector<std::string> &reordered_strings) {
+  const char *cursor = batch_bytes.data();
+  const char *end = cursor + batch_bytes.size();
+  while (cursor < end) {
+    if (static_cast<size_t>(end - cursor) < sizeof(batch_record)) {
+      throw std::runtime_error(
+          "Corruption in partitioned batch: truncated batch_record header.");
+    }
+    batch_record record;
+    std::memcpy(&record, cursor, sizeof(batch_record));
+    cursor += sizeof(batch_record);
+    if (record.relative_position >= reordered_strings.size()) {
+      throw std::runtime_error(
+          "Corruption in partitioned batch: relative_position " +
+          std::to_string(record.relative_position) +
+          " exceeds batch capacity " +
+          std::to_string(reordered_strings.size()));
+    }
+    if (static_cast<size_t>(end - cursor) < record.string_length) {
+      throw std::runtime_error(
+          "Corruption in partitioned batch: truncated string payload.");
+    }
+    reordered_strings[record.relative_position].assign(cursor,
+                                                       record.string_length);
+    cursor += record.string_length;
+  }
+
+  for (uint32_t read_index = reads_in_batch;
+       read_index < reordered_strings.size(); read_index++) {
+    reordered_strings[read_index].clear();
+  }
+}
+
+void generate_order_pe(const std::vector<uint32_t> &read_order_entries,
+                       std::vector<uint32_t> &reordered_positions,
+                       const uint32_t num_reads) {
+  const uint32_t spot_count = num_reads / 2;
+  constexpr uint32_t kUnfilled = std::numeric_limits<uint32_t>::max();
+  std::fill(reordered_positions.begin(), reordered_positions.end(), kUnfilled);
+  uint32_t corrected = 0;
+
+  for (const uint32_t orig_spot : read_order_entries) {
+    if (orig_spot < spot_count) {
+      if (reordered_positions[orig_spot] != kUnfilled) {
+        throw std::runtime_error(
+            "Corruption in read order stream: duplicate R1 spot " +
+            std::to_string(orig_spot));
+      }
+      reordered_positions[orig_spot] = corrected++;
+    }
+    if (corrected >= spot_count) {
+      break;
+    }
+  }
+  if (corrected != spot_count) {
+    throw std::runtime_error(
+        "Corruption in read order stream: incomplete PE quality/id "
+        "permutation (filled " +
+        std::to_string(corrected) + " of " + std::to_string(spot_count) + ")");
+  }
+}
+
+void generate_order_se(const std::vector<uint32_t> &read_order_entries,
+                       std::vector<uint32_t> &reordered_positions,
+                       const uint32_t num_reads) {
+  constexpr uint32_t kUnfilled = std::numeric_limits<uint32_t>::max();
+  std::fill(reordered_positions.begin(), reordered_positions.end(), kUnfilled);
+  uint32_t corrected = 0;
+  for (const uint32_t orig_pos : read_order_entries) {
+    if (orig_pos < num_reads) {
+      if (reordered_positions[orig_pos] != kUnfilled) {
+        throw std::runtime_error(
+            "Corruption in read order stream: duplicate SE position " +
+            std::to_string(orig_pos));
+      }
+      reordered_positions[orig_pos] = corrected++;
+    }
+    if (corrected >= num_reads) {
+      break;
+    }
+  }
+  if (corrected != num_reads) {
+    throw std::runtime_error(
+        "Corruption in read order stream: incomplete SE quality/id "
+        "permutation (filled " +
+        std::to_string(corrected) + " of " + std::to_string(num_reads) + ")");
+  }
+}
+
+} // namespace quality_id_detail
+
+namespace {
+
 enum class reorder_compress_mode : uint8_t {
   quality,
   id,
 };
 
+using quality_id_detail::compute_batch_size;
+using quality_id_detail::generate_order_pe;
+using quality_id_detail::generate_order_se;
+using quality_id_detail::load_partitioned_batch_from_bytes;
+
 struct batch_range {
   uint32_t begin;
   uint32_t end;
-};
-
-struct batch_record {
-  uint32_t relative_position;
-  uint32_t string_length;
 };
 
 // Fraction of the compression memory budget this stage may hold in RAM while
@@ -57,11 +172,6 @@ std::string block_file_path(const std::string &base_path,
 
 uint32_t reads_per_file(const uint32_t num_reads, const bool paired_end) {
   return paired_end ? num_reads / 2 : num_reads;
-}
-
-uint32_t compute_batch_size(const uint32_t num_reads,
-                            const uint32_t num_reads_per_block) {
-  return (1 + (num_reads - 1) / num_reads_per_block) * num_reads_per_block;
 }
 
 batch_range batch_read_range(const uint32_t batch_index,
@@ -181,26 +291,6 @@ void partition_reordered_batches_from_buffer(
     throw std::runtime_error(
         "Side-stream line count does not match expected read count for " +
         input_path);
-  }
-}
-
-void load_partitioned_batch_from_bytes(
-    const std::string &batch_bytes, const uint32_t reads_in_batch,
-    std::vector<std::string> &reordered_strings) {
-  const char *cursor = batch_bytes.data();
-  const char *end = cursor + batch_bytes.size();
-  while (cursor < end) {
-    batch_record record;
-    std::memcpy(&record, cursor, sizeof(batch_record));
-    cursor += sizeof(batch_record);
-    reordered_strings[record.relative_position].assign(cursor,
-                                                       record.string_length);
-    cursor += record.string_length;
-  }
-
-  for (uint32_t read_index = reads_in_batch;
-       read_index < reordered_strings.size(); read_index++) {
-    reordered_strings[read_index].clear();
   }
 }
 
@@ -411,44 +501,12 @@ bool should_process_stream(const int stream_index, const bool paired_end,
   return true;
 }
 
-// Builds a quality-slot permutation for paired-end mode.
-// reordered_positions[raw_R1_pos] = corrected_original_R1_index.
-// The sequence stream uses corrected original indices for block assignment
-// (see reorder_compress_streams), so quality blocks must use the same
-void generate_order_pe(const std::vector<uint32_t> &read_order_entries,
-                       std::vector<uint32_t> &reordered_positions,
-                       const uint32_t num_reads) {
-  const uint32_t spot_count = num_reads / 2;
-  uint32_t corrected = 0;
-
-  for (const uint32_t orig_spot : read_order_entries) {
-    if (orig_spot < spot_count) {
-      reordered_positions[orig_spot] = corrected++;
-    }
-    if (corrected >= spot_count) {
-      return;
-    }
-  }
-}
-
-void generate_order_se(const std::vector<uint32_t> &read_order_entries,
-                       std::vector<uint32_t> &reordered_positions,
-                       const uint32_t num_reads) {
-  uint32_t corrected = 0;
-  for (const uint32_t orig_pos : read_order_entries) {
-    if (orig_pos < num_reads) {
-      reordered_positions[orig_pos] = corrected++;
-    }
-    if (corrected >= num_reads) {
-      return;
-    }
-  }
-}
-
 void generate_order_pe_from_file(const std::string &read_order_entries_path,
                                  std::vector<uint32_t> &reordered_positions,
                                  const uint32_t num_reads) {
   const uint32_t spot_count = num_reads / 2;
+  constexpr uint32_t kUnfilled = std::numeric_limits<uint32_t>::max();
+  std::fill(reordered_positions.begin(), reordered_positions.end(), kUnfilled);
   uint32_t corrected = 0;
   std::ifstream input(read_order_entries_path, std::ios::binary);
   if (!input.is_open()) {
@@ -464,17 +522,30 @@ void generate_order_pe_from_file(const std::string &read_order_entries_path,
           "Corruption in read order stream: entry count does not match reads.");
     }
     if (orig_spot < spot_count) {
+      if (reordered_positions[orig_spot] != kUnfilled) {
+        throw std::runtime_error(
+            "Corruption in read order stream: duplicate R1 spot " +
+            std::to_string(orig_spot));
+      }
       reordered_positions[orig_spot] = corrected++;
     }
     if (corrected >= spot_count) {
-      return;
+      break;
     }
+  }
+  if (corrected != spot_count) {
+    throw std::runtime_error(
+        "Corruption in read order stream: incomplete PE quality/id "
+        "permutation (filled " +
+        std::to_string(corrected) + " of " + std::to_string(spot_count) + ")");
   }
 }
 
 void generate_order_se_from_file(const std::string &read_order_entries_path,
                                  std::vector<uint32_t> &reordered_positions,
                                  const uint32_t num_reads) {
+  constexpr uint32_t kUnfilled = std::numeric_limits<uint32_t>::max();
+  std::fill(reordered_positions.begin(), reordered_positions.end(), kUnfilled);
   uint32_t corrected = 0;
   std::ifstream input(read_order_entries_path, std::ios::binary);
   if (!input.is_open()) {
@@ -490,11 +561,22 @@ void generate_order_se_from_file(const std::string &read_order_entries_path,
           "Corruption in read order stream: entry count does not match reads.");
     }
     if (orig_pos < num_reads) {
+      if (reordered_positions[orig_pos] != kUnfilled) {
+        throw std::runtime_error(
+            "Corruption in read order stream: duplicate SE position " +
+            std::to_string(orig_pos));
+      }
       reordered_positions[orig_pos] = corrected++;
     }
     if (corrected >= num_reads) {
-      return;
+      break;
     }
+  }
+  if (corrected != num_reads) {
+    throw std::runtime_error(
+        "Corruption in read order stream: incomplete SE quality/id "
+        "permutation (filled " +
+        std::to_string(corrected) + " of " + std::to_string(num_reads) + ")");
   }
 }
 
