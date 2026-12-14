@@ -6,6 +6,8 @@
 
 ### Added
 
+- Added `tools/host/ninja/VERSION` (`1.13.2`) and `tools/host/nasm/VERSION` (`3.01`) so vendored host-tool revisions are explicit in-tree.
+- Added `VERSION` files under each `vendor/` library (`zstd` 1.6.0, `libdeflate` 1.25, `libarchive` 3.8.6, `libbsc` 3.3.12, `cloudflare_zlib` 1.2.8, `indexed_bzip2`/rapidgzip 0.16.0, nested `isa-l` 2.31.0, `pthash` core `1bbe0af` post-v2.0.0 lambda/PHOBIC API).
 - Add optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides on top of the auto `--level` / read-length shift policy. Unset keeps auto defaults; `SPRING2_MAX_REORDER_SHIFT=0` uncapped at `readlen/2`. Invalid values are ignored and logged.
 
 ### Changed
