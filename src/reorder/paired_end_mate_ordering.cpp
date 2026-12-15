@@ -1,13 +1,12 @@
 // Reorders paired-end mate indices to match Spring's reordered read layout
 // while preserving pair relationships for later reconstruction.
 
-#include <cstdint>
-#include <stdexcept>
-#include <vector>
-
 #include "paired_end_mate_ordering.h"
 #include "params.h"
 #include "progress.h"
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
 
 namespace spring {
 

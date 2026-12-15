@@ -1,11 +1,9 @@
 // Implements shared workflow helpers used by the top-level compression,
 // decompression, and audit entrypoints.
 
-#include "workflow_internal.h"
-
 #include "io_utils.h"
 #include "parse_utils.h"
-
+#include "workflow_internal.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>

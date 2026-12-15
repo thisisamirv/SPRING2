@@ -1,7 +1,6 @@
 // SHA-256 implementation (public-domain style compact reference).
 
 #include "sha256.h"
-
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>

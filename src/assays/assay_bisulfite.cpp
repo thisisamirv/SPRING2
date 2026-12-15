@@ -2,7 +2,6 @@
 // in a dedicated assay file.
 
 #include "assay_bisulfite.h"
-
 #include <algorithm>
 #include <string>
 

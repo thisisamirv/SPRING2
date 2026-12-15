@@ -12,6 +12,7 @@
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
+#include "thread_pool.h"
 #ifndef _WIN32
 #include "raii.h"
 #endif
@@ -28,7 +29,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
-#include <omp.h>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -69,12 +70,6 @@ void apply_noise_codes_to_read(
 }
 
 namespace {
-
-struct OmpMaxThreadsRestorer {
-  int previous;
-  explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-  ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-};
 
 void update_decompress_progress(uint32_t num_reads_done, uint32_t num_reads,
                                 bool paired_end) {
@@ -296,8 +291,6 @@ void decompress_short(const decompression_archive_artifact &artifact,
   std::array<std::array<char, 256>, 256> decoded_noise_table;
   set_dec_noise_array(decoded_noise_table);
 
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(resolved_decoding_thread_count);
   reference_sequence_store seq(artifact, file_seq,
                                archive_encoding_thread_count,
                                resolved_decoding_thread_count, cp);
@@ -320,311 +313,319 @@ void decompress_short(const decompression_archive_artifact &artifact,
         continue;
       }
 
-      std::exception_ptr omp_exception;
+      std::exception_ptr captured_exception;
       const int num_blocks_in_step =
           static_cast<int>((static_cast<uint64_t>(num_reads_cur_step) +
                             num_reads_per_block - 1) /
                            num_reads_per_block);
-#pragma omp parallel for num_threads(resolved_decoding_thread_count)           \
-    schedule(static, 1)
-      for (int thread_id_int = 0; thread_id_int < num_blocks_in_step;
-           ++thread_id_int) {
-        try {
-          const uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
-          if (thread_id * num_reads_per_block < num_reads_cur_step) {
-            const uint32_t thread_read_count = compute_thread_read_count(
-                num_reads_cur_step, num_reads_per_block, thread_id);
-            const uint64_t buffer_offset = thread_id * num_reads_per_block;
-            const uint32_t block_num =
-                num_blocks_done + static_cast<uint32_t>(thread_id);
+      std::mutex error_mutex;
+      parallel_for(
+          0, num_blocks_in_step, resolved_decoding_thread_count,
+          [&](int64_t thread_id_int) {
+            try {
+              const uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
+              if (thread_id * num_reads_per_block < num_reads_cur_step) {
+                const uint32_t thread_read_count = compute_thread_read_count(
+                    num_reads_cur_step, num_reads_per_block, thread_id);
+                const uint64_t buffer_offset = thread_id * num_reads_per_block;
+                const uint32_t block_num =
+                    num_blocks_done + static_cast<uint32_t>(thread_id);
 
-            if (stream_index == 0) {
-              const std::vector<char> flag_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_flag, block_num))
-                      : decompress_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_flag, block_num));
-              const std::vector<char> noise_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_noise, block_num))
-                      : decompress_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_noise, block_num));
-              const std::vector<char> noisepos_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact, compressed_block_file_path(file_noisepos,
-                                                                 block_num))
-                      : decompress_archive_bsc_member(
-                            artifact, compressed_block_file_path(file_noisepos,
-                                                                 block_num));
-              const std::vector<char> pos_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_pos, block_num))
-                      : decompress_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_pos, block_num));
-              const std::vector<char> rc_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_rc, block_num))
-                      : decompress_archive_bsc_member(
-                            artifact,
-                            compressed_block_file_path(file_rc, block_num));
-              const std::vector<char> unaligned_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact, compressed_block_file_path(file_unaligned,
-                                                                 block_num))
-                      : decompress_archive_bsc_member(
-                            artifact, compressed_block_file_path(file_unaligned,
-                                                                 block_num));
-              const std::vector<char> readlength_bytes =
-                  cp.read_info.legacy_spring
-                      ? decompress_legacy_archive_bsc_member(
-                            artifact, compressed_block_file_path(
-                                          file_readlength, block_num))
-                      : decompress_archive_bsc_member(
-                            artifact, compressed_block_file_path(
-                                          file_readlength, block_num));
-              memory_cursor flag_cursor(flag_bytes);
-              memory_cursor noise_cursor(noise_bytes);
-              memory_cursor noisepos_cursor(noisepos_bytes);
-              memory_cursor pos_cursor(pos_bytes);
-              memory_cursor rc_cursor(rc_bytes);
-              memory_cursor unaligned_cursor(unaligned_bytes);
-              memory_cursor readlength_cursor(readlength_bytes);
-              std::optional<memory_cursor> pos_pair_cursor;
-              std::optional<memory_cursor> rc_pair_cursor;
-              std::optional<std::vector<char>> pos_pair_bytes;
-              std::optional<std::vector<char>> rc_pair_bytes;
-              if (paired_end) {
-                if (cp.read_info.legacy_spring) {
-                  pos_pair_bytes.emplace(decompress_legacy_archive_bsc_member(
-                      artifact,
-                      compressed_block_file_path(file_pos_pair, block_num)));
-                  rc_pair_bytes.emplace(decompress_legacy_archive_bsc_member(
-                      artifact,
-                      compressed_block_file_path(file_rc_pair, block_num)));
-                } else {
-                  pos_pair_bytes.emplace(decompress_archive_bsc_member(
-                      artifact,
-                      compressed_block_file_path(file_pos_pair, block_num)));
-                  rc_pair_bytes.emplace(decompress_archive_bsc_member(
-                      artifact,
-                      compressed_block_file_path(file_rc_pair, block_num)));
-                }
-                pos_pair_cursor.emplace(*pos_pair_bytes);
-                rc_pair_cursor.emplace(*rc_pair_bytes);
-              }
-
-              uint64_t previous_position = 0;
-              bool first_read_of_block = true;
-              for (uint32_t i = static_cast<uint32_t>(buffer_offset);
-                   i < buffer_offset + thread_read_count; ++i) {
-                const char read_flag = flag_cursor.read_char("read flag");
-                const uint16_t read_length =
-                    readlength_cursor.read<uint16_t>("read length");
-                read_lengths_buffer_1[i] = read_length;
-                const bool read_1_is_singleton =
-                    (read_flag == '2') || (read_flag == '4');
-
-                uint64_t read_1_position = 0;
-                char read_1_orientation = 'd';
-                if (!read_1_is_singleton) {
-                  if (preserve_order) {
-                    read_1_position =
-                        pos_cursor.read<uint64_t>("read position");
-                  } else if (first_read_of_block) {
-                    first_read_of_block = false;
-                    read_1_position =
-                        pos_cursor.read<uint64_t>("first block position");
-                    previous_position = read_1_position;
-                  } else {
-                    const uint16_t position_delta_16 =
-                        pos_cursor.read<uint16_t>("position delta");
-                    if (position_delta_16 == 65535) {
-                      read_1_position =
-                          pos_cursor.read<uint64_t>("absolute position");
-                    } else {
-                      read_1_position = previous_position + position_delta_16;
-                    }
-                    previous_position = read_1_position;
-                  }
-
-                  read_1_orientation = rc_cursor.read_char("read orientation");
-                  std::string read =
-                      seq.read(read_1_position, read_lengths_buffer_1[i]);
-                  const std::string noise_codes =
-                      noise_cursor.read_line("noise code stream");
-                  apply_noise_codes_to_read(read, noise_codes, noisepos_cursor,
-                                            decoded_noise_table,
-                                            "noise position delta");
-                  read_buffer_1[i] =
-                      (read_1_orientation == 'd')
-                          ? read
-                          : reverse_complement(read, read_lengths_buffer_1[i]);
-                } else {
-                  read_buffer_1[i].resize(read_lengths_buffer_1[i]);
-                  unaligned_cursor.read_bytes(read_buffer_1[i].data(),
-                                              read_lengths_buffer_1[i],
-                                              "unaligned read");
-                }
-
-                if (paired_end) {
-                  const bool read_2_is_singleton =
-                      (read_flag == '2') || (read_flag == '3');
-                  read_lengths_buffer_2[i] =
-                      readlength_cursor.read<uint16_t>("mate read length");
-                  if (!read_2_is_singleton) {
-                    uint64_t read_2_position = 0;
-                    char read_2_orientation = 'd';
-                    if (read_flag == '1' || read_flag == '4') {
-                      read_2_position =
-                          pos_cursor.read<uint64_t>("mate position");
-                      read_2_orientation =
-                          rc_cursor.read_char("mate orientation");
-                    } else {
-                      const int16_t mate_position_delta =
-                          pos_pair_cursor->read<int16_t>("mate position delta");
-                      const int64_t mate_position_signed =
-                          static_cast<int64_t>(read_1_position) +
-                          static_cast<int64_t>(mate_position_delta);
-                      if (mate_position_signed < 0) {
-                        throw std::runtime_error(
-                            "Corrupt archive: negative mate position");
-                      }
-                      read_2_position =
-                          static_cast<uint64_t>(mate_position_signed);
-                      const char relative_orientation_flag =
-                          rc_pair_cursor->read_char(
-                              "relative mate orientation");
-                      read_2_orientation =
-                          (relative_orientation_flag == '0')
-                              ? ((read_1_orientation == 'd') ? 'r' : 'd')
-                              : ((read_1_orientation == 'd') ? 'd' : 'r');
-                    }
-
-                    std::string read =
-                        seq.read(read_2_position, read_lengths_buffer_2[i]);
-                    const std::string noise_codes =
-                        noise_cursor.read_line("mate noise code stream");
-                    apply_noise_codes_to_read(
-                        read, noise_codes, noisepos_cursor, decoded_noise_table,
-                        "mate noise position delta");
-                    read_buffer_2[i] =
-                        (read_2_orientation == 'd')
-                            ? read
-                            : reverse_complement(read,
-                                                 read_lengths_buffer_2[i]);
-                  } else {
-                    read_buffer_2[i].resize(read_lengths_buffer_2[i]);
-                    unaligned_cursor.read_bytes(read_buffer_2[i].data(),
-                                                read_lengths_buffer_2[i],
-                                                "unaligned mate read");
-                  }
-                }
-              }
-              flag_cursor.ensure_exhausted("read flag stream");
-              noise_cursor.ensure_exhausted("noise code stream");
-              noisepos_cursor.ensure_exhausted("noise position stream");
-              pos_cursor.ensure_exhausted("position stream");
-              rc_cursor.ensure_exhausted("orientation stream");
-              unaligned_cursor.ensure_exhausted("unaligned read stream");
-              readlength_cursor.ensure_exhausted("read length stream");
-              if (pos_pair_cursor.has_value()) {
-                pos_pair_cursor->ensure_exhausted("mate position stream");
-              }
-              if (rc_pair_cursor.has_value()) {
-                rc_pair_cursor->ensure_exhausted("mate orientation stream");
-              }
-            }
-
-            if (preserve_quality) {
-              const std::string quality_member =
-                  input_quality_paths[stream_index] + "." +
-                  std::to_string(block_num);
-              if (cp.read_info.legacy_spring) {
                 if (stream_index == 0) {
-                  decompress_legacy_archive_bsc_str_array_member(
-                      artifact, quality_member,
-                      quality_buffer.data() + buffer_offset, thread_read_count,
-                      read_lengths_buffer_1.data() + buffer_offset);
-                } else {
-                  decompress_legacy_archive_bsc_str_array_member(
-                      artifact, quality_member,
-                      quality_buffer.data() + buffer_offset, thread_read_count,
-                      read_lengths_buffer_2.data() + buffer_offset);
-                }
-              } else if (stream_index == 0) {
-                safe_bsc_str_array_decompress_bytes(
-                    artifact.require(quality_member), quality_member,
-                    quality_buffer.data() + buffer_offset, thread_read_count,
-                    read_lengths_buffer_1.data() + buffer_offset);
-              } else {
-                safe_bsc_str_array_decompress_bytes(
-                    artifact.require(quality_member), quality_member,
-                    quality_buffer.data() + buffer_offset, thread_read_count,
-                    read_lengths_buffer_2.data() + buffer_offset);
-              }
-            }
+                  const std::vector<char> flag_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact, compressed_block_file_path(file_flag,
+                                                                     block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_flag, block_num));
+                  const std::vector<char> noise_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact, compressed_block_file_path(file_noise,
+                                                                     block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_noise, block_num));
+                  const std::vector<char> noisepos_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_noisepos, block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_noisepos, block_num));
+                  const std::vector<char> pos_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact,
+                                compressed_block_file_path(file_pos, block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_pos, block_num));
+                  const std::vector<char> rc_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact,
+                                compressed_block_file_path(file_rc, block_num))
+                          : decompress_archive_bsc_member(
+                                artifact,
+                                compressed_block_file_path(file_rc, block_num));
+                  const std::vector<char> unaligned_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_unaligned, block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_unaligned, block_num));
+                  const std::vector<char> readlength_bytes =
+                      cp.read_info.legacy_spring
+                          ? decompress_legacy_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_readlength, block_num))
+                          : decompress_archive_bsc_member(
+                                artifact, compressed_block_file_path(
+                                              file_readlength, block_num));
+                  memory_cursor flag_cursor(flag_bytes);
+                  memory_cursor noise_cursor(noise_bytes);
+                  memory_cursor noisepos_cursor(noisepos_bytes);
+                  memory_cursor pos_cursor(pos_bytes);
+                  memory_cursor rc_cursor(rc_bytes);
+                  memory_cursor unaligned_cursor(unaligned_bytes);
+                  memory_cursor readlength_cursor(readlength_bytes);
+                  std::optional<memory_cursor> pos_pair_cursor;
+                  std::optional<memory_cursor> rc_pair_cursor;
+                  std::optional<std::vector<char>> pos_pair_bytes;
+                  std::optional<std::vector<char>> rc_pair_bytes;
+                  if (paired_end) {
+                    if (cp.read_info.legacy_spring) {
+                      pos_pair_bytes.emplace(
+                          decompress_legacy_archive_bsc_member(
+                              artifact, compressed_block_file_path(
+                                            file_pos_pair, block_num)));
+                      rc_pair_bytes.emplace(
+                          decompress_legacy_archive_bsc_member(
+                              artifact, compressed_block_file_path(file_rc_pair,
+                                                                   block_num)));
+                    } else {
+                      pos_pair_bytes.emplace(decompress_archive_bsc_member(
+                          artifact, compressed_block_file_path(file_pos_pair,
+                                                               block_num)));
+                      rc_pair_bytes.emplace(decompress_archive_bsc_member(
+                          artifact,
+                          compressed_block_file_path(file_rc_pair, block_num)));
+                    }
+                    pos_pair_cursor.emplace(*pos_pair_bytes);
+                    rc_pair_cursor.emplace(*rc_pair_bytes);
+                  }
 
-            if (!preserve_id) {
-              for (uint32_t i = static_cast<uint32_t>(buffer_offset);
-                   i < buffer_offset + thread_read_count; ++i) {
-                std::string read_id;
-                read_id.reserve(32);
-                read_id.push_back('@');
-                read_id.append(std::to_string(num_reads_done + i + 1));
-                read_id.push_back('/');
-                read_id.append(std::to_string(stream_index + 1));
-                id_buffer[i] = std::move(read_id);
-              }
-            } else if (stream_index == 1 && paired_id_match) {
-              for (uint32_t i = static_cast<uint32_t>(buffer_offset);
-                   i < buffer_offset + thread_read_count; ++i) {
-                modify_id(id_buffer[i], paired_id_code);
-              }
-            } else {
-              const std::string id_member = input_id_paths[stream_index] + "." +
-                                            std::to_string(block_num);
-              if (cp.read_info.legacy_spring) {
-                decompress_legacy_archive_id_member(
-                    artifact, id_member, id_buffer.data() + buffer_offset,
-                    thread_read_count);
-              } else {
-                std::string_view id_bytes;
-                if (monolithic_id[stream_index]) {
-                  id_bytes = monolithic_id_blocks[stream_index][block_num];
-                } else {
-                  id_bytes = artifact.require(id_member);
-                }
-                decompress_id_block_bytes(id_bytes, id_member,
-                                          id_buffer.data() + buffer_offset,
-                                          thread_read_count, false);
-              }
-            }
-          }
-        } catch (...) {
-#pragma omp critical
-          {
-            if (!omp_exception) {
-              omp_exception = std::current_exception();
-            }
-          }
-        }
-      }
+                  uint64_t previous_position = 0;
+                  bool first_read_of_block = true;
+                  for (uint32_t i = static_cast<uint32_t>(buffer_offset);
+                       i < buffer_offset + thread_read_count; ++i) {
+                    const char read_flag = flag_cursor.read_char("read flag");
+                    const uint16_t read_length =
+                        readlength_cursor.read<uint16_t>("read length");
+                    read_lengths_buffer_1[i] = read_length;
+                    const bool read_1_is_singleton =
+                        (read_flag == '2') || (read_flag == '4');
 
-      if (omp_exception) {
-        std::rethrow_exception(omp_exception);
+                    uint64_t read_1_position = 0;
+                    char read_1_orientation = 'd';
+                    if (!read_1_is_singleton) {
+                      if (preserve_order) {
+                        read_1_position =
+                            pos_cursor.read<uint64_t>("read position");
+                      } else if (first_read_of_block) {
+                        first_read_of_block = false;
+                        read_1_position =
+                            pos_cursor.read<uint64_t>("first block position");
+                        previous_position = read_1_position;
+                      } else {
+                        const uint16_t position_delta_16 =
+                            pos_cursor.read<uint16_t>("position delta");
+                        if (position_delta_16 == 65535) {
+                          read_1_position =
+                              pos_cursor.read<uint64_t>("absolute position");
+                        } else {
+                          read_1_position =
+                              previous_position + position_delta_16;
+                        }
+                        previous_position = read_1_position;
+                      }
+
+                      read_1_orientation =
+                          rc_cursor.read_char("read orientation");
+                      std::string read =
+                          seq.read(read_1_position, read_lengths_buffer_1[i]);
+                      const std::string noise_codes =
+                          noise_cursor.read_line("noise code stream");
+                      apply_noise_codes_to_read(
+                          read, noise_codes, noisepos_cursor,
+                          decoded_noise_table, "noise position delta");
+                      read_buffer_1[i] =
+                          (read_1_orientation == 'd')
+                              ? read
+                              : reverse_complement(read,
+                                                   read_lengths_buffer_1[i]);
+                    } else {
+                      read_buffer_1[i].resize(read_lengths_buffer_1[i]);
+                      unaligned_cursor.read_bytes(read_buffer_1[i].data(),
+                                                  read_lengths_buffer_1[i],
+                                                  "unaligned read");
+                    }
+
+                    if (paired_end) {
+                      const bool read_2_is_singleton =
+                          (read_flag == '2') || (read_flag == '3');
+                      read_lengths_buffer_2[i] =
+                          readlength_cursor.read<uint16_t>("mate read length");
+                      if (!read_2_is_singleton) {
+                        uint64_t read_2_position = 0;
+                        char read_2_orientation = 'd';
+                        if (read_flag == '1' || read_flag == '4') {
+                          read_2_position =
+                              pos_cursor.read<uint64_t>("mate position");
+                          read_2_orientation =
+                              rc_cursor.read_char("mate orientation");
+                        } else {
+                          const int16_t mate_position_delta =
+                              pos_pair_cursor->read<int16_t>(
+                                  "mate position delta");
+                          const int64_t mate_position_signed =
+                              static_cast<int64_t>(read_1_position) +
+                              static_cast<int64_t>(mate_position_delta);
+                          if (mate_position_signed < 0) {
+                            throw std::runtime_error(
+                                "Corrupt archive: negative mate position");
+                          }
+                          read_2_position =
+                              static_cast<uint64_t>(mate_position_signed);
+                          const char relative_orientation_flag =
+                              rc_pair_cursor->read_char(
+                                  "relative mate orientation");
+                          read_2_orientation =
+                              (relative_orientation_flag == '0')
+                                  ? ((read_1_orientation == 'd') ? 'r' : 'd')
+                                  : ((read_1_orientation == 'd') ? 'd' : 'r');
+                        }
+
+                        std::string read =
+                            seq.read(read_2_position, read_lengths_buffer_2[i]);
+                        const std::string noise_codes =
+                            noise_cursor.read_line("mate noise code stream");
+                        apply_noise_codes_to_read(
+                            read, noise_codes, noisepos_cursor,
+                            decoded_noise_table, "mate noise position delta");
+                        read_buffer_2[i] =
+                            (read_2_orientation == 'd')
+                                ? read
+                                : reverse_complement(read,
+                                                     read_lengths_buffer_2[i]);
+                      } else {
+                        read_buffer_2[i].resize(read_lengths_buffer_2[i]);
+                        unaligned_cursor.read_bytes(read_buffer_2[i].data(),
+                                                    read_lengths_buffer_2[i],
+                                                    "unaligned mate read");
+                      }
+                    }
+                  }
+                  flag_cursor.ensure_exhausted("read flag stream");
+                  noise_cursor.ensure_exhausted("noise code stream");
+                  noisepos_cursor.ensure_exhausted("noise position stream");
+                  pos_cursor.ensure_exhausted("position stream");
+                  rc_cursor.ensure_exhausted("orientation stream");
+                  unaligned_cursor.ensure_exhausted("unaligned read stream");
+                  readlength_cursor.ensure_exhausted("read length stream");
+                  if (pos_pair_cursor.has_value()) {
+                    pos_pair_cursor->ensure_exhausted("mate position stream");
+                  }
+                  if (rc_pair_cursor.has_value()) {
+                    rc_pair_cursor->ensure_exhausted("mate orientation stream");
+                  }
+                }
+
+                if (preserve_quality) {
+                  const std::string quality_member =
+                      input_quality_paths[stream_index] + "." +
+                      std::to_string(block_num);
+                  if (cp.read_info.legacy_spring) {
+                    if (stream_index == 0) {
+                      decompress_legacy_archive_bsc_str_array_member(
+                          artifact, quality_member,
+                          quality_buffer.data() + buffer_offset,
+                          thread_read_count,
+                          read_lengths_buffer_1.data() + buffer_offset);
+                    } else {
+                      decompress_legacy_archive_bsc_str_array_member(
+                          artifact, quality_member,
+                          quality_buffer.data() + buffer_offset,
+                          thread_read_count,
+                          read_lengths_buffer_2.data() + buffer_offset);
+                    }
+                  } else if (stream_index == 0) {
+                    safe_bsc_str_array_decompress_bytes(
+                        artifact.require(quality_member), quality_member,
+                        quality_buffer.data() + buffer_offset,
+                        thread_read_count,
+                        read_lengths_buffer_1.data() + buffer_offset);
+                  } else {
+                    safe_bsc_str_array_decompress_bytes(
+                        artifact.require(quality_member), quality_member,
+                        quality_buffer.data() + buffer_offset,
+                        thread_read_count,
+                        read_lengths_buffer_2.data() + buffer_offset);
+                  }
+                }
+
+                if (!preserve_id) {
+                  for (uint32_t i = static_cast<uint32_t>(buffer_offset);
+                       i < buffer_offset + thread_read_count; ++i) {
+                    std::string read_id;
+                    read_id.reserve(32);
+                    read_id.push_back('@');
+                    read_id.append(std::to_string(num_reads_done + i + 1));
+                    read_id.push_back('/');
+                    read_id.append(std::to_string(stream_index + 1));
+                    id_buffer[i] = std::move(read_id);
+                  }
+                } else if (stream_index == 1 && paired_id_match) {
+                  for (uint32_t i = static_cast<uint32_t>(buffer_offset);
+                       i < buffer_offset + thread_read_count; ++i) {
+                    modify_id(id_buffer[i], paired_id_code);
+                  }
+                } else {
+                  const std::string id_member = input_id_paths[stream_index] +
+                                                "." + std::to_string(block_num);
+                  if (cp.read_info.legacy_spring) {
+                    decompress_legacy_archive_id_member(
+                        artifact, id_member, id_buffer.data() + buffer_offset,
+                        thread_read_count);
+                  } else {
+                    std::string_view id_bytes;
+                    if (monolithic_id[stream_index]) {
+                      id_bytes = monolithic_id_blocks[stream_index][block_num];
+                    } else {
+                      id_bytes = artifact.require(id_member);
+                    }
+                    decompress_id_block_bytes(id_bytes, id_member,
+                                              id_buffer.data() + buffer_offset,
+                                              thread_read_count, false);
+                  }
+                }
+              }
+            } catch (...) {
+              std::lock_guard<std::mutex> lock(error_mutex);
+              if (!captured_exception) {
+                captured_exception = std::current_exception();
+              }
+            }
+          });
+
+      if (captured_exception) {
+        std::rethrow_exception(captured_exception);
       }
 
       std::string *read_buffer_ptr =
@@ -835,9 +836,6 @@ void decompress_long(const decompression_archive_artifact &artifact,
   std::vector<uint32_t> read_lengths_buffer(
       static_cast<size_t>(num_reads_per_step));
 
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(resolved_decoding_thread_count);
-
   uint32_t num_blocks_done = 0;
   uint32_t num_reads_done = 0;
   for (;;) {
@@ -856,141 +854,145 @@ void decompress_long(const decompression_archive_artifact &artifact,
         continue;
       }
 
-      std::exception_ptr omp_exception;
+      std::exception_ptr captured_exception;
       const int num_blocks_in_step =
           static_cast<int>((static_cast<uint64_t>(num_reads_cur_step) +
                             num_reads_per_block - 1) /
                            num_reads_per_block);
-#pragma omp parallel for num_threads(resolved_decoding_thread_count)           \
-    schedule(static, 1)
-      for (int thread_id_int = 0; thread_id_int < num_blocks_in_step;
-           ++thread_id_int) {
-        try {
-          const uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
-          if (thread_id * num_reads_per_block < num_reads_cur_step) {
-            const uint32_t thread_read_count = compute_thread_read_count(
-                num_reads_cur_step, num_reads_per_block, thread_id);
-            const uint64_t buffer_offset = thread_id * num_reads_per_block;
-            const uint32_t block_num =
-                num_blocks_done + static_cast<uint32_t>(thread_id);
+      std::mutex error_mutex;
+      parallel_for(
+          0, num_blocks_in_step, resolved_decoding_thread_count,
+          [&](int64_t thread_id_int) {
+            try {
+              const uint64_t thread_id = static_cast<uint64_t>(thread_id_int);
+              if (thread_id * num_reads_per_block < num_reads_cur_step) {
+                const uint32_t thread_read_count = compute_thread_read_count(
+                    num_reads_cur_step, num_reads_per_block, thread_id);
+                const uint64_t buffer_offset = thread_id * num_reads_per_block;
+                const uint32_t block_num =
+                    num_blocks_done + static_cast<uint32_t>(thread_id);
 
-            const std::vector<char> read_length_bytes =
-                cp.read_info.legacy_spring
-                    ? decompress_legacy_archive_bsc_member(
-                          artifact,
-                          compressed_block_file_path(
-                              input_read_length_paths[stream_index], block_num))
-                    : decompress_archive_bsc_member(
-                          artifact, compressed_block_file_path(
-                                        input_read_length_paths[stream_index],
-                                        block_num));
-            memory_cursor read_length_cursor(read_length_bytes);
-            for (uint32_t read_index = 0; read_index < thread_read_count;
-                 ++read_index) {
-              read_lengths_buffer[buffer_offset + read_index] =
-                  read_length_cursor.read<uint32_t>("read length block");
-            }
-            read_length_cursor.ensure_exhausted("long-read length stream");
-
-            if (cp.read_info.legacy_spring) {
-              const std::string read_member =
-                  block_file_path(input_read_paths[stream_index], block_num);
-              decompress_legacy_archive_bsc_str_array_member(
-                  artifact, read_member, read_buffer.data() + buffer_offset,
-                  thread_read_count,
-                  read_lengths_buffer.data() + buffer_offset);
-            } else {
-              const std::vector<char> read_bytes =
-                  decompress_archive_bsc_member(
-                      artifact, compressed_block_file_path(
-                                    input_read_paths[stream_index], block_num));
-              memory_cursor read_cursor(read_bytes);
-              for (uint32_t read_index = 0; read_index < thread_read_count;
-                   ++read_index) {
-                const uint32_t absolute_index =
-                    static_cast<uint32_t>(buffer_offset) + read_index;
-                read_buffer[absolute_index].resize(
-                    read_lengths_buffer[absolute_index]);
-                read_cursor.read_bytes(read_buffer[absolute_index].data(),
-                                       read_lengths_buffer[absolute_index],
-                                       "long read block");
-              }
-              read_cursor.ensure_exhausted("long-read sequence stream");
-            }
-
-            if (preserve_quality) {
-              const std::string quality_member =
-                  block_file_path(input_quality_paths[stream_index], block_num);
-              if (cp.read_info.legacy_spring) {
-                decompress_legacy_archive_bsc_str_array_member(
-                    artifact, quality_member,
-                    quality_buffer.data() + buffer_offset, thread_read_count,
-                    read_lengths_buffer.data() + buffer_offset);
-              } else {
-                const std::vector<char> quality_bytes =
-                    decompress_archive_bsc_member(artifact, quality_member);
-                memory_cursor quality_cursor(quality_bytes);
+                const std::vector<char> read_length_bytes =
+                    cp.read_info.legacy_spring
+                        ? decompress_legacy_archive_bsc_member(
+                              artifact,
+                              compressed_block_file_path(
+                                  input_read_length_paths[stream_index],
+                                  block_num))
+                        : decompress_archive_bsc_member(
+                              artifact,
+                              compressed_block_file_path(
+                                  input_read_length_paths[stream_index],
+                                  block_num));
+                memory_cursor read_length_cursor(read_length_bytes);
                 for (uint32_t read_index = 0; read_index < thread_read_count;
                      ++read_index) {
-                  const uint32_t absolute_index =
-                      static_cast<uint32_t>(buffer_offset) + read_index;
-                  quality_buffer[absolute_index].resize(
-                      read_lengths_buffer[absolute_index]);
-                  quality_cursor.read_bytes(
-                      quality_buffer[absolute_index].data(),
-                      read_lengths_buffer[absolute_index], "quality block");
+                  read_lengths_buffer[buffer_offset + read_index] =
+                      read_length_cursor.read<uint32_t>("read length block");
                 }
-                quality_cursor.ensure_exhausted("long-read quality stream");
-              }
-            }
+                read_length_cursor.ensure_exhausted("long-read length stream");
 
-            if (!preserve_id) {
-              for (uint32_t i = static_cast<uint32_t>(buffer_offset);
-                   i < buffer_offset + thread_read_count; ++i) {
-                std::string read_id;
-                read_id.reserve(32);
-                read_id.push_back('@');
-                read_id.append(std::to_string(num_reads_done + i + 1));
-                read_id.push_back('/');
-                read_id.append(std::to_string(stream_index + 1));
-                id_buffer[i] = std::move(read_id);
-              }
-            } else if (stream_index == 1 && paired_id_match) {
-              for (uint32_t i = static_cast<uint32_t>(buffer_offset);
-                   i < buffer_offset + thread_read_count; ++i) {
-                modify_id(id_buffer[i], paired_id_code);
-              }
-            } else {
-              const std::string raw_member =
-                  block_file_path(input_id_paths[stream_index], block_num);
-              const std::string compressed_member = raw_member + ".bsc";
-              if (cp.read_info.legacy_spring) {
-                decompress_legacy_archive_id_member(
-                    artifact, raw_member, id_buffer.data() + buffer_offset,
-                    thread_read_count);
-              } else if (artifact.contains(compressed_member)) {
-                decompress_id_block_bytes(
-                    artifact.require(compressed_member), compressed_member,
-                    id_buffer.data() + buffer_offset, thread_read_count, false);
-              } else {
-                decompress_id_block_bytes(
-                    artifact.require(raw_member), raw_member,
-                    id_buffer.data() + buffer_offset, thread_read_count, true);
-              }
-            }
-          }
-        } catch (...) {
-#pragma omp critical
-          {
-            if (!omp_exception) {
-              omp_exception = std::current_exception();
-            }
-          }
-        }
-      }
+                if (cp.read_info.legacy_spring) {
+                  const std::string read_member = block_file_path(
+                      input_read_paths[stream_index], block_num);
+                  decompress_legacy_archive_bsc_str_array_member(
+                      artifact, read_member, read_buffer.data() + buffer_offset,
+                      thread_read_count,
+                      read_lengths_buffer.data() + buffer_offset);
+                } else {
+                  const std::vector<char> read_bytes =
+                      decompress_archive_bsc_member(
+                          artifact,
+                          compressed_block_file_path(
+                              input_read_paths[stream_index], block_num));
+                  memory_cursor read_cursor(read_bytes);
+                  for (uint32_t read_index = 0; read_index < thread_read_count;
+                       ++read_index) {
+                    const uint32_t absolute_index =
+                        static_cast<uint32_t>(buffer_offset) + read_index;
+                    read_buffer[absolute_index].resize(
+                        read_lengths_buffer[absolute_index]);
+                    read_cursor.read_bytes(read_buffer[absolute_index].data(),
+                                           read_lengths_buffer[absolute_index],
+                                           "long read block");
+                  }
+                  read_cursor.ensure_exhausted("long-read sequence stream");
+                }
 
-      if (omp_exception) {
-        std::rethrow_exception(omp_exception);
+                if (preserve_quality) {
+                  const std::string quality_member = block_file_path(
+                      input_quality_paths[stream_index], block_num);
+                  if (cp.read_info.legacy_spring) {
+                    decompress_legacy_archive_bsc_str_array_member(
+                        artifact, quality_member,
+                        quality_buffer.data() + buffer_offset,
+                        thread_read_count,
+                        read_lengths_buffer.data() + buffer_offset);
+                  } else {
+                    const std::vector<char> quality_bytes =
+                        decompress_archive_bsc_member(artifact, quality_member);
+                    memory_cursor quality_cursor(quality_bytes);
+                    for (uint32_t read_index = 0;
+                         read_index < thread_read_count; ++read_index) {
+                      const uint32_t absolute_index =
+                          static_cast<uint32_t>(buffer_offset) + read_index;
+                      quality_buffer[absolute_index].resize(
+                          read_lengths_buffer[absolute_index]);
+                      quality_cursor.read_bytes(
+                          quality_buffer[absolute_index].data(),
+                          read_lengths_buffer[absolute_index], "quality block");
+                    }
+                    quality_cursor.ensure_exhausted("long-read quality stream");
+                  }
+                }
+
+                if (!preserve_id) {
+                  for (uint32_t i = static_cast<uint32_t>(buffer_offset);
+                       i < buffer_offset + thread_read_count; ++i) {
+                    std::string read_id;
+                    read_id.reserve(32);
+                    read_id.push_back('@');
+                    read_id.append(std::to_string(num_reads_done + i + 1));
+                    read_id.push_back('/');
+                    read_id.append(std::to_string(stream_index + 1));
+                    id_buffer[i] = std::move(read_id);
+                  }
+                } else if (stream_index == 1 && paired_id_match) {
+                  for (uint32_t i = static_cast<uint32_t>(buffer_offset);
+                       i < buffer_offset + thread_read_count; ++i) {
+                    modify_id(id_buffer[i], paired_id_code);
+                  }
+                } else {
+                  const std::string raw_member =
+                      block_file_path(input_id_paths[stream_index], block_num);
+                  const std::string compressed_member = raw_member + ".bsc";
+                  if (cp.read_info.legacy_spring) {
+                    decompress_legacy_archive_id_member(
+                        artifact, raw_member, id_buffer.data() + buffer_offset,
+                        thread_read_count);
+                  } else if (artifact.contains(compressed_member)) {
+                    decompress_id_block_bytes(
+                        artifact.require(compressed_member), compressed_member,
+                        id_buffer.data() + buffer_offset, thread_read_count,
+                        false);
+                  } else {
+                    decompress_id_block_bytes(artifact.require(raw_member),
+                                              raw_member,
+                                              id_buffer.data() + buffer_offset,
+                                              thread_read_count, true);
+                  }
+                }
+              }
+            } catch (...) {
+              std::lock_guard<std::mutex> lock(error_mutex);
+              if (!captured_exception) {
+                captured_exception = std::current_exception();
+              }
+            }
+          });
+
+      if (captured_exception) {
+        std::rethrow_exception(captured_exception);
       }
 
       sink.consume_step(id_buffer.data(), read_buffer.data(),

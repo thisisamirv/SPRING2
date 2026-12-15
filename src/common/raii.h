@@ -1,25 +1,32 @@
-// Small RAII helper for OpenMP locks.
+// Small RAII helpers for mutex locking used by reorder/encode hot paths.
+
 #ifndef SPRING_RAII_H_
 #define SPRING_RAII_H_
 
-#include <omp.h>
+#include <mutex>
 
 namespace spring {
 
-class OmpLock {
+// Drop-in replacement for the former OpenMP omp_lock_t wrapper.
+class SpringMutex {
 public:
-  OmpLock() { omp_init_lock(&lock_); }
-  ~OmpLock() { omp_destroy_lock(&lock_); }
-  OmpLock(const OmpLock &) = delete;
-  OmpLock &operator=(const OmpLock &) = delete;
-  OmpLock(OmpLock &&) = delete;
-  OmpLock &operator=(OmpLock &&) = delete;
-  omp_lock_t *get() noexcept { return &lock_; }
-  const omp_lock_t *get() const noexcept { return &lock_; }
+  SpringMutex() = default;
+  ~SpringMutex() = default;
+  SpringMutex(const SpringMutex &) = delete;
+  SpringMutex &operator=(const SpringMutex &) = delete;
+  SpringMutex(SpringMutex &&) = delete;
+  SpringMutex &operator=(SpringMutex &&) = delete;
+
+  void lock() { mutex_.lock(); }
+  void unlock() { mutex_.unlock(); }
+  bool try_lock() { return mutex_.try_lock(); }
 
 private:
-  omp_lock_t lock_;
+  std::mutex mutex_;
 };
+
+// Compatibility alias while call sites migrate off the OpenMP-era name.
+using OmpLock = SpringMutex;
 
 } // namespace spring
 

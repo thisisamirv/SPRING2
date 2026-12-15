@@ -42,39 +42,12 @@ function(resolve_unix_runtime_library out_path)
     set(${out_path} "" PARENT_SCOPE)
 endfunction()
 
-set(SPRING_OPENMP_RUNTIME_LIB "")
-if(APPLE)
-    if(DEFINED OpenMP_omp_LIBRARY AND EXISTS "${OpenMP_omp_LIBRARY}")
-        set(SPRING_OPENMP_RUNTIME_LIB "${OpenMP_omp_LIBRARY}")
-    endif()
-    if(NOT SPRING_OPENMP_RUNTIME_LIB AND DEFINED OpenMP_CXX_LIB_NAMES)
-        foreach(_omp_name IN LISTS OpenMP_CXX_LIB_NAMES)
-            resolve_unix_runtime_library(_resolved_omp_dylib
-                "lib${_omp_name}.dylib"
-                "${_omp_name}.dylib"
-            )
-            if(_resolved_omp_dylib)
-                set(SPRING_OPENMP_RUNTIME_LIB "${_resolved_omp_dylib}")
-                break()
-            endif()
-        endforeach()
-    endif()
-elseif(UNIX)
-    # GNU toolchains generally use libgomp; Clang toolchains may use libomp.
-    resolve_unix_runtime_library(SPRING_OPENMP_RUNTIME_LIB
-        "libgomp.so.1"
-        "libgomp.so"
-        "libomp.so.1"
-        "libomp.so"
-    )
-endif()
-
-# Standalone tarball/AppImage installs may ship compiler OpenMP/GCC DLLs next
-# to spring2. Conda/package managers that already depend on libgomp/llvm-openmp
+# Standalone tarball/AppImage installs may ship compiler GCC DLLs next to
+# spring2. Conda/package managers that already depend on those runtimes
 # (run_exports) must disable this to avoid clobbering host libs in the prefix.
 option(
     SPRING_BUNDLE_RUNTIME_LIBS
-    "Install bundled compiler/OpenMP shared runtimes with spring2"
+    "Install bundled compiler shared runtimes with spring2"
     ON
 )
 
@@ -87,20 +60,6 @@ install(
 )
 
 if(SPRING_BUNDLE_RUNTIME_LIBS)
-    if((APPLE OR (UNIX AND NOT WIN32)) AND SPRING_OPENMP_RUNTIME_LIB)
-        install(
-            FILES "${SPRING_OPENMP_RUNTIME_LIB}"
-            DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        )
-    elseif(APPLE OR (UNIX AND NOT WIN32))
-        message(
-            NOTICE
-            "SPRING: OpenMP runtime library not found for install bundling"
-        )
-    endif()
-
-    # Include any remaining shared runtimes (notably OpenMP on MinGW/ClangCL
-    # even when libgcc/libstdc++ were linked statically).
     if(WIN32)
         foreach(_src IN LISTS SPRING_RUNTIME_DLL_PATHS)
             if(EXISTS "${_src}")

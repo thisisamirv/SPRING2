@@ -6,7 +6,6 @@
 
 #include "archive_record_reconstruction.h"
 #include "params.h"
-
 #include <array>
 #include <cstdint>
 #include <cstring>

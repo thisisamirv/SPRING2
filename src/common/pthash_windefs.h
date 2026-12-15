@@ -14,17 +14,17 @@
 #ifndef PSAPI_VERSION
 #define PSAPI_VERSION 1
 #endif
-// windows.h must be included before psapi.h to provide necessary type
-// definitions.
-#include <windows.h>
-
+// windows.h must be included before psapi.h to provide BOOL and related types.
+#include <algorithm>
 #include <fcntl.h>
+#include <limits>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <psapi.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-
-#include <algorithm>
-#include <limits>
 
 #if !defined(_MODE_T_DECLARED) && !defined(_MODE_T_)
 typedef int mode_t;

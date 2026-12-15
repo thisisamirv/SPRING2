@@ -1,5 +1,4 @@
 #include "smoke_test_support.h"
-
 #include <algorithm>
 #include <atomic>
 #include <cctype>

@@ -1,10 +1,8 @@
 // Implements the top-level archive audit workflows on top of the shared
 // workflow helpers.
 
-#include "workflow_internal.h"
-
 #include "archive_integrity.h"
-
+#include "workflow_internal.h"
 #include <iostream>
 
 namespace spring {

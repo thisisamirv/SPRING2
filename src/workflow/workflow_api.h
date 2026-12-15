@@ -4,12 +4,11 @@
 #ifndef SPRING_SPRING_H_
 #define SPRING_SPRING_H_
 
+#include "params.h"
+#include "progress.h"
 #include <cstdint>
 #include <string>
 #include <vector>
-
-#include "params.h"
-#include "progress.h"
 
 namespace spring {
 

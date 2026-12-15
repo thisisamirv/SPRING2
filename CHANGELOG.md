@@ -12,14 +12,13 @@
 
 ### Changed
 
+- Replaced application OpenMP with a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`). Building spring2 no longer requires libomp; vendored libbsc/libsais OpenMP remains off by default. The former ClangCL `omp_set_num_threads(1)` dictionary workaround and MSVC ARM64 OpenMP-off default are obsolete.
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
 
 ### Fixed
 
-- Limited the ClangCL dictionary OpenMP workaround (`omp_set_num_threads(1)` in `constructdictionary`) to Windows only. Since v1.4.0 that force-serial path ran on all platforms and roughly doubled Linux reorder/encode time versus Spring v1; Linux/macOS keep the caller's thread budget (PTHash build remains serial).
 - Fixed misleading compression stage logs: reorder progress now reports placed reads instead of a stuck front-cursor seed count; MPHF completion logs `table_size` instead of `Done. (T=…)` (which looked like wall-clock time); removed the false inner `Constructing dictionaries` / duplicate `Reordering reads` lines; renamed the outer dictionary timer to `Reorder dictionary stage time`.
-- Disabled OpenMP by default on MSVC Windows ARM64: LLVM `libomp` hung `unit_tests` on `windows-11-arm` even with `/MD`, and classic `-openmp` cannot compile `omp atomic update/capture`. Builds stay serial there (`-DSPRING_DISABLE_OPENMP=OFF` to override); unknown-`omp`-pragma noise is `/wd4068` when OpenMP is off.
 - Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.
 - Hardened CLI parsing and Windows process setup: reject removed `--qmod qvz` and multiple compress outputs up front, cap/dedupe common flags, fix path/`--strip` edge cases, UTF-8 argv, signals, and VERSIONINFO/`NOMINMAX` footguns.
 - Hardened workflow fail-closed behavior (temps, levels, grouped gzip/`cp.bin`, I1/I2 pairing, preview lane metadata) and disk-path thread-cap fallback when RAM budget is unknown.

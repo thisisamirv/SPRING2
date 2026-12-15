@@ -10,7 +10,7 @@ Install build requirements:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential libomp-dev python3 python3-pip
+sudo apt-get install -y build-essential python3 python3-pip
 python3 -m pip install --upgrade --user pip
 python3 -m pip install --user "cmake==4.2.0"
 ```
@@ -41,7 +41,7 @@ Install dependencies:
 
 ```bash
 brew update
-brew install libomp python llvm cppcheck
+brew install python llvm cppcheck
 python3 -m pip install --upgrade --user pip
 python3 -m pip install --user "cmake==4.2.0"
 ```
@@ -52,7 +52,7 @@ If the Python user binary directory is not on `PATH`, add it before invoking CMa
 export PATH="$(python3 -m site --user-base)/bin:$PATH"
 ```
 
-Build with Apple Clang and Homebrew OpenMP:
+Build with Apple Clang:
 
 ```bash
 CC=clang CXX=clang++ cmake -S . -B out/build -G Ninja
@@ -111,6 +111,5 @@ cmake --install out/build-clangcl --config Release --prefix out
 
 - CMake 3.31 or newer is required.
 - A C++20-capable compiler is required.
-- OpenMP is required.
 - Vendored Ninja and NASM are used automatically from `tools/host/` when available on supported hosts.
 - For a machine-tuned build, pass `-Dspring_optimize_for_native=ON -Dspring_optimize_for_portability=OFF`.

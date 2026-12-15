@@ -1,5 +1,4 @@
 #include "legacy_id_codec.h"
-
 #include <array>
 #include <cctype>
 #include <cstdint>

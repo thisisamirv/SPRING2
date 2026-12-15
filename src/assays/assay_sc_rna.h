@@ -5,7 +5,6 @@
 #define SPRING_ASSAY_SC_RNA_H_
 
 #include "params.h"
-
 #include <string>
 
 namespace spring {

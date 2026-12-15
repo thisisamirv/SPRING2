@@ -3,7 +3,6 @@
 
 #include "assay_atac.h"
 #include "dna_utils.h"
-
 #include <algorithm>
 #include <array>
 #include <cstdint>

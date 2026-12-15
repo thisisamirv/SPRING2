@@ -31,10 +31,7 @@ requirements:
     - if: unix
       then: make
       else: ninja
-  host:
-    - if: linux
-      then: libgomp
-      else: llvm-openmp
+  host: []
 
 tests:
   - script:

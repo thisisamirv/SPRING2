@@ -11,7 +11,6 @@
 #include <bitset>
 #include <cstdint>
 #include <list>
-#include <omp.h>
 #include <string>
 
 namespace spring {

@@ -10,7 +10,6 @@ SPRING2 currently requires:
 
 - A C++20-capable compiler
 - CMake 3.31 or newer
-- OpenMP
 
 Supported compiler frontends include:
 

@@ -2,12 +2,11 @@
 // record reconstruction loops.
 
 #include "decompress_archive_io.h"
-
 #include "io_utils.h"
 #include "legacy_id_codec.h"
 #include "libbsc/bsc.h"
 #include "progress.h"
-
+#include "thread_pool.h"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -15,7 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <omp.h>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -127,56 +126,59 @@ decode_legacy_packed_sequence_chunk_bytes(const std::vector<char> &packed_bytes,
 std::vector<std::string> decompress_legacy_unpack_seq_chunks(
     const decompression_archive_artifact &artifact,
     const std::string &packed_seq_base_path, const int encoding_thread_count,
-    [[maybe_unused]] const int decoding_thread_count,
-    const compression_params &cp) {
+    const int decoding_thread_count, const compression_params &cp) {
   std::vector<std::string> decoded_chunks(
       static_cast<size_t>(encoding_thread_count));
   std::string *const decoded_chunks_data = decoded_chunks.data();
-  std::exception_ptr omp_exception;
+  std::exception_ptr captured_exception;
 
-#pragma omp parallel for num_threads(decoding_thread_count)
-  for (int encoding_thread_id = 0; encoding_thread_id < encoding_thread_count;
-       ++encoding_thread_id) {
-    try {
-      const std::string packed_member =
-          block_file_path(packed_seq_base_path, encoding_thread_id) + ".bsc";
-      const std::string tail_member =
-          block_file_path(packed_seq_base_path, encoding_thread_id) + ".tail";
+  std::mutex error_mutex;
+  parallel_for(
+      0, encoding_thread_count, decoding_thread_count,
+      [&](int64_t encoding_thread_id) {
+        do {
+          try {
+            const std::string packed_member =
+                block_file_path(packed_seq_base_path, encoding_thread_id) +
+                ".bsc";
+            const std::string tail_member =
+                block_file_path(packed_seq_base_path, encoding_thread_id) +
+                ".tail";
 
-      if (!artifact.contains(packed_member)) {
-        if (artifact.contains(tail_member)) {
-          throw std::runtime_error(
-              "Corrupt archive: legacy sequence tail exists without packed "
-              "chunk for " +
-              tail_member);
-        }
-        // Leave empty; trailing empties are allowed, internal holes are not.
-        continue;
-      }
+            if (!artifact.contains(packed_member)) {
+              if (artifact.contains(tail_member)) {
+                throw std::runtime_error("Corrupt archive: legacy sequence "
+                                         "tail exists without packed "
+                                         "chunk for " +
+                                         tail_member);
+              }
+              // Leave empty; trailing empties are allowed, internal holes are
+              // not.
+              continue;
+            }
 
-      std::vector<char> packed_bytes =
-          decompress_legacy_archive_bsc_member(artifact, packed_member);
-      const uint64_t expected_bases =
-          cp.read_info.file_len_seq_thr[encoding_thread_id];
-      std::string decoded = decode_legacy_packed_sequence_chunk_bytes(
-          packed_bytes, encoding_thread_id, expected_bases);
-      if (artifact.contains(tail_member)) {
-        decoded.append(artifact.require(tail_member));
-      }
-      decoded_chunks_data[static_cast<size_t>(encoding_thread_id)] =
-          std::move(decoded);
-    } catch (...) {
-#pragma omp critical
-      {
-        if (!omp_exception) {
-          omp_exception = std::current_exception();
-        }
-      }
-    }
-  }
+            std::vector<char> packed_bytes =
+                decompress_legacy_archive_bsc_member(artifact, packed_member);
+            const uint64_t expected_bases =
+                cp.read_info.file_len_seq_thr[encoding_thread_id];
+            std::string decoded = decode_legacy_packed_sequence_chunk_bytes(
+                packed_bytes, encoding_thread_id, expected_bases);
+            if (artifact.contains(tail_member)) {
+              decoded.append(artifact.require(tail_member));
+            }
+            decoded_chunks_data[static_cast<size_t>(encoding_thread_id)] =
+                std::move(decoded);
+          } catch (...) {
+            std::lock_guard<std::mutex> lock(error_mutex);
+            if (!captured_exception) {
+              captured_exception = std::current_exception();
+            }
+          }
+        } while (false);
+      });
 
-  if (omp_exception) {
-    std::rethrow_exception(omp_exception);
+  if (captured_exception) {
+    std::rethrow_exception(captured_exception);
   }
 
   // Reject internal holes (empty chunk between nonempty ones): those shift
@@ -659,24 +661,23 @@ std::vector<std::string> decompress_unpack_seq_chunks(
       static_cast<size_t>(encoding_thread_count));
   std::vector<char> *const packed_chunks_data = packed_chunks.data();
   std::string *const decoded_chunks_data = decoded_chunks.data();
-#pragma omp parallel for num_threads(decoding_thread_count) schedule(static, 1)
-  for (int encoding_thread_id = 0; encoding_thread_id < encoding_thread_count;
-       ++encoding_thread_id) {
-    try {
-      decoded_chunks_data[static_cast<size_t>(encoding_thread_id)] =
-          decode_packed_sequence_chunk_bytes(
-              packed_chunks_data[static_cast<size_t>(encoding_thread_id)],
-              encoding_thread_id,
-              cp.read_info.file_len_seq_thr[encoding_thread_id],
-              cp.encoding.bisulfite_ternary,
-              cp.encoding.bisulfite_ternary_escape_base);
-    } catch (...) {
-#pragma omp critical
-      {
-        decode_exception = std::current_exception();
-      }
-    }
-  }
+  std::mutex error_mutex;
+  parallel_for(
+      0, encoding_thread_count, decoding_thread_count,
+      [&](int64_t encoding_thread_id) {
+        try {
+          decoded_chunks_data[static_cast<size_t>(encoding_thread_id)] =
+              decode_packed_sequence_chunk_bytes(
+                  packed_chunks_data[static_cast<size_t>(encoding_thread_id)],
+                  encoding_thread_id,
+                  cp.read_info.file_len_seq_thr[encoding_thread_id],
+                  cp.encoding.bisulfite_ternary,
+                  cp.encoding.bisulfite_ternary_escape_base);
+        } catch (...) {
+          std::lock_guard<std::mutex> lock(error_mutex);
+          decode_exception = std::current_exception();
+        }
+      });
   if (decode_exception) {
     std::rethrow_exception(decode_exception);
   }

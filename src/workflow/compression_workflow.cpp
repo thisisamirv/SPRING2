@@ -1,8 +1,6 @@
 // Implements the top-level compression workflows, including grouped bundle
 // orchestration on top of the shared workflow helpers.
 
-#include "workflow_internal.h"
-
 #include "archive_integrity.h"
 #include "assay_bisulfite.h"
 #include "assay_detector.h"
@@ -16,7 +14,7 @@
 #include "quality_id_reordering.h"
 #include "stream_reordering.h"
 #include "version.h"
-
+#include "workflow_internal.h"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -24,19 +22,12 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
-#include <omp.h>
 #include <sstream>
 #include <system_error>
 
 namespace spring {
 
 namespace {
-
-struct OmpDynamicRestorer {
-  int previous;
-  explicit OmpDynamicRestorer(int prev) : previous(prev) {}
-  ~OmpDynamicRestorer() { omp_set_dynamic(previous); }
-};
 
 [[nodiscard]] uint64_t parse_meta_u64(const std::string &text,
                                       const char *field_name) {
@@ -1062,8 +1053,6 @@ void compress(const CompressOptions &options) {
   }
   ProgressBar progress(options.verbosity == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);
-  const OmpDynamicRestorer restore_omp_dynamic(omp_get_dynamic());
-  omp_set_dynamic(0);
 
   SPRING_LOG_INFO("Starting compression...");
   SPRING_LOG_DEBUG(

@@ -2,7 +2,6 @@
 // during compression and decompression stages.
 
 #include "progress.h"
-
 #include <algorithm>
 #include <atomic>
 #include <cmath>

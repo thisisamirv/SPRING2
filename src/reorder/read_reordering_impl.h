@@ -13,6 +13,7 @@
 #include "read_reordering.h"
 #include "reorder_chunk_config.h"
 #include "reorder_shift_config.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -27,7 +28,6 @@
 #include <list>
 #include <memory>
 #include <numeric>
-#include <omp.h>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -460,20 +460,19 @@ bool search_match(const std::bitset<bitset_size> &ref,
     bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
     if (bucket_start_index >= dict[dictionary_index].numkeys)
       continue;
-    if (!omp_test_lock(
-            dict_locks[detail::lock_shard(bucket_start_index)].get()))
+    if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
       continue;
 
     size_t candidate_count = 0;
     bool bucket_matches_lookup = false;
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
     if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
-      omp_unset_lock(dict_locks[detail::lock_shard(bucket_start_index)].get());
+      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
       continue;
     }
     if (!detail::valid_bucket_range(dict[dictionary_index], bucket_range)) {
       dict[dictionary_index].mark_empty_bin(bucket_start_index);
-      omp_unset_lock(dict_locks[detail::lock_shard(bucket_start_index)].get());
+      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
       continue;
     }
     const uint32_t first_candidate_id =
@@ -496,7 +495,7 @@ bool search_match(const std::bitset<bitset_size> &ref,
             dict[dictionary_index].read_id[bucket_index];
       }
     }
-    omp_unset_lock(dict_locks[detail::lock_shard(bucket_start_index)].get());
+    dict_locks[detail::lock_shard(bucket_start_index)].unlock();
 
     if (!bucket_matches_lookup)
       continue;
@@ -526,14 +525,14 @@ bool search_match(const std::bitset<bitset_size> &ref,
       if (hamming > thresh)
         continue;
 
-      if (!omp_test_lock(read_locks[detail::lock_shard(read_id)].get()))
+      if (!read_locks[detail::lock_shard(read_id)].try_lock())
         continue;
       if (remaining_reads[read_id]) {
         remaining_reads[read_id] = 0;
         matched_read_id = read_id;
         found_match = 1;
       }
-      omp_unset_lock(read_locks[detail::lock_shard(read_id)].get());
+      read_locks[detail::lock_shard(read_id)].unlock();
       if (found_match == 1)
         break;
     }
@@ -587,9 +586,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   auto *const remaining_read_lock_data = remaining_read_lock.data();
   auto *const unmatched_counts_data = unmatched_counts.data();
   auto *const singleton_order_buffers_data = singleton_order_buffers.data();
-  // Deterministic reorder is fully serial: even `#pragma omp parallel
-  // num_threads(1)` outlines a worker under ClangCL/libomp and can AV when
-  // capturing locals (vectors, `rg`, etc.). Empty shards for threads
+  // Deterministic reorder is fully serial. Empty shards for threads
   // 1..num_thr-1 already exist from assign() above.
   auto *const aligned_shards_data = artifact.aligned_shards.data();
   auto reorder_pass_start = std::chrono::steady_clock::now();
@@ -653,23 +650,17 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       }
       current_read_id = scan_slot;
 
-      omp_set_lock(
-          remaining_read_lock_data[detail::lock_shard(current_read_id)].get());
-      omp_set_lock(read_locks_data[detail::lock_shard(current_read_id)].get());
+      remaining_read_lock_data[detail::lock_shard(current_read_id)].lock();
+      read_locks_data[detail::lock_shard(current_read_id)].lock();
       if (remaining_reads[current_read_id]) {
         remaining_reads[current_read_id] = 0;
         unmatched_counts_data[thread_id]++;
-        omp_unset_lock(
-            read_locks_data[detail::lock_shard(current_read_id)].get());
-        omp_unset_lock(
-            remaining_read_lock_data[detail::lock_shard(current_read_id)]
-                .get());
+        read_locks_data[detail::lock_shard(current_read_id)].unlock();
+        remaining_read_lock_data[detail::lock_shard(current_read_id)].unlock();
         break;
       }
-      omp_unset_lock(
-          read_locks_data[detail::lock_shard(current_read_id)].get());
-      omp_unset_lock(
-          remaining_read_lock_data[detail::lock_shard(current_read_id)].get());
+      read_locks_data[detail::lock_shard(current_read_id)].unlock();
+      remaining_read_lock_data[detail::lock_shard(current_read_id)].unlock();
     }
     if (!done) {
       updaterefcount<bitset_size>(read[current_read_id], reference_read,
@@ -725,9 +716,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              pending_bin_deletions[dictionary_index].end();) {
           uint32_t read_id = (*pending_delete_it).first;
           uint64_t pending_bucket_start = (*pending_delete_it).second;
-          if (!omp_test_lock(
-                  dict_locks_data[detail::lock_shard(pending_bucket_start)]
-                      .get())) {
+          if (!dict_locks_data[detail::lock_shard(pending_bucket_start)]
+                   .try_lock()) {
             ++pending_delete_it;
             continue;
           }
@@ -737,17 +727,14 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             dict[dictionary_index].mark_empty_bin(pending_bucket_start);
             pending_delete_it = pending_bin_deletions[dictionary_index].erase(
                 pending_delete_it);
-            omp_unset_lock(
-                dict_locks_data[detail::lock_shard(pending_bucket_start)]
-                    .get());
+            dict_locks_data[detail::lock_shard(pending_bucket_start)].unlock();
             continue;
           }
           dict[dictionary_index].remove(bucket_range, pending_bucket_start,
                                         read_id);
           pending_delete_it =
               pending_bin_deletions[dictionary_index].erase(pending_delete_it);
-          omp_unset_lock(
-              dict_locks_data[detail::lock_shard(pending_bucket_start)].get());
+          dict_locks_data[detail::lock_shard(pending_bucket_start)].unlock();
         }
       }
 
@@ -765,15 +752,14 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         for (int64_t read_id = sweep_start; read_id < sweep_end; read_id++) {
           if (!remaining_reads[read_id])
             continue; // already claimed; cheap sequential check
-          if (!omp_test_lock(
-                  read_locks_data[detail::lock_shard(read_id)].get()))
+          if (!read_locks_data[detail::lock_shard(read_id)].try_lock())
             continue; // contested; safety net will recover
           const bool still_remaining = remaining_reads[read_id] != 0;
           if (still_remaining) {
             remaining_reads[read_id] = 0;
             unmatched_counts_data[thread_id]++;
           }
-          omp_unset_lock(read_locks_data[detail::lock_shard(read_id)].get());
+          read_locks_data[detail::lock_shard(read_id)].unlock();
           if (still_remaining) {
             detail::append_binary(singleton_order_output,
                                   static_cast<uint32_t>(read_id));
@@ -799,9 +785,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           if (bucket_start_index >= dict[dictionary_index].numkeys ||
               dict[dictionary_index].is_empty_bin(bucket_start_index))
             continue;
-          if (!omp_test_lock(
-                  dict_locks_data[detail::lock_shard(bucket_start_index)]
-                      .get())) {
+          if (!dict_locks_data[detail::lock_shard(bucket_start_index)]
+                   .try_lock()) {
             pending_bin_deletions[dictionary_index].push_back(
                 std::pair<uint32_t, uint64_t>{
                     static_cast<uint32_t>(current_read_id),
@@ -812,14 +797,12 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           if (!detail::valid_bucket_range(dict[dictionary_index],
                                           bucket_range)) {
             dict[dictionary_index].mark_empty_bin(bucket_start_index);
-            omp_unset_lock(
-                dict_locks_data[detail::lock_shard(bucket_start_index)].get());
+            dict_locks_data[detail::lock_shard(bucket_start_index)].unlock();
             continue;
           }
           dict[dictionary_index].remove(bucket_range, bucket_start_index,
                                         current_read_id);
-          omp_unset_lock(
-              dict_locks_data[detail::lock_shard(bucket_start_index)].get());
+          dict_locks_data[detail::lock_shard(bucket_start_index)].unlock();
         }
       } else {
         left_search_start = false;
@@ -941,9 +924,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           left_search = false;
           for (int64_t read_id = remaining_read_scan; read_id >= 0;
                read_id -= scan_stride) {
-            omp_set_lock(
-                remaining_read_lock_data[detail::lock_shard(read_id)].get());
-            omp_set_lock(read_locks_data[detail::lock_shard(read_id)].get());
+            remaining_read_lock_data[detail::lock_shard(read_id)].lock();
+            read_locks_data[detail::lock_shard(read_id)].lock();
             if (remaining_reads[read_id]) {
               current_read_id = read_id;
               remaining_read_scan = read_id - scan_stride;
@@ -951,9 +933,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
               found_match = 1;
               unmatched_counts_data[thread_id]++;
             }
-            omp_unset_lock(read_locks_data[detail::lock_shard(read_id)].get());
-            omp_unset_lock(
-                remaining_read_lock_data[detail::lock_shard(read_id)].get());
+            read_locks_data[detail::lock_shard(read_id)].unlock();
+            remaining_read_lock_data[detail::lock_shard(read_id)].unlock();
             if (found_match == 1)
               break;
           }
@@ -1038,44 +1019,47 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
   auto *const write_errors_data = write_errors.data();
   auto *const aligned_shards_data = artifact.aligned_shards.data();
 
-#pragma omp parallel for schedule(static)
-  for (int tid = 0; tid < rg.num_thr; tid++) {
-    reorder_encoder_shard &shard =
-        aligned_shards_data[static_cast<size_t>(tid)];
-    const size_t aligned_count = shard.orientation_bytes.size();
-    if (shard.order_bytes.size() != aligned_count * sizeof(uint32_t)) {
-      write_errors_data[static_cast<size_t>(tid)] =
-          "Reorder shard order/orientation size mismatch.";
-      continue;
-    }
+  parallel_for(0, rg.num_thr, rg.num_thr, [&](int64_t tid) {
+    do {
+      reorder_encoder_shard &shard =
+          aligned_shards_data[static_cast<size_t>(tid)];
+      const size_t aligned_count = shard.orientation_bytes.size();
+      if (shard.order_bytes.size() != aligned_count * sizeof(uint32_t)) {
+        write_errors_data[static_cast<size_t>(tid)] =
+            "Reorder shard order/orientation size mismatch.";
+        continue;
+      }
 
-    std::string encoded_reads;
-    char s[MAX_READ_LEN + 1], s1[MAX_READ_LEN + 1];
-    for (size_t read_index = 0; read_index < aligned_count; ++read_index) {
-      uint32_t current = 0;
-      std::memcpy(&current,
-                  shard.order_bytes.data() + read_index * sizeof(uint32_t),
-                  sizeof(uint32_t));
-      if (current >= rg.numreads) {
-        write_errors_data[static_cast<size_t>(tid)] =
-            "Reorder shard read id out of bounds.";
-        break;
+      std::string encoded_reads;
+      char s[MAX_READ_LEN + 1], s1[MAX_READ_LEN + 1];
+      for (size_t read_index = 0; read_index < aligned_count; ++read_index) {
+        uint32_t current = 0;
+        std::memcpy(&current,
+                    shard.order_bytes.data() + read_index * sizeof(uint32_t),
+                    sizeof(uint32_t));
+        if (current >= rg.numreads) {
+          write_errors_data[static_cast<size_t>(tid)] =
+              "Reorder shard read id out of bounds.";
+          break;
+        }
+        bitsettostring<bitset_size>(read[current], s, read_lengths[current],
+                                    rg);
+        const char orientation = shard.orientation_bytes[read_index];
+        if (orientation == 'd') {
+          detail::append_encoded_read(encoded_reads, s, read_lengths[current]);
+        } else if (orientation == 'r') {
+          reverse_complement(s, s1, read_lengths[current]);
+          detail::append_encoded_read(encoded_reads, s1, read_lengths[current]);
+        } else {
+          write_errors_data[static_cast<size_t>(tid)] =
+              "Reorder shard has invalid orientation byte (expected 'd' or "
+              "'r').";
+          break;
+        }
       }
-      bitsettostring<bitset_size>(read[current], s, read_lengths[current], rg);
-      const char orientation = shard.orientation_bytes[read_index];
-      if (orientation == 'd') {
-        detail::append_encoded_read(encoded_reads, s, read_lengths[current]);
-      } else if (orientation == 'r') {
-        reverse_complement(s, s1, read_lengths[current]);
-        detail::append_encoded_read(encoded_reads, s1, read_lengths[current]);
-      } else {
-        write_errors_data[static_cast<size_t>(tid)] =
-            "Reorder shard has invalid orientation byte (expected 'd' or 'r').";
-        break;
-      }
-    }
-    shard.read_bytes = std::move(encoded_reads);
-  }
+      shard.read_bytes = std::move(encoded_reads);
+    } while (false);
+  });
 
   for (const std::string &write_error : write_errors) {
     if (!write_error.empty()) {
@@ -1253,13 +1237,6 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
                    ", clean_reads=" + format_uint_with_commas(rg.numreads));
   SPRING_LOG_INFO("Reorder mode: deterministic");
 
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(rg.num_thr);
   setglobalarrays(rg);
 
   // Chunk large read pools so the bitset working set stays bounded. Default

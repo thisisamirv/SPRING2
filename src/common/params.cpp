@@ -3,7 +3,6 @@
 
 #include "params.h"
 #include "core_utils.h"
-
 #include <cstdint>
 #include <cstring>
 #include <iostream>

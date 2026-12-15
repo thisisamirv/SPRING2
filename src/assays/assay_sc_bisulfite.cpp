@@ -2,7 +2,6 @@
 // handling is tracked in its own assay file.
 
 #include "assay_sc_bisulfite.h"
-
 #include "assay_bisulfite.h"
 
 namespace spring {

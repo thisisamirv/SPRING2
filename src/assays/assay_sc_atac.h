@@ -5,7 +5,6 @@
 #define SPRING_ASSAY_SC_ATAC_H_
 
 #include "params.h"
-
 #include <cstdint>
 #include <string>
 

@@ -10,16 +10,9 @@ if(MSVC)
     # ensures it also takes effect for local/IDE builds where the -D arg is
     # not provided.
     #
-    # LLVM libomp (ClangCL, and MSVC via OpenMP_RUNTIME_MSVC=llvm) creates OMP
-    # worker threads via raw CreateThread() rather than _beginthreadex(). With
-    # the static CRT (/MT), per-thread runtime state (_tiddata) is not
-    # initialised via DllMain(DLL_THREAD_ATTACH) for those workers (static CRT
-    # lives in the EXE). That has caused ACCESS_VIOLATION on ClangCL and hung
-    # unit_tests on MSVC ARM64. Dynamic CRT (/MD) fixes it: vcruntime's
-    # DllMain fires DLL_THREAD_ATTACH for every CreateThread worker.
-    #
-    # x64 MSVC historically kept /MT and still passes CI; ARM64 MSVC must use
-    # /MD with LLVM OpenMP. ClangCL always uses /MD.
+    # Prefer dynamic CRT (/MD) on ClangCL and MSVC ARM64: static /MT has
+    # historically flaked with worker-thread TLS on those toolchains. x64 MSVC
+    # historically kept /MT and still passes CI; ClangCL always uses /MD.
     if(
         CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
         OR (

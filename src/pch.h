@@ -28,11 +28,8 @@
 #include <mutex>
 #include <thread>
 
-// OpenMP (used across encoder, decoder, and parallel utilities).
-// On Windows, omp.h may pull in <windows.h>; define NOMINMAX first so
-// min/max macros do not break std::min / std::max in every PCH TU.
-// Translation units built without this PCH must define NOMINMAX (and
-// preferably WIN32_LEAN_AND_MEAN) before including omp.h or windows.h.
+// Keep min/max macros out of translation units. Some Windows headers pull in
+// windows.h; define NOMINMAX first so std::min / std::max stay intact.
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -41,7 +38,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #endif
-#include <omp.h>
 
 // IWYU pragma: end_exports
 

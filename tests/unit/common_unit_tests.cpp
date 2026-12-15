@@ -3,10 +3,12 @@
 #include "../../src/common/bgzf.h"
 #include "../../src/common/bundle_manifest.h"
 #include "../../src/common/io_utils.h"
+#include "../../src/common/thread_pool.h"
 #include "../support/doctest.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -25,9 +27,13 @@ namespace {
 
 std::filesystem::path make_test_directory(const char *tag) {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
-  const auto path =
-      std::filesystem::temp_directory_path() /
-      (std::string("spring2-common-io-") + tag + "-" + std::to_string(tick));
+  // Build with append (not operator+) to avoid a GCC 14 -Warray-bounds false
+  // positive on SSO string temporaries under -Werror.
+  std::string name = "spring2-common-io-";
+  name.append(tag);
+  name.push_back('-');
+  name.append(std::to_string(tick));
+  const auto path = std::filesystem::temp_directory_path() / name;
   std::filesystem::create_directories(path);
   return path;
 }
@@ -284,6 +290,38 @@ TEST_CASE("format_uint_with_commas groups thousands") {
   CHECK(format_uint_with_commas(1000) == "1,000");
   CHECK(format_uint_with_commas(241219622) == "241,219,622");
   CHECK(format_uint_with_commas(13584361348ULL) == "13,584,361,348");
+}
+
+TEST_CASE("parallel_for visits every index exactly once") {
+  CHECK(default_parallel_thread_count() >= 1);
+  constexpr int64_t n = 1000;
+  std::vector<std::atomic<int>> hits(static_cast<size_t>(n));
+  for (auto &hit : hits) {
+    hit.store(0, std::memory_order_relaxed);
+  }
+  parallel_for(0, n, 4, [&](int64_t index) {
+    hits[static_cast<size_t>(index)].fetch_add(1, std::memory_order_relaxed);
+  });
+  for (int64_t index = 0; index < n; ++index) {
+    CHECK(hits[static_cast<size_t>(index)].load() == 1);
+  }
+}
+
+TEST_CASE("parallel_for with one thread runs serially") {
+  int sum = 0;
+  parallel_for(0, 10, 1,
+               [&](int64_t index) { sum += static_cast<int>(index); });
+  CHECK(sum == 45);
+}
+
+TEST_CASE("parallel_for propagates worker exceptions") {
+  CHECK_THROWS_AS(parallel_for(0, 8, 4,
+                               [](int64_t index) {
+                                 if (index == 5) {
+                                   throw std::runtime_error("boom");
+                                 }
+                               }),
+                  std::runtime_error);
 }
 
 TEST_CASE("is_cli_option_token treats numeric literals as values") {

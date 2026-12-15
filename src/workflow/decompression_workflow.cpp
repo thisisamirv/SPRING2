@@ -1,13 +1,10 @@
 // Implements the top-level decompression workflows on top of the shared
 // workflow helpers.
 
-#include "workflow_internal.h"
-
 #include "archive_integrity.h"
 #include "progress.h"
-
+#include "workflow_internal.h"
 #include <iostream>
-#include <omp.h>
 #include <stdexcept>
 #include <string>
 
@@ -40,12 +37,6 @@ bool peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
   }
   return cp.gzip.streams[stream_index].was_gzipped;
 }
-
-struct OmpDynamicRestorer {
-  int previous;
-  explicit OmpDynamicRestorer(int prev) : previous(prev) {}
-  ~OmpDynamicRestorer() { omp_set_dynamic(previous); }
-};
 
 void decompress_archive_artifact(const decompression_archive_artifact &artifact,
                                  const std::vector<std::string> &input_paths,
@@ -316,8 +307,6 @@ void decompress(const std::vector<std::string> &input_paths,
 
   ProgressBar progress(verbosity_level == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);
-  const OmpDynamicRestorer restore_omp_dynamic(omp_get_dynamic());
-  omp_set_dynamic(0);
 
   SPRING_LOG_INFO("Starting decompression...");
   SPRING_LOG_DEBUG("Decompression request: threads=" + std::to_string(num_thr) +

@@ -1,9 +1,12 @@
 // Implements archive preview helpers used by the spring2 --preview mode.
 
 #include "archive_preview.h"
-
+#include "archive_record_reconstruction.h"
 #include "common/bundle_manifest.h"
-
+#include "fs_utils.h"
+#include "params.h"
+#include "workflow_api.h"
+#include "workflow_internal.h"
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -11,12 +14,6 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
-
-#include "archive_record_reconstruction.h"
-#include "fs_utils.h"
-#include "params.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 
 namespace spring {
 

@@ -5,6 +5,7 @@
 #include "dna_utils.h"
 #include "io_utils.h"
 #include "progress.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -15,7 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <list>
-#include <omp.h>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -212,35 +213,36 @@ std::string pack_compress_seq(
   std::vector<std::vector<char>> packed_chunks(
       static_cast<size_t>(encoder_state.num_thr));
   std::exception_ptr pack_exception;
-#pragma omp parallel for schedule(static)
-  for (int tid = 0; tid < encoder_state.num_thr; tid++) {
-    try {
-      SPRING_LOG_DEBUG(
-          "block_id=enc-pack-chunk-" + std::to_string(tid) +
-          ", pack_sequence_chunk start: bytes=" +
-          std::to_string(thread_metadata_outputs[tid].sequence_bytes.size()));
-      const uint64_t sequence_length =
-          write_packed_sequence(thread_metadata_outputs[tid].sequence_bytes,
-                                packed_chunks[static_cast<size_t>(tid)],
-                                encoder_state.bisulfite_ternary,
-                                encoder_state.bisulfite_ternary_escape_base);
-      thread_sequence_lengths[tid] = sequence_length;
-      if (sequence_length != thread_metadata_outputs[tid].sequence_base_count) {
-        throw std::runtime_error(
-            "Sequence base count mismatch while packing encoder output.");
-      }
-      SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
-                       ", pack_sequence_chunk done: seq_bases=" +
-                       std::to_string(sequence_length));
-    } catch (...) {
-#pragma omp critical
-      {
-        if (!pack_exception) {
-          pack_exception = std::current_exception();
+  std::mutex error_mutex;
+  parallel_for(
+      0, encoder_state.num_thr, encoder_state.num_thr, [&](int64_t tid) {
+        try {
+          SPRING_LOG_DEBUG(
+              "block_id=enc-pack-chunk-" + std::to_string(tid) +
+              ", pack_sequence_chunk start: bytes=" +
+              std::to_string(
+                  thread_metadata_outputs[tid].sequence_bytes.size()));
+          const uint64_t sequence_length = write_packed_sequence(
+              thread_metadata_outputs[tid].sequence_bytes,
+              packed_chunks[static_cast<size_t>(tid)],
+              encoder_state.bisulfite_ternary,
+              encoder_state.bisulfite_ternary_escape_base);
+          thread_sequence_lengths[tid] = sequence_length;
+          if (sequence_length !=
+              thread_metadata_outputs[tid].sequence_base_count) {
+            throw std::runtime_error(
+                "Sequence base count mismatch while packing encoder output.");
+          }
+          SPRING_LOG_DEBUG("block_id=enc-pack-chunk-" + std::to_string(tid) +
+                           ", pack_sequence_chunk done: seq_bases=" +
+                           std::to_string(sequence_length));
+        } catch (...) {
+          std::lock_guard<std::mutex> lock(error_mutex);
+          if (!pack_exception) {
+            pack_exception = std::current_exception();
+          }
         }
-      }
-    }
-  }
+      });
   if (pack_exception) {
     std::rethrow_exception(pack_exception);
   }

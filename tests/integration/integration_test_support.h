@@ -1,10 +1,9 @@
 #pragma once
 
+#include "../support/doctest.h"
 #include <fstream>
 #include <string>
 #include <vector>
-
-#include "../support/doctest.h"
 
 #ifndef SPRING2_EXECUTABLE
 #define SPRING2_EXECUTABLE "spring2"

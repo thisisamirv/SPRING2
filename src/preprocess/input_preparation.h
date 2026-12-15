@@ -7,7 +7,6 @@
 #include "params.h"
 #include "quality_id_reordering.h"
 #include "read_reordering.h"
-
 #include <array>
 #include <cstdint>
 #include <stdexcept>

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../support/doctest.h"
-
 #include <string>
 #include <vector>
 

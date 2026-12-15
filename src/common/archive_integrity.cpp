@@ -1,9 +1,7 @@
 // Builds and verifies per-member SHA-256 integrity manifests.
 
 #include "archive_integrity.h"
-
 #include "progress.h"
-
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>

@@ -17,9 +17,9 @@ This guide is for developers who want to contribute to SPRING2 or maintain the b
 
 ## Build System Architecture
 
-Windows GCC builds should use POSIX-threaded WinLibs UCRT (`winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`), matching CI and releases. Check `gcc -v` reports `Thread model: posix`. The MCF toolchain can access destroyed thread-local storage when OpenMP cleans up work run on a `std::thread`, leaving a lock held and hanging process shutdown.
+Windows GCC builds should use POSIX-threaded WinLibs UCRT (`winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`), matching CI and releases. Check `gcc -v` reports `Thread model: posix`. The MCF toolchain can mishandle thread-local storage teardown with worker threads and hang process shutdown.
 
-SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, OpenMP, host tools, vendors, targets, install, tests). Each vendor dependency in the `vendor/` directory is self-contained:
+SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, host tools, vendors, targets, install, tests). Application parallelism uses a `std::jthread` work queue (`src/common/thread_pool.*`); vendored libbsc/libsais OpenMP stays off by default. Each vendor dependency in the `vendor/` directory is self-contained:
 
 - Dependencies are extracted on-the-fly during CMake configuration.
 - Each major dependency (e.g., `libbsc`, `cloudflare_zlib`) has its own internal `CMakeLists.txt` managing its build logic.
@@ -114,7 +114,6 @@ The precompiled header (`src/pch.h`) includes stable, frequently-used headers:
 - Standard library containers (`<vector>`, `<string>`, `<array>`)
 - I/O utilities (`<iostream>`, `<fstream>`, `<iomanip>`)
 - File system and concurrency (`<filesystem>`, `<mutex>`, `<thread>`, `<atomic>`)
-- OpenMP (`<omp.h>`)
 
 When enabled, CMake compiles this header once and caches it, significantly reducing compile time on subsequent rebuilds. The improvement is especially noticeable after touching a few files or after clean configuration, where PCH cache is reused across translation units.
 

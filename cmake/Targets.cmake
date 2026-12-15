@@ -84,9 +84,6 @@ endfunction()
 
 function(spring_link_project_libraries target_name link_scope)
     target_link_libraries(${target_name} ${link_scope} ${spring_libs})
-    if(TARGET OpenMP::OpenMP_CXX)
-        target_link_libraries(${target_name} ${link_scope} OpenMP::OpenMP_CXX)
-    endif()
 endfunction()
 
 function(spring_link_windows_system_libraries target_name)
@@ -135,20 +132,7 @@ endif()
 # =============================================================================
 
 # Populated for install/copy even when some CRT pieces are statically linked.
-# OpenMP is often still a DLL on MinGW/ClangCL and must ship next to spring2.
 set(SPRING_RUNTIME_DLL_PATHS "")
-
-function(spring_library_implies_shared_dll lib_path out_var)
-    if(
-        lib_path MATCHES "\\.dll(\\.a)?$"
-        OR lib_path MATCHES "\\.so(\\.[0-9]+)*$"
-        OR lib_path MATCHES "\\.dylib$"
-    )
-        set(${out_var} TRUE PARENT_SCOPE)
-    else()
-        set(${out_var} FALSE PARENT_SCOPE)
-    endif()
-endfunction()
 
 function(spring_resolve_compiler_dll dll_name out_path)
     get_filename_component(_compiler_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
@@ -178,72 +162,11 @@ function(spring_resolve_compiler_dll dll_name out_path)
     set(${out_path} "" PARENT_SCOPE)
 endfunction()
 
-function(spring_resolve_openmp_runtime_dll out_path)
-    set(_openmp_candidates libgomp-1.dll libgomp.dll libomp.dll libomp-1.dll)
-
-    if(DEFINED OpenMP_CXX_LIB_NAMES)
-        foreach(_omp_name IN LISTS OpenMP_CXX_LIB_NAMES)
-            list(APPEND _openmp_candidates "lib${_omp_name}-1.dll")
-            list(APPEND _openmp_candidates "lib${_omp_name}.dll")
-            list(APPEND _openmp_candidates "${_omp_name}.dll")
-        endforeach()
-    endif()
-    list(REMOVE_DUPLICATES _openmp_candidates)
-
-    # Prefer locating the DLL beside a known OpenMP link library.
-    set(_omp_lib_hints "")
-    if(DEFINED SPRING_OPENMP_MANUAL_LIBRARY AND SPRING_OPENMP_MANUAL_LIBRARY)
-        list(APPEND _omp_lib_hints "${SPRING_OPENMP_MANUAL_LIBRARY}")
-    endif()
-    if(DEFINED OpenMP_CXX_LIBRARIES)
-        list(APPEND _omp_lib_hints ${OpenMP_CXX_LIBRARIES})
-    endif()
-    if(DEFINED OpenMP_omp_LIBRARY)
-        list(APPEND _omp_lib_hints "${OpenMP_omp_LIBRARY}")
-    endif()
-    if(DEFINED OpenMP_gomp_LIBRARY)
-        list(APPEND _omp_lib_hints "${OpenMP_gomp_LIBRARY}")
-    endif()
-
-    foreach(_hint IN LISTS _omp_lib_hints)
-        if(NOT _hint OR NOT EXISTS "${_hint}")
-            continue()
-        endif()
-        spring_library_implies_shared_dll("${_hint}" _hint_shared)
-        if(NOT _hint_shared AND NOT _hint MATCHES "\\.lib$")
-            # Static .a with no DLL dependency.
-            continue()
-        endif()
-        get_filename_component(_hint_dir "${_hint}" DIRECTORY)
-        foreach(_cand IN LISTS _openmp_candidates)
-            foreach(_subdir IN ITEMS "" "/../bin" "/bin")
-                set(_cand_path "${_hint_dir}${_subdir}/${_cand}")
-                if(EXISTS "${_cand_path}")
-                    file(REAL_PATH "${_cand_path}" _cand_real)
-                    set(${out_path} "${_cand_real}" PARENT_SCOPE)
-                    return()
-                endif()
-            endforeach()
-        endforeach()
-    endforeach()
-
-    foreach(_candidate IN LISTS _openmp_candidates)
-        spring_resolve_compiler_dll("${_candidate}" _resolved)
-        if(_resolved)
-            set(${out_path} "${_resolved}" PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
-
-    set(${out_path} "" PARENT_SCOPE)
-endfunction()
-
 if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     if(SPRING_STATIC_RUNTIMES)
         message(NOTICE "SPRING: linking libgcc/libstdc++ statically")
         # Match the option text: static libgcc/libstdc++, not a fully static
-        # binary (-static). OpenMP may still be a DLL on shared MinGW toolchains;
-        # that DLL is resolved and bundled below when present.
+        # binary (-static).
         target_link_options(
             spring2
             PRIVATE
@@ -264,52 +187,6 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
                 message(NOTICE "SPRING: runtime DLL ${_dll} not found for bundling")
             endif()
         endforeach()
-    endif()
-endif()
-
-if(WIN32 AND NOT SPRING_DISABLE_OPENMP)
-    # Detect whether OpenMP was linked as a static archive (.a) or needs a DLL.
-    set(_spring_openmp_needs_dll FALSE)
-    set(_spring_openmp_link_libs "")
-    if(DEFINED SPRING_OPENMP_MANUAL_LIBRARY AND SPRING_OPENMP_MANUAL_LIBRARY)
-        list(APPEND _spring_openmp_link_libs "${SPRING_OPENMP_MANUAL_LIBRARY}")
-    endif()
-    if(DEFINED OpenMP_gomp_LIBRARY)
-        list(APPEND _spring_openmp_link_libs "${OpenMP_gomp_LIBRARY}")
-    endif()
-    if(DEFINED OpenMP_omp_LIBRARY)
-        list(APPEND _spring_openmp_link_libs "${OpenMP_omp_LIBRARY}")
-    endif()
-    if(DEFINED OpenMP_CXX_LIBRARIES)
-        list(APPEND _spring_openmp_link_libs ${OpenMP_CXX_LIBRARIES})
-    endif()
-
-    if(_spring_openmp_link_libs)
-        foreach(_omp_lib IN LISTS _spring_openmp_link_libs)
-            spring_library_implies_shared_dll("${_omp_lib}" _omp_shared)
-            if(_omp_shared OR _omp_lib MATCHES "\\.lib$")
-                set(_spring_openmp_needs_dll TRUE)
-                break()
-            endif()
-        endforeach()
-    else()
-        # No library metadata (unusual); try to find a DLL anyway for bundling.
-        set(_spring_openmp_needs_dll TRUE)
-    endif()
-
-    if(_spring_openmp_needs_dll)
-        spring_resolve_openmp_runtime_dll(_resolved_openmp_runtime)
-        if(_resolved_openmp_runtime)
-            list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_openmp_runtime}")
-            message(NOTICE "SPRING: bundling OpenMP runtime ${_resolved_openmp_runtime}")
-        else()
-            message(
-                WARNING
-                "SPRING: OpenMP appears to require a shared runtime DLL, but none was found for bundling"
-            )
-        endif()
-    else()
-        message(NOTICE "SPRING: OpenMP linked as a static archive; no OpenMP DLL to bundle")
     endif()
 endif()
 

@@ -1,7 +1,5 @@
 #include "integration_test_support.h"
-
 #include "common/io_utils.h"
-
 #include <archive.h>
 #include <archive_entry.h>
 #include <atomic>

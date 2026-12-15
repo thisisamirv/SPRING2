@@ -2,7 +2,6 @@
 // and grouped index identifier reconstruction.
 
 #include "assay_sc_rna.h"
-
 #include <stdexcept>
 #include <string_view>
 

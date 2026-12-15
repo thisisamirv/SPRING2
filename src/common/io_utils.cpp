@@ -9,6 +9,7 @@
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -802,8 +803,8 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     // fewer threads than requested (e.g. ClangCL/libomp on Windows).  Each
     // iteration writes to a distinct compressed[tid] slot (thread-safe).
     std::string parallel_error;
-#pragma omp parallel for num_threads(num_thr) schedule(static, 1)
-    for (int tid = 0; tid < num_thr; ++tid) {
+    std::mutex error_mutex;
+    parallel_for(0, num_thr, num_thr, [&](int64_t tid) {
       try {
         // Declare local (not thread_local) to avoid TLS initialization issues
         // with LLVM libomp worker threads under ClangCL.
@@ -815,21 +816,18 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                                    fasta_line_segments);
         compressed[tid] = gzip_compress_string(local_buf, compression_level);
       } catch (const std::exception &ex) {
-#pragma omp critical(spring_write_fastq_gzip_error)
-        {
-          if (parallel_error.empty()) {
-            parallel_error = ex.what();
-          }
+        std::lock_guard<std::mutex> lock(error_mutex);
+        if (parallel_error.empty()) {
+          parallel_error = ex.what();
         }
+
       } catch (...) {
-#pragma omp critical(spring_write_fastq_gzip_error)
-        {
-          if (parallel_error.empty()) {
-            parallel_error = "Unknown gzip FASTQ compression failure.";
-          }
+        std::lock_guard<std::mutex> lock(error_mutex);
+        if (parallel_error.empty()) {
+          parallel_error = "Unknown gzip FASTQ compression failure.";
         }
       }
-    }
+    });
     if (!parallel_error.empty()) {
       throw std::runtime_error(parallel_error);
     }
@@ -884,8 +882,8 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
   // Use parallel for so every iteration executes even when OMP creates
   // fewer threads than requested (e.g. ClangCL/libomp on Windows).
   std::string parallel_error;
-#pragma omp parallel for num_threads(num_thr) schedule(static, 1)
-  for (int tid = 0; tid < num_thr; ++tid) {
+  std::mutex error_mutex;
+  parallel_for(0, num_thr, num_thr, [&](int64_t tid) {
     try {
       // Declare local (not thread_local) to avoid TLS initialization issues
       // with LLVM libomp worker threads under ClangCL.
@@ -896,21 +894,18 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
                                  quality_header_has_id);
       bgzf_blocks[tid] = bgzf_compress_buffer(local_buf, compression_level);
     } catch (const std::exception &ex) {
-#pragma omp critical(spring_write_fastq_bgzf_error)
-      {
-        if (parallel_error.empty()) {
-          parallel_error = ex.what();
-        }
+      std::lock_guard<std::mutex> lock(error_mutex);
+      if (parallel_error.empty()) {
+        parallel_error = ex.what();
       }
+
     } catch (...) {
-#pragma omp critical(spring_write_fastq_bgzf_error)
-      {
-        if (parallel_error.empty()) {
-          parallel_error = "Unknown BGZF FASTQ compression failure.";
-        }
+      std::lock_guard<std::mutex> lock(error_mutex);
+      if (parallel_error.empty()) {
+        parallel_error = "Unknown BGZF FASTQ compression failure.";
       }
     }
-  }
+  });
   if (!parallel_error.empty()) {
     throw std::runtime_error(parallel_error);
   }

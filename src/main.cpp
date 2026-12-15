@@ -40,7 +40,7 @@
 namespace {
 
 constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
-// Hard ceiling for --threads; prevents accidental OpenMP/worker blowups.
+// Hard ceiling for --threads; prevents accidental worker blowups.
 constexpr int kMaxNumThreads = 512;
 
 int default_num_threads() {

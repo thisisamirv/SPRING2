@@ -6,7 +6,6 @@
 
 #include "assay_detector.h"
 #include "params.h"
-
 #include <cstdint>
 #include <string>
 

@@ -3,7 +3,6 @@
 
 #include "assay_rna.h"
 #include "dna_utils.h"
-
 #include <limits>
 #include <stdexcept>
 #include <string>

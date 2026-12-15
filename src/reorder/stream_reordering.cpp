@@ -1,6 +1,11 @@
 // Writes reordered alignment-related streams, unaligned payloads, and per-block
 // compressed outputs that become part of the final Spring archive.
 
+#include "stream_reordering.h"
+#include "libbsc/libbsc.h"
+#include "params.h"
+#include "progress.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -9,17 +14,11 @@
 #include <istream>
 #include <limits>
 #include <mutex>
-#include <omp.h>
 #include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#include "libbsc/libbsc.h"
-#include "params.h"
-#include "progress.h"
-#include "stream_reordering.h"
 
 namespace spring {
 
@@ -381,13 +380,12 @@ void decode_unaligned_reads(const std::vector<char> &encoded,
 
   decoded_chars.assign(decoded_total, 0);
 
-#pragma omp parallel for schedule(static)
-  for (size_t read_index = 0; read_index < expected_read_count; ++read_index) {
+  parallel_for(0, expected_read_count, [&](int64_t read_index) {
     const uint16_t read_length = decoded_lengths[read_index];
     const char *encoded_read = encoded.data() + encoded_offsets[read_index];
     char *decoded_read = decoded_chars.data() + decoded_offsets[read_index];
     std::memcpy(decoded_read, encoded_read, read_length);
-  }
+  });
 }
 
 void write_noise_for_read(std::vector<char> &noise_output,
@@ -697,208 +695,227 @@ rebuild_stream_blocks(const compression_params &cp,
   auto *const rebuild_errors_data = rebuild_errors.data();
   auto *const block_members_data = block_members.data();
 
-#pragma omp parallel for schedule(dynamic)
-  for (int64_t block_index = 0;
-       block_index < static_cast<int64_t>(output_blocks); ++block_index) {
-    try {
-      const block_range current_block = block_read_range(
-          static_cast<uint64_t>(block_index), num_reads_per_block, read_limit);
-      const uint32_t reads_in_block =
-          static_cast<uint32_t>(current_block.end - current_block.begin);
-      const std::string scratch_path =
-          stream_scratch_block_path(scratch_root_dir, block_index);
+  parallel_for(
+      0, static_cast<int64_t>(output_blocks), cp.encoding.num_thr,
+      [&](int64_t block_index) {
+        try {
+          const block_range current_block =
+              block_read_range(static_cast<uint64_t>(block_index),
+                               num_reads_per_block, read_limit);
+          const uint32_t reads_in_block =
+              static_cast<uint32_t>(current_block.end - current_block.begin);
+          const std::string scratch_path =
+              stream_scratch_block_path(scratch_root_dir, block_index);
 
-      // The block bytes come from the in-RAM scatter buffer when it fit in the
-      // budget, otherwise from the spilled scratch file. Both share the same
-      // record layout and are parsed through span_streambuf.
-      std::string block_bytes =
-          in_ram_blocks != nullptr
-              ? std::move((*in_ram_blocks)[static_cast<size_t>(block_index)])
-              : read_scratch_block_bytes(scratch_path);
+          // The block bytes come from the in-RAM scatter buffer when it fit in
+          // the budget, otherwise from the spilled scratch file. Both share the
+          // same record layout and are parsed through span_streambuf.
+          std::string block_bytes =
+              in_ram_blocks != nullptr
+                  ? std::move(
+                        (*in_ram_blocks)[static_cast<size_t>(block_index)])
+                  : read_scratch_block_bytes(scratch_path);
 
-      output_block_buffers block_buffers;
-      uint64_t previous_position = 0;
-      if (!paired_end) {
-        std::vector<staged_read_state> states(reads_in_block);
-        span_streambuf block_sb(block_bytes.data(), block_bytes.size());
-        std::istream input(&block_sb);
-        if (!block_bytes.empty()) {
-          while (input.peek() != EOF) {
-            staged_stream_record_header header{};
-            input.read(reinterpret_cast<char *>(&header), sizeof(header));
-            if (!input) {
-              throw std::runtime_error("Corruption in stream scratch block '" +
-                                       scratch_path + "'.");
-            }
-            if (header.relative_slot >= reads_in_block) {
-              throw std::runtime_error("Corruption in stream scratch block: "
-                                       "relative slot out of range.");
-            }
-            staged_read_state &state = states[header.relative_slot];
-            state.present = true;
-            state.aligned = (header.flags & 0x1) != 0;
-            state.read_length = header.read_length;
-            state.orientation = header.orientation;
-            state.position = header.position;
-            if (state.aligned) {
-              state.noise_codes.assign(header.noise_count, '\0');
-              if (header.noise_count != 0) {
-                input.read(state.noise_codes.data(),
-                           static_cast<std::streamsize>(header.noise_count));
-                state.noise_positions.resize(header.noise_count);
-                input.read(
-                    reinterpret_cast<char *>(state.noise_positions.data()),
-                    static_cast<std::streamsize>(header.noise_count *
-                                                 sizeof(uint16_t)));
-              }
-            } else {
-              state.unaligned_bytes.assign(header.read_length, '\0');
-              if (header.read_length != 0) {
-                input.read(state.unaligned_bytes.data(),
-                           static_cast<std::streamsize>(header.read_length));
-              }
-            }
-            if (!input) {
-              throw std::runtime_error("Corruption in stream scratch block '" +
-                                       scratch_path + "'.");
-            }
-          }
-        }
-
-        for (uint32_t slot = 0; slot < reads_in_block; ++slot) {
-          const staged_read_state &state = states[slot];
-          if (!state.present) {
-            throw std::runtime_error(
-                "Missing single-end read state in stream scratch block.");
-          }
-          append_binary(block_buffers.read_length_bytes, state.read_length);
-          if (state.aligned) {
-            block_buffers.flag_bytes.push_back('0');
-            block_buffers.orientation_bytes.push_back(state.orientation);
-            write_aligned_position(block_buffers.position_bytes, preserve_order,
-                                   slot == 0, state.position,
-                                   previous_position);
-            write_noise_for_state(block_buffers.noise_bytes,
-                                  block_buffers.noise_position_bytes, state);
-          } else {
-            block_buffers.flag_bytes.push_back('2');
-            write_unaligned_state(block_buffers.unaligned_bytes, state);
-          }
-        }
-      } else {
-        std::vector<staged_pair_slot_state> states(reads_in_block);
-        span_streambuf block_sb(block_bytes.data(), block_bytes.size());
-        std::istream input(&block_sb);
-        if (!block_bytes.empty()) {
-          while (input.peek() != EOF) {
-            staged_stream_record_header header{};
-            input.read(reinterpret_cast<char *>(&header), sizeof(header));
-            if (!input) {
-              throw std::runtime_error("Corruption in stream scratch block '" +
-                                       scratch_path + "'.");
-            }
-            if (header.relative_slot >= reads_in_block) {
-              throw std::runtime_error("Corruption in stream scratch block: "
-                                       "relative slot out of range.");
-            }
-            staged_read_state &state =
-                (header.flags & 0x2) != 0 ? states[header.relative_slot].read_2
-                                          : states[header.relative_slot].read_1;
-            state.present = true;
-            state.aligned = (header.flags & 0x1) != 0;
-            state.read_length = header.read_length;
-            state.orientation = header.orientation;
-            state.position = header.position;
-            if (state.aligned) {
-              state.noise_codes.assign(header.noise_count, '\0');
-              if (header.noise_count != 0) {
-                input.read(state.noise_codes.data(),
-                           static_cast<std::streamsize>(header.noise_count));
-                state.noise_positions.resize(header.noise_count);
-                input.read(
-                    reinterpret_cast<char *>(state.noise_positions.data()),
-                    static_cast<std::streamsize>(header.noise_count *
-                                                 sizeof(uint16_t)));
-              }
-            } else {
-              state.unaligned_bytes.assign(header.read_length, '\0');
-              if (header.read_length != 0) {
-                input.read(state.unaligned_bytes.data(),
-                           static_cast<std::streamsize>(header.read_length));
+          output_block_buffers block_buffers;
+          uint64_t previous_position = 0;
+          if (!paired_end) {
+            std::vector<staged_read_state> states(reads_in_block);
+            span_streambuf block_sb(block_bytes.data(), block_bytes.size());
+            std::istream input(&block_sb);
+            if (!block_bytes.empty()) {
+              while (input.peek() != EOF) {
+                staged_stream_record_header header{};
+                input.read(reinterpret_cast<char *>(&header), sizeof(header));
+                if (!input) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block '" + scratch_path +
+                      "'.");
+                }
+                if (header.relative_slot >= reads_in_block) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block: "
+                      "relative slot out of range.");
+                }
+                staged_read_state &state = states[header.relative_slot];
+                state.present = true;
+                state.aligned = (header.flags & 0x1) != 0;
+                state.read_length = header.read_length;
+                state.orientation = header.orientation;
+                state.position = header.position;
+                if (state.aligned) {
+                  state.noise_codes.assign(header.noise_count, '\0');
+                  if (header.noise_count != 0) {
+                    input.read(
+                        state.noise_codes.data(),
+                        static_cast<std::streamsize>(header.noise_count));
+                    state.noise_positions.resize(header.noise_count);
+                    input.read(
+                        reinterpret_cast<char *>(state.noise_positions.data()),
+                        static_cast<std::streamsize>(header.noise_count *
+                                                     sizeof(uint16_t)));
+                  }
+                } else {
+                  state.unaligned_bytes.assign(header.read_length, '\0');
+                  if (header.read_length != 0) {
+                    input.read(
+                        state.unaligned_bytes.data(),
+                        static_cast<std::streamsize>(header.read_length));
+                  }
+                }
+                if (!input) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block '" + scratch_path +
+                      "'.");
+                }
               }
             }
-            if (!input) {
-              throw std::runtime_error("Corruption in stream scratch block '" +
-                                       scratch_path + "'.");
-            }
-          }
-        }
 
-        for (uint32_t slot = 0; slot < reads_in_block; ++slot) {
-          const staged_read_state &read_1 = states[slot].read_1;
-          const staged_read_state &read_2 = states[slot].read_2;
-          if (!read_1.present || !read_2.present) {
-            throw std::runtime_error(
-                "Missing paired-end read state in stream scratch block.");
-          }
-          append_binary(block_buffers.read_length_bytes, read_1.read_length);
-          append_binary(block_buffers.read_length_bytes, read_2.read_length);
-          const int64_t mate_position_delta =
-              static_cast<int64_t>(read_2.position) -
-              static_cast<int64_t>(read_1.position);
-          int read_flag = 2;
-          if (read_1.aligned && read_2.aligned && mate_position_delta >= 0 &&
-              mate_position_delta < 32767) {
-            read_flag = 0;
-          } else if (read_1.aligned && read_2.aligned) {
-            read_flag = 1;
-          } else if (read_1.aligned && !read_2.aligned) {
-            read_flag = 3;
-          } else if (!read_1.aligned && read_2.aligned) {
-            read_flag = 4;
-          }
-
-          block_buffers.flag_bytes.push_back(
-              static_cast<char>('0' + read_flag));
-          if (read_flag == 0) {
-            append_binary(block_buffers.mate_position_bytes,
-                          static_cast<int16_t>(mate_position_delta));
-            block_buffers.mate_orientation_bytes.push_back(
-                read_1.orientation != read_2.orientation ? '0' : '1');
-          }
-          if (read_flag == 0 || read_flag == 1 || read_flag == 3) {
-            write_aligned_position(block_buffers.position_bytes, preserve_order,
-                                   slot == 0, read_1.position,
-                                   previous_position);
-            write_noise_for_state(block_buffers.noise_bytes,
-                                  block_buffers.noise_position_bytes, read_1);
-            block_buffers.orientation_bytes.push_back(read_1.orientation);
-          } else {
-            write_unaligned_state(block_buffers.unaligned_bytes, read_1);
-          }
-
-          if (read_flag == 0 || read_flag == 1 || read_flag == 4) {
-            write_noise_for_state(block_buffers.noise_bytes,
-                                  block_buffers.noise_position_bytes, read_2);
-            if (read_flag == 1 || read_flag == 4) {
-              append_binary(block_buffers.position_bytes, read_2.position);
-              block_buffers.orientation_bytes.push_back(read_2.orientation);
+            for (uint32_t slot = 0; slot < reads_in_block; ++slot) {
+              const staged_read_state &state = states[slot];
+              if (!state.present) {
+                throw std::runtime_error(
+                    "Missing single-end read state in stream scratch block.");
+              }
+              append_binary(block_buffers.read_length_bytes, state.read_length);
+              if (state.aligned) {
+                block_buffers.flag_bytes.push_back('0');
+                block_buffers.orientation_bytes.push_back(state.orientation);
+                write_aligned_position(block_buffers.position_bytes,
+                                       preserve_order, slot == 0,
+                                       state.position, previous_position);
+                write_noise_for_state(block_buffers.noise_bytes,
+                                      block_buffers.noise_position_bytes,
+                                      state);
+              } else {
+                block_buffers.flag_bytes.push_back('2');
+                write_unaligned_state(block_buffers.unaligned_bytes, state);
+              }
             }
           } else {
-            write_unaligned_state(block_buffers.unaligned_bytes, read_2);
-          }
-        }
-      }
+            std::vector<staged_pair_slot_state> states(reads_in_block);
+            span_streambuf block_sb(block_bytes.data(), block_bytes.size());
+            std::istream input(&block_sb);
+            if (!block_bytes.empty()) {
+              while (input.peek() != EOF) {
+                staged_stream_record_header header{};
+                input.read(reinterpret_cast<char *>(&header), sizeof(header));
+                if (!input) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block '" + scratch_path +
+                      "'.");
+                }
+                if (header.relative_slot >= reads_in_block) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block: "
+                      "relative slot out of range.");
+                }
+                staged_read_state &state =
+                    (header.flags & 0x2) != 0
+                        ? states[header.relative_slot].read_2
+                        : states[header.relative_slot].read_1;
+                state.present = true;
+                state.aligned = (header.flags & 0x1) != 0;
+                state.read_length = header.read_length;
+                state.orientation = header.orientation;
+                state.position = header.position;
+                if (state.aligned) {
+                  state.noise_codes.assign(header.noise_count, '\0');
+                  if (header.noise_count != 0) {
+                    input.read(
+                        state.noise_codes.data(),
+                        static_cast<std::streamsize>(header.noise_count));
+                    state.noise_positions.resize(header.noise_count);
+                    input.read(
+                        reinterpret_cast<char *>(state.noise_positions.data()),
+                        static_cast<std::streamsize>(header.noise_count *
+                                                     sizeof(uint16_t)));
+                  }
+                } else {
+                  state.unaligned_bytes.assign(header.read_length, '\0');
+                  if (header.read_length != 0) {
+                    input.read(
+                        state.unaligned_bytes.data(),
+                        static_cast<std::streamsize>(header.read_length));
+                  }
+                }
+                if (!input) {
+                  throw std::runtime_error(
+                      "Corruption in stream scratch block '" + scratch_path +
+                      "'.");
+                }
+              }
+            }
 
-      block_members_data[static_cast<size_t>(block_index)] =
-          compress_output_block(block_buffers, paths, block_index, paired_end);
-    } catch (const std::exception &ex) {
-      rebuild_errors_data[static_cast<size_t>(block_index)] = ex.what();
-    } catch (...) {
-      rebuild_errors_data[static_cast<size_t>(block_index)] =
-          "unknown stream rebuild failure";
-    }
-  }
+            for (uint32_t slot = 0; slot < reads_in_block; ++slot) {
+              const staged_read_state &read_1 = states[slot].read_1;
+              const staged_read_state &read_2 = states[slot].read_2;
+              if (!read_1.present || !read_2.present) {
+                throw std::runtime_error(
+                    "Missing paired-end read state in stream scratch block.");
+              }
+              append_binary(block_buffers.read_length_bytes,
+                            read_1.read_length);
+              append_binary(block_buffers.read_length_bytes,
+                            read_2.read_length);
+              const int64_t mate_position_delta =
+                  static_cast<int64_t>(read_2.position) -
+                  static_cast<int64_t>(read_1.position);
+              int read_flag = 2;
+              if (read_1.aligned && read_2.aligned &&
+                  mate_position_delta >= 0 && mate_position_delta < 32767) {
+                read_flag = 0;
+              } else if (read_1.aligned && read_2.aligned) {
+                read_flag = 1;
+              } else if (read_1.aligned && !read_2.aligned) {
+                read_flag = 3;
+              } else if (!read_1.aligned && read_2.aligned) {
+                read_flag = 4;
+              }
+
+              block_buffers.flag_bytes.push_back(
+                  static_cast<char>('0' + read_flag));
+              if (read_flag == 0) {
+                append_binary(block_buffers.mate_position_bytes,
+                              static_cast<int16_t>(mate_position_delta));
+                block_buffers.mate_orientation_bytes.push_back(
+                    read_1.orientation != read_2.orientation ? '0' : '1');
+              }
+              if (read_flag == 0 || read_flag == 1 || read_flag == 3) {
+                write_aligned_position(block_buffers.position_bytes,
+                                       preserve_order, slot == 0,
+                                       read_1.position, previous_position);
+                write_noise_for_state(block_buffers.noise_bytes,
+                                      block_buffers.noise_position_bytes,
+                                      read_1);
+                block_buffers.orientation_bytes.push_back(read_1.orientation);
+              } else {
+                write_unaligned_state(block_buffers.unaligned_bytes, read_1);
+              }
+
+              if (read_flag == 0 || read_flag == 1 || read_flag == 4) {
+                write_noise_for_state(block_buffers.noise_bytes,
+                                      block_buffers.noise_position_bytes,
+                                      read_2);
+                if (read_flag == 1 || read_flag == 4) {
+                  append_binary(block_buffers.position_bytes, read_2.position);
+                  block_buffers.orientation_bytes.push_back(read_2.orientation);
+                }
+              } else {
+                write_unaligned_state(block_buffers.unaligned_bytes, read_2);
+              }
+            }
+          }
+
+          block_members_data[static_cast<size_t>(block_index)] =
+              compress_output_block(block_buffers, paths, block_index,
+                                    paired_end);
+        } catch (const std::exception &ex) {
+          rebuild_errors_data[static_cast<size_t>(block_index)] = ex.what();
+        } catch (...) {
+          rebuild_errors_data[static_cast<size_t>(block_index)] =
+              "unknown stream rebuild failure";
+        }
+      });
 
   {
     std::string rebuild_error;
@@ -1126,13 +1143,6 @@ reorder_compress_streams(const compression_params &cp,
     aligned_flags[read_order] = false;
   }
 
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(num_thr);
   const uint32_t num_reads_per_block = cp.encoding.num_reads_per_block;
   const uint64_t read_limit = paired_end ? half_read_count : num_reads;
   const uint64_t output_blocks =
@@ -1151,130 +1161,134 @@ reorder_compress_streams(const compression_params &cp,
   auto *const block_members_data = block_members.data();
   auto *const block_errors_data = block_errors.data();
 
-  // Use parallel for so every output block is processed even when
-  // ClangCL/libomp on Windows creates fewer threads than requested inside
-  // a bare #pragma omp parallel region that strides by requested num_thr.
-#pragma omp parallel for schedule(static, 1) num_threads(num_thr)
-  for (int64_t block_num_i = 0;
-       block_num_i < static_cast<int64_t>(output_blocks); ++block_num_i) {
-    try {
-      const uint64_t block_num = static_cast<uint64_t>(block_num_i);
-      const block_range current_block =
-          block_read_range(block_num, num_reads_per_block, read_limit);
-      if (!current_block.valid) {
-        continue;
-      }
-
-      output_block_buffers block_buffers;
-      uint64_t previous_position = 0;
-      for (uint64_t read_index = current_block.begin;
-           read_index < current_block.end; read_index++) {
-        if (!paired_end) {
-          append_binary(block_buffers.read_length_bytes,
-                        read_lengths_by_read[read_index]);
-          if (aligned_flags[read_index]) {
-            block_buffers.flag_bytes.push_back('0');
-            block_buffers.orientation_bytes.push_back(
-                orientation_by_read[read_index]);
-            write_aligned_position(block_buffers.position_bytes, preserve_order,
-                                   read_index == current_block.begin,
-                                   position_by_read[read_index],
-                                   previous_position);
-            write_noise_for_read(
-                block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-                noise_codes, noise_positions, noise_offset_by_read,
-                noise_count_by_read, read_index);
-          } else {
-            block_buffers.flag_bytes.push_back('2');
-            write_unaligned_read(block_buffers.unaligned_bytes, unaligned_chars,
-                                 position_by_read, read_lengths_by_read,
-                                 read_index);
-          }
-        } else {
-          const uint64_t mate_read_index = half_read_count + read_index;
-          append_binary(block_buffers.read_length_bytes,
-                        read_lengths_by_read[read_index]);
-          append_binary(block_buffers.read_length_bytes,
-                        read_lengths_by_read[mate_read_index]);
-          const int64_t mate_position_delta =
-              static_cast<int64_t>(position_by_read[mate_read_index]) -
-              static_cast<int64_t>(position_by_read[read_index]);
-          int read_flag = 2;
-          if (aligned_flags[read_index] && aligned_flags[mate_read_index] &&
-              mate_position_delta >= 0 && mate_position_delta < 32767) {
-            read_flag = 0;
-          } else if (aligned_flags[read_index] &&
-                     aligned_flags[mate_read_index]) {
-            read_flag = 1;
-          } else if (!aligned_flags[read_index] &&
-                     !aligned_flags[mate_read_index]) {
-            read_flag = 2;
-          } else if (aligned_flags[read_index] &&
-                     !aligned_flags[mate_read_index]) {
-            read_flag = 3;
-          } else if (!aligned_flags[read_index] &&
-                     aligned_flags[mate_read_index]) {
-            read_flag = 4;
-          }
-
-          block_buffers.flag_bytes.push_back(
-              static_cast<char>('0' + read_flag));
-          if (read_flag == 0) {
-            const int16_t mate_position_delta_16 =
-                static_cast<int16_t>(mate_position_delta);
-            append_binary(block_buffers.mate_position_bytes,
-                          mate_position_delta_16);
-            block_buffers.mate_orientation_bytes.push_back(
-                orientation_by_read[read_index] !=
-                        orientation_by_read[mate_read_index]
-                    ? '0'
-                    : '1');
-          }
-          if (read_flag == 0 || read_flag == 1 || read_flag == 3) {
-            write_aligned_position(block_buffers.position_bytes, preserve_order,
-                                   read_index == current_block.begin,
-                                   position_by_read[read_index],
-                                   previous_position);
-            write_noise_for_read(
-                block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-                noise_codes, noise_positions, noise_offset_by_read,
-                noise_count_by_read, read_index);
-            block_buffers.orientation_bytes.push_back(
-                orientation_by_read[read_index]);
-          } else {
-            write_unaligned_read(block_buffers.unaligned_bytes, unaligned_chars,
-                                 position_by_read, read_lengths_by_read,
-                                 read_index);
-          }
-
-          if (read_flag == 0 || read_flag == 1 || read_flag == 4) {
-            write_noise_for_read(
-                block_buffers.noise_bytes, block_buffers.noise_position_bytes,
-                noise_codes, noise_positions, noise_offset_by_read,
-                noise_count_by_read, mate_read_index);
-            if (read_flag == 1 || read_flag == 4) {
-              append_binary(block_buffers.position_bytes,
-                            position_by_read[mate_read_index]);
-              block_buffers.orientation_bytes.push_back(
-                  orientation_by_read[mate_read_index]);
+  parallel_for(
+      0, static_cast<int64_t>(output_blocks), num_thr,
+      [&](int64_t block_num_i) {
+        do {
+          try {
+            const uint64_t block_num = static_cast<uint64_t>(block_num_i);
+            const block_range current_block =
+                block_read_range(block_num, num_reads_per_block, read_limit);
+            if (!current_block.valid) {
+              continue;
             }
-          } else {
-            write_unaligned_read(block_buffers.unaligned_bytes, unaligned_chars,
-                                 position_by_read, read_lengths_by_read,
-                                 mate_read_index);
-          }
-        }
-      }
 
-      block_members_data[static_cast<size_t>(block_num)] =
-          compress_output_block(block_buffers, paths, block_num, paired_end);
-    } catch (const std::exception &ex) {
-      block_errors_data[static_cast<size_t>(block_num_i)] = ex.what();
-    } catch (...) {
-      block_errors_data[static_cast<size_t>(block_num_i)] =
-          "unknown stream compress failure";
-    }
-  }
+            output_block_buffers block_buffers;
+            uint64_t previous_position = 0;
+            for (uint64_t read_index = current_block.begin;
+                 read_index < current_block.end; read_index++) {
+              if (!paired_end) {
+                append_binary(block_buffers.read_length_bytes,
+                              read_lengths_by_read[read_index]);
+                if (aligned_flags[read_index]) {
+                  block_buffers.flag_bytes.push_back('0');
+                  block_buffers.orientation_bytes.push_back(
+                      orientation_by_read[read_index]);
+                  write_aligned_position(
+                      block_buffers.position_bytes, preserve_order,
+                      read_index == current_block.begin,
+                      position_by_read[read_index], previous_position);
+                  write_noise_for_read(block_buffers.noise_bytes,
+                                       block_buffers.noise_position_bytes,
+                                       noise_codes, noise_positions,
+                                       noise_offset_by_read,
+                                       noise_count_by_read, read_index);
+                } else {
+                  block_buffers.flag_bytes.push_back('2');
+                  write_unaligned_read(block_buffers.unaligned_bytes,
+                                       unaligned_chars, position_by_read,
+                                       read_lengths_by_read, read_index);
+                }
+              } else {
+                const uint64_t mate_read_index = half_read_count + read_index;
+                append_binary(block_buffers.read_length_bytes,
+                              read_lengths_by_read[read_index]);
+                append_binary(block_buffers.read_length_bytes,
+                              read_lengths_by_read[mate_read_index]);
+                const int64_t mate_position_delta =
+                    static_cast<int64_t>(position_by_read[mate_read_index]) -
+                    static_cast<int64_t>(position_by_read[read_index]);
+                int read_flag = 2;
+                if (aligned_flags[read_index] &&
+                    aligned_flags[mate_read_index] &&
+                    mate_position_delta >= 0 && mate_position_delta < 32767) {
+                  read_flag = 0;
+                } else if (aligned_flags[read_index] &&
+                           aligned_flags[mate_read_index]) {
+                  read_flag = 1;
+                } else if (!aligned_flags[read_index] &&
+                           !aligned_flags[mate_read_index]) {
+                  read_flag = 2;
+                } else if (aligned_flags[read_index] &&
+                           !aligned_flags[mate_read_index]) {
+                  read_flag = 3;
+                } else if (!aligned_flags[read_index] &&
+                           aligned_flags[mate_read_index]) {
+                  read_flag = 4;
+                }
+
+                block_buffers.flag_bytes.push_back(
+                    static_cast<char>('0' + read_flag));
+                if (read_flag == 0) {
+                  const int16_t mate_position_delta_16 =
+                      static_cast<int16_t>(mate_position_delta);
+                  append_binary(block_buffers.mate_position_bytes,
+                                mate_position_delta_16);
+                  block_buffers.mate_orientation_bytes.push_back(
+                      orientation_by_read[read_index] !=
+                              orientation_by_read[mate_read_index]
+                          ? '0'
+                          : '1');
+                }
+                if (read_flag == 0 || read_flag == 1 || read_flag == 3) {
+                  write_aligned_position(
+                      block_buffers.position_bytes, preserve_order,
+                      read_index == current_block.begin,
+                      position_by_read[read_index], previous_position);
+                  write_noise_for_read(block_buffers.noise_bytes,
+                                       block_buffers.noise_position_bytes,
+                                       noise_codes, noise_positions,
+                                       noise_offset_by_read,
+                                       noise_count_by_read, read_index);
+                  block_buffers.orientation_bytes.push_back(
+                      orientation_by_read[read_index]);
+                } else {
+                  write_unaligned_read(block_buffers.unaligned_bytes,
+                                       unaligned_chars, position_by_read,
+                                       read_lengths_by_read, read_index);
+                }
+
+                if (read_flag == 0 || read_flag == 1 || read_flag == 4) {
+                  write_noise_for_read(block_buffers.noise_bytes,
+                                       block_buffers.noise_position_bytes,
+                                       noise_codes, noise_positions,
+                                       noise_offset_by_read,
+                                       noise_count_by_read, mate_read_index);
+                  if (read_flag == 1 || read_flag == 4) {
+                    append_binary(block_buffers.position_bytes,
+                                  position_by_read[mate_read_index]);
+                    block_buffers.orientation_bytes.push_back(
+                        orientation_by_read[mate_read_index]);
+                  }
+                } else {
+                  write_unaligned_read(block_buffers.unaligned_bytes,
+                                       unaligned_chars, position_by_read,
+                                       read_lengths_by_read, mate_read_index);
+                }
+              }
+            }
+
+            block_members_data[static_cast<size_t>(block_num)] =
+                compress_output_block(block_buffers, paths, block_num,
+                                      paired_end);
+          } catch (const std::exception &ex) {
+            block_errors_data[static_cast<size_t>(block_num_i)] = ex.what();
+          } catch (...) {
+            block_errors_data[static_cast<size_t>(block_num_i)] =
+                "unknown stream compress failure";
+          }
+        } while (false);
+      });
 
   {
     std::string compress_errors;

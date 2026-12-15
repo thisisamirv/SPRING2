@@ -9,7 +9,6 @@
 #include "fs_utils.h"
 #include "params.h"
 #include "workflow_api.h"
-
 #include <chrono>
 #include <cstdint>
 #include <filesystem>

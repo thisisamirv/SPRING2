@@ -2,7 +2,6 @@
 // single-cell ATAC path can be tracked independently from bulk ATAC.
 
 #include "assay_sc_atac.h"
-
 #include "assay_atac.h"
 
 namespace spring {

@@ -2,10 +2,8 @@
 // num_reads_per_block validation, and noise-table initialization.
 
 #include "../support/doctest.h"
-
 #include "decompress_archive_io.h"
 #include "params.h"
-
 #include <array>
 #include <cstdint>
 #include <stdexcept>

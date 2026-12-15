@@ -1,5 +1,4 @@
 #include "integration_test_support.h"
-
 #include <filesystem>
 #include <fstream>
 

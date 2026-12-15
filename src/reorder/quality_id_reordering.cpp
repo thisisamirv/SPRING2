@@ -1,6 +1,13 @@
 // Reorders and compresses quality-value and identifier streams so they align
 // with Spring's reordered read layout before archive packaging.
 
+#include "quality_id_reordering.h"
+#include "core_utils.h"
+#include "io_utils.h"
+#include "params.h"
+#include "progress.h"
+#include "stream_reordering.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -8,19 +15,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <omp.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#include "core_utils.h"
-#include "io_utils.h"
-#include "params.h"
-#include "progress.h"
-#include "quality_id_reordering.h"
-#include "stream_reordering.h"
 
 namespace spring {
 
@@ -440,18 +439,6 @@ void compress_block_batch(
           : (batch_size + static_cast<uint64_t>(num_reads_per_block) - 1) /
                 static_cast<uint64_t>(num_reads_per_block);
   const uint64_t block_offset = batch.begin / num_reads_per_block;
-  // Use parallel for so every batch block is processed even when
-  // ClangCL/libomp on Windows creates fewer threads than requested inside
-  // a bare #pragma omp parallel region that strides by requested num_threads.
-  // omp_set_num_threads also keeps ClangCL from treating num_threads as unused
-  // (OpenMP clause references alone do not silence -Wunused-parameter).
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(num_threads);
 
   std::vector<std::string> block_errors(
       static_cast<size_t>(num_blocks_in_batch));
@@ -464,70 +451,71 @@ void compress_block_batch(
   auto *const id_block_sizes_data = id_block_sizes.data();
   auto *const reordered_strings_data = reordered_strings.data();
 
-#pragma omp parallel for schedule(static, 1) num_threads(num_threads)
-  for (int64_t block_index_i = 0;
-       block_index_i < static_cast<int64_t>(num_blocks_in_batch);
-       ++block_index_i) {
-    try {
-      const uint64_t block_index = static_cast<uint64_t>(block_index_i);
-      std::vector<uint32_t> read_lengths;
-      if (mode == reorder_compress_mode::quality)
-        read_lengths.resize(num_reads_per_block);
+  parallel_for(
+      0, static_cast<int64_t>(num_blocks_in_batch), num_threads,
+      [&](int64_t block_index_i) {
+        try {
+          const uint64_t block_index = static_cast<uint64_t>(block_index_i);
+          std::vector<uint32_t> read_lengths;
+          if (mode == reorder_compress_mode::quality)
+            read_lengths.resize(num_reads_per_block);
 
-      const uint64_t block_begin = block_index * num_reads_per_block;
-      uint64_t block_end = (block_index + 1) * num_reads_per_block;
-      if (block_end > batch_size)
-        block_end = batch_size;
+          const uint64_t block_begin = block_index * num_reads_per_block;
+          uint64_t block_end = (block_index + 1) * num_reads_per_block;
+          if (block_end > batch_size)
+            block_end = batch_size;
 
-      const uint32_t reads_in_block = block_read_count(block_begin, block_end);
-      const uint64_t global_block_idx = block_offset + block_index;
+          const uint32_t reads_in_block =
+              block_read_count(block_begin, block_end);
+          const uint64_t global_block_idx = block_offset + block_index;
 
-      if (mode == reorder_compress_mode::id) {
-        if (id_block_outputs_data != nullptr) {
-          id_block_outputs_data[block_index] = compress_id_block_bytes(
-              reordered_strings_data + block_begin, reads_in_block);
-          id_block_sizes_data[block_index] =
-              id_block_outputs_data[block_index].size();
-        } else {
-          block_outputs_data[block_index] = compress_id_block_bytes(
-              reordered_strings_data + block_begin, reads_in_block);
-          id_block_sizes_data[block_index] =
-              block_outputs_data[block_index].size();
+          if (mode == reorder_compress_mode::id) {
+            if (id_block_outputs_data != nullptr) {
+              id_block_outputs_data[block_index] = compress_id_block_bytes(
+                  reordered_strings_data + block_begin, reads_in_block);
+              id_block_sizes_data[block_index] =
+                  id_block_outputs_data[block_index].size();
+            } else {
+              block_outputs_data[block_index] = compress_id_block_bytes(
+                  reordered_strings_data + block_begin, reads_in_block);
+              id_block_sizes_data[block_index] =
+                  block_outputs_data[block_index].size();
+            }
+            if (global_block_idx >=
+                compression_params::ReadMetadata::kFileLenThrSize) {
+              throw std::runtime_error(
+                  std::string("Exceeded maximum supported block count (") +
+                  std::to_string(
+                      compression_params::ReadMetadata::kFileLenThrSize) +
+                  "). Increase array size in util.h.");
+            }
+            SPRING_LOG_DEBUG(
+                "block_id=id-block-" + std::to_string(global_block_idx) +
+                ", Compressed id block=" + std::to_string(global_block_idx) +
+                ", reads=" + std::to_string(reads_in_block) +
+                ", bytes=" + std::to_string(id_block_sizes_data[block_index]));
+          } else {
+            for (uint64_t read_offset = 0; read_offset < reads_in_block;
+                 read_offset++) {
+              read_lengths[read_offset] = static_cast<uint32_t>(
+                  reordered_strings_data[block_begin + read_offset].size());
+            }
+            block_outputs_data[block_index] = bsc_str_array_compress_bytes(
+                reordered_strings_data + block_begin, reads_in_block,
+                read_lengths.data());
+            SPRING_LOG_DEBUG("block_id=quality-block-" +
+                             std::to_string(global_block_idx) +
+                             ", Compressed quality block=" +
+                             std::to_string(global_block_idx) +
+                             ", reads=" + std::to_string(reads_in_block));
+          }
+        } catch (const std::exception &ex) {
+          block_errors_data[static_cast<size_t>(block_index_i)] = ex.what();
+        } catch (...) {
+          block_errors_data[static_cast<size_t>(block_index_i)] =
+              "unknown quality/id compress failure";
         }
-        if (global_block_idx >=
-            compression_params::ReadMetadata::kFileLenThrSize) {
-          throw std::runtime_error(
-              std::string("Exceeded maximum supported block count (") +
-              std::to_string(
-                  compression_params::ReadMetadata::kFileLenThrSize) +
-              "). Increase array size in util.h.");
-        }
-        SPRING_LOG_DEBUG(
-            "block_id=id-block-" + std::to_string(global_block_idx) +
-            ", Compressed id block=" + std::to_string(global_block_idx) +
-            ", reads=" + std::to_string(reads_in_block) +
-            ", bytes=" + std::to_string(id_block_sizes_data[block_index]));
-      } else {
-        for (uint64_t read_offset = 0; read_offset < reads_in_block;
-             read_offset++) {
-          read_lengths[read_offset] = static_cast<uint32_t>(
-              reordered_strings_data[block_begin + read_offset].size());
-        }
-        block_outputs_data[block_index] =
-            bsc_str_array_compress_bytes(reordered_strings_data + block_begin,
-                                         reads_in_block, read_lengths.data());
-        SPRING_LOG_DEBUG(
-            "block_id=quality-block-" + std::to_string(global_block_idx) +
-            ", Compressed quality block=" + std::to_string(global_block_idx) +
-            ", reads=" + std::to_string(reads_in_block));
-      }
-    } catch (const std::exception &ex) {
-      block_errors_data[static_cast<size_t>(block_index_i)] = ex.what();
-    } catch (...) {
-      block_errors_data[static_cast<size_t>(block_index_i)] =
-          "unknown quality/id compress failure";
-    }
-  }
+      });
 
   {
     std::string compress_errors;
@@ -841,14 +829,6 @@ reorder_compress_quality_id(const post_encode_side_stream_artifact &artifact,
                      std::to_string(reordered_positions.size()));
   }
 
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(num_thr);
-
   const uint32_t batch_size =
       compute_batch_size(num_reads, num_reads_per_block);
   if (batch_size == 0) {
@@ -1083,14 +1063,6 @@ std::unordered_map<std::string, std::string> reorder_compress_quality_id(
     generate_order_se_from_file(read_order_entries_path, reordered_positions,
                                 num_reads);
   }
-
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(num_thr);
 
   const uint32_t batch_size =
       compute_batch_size(num_reads, num_reads_per_block);

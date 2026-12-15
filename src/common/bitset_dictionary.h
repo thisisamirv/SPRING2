@@ -4,20 +4,6 @@
 #ifndef SPRING_BITSET_DICTIONARY_H_
 #define SPRING_BITSET_DICTIONARY_H_
 
-#include <algorithm>
-#include <atomic>
-#include <bitset>
-#include <chrono>
-#include <cstdint>
-#include <fstream>
-#include <iomanip>
-#include <memory>
-#include <omp.h>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <vector>
-
 #include "bucketers.hpp"
 #include "core_utils.h"
 #include "dna_utils.h"
@@ -26,6 +12,19 @@
 #include "parse_utils.h"
 #include "progress.h"
 #include "single_phf.hpp"
+#include "thread_pool.h"
+#include <algorithm>
+#include <atomic>
+#include <bitset>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace spring {
 
@@ -126,25 +125,20 @@ void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
   const char depleted1 = depleted_base_by_stream[1];
   std::bitset<bitset_size> *local_read_bits = read_bits;
   uint64_t *local_dictionary_keys = dictionary_keys;
-#pragma omp parallel for default(none)                                         \
-    shared(local_read_bits, local_dictionary_keys)                             \
-    firstprivate(local_index_mask, local_read_count, local_bits_per_base,      \
-                     local_start_base, local_stream0_read_count, depleted0,    \
-                     depleted1)
-  for (int64_t read_index = 0;
-       read_index < static_cast<int64_t>(local_read_count); read_index++) {
-    std::bitset<bitset_size> masked_read_bits =
-        local_read_bits[read_index] & local_index_mask;
-    uint64_t key =
-        (masked_read_bits >> (local_bits_per_base * local_start_base))
-            .to_ullong();
-    const char depleted_base =
-        static_cast<uint32_t>(read_index) < local_stream0_read_count
-            ? depleted0
-            : depleted1;
-    apply_bisulfite_depleted_key_mask(key, depleted_base);
-    local_dictionary_keys[read_index] = key;
-  }
+  parallel_for(
+      0, static_cast<int64_t>(local_read_count), [&](int64_t read_index) {
+        std::bitset<bitset_size> masked_read_bits =
+            local_read_bits[read_index] & local_index_mask;
+        uint64_t key =
+            (masked_read_bits >> (local_bits_per_base * local_start_base))
+                .to_ullong();
+        const char depleted_base =
+            static_cast<uint32_t>(read_index) < local_stream0_read_count
+                ? depleted0
+                : depleted1;
+        apply_bisulfite_depleted_key_mask(key, depleted_base);
+        local_dictionary_keys[read_index] = key;
+      });
 }
 
 inline uint32_t compact_dictionary_keys(uint64_t *dictionary_keys,
@@ -179,7 +173,7 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
   }
 
   const int chunk_count =
-      std::max(1, std::min<int>(omp_get_max_threads(), key_count));
+      std::max(1, std::min<int>(default_parallel_thread_count(), key_count));
   if (chunk_count == 1) {
     std::sort(dictionary_keys, dictionary_keys + key_count);
   } else {
@@ -193,8 +187,7 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
     chunk_boundaries[static_cast<size_t>(chunk_count)] = key_count;
     auto *const chunk_boundaries_data = chunk_boundaries.data();
 
-#pragma omp parallel for schedule(static)
-    for (int chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
+    parallel_for(0, chunk_count, [&](int64_t chunk_index) {
       const uint64_t begin =
           chunk_boundaries_data[static_cast<size_t>(chunk_index)];
       const uint64_t end =
@@ -202,15 +195,14 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
       if (begin < end) {
         std::sort(dictionary_keys + begin, dictionary_keys + end);
       }
-    }
+    });
 
     uint64_t *source_keys = dictionary_keys;
     uint64_t *destination_keys = scratch.data();
     for (int merge_width = 1; merge_width < chunk_count; merge_width *= 2) {
       const int merge_count =
           (chunk_count + 2 * merge_width - 1) / (2 * merge_width);
-#pragma omp parallel for schedule(static)
-      for (int merge_index = 0; merge_index < merge_count; ++merge_index) {
+      parallel_for(0, merge_count, [&](int64_t merge_index) {
         const int left_chunk = merge_index * 2 * merge_width;
         const int middle_chunk =
             std::min(left_chunk + merge_width, chunk_count);
@@ -229,7 +221,7 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
           merge_sorted_key_ranges(source_keys, destination_keys, left_begin,
                                   middle_end, right_end);
         }
-      }
+      });
       std::swap(source_keys, destination_keys);
     }
 
@@ -258,14 +250,10 @@ inline std::vector<uint64_t> compute_hash_values(const bbhashdict &dictionary,
   const bbhashdict *local_dictionary = &dictionary;
   const uint64_t *local_keys = keys;
   uint64_t *local_hash_values = hash_values.data();
-#pragma omp parallel for schedule(static) default(none)                        \
-    shared(local_dictionary, local_keys, local_hash_values)                    \
-    firstprivate(key_count)
-  for (int64_t key_index = 0; key_index < static_cast<int64_t>(key_count);
-       key_index++) {
+  parallel_for(0, static_cast<int64_t>(key_count), [&](int64_t key_index) {
     local_hash_values[key_index] =
         (*(local_dictionary->bphf))(local_keys[key_index]);
-  }
+  });
 
   for (uint32_t key_index = 0; key_index < key_count; key_index++) {
     if (hash_values[key_index] >= dictionary.numkeys) {
@@ -288,25 +276,24 @@ inline void count_bucket_sizes(bbhashdict &dictionary,
   // Atomic must target a scalar lvalue: unique_ptr::operator[] is a function
   // call and is not valid/reliable under ClangCL/libomp (heap corruption).
   uint32_t *const startpos_raw = dictionary.startpos.get();
-#pragma omp parallel for schedule(static) default(none)                        \
-    shared(local_dictionary, local_hash_values, startpos_raw)                  \
-    firstprivate(dict_index)
-  for (int64_t hash_index = 0;
-       hash_index < static_cast<int64_t>(local_hash_values->size());
-       hash_index++) {
-    const uint64_t current_hash = (*local_hash_values)[hash_index];
-    if (current_hash >= local_dictionary->numkeys) {
-      SPRING_LOG_DEBUG(
-          "block_id=dict-bucket-count:" + std::to_string(dict_index) +
-          ", hash out-of-range: expected_bytes=" +
-          std::to_string(local_dictionary->numkeys) +
-          ", actual_bytes=" + std::to_string(current_hash) +
-          ", index=" + std::to_string(hash_index));
-      continue;
-    }
-#pragma omp atomic update
-    startpos_raw[current_hash + 1]++;
-  }
+  parallel_for(
+      0, static_cast<int64_t>(local_hash_values->size()),
+      [&](int64_t hash_index) {
+        do {
+          const uint64_t current_hash = (*local_hash_values)[hash_index];
+          if (current_hash >= local_dictionary->numkeys) {
+            SPRING_LOG_DEBUG(
+                "block_id=dict-bucket-count:" + std::to_string(dict_index) +
+                ", hash out-of-range: expected_bytes=" +
+                std::to_string(local_dictionary->numkeys) +
+                ", actual_bytes=" + std::to_string(current_hash) +
+                ", index=" + std::to_string(hash_index));
+            continue;
+          }
+          std::atomic_ref<uint32_t>(startpos_raw[current_hash + 1])
+              .fetch_add(1, std::memory_order_relaxed);
+        } while (false);
+      });
 }
 
 inline void finalize_bucket_offsets(bbhashdict &dictionary) {
@@ -315,14 +302,11 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   uint32_t *const startpos_raw = dictionary.startpos.get();
   uint8_t *const empty_bin_data = dictionary.empty_bin.data();
 
-#pragma omp parallel for schedule(static) default(none)                        \
-    shared(local_dictionary, startpos_raw, empty_bin_data)
-  for (int64_t key_index = 0;
-       key_index < static_cast<int64_t>(local_dictionary->numkeys);
-       key_index++) {
-    if (startpos_raw[key_index + 1] == 0)
-      empty_bin_data[key_index] = 1;
-  }
+  parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
+               [&](int64_t key_index) {
+                 if (startpos_raw[key_index + 1] == 0)
+                   empty_bin_data[key_index] = 1;
+               });
 
   // Prefix-sum counts at startpos[1..numkeys] into cumulative ends. Must
   // include startpos[numkeys] so bucket_starts[numkeys] (used to sort the last
@@ -366,32 +350,30 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
   const std::vector<uint64_t> *local_hash_values = &hash_values;
   const std::vector<uint32_t> *local_eligible_read_ids = &eligible_read_ids;
 
-#pragma omp parallel for schedule(static) default(none)                        \
-    shared(local_dictionary, local_hash_values, local_eligible_read_ids)       \
-    firstprivate(usable_count, dict_index)
-  for (int64_t hash_index = 0; hash_index < static_cast<int64_t>(usable_count);
-       hash_index++) {
-    const uint64_t current_hash = (*local_hash_values)[hash_index];
-    if (current_hash >= local_dictionary->numkeys) {
-      SPRING_LOG_DEBUG(
-          "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
-          ", hash out-of-range: expected_bytes=" +
-          std::to_string(local_dictionary->numkeys) +
-          ", actual_bytes=" + std::to_string(current_hash) +
-          ", index=" + std::to_string(hash_index));
-      continue;
-    }
+  parallel_for(0, static_cast<int64_t>(usable_count), [&](int64_t hash_index) {
+    do {
+      const uint64_t current_hash = (*local_hash_values)[hash_index];
+      if (current_hash >= local_dictionary->numkeys) {
+        SPRING_LOG_DEBUG(
+            "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
+            ", hash out-of-range: expected_bytes=" +
+            std::to_string(local_dictionary->numkeys) +
+            ", actual_bytes=" + std::to_string(current_hash) +
+            ", index=" + std::to_string(hash_index));
+        continue;
+      }
 
-    uint32_t insert_index;
-    // Use raw pointers for omp atomic capture: MSVC does not inline
-    // unique_ptr::operator[] in debug builds, causing atomic to fail.
-    uint32_t *startpos_raw = local_dictionary->startpos.get();
-    uint32_t *read_id_raw = local_dictionary->read_id.get();
-#pragma omp atomic capture
-    insert_index = startpos_raw[current_hash]++;
+      uint32_t insert_index;
+      // Use raw pointers so the atomic update targets a scalar lvalue.
+      // MSVC does not reliably treat unique_ptr::operator[] as one.
+      uint32_t *startpos_raw = local_dictionary->startpos.get();
+      uint32_t *read_id_raw = local_dictionary->read_id.get();
+      insert_index = std::atomic_ref<uint32_t>(startpos_raw[current_hash])
+                         .fetch_add(1, std::memory_order_relaxed);
 
-    read_id_raw[insert_index] = (*local_eligible_read_ids)[hash_index];
-  }
+      read_id_raw[insert_index] = (*local_eligible_read_ids)[hash_index];
+    } while (false);
+  });
 
   if (usable_count < static_cast<uint32_t>(hash_values.size())) {
     SPRING_LOG_DEBUG(
@@ -403,20 +385,17 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
 
   // Hoist before OpenMP: ClangCL/libomp can pass a garbage shared std::vector.
   auto *const bucket_starts_data = bucket_starts.data();
-#pragma omp parallel for schedule(static) default(none)                        \
-    shared(local_dictionary, bucket_starts_data)
-  for (int64_t bucket_index = 0;
-       bucket_index < static_cast<int64_t>(local_dictionary->numkeys);
-       bucket_index++) {
-    const uint32_t begin =
-        bucket_starts_data[static_cast<size_t>(bucket_index)];
-    const uint32_t end =
-        bucket_starts_data[static_cast<size_t>(bucket_index) + 1];
-    if (end > begin + 1) {
-      std::sort(&local_dictionary->read_id[begin],
-                &local_dictionary->read_id[end]);
-    }
-  }
+  parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
+               [&](int64_t bucket_index) {
+                 const uint32_t begin =
+                     bucket_starts_data[static_cast<size_t>(bucket_index)];
+                 const uint32_t end =
+                     bucket_starts_data[static_cast<size_t>(bucket_index) + 1];
+                 if (end > begin + 1) {
+                   std::sort(&local_dictionary->read_id[begin],
+                             &local_dictionary->read_id[end]);
+                 }
+               });
 }
 
 inline void restore_bucket_starts(bbhashdict &dictionary) {
@@ -473,21 +452,6 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                   1000.0;
     return stream.str();
   };
-
-  // ClangCL/libomp on Windows still heap-corrupts inside the dictionary OpenMP
-  // helpers when the team size is >1 (atomics/vector hoists alone are not
-  // enough). Force a single worker only on that toolchain; Linux/macOS keep
-  // the caller's thread budget for key/hash/bucket passes.
-  // PTHash build itself stays serial via config.num_threads = 1 below.
-#if defined(_WIN32)
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(1);
-#endif
 
   auto index_masks = std::make_unique<std::bitset<bitset_size>[]>(
       static_cast<size_t>(numdict));

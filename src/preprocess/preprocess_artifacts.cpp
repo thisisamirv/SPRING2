@@ -2,9 +2,7 @@
 // archive-member payloads apart from generic input normalization.
 
 #include "preprocess_artifacts.h"
-
 #include "dna_utils.h"
-
 #include <array>
 #include <cstring>
 #include <limits>

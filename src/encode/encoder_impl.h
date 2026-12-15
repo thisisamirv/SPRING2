@@ -9,6 +9,7 @@
 #include "encoder.h"
 #include "fs_utils.h"
 #include "progress.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -20,7 +21,6 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
-#include <omp.h>
 #include <stdexcept>
 #include <vector>
 
@@ -321,13 +321,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
   auto *const length_masks_row0 = length_masks_ptrs[0];
   auto *const open_stream_errors_data = open_stream_errors.data();
   auto *const thread_metadata_outputs_data = thread_metadata_outputs.data();
-  // Use parallel for so every shard slot is processed even when
-  // ClangCL/libomp on Windows creates fewer threads than requested inside
-  // a bare #pragma omp parallel region.
-#pragma omp parallel for schedule(static, 1) num_threads(eg.num_thr)
-  for (int thread_id = 0; thread_id < eg.num_thr; ++thread_id) {
-    // Catch inside the OpenMP body: throwing across the parallel region is
-    // not portable and can abort instead of surfacing a clean error.
+  parallel_for(0, eg.num_thr, eg.num_thr, [&](int64_t thread_id) {
+    // Catch inside the parallel body so a shard error becomes a clean
+    // message instead of escaping the worker.
     try {
       bool done = false;
       const std::string block_id =
@@ -603,25 +599,22 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     // Wait for the lock instead of skipping: try-lock skips
                     // made singleton absorption schedule-dependent across
                     // threads.
-                    omp_set_lock(
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .get());
+                    dictionary_locks[detail::lock_shard(bucket_start_index)]
+                        .lock();
                     dictionaries[dictionary_index].findpos(bucket_range,
                                                            bucket_start_index);
                     if (dictionaries[dictionary_index].is_empty_bin(
                             bucket_start_index)) {
-                      omp_unset_lock(dictionary_locks[detail::lock_shard(
-                                                          bucket_start_index)]
-                                         .get());
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .unlock();
                       continue;
                     }
                     if (!detail::valid_bucket_range(
                             dictionaries[dictionary_index], bucket_range)) {
                       dictionaries[dictionary_index].mark_empty_bin(
                           bucket_start_index);
-                      omp_unset_lock(dictionary_locks[detail::lock_shard(
-                                                          bucket_start_index)]
-                                         .get());
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .unlock();
                       continue;
                     }
                     uint64_t candidate_key =
@@ -651,14 +644,12 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                                  read_lengths[read_id]])
                                   .count());
                         if (hamming <= thresh_s) {
-                          omp_set_lock(
-                              read_locks[detail::lock_shard(read_id)].get());
+                          read_locks[detail::lock_shard(read_id)].lock();
                           if (remaining_reads[read_id]) {
                             remaining_reads[read_id] = 0;
                             matched_read = 1;
                           }
-                          omp_unset_lock(
-                              read_locks[detail::lock_shard(read_id)].get());
+                          read_locks[detail::lock_shard(read_id)].unlock();
                         }
                         if (matched_read == 1) {
                           matched_read = 0;
@@ -696,9 +687,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         }
                       }
                     }
-                    omp_unset_lock(
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .get());
+                    dictionary_locks[detail::lock_shard(bucket_start_index)]
+                        .unlock();
                     for (int delete_dict_index = 0;
                          delete_dict_index < eg.numdict_s; delete_dict_index++)
                       for (auto deleted_it =
@@ -713,9 +703,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                          .to_ullong();
                         bucket_start_index =
                             (*dictionaries[delete_dict_index].bphf)(lookup_key);
-                        omp_set_lock(dictionary_locks[detail::lock_shard(
-                                                          bucket_start_index)]
-                                         .get());
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .lock();
                         dictionaries[delete_dict_index].findpos(
                             bucket_range, bucket_start_index);
                         // Remove matched singletons once they have been
@@ -724,9 +713,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                             bucket_range, bucket_start_index, *deleted_it);
                         deleted_it =
                             deleted_rids[delete_dict_index].erase(deleted_it);
-                        omp_unset_lock(dictionary_locks[detail::lock_shard(
-                                                            bucket_start_index)]
-                                           .get());
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .unlock();
                       }
                   }
                 }
@@ -813,7 +801,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
           std::string("Thread ") + std::to_string(thread_id) +
           ": unknown encoder failure.";
     }
-  }
+  });
 
   std::string encode_errors;
   for (const std::string &error_msg : open_stream_errors) {
@@ -1084,13 +1072,6 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   eg.num_thr = cp.encoding.num_thr;
   eg.metadata_spill_dir = cp.encoding.encoder_metadata_spill_dir;
 
-  struct OmpMaxThreadsRestorer {
-    int previous;
-    explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
-    ~OmpMaxThreadsRestorer() { omp_set_num_threads(previous); }
-  };
-  const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
-  omp_set_num_threads(eg.num_thr);
   getDataParams(eg, cp, reorder_artifact); // populate numreads
   setglobalarrays<bitset_size>(eg, egb);
   const uint32_t singleton_pool_size = eg.numreads_s + eg.numreads_N;

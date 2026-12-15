@@ -5,7 +5,6 @@
 #define SPRING_ASSAY_DETECTOR_H_
 
 #include "input_preparation.h"
-
 #include <algorithm>
 #include <cstdint>
 #include <string>

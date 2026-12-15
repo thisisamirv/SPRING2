@@ -9,7 +9,6 @@
 
 #include "fs_utils.h"
 #include "sha256.h"
-
 #include <string>
 #include <unordered_map>
 #include <vector>

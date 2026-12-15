@@ -35,6 +35,7 @@ set(core_source_files
     ${source_dir}/common/parse_utils.cpp
     ${source_dir}/common/progress.cpp
     ${source_dir}/common/sha256.cpp
+    ${source_dir}/common/thread_pool.cpp
     # Assays
     ${source_dir}/assays/assay_atac.cpp
     ${source_dir}/assays/assay_detector.cpp
