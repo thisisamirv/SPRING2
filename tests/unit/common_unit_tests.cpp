@@ -17,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 // --- from common_io_hardening_unit_tests.cpp ---
@@ -322,6 +323,37 @@ TEST_CASE("parallel_for propagates worker exceptions") {
                                  }
                                }),
                   std::runtime_error);
+}
+
+TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
+  constexpr int64_t n = 20000;
+  std::atomic<int> max_seen{0};
+  std::atomic<int> active{0};
+  {
+    const ScopedParallelThreadBudget budget(2);
+    CHECK(ScopedParallelThreadBudget::current() == 2);
+    parallel_for(0, n, [&](int64_t) {
+      const int now = active.fetch_add(1, std::memory_order_relaxed) + 1;
+      int prev = max_seen.load(std::memory_order_relaxed);
+      while (now > prev && !max_seen.compare_exchange_weak(
+                               prev, now, std::memory_order_relaxed)) {
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(50));
+      active.fetch_sub(1, std::memory_order_relaxed);
+    });
+  }
+  CHECK(ScopedParallelThreadBudget::current() ==
+        default_parallel_thread_count());
+  // Grain may reduce below budget; never exceed it.
+  CHECK(max_seen.load() <= 2);
+  CHECK(max_seen.load() >= 1);
+}
+
+TEST_CASE("parallel_for grain size falls back to serial for tiny ranges") {
+  int sum = 0;
+  // Below default grain (4096): two-arg overload must run serially.
+  parallel_for(0, 100, [&](int64_t index) { sum += static_cast<int>(index); });
+  CHECK(sum == 4950);
 }
 
 TEST_CASE("is_cli_option_token treats numeric literals as values") {

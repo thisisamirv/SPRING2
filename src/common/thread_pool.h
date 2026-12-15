@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <latch>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -15,9 +16,24 @@
 
 namespace spring {
 
-// Default worker count for heuristics that previously used the former OpenMP
-// maximum-thread query.
+// Default worker count from hardware_concurrency (at least 1).
 int default_parallel_thread_count();
+
+// Process-wide parallel budget (typically CLI -t). 0 means "use hardware".
+class ScopedParallelThreadBudget {
+public:
+  explicit ScopedParallelThreadBudget(int thread_count);
+  ~ScopedParallelThreadBudget();
+
+  ScopedParallelThreadBudget(const ScopedParallelThreadBudget &) = delete;
+  ScopedParallelThreadBudget &
+  operator=(const ScopedParallelThreadBudget &) = delete;
+
+  static int current();
+
+private:
+  int previous_;
+};
 
 // Process-wide pool sized from hardware_concurrency (at least 1).
 class ThreadPool {
@@ -34,25 +50,52 @@ public:
 
   static ThreadPool &shared();
 
+  // True while executing a task on a shared-pool worker (for nest detection).
+  static bool on_worker_thread() noexcept;
+
 private:
   struct Impl;
   Impl *impl_;
 };
 
+namespace detail {
+
+inline constexpr int64_t kDefaultParallelGrain = 4096;
+
+inline int effective_parallel_threads(int64_t count, int num_threads,
+                                      int64_t min_grain) {
+  int threads = std::max(1, num_threads);
+  if (count <= 0) {
+    return 1;
+  }
+  if (static_cast<int64_t>(threads) > count) {
+    threads = static_cast<int>(count);
+  }
+  // When min_grain > 1, keep work per shard roughly >= grain (serial if
+  // count < grain).
+  if (min_grain > 1) {
+    threads = static_cast<int>(
+        std::min<int64_t>(threads, std::max<int64_t>(1, count / min_grain)));
+  }
+  return threads;
+}
+
+} // namespace detail
+
 // Static partition of [begin, end) across num_threads contiguous shards.
-// Template so capturing lambdas work without std::function conversion (which
-// clangd/MSVC STL often mishandle in headers under Windows).
+// min_grain: when count >= min_grain, caps threads so each gets ~min_grain
+// items. Use min_grain=1 for heavy per-index work (one encode shard per
+// thread). The 2-arg overload uses ScopedParallelThreadBudget + grain 4096.
 template <typename Fn>
-void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn) {
+void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
+                  int64_t min_grain = 1) {
   if (begin >= end) {
     return;
   }
 
   const int64_t count = end - begin;
-  int threads = std::max(1, num_threads);
-  if (static_cast<int64_t>(threads) > count) {
-    threads = static_cast<int>(count);
-  }
+  const int threads =
+      detail::effective_parallel_threads(count, num_threads, min_grain);
   if (threads <= 1) {
     for (int64_t index = begin; index < end; ++index) {
       fn(index);
@@ -60,7 +103,6 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn) {
     return;
   }
 
-  // Fork-join on dedicated jthreads (caller runs shard 0).
   std::mutex exception_mutex;
   std::exception_ptr first_exception;
   auto capture_exception = [&](std::exception_ptr ptr) {
@@ -84,13 +126,27 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn) {
     }
   };
 
-  std::vector<std::jthread> workers;
-  workers.reserve(static_cast<size_t>(threads - 1));
-  for (int shard = 1; shard < threads; ++shard) {
-    workers.emplace_back([&, shard] { run_shard(shard); });
+  // Nested parallel_for on a pool worker must not wait on the same pool.
+  if (ThreadPool::on_worker_thread()) {
+    std::vector<std::jthread> workers;
+    workers.reserve(static_cast<size_t>(threads - 1));
+    for (int shard = 1; shard < threads; ++shard) {
+      workers.emplace_back([&, shard] { run_shard(shard); });
+    }
+    run_shard(0);
+    workers.clear();
+  } else {
+    std::latch done(threads - 1);
+    ThreadPool &pool = ThreadPool::shared();
+    for (int shard = 1; shard < threads; ++shard) {
+      pool.submit([&, shard] {
+        run_shard(shard);
+        done.count_down();
+      });
+    }
+    run_shard(0);
+    done.wait();
   }
-  run_shard(0);
-  workers.clear(); // join
 
   if (first_exception) {
     std::rethrow_exception(first_exception);
@@ -98,8 +154,8 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn) {
 }
 
 template <typename Fn> void parallel_for(int64_t begin, int64_t end, Fn &&fn) {
-  parallel_for(begin, end, default_parallel_thread_count(),
-               std::forward<Fn>(fn));
+  parallel_for(begin, end, ScopedParallelThreadBudget::current(),
+               std::forward<Fn>(fn), detail::kDefaultParallelGrain);
 }
 
 } // namespace spring

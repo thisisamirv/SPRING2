@@ -3,6 +3,7 @@
 
 #include "archive_integrity.h"
 #include "progress.h"
+#include "thread_pool.h"
 #include "workflow_internal.h"
 #include <iostream>
 #include <stdexcept>
@@ -304,6 +305,8 @@ void decompress(const std::vector<std::string> &input_paths,
     throw std::runtime_error(
         "Number of decompression threads must be positive.");
   }
+  // Cap 2-arg parallel_for sites to CLI -t.
+  const ScopedParallelThreadBudget parallel_budget(num_thr);
 
   ProgressBar progress(verbosity_level == log_level::quiet);
   ProgressBar::SetGlobalInstance(&progress);

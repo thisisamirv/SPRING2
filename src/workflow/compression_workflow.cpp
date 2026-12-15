@@ -13,6 +13,7 @@
 #include "progress.h"
 #include "quality_id_reordering.h"
 #include "stream_reordering.h"
+#include "thread_pool.h"
 #include "version.h"
 #include "workflow_internal.h"
 #include <algorithm>
@@ -1030,6 +1031,8 @@ void compress(const CompressOptions &options) {
     throw std::runtime_error(
         "Compression level must be between 1 and 9 (inclusive).");
   }
+  // Cap 2-arg parallel_for sites (dictionary, stream helpers) to CLI -t.
+  const ScopedParallelThreadBudget parallel_budget(options.num_threads);
   if (!options.temp_dir.empty() &&
       options.compression_route == CompressionStorageRoute::memory) {
     SPRING_LOG_INFO(

@@ -1,7 +1,7 @@
-// Implements the shared jthread work queue.
+// Implements the shared jthread work queue and parallel thread budget.
 
 #include "thread_pool.h"
-
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -21,7 +21,25 @@ int clamp_worker_count(int requested) {
   return requested;
 }
 
+// 0 => use hardware default via default_parallel_thread_count().
+std::atomic<int> g_parallel_thread_budget{0};
+
+thread_local bool g_on_pool_worker = false;
+
 } // namespace
+
+ScopedParallelThreadBudget::ScopedParallelThreadBudget(int thread_count)
+    : previous_(g_parallel_thread_budget.exchange(std::max(1, thread_count),
+                                                  std::memory_order_acq_rel)) {}
+
+ScopedParallelThreadBudget::~ScopedParallelThreadBudget() {
+  g_parallel_thread_budget.store(previous_, std::memory_order_release);
+}
+
+int ScopedParallelThreadBudget::current() {
+  const int budget = g_parallel_thread_budget.load(std::memory_order_acquire);
+  return budget > 0 ? budget : default_parallel_thread_count();
+}
 
 struct ThreadPool::Impl {
   explicit Impl(int worker_count)
@@ -44,7 +62,14 @@ struct ThreadPool::Impl {
             task = std::move(tasks_.front());
             tasks_.pop_front();
           }
-          task();
+          g_on_pool_worker = true;
+          try {
+            task();
+          } catch (...) {
+            g_on_pool_worker = false;
+            throw;
+          }
+          g_on_pool_worker = false;
         }
       });
     }
@@ -88,7 +113,11 @@ void ThreadPool::submit(std::function<void()> task) {
   impl_->submit(std::move(task));
 }
 
+bool ThreadPool::on_worker_thread() noexcept { return g_on_pool_worker; }
+
 ThreadPool &ThreadPool::shared() {
+  // Size to hardware so queued work from -t <= cores stays busy; larger -t
+  // still works via the task queue.
   static ThreadPool pool(default_parallel_thread_count());
   return pool;
 }
