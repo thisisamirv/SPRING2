@@ -58,7 +58,7 @@ jobs:
 
       - name: Build and install
         run: |
-          cmake --build out/build --parallel
+          cmake --build out/build --parallel --target spring2
           cmake --install out/build --prefix out
 
       - name: Run small / assay benchmark

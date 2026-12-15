@@ -12,6 +12,7 @@
 
 ### Changed
 
+- Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
 - Replaced application OpenMP with a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`). Building spring2 no longer requires libomp; vendored libbsc/libsais OpenMP remains off by default. The former ClangCL `omp_set_num_threads(1)` dictionary workaround and MSVC ARM64 OpenMP-off default are obsolete.
 - Short-read reorder is deterministically parallel for `-t > 1`: each thread owns `read_id % threads` and writes its own aligned shard against an immutable shared dictionary (low-diversity buckets use the same static shard rule). Encoder singleton absorption uses the same ownership rule with an immutable singleton dictionary (lock-free; owned-candidate search window scaled by `-t`) so multi-shard encode stays bit-identical across runs. `-t 1` stays on the historical single-shard path; multi-thread archives may differ from prior serial-on-shard-0 builds but remain bit-identical across runs with the same `-t`.
 - Portable x86 builds now target SSE4.2 + POPCNT; reorder/encode Hamming uses limb XOR + hardware popcount (`hamming_bitset.h`, AVX2 limb XOR when built with AVX2), batch-scores candidates before claiming, and probe-then-claims across shifts (parallel shift probes on `-t 1` / off-pool).

@@ -4,7 +4,7 @@
 # Tests
 # =============================================================================
 
-option(SPRING_BUILD_TESTS "Build unit, integration, and smoke test executables" ON)
+option(SPRING_BUILD_TESTS "Build unit, integration, and smoke test executables" OFF)
 if(NOT SPRING_BUILD_TESTS)
     message(NOTICE "SPRING_BUILD_TESTS=OFF; skipping test targets")
     return()

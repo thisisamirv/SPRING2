@@ -432,6 +432,7 @@ jobs:
             python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
               -DCMAKE_MAKE_PROGRAM=/work/${{ matrix.ninja_path }} \
+              -DSPRING_BUILD_TESTS=ON \
               -DLIBRAPIDARCHIVE_WITH_ISAL=OFF \
               -DCMAKE_C_FLAGS='-march=armv8-a+crc' \
               -DCMAKE_CXX_FLAGS='-march=armv8-a+crc' \
@@ -448,7 +449,8 @@ jobs:
           CXX: ${{ matrix.cxx }}
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}"
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
+            -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on macOS
         if: runner.os == 'macOS'
@@ -459,7 +461,8 @@ jobs:
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
-            -DOpenMP_ROOT="$MACOS_LIBOMP_PREFIX"
+            -DOpenMP_ROOT="$MACOS_LIBOMP_PREFIX" \
+            -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on Windows with MinGW
         if: matrix.windows_toolchain == 'mingw'
@@ -503,7 +506,7 @@ jobs:
           $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja executable: $ninjaExe"
           Write-Host "Using vendored NASM executable: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm"
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on Windows with MSYS2 Clang
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -538,7 +541,7 @@ jobs:
           $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja: $ninjaExe"
           Write-Host "Using NASM: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm"
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on Windows with MSVC toolchain
         if: matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64'
@@ -556,7 +559,7 @@ jobs:
             $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
             $nasmArgs = " -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
           }
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs"
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs -DSPRING_BUILD_TESTS=ON"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -909,6 +912,7 @@ jobs:
           cmake -S . -B $BUILD_DIR -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
             -DCMAKE_BUILD_TYPE=Debug \
+            -DSPRING_BUILD_TESTS=ON \
             -DSPRING_ENABLE_IPO=OFF \
             -DCMAKE_C_FLAGS="${{ matrix.san_flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.san_flags }}" \
             -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.ld_flags }}" -DCMAKE_SHARED_LINKER_FLAGS="${{ matrix.ld_flags }}"

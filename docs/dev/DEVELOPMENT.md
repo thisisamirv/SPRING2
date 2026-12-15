@@ -128,14 +128,15 @@ cmake -S . -B out/build -G Ninja -DSPRING_ENABLE_PRECOMPILED_HEADERS=OFF
 We use the **doctest** framework for both granular unit testing and high-level integration testing. You can build and run all tests using standard CMake/CTest workflows:
 
 ```bash
-cmake -S . -B out/build
+cmake -S . -B out/build -DSPRING_BUILD_TESTS=ON
 cmake --build out/build --parallel --target unit-tests integration-tests smoke-tests
 ctest --test-dir out/build -C Debug --output-on-failure
 ```
 
-If you already built only the main executable, rebuild the test targets before invoking `ctest`:
+Test executables are off by default (`SPRING_BUILD_TESTS=OFF`). If you already configured without them, reconfigure with `-DSPRING_BUILD_TESTS=ON`, then rebuild the test targets before invoking `ctest`:
 
 ```bash
+cmake -S . -B out/build -DSPRING_BUILD_TESTS=ON
 cmake --build out/build --parallel --target unit-tests integration-tests smoke-tests
 ```
 
