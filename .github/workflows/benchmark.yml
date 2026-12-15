@@ -69,14 +69,6 @@ jobs:
         run: |
           python3 -u tests/bench/small_bench.py
 
-      - name: Run big paired-end benchmark
-        env:
-          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
-          THREADS: "8"
-          PYTHONUNBUFFERED: "1"
-        run: |
-          python3 -u tests/bench/big_bench.py --no_debug
-
       - name: Install mamba
         uses: conda-incubator/setup-miniconda@v4
         with:

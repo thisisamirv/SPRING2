@@ -174,9 +174,9 @@ Never overwrite an older `compat/<version>/` tree with a newer binary. Commit th
 
 ### Benchmark/Test Scripts
 
-The `tests/` directory also includes benchmark and comparison scripts. On GitHub, the manual **Benchmark** workflow (`.github/workflows/benchmark.yml`, `workflow_dispatch`) builds SPRING2 and runs `small_bench.py`, `big_bench.py`, and `comparison_bench.py`.
+The `tests/` directory also includes benchmark and comparison scripts. On GitHub, the manual **Benchmark** workflow (`.github/workflows/benchmark.yml`, `workflow_dispatch`) builds SPRING2 and runs `small_bench.py` and `comparison_bench.py`.
 
-- `tests/bench/big_bench.py`: End-to-end paired-end benchmark on Google Brain NovaSeq WES IDT 50× HG001 (CC0 FASTQs from the public AWS `genomics-benchmark-datasets` bucket). Pass `--no_debug` to suppress SPRING's `-v debug` output during the run.
+- `tests/bench/big_bench.py`: End-to-end paired-end benchmark on Google Brain NovaSeq WES IDT 50× HG001 (CC0 FASTQs from the public AWS `genomics-benchmark-datasets` bucket). Manual only — the Benchmark workflow covers the same PE dataset via `comparison_bench.py` (SPRING2 memory/disk, Spring v1, gzip). Pass `--no_debug` to suppress SPRING's `-v debug` output during the run.
 - `tests/bench/small_bench.py`: Faster benchmark variant for quick local performance checks and assay-specific benchmark coverage.
 - `tests/bench/comparison_bench.py`: Compares SPRING2 against SPRING1 and Python gzip baselines (needs a `spring_v1` conda env with `bioconda::spring`).
 - `tests/bench/big_thread_test.py`: Debug-oriented thread-count stress benchmark for CRC/integrity investigations (manual only; not in the Benchmark workflow).
