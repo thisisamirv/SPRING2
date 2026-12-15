@@ -135,14 +135,17 @@ std::vector<std::string> decompress_legacy_unpack_seq_chunks(
   std::mutex error_mutex;
   parallel_for(
       0, encoding_thread_count, decoding_thread_count,
-      [&](int64_t encoding_thread_id) {
+      [&](int64_t encoding_thread_id_i64) {
+        const int encoding_thread_id = static_cast<int>(encoding_thread_id_i64);
         do {
           try {
             const std::string packed_member =
-                block_file_path(packed_seq_base_path, encoding_thread_id) +
+                block_file_path(packed_seq_base_path,
+                                static_cast<uint32_t>(encoding_thread_id)) +
                 ".bsc";
             const std::string tail_member =
-                block_file_path(packed_seq_base_path, encoding_thread_id) +
+                block_file_path(packed_seq_base_path,
+                                static_cast<uint32_t>(encoding_thread_id)) +
                 ".tail";
 
             if (!artifact.contains(packed_member)) {
@@ -664,7 +667,8 @@ std::vector<std::string> decompress_unpack_seq_chunks(
   std::mutex error_mutex;
   parallel_for(
       0, encoding_thread_count, decoding_thread_count,
-      [&](int64_t encoding_thread_id) {
+      [&](int64_t encoding_thread_id_i64) {
+        const int encoding_thread_id = static_cast<int>(encoding_thread_id_i64);
         try {
           decoded_chunks_data[static_cast<size_t>(encoding_thread_id)] =
               decode_packed_sequence_chunk_bytes(

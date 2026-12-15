@@ -471,7 +471,11 @@ bool search_match(const std::bitset<bitset_size> &ref,
     if (bucket_start_index >= dict[dictionary_index].numkeys)
       continue;
 
-    if (mutate_dict) {
+    // claim=false probes are read-only. Taking try_lock (and skipping on
+    // failure) under parallel multi-shift probes races and can drop the
+    // earliest shift hit, breaking -t 1 bit-identical compress.
+    const bool lock_dict = mutate_dict && claim;
+    if (lock_dict) {
       if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
         continue;
     }
@@ -480,12 +484,12 @@ bool search_match(const std::bitset<bitset_size> &ref,
     bool bucket_matches_lookup = false;
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
     if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
-      if (mutate_dict)
+      if (lock_dict)
         dict_locks[detail::lock_shard(bucket_start_index)].unlock();
       continue;
     }
     if (!detail::valid_bucket_range(dict[dictionary_index], bucket_range)) {
-      if (mutate_dict) {
+      if (lock_dict) {
         dict[dictionary_index].mark_empty_bin(bucket_start_index);
         dict_locks[detail::lock_shard(bucket_start_index)].unlock();
       }
@@ -517,7 +521,7 @@ bool search_match(const std::bitset<bitset_size> &ref,
         candidate_ids[candidate_count++] = read_id;
       }
     }
-    if (mutate_dict)
+    if (lock_dict)
       dict_locks[detail::lock_shard(bucket_start_index)].unlock();
 
     if (!bucket_matches_lookup || candidate_count == 0)
