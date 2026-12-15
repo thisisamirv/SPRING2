@@ -542,7 +542,10 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     const auto mphf_build_end = std::chrono::steady_clock::now();
     current_dict.numkeys =
         static_cast<uint32_t>(current_dict.bphf->table_size());
-    SPRING_LOG_INFO(std::string("Done. (T=") +
+    // table_size() is MPHF bucket slots (often slightly above key count), not
+    // a wall-clock — older "Done. (T=…)" wording looked like a multi-million
+    // second timer.
+    SPRING_LOG_INFO("  MPHF ready (table_size=" +
                     std::to_string(current_dict.numkeys) + ")");
     SPRING_LOG_INFO("  MPHF build time: " +
                     format_seconds(mphf_build_end - mphf_build_start) + " s");
@@ -566,7 +569,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     detail::restore_bucket_starts(current_dict);
   }
 
-  SPRING_LOG_INFO("  Done finalization.");
+  SPRING_LOG_INFO("  Dictionary finalization done.");
   return;
 }
 

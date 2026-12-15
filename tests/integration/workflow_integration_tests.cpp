@@ -364,7 +364,8 @@ TEST_CASE("Reorder stage info logs appear in verbose compression") {
   // fires after it.  Both must appear to prove the log path is active.
   CHECK(log_contents.find("Reordering reads") != std::string::npos);
   CHECK(log_contents.find("Reorder pass time:") != std::string::npos);
-  CHECK(log_contents.find("Dictionary stage time:") != std::string::npos);
+  CHECK(log_contents.find("Reorder dictionary stage time:") !=
+        std::string::npos);
 
   fs::remove_all(test_dir);
 }

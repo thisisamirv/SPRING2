@@ -25,8 +25,8 @@ _STEP_TIME_RE = re.compile(
     re.IGNORECASE,
 )
 _SUBSTAGE_TIME_RE = re.compile(
-    r"^(?P<label>Dictionary stage time|Reorder pass time|Reorder write time|"
-    r"MPHF build time|Hash pass time):\s*"
+    r"^(?P<label>Reorder dictionary stage time|Dictionary stage time|"
+    r"Reorder pass time|Reorder write time|MPHF build time|Hash pass time):\s*"
     r"(?P<seconds>\d+(?:\.\d+)?)\s*s\s*$",
     re.IGNORECASE,
 )

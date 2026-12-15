@@ -563,14 +563,15 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   generatemasks<bitset_size>(length_masks_ptrs.data(), rg.max_readlen, 2);
   std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(rg.numdict));
-  SPRING_LOG_INFO("Constructing dictionaries");
+  // Dictionaries are already built by the caller; this only builds lookup
+  // masks.
   generateindexmasks<bitset_size>(index_masks.data(), dict, rg.numdict, 2);
   auto remaining_reads_storage = std::make_unique<bool[]>(rg.numreads);
   bool *remaining_reads = remaining_reads_storage.get();
   std::fill(remaining_reads, remaining_reads + rg.numreads, true);
 
   uint32_t first_read = 0;
-  SPRING_LOG_INFO("Reordering reads");
+  // Caller already logged "Reordering reads" before invoking this pass.
   std::vector<uint32_t> unmatched_counts(static_cast<size_t>(rg.num_thr));
   std::vector<std::string> singleton_order_buffers(
       static_cast<size_t>(rg.num_thr));
@@ -1435,7 +1436,7 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     initialize_reorder_dict_ranges(chunk_dict, rg.max_readlen);
 
     if (rg.numreads > 0) {
-      SPRING_LOG_INFO("Constructing dictionaries");
+      SPRING_LOG_INFO("Building reorder dictionaries");
       const auto dictionary_stage_start = std::chrono::steady_clock::now();
       constructdictionary<bitset_size>(
           chunk_read.data(), chunk_dict.data(), chunk_read_lengths.data(),
@@ -1444,7 +1445,7 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
           cp.encoding.mphf_tmp_dir);
       const auto dictionary_stage_end = std::chrono::steady_clock::now();
       SPRING_LOG_INFO(
-          "Dictionary stage time: " +
+          "Reorder dictionary stage time: " +
           format_seconds(dictionary_stage_end - dictionary_stage_start) + " s");
     }
 
