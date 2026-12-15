@@ -599,17 +599,21 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     if (bucket_start_index >=
                         dictionaries[dictionary_index].numkeys)
                       continue;
-                    // Wait for the lock instead of skipping: try-lock skips
-                    // made singleton absorption schedule-dependent across
-                    // threads.
-                    dictionary_locks[detail::lock_shard(bucket_start_index)]
-                        .lock();
+                    // -t 1: lock around mutable dict remove (historical path).
+                    // -t > 1: immutable shared dict + exclusive ownership —
+                    // no locks.
+                    if (mutate_singleton_dict) {
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .lock();
+                    }
                     dictionaries[dictionary_index].findpos(bucket_range,
                                                            bucket_start_index);
                     if (dictionaries[dictionary_index].is_empty_bin(
                             bucket_start_index)) {
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .unlock();
+                      if (mutate_singleton_dict) {
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .unlock();
+                      }
                       continue;
                     }
                     if (!detail::valid_bucket_range(
@@ -617,9 +621,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                       if (mutate_singleton_dict) {
                         dictionaries[dictionary_index].mark_empty_bin(
                             bucket_start_index);
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .unlock();
                       }
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .unlock();
                       continue;
                     }
                     uint64_t candidate_key =
@@ -629,19 +633,37 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                          3 * dictionaries[dictionary_index].start)
                             .to_ullong();
                     if (lookup_key == candidate_key) {
+                      // Fill up to maxsearch candidates. For -t > 1, skip
+                      // non-owned ids and scan further (up to maxsearch*threads
+                      // entries) so ownership does not starve the window.
+                      std::array<uint32_t, MAX_SEARCH_ENCODER> candidates{};
+                      size_t candidate_count = 0;
+                      const int64_t scan_limit =
+                          mutate_singleton_dict
+                              ? static_cast<int64_t>(maxsearch)
+                              : static_cast<int64_t>(maxsearch) *
+                                    std::max<int64_t>(1, eg.num_thr);
+                      int64_t scanned = 0;
                       for (int64_t bucket_index = bucket_range[1] - 1;
                            bucket_index >= bucket_range[0] &&
-                           bucket_index >= bucket_range[1] - maxsearch;
-                           bucket_index--) {
-                        auto read_id = dictionaries[dictionary_index]
-                                           .read_id[bucket_index];
-                        // Match reorder ownership: only absorb singletons this
-                        // encoder shard owns.
-                        if (!detail::owns_read(read_orders[read_id],
+                           candidate_count < candidates.size() &&
+                           scanned < scan_limit;
+                           bucket_index--, scanned++) {
+                        const uint32_t read_id =
+                            dictionaries[dictionary_index]
+                                .read_id[static_cast<size_t>(bucket_index)];
+                        if (!mutate_singleton_dict &&
+                            !detail::owns_read(read_orders[read_id],
                                                static_cast<int>(thread_id),
                                                eg.num_thr)) {
                           continue;
                         }
+                        candidates[candidate_count++] = read_id;
+                      }
+                      for (size_t candidate_index = 0;
+                           candidate_index < candidate_count;
+                           ++candidate_index) {
+                        const uint32_t read_id = candidates[candidate_index];
                         int hamming;
                         if (!orientation_index)
                           hamming = static_cast<int>(
@@ -706,9 +728,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         }
                       }
                     }
-                    dictionary_locks[detail::lock_shard(bucket_start_index)]
-                        .unlock();
                     if (mutate_singleton_dict) {
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .unlock();
                       for (int delete_dict_index = 0;
                            delete_dict_index < eg.numdict_s;
                            delete_dict_index++)
@@ -1142,7 +1164,9 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   }
   SPRING_LOG_INFO("Starting main encoding loop...");
 
-  const uint32_t num_locks = NUM_LOCKS_REORDER;
+  // Locks only needed for the mutable -t 1 absorption path.
+  const bool need_singleton_locks = (eg.num_thr <= 1);
+  const uint32_t num_locks = need_singleton_locks ? NUM_LOCKS_REORDER : 0;
   std::vector<OmpLock> read_locks(num_locks);
   std::vector<OmpLock> dictionary_locks(num_locks);
   auto remaining_reads_storage = std::make_unique<bool[]>(
