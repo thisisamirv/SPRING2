@@ -23,6 +23,7 @@
 #include "dna_utils.h"
 #include "encoders.hpp"
 #include "hasher.hpp"
+#include "parse_utils.h"
 #include "progress.h"
 #include "single_phf.hpp"
 
@@ -517,7 +518,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     SPRING_LOG_INFO(std::string("Dictionary ") +
                     std::to_string(dict_index + 1) + " of " +
                     std::to_string(numdict) + ": Building MPHF for " +
-                    std::to_string(current_dict.numkeys) + " keys...");
+                    format_uint_with_commas(current_dict.numkeys) + " keys...");
     pthash::build_configuration config;
     // pthash's internal builder is faster here when run serially
     config.num_threads = 1;
@@ -546,7 +547,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     // a wall-clock — older "Done. (T=…)" wording looked like a multi-million
     // second timer.
     SPRING_LOG_INFO("  MPHF ready (table_size=" +
-                    std::to_string(current_dict.numkeys) + ")");
+                    format_uint_with_commas(current_dict.numkeys) + ")");
     SPRING_LOG_INFO("  MPHF build time: " +
                     format_seconds(mphf_build_end - mphf_build_start) + " s");
 

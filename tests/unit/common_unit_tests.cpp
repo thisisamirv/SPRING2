@@ -277,6 +277,15 @@ TEST_CASE("Testing uint64 parsing") {
   CHECK_THROWS_AS(parse_uint64_or_throw("-1", "err"), std::runtime_error);
 }
 
+TEST_CASE("format_uint_with_commas groups thousands") {
+  CHECK(format_uint_with_commas(0) == "0");
+  CHECK(format_uint_with_commas(12) == "12");
+  CHECK(format_uint_with_commas(999) == "999");
+  CHECK(format_uint_with_commas(1000) == "1,000");
+  CHECK(format_uint_with_commas(241219622) == "241,219,622");
+  CHECK(format_uint_with_commas(13584361348ULL) == "13,584,361,348");
+}
+
 TEST_CASE("is_cli_option_token treats numeric literals as values") {
   CHECK(is_cli_option_token("-t"));
   CHECK(is_cli_option_token("--threads"));

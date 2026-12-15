@@ -11,6 +11,7 @@
 #include "input_preparation.h"
 #include "io_utils.h"
 #include "paired_end_mate_ordering.h"
+#include "parse_utils.h"
 #include "progress.h"
 #include "quality_id_reordering.h"
 #include "stream_reordering.h"
@@ -21,7 +22,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <omp.h>
@@ -982,7 +982,7 @@ void compress_standard(
     });
     if (archive_bytes_output != nullptr) {
       SPRING_LOG_DEBUG("Archive created in memory: bytes=" +
-                       std::to_string(archive_bytes_output->size()));
+                       format_uint_with_commas(archive_bytes_output->size()));
     } else {
       SPRING_LOG_DEBUG("Archive created at: " + io_config.archive_path);
     }
@@ -1003,12 +1003,14 @@ void compress_standard(
       namespace fs = std::filesystem;
       std::cout << "\n";
       if (archive_bytes_output != nullptr) {
-        std::cout << "Total size: " << std::setw(12)
-                  << archive_bytes_output->size() << " bytes\n";
+        std::cout << "Total size:    "
+                  << format_uint_with_commas(archive_bytes_output->size())
+                  << " bytes\n";
       } else {
         fs::path archive_file_path{io_config.archive_path};
-        std::cout << "Total size: " << std::setw(12)
-                  << file_size_or_throw(archive_file_path, "archive")
+        std::cout << "Total size:    "
+                  << format_uint_with_commas(
+                         file_size_or_throw(archive_file_path, "archive"))
                   << " bytes\n";
       }
     }
@@ -1081,15 +1083,15 @@ void compress(const CompressOptions &options) {
                       ? "memory_path"
                       : "disk_path") +
       " (estimated_input_bytes=" +
-      std::to_string(storage_plan.estimated_input_bytes) +
+      format_uint_with_commas(storage_plan.estimated_input_bytes) +
       ", estimated_peak_intermediate_bytes=" +
-      std::to_string(storage_plan.estimated_peak_intermediate_bytes) +
+      format_uint_with_commas(storage_plan.estimated_peak_intermediate_bytes) +
       ", safety_margin_bytes=" +
-      std::to_string(storage_plan.safety_margin_bytes) +
+      format_uint_with_commas(storage_plan.safety_margin_bytes) +
       ", required_peak_memory_bytes=" +
-      std::to_string(storage_plan.required_peak_memory_bytes) +
+      format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
       ", available_memory_bytes=" +
-      std::to_string(storage_plan.available_memory_bytes) + ")");
+      format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
 
   const bool has_r3 = !options.r3_path.empty();
   const bool has_i1 = !options.i1_path.empty();

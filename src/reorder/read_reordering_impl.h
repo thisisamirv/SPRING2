@@ -705,9 +705,10 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             // stuck.
             const auto placed =
                 std::min<uint32_t>(thread_read_count, rg.numreads);
-            SPRING_LOG_INFO("Reorder pass: " + std::to_string(placed) + "/" +
-                            std::to_string(rg.numreads) + " reads, " +
-                            std::to_string(elapsed_s) + " s elapsed");
+            SPRING_LOG_INFO("Reorder pass: " + format_uint_with_commas(placed) +
+                            "/" + format_uint_with_commas(rg.numreads) +
+                            " reads, " + std::to_string(elapsed_s) +
+                            " s elapsed");
           }
         }
         if (unmatched_reads_in_window > STOP_CRITERIA_REORDER * 100000) {
@@ -1010,7 +1011,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   if (recovered_singletons > 0) {
     unmatched_counts_data[0] += recovered_singletons;
     SPRING_LOG_DEBUG("Recovered leftover reorder reads as singletons: " +
-                     std::to_string(recovered_singletons));
+                     format_uint_with_commas(recovered_singletons));
   }
 
   artifact.singleton_order_bytes.clear();
@@ -1021,8 +1022,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
   // remaining_reads_storage RAII will free the remaining_reads buffer
   SPRING_LOG_INFO("Reordering done, " +
-                  std::to_string(std::accumulate(unmatched_counts.begin(),
-                                                 unmatched_counts.end(), 0U)) +
+                  format_uint_with_commas(std::accumulate(
+                      unmatched_counts.begin(), unmatched_counts.end(), 0U)) +
                   " were unmatched");
   // length_masks and index_masks are now RAII-managed containers
   return;
@@ -1115,9 +1116,9 @@ template <size_t bitset_size>
 void reorder_fast_low_diversity(bbhashdict *dict, uint16_t *read_lengths,
                                 const reorder_global<bitset_size> &rg,
                                 reorder_encoder_artifact &artifact) {
-  SPRING_LOG_INFO(
-      "Low-diversity fast path (keys=" + std::to_string(dict[0].numkeys) +
-      ", reads=" + std::to_string(rg.numreads) + ")");
+  SPRING_LOG_INFO("Low-diversity fast path (keys=" +
+                  format_uint_with_commas(dict[0].numkeys) +
+                  ", reads=" + format_uint_with_commas(rg.numreads) + ")");
 
   // aligned_shards must be sized before the parallel region accesses it by
   // thread index.  reorder() normally does this, but the fast path bypasses
@@ -1168,7 +1169,8 @@ void reorder_fast_low_diversity(bbhashdict *dict, uint16_t *read_lengths,
   }
 
   SPRING_LOG_INFO("Reordering done, " +
-                  std::to_string(artifact.singleton_count) + " were unmatched");
+                  format_uint_with_commas(artifact.singleton_count) +
+                  " were unmatched");
 }
 
 template <size_t bitset_size>
@@ -1248,7 +1250,7 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
       (rg.numreads < DICT_SINGLE_STAGE_READ_THRESHOLD) ? 1 : NUM_DICT_REORDER;
   SPRING_LOG_DEBUG("Reorder dictionary configuration: active_dicts=" +
                    std::to_string(rg.numdict) +
-                   ", clean_reads=" + std::to_string(rg.numreads));
+                   ", clean_reads=" + format_uint_with_commas(rg.numreads));
   SPRING_LOG_INFO("Reorder mode: deterministic");
 
   struct OmpMaxThreadsRestorer {
@@ -1278,16 +1280,19 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   const bool use_chunked = (rg.numreads > kReorderChunkReads);
   if (kReorderChunkReads > kDefaultReorderChunkReads) {
     SPRING_LOG_INFO(
-        "Reorder chunk cap raised to " + std::to_string(kReorderChunkReads) +
+        "Reorder chunk cap raised to " +
+        format_uint_with_commas(kReorderChunkReads) +
         " reads from memory budget (" +
-        std::to_string(cp.encoding.available_memory_bytes >> 20) + " MiB)");
+        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20) +
+        " MiB)");
   }
   if (use_chunked) {
     const uint32_t num_chunks =
         (rg.numreads + kReorderChunkReads - 1) / kReorderChunkReads;
-    SPRING_LOG_INFO("Large dataset: splitting " + std::to_string(rg.numreads) +
-                    " reads into " + std::to_string(num_chunks) +
-                    " chunks of up to " + std::to_string(kReorderChunkReads) +
+    SPRING_LOG_INFO("Large dataset: splitting " +
+                    format_uint_with_commas(rg.numreads) + " reads into " +
+                    format_uint_with_commas(num_chunks) + " chunks of up to " +
+                    format_uint_with_commas(kReorderChunkReads) +
                     " reads to reduce working-set pressure");
   }
 
@@ -1406,9 +1411,10 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
         (rg.numreads < DICT_SINGLE_STAGE_READ_THRESHOLD) ? 1 : NUM_DICT_REORDER;
 
     if (use_chunked) {
-      SPRING_LOG_INFO("Reorder chunk " + std::to_string(chunk_idx + 1) + " (" +
-                      std::to_string(rg.numreads) + " reads, global offset " +
-                      std::to_string(global_offset) + ")");
+      SPRING_LOG_INFO(
+          "Reorder chunk " + format_uint_with_commas(chunk_idx + 1) + " (" +
+          format_uint_with_commas(rg.numreads) + " reads, global offset " +
+          format_uint_with_commas(global_offset) + ")");
     }
 
     std::vector<std::bitset<bitset_size>> chunk_read(rg.numreads);

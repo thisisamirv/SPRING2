@@ -8,6 +8,20 @@
 
 namespace spring {
 
+std::string format_uint_with_commas(uint64_t value) {
+  const std::string digits = std::to_string(value);
+  std::string formatted;
+  formatted.reserve(digits.size() + digits.size() / 3);
+  const size_t digit_count = digits.size();
+  for (size_t index = 0; index < digit_count; ++index) {
+    if (index > 0 && (digit_count - index) % 3 == 0) {
+      formatted.push_back(',');
+    }
+    formatted.push_back(digits[index]);
+  }
+  return formatted;
+}
+
 void remove_CR_from_end(std::string &str) {
   if (!str.empty() && str.back() == '\r')
     str.resize(str.size() - 1);

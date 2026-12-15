@@ -18,6 +18,11 @@ double parse_double_or_throw(const std::string &value,
 uint64_t parse_uint64_or_throw(const std::string &value,
                                const char *error_message);
 
+// Decimal digits with ',' every three places from the right (e.g. 241219622
+// -> "241,219,622"). Locale-independent; for human-readable byte counts in
+// logs.
+std::string format_uint_with_commas(uint64_t value);
+
 // True for CLI switch tokens (-t, --threads, --). False for bare values and
 // numeric literals that start with '-' (e.g. -5, -1.5) so arity parsers do not
 // treat negative numbers as missing option arguments.

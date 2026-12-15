@@ -901,13 +901,14 @@ void print_compressed_stream_sizes(
     }
   }
 
-  SPRING_LOG_INFO("Compressed read bytes: " + std::to_string(size_read));
+  SPRING_LOG_INFO("Compressed read bytes: " +
+                  format_uint_with_commas(size_read));
   if (size_quality != 0) {
     SPRING_LOG_INFO("Compressed quality bytes: " +
-                    std::to_string(size_quality));
+                    format_uint_with_commas(size_quality));
   }
   if (size_id != 0) {
-    SPRING_LOG_INFO("Compressed ID bytes: " + std::to_string(size_id));
+    SPRING_LOG_INFO("Compressed ID bytes: " + format_uint_with_commas(size_id));
   }
 }
 
@@ -937,13 +938,14 @@ void print_compressed_stream_sizes_from_disk(
     }
   }
 
-  SPRING_LOG_INFO("Compressed read bytes: " + std::to_string(size_read));
+  SPRING_LOG_INFO("Compressed read bytes: " +
+                  format_uint_with_commas(size_read));
   if (size_quality != 0) {
     SPRING_LOG_INFO("Compressed quality bytes: " +
-                    std::to_string(size_quality));
+                    format_uint_with_commas(size_quality));
   }
   if (size_id != 0) {
-    SPRING_LOG_INFO("Compressed ID bytes: " + std::to_string(size_id));
+    SPRING_LOG_INFO("Compressed ID bytes: " + format_uint_with_commas(size_id));
   }
 }
 

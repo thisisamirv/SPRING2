@@ -1545,14 +1545,15 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
       ", id_crc_2=" + std::to_string(cp.read_info.id_crc[1]));
 
   SPRING_LOG_INFO("Max Read length: " +
-                  std::to_string(cp.read_info.max_readlen));
+                  format_uint_with_commas(cp.read_info.max_readlen));
   SPRING_LOG_INFO("Total number of reads: " +
-                  std::to_string(cp.read_info.num_reads));
+                  format_uint_with_commas(cp.read_info.num_reads));
 
   if (cp.encoding.paired_end) {
     SPRING_LOG_INFO("Total number of reads without N: " +
-                    std::to_string(cp.read_info.num_reads_clean[0] +
-                                   cp.read_info.num_reads_clean[1]));
+                    format_uint_with_commas(static_cast<uint64_t>(
+                        cp.read_info.num_reads_clean[0] +
+                        cp.read_info.num_reads_clean[1])));
     SPRING_LOG_INFO("Paired id match code: " +
                     std::to_string((int)cp.read_info.paired_id_code));
   }

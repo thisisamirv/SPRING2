@@ -902,7 +902,7 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
   if (!reorder_artifact.singleton_read_file.empty()) {
     // Disk-streaming path: read directly from the spilled file.
     SPRING_LOG_INFO("Streaming singleton reads from disk (" +
-                    std::to_string(eg.numreads_s) + " reads)...");
+                    format_uint_with_commas(eg.numreads_s) + " reads)...");
     std::ifstream sin(reorder_artifact.singleton_read_file, std::ios::binary);
     if (!sin) {
       throw std::runtime_error("Failed to open singleton read file: " +
@@ -1114,8 +1114,8 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
                               read_lengths_s.data(), reorder_artifact, eg, egb);
   SPRING_LOG_DEBUG(
       "block_id=enc-main, Singleton read pools loaded: clean_singletons=" +
-      std::to_string(eg.numreads_s) +
-      ", N_reads=" + std::to_string(eg.numreads_N));
+      format_uint_with_commas(eg.numreads_s) +
+      ", N_reads=" + format_uint_with_commas(eg.numreads_N));
 
   SPRING_LOG_INFO("Correcting order...");
   reorder_encoder_artifact corrected_reorder_artifact = reorder_artifact;
@@ -1125,7 +1125,8 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   initialize_encoder_dict_ranges(dict, eg.max_readlen);
   if (singleton_pool_size > 0) {
     SPRING_LOG_INFO("Building encoder dictionary for " +
-                    std::to_string(singleton_pool_size) + " singletons...");
+                    format_uint_with_commas(singleton_pool_size) +
+                    " singletons...");
     static constexpr char kNoDepletion[2] = {'N', 'N'};
     constructdictionary<bitset_size>(
         read.data(), dict.data(), read_lengths_s.data(), eg.numdict_s,
