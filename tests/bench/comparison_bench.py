@@ -7,6 +7,11 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
+from collections.abc import Callable
+from typing import TypeVar
+
+_T = TypeVar("_T")
 
 from bench_common import (
     BIG_BENCH_MD5_R1,
@@ -134,6 +139,21 @@ def benchmark_display_name(label: str) -> str:
     }[label]
 
 
+def _timed_metrics(action: Callable[[], _T]) -> tuple[_T, BenchmarkResult]:
+    """Run a callable and return its result plus wall-clock timing metrics."""
+
+    started = time.perf_counter()
+    value = action()
+    elapsed = time.perf_counter() - started
+    return value, BenchmarkResult(
+        elapsed_seconds=elapsed,
+        user_seconds=None,
+        system_seconds=None,
+        cpu_percent=None,
+        max_rss_kb=None,
+    )
+
+
 def run_benchmark(
     label: str,
     runner_prefix: list[str],
@@ -186,15 +206,15 @@ def run_benchmark(
     print_flushed(f"Compressing ({', '.join(path.name for path in input_paths)})")
 
     if label == "gzip":
-        for input_path, output_path in zip(input_paths, compressed_paths):
-            write_gzip_from_bytes(read_decompressed_bytes(input_path), output_path)
-        compress_metrics = BenchmarkResult(
-            elapsed_seconds=0.0,
-            user_seconds=None,
-            system_seconds=None,
-            cpu_percent=None,
-            max_rss_kb=None,
-        )  # type: ignore[call-arg]
+
+        def _gzip_compress() -> None:
+            for input_path, output_path in zip(input_paths, compressed_paths):
+                write_gzip_from_bytes(read_decompressed_bytes(input_path), output_path)
+
+        _, compress_metrics = _timed_metrics(_gzip_compress)
+        print_flushed(
+            f"  gzip compress wall time: {compress_metrics['elapsed_seconds']:.3f}s"
+        )
         compress_output = ""
     else:
         spring_args = ["-c"]
@@ -240,15 +260,15 @@ def run_benchmark(
 
     print_flushed(f"Decompressing {benchmark_display_name(label)}")
     if label == "gzip":
-        for archive, restored in zip(compressed_paths, decompressed_paths):
-            decompress_gzip_to_file(archive, restored)
-        decompress_metrics = BenchmarkResult(
-            elapsed_seconds=0.0,
-            user_seconds=None,
-            system_seconds=None,
-            cpu_percent=None,
-            max_rss_kb=None,
-        )  # type: ignore[call-arg]
+
+        def _gzip_decompress() -> None:
+            for archive, restored in zip(compressed_paths, decompressed_paths):
+                decompress_gzip_to_file(archive, restored)
+
+        _, decompress_metrics = _timed_metrics(_gzip_decompress)
+        print_flushed(
+            f"  gzip decompress wall time: {decompress_metrics['elapsed_seconds']:.3f}s"
+        )
     else:
         roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
         if label == "spring_v1":
@@ -369,13 +389,7 @@ def print_comparison_table(results: list[BenchmarkResult]) -> None:
         print_flushed(format_row(row))
 
     size_winner = min(results, key=lambda item: item["output_size"])
-    # gzip currently rewrites without a timed subprocess, so exclude 0s rows.
-    timed = [
-        result for result in results if float(result["compress_elapsed_seconds"]) > 0.0
-    ]
-    speed_winner = min(
-        timed or results, key=lambda item: item["compress_elapsed_seconds"]
-    )
+    speed_winner = min(results, key=lambda item: item["compress_elapsed_seconds"])
     print_flushed(f"  size winner:  {size_winner['label']}")
     print_flushed(f"  speed winner: {speed_winner['label']}")
 
