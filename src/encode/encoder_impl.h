@@ -8,6 +8,7 @@
 #include "dna_utils.h"
 #include "encoder.h"
 #include "fs_utils.h"
+#include "hamming_bitset.h"
 #include "progress.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -633,10 +634,11 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                          3 * dictionaries[dictionary_index].start)
                             .to_ullong();
                     if (lookup_key == candidate_key) {
-                      // Fill up to maxsearch candidates. For -t > 1, skip
-                      // non-owned ids and scan further (up to maxsearch*threads
-                      // entries) so ownership does not starve the window.
+                      // Fill up to maxsearch owned candidates, batch-score
+                      // Hamming, then claim accepts in order.
                       std::array<uint32_t, MAX_SEARCH_ENCODER> candidates{};
+                      std::array<size_t, MAX_SEARCH_ENCODER>
+                          candidate_hamming{};
                       size_t candidate_count = 0;
                       const int64_t scan_limit =
                           mutate_singleton_dict
@@ -660,24 +662,27 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         }
                         candidates[candidate_count++] = read_id;
                       }
-                      for (size_t candidate_index = 0;
-                           candidate_index < candidate_count;
-                           ++candidate_index) {
-                        const uint32_t read_id = candidates[candidate_index];
-                        int hamming;
-                        if (!orientation_index)
-                          hamming = static_cast<int>(
-                              ((forward_bitset ^ reads[read_id]) &
-                               length_masks_row0[eg.max_readlen -
-                                                 read_lengths[read_id]])
-                                  .count());
-                        else
-                          hamming = static_cast<int>(
-                              ((reverse_bitset ^ reads[read_id]) &
-                               length_masks_row0[eg.max_readlen -
-                                                 read_lengths[read_id]])
-                                  .count());
-                        if (hamming <= thresh_s) {
+                      if (candidate_count > 0) {
+                        const auto &probe_ref =
+                            orientation_index ? reverse_bitset : forward_bitset;
+                        for (size_t candidate_index = 0;
+                             candidate_index < candidate_count;
+                             ++candidate_index) {
+                          const uint32_t read_id = candidates[candidate_index];
+                          candidate_hamming[candidate_index] =
+                              detail::masked_hamming_dna(
+                                  probe_ref, reads[read_id],
+                                  length_masks_row0[eg.max_readlen -
+                                                    read_lengths[read_id]]);
+                        }
+                        for (size_t candidate_index = 0;
+                             candidate_index < candidate_count;
+                             ++candidate_index) {
+                          if (candidate_hamming[candidate_index] >
+                              static_cast<size_t>(thresh_s)) {
+                            continue;
+                          }
+                          const uint32_t read_id = candidates[candidate_index];
                           if (mutate_singleton_dict) {
                             read_locks[detail::lock_shard(read_id)].lock();
                             if (remaining_reads[read_id]) {
@@ -689,40 +694,40 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                             remaining_reads[read_id] = 0;
                             matched_read = 1;
                           }
-                        }
-                        if (matched_read == 1) {
-                          matched_read = 0;
-                          thread_singleton_absorbed++;
-                          contig_read_count++;
-                          char matched_orientation =
-                              orientation_index ? 'r' : 'd';
-                          long matched_position =
-                              orientation_index
-                                  ? (window_start + eg.max_readlen -
-                                     read_lengths[read_id])
-                                  : window_start;
-                          std::string read_string =
-                              orientation_index
-                                  ? reverse_complement(
-                                        bitsettostring<bitset_size>(
-                                            reads[read_id],
-                                            read_lengths[read_id], egb),
-                                        read_lengths[read_id])
-                                  : bitsettostring<bitset_size>(
-                                        reads[read_id], read_lengths[read_id],
-                                        egb);
-                          current_contig.push_back(
-                              {read_string, matched_position,
-                               matched_orientation, read_orders[read_id],
-                               read_lengths[read_id]});
-                          if (mutate_singleton_dict) {
-                            for (int delete_dict_index = 0;
-                                 delete_dict_index < eg.numdict_s;
-                                 delete_dict_index++) {
-                              if (read_lengths[read_id] >
-                                  dictionaries[delete_dict_index].end)
-                                deleted_rids[delete_dict_index].push_back(
-                                    read_id);
+                          if (matched_read == 1) {
+                            matched_read = 0;
+                            thread_singleton_absorbed++;
+                            contig_read_count++;
+                            char matched_orientation =
+                                orientation_index ? 'r' : 'd';
+                            long matched_position =
+                                orientation_index
+                                    ? (window_start + eg.max_readlen -
+                                       read_lengths[read_id])
+                                    : window_start;
+                            std::string read_string =
+                                orientation_index
+                                    ? reverse_complement(
+                                          bitsettostring<bitset_size>(
+                                              reads[read_id],
+                                              read_lengths[read_id], egb),
+                                          read_lengths[read_id])
+                                    : bitsettostring<bitset_size>(
+                                          reads[read_id], read_lengths[read_id],
+                                          egb);
+                            current_contig.push_back(
+                                {read_string, matched_position,
+                                 matched_orientation, read_orders[read_id],
+                                 read_lengths[read_id]});
+                            if (mutate_singleton_dict) {
+                              for (int delete_dict_index = 0;
+                                   delete_dict_index < eg.numdict_s;
+                                   delete_dict_index++) {
+                                if (read_lengths[read_id] >
+                                    dictionaries[delete_dict_index].end)
+                                  deleted_rids[delete_dict_index].push_back(
+                                      read_id);
+                              }
                             }
                           }
                         }

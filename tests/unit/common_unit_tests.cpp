@@ -2,6 +2,7 @@
 // dna_parse_unit_tests.cpp
 #include "../../src/common/bgzf.h"
 #include "../../src/common/bundle_manifest.h"
+#include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/thread_pool.h"
 #include "../support/doctest.h"
@@ -291,6 +292,40 @@ TEST_CASE("format_uint_with_commas groups thousands") {
   CHECK(format_uint_with_commas(1000) == "1,000");
   CHECK(format_uint_with_commas(241219622) == "241,219,622");
   CHECK(format_uint_with_commas(13584361348ULL) == "13,584,361,348");
+}
+
+TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
+  constexpr size_t N = 256;
+  std::bitset<N> ref;
+  std::bitset<N> read;
+  std::bitset<N> mask;
+  for (size_t i = 0; i < 200; ++i) {
+    mask[i] = true;
+  }
+  // Differ in 3 masked positions and 1 unmasked (ignored).
+  ref[10] = 1;
+  read[10] = 0;
+  ref[50] = 1;
+  read[50] = 0;
+  ref[100] = 1;
+  read[100] = 0;
+  ref[220] = 1; // outside mask
+  read[220] = 0;
+  const size_t limb = detail::masked_hamming_dna(ref, read, mask);
+  const size_t classic = ((ref ^ read) & mask).count();
+  CHECK(limb == classic);
+  CHECK(limb == 3);
+
+  uint64_t limbs[detail::bitset_limb_count<N>()];
+  detail::load_bitset_limbs(mask, limbs);
+  CHECK(detail::popcount_limbs<detail::bitset_limb_count<N>()>(limbs) ==
+        mask.count());
+}
+
+TEST_CASE("first_hamming_accept picks earliest below threshold") {
+  const size_t hamm[] = {9, 5, 3, 4};
+  CHECK(detail::first_hamming_accept(hamm, 4, 4) == 2);
+  CHECK(detail::first_hamming_accept(hamm, 4, 2) == 4);
 }
 
 TEST_CASE("parallel_for visits every index exactly once") {

@@ -28,14 +28,14 @@ cd SPRING2
 
 ## Choose a Build Style
 
-By default, SPRING2 builds for portability:
+By default, SPRING2 builds for portability on x86_64 with SSE4.2 + POPCNT (`-msse4.2 -mpopcnt`) so Hamming/`bitset::count` hot paths use hardware popcount while staying deployable on post-~2008 hosts:
 
 ```text
 -Dspring_optimize_for_native=OFF
 -Dspring_optimize_for_portability=ON
 ```
 
-Use that default when you want binaries that run across a broader range of machines. For a machine-specific build, switch those flags:
+Use that default when you want binaries that run across a broader range of machines. For a machine-specific build (AVX2/`march=native` limb paths), switch those flags:
 
 ```text
 -Dspring_optimize_for_native=ON
