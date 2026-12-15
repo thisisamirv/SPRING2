@@ -697,9 +697,15 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                 std::chrono::duration_cast<std::chrono::seconds>(
                     now - reorder_pass_start)
                     .count();
-            const auto approx_placed = std::min(first_read, rg.numreads);
-            SPRING_LOG_INFO("Reorder pass: " + std::to_string(approx_placed) +
-                            "/" + std::to_string(rg.numreads) + " seeds, " +
+            // Deterministic reorder claims one front-cursor seed
+            // (`first_read`), then grows chains and picks later seeds from
+            // remaining_read_scan. Report placed reads (loop iterations), not
+            // first_read — that stays near 1 for the whole pass and looks
+            // stuck.
+            const auto placed =
+                std::min<uint32_t>(thread_read_count, rg.numreads);
+            SPRING_LOG_INFO("Reorder pass: " + std::to_string(placed) + "/" +
+                            std::to_string(rg.numreads) + " reads, " +
                             std::to_string(elapsed_s) + " s elapsed");
           }
         }

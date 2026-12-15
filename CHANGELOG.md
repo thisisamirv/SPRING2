@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Limited the ClangCL dictionary OpenMP workaround (`omp_set_num_threads(1)` in `constructdictionary`) to Windows only. Since v1.4.0 that force-serial path ran on all platforms and roughly doubled Linux reorder/encode time versus Spring v1; Linux/macOS keep the caller's thread budget (PTHash build remains serial).
 - Disabled OpenMP by default on MSVC Windows ARM64: LLVM `libomp` hung `unit_tests` on `windows-11-arm` even with `/MD`, and classic `-openmp` cannot compile `omp atomic update/capture`. Builds stay serial there (`-DSPRING_DISABLE_OPENMP=OFF` to override); unknown-`omp`-pragma noise is `/wd4068` when OpenMP is off.
 - Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.
 - Hardened CLI parsing and Windows process setup: reject removed `--qmod qvz` and multiple compress outputs up front, cap/dedupe common flags, fix path/`--strip` edge cases, UTF-8 argv, signals, and VERSIONINFO/`NOMINMAX` footguns.
