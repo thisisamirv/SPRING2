@@ -29,6 +29,7 @@ set(core_source_files
     ${source_dir}/common/archive_integrity.cpp
     ${source_dir}/common/dna_utils.cpp
     ${source_dir}/common/fs_utils.cpp
+    ${source_dir}/common/spring_tar.cpp
     ${source_dir}/common/io_utils.cpp
     ${source_dir}/common/legacy_id_codec.cpp
     ${source_dir}/common/params.cpp

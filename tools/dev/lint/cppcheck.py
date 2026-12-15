@@ -17,7 +17,6 @@ CHECKING_LINE_PREFIX = "Checking "
 ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
-LIBARCHIVE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libarchive"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2"
 BZIP2_SRC_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "src"
@@ -30,7 +29,6 @@ INCLUDE_DIRS = (
     ZSTD_INCLUDE_DIR,
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
-    LIBARCHIVE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     BZIP2_INCLUDE_DIR,
     BZIP2_SRC_INCLUDE_DIR,
@@ -47,18 +45,6 @@ SUPPRESSIONS = (
     "normalCheckLevelMaxBranches",
     "toomanyconfigs",
     f"*:{(ROOT_DIR / 'tests' / 'support' / 'doctest.h').as_posix()}",
-    "preprocessorErrorDirective:*vendor/libarchive/*",
-    "syntaxError:*vendor/libarchive/*",
-    "sizeofwithnumericparameter:*vendor/libarchive/*",
-    "nullPointerRedundantCheck:*vendor/libarchive/*",
-    "memleak:*vendor/libarchive/*",
-    "uninitvar:*vendor/libarchive/*",
-    "pointerSize:*vendor/libarchive/*",
-    "literalWithCharPtrCompare:*vendor/libarchive/*",
-    "internalAstError:*vendor/libarchive/*",
-    "unknownMacro:*vendor/libarchive/*",
-    "nullPointerOutOfMemory:*vendor/libarchive/*",
-    "nullPointerArithmeticRedundantCheck:*vendor/libarchive/*",
     "resourceLeak:*vendor/libbsc/*",
     "preprocessorErrorDirective:*vendor/libbsc/*",
     "dangerousTypeCast:*vendor/libbsc/*",
@@ -77,7 +63,6 @@ SUPPRESSIONS = (
     "arrayIndexOutOfBoundsCond:*vendor/libdeflate/*",
     "objectIndex:*vendor/libdeflate/*",
     "unknownMacro:*vendor/pthash/*",
-    "ctuuninitvar:*vendor/libarchive/*",
     "invalidPrintfArgType_sint:*vendor/zstd/*",
     "invalidPrintfArgType_uint:*vendor/zstd/*",
     "nullPointerRedundantCheck:*vendor/zstd/*",

@@ -55,12 +55,6 @@ CHECKS: tuple[Check, ...] = (
         "release_tag",
         "libdeflate",
     ),
-    Check(
-        "vendor/libarchive/VERSION.txt",
-        "libarchive/libarchive",
-        "release_tag",
-        "libarchive",
-    ),
     Check("vendor/libbsc/VERSION.txt", "IlyaGrebnov/libbsc", "release_tag", "libbsc"),
     Check(
         "vendor/cloudflare_zlib/VERSION.txt",

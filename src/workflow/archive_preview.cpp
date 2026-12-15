@@ -268,7 +268,7 @@ void preview(const std::string &archive_path, bool audit_only) {
     // Extract only cp.bin from each member archive via nested-tar streaming.
     // read_files_from_nested_tars streams the outer archive from disk without
     // buffering any member archive in RAM; each member is opened on-the-fly
-    // via a libarchive read callback fed from the outer entry stream.
+    // via a chunked byte source fed from the outer entry stream.
     std::unordered_map<std::string, std::vector<std::string>> nested_targets;
     nested_targets[manifest.read_archive_name] = {"cp.bin"};
     if (manifest.has_r3 && manifest.read3_alias_source.empty()) {

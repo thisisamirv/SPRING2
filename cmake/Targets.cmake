@@ -34,7 +34,6 @@ set(spring_libs
     libbsc
     pthash
     rapidgzip::rapidgzip
-    archive_static
 )
 
 function(spring_enable_precompiled_headers_if_requested target_name)
@@ -48,10 +47,6 @@ if(SPRING_ENABLE_PRECOMPILED_HEADERS)
 endif()
 
 function(spring_apply_common_target_settings target_name)
-    if(WIN32)
-        target_compile_definitions(${target_name} PRIVATE LIBARCHIVE_STATIC)
-    endif()
-
     # Fail the build on any warning in this target's compilation units.
     # Warnings from third-party headers are only suppressed when those headers
     # are provided via SYSTEM include directories (e.g. vendored targets);
@@ -107,9 +102,8 @@ endif()
 spring_enable_precompiled_headers_if_requested(spring2)
 
 # Spring headers live in src/, while vendor/ exposes bundled libraries such
-# as BBHash, libbsc, id_compression, and the vendored libdeflate sources.
+# as libbsc, pthash, and the vendored libdeflate sources.
 target_include_directories(spring2 PRIVATE ${spring_app_include_dirs})
-target_include_directories(spring2 SYSTEM PRIVATE ${LIBARCHIVE_DIR}/libarchive)
 spring_apply_common_target_settings(spring2)
 spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)

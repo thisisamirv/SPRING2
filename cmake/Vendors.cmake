@@ -54,7 +54,6 @@ set(ZSTD_DIR ${build_vendor_dir}/zstd)
 set(INDEXED_BZIP2_DIR ${build_vendor_dir}/indexed_bzip2)
 set(LIBBSC_DIR ${build_vendor_dir}/libbsc)
 set(LIBDEFLATE_DIR ${build_vendor_dir}/libdeflate)
-set(LIBARCHIVE_DIR ${build_vendor_dir}/libarchive)
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
 
 # =============================================================================
@@ -186,9 +185,6 @@ if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
         PRIVATE ${SPRING_LIBBSC_OPENMP_DEFINITIONS}
     )
 endif()
-check_symbol_exists(wcrtomb wchar.h SPRING_HAVE_WCRTOMB)
-check_symbol_exists(wctomb wchar.h SPRING_HAVE_WCTOMB)
-
 set(LIBDEFLATE_BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
 set(LIBDEFLATE_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 add_vendor_subdirectory_no_install("${LIBDEFLATE_DIR}" "${CMAKE_BINARY_DIR}/libdeflate-build")
@@ -198,26 +194,3 @@ add_vendor_subdirectory_no_install("${CLOUDFLARE_ZLIB_DIR}" "${CMAKE_BINARY_DIR}
 # LIBRAPIDARCHIVE_WITH_ISAL is owned by Toolchain.cmake (defaults off outside
 # x86_64/Apple). Do not force ON here.
 add_vendor_subdirectory_no_install("${INDEXED_BZIP2_DIR}" "${CMAKE_BINARY_DIR}/indexed_bzip2-build" EXCLUDE_FROM_ALL)
-
-# Standard archive support via vendored libarchive.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-add_vendor_subdirectory_no_install("${LIBARCHIVE_DIR}" "${CMAKE_BINARY_DIR}/libarchive-build" EXCLUDE_FROM_ALL)
-
-# Vendored libarchive ships without a generated config.h feature set for
-# wchar conversion. Push the probe results onto archive_static so Unix builds
-# do not fall through to the ENOSYS stub in archive_string_append_from_wcs.
-if(TARGET archive_static)
-    if(SPRING_HAVE_WCRTOMB)
-        target_compile_definitions(archive_static PRIVATE HAVE_WCRTOMB=1)
-        message(
-            NOTICE
-            "Detected wcrtomb; enabling libarchive's preferred wide-character conversion path."
-        )
-    elseif(SPRING_HAVE_WCTOMB)
-        target_compile_definitions(archive_static PRIVATE HAVE_WCTOMB=1)
-        message(
-            NOTICE
-            "Detected wctomb; enabling libarchive wide-character conversion via wctomb."
-        )
-    endif()
-endif()

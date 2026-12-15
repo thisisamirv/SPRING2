@@ -1,7 +1,6 @@
 #include "integration_test_support.h"
 #include "common/io_utils.h"
-#include <archive.h>
-#include <archive_entry.h>
+#include "common/spring_tar.h"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -335,24 +334,11 @@ std::string read_manifest_value(const std::string &manifest_path,
 void create_tar_with_entry(const std::string &archive_path,
                            const std::string &entry_path,
                            const std::string &contents) {
-  struct archive *archive = archive_write_new();
-  REQUIRE(archive != nullptr);
-  REQUIRE(archive_write_set_format_pax_restricted(archive) == ARCHIVE_OK);
-  REQUIRE(archive_write_open_filename(archive, archive_path.c_str()) ==
-          ARCHIVE_OK);
-
-  struct archive_entry *entry = archive_entry_new();
-  REQUIRE(entry != nullptr);
-  archive_entry_set_pathname(entry, entry_path.c_str());
-  archive_entry_set_size(entry, static_cast<la_int64_t>(contents.size()));
-  archive_entry_set_filetype(entry, AE_IFREG);
-  archive_entry_set_perm(entry, 0644);
-  REQUIRE(archive_write_header(archive, entry) == ARCHIVE_OK);
-  REQUIRE(archive_write_data(archive, contents.data(), contents.size()) ==
-          static_cast<la_ssize_t>(contents.size()));
-  archive_entry_free(entry);
-  REQUIRE(archive_write_close(archive) == ARCHIVE_OK);
-  REQUIRE(archive_write_free(archive) == ARCHIVE_OK);
+  // Intentionally bypasses fs_utils path validation so security tests can
+  // craft absolute/escaping member names.
+  spring::tar::Writer writer{spring::tar::FromFile{archive_path}};
+  writer.add_file_bytes(entry_path, contents);
+  writer.finish();
 }
 
 void replace_exact_in_file(const std::string &path, const std::string &from,
