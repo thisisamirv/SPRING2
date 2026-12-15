@@ -88,18 +88,30 @@ inline bool read_file_record(std::istream &in, std::string &value) {
   return static_cast<bool>(in.read(value.data(), record_size));
 }
 
+// Shared MT remaining flags: unlocked peeks race locked clears — use
+// atomic_ref (same pattern as bbhashdict::empty_bin / reorder).
+inline bool is_remaining_read(const uint8_t *remaining_reads,
+                              const uint32_t read_id) {
+  return std::atomic_ref(const_cast<uint8_t &>(remaining_reads[read_id]))
+             .load(std::memory_order_relaxed) != 0;
+}
+inline void clear_remaining_read(uint8_t *remaining_reads,
+                                 const uint32_t read_id) {
+  std::atomic_ref(remaining_reads[read_id]).store(0, std::memory_order_relaxed);
+}
+
 template <size_t bitset_size>
 uint32_t write_unaligned_range(
     reordered_stream_artifact &artifact, const std::bitset<bitset_size> *reads,
     const uint32_t *read_orders, const uint16_t *read_lengths,
-    const bool *remaining_reads,
+    const uint8_t *remaining_reads,
     const encoder_global_b<bitset_size> &encoder_bits,
     const uint32_t begin_read_index, const uint32_t end_read_index,
     uint64_t &unaligned_length) {
   uint32_t remaining_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!remaining_reads[read_index])
+    if (!is_remaining_read(remaining_reads, read_index))
       continue;
 
     remaining_read_count++;
@@ -141,14 +153,14 @@ uint32_t write_unaligned_range_streaming(
     std::ofstream &readorder_out, std::ofstream &readlen_out,
     std::ofstream &unaligned_out, const std::bitset<bitset_size> *reads,
     const uint32_t *read_orders, const uint16_t *read_lengths,
-    const bool *remaining_reads,
+    const uint8_t *remaining_reads,
     const encoder_global_b<bitset_size> &encoder_bits,
     const uint32_t begin_read_index, const uint32_t end_read_index,
     uint64_t &unaligned_length) {
   uint32_t unaligned_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!remaining_reads[read_index])
+    if (!is_remaining_read(remaining_reads, read_index))
       continue;
     unaligned_read_count++;
     const std::string seq = bitsettostring<bitset_size>(
@@ -282,7 +294,7 @@ std::string bitsettostring(std::bitset<bitset_size> encoded_bases,
 template <size_t bitset_size>
 void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
             uint32_t *read_orders, uint16_t *read_lengths,
-            bool *remaining_reads, OmpLock *read_locks,
+            uint8_t *remaining_reads, OmpLock *read_locks,
             OmpLock *dictionary_locks,
             std::vector<encoded_metadata_buffer> &thread_metadata_outputs,
             const reorder_encoder_artifact &reorder_artifact,
@@ -291,8 +303,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
   static const int thresh_s = THRESH_ENCODER;
   static const int maxsearch = MAX_SEARCH_ENCODER;
   // Shared mutable singleton dict (Spring v1 style): any thread may absorb
-  // any remaining singleton. try_lock/remove races mean -t > 1 is not
-  // bit-identical across runs; -t 1 stays deterministic.
+  // any remaining singleton. Dict try_lock + unlocked Hamming + read try_lock
+  // mean -t > 1 is not bit-identical across runs; -t 1 stays deterministic.
   const bool mutate_singleton_dict = true;
 
   std::vector<std::bitset<bitset_size>> index_masks(
@@ -601,9 +613,14 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     if (bucket_start_index >=
                         dictionaries[dictionary_index].numkeys)
                       continue;
+                    // Brief dict lock: validate + snapshot range, then drop
+                    // before Hamming (same pattern as reorder search_match).
                     if (mutate_singleton_dict) {
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .lock();
+                      if (!dictionary_locks[detail::lock_shard(
+                                                bucket_start_index)]
+                               .try_lock()) {
+                        continue;
+                      }
                     }
                     dictionaries[dictionary_index].findpos(bucket_range,
                                                            bucket_start_index);
@@ -631,85 +648,97 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                           index_masks_data[dictionary_index]) >>
                          3 * dictionaries[dictionary_index].start)
                             .to_ullong();
-                    if (lookup_key == candidate_key) {
-                      // Absorb every in-threshold remaining singleton in
-                      // bucket order (shared-dict path; remove keeps the
-                      // live window packed).
-                      const int64_t scan_limit =
-                          static_cast<int64_t>(maxsearch);
-                      int64_t scanned = 0;
-                      int64_t considered = 0;
-                      const auto &probe_ref =
-                          orientation_index ? reverse_bitset : forward_bitset;
-                      for (int64_t bucket_index = bucket_range[1] - 1;
-                           bucket_index >= bucket_range[0] &&
-                           scanned < scan_limit && considered < maxsearch;
-                           bucket_index--, scanned++) {
-                        const uint32_t read_id =
-                            dictionaries[dictionary_index]
-                                .read_id[static_cast<size_t>(bucket_index)];
-                        if (!remaining_reads[read_id])
-                          continue;
-                        ++considered;
-                        if (detail::masked_hamming_dna(
-                                probe_ref, reads[read_id],
-                                length_masks_row0[eg.max_readlen -
-                                                  read_lengths[read_id]]) >
-                            static_cast<size_t>(thresh_s)) {
+                    if (lookup_key != candidate_key) {
+                      if (mutate_singleton_dict) {
+                        dictionary_locks[detail::lock_shard(bucket_start_index)]
+                            .unlock();
+                      }
+                      continue;
+                    }
+                    const int64_t bucket_begin = bucket_range[0];
+                    const int64_t bucket_end = bucket_range[1];
+                    if (mutate_singleton_dict) {
+                      dictionary_locks[detail::lock_shard(bucket_start_index)]
+                          .unlock();
+                    }
+
+                    // Absorb in-threshold remaining singletons without
+                    // holding the dict lock; try_lock skips contested reads.
+                    const int64_t scan_limit = static_cast<int64_t>(maxsearch);
+                    int64_t scanned = 0;
+                    int64_t considered = 0;
+                    const auto &probe_ref =
+                        orientation_index ? reverse_bitset : forward_bitset;
+                    for (int64_t bucket_index = bucket_end - 1;
+                         bucket_index >= bucket_begin && scanned < scan_limit &&
+                         considered < maxsearch;
+                         bucket_index--, scanned++) {
+                      const uint32_t read_id =
+                          dictionaries[dictionary_index]
+                              .read_id[static_cast<size_t>(bucket_index)];
+                      if (!detail::is_remaining_read(remaining_reads, read_id))
+                        continue;
+                      ++considered;
+                      if (detail::masked_hamming_dna(
+                              probe_ref, reads[read_id],
+                              length_masks_row0[eg.max_readlen -
+                                                read_lengths[read_id]]) >
+                          static_cast<size_t>(thresh_s)) {
+                        continue;
+                      }
+                      if (mutate_singleton_dict) {
+                        if (!read_locks[detail::lock_shard(read_id)]
+                                 .try_lock()) {
                           continue;
                         }
-                        if (mutate_singleton_dict) {
-                          read_locks[detail::lock_shard(read_id)].lock();
-                          if (remaining_reads[read_id]) {
-                            remaining_reads[read_id] = 0;
-                            matched_read = 1;
-                          }
-                          read_locks[detail::lock_shard(read_id)].unlock();
-                        } else if (remaining_reads[read_id]) {
-                          remaining_reads[read_id] = 0;
+                        if (detail::is_remaining_read(remaining_reads,
+                                                      read_id)) {
+                          detail::clear_remaining_read(remaining_reads,
+                                                       read_id);
                           matched_read = 1;
                         }
-                        if (matched_read == 1) {
-                          matched_read = 0;
-                          thread_singleton_absorbed++;
-                          contig_read_count++;
-                          char matched_orientation =
-                              orientation_index ? 'r' : 'd';
-                          long matched_position =
-                              orientation_index
-                                  ? (window_start + eg.max_readlen -
-                                     read_lengths[read_id])
-                                  : window_start;
-                          std::string read_string =
-                              orientation_index
-                                  ? reverse_complement(
-                                        bitsettostring<bitset_size>(
-                                            reads[read_id],
-                                            read_lengths[read_id], egb),
-                                        read_lengths[read_id])
-                                  : bitsettostring<bitset_size>(
-                                        reads[read_id], read_lengths[read_id],
-                                        egb);
-                          current_contig.push_back(
-                              {read_string, matched_position,
-                               matched_orientation, read_orders[read_id],
-                               read_lengths[read_id]});
-                          if (mutate_singleton_dict) {
-                            for (int delete_dict_index = 0;
-                                 delete_dict_index < eg.numdict_s;
-                                 delete_dict_index++) {
-                              if (read_lengths[read_id] >
-                                  dictionaries[delete_dict_index].end)
-                                deleted_rids[delete_dict_index].push_back(
-                                    read_id);
-                            }
+                        read_locks[detail::lock_shard(read_id)].unlock();
+                      } else if (detail::is_remaining_read(remaining_reads,
+                                                           read_id)) {
+                        detail::clear_remaining_read(remaining_reads, read_id);
+                        matched_read = 1;
+                      }
+                      if (matched_read == 1) {
+                        matched_read = 0;
+                        thread_singleton_absorbed++;
+                        contig_read_count++;
+                        char matched_orientation =
+                            orientation_index ? 'r' : 'd';
+                        long matched_position =
+                            orientation_index ? (window_start + eg.max_readlen -
+                                                 read_lengths[read_id])
+                                              : window_start;
+                        std::string read_string =
+                            orientation_index
+                                ? reverse_complement(
+                                      bitsettostring<bitset_size>(
+                                          reads[read_id], read_lengths[read_id],
+                                          egb),
+                                      read_lengths[read_id])
+                                : bitsettostring<bitset_size>(
+                                      reads[read_id], read_lengths[read_id],
+                                      egb);
+                        current_contig.push_back(
+                            {read_string, matched_position, matched_orientation,
+                             read_orders[read_id], read_lengths[read_id]});
+                        if (mutate_singleton_dict) {
+                          for (int delete_dict_index = 0;
+                               delete_dict_index < eg.numdict_s;
+                               delete_dict_index++) {
+                            if (read_lengths[read_id] >
+                                dictionaries[delete_dict_index].end)
+                              deleted_rids[delete_dict_index].push_back(
+                                  read_id);
                           }
                         }
                       }
                     }
                     if (mutate_singleton_dict) {
-                      dictionary_locks[detail::lock_shard(bucket_start_index)]
-                          .unlock();
                       for (int delete_dict_index = 0;
                            delete_dict_index < eg.numdict_s;
                            delete_dict_index++)
@@ -1147,11 +1176,11 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   const uint32_t num_locks = NUM_LOCKS_REORDER;
   std::vector<OmpLock> read_locks(num_locks);
   std::vector<OmpLock> dictionary_locks(num_locks);
-  auto remaining_reads_storage = std::make_unique<bool[]>(
+  auto remaining_reads_storage = std::make_unique<uint8_t[]>(
       static_cast<size_t>(eg.numreads_s) + eg.numreads_N);
-  bool *remaining_reads = remaining_reads_storage.get();
+  uint8_t *remaining_reads = remaining_reads_storage.get();
   std::fill(remaining_reads, remaining_reads + eg.numreads_s + eg.numreads_N,
-            true);
+            uint8_t{1});
 
   encode<bitset_size>(read.data(), dict.data(), order_s.data(),
                       read_lengths_s.data(), remaining_reads, read_locks.data(),
