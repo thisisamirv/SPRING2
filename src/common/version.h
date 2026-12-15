@@ -5,7 +5,7 @@
 #define SPRING_VERSION_H_
 
 namespace spring {
-constexpr char VERSION[] = "1.4.0";
+constexpr char VERSION[] = "1.5.0";
 }
 
 #endif // SPRING_VERSION_H_

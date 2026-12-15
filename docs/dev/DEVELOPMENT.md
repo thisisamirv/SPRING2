@@ -159,7 +159,7 @@ SPRING2 treats archive creator versioning as part of the compatibility contract:
 There are three layers to keep straight:
 
 1. **`cp.bin` format version** (0 headerless / 1 peek trailer / 2 length-prefixed trailer).
-2. **Creator semver** stored in metadata (`1.0`–`1.4` supported; `2.0.0` rejected).
+2. **Creator semver** stored in metadata (`1.0`–`1.5` supported; `2.0.0` rejected).
 3. **Container side-cars** (`integrity.meta` / `bundle.meta` version strings). Absence of `integrity.meta` warns and skips; unknown side-car versions must fail closed.
 
 **Parser coverage** lives in `tests/unit/archive_unit_tests.cpp` (metadata/version cases). Update that test first when metadata layout, version parsing, preview version reporting, or decompression routing changes.

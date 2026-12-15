@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## V1.5.0
+
 ### Added
 
 - Preserve dirty FASTA line layout on compress/decompress when `preserve_order` is on: optional BSC archive members `fasta_layout_1.*` / `fasta_layout_2.*` store per-record segment lengths (including empty lines), DNA stays clean, and writers restore the original wrapping/blank lines. Archives without those members keep the previous single-line FASTA write-back.
