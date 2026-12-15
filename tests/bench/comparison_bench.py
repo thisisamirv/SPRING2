@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare SPRING2, legacy Spring, and gzip on the same FASTQ inputs."""
+"""Compare SPRING2 against legacy Spring on the same FASTQ inputs."""
 
 from __future__ import annotations
 
@@ -7,11 +7,6 @@ import os
 import pathlib
 import shutil
 import subprocess
-import time
-from collections.abc import Callable
-from typing import TypeVar
-
-_T = TypeVar("_T")
 
 from bench_common import (
     BIG_BENCH_MD5_R1,
@@ -21,7 +16,6 @@ from bench_common import (
     BIG_BENCH_URL_R1,
     BIG_BENCH_URL_R2,
     ROOT_DIR,
-    decompress_gzip_to_file,
     default_spring_binary,
     detect_max_read_length,
     download_file,
@@ -31,12 +25,10 @@ from bench_common import (
     normalized_fastq_match,
     parse_step_timings,
     print_flushed,
-    read_decompressed_bytes,
     run_logged_process,
     runner_help_contains,
     sum_decompressed_sizes,
     sum_sizes,
-    write_gzip_from_bytes,
 )
 
 TMP_DIR = ROOT_DIR / "out" / "tests" / "bench" / "comparison"
@@ -136,23 +128,7 @@ def benchmark_display_name(label: str) -> str:
         "current_memory": "SPRING2 (memory)",
         "current_disk": "SPRING2 (disk)",
         "spring_v1": "Spring v1",
-        "gzip": "gzip",
     }[label]
-
-
-def _timed_metrics(action: Callable[[], _T]) -> tuple[_T, BenchmarkResult]:
-    """Run a callable and return its result plus wall-clock timing metrics."""
-
-    started = time.perf_counter()
-    value = action()
-    elapsed = time.perf_counter() - started
-    return value, BenchmarkResult(
-        elapsed_seconds=elapsed,
-        user_seconds=None,
-        system_seconds=None,
-        cpu_percent=None,
-        max_rss_kb=None,
-    )
 
 
 def run_benchmark(
@@ -166,31 +142,21 @@ def run_benchmark(
     output_prefix = TMP_OUTPUT_DIR / f"{input_paths[0].stem}.{label}"
     compress_log = TMP_LOG_DIR / f"{label}_compress.log"
     decompress_log = TMP_LOG_DIR / f"{label}_decompress.log"
-    if label == "gzip":
-        compressed_paths = [
-            TMP_OUTPUT_DIR / f"{output_prefix.name}.{index + 1}.fastq.gz"
-            for index in range(len(input_paths))
-        ]
+    compressed_paths = [TMP_OUTPUT_DIR / f"{output_prefix.name}.sp"]
+    roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
+    if len(input_paths) == 1:
+        decompressed_paths = [roundtrip_prefix]
+    elif label == "spring_v1":
+        # Legacy Spring PE single-prefix restores use .1/.2 (not .R1/.R2).
         decompressed_paths = [
-            TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.{index + 1}.fastq"
-            for index in range(len(input_paths))
+            pathlib.Path(f"{roundtrip_prefix}.1"),
+            pathlib.Path(f"{roundtrip_prefix}.2"),
         ]
     else:
-        compressed_paths = [TMP_OUTPUT_DIR / f"{output_prefix.name}.sp"]
-        roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
-        if len(input_paths) == 1:
-            decompressed_paths = [roundtrip_prefix]
-        elif label == "spring_v1":
-            # Legacy Spring PE single-prefix restores use .1/.2 (not .R1/.R2).
-            decompressed_paths = [
-                pathlib.Path(f"{roundtrip_prefix}.1"),
-                pathlib.Path(f"{roundtrip_prefix}.2"),
-            ]
-        else:
-            decompressed_paths = [
-                pathlib.Path(f"{roundtrip_prefix}.R1"),
-                pathlib.Path(f"{roundtrip_prefix}.R2"),
-            ]
+        decompressed_paths = [
+            pathlib.Path(f"{roundtrip_prefix}.R1"),
+            pathlib.Path(f"{roundtrip_prefix}.R2"),
+        ]
 
     for stale in compressed_paths + decompressed_paths:
         stale.unlink(missing_ok=True)
@@ -206,128 +172,88 @@ def run_benchmark(
     print_flushed(f"\n=== {benchmark_display_name(label)} ===")
     print_flushed(f"Compressing ({', '.join(path.name for path in input_paths)})")
 
-    if label == "gzip":
-
-        def _gzip_compress() -> None:
-            for input_path, output_path in zip(input_paths, compressed_paths):
-                write_gzip_from_bytes(read_decompressed_bytes(input_path), output_path)
-
-        _, compress_metrics = _timed_metrics(_gzip_compress)
-        print_flushed(
-            f"  gzip compress wall time: {compress_metrics['elapsed_seconds']:.3f}s"
+    # -v enables SPRING2 step timers (progress bars are quiet-mode only).
+    spring_args = ["-c"] if label == "spring_v1" else ["-v", "-c"]
+    if label == "spring_v1":
+        spring_args.extend(["-i", str(input_paths[0])])
+        if len(input_paths) == 2:
+            spring_args.append(str(input_paths[1]))
+        spring_args.extend(
+            ["-o", str(compressed_paths[0]), "-t", thread_count(), "-q", "lossless"]
         )
-        compress_output = ""
+        if max_read_length > MAX_SHORT_READ_LENGTH:
+            spring_args.append("-l")
     else:
-        # -v enables SPRING2 step timers (progress bars are quiet-mode only).
-        spring_args = ["-c"] if label == "spring_v1" else ["-v", "-c"]
-        if label == "spring_v1":
-            spring_args.extend(["-i", str(input_paths[0])])
-            if len(input_paths) == 2:
-                spring_args.append(str(input_paths[1]))
-            spring_args.extend(
-                ["-o", str(compressed_paths[0]), "-t", thread_count(), "-q", "lossless"]
-            )
-            if max_read_length > MAX_SHORT_READ_LENGTH:
-                spring_args.append("-l")
-        else:
-            spring_args.extend(["--R1", str(input_paths[0])])
-            if len(input_paths) == 2:
-                spring_args.extend(["--R2", str(input_paths[1])])
-            spring_args.extend(
-                ["-o", str(compressed_paths[0]), "-t", thread_count(), "-q", "lossless"]
-            )
-            if memory_budget is not None:
-                spring_args.extend(["-m", memory_budget])
-        if input_paths[0].suffix == ".gz" and runner_help_contains(
-            runner_prefix, "gzipped-fastq"
-        ):
-            spring_args = ["-g", *spring_args]
-        compress_metrics = run_logged_process(
-            [*runner_prefix, *spring_args],
-            log_path=compress_log,
+        spring_args.extend(["--R1", str(input_paths[0])])
+        if len(input_paths) == 2:
+            spring_args.extend(["--R2", str(input_paths[1])])
+        spring_args.extend(
+            ["-o", str(compressed_paths[0]), "-t", thread_count(), "-q", "lossless"]
         )
-        compress_output = compress_metrics.output
-        if (
-            label == "current_disk"
-            and DISK_PATH_SELECTION_MESSAGE not in compress_output
-        ):
-            raise RuntimeError(
-                "SPRING2 disk_path benchmark did not report disk-backed path selection."
-            )
-        if label == "current_memory" and DISK_PATH_SELECTION_MESSAGE in compress_output:
-            raise RuntimeError(
-                "SPRING2 memory_path benchmark unexpectedly reported "
-                "disk-backed path selection."
-            )
+        if memory_budget is not None:
+            spring_args.extend(["-m", memory_budget])
+    if input_paths[0].suffix == ".gz" and runner_help_contains(
+        runner_prefix, "gzipped-fastq"
+    ):
+        spring_args = ["-g", *spring_args]
+    compress_metrics = run_logged_process(
+        [*runner_prefix, *spring_args],
+        log_path=compress_log,
+    )
+    compress_output = compress_metrics.output
+    if label == "current_disk" and DISK_PATH_SELECTION_MESSAGE not in compress_output:
+        raise RuntimeError(
+            "SPRING2 disk_path benchmark did not report disk-backed path selection."
+        )
+    if label == "current_memory" and DISK_PATH_SELECTION_MESSAGE in compress_output:
+        raise RuntimeError(
+            "SPRING2 memory_path benchmark unexpectedly reported "
+            "disk-backed path selection."
+        )
 
     print_flushed(f"Decompressing {benchmark_display_name(label)}")
-    if label == "gzip":
-
-        def _gzip_decompress() -> None:
-            for archive, restored in zip(compressed_paths, decompressed_paths):
-                decompress_gzip_to_file(archive, restored)
-
-        _, decompress_metrics = _timed_metrics(_gzip_decompress)
-        print_flushed(
-            f"  gzip decompress wall time: {decompress_metrics['elapsed_seconds']:.3f}s"
-        )
-        decompress_output = ""
+    if label == "spring_v1":
+        # Legacy Spring has no --unzip; PE takes two explicit -o paths.
+        decompress_args = ["-d", "-i", str(compressed_paths[0]), "-o"]
+        decompress_args.extend(str(path) for path in decompressed_paths)
     else:
-        roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
-        if label == "spring_v1":
-            # Legacy Spring has no --unzip; PE takes two explicit -o paths.
-            decompress_args = ["-d", "-i", str(compressed_paths[0]), "-o"]
-            decompress_args.extend(str(path) for path in decompressed_paths)
-        else:
-            # SPRING2 --unzip: PE single-prefix writes name.R1/.R2; without -u,
-            # gzipped originals become name.R1.gz/.R2.gz and break path checks.
-            # -v enables step timers (progress bars are quiet-mode only).
-            decompress_args = [
-                "-v",
-                "-d",
-                "-u",
-                "-i",
-                str(compressed_paths[0]),
-                "-o",
-                str(roundtrip_prefix),
-            ]
-        if compressed_paths[0].suffix == ".gz" and runner_help_contains(
-            runner_prefix, "gzipped-fastq"
-        ):
-            decompress_args = ["-g", *decompress_args]
-        decompress_metrics = run_logged_process(
-            [*runner_prefix, *decompress_args],
-            log_path=decompress_log,
-        )
-        decompress_output = decompress_metrics.output
+        # SPRING2 --unzip: PE single-prefix writes name.R1/.R2; without -u,
+        # gzipped originals become name.R1.gz/.R2.gz and break path checks.
+        # -v enables step timers (progress bars are quiet-mode only).
+        decompress_args = [
+            "-v",
+            "-d",
+            "-u",
+            "-i",
+            str(compressed_paths[0]),
+            "-o",
+            str(roundtrip_prefix),
+        ]
+    if compressed_paths[0].suffix == ".gz" and runner_help_contains(
+        runner_prefix, "gzipped-fastq"
+    ):
+        decompress_args = ["-g", *decompress_args]
+    decompress_metrics = run_logged_process(
+        [*runner_prefix, *decompress_args],
+        log_path=decompress_log,
+    )
+    decompress_output = decompress_metrics.output
 
     input_size = sum_decompressed_sizes(input_paths)
     output_size = sum_sizes(compressed_paths)
     roundtrip_ok = normalized_fastq_match(input_paths, decompressed_paths)
     reduction = ((input_size - output_size) * 100.0 / input_size) if input_size else 0.0
     ratio = (input_size / output_size) if output_size else 0.0
-    compress_elapsed = (
-        compress_metrics.get("elapsed_seconds", 0.0)
-        if isinstance(compress_metrics, dict)
-        else compress_metrics.elapsed_seconds
-    )
-    decompress_elapsed = (
-        decompress_metrics.get("elapsed_seconds", 0.0)
-        if isinstance(decompress_metrics, dict)
-        else decompress_metrics.elapsed_seconds
-    )
-    if label == "gzip":
-        compress_steps = [("gzip rewrite", float(compress_elapsed))]
-        decompress_steps = [("gzip expand", float(decompress_elapsed))]
-    else:
-        compress_steps = parse_step_timings(compress_output)
-        if not any(name == "TOTAL compression" for name, _ in compress_steps):
-            compress_steps.append(("TOTAL compression (wall)", float(compress_elapsed)))
-        decompress_steps = parse_step_timings(decompress_output)
-        if not any(name == "TOTAL decompression" for name, _ in decompress_steps):
-            decompress_steps.append(
-                ("TOTAL decompression (wall)", float(decompress_elapsed))
-            )
+    compress_elapsed = compress_metrics.elapsed_seconds
+    decompress_elapsed = decompress_metrics.elapsed_seconds
+    compress_steps = parse_step_timings(compress_output)
+    if not any(name == "TOTAL compression" for name, _ in compress_steps):
+        compress_steps.append(("TOTAL compression (wall)", float(compress_elapsed)))
+    decompress_steps = parse_step_timings(decompress_output)
+    if not any(name == "TOTAL decompression" for name, _ in decompress_steps):
+        decompress_steps.append(
+            ("TOTAL decompression (wall)", float(decompress_elapsed))
+        )
 
     return BenchmarkResult(
         label=benchmark_display_name(label),
@@ -337,16 +263,8 @@ def run_benchmark(
         compression_ratio=ratio,
         compress_elapsed_seconds=compress_elapsed,
         decompress_elapsed_seconds=decompress_elapsed,
-        compress_max_rss_kb=(
-            compress_metrics.get("max_rss_kb")
-            if isinstance(compress_metrics, dict)
-            else compress_metrics.max_rss_kb
-        ),
-        decompress_max_rss_kb=(
-            decompress_metrics.get("max_rss_kb")
-            if isinstance(decompress_metrics, dict)
-            else decompress_metrics.max_rss_kb
-        ),
+        compress_max_rss_kb=compress_metrics.max_rss_kb,
+        decompress_max_rss_kb=decompress_metrics.max_rss_kb,
         roundtrip_status="pass" if roundtrip_ok else "FAIL",
         compress_steps=compress_steps,
         decompress_steps=decompress_steps,
@@ -442,14 +360,13 @@ def _print_aligned_table(
 def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
     """Print Spring/SPRING2 per-stage compression and decompression timings."""
 
-    spring_results = [result for result in results if result["label"] != "gzip"]
-    if not spring_results:
+    if not results:
         return
 
     def collect_stage_order(key: str) -> list[str]:
         order: list[str] = []
         seen: set[str] = set()
-        for result in spring_results:
+        for result in results:
             for name, _seconds in result[key]:
                 if name in seen:
                     continue
@@ -466,7 +383,7 @@ def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
         for stage in stage_names:
             cells = [stage]
             by_label: dict[str, float] = {}
-            for result in spring_results:
+            for result in results:
                 lookup = {name: seconds for name, seconds in result[key]}
                 value = lookup.get(stage)
                 if value is not None:
@@ -485,7 +402,7 @@ def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
             rows.append(tuple(cells))
         return rows
 
-    tool_headers = tuple(str(result["label"]) for result in spring_results)
+    tool_headers = tuple(str(result["label"]) for result in results)
     headers = ("Stage", *tool_headers, "Δ mem-v1")
     _print_aligned_table(
         "Compression stage timings (seconds; SPRING2 -v / Spring v1 defaults)",
@@ -525,9 +442,8 @@ def main() -> int:
     spring_v1 = run_benchmark(
         "spring_v1", spring_v1_prefix, input_paths, max_read_length
     )
-    gzip_result = run_benchmark("gzip", ["gzip"], input_paths, max_read_length)
 
-    all_results = [current_memory, current_disk, spring_v1, gzip_result]
+    all_results = [current_memory, current_disk, spring_v1]
     print_comparison_table(all_results)
     print_stage_timing_tables(all_results)
     return 0

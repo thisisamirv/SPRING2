@@ -24,6 +24,13 @@ _STEP_TIME_RE = re.compile(
     r"(?P<seconds>\d+(?:\.\d+)?)\s*s\s*$",
     re.IGNORECASE,
 )
+_SUBSTAGE_TIME_RE = re.compile(
+    r"^(?P<label>Dictionary stage time|Reorder pass time|Reorder write time|"
+    r"MPHF build time|Hash pass time):\s*"
+    r"(?P<seconds>\d+(?:\.\d+)?)\s*s\s*$",
+    re.IGNORECASE,
+)
+_STEP_DONE_RE = re.compile(r"^(?P<name>.+?) done!$")
 
 try:
     import resource
@@ -153,19 +160,35 @@ def print_flushed(text: str, *, end: str = "\n") -> None:
 def parse_step_timings(output: str) -> list[tuple[str, float]]:
     """Parse SPRING / SPRING2 per-step timing lines from captured tool output.
 
-    Recognizes the ``Name ...`` / ``Time for this step: N s`` pairs emitted under
-    ``-v``, plus total compression/decompression lines and disk-path staging.
+    Top-level steps are paired from ``<name> done!`` + ``Time for this step``
+    (not from nested ``...`` progress lines, which previously stole names like
+    ``Computing hash values in memory`` from Reordering/Encoding). Also keeps
+    totals, disk staging, and finer SPRING2 substage clocks when present.
     """
 
     steps: list[tuple[str, float]] = []
-    pending: str | None = None
+    pending_done: str | None = None
     for raw_line in output.splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
-        if stripped.endswith("..."):
-            pending = stripped[:-3].rstrip()
+
+        done_match = _STEP_DONE_RE.match(stripped)
+        if done_match and not stripped.lower().startswith("compression done"):
+            # "Compression done!" is the overall banner, not a timed step.
+            pending_done = done_match.group("name").strip()
             continue
+
+        substage_match = _SUBSTAGE_TIME_RE.match(stripped)
+        if substage_match:
+            steps.append(
+                (
+                    substage_match.group("label"),
+                    float(substage_match.group("seconds")),
+                )
+            )
+            continue
+
         match = _STEP_TIME_RE.match(stripped)
         if not match:
             continue
@@ -173,20 +196,20 @@ def parse_step_timings(output: str) -> list[tuple[str, float]]:
         lower = stripped.lower()
         if lower.startswith("total time for compression"):
             steps.append(("TOTAL compression", seconds))
-            pending = None
+            pending_done = None
             continue
         if lower.startswith("total time for decompression"):
             steps.append(("TOTAL decompression", seconds))
-            pending = None
+            pending_done = None
             continue
         if lower.startswith("staging done"):
             steps.append(("Staging preprocess members", seconds))
-            pending = None
+            pending_done = None
             continue
-        if pending is None:
+        if pending_done is None:
             continue
-        steps.append((pending, seconds))
-        pending = None
+        steps.append((pending_done, seconds))
+        pending_done = None
     return steps
 
 

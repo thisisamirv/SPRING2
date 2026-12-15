@@ -473,10 +473,12 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     return stream.str();
   };
 
-  // ClangCL/libomp still heap-corrupts inside the dictionary OpenMP helpers
-  // when the team size is >1 (atomics/vector hoists alone are not enough).
-  // Keep MPHF/config single-threaded and force the surrounding OpenMP stages
-  // to one worker as well; callers restore their own team size afterward.
+  // ClangCL/libomp on Windows still heap-corrupts inside the dictionary OpenMP
+  // helpers when the team size is >1 (atomics/vector hoists alone are not
+  // enough). Force a single worker only on that toolchain; Linux/macOS keep
+  // the caller's thread budget for key/hash/bucket passes.
+  // PTHash build itself stays serial via config.num_threads = 1 below.
+#if defined(_WIN32)
   struct OmpMaxThreadsRestorer {
     int previous;
     explicit OmpMaxThreadsRestorer(int prev) : previous(prev) {}
@@ -484,6 +486,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   };
   const OmpMaxThreadsRestorer restore_omp_threads(omp_get_max_threads());
   omp_set_num_threads(1);
+#endif
 
   auto index_masks = std::make_unique<std::bitset<bitset_size>[]>(
       static_cast<size_t>(numdict));
