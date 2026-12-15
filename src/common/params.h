@@ -42,6 +42,13 @@ namespace detail {
 inline uint32_t lock_shard(const uint64_t item_id) {
   return static_cast<uint32_t>(item_id & (NUM_LOCKS_REORDER - 1));
 }
+
+// Disjoint parallel ownership used by reorder and encoder singleton absorption.
+inline bool owns_read(uint32_t read_id, int owner_tid, int num_thr) {
+  return num_thr <= 1 ||
+         static_cast<int>(read_id % static_cast<uint32_t>(num_thr)) ==
+             owner_tid;
+}
 } // namespace detail
 
 // Encoding parameters.

@@ -13,6 +13,7 @@
 ### Changed
 
 - Replaced application OpenMP with a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`). Building spring2 no longer requires libomp; vendored libbsc/libsais OpenMP remains off by default. The former ClangCL `omp_set_num_threads(1)` dictionary workaround and MSVC ARM64 OpenMP-off default are obsolete.
+- Short-read reorder is deterministically parallel for `-t > 1`: each thread owns `read_id % threads` and writes its own aligned shard against an immutable shared dictionary (low-diversity buckets use the same static shard rule). Encoder singleton absorption uses the same ownership rule with an immutable singleton dictionary so multi-shard encode stays bit-identical across runs. `-t 1` stays on the historical single-shard path; multi-thread archives may differ from prior serial-on-shard-0 builds but remain bit-identical across runs with the same `-t`.
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
 

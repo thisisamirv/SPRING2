@@ -289,6 +289,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
             const encoder_global_b<bitset_size> &egb) {
   static const int thresh_s = THRESH_ENCODER;
   static const int maxsearch = MAX_SEARCH_ENCODER;
+  // Parallel encode keeps the singleton dict immutable and claims only
+  // owned pool entries so absorption is not schedule-dependent.
+  const bool mutate_singleton_dict = (eg.num_thr <= 1);
 
   std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(eg.numdict_s));
@@ -611,8 +614,10 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     }
                     if (!detail::valid_bucket_range(
                             dictionaries[dictionary_index], bucket_range)) {
-                      dictionaries[dictionary_index].mark_empty_bin(
-                          bucket_start_index);
+                      if (mutate_singleton_dict) {
+                        dictionaries[dictionary_index].mark_empty_bin(
+                            bucket_start_index);
+                      }
                       dictionary_locks[detail::lock_shard(bucket_start_index)]
                           .unlock();
                       continue;
@@ -630,6 +635,13 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                            bucket_index--) {
                         auto read_id = dictionaries[dictionary_index]
                                            .read_id[bucket_index];
+                        // Match reorder ownership: only absorb singletons this
+                        // encoder shard owns.
+                        if (!detail::owns_read(read_orders[read_id],
+                                               static_cast<int>(thread_id),
+                                               eg.num_thr)) {
+                          continue;
+                        }
                         int hamming;
                         if (!orientation_index)
                           hamming = static_cast<int>(
@@ -644,12 +656,17 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                                  read_lengths[read_id]])
                                   .count());
                         if (hamming <= thresh_s) {
-                          read_locks[detail::lock_shard(read_id)].lock();
-                          if (remaining_reads[read_id]) {
+                          if (mutate_singleton_dict) {
+                            read_locks[detail::lock_shard(read_id)].lock();
+                            if (remaining_reads[read_id]) {
+                              remaining_reads[read_id] = 0;
+                              matched_read = 1;
+                            }
+                            read_locks[detail::lock_shard(read_id)].unlock();
+                          } else if (remaining_reads[read_id]) {
                             remaining_reads[read_id] = 0;
                             matched_read = 1;
                           }
-                          read_locks[detail::lock_shard(read_id)].unlock();
                         }
                         if (matched_read == 1) {
                           matched_read = 0;
@@ -676,46 +693,55 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                               {read_string, matched_position,
                                matched_orientation, read_orders[read_id],
                                read_lengths[read_id]});
-                          for (int delete_dict_index = 0;
-                               delete_dict_index < eg.numdict_s;
-                               delete_dict_index++) {
-                            if (read_lengths[read_id] >
-                                dictionaries[delete_dict_index].end)
-                              deleted_rids[delete_dict_index].push_back(
-                                  read_id);
+                          if (mutate_singleton_dict) {
+                            for (int delete_dict_index = 0;
+                                 delete_dict_index < eg.numdict_s;
+                                 delete_dict_index++) {
+                              if (read_lengths[read_id] >
+                                  dictionaries[delete_dict_index].end)
+                                deleted_rids[delete_dict_index].push_back(
+                                    read_id);
+                            }
                           }
                         }
                       }
                     }
                     dictionary_locks[detail::lock_shard(bucket_start_index)]
                         .unlock();
-                    for (int delete_dict_index = 0;
-                         delete_dict_index < eg.numdict_s; delete_dict_index++)
-                      for (auto deleted_it =
-                               deleted_rids[delete_dict_index].begin();
-                           deleted_it !=
-                           deleted_rids[delete_dict_index].end();) {
-                        masked_window_bits =
-                            reads[*deleted_it] &
-                            index_masks_data[delete_dict_index];
-                        lookup_key = (masked_window_bits >>
-                                      3 * dictionaries[delete_dict_index].start)
-                                         .to_ullong();
-                        bucket_start_index =
-                            (*dictionaries[delete_dict_index].bphf)(lookup_key);
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .lock();
-                        dictionaries[delete_dict_index].findpos(
-                            bucket_range, bucket_start_index);
-                        // Remove matched singletons once they have been
-                        // absorbed.
-                        dictionaries[delete_dict_index].remove(
-                            bucket_range, bucket_start_index, *deleted_it);
-                        deleted_it =
-                            deleted_rids[delete_dict_index].erase(deleted_it);
-                        dictionary_locks[detail::lock_shard(bucket_start_index)]
-                            .unlock();
-                      }
+                    if (mutate_singleton_dict) {
+                      for (int delete_dict_index = 0;
+                           delete_dict_index < eg.numdict_s;
+                           delete_dict_index++)
+                        for (auto deleted_it =
+                                 deleted_rids[delete_dict_index].begin();
+                             deleted_it !=
+                             deleted_rids[delete_dict_index].end();) {
+                          masked_window_bits =
+                              reads[*deleted_it] &
+                              index_masks_data[delete_dict_index];
+                          lookup_key =
+                              (masked_window_bits >>
+                               3 * dictionaries[delete_dict_index].start)
+                                  .to_ullong();
+                          bucket_start_index =
+                              (*dictionaries[delete_dict_index].bphf)(
+                                  lookup_key);
+                          dictionary_locks[detail::lock_shard(
+                                               bucket_start_index)]
+                              .lock();
+                          dictionaries[delete_dict_index].findpos(
+                              bucket_range, bucket_start_index);
+                          // Remove matched singletons once they have been
+                          // absorbed.
+                          dictionaries[delete_dict_index].remove(
+                              bucket_range, bucket_start_index, *deleted_it);
+                          deleted_it =
+                              deleted_rids[delete_dict_index].erase(deleted_it);
+                          dictionary_locks[detail::lock_shard(
+                                               bucket_start_index)]
+                              .unlock();
+                        }
+                    }
                   }
                 }
                 if (window_start !=

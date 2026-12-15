@@ -16,6 +16,7 @@
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdio>
@@ -27,6 +28,7 @@
 #include <iostream>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 #include <utility>
@@ -424,6 +426,7 @@ void readDnaFileChunkFromFile(std::bitset<bitset_size> *read,
 }
 
 namespace detail {
+
 template <size_t bitset_size>
 bool search_match(const std::bitset<bitset_size> &ref,
                   std::bitset<bitset_size> *index_masks, OmpLock *dict_locks,
@@ -433,7 +436,8 @@ bool search_match(const std::bitset<bitset_size> &ref,
                   uint32_t &matched_read_id, const bool use_reverse_match,
                   const int shift, const int &ref_len,
                   const reorder_global<bitset_size> &rg,
-                  const uint32_t ref_read_id) {
+                  const uint32_t ref_read_id, const int owner_tid,
+                  const int num_thr, const bool mutate_dict) {
   static const unsigned int thresh = THRESH_REORDER;
   const int maxsearch = MAX_SEARCH_REORDER;
   const char ref_depleted = rg.depleted_base_for_read(ref_read_id);
@@ -460,19 +464,27 @@ bool search_match(const std::bitset<bitset_size> &ref,
     bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
     if (bucket_start_index >= dict[dictionary_index].numkeys)
       continue;
-    if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
-      continue;
+
+    // Parallel path keeps the shared dict immutable; skip try_lock+continue
+    // (schedule-dependent). Serial -t 1 keeps the historical try_lock path.
+    if (mutate_dict) {
+      if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
+        continue;
+    }
 
     size_t candidate_count = 0;
     bool bucket_matches_lookup = false;
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
     if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
-      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      if (mutate_dict)
+        dict_locks[detail::lock_shard(bucket_start_index)].unlock();
       continue;
     }
     if (!detail::valid_bucket_range(dict[dictionary_index], bucket_range)) {
-      dict[dictionary_index].mark_empty_bin(bucket_start_index);
-      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      if (mutate_dict) {
+        dict[dictionary_index].mark_empty_bin(bucket_start_index);
+        dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      }
       continue;
     }
     const uint32_t first_candidate_id =
@@ -495,7 +507,8 @@ bool search_match(const std::bitset<bitset_size> &ref,
             dict[dictionary_index].read_id[bucket_index];
       }
     }
-    dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+    if (mutate_dict)
+      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
 
     if (!bucket_matches_lookup)
       continue;
@@ -503,6 +516,9 @@ bool search_match(const std::bitset<bitset_size> &ref,
     for (size_t candidate_index = 0; candidate_index < candidate_count;
          candidate_index++) {
       const auto read_id = candidate_ids[candidate_index];
+      if (!owns_read(read_id, owner_tid, num_thr))
+        continue;
+
       size_t hamming;
       std::bitset<bitset_size> diff = ref ^ reads[read_id];
       if (ref_depleted == 'C') {
@@ -525,14 +541,21 @@ bool search_match(const std::bitset<bitset_size> &ref,
       if (hamming > thresh)
         continue;
 
-      if (!read_locks[detail::lock_shard(read_id)].try_lock())
-        continue;
-      if (remaining_reads[read_id]) {
+      if (mutate_dict) {
+        if (!read_locks[detail::lock_shard(read_id)].try_lock())
+          continue;
+        if (remaining_reads[read_id]) {
+          remaining_reads[read_id] = 0;
+          matched_read_id = read_id;
+          found_match = 1;
+        }
+        read_locks[detail::lock_shard(read_id)].unlock();
+      } else if (remaining_reads[read_id]) {
+        // Exclusive ownership: no cross-thread claim races on this id.
         remaining_reads[read_id] = 0;
         matched_read_id = read_id;
         found_match = 1;
       }
-      read_locks[detail::lock_shard(read_id)].unlock();
       if (found_match == 1)
         break;
     }
@@ -548,10 +571,14 @@ template <size_t bitset_size>
 void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              uint16_t *read_lengths, const reorder_global<bitset_size> &rg,
              reorder_encoder_artifact &artifact) {
+  const int num_thr = std::max(1, rg.num_thr);
+  // -t 1 keeps historical dict.remove mutations for bit-identical archives.
+  // -t > 1 uses disjoint read ownership against an immutable shared dict.
+  const bool mutate_dict = (num_thr == 1);
   const uint32_t num_locks = NUM_LOCKS_REORDER;
-  std::vector<OmpLock> dict_locks(num_locks);
-  std::vector<OmpLock> read_locks(num_locks);
-  std::vector<OmpLock> remaining_read_lock(num_locks);
+  std::vector<OmpLock> dict_locks(mutate_dict ? num_locks : 0);
+  std::vector<OmpLock> read_locks(mutate_dict ? num_locks : 0);
+  std::vector<OmpLock> remaining_read_lock(mutate_dict ? num_locks : 0);
   std::vector<std::vector<std::bitset<bitset_size>>> length_masks;
   length_masks.assign(static_cast<size_t>(rg.max_readlen),
                       std::vector<std::bitset<bitset_size>>(rg.max_readlen));
@@ -569,16 +596,11 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   bool *remaining_reads = remaining_reads_storage.get();
   std::fill(remaining_reads, remaining_reads + rg.numreads, true);
 
-  uint32_t first_read = 0;
   // Caller already logged "Reordering reads" before invoking this pass.
-  std::vector<uint32_t> unmatched_counts(static_cast<size_t>(rg.num_thr));
+  std::vector<uint32_t> unmatched_counts(static_cast<size_t>(num_thr));
   std::vector<std::string> singleton_order_buffers(
-      static_cast<size_t>(rg.num_thr));
-  artifact.aligned_shards.assign(static_cast<size_t>(rg.num_thr), {});
-  // Extract raw data pointers from all vector shared vars before the OMP
-  // parallel region.  Clang's OMP outlined-function closure mishandles
-  // complex template types (e.g. vector<bitset<N>>), returning a garbage
-  // data() pointer inside worker threads.  Plain raw pointers are safe.
+      static_cast<size_t>(num_thr));
+  artifact.aligned_shards.assign(static_cast<size_t>(num_thr), {});
   auto *const index_masks_data = index_masks.data();
   auto *const length_masks_data = length_masks_ptrs.data();
   auto *const dict_locks_data = dict_locks.data();
@@ -586,18 +608,26 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   auto *const remaining_read_lock_data = remaining_read_lock.data();
   auto *const unmatched_counts_data = unmatched_counts.data();
   auto *const singleton_order_buffers_data = singleton_order_buffers.data();
-  // Deterministic reorder is fully serial. Empty shards for threads
-  // 1..num_thr-1 already exist from assign() above.
   auto *const aligned_shards_data = artifact.aligned_shards.data();
-  auto reorder_pass_start = std::chrono::steady_clock::now();
+  const auto reorder_pass_start = std::chrono::steady_clock::now();
   auto last_progress_log_ts = reorder_pass_start;
-  {
+  std::mutex progress_mu;
+  std::atomic<uint32_t> placed_total{0};
+
+  parallel_for(0, num_thr, num_thr, [&](int64_t thread_id_i64) {
+    const int thread_id = static_cast<int>(thread_id_i64);
+    const int64_t scan_stride = num_thr;
     bool done = false;
-    // Always shard index 0: matching is single-threaded for bit-identical
-    // archives; downstream stages still see rg.num_thr empty sibling shards.
-    constexpr int thread_id = 0;
-    constexpr int64_t scan_stride = 1;
-    int64_t remaining_read_scan = rg.numreads > 0 ? rg.numreads - 1 : -1;
+    int64_t local_first = thread_id;
+    int64_t remaining_read_scan = -1;
+    if (rg.numreads > 0) {
+      remaining_read_scan = static_cast<int64_t>(rg.numreads) - 1;
+      while (remaining_read_scan >= 0 &&
+             !detail::owns_read(static_cast<uint32_t>(remaining_read_scan),
+                                thread_id, num_thr)) {
+        --remaining_read_scan;
+      }
+    }
     std::string orientation_output;
     std::string flag_output;
     std::string position_output;
@@ -640,27 +670,34 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
     int64_t reference_position = 0;
     int64_t current_read_position;
 
-    // Claim an initial seed read from the serial cursor.
+    // Claim an initial owned seed.
     while (!done) {
-      scan_slot = first_read;
-      first_read += 1;
+      scan_slot = local_first;
+      local_first += scan_stride;
       if (rg.numreads == 0 || scan_slot >= static_cast<int64_t>(rg.numreads)) {
         done = true;
         break;
       }
       current_read_id = scan_slot;
 
-      remaining_read_lock_data[detail::lock_shard(current_read_id)].lock();
-      read_locks_data[detail::lock_shard(current_read_id)].lock();
-      if (remaining_reads[current_read_id]) {
-        remaining_reads[current_read_id] = 0;
-        unmatched_counts_data[thread_id]++;
+      if (mutate_dict) {
+        remaining_read_lock_data[detail::lock_shard(current_read_id)].lock();
+        read_locks_data[detail::lock_shard(current_read_id)].lock();
+        if (remaining_reads[current_read_id]) {
+          remaining_reads[current_read_id] = 0;
+          unmatched_counts_data[thread_id]++;
+          read_locks_data[detail::lock_shard(current_read_id)].unlock();
+          remaining_read_lock_data[detail::lock_shard(current_read_id)]
+              .unlock();
+          break;
+        }
         read_locks_data[detail::lock_shard(current_read_id)].unlock();
         remaining_read_lock_data[detail::lock_shard(current_read_id)].unlock();
+      } else if (remaining_reads[current_read_id]) {
+        remaining_reads[current_read_id] = 0;
+        unmatched_counts_data[thread_id]++;
         break;
       }
-      read_locks_data[detail::lock_shard(current_read_id)].unlock();
-      remaining_read_lock_data[detail::lock_shard(current_read_id)].unlock();
     }
     if (!done) {
       updaterefcount<bitset_size>(read[current_read_id], reference_read,
@@ -675,13 +712,16 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
     }
     while (!done) {
       if (thread_read_count % 100000 == 0) {
-        if (thread_id == 0) {
-          if (auto *progress = ProgressBar::GlobalInstance()) {
-            // Estimate progress based on current scan position
-            // This is a rough estimate but avoids atomic overhead in the hot
-            // loop
-            progress->update(1.0f - (float)remaining_read_scan / rg.numreads);
+        const uint32_t placed = placed_total.load(std::memory_order_relaxed);
+        if (auto *progress = ProgressBar::GlobalInstance()) {
+          if (rg.numreads > 0) {
+            progress->update(
+                std::min(1.0f, static_cast<float>(placed) /
+                                   static_cast<float>(rg.numreads)));
           }
+        }
+        {
+          std::lock_guard<std::mutex> lock(progress_mu);
           const auto now = std::chrono::steady_clock::now();
           if (now - last_progress_log_ts >= std::chrono::seconds(60)) {
             last_progress_log_ts = now;
@@ -689,17 +729,11 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                 std::chrono::duration_cast<std::chrono::seconds>(
                     now - reorder_pass_start)
                     .count();
-            // Deterministic reorder claims one front-cursor seed
-            // (`first_read`), then grows chains and picks later seeds from
-            // remaining_read_scan. Report placed reads (loop iterations), not
-            // first_read — that stays near 1 for the whole pass and looks
-            // stuck.
-            const auto placed =
-                std::min<uint32_t>(thread_read_count, rg.numreads);
-            SPRING_LOG_INFO("Reorder pass: " + format_uint_with_commas(placed) +
-                            "/" + format_uint_with_commas(rg.numreads) +
-                            " reads, " + std::to_string(elapsed_s) +
-                            " s elapsed");
+            SPRING_LOG_INFO(
+                "Reorder pass: " +
+                format_uint_with_commas(std::min(placed, rg.numreads)) + "/" +
+                format_uint_with_commas(rg.numreads) + " reads, " +
+                std::to_string(elapsed_s) + " s elapsed");
           }
         }
         if (unmatched_reads_in_window > STOP_CRITERIA_REORDER * 100000) {
@@ -708,59 +742,68 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         unmatched_reads_in_window = 0;
       }
       thread_read_count++;
-      for (int dictionary_index = 0; dictionary_index < rg.numdict;
-           dictionary_index++) {
-        for (auto pending_delete_it =
-                 pending_bin_deletions[dictionary_index].begin();
-             pending_delete_it !=
-             pending_bin_deletions[dictionary_index].end();) {
-          uint32_t read_id = (*pending_delete_it).first;
-          uint64_t pending_bucket_start = (*pending_delete_it).second;
-          if (!dict_locks_data[detail::lock_shard(pending_bucket_start)]
-                   .try_lock()) {
-            ++pending_delete_it;
-            continue;
-          }
-          dict[dictionary_index].findpos(bucket_range, pending_bucket_start);
-          if (!detail::valid_bucket_range(dict[dictionary_index],
-                                          bucket_range)) {
-            dict[dictionary_index].mark_empty_bin(pending_bucket_start);
+      placed_total.fetch_add(1, std::memory_order_relaxed);
+
+      if (mutate_dict) {
+        for (int dictionary_index = 0; dictionary_index < rg.numdict;
+             dictionary_index++) {
+          for (auto pending_delete_it =
+                   pending_bin_deletions[dictionary_index].begin();
+               pending_delete_it !=
+               pending_bin_deletions[dictionary_index].end();) {
+            uint32_t read_id = (*pending_delete_it).first;
+            uint64_t pending_bucket_start = (*pending_delete_it).second;
+            if (!dict_locks_data[detail::lock_shard(pending_bucket_start)]
+                     .try_lock()) {
+              ++pending_delete_it;
+              continue;
+            }
+            dict[dictionary_index].findpos(bucket_range, pending_bucket_start);
+            if (!detail::valid_bucket_range(dict[dictionary_index],
+                                            bucket_range)) {
+              dict[dictionary_index].mark_empty_bin(pending_bucket_start);
+              pending_delete_it = pending_bin_deletions[dictionary_index].erase(
+                  pending_delete_it);
+              dict_locks_data[detail::lock_shard(pending_bucket_start)]
+                  .unlock();
+              continue;
+            }
+            dict[dictionary_index].remove(bucket_range, pending_bucket_start,
+                                          read_id);
             pending_delete_it = pending_bin_deletions[dictionary_index].erase(
                 pending_delete_it);
             dict_locks_data[detail::lock_shard(pending_bucket_start)].unlock();
-            continue;
           }
-          dict[dictionary_index].remove(bucket_range, pending_bucket_start,
-                                        read_id);
-          pending_delete_it =
-              pending_bin_deletions[dictionary_index].erase(pending_delete_it);
-          dict_locks_data[detail::lock_shard(pending_bucket_start)].unlock();
         }
       }
 
-      // Fast-path: once no more matches can be found, drain remaining
-      // singletons with a contiguous sweep to eliminate false-sharing on
-      // remaining_reads.
+      // Fast-path: drain remaining owned singletons once match rate collapses.
       if (stop_searching) {
         if (previous_read_unmatched) {
           detail::append_binary(singleton_order_output,
                                 static_cast<uint32_t>(previous_read_id));
         }
-        // Single-thread drain: scan every remaining read.
-        const int64_t sweep_start = 0;
-        const int64_t sweep_end = static_cast<int64_t>(rg.numreads);
-        for (int64_t read_id = sweep_start; read_id < sweep_end; read_id++) {
+        for (int64_t read_id = thread_id;
+             read_id < static_cast<int64_t>(rg.numreads);
+             read_id += scan_stride) {
           if (!remaining_reads[read_id])
-            continue; // already claimed; cheap sequential check
-          if (!read_locks_data[detail::lock_shard(read_id)].try_lock())
-            continue; // contested; safety net will recover
-          const bool still_remaining = remaining_reads[read_id] != 0;
-          if (still_remaining) {
+            continue;
+          if (mutate_dict) {
+            if (!read_locks_data[detail::lock_shard(read_id)].try_lock())
+              continue;
+            const bool still_remaining = remaining_reads[read_id] != 0;
+            if (still_remaining) {
+              remaining_reads[read_id] = 0;
+              unmatched_counts_data[thread_id]++;
+            }
+            read_locks_data[detail::lock_shard(read_id)].unlock();
+            if (still_remaining) {
+              detail::append_binary(singleton_order_output,
+                                    static_cast<uint32_t>(read_id));
+            }
+          } else {
             remaining_reads[read_id] = 0;
             unmatched_counts_data[thread_id]++;
-          }
-          read_locks_data[detail::lock_shard(read_id)].unlock();
-          if (still_remaining) {
             detail::append_binary(singleton_order_output,
                                   static_cast<uint32_t>(read_id));
           }
@@ -770,39 +813,41 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       }
 
       if (!left_search_start) {
-        for (int dictionary_index = 0; dictionary_index < rg.numdict;
-             dictionary_index++) {
-          if (read_lengths[current_read_id] <= dict[dictionary_index].end)
-            continue;
-          masked_read_bits =
-              read[current_read_id] & index_masks_data[dictionary_index];
-          lookup_key = (masked_read_bits >> 2 * dict[dictionary_index].start)
-                           .to_ullong();
-          detail::apply_bisulfite_depleted_key_mask(
-              lookup_key, rg.depleted_base_for_read(
-                              static_cast<uint32_t>(current_read_id)));
-          bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
-          if (bucket_start_index >= dict[dictionary_index].numkeys ||
-              dict[dictionary_index].is_empty_bin(bucket_start_index))
-            continue;
-          if (!dict_locks_data[detail::lock_shard(bucket_start_index)]
-                   .try_lock()) {
-            pending_bin_deletions[dictionary_index].push_back(
-                std::pair<uint32_t, uint64_t>{
-                    static_cast<uint32_t>(current_read_id),
-                    bucket_start_index});
-            continue;
-          }
-          dict[dictionary_index].findpos(bucket_range, bucket_start_index);
-          if (!detail::valid_bucket_range(dict[dictionary_index],
-                                          bucket_range)) {
-            dict[dictionary_index].mark_empty_bin(bucket_start_index);
+        if (mutate_dict) {
+          for (int dictionary_index = 0; dictionary_index < rg.numdict;
+               dictionary_index++) {
+            if (read_lengths[current_read_id] <= dict[dictionary_index].end)
+              continue;
+            masked_read_bits =
+                read[current_read_id] & index_masks_data[dictionary_index];
+            lookup_key = (masked_read_bits >> 2 * dict[dictionary_index].start)
+                             .to_ullong();
+            detail::apply_bisulfite_depleted_key_mask(
+                lookup_key, rg.depleted_base_for_read(
+                                static_cast<uint32_t>(current_read_id)));
+            bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
+            if (bucket_start_index >= dict[dictionary_index].numkeys ||
+                dict[dictionary_index].is_empty_bin(bucket_start_index))
+              continue;
+            if (!dict_locks_data[detail::lock_shard(bucket_start_index)]
+                     .try_lock()) {
+              pending_bin_deletions[dictionary_index].push_back(
+                  std::pair<uint32_t, uint64_t>{
+                      static_cast<uint32_t>(current_read_id),
+                      bucket_start_index});
+              continue;
+            }
+            dict[dictionary_index].findpos(bucket_range, bucket_start_index);
+            if (!detail::valid_bucket_range(dict[dictionary_index],
+                                            bucket_range)) {
+              dict[dictionary_index].mark_empty_bin(bucket_start_index);
+              dict_locks_data[detail::lock_shard(bucket_start_index)].unlock();
+              continue;
+            }
+            dict[dictionary_index].remove(bucket_range, bucket_start_index,
+                                          current_read_id);
             dict_locks_data[detail::lock_shard(bucket_start_index)].unlock();
-            continue;
           }
-          dict[dictionary_index].remove(bucket_range, bucket_start_index,
-                                        current_read_id);
-          dict_locks_data[detail::lock_shard(bucket_start_index)].unlock();
         }
       } else {
         left_search_start = false;
@@ -816,7 +861,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
               reference_read, index_masks_data, dict_locks_data,
               read_locks_data, length_masks_data, read_lengths, remaining_reads,
               read, dict, matched_read_id, false, shift, reference_length, rg,
-              static_cast<uint32_t>(current_read_id));
+              static_cast<uint32_t>(current_read_id), thread_id, num_thr,
+              mutate_dict);
           if (found_match == 1) {
             current_read_id = matched_read_id;
             int previous_reference_length = reference_length;
@@ -862,7 +908,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
               reverse_reference_read, index_masks_data, dict_locks_data,
               read_locks_data, length_masks_data, read_lengths, remaining_reads,
               read, dict, matched_read_id, true, shift, reference_length, rg,
-              static_cast<uint32_t>(current_read_id));
+              static_cast<uint32_t>(current_read_id), thread_id, num_thr,
+              mutate_dict);
           if (found_match == 1) {
             current_read_id = matched_read_id;
             int previous_reference_length = reference_length;
@@ -924,17 +971,25 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           left_search = false;
           for (int64_t read_id = remaining_read_scan; read_id >= 0;
                read_id -= scan_stride) {
-            remaining_read_lock_data[detail::lock_shard(read_id)].lock();
-            read_locks_data[detail::lock_shard(read_id)].lock();
-            if (remaining_reads[read_id]) {
+            if (mutate_dict) {
+              remaining_read_lock_data[detail::lock_shard(read_id)].lock();
+              read_locks_data[detail::lock_shard(read_id)].lock();
+              if (remaining_reads[read_id]) {
+                current_read_id = read_id;
+                remaining_read_scan = read_id - scan_stride;
+                remaining_reads[read_id] = 0;
+                found_match = 1;
+                unmatched_counts_data[thread_id]++;
+              }
+              read_locks_data[detail::lock_shard(read_id)].unlock();
+              remaining_read_lock_data[detail::lock_shard(read_id)].unlock();
+            } else if (remaining_reads[read_id]) {
               current_read_id = read_id;
               remaining_read_scan = read_id - scan_stride;
               remaining_reads[read_id] = 0;
               found_match = 1;
               unmatched_counts_data[thread_id]++;
             }
-            read_locks_data[detail::lock_shard(read_id)].unlock();
-            remaining_read_lock_data[detail::lock_shard(read_id)].unlock();
             if (found_match == 1)
               break;
           }
@@ -974,8 +1029,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         std::move(read_length_output);
     singleton_order_buffers_data[static_cast<size_t>(thread_id)] =
         std::move(singleton_order_output);
-    // base_counts_storage RAII will free the per-thread buffers
-  }
+  });
+
   // Safety net: any reads still marked remaining were never emitted by worker
   // threads. Append them as singletons so downstream stages see all reads.
   uint32_t recovered_singletons = 0;
@@ -1001,12 +1056,10 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   }
   artifact.singleton_count = static_cast<uint32_t>(
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
-  // remaining_reads_storage RAII will free the remaining_reads buffer
   SPRING_LOG_INFO("Reordering done, " +
                   format_uint_with_commas(std::accumulate(
                       unmatched_counts.begin(), unmatched_counts.end(), 0U)) +
                   " were unmatched");
-  // length_masks and index_masks are now RAII-managed containers
   return;
 }
 
@@ -1100,46 +1153,53 @@ template <size_t bitset_size>
 void reorder_fast_low_diversity(bbhashdict *dict, uint16_t *read_lengths,
                                 const reorder_global<bitset_size> &rg,
                                 reorder_encoder_artifact &artifact) {
+  const int num_thr = std::max(1, rg.num_thr);
   SPRING_LOG_INFO("Low-diversity fast path (keys=" +
                   format_uint_with_commas(dict[0].numkeys) +
-                  ", reads=" + format_uint_with_commas(rg.numreads) + ")");
+                  ", reads=" + format_uint_with_commas(rg.numreads) +
+                  ", threads=" + std::to_string(num_thr) + ")");
 
-  // aligned_shards must be sized before the parallel region accesses it by
-  // thread index.  reorder() normally does this, but the fast path bypasses
-  // reorder(), so we initialise it here. Keep empty non-zero shards so the
-  // encoder's per-thread layout stays consistent with -t N.
-  artifact.aligned_shards.assign(static_cast<size_t>(rg.num_thr), {});
+  // aligned_shards must be sized before workers write by thread index.
+  artifact.aligned_shards.assign(static_cast<size_t>(num_thr), {});
 
   // Each read appears in exactly one bucket in dict[0] (or none if too
   // short).  Track placement to accumulate singletons afterwards.
   auto placed = std::make_unique<bool[]>(rg.numreads);
   std::fill(placed.get(), placed.get() + rg.numreads, false);
+  auto *const placed_data = placed.get();
+  auto *const aligned_shards_data = artifact.aligned_shards.data();
+  const uint32_t numkeys = dict[0].numkeys;
 
-  // Serialize chain building onto shard 0. Dynamic OpenMP bucket assignment
-  // previously made which shard owned which chain schedule-dependent.
-  reorder_encoder_shard &shard = artifact.aligned_shards[0];
-  for (uint32_t bucket_idx = 0; bucket_idx < dict[0].numkeys; ++bucket_idx) {
-    int64_t bucket_range[2];
-    dict[0].findpos(bucket_range, static_cast<uint64_t>(bucket_idx));
-    if (!detail::valid_bucket_range(dict[0], bucket_range))
-      continue;
+  // Static bucket ownership: bucket_idx % num_thr == tid. -t 1 keeps all
+  // buckets on shard 0 in increasing order (bit-identical to prior serial).
+  parallel_for(0, num_thr, num_thr, [&](int64_t thread_id_i64) {
+    const int thread_id = static_cast<int>(thread_id_i64);
+    reorder_encoder_shard &shard =
+        aligned_shards_data[static_cast<size_t>(thread_id)];
+    for (uint32_t bucket_idx = static_cast<uint32_t>(thread_id);
+         bucket_idx < numkeys; bucket_idx += static_cast<uint32_t>(num_thr)) {
+      int64_t bucket_range[2];
+      dict[0].findpos(bucket_range, static_cast<uint64_t>(bucket_idx));
+      if (!detail::valid_bucket_range(dict[0], bucket_range))
+        continue;
 
-    // First read in bucket starts a new chain (flag '0'); subsequent reads
-    // align at position 0 / shift 0 (flag '1').
-    bool first_in_bucket = true;
-    for (int64_t pos = bucket_range[0]; pos < bucket_range[1]; ++pos) {
-      const uint32_t read_id = dict[0].read_id[static_cast<size_t>(pos)];
-      placed[read_id] = true;
+      // First read in bucket starts a new chain (flag '0'); subsequent reads
+      // align at position 0 / shift 0 (flag '1').
+      bool first_in_bucket = true;
+      for (int64_t pos = bucket_range[0]; pos < bucket_range[1]; ++pos) {
+        const uint32_t read_id = dict[0].read_id[static_cast<size_t>(pos)];
+        placed_data[read_id] = true;
 
-      shard.orientation_bytes.push_back('d');
-      detail::append_binary(shard.order_bytes, read_id);
-      shard.flag_bytes.push_back(first_in_bucket ? '0' : '1');
-      const int64_t p = 0;
-      detail::append_binary(shard.position_bytes, p);
-      detail::append_binary(shard.read_length_bytes, read_lengths[read_id]);
-      first_in_bucket = false;
+        shard.orientation_bytes.push_back('d');
+        detail::append_binary(shard.order_bytes, read_id);
+        shard.flag_bytes.push_back(first_in_bucket ? '0' : '1');
+        const int64_t p = 0;
+        detail::append_binary(shard.position_bytes, p);
+        detail::append_binary(shard.read_length_bytes, read_lengths[read_id]);
+        first_in_bucket = false;
+      }
     }
-  }
+  });
 
   // Reads absent from dict[0] (too short for its key window) become
   // singletons so no reads are silently dropped.
@@ -1235,7 +1295,12 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   SPRING_LOG_DEBUG("Reorder dictionary configuration: active_dicts=" +
                    std::to_string(rg.numdict) +
                    ", clean_reads=" + format_uint_with_commas(rg.numreads));
-  SPRING_LOG_INFO("Reorder mode: deterministic");
+  if (rg.num_thr > 1) {
+    SPRING_LOG_INFO("Reorder mode: deterministic parallel (threads=" +
+                    std::to_string(rg.num_thr) + ")");
+  } else {
+    SPRING_LOG_INFO("Reorder mode: deterministic");
+  }
 
   setglobalarrays(rg);
 
