@@ -29,6 +29,7 @@ from bench_common import (
     ensure_spring_binary,
     env_or_default_path,
     normalized_fastq_match,
+    parse_step_timings,
     print_flushed,
     read_decompressed_bytes,
     run_logged_process,
@@ -217,7 +218,8 @@ def run_benchmark(
         )
         compress_output = ""
     else:
-        spring_args = ["-c"]
+        # -v enables SPRING2 step timers (progress bars are quiet-mode only).
+        spring_args = ["-c"] if label == "spring_v1" else ["-v", "-c"]
         if label == "spring_v1":
             spring_args.extend(["-i", str(input_paths[0])])
             if len(input_paths) == 2:
@@ -269,6 +271,7 @@ def run_benchmark(
         print_flushed(
             f"  gzip decompress wall time: {decompress_metrics['elapsed_seconds']:.3f}s"
         )
+        decompress_output = ""
     else:
         roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
         if label == "spring_v1":
@@ -278,7 +281,9 @@ def run_benchmark(
         else:
             # SPRING2 --unzip: PE single-prefix writes name.R1/.R2; without -u,
             # gzipped originals become name.R1.gz/.R2.gz and break path checks.
+            # -v enables step timers (progress bars are quiet-mode only).
             decompress_args = [
+                "-v",
                 "-d",
                 "-u",
                 "-i",
@@ -294,12 +299,35 @@ def run_benchmark(
             [*runner_prefix, *decompress_args],
             log_path=decompress_log,
         )
+        decompress_output = decompress_metrics.output
 
     input_size = sum_decompressed_sizes(input_paths)
     output_size = sum_sizes(compressed_paths)
     roundtrip_ok = normalized_fastq_match(input_paths, decompressed_paths)
     reduction = ((input_size - output_size) * 100.0 / input_size) if input_size else 0.0
     ratio = (input_size / output_size) if output_size else 0.0
+    compress_elapsed = (
+        compress_metrics.get("elapsed_seconds", 0.0)
+        if isinstance(compress_metrics, dict)
+        else compress_metrics.elapsed_seconds
+    )
+    decompress_elapsed = (
+        decompress_metrics.get("elapsed_seconds", 0.0)
+        if isinstance(decompress_metrics, dict)
+        else decompress_metrics.elapsed_seconds
+    )
+    if label == "gzip":
+        compress_steps = [("gzip rewrite", float(compress_elapsed))]
+        decompress_steps = [("gzip expand", float(decompress_elapsed))]
+    else:
+        compress_steps = parse_step_timings(compress_output)
+        if not any(name == "TOTAL compression" for name, _ in compress_steps):
+            compress_steps.append(("TOTAL compression (wall)", float(compress_elapsed)))
+        decompress_steps = parse_step_timings(decompress_output)
+        if not any(name == "TOTAL decompression" for name, _ in decompress_steps):
+            decompress_steps.append(
+                ("TOTAL decompression (wall)", float(decompress_elapsed))
+            )
 
     return BenchmarkResult(
         label=benchmark_display_name(label),
@@ -307,16 +335,8 @@ def run_benchmark(
         input_size=input_size,
         reduction_percent=reduction,
         compression_ratio=ratio,
-        compress_elapsed_seconds=(
-            compress_metrics.get("elapsed_seconds", 0.0)
-            if isinstance(compress_metrics, dict)
-            else compress_metrics.elapsed_seconds
-        ),
-        decompress_elapsed_seconds=(
-            decompress_metrics.get("elapsed_seconds", 0.0)
-            if isinstance(decompress_metrics, dict)
-            else decompress_metrics.elapsed_seconds
-        ),
+        compress_elapsed_seconds=compress_elapsed,
+        decompress_elapsed_seconds=decompress_elapsed,
         compress_max_rss_kb=(
             compress_metrics.get("max_rss_kb")
             if isinstance(compress_metrics, dict)
@@ -328,6 +348,8 @@ def run_benchmark(
             else decompress_metrics.max_rss_kb
         ),
         roundtrip_status="pass" if roundtrip_ok else "FAIL",
+        compress_steps=compress_steps,
+        decompress_steps=decompress_steps,
     )
 
 
@@ -394,6 +416,93 @@ def print_comparison_table(results: list[BenchmarkResult]) -> None:
     print_flushed(f"  speed winner: {speed_winner['label']}")
 
 
+def _print_aligned_table(
+    title: str, headers: tuple[str, ...], rows: list[tuple[str, ...]]
+) -> None:
+    """Print a flushed left/right-aligned text table."""
+
+    widths = [len(header) for header in headers]
+    for row in rows:
+        for index, cell in enumerate(row):
+            widths[index] = max(widths[index], len(cell))
+
+    def format_row(cells: tuple[str, ...]) -> str:
+        return "  ".join(
+            cell.ljust(widths[index]) if index == 0 else cell.rjust(widths[index])
+            for index, cell in enumerate(cells)
+        )
+
+    print_flushed(f"\n{title}")
+    print_flushed(format_row(headers))
+    print_flushed(format_row(tuple("-" * width for width in widths)))
+    for row in rows:
+        print_flushed(format_row(row))
+
+
+def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
+    """Print Spring/SPRING2 per-stage compression and decompression timings."""
+
+    spring_results = [result for result in results if result["label"] != "gzip"]
+    if not spring_results:
+        return
+
+    def collect_stage_order(key: str) -> list[str]:
+        order: list[str] = []
+        seen: set[str] = set()
+        for result in spring_results:
+            for name, _seconds in result[key]:
+                if name in seen:
+                    continue
+                seen.add(name)
+                order.append(name)
+        return order
+
+    memory_label = "SPRING2 (memory)"
+    v1_label = "Spring v1"
+
+    def build_rows(key: str) -> list[tuple[str, ...]]:
+        stage_names = collect_stage_order(key)
+        rows: list[tuple[str, ...]] = []
+        for stage in stage_names:
+            cells = [stage]
+            by_label: dict[str, float] = {}
+            for result in spring_results:
+                lookup = {name: seconds for name, seconds in result[key]}
+                value = lookup.get(stage)
+                if value is not None:
+                    by_label[str(result["label"])] = value
+                cells.append("-" if value is None else f"{value:.0f}")
+            memory_seconds = by_label.get(memory_label)
+            v1_seconds = by_label.get(v1_label)
+            if (
+                memory_seconds is not None
+                and v1_seconds is not None
+                and not stage.startswith("TOTAL")
+            ):
+                cells.append(f"{memory_seconds - v1_seconds:+.0f}")
+            else:
+                cells.append("-")
+            rows.append(tuple(cells))
+        return rows
+
+    tool_headers = tuple(str(result["label"]) for result in spring_results)
+    headers = ("Stage", *tool_headers, "Δ mem-v1")
+    _print_aligned_table(
+        "Compression stage timings (seconds; SPRING2 -v / Spring v1 defaults)",
+        headers,
+        build_rows("compress_steps"),
+    )
+    _print_aligned_table(
+        "Decompression stage timings (seconds; SPRING2 -v / Spring v1 defaults)",
+        headers,
+        build_rows("decompress_steps"),
+    )
+    print_flushed(
+        "  Note: SPRING2 step clocks are whole seconds; quiet progress bars are"
+    )
+    print_flushed("  replaced by -v step logs here so stage costs are visible in CI.")
+
+
 def main() -> int:
     """Run all comparison benchmark variants and print a final summary."""
 
@@ -418,7 +527,9 @@ def main() -> int:
     )
     gzip_result = run_benchmark("gzip", ["gzip"], input_paths, max_read_length)
 
-    print_comparison_table([current_memory, current_disk, spring_v1, gzip_result])
+    all_results = [current_memory, current_disk, spring_v1, gzip_result]
+    print_comparison_table(all_results)
+    print_stage_timing_tables(all_results)
     return 0
 
 

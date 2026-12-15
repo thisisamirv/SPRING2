@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import threading
@@ -16,6 +17,13 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+
+_STEP_TIME_RE = re.compile(
+    r"^(?:Time for this step|Total time for compression|"
+    r"Total time for decompression|Staging done\. Time):\s*"
+    r"(?P<seconds>\d+(?:\.\d+)?)\s*s\s*$",
+    re.IGNORECASE,
+)
 
 try:
     import resource
@@ -140,6 +148,46 @@ def print_flushed(text: str, *, end: str = "\n") -> None:
     """Write to stdout and flush so CI logs show progress immediately."""
 
     print(text, end=end, flush=True)
+
+
+def parse_step_timings(output: str) -> list[tuple[str, float]]:
+    """Parse SPRING / SPRING2 per-step timing lines from captured tool output.
+
+    Recognizes the ``Name ...`` / ``Time for this step: N s`` pairs emitted under
+    ``-v``, plus total compression/decompression lines and disk-path staging.
+    """
+
+    steps: list[tuple[str, float]] = []
+    pending: str | None = None
+    for raw_line in output.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if stripped.endswith("..."):
+            pending = stripped[:-3].rstrip()
+            continue
+        match = _STEP_TIME_RE.match(stripped)
+        if not match:
+            continue
+        seconds = float(match.group("seconds"))
+        lower = stripped.lower()
+        if lower.startswith("total time for compression"):
+            steps.append(("TOTAL compression", seconds))
+            pending = None
+            continue
+        if lower.startswith("total time for decompression"):
+            steps.append(("TOTAL decompression", seconds))
+            pending = None
+            continue
+        if lower.startswith("staging done"):
+            steps.append(("Staging preprocess members", seconds))
+            pending = None
+            continue
+        if pending is None:
+            continue
+        steps.append((pending, seconds))
+        pending = None
+    return steps
 
 
 def download_file(
