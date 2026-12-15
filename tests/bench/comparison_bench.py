@@ -23,8 +23,8 @@ from bench_common import (
     ensure_directory,
     ensure_spring_binary,
     env_or_default_path,
-    normalized_fastq_digest,
     normalized_fastq_match,
+    print_flushed,
     read_decompressed_bytes,
     run_logged_process,
     runner_help_contains,
@@ -127,8 +127,8 @@ def benchmark_display_name(label: str) -> str:
     """Map an internal benchmark label to a human-readable display name."""
 
     return {
-        "current_memory": "Current Spring (memory_path)",
-        "current_disk": "Current Spring (disk_path)",
+        "current_memory": "SPRING2 (memory)",
+        "current_disk": "SPRING2 (disk)",
         "spring_v1": "Spring v1",
         "gzip": "gzip",
     }[label]
@@ -174,22 +174,16 @@ def run_benchmark(
     for stale in compressed_paths + decompressed_paths:
         stale.unlink(missing_ok=True)
 
-    print(f"Running {benchmark_display_name(label)} lossless compression")
-    print(f"  input:   {input_paths[0]}")
-    if len(input_paths) == 2:
-        print(f"  input 2: {input_paths[1]}")
-    print(f"  output:  {' '.join(str(path) for path in compressed_paths)}")
-    if label != "gzip":
-        print(f"  threads: {thread_count()}")
+    memory_budget: str | None
     if label == "current_memory":
         memory_budget = os.environ.get("SPRING_MEMORY_PATH_MEMORY_GB", "1024")
-        print(f"  storage path: forced memory_path (-m {memory_budget})")
     elif label == "current_disk":
         memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB", "0.00001")
-        print(f"  storage path: forced disk_path (-m {memory_budget})")
     else:
         memory_budget = None
-    print(f"  max read length: {max_read_length}")
+
+    print_flushed(f"\n=== {benchmark_display_name(label)} ===")
+    print_flushed(f"Compressing ({', '.join(path.name for path in input_paths)})")
 
     if label == "gzip":
         for input_path, output_path in zip(input_paths, compressed_paths):
@@ -244,7 +238,7 @@ def run_benchmark(
                 "disk-backed path selection."
             )
 
-    print(f"Running {benchmark_display_name(label)} decompression")
+    print_flushed(f"Decompressing {benchmark_display_name(label)}")
     if label == "gzip":
         for archive, restored in zip(compressed_paths, decompressed_paths):
             decompress_gzip_to_file(archive, restored)
@@ -283,30 +277,14 @@ def run_benchmark(
 
     input_size = sum_decompressed_sizes(input_paths)
     output_size = sum_sizes(compressed_paths)
-    decompressed_size = sum_sizes(decompressed_paths)
-    original_checksum = normalized_fastq_digest(input_paths)
-    decompressed_checksum = normalized_fastq_digest(decompressed_paths)
-    checksum_status = (
-        "match" if original_checksum == decompressed_checksum else "mismatch"
-    )
     roundtrip_ok = normalized_fastq_match(input_paths, decompressed_paths)
     reduction = ((input_size - output_size) * 100.0 / input_size) if input_size else 0.0
     ratio = (input_size / output_size) if output_size else 0.0
 
-    print(f"\nBenchmark result ({benchmark_display_name(label)})")
-    print(f"  original bytes:   {input_size}")
-    print(f"  compressed bytes: {output_size}")
-    print(f"  decompressed bytes: {decompressed_size}")
-    print(f"  size reduction:   {reduction:.2f}%")
-    print(f"  compression ratio {ratio:.3f}x")
-    print(f"  checksum status:  {checksum_status}")
-    print(
-        f"  decompressed file matches input: {'identical' if roundtrip_ok else 'different'}"
-    )
-
     return BenchmarkResult(
         label=benchmark_display_name(label),
         output_size=output_size,
+        input_size=input_size,
         reduction_percent=reduction,
         compression_ratio=ratio,
         compress_elapsed_seconds=(
@@ -329,44 +307,77 @@ def run_benchmark(
             if isinstance(decompress_metrics, dict)
             else decompress_metrics.max_rss_kb
         ),
-        roundtrip_status="identical" if roundtrip_ok else "different",
+        roundtrip_status="pass" if roundtrip_ok else "FAIL",
     )
 
 
-def print_current_path_summary(
-    memory_result: BenchmarkResult, disk_result: BenchmarkResult
-) -> None:
-    """Print the storage-path comparison between memory and disk modes."""
+def _format_bytes(num_bytes: int) -> str:
+    """Format a byte count with thousands separators."""
 
-    print("\nSPRING2 storage-path comparison")
-    print(f"  memory_path compressed bytes: {memory_result['output_size']}")
-    print(f"  disk_path compressed bytes:   {disk_result['output_size']}")
-    print(f"  memory_path ratio:            {memory_result['compression_ratio']:.3f}x")
-    print(f"  disk_path ratio:              {disk_result['compression_ratio']:.3f}x")
-    print(f"  memory_path reduction:        {memory_result['reduction_percent']:.2f}%")
-    print(f"  disk_path reduction:          {disk_result['reduction_percent']:.2f}%")
-    print(
-        f"  memory_path compression time: {memory_result['compress_elapsed_seconds']:.3f}s"
+    return f"{num_bytes:,}"
+
+
+def _format_seconds(seconds: float) -> str:
+    """Format an elapsed-time value for the summary table."""
+
+    return f"{seconds:.1f}"
+
+
+def print_comparison_table(results: list[BenchmarkResult]) -> None:
+    """Print one aligned summary table for all benchmark tools."""
+
+    headers = (
+        "Tool",
+        "Compressed",
+        "Ratio",
+        "Reduce",
+        "Comp (s)",
+        "Decomp (s)",
+        "Round-trip",
     )
-    print(
-        f"  disk_path compression time:   {disk_result['compress_elapsed_seconds']:.3f}s"
-    )
-    print(f"  memory_path round-trip:       {memory_result['roundtrip_status']}")
-    print(f"  disk_path round-trip:         {disk_result['roundtrip_status']}")
-
-
-def print_comparison_summary(results: list[BenchmarkResult]) -> None:
-    """Print a compact size and speed summary across all benchmark modes."""
-
-    print("\nComparison summary")
+    rows: list[tuple[str, ...]] = []
     for result in results:
-        print(
-            f"  {result['label']}: {result['output_size']} bytes, "
-            f"{result['compression_ratio']:.3f}x, "
-            f"{result['compress_elapsed_seconds']:.3f}s"
+        rows.append(
+            (
+                str(result["label"]),
+                _format_bytes(int(result["output_size"])),
+                f"{result['compression_ratio']:.3f}x",
+                f"{result['reduction_percent']:.2f}%",
+                _format_seconds(float(result["compress_elapsed_seconds"])),
+                _format_seconds(float(result["decompress_elapsed_seconds"])),
+                str(result["roundtrip_status"]),
+            )
         )
-    winner = min(results, key=lambda item: item["output_size"])
-    print(f"  size winner: {winner['label']}")
+
+    widths = [len(header) for header in headers]
+    for row in rows:
+        for index, cell in enumerate(row):
+            widths[index] = max(widths[index], len(cell))
+
+    def format_row(cells: tuple[str, ...]) -> str:
+        return "  ".join(
+            cell.ljust(widths[index]) if index == 0 else cell.rjust(widths[index])
+            for index, cell in enumerate(cells)
+        )
+
+    input_size = int(results[0]["input_size"]) if results else 0
+    print_flushed("\nComparison results")
+    print_flushed(f"  input (uncompressed): {_format_bytes(input_size)} bytes")
+    print_flushed(format_row(headers))
+    print_flushed(format_row(tuple("-" * width for width in widths)))
+    for row in rows:
+        print_flushed(format_row(row))
+
+    size_winner = min(results, key=lambda item: item["output_size"])
+    # gzip currently rewrites without a timed subprocess, so exclude 0s rows.
+    timed = [
+        result for result in results if float(result["compress_elapsed_seconds"]) > 0.0
+    ]
+    speed_winner = min(
+        timed or results, key=lambda item: item["compress_elapsed_seconds"]
+    )
+    print_flushed(f"  size winner:  {size_winner['label']}")
+    print_flushed(f"  speed winner: {speed_winner['label']}")
 
 
 def main() -> int:
@@ -377,6 +388,10 @@ def main() -> int:
     spring_v1_prefix = ensure_spring_v1_prefix()
     input_paths = [input_1] + ([input_2] if input_2 is not None else [])
     max_read_length = detect_max_read_length(input_1)
+    print_flushed(
+        f"Comparison inputs: {', '.join(path.name for path in input_paths)} "
+        f"(max read length {max_read_length})"
+    )
 
     current_memory = run_benchmark(
         "current_memory", [str(spring_bin())], input_paths, max_read_length
@@ -389,8 +404,7 @@ def main() -> int:
     )
     gzip_result = run_benchmark("gzip", ["gzip"], input_paths, max_read_length)
 
-    print_current_path_summary(current_memory, current_disk)
-    print_comparison_summary([current_memory, current_disk, spring_v1, gzip_result])
+    print_comparison_table([current_memory, current_disk, spring_v1, gzip_result])
     return 0
 
 

@@ -136,7 +136,7 @@ def ensure_spring_binary(
         )
 
 
-def _print_flushed(text: str, *, end: str = "\n") -> None:
+def print_flushed(text: str, *, end: str = "\n") -> None:
     """Write to stdout and flush so CI logs show progress immediately."""
 
     print(text, end=end, flush=True)
@@ -173,7 +173,7 @@ def download_file(
             bytes_written = 0
             last_report = 0.0
             label = destination.name
-            _print_flushed(
+            print_flushed(
                 f"Downloading {label}"
                 + (f" (attempt {attempt}/{max_attempts})" if attempt > 1 else "")
                 + f"\n  from {url}"
@@ -198,11 +198,11 @@ def download_file(
                         if expected_size:
                             total_mb = expected_size / (1024 * 1024)
                             pct = 100.0 * bytes_written / expected_size
-                            _print_flushed(
+                            print_flushed(
                                 f"  {label}: {mb:.0f}/{total_mb:.0f} MB ({pct:.0f}%)"
                             )
                         else:
-                            _print_flushed(f"  {label}: {mb:.0f} MB")
+                            print_flushed(f"  {label}: {mb:.0f} MB")
 
             if expected_size is not None and bytes_written != expected_size:
                 raise OSError(
@@ -215,7 +215,7 @@ def download_file(
                     f"received {digest.hexdigest()}"
                 )
             tmp_destination.replace(destination)
-            _print_flushed(f"Downloaded {label}")
+            print_flushed(f"Downloaded {label}")
             return
         except urllib.error.HTTPError as error:
             if error.code not in retry_statuses or attempt == max_attempts:
@@ -335,7 +335,7 @@ def _emit_captured_line(
     with lock:
         output_lines.append(text)
         if echo:
-            _print_flushed(text, end="")
+            print_flushed(text, end="")
         if log_handle is not None:
             log_handle.write(text)
             log_handle.flush()
@@ -616,16 +616,16 @@ def runner_help_contains(command_prefix: Sequence[str], needle: str) -> bool:
 def print_metrics_block(title: str, metrics: CommandMetrics) -> None:
     """Print a compact timing and resource summary for one subprocess."""
 
-    _print_flushed(title)
-    _print_flushed(f"  elapsed time:     {metrics.elapsed_seconds:.3f}s")
+    print_flushed(title)
+    print_flushed(f"  elapsed time:     {metrics.elapsed_seconds:.3f}s")
     if metrics.cpu_percent is not None:
-        _print_flushed(f"  cpu usage:        {metrics.cpu_percent}")
+        print_flushed(f"  cpu usage:        {metrics.cpu_percent}")
     if metrics.user_seconds is not None or metrics.system_seconds is not None:
-        _print_flushed(
+        print_flushed(
             "  cpu time:         user "
             f"{(metrics.user_seconds or 0.0):.3f}s, system {(metrics.system_seconds or 0.0):.3f}s"
         )
     if metrics.max_rss_kb is not None:
-        _print_flushed(
+        print_flushed(
             f"  peak memory:      {metrics.max_rss_kb} KB ({metrics.max_rss_kb / 1024:.2f} MB RSS)"
         )

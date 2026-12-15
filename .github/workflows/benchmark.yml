@@ -89,7 +89,10 @@ jobs:
         shell: bash -el {0}
         run: |
           mamba --version
-          mamba create -y -n spring_v1 -c conda-forge -c bioconda bioconda::spring
+          # --skip-run-link-scripts avoids libmamba's security warning about
+          # pre/post-link scripts; bioconda::spring does not need them here.
+          mamba create -y --skip-run-link-scripts -n spring_v1 \
+            -c conda-forge -c bioconda bioconda::spring
 
       - name: Run comparison benchmark
         shell: bash -el {0}
