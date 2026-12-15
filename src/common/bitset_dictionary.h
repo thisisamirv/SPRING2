@@ -203,7 +203,7 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
       const int merge_count =
           (chunk_count + 2 * merge_width - 1) / (2 * merge_width);
       parallel_for(0, merge_count, [&](int64_t merge_index) {
-        const int left_chunk = merge_index * 2 * merge_width;
+        const int left_chunk = static_cast<int>(merge_index) * 2 * merge_width;
         const int middle_chunk =
             std::min(left_chunk + merge_width, chunk_count);
         const int right_chunk =

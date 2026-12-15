@@ -568,6 +568,7 @@ std::string gzip_compress_string(const std::string &input, int level) {
                    "start: input_bytes=" +
                    std::to_string(input.size()) +
                    ", level=" + std::to_string(level));
+  ensure_libdeflate_cpu_dispatch_ready();
   libdeflate_compressor *compressor = libdeflate_alloc_compressor(level);
   if (!compressor) {
     SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "

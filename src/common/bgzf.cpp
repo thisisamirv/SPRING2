@@ -6,9 +6,20 @@
 #include <cstddef>
 #include <cstdint>
 #include <libdeflate.h>
+#include <mutex>
 #include <stdexcept>
 
 namespace spring {
+
+void ensure_libdeflate_cpu_dispatch_ready() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    // Non-null pointer required: libdeflate_crc32 returns early on NULL
+    // without running the arch dispatcher.
+    static const unsigned char kByte = 0;
+    (void)libdeflate_crc32(0, &kByte, 0);
+  });
+}
 
 namespace {
 
@@ -42,6 +53,7 @@ std::vector<std::string> bgzf_compress_buffer(const std::string &buffer,
   if (buffer.empty())
     return {};
 
+  ensure_libdeflate_cpu_dispatch_ready();
   libdeflate_compressor *compressor = libdeflate_alloc_compressor(level);
   if (!compressor)
     throw std::runtime_error("Failed to allocate libdeflate compressor");
