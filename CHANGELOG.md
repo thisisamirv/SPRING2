@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Fixed `-t > 1` encode SIGSEGV after restoring shared-dict singleton absorption: allocate dictionary/read locks for every thread count, not only `-t 1`.
 - Restored early-accept Hamming in reorder/encode match search (avoid scoring up to 1000 candidates per probe) and dropped all-shift parallel probing so dense Illumina `-t > 1` no longer burns CPU on non-winning work.
 - Fixed misleading compression stage logs: reorder progress now reports placed reads instead of a stuck front-cursor seed count; MPHF completion logs `table_size` instead of `Done. (T=…)` (which looked like wall-clock time); removed the false inner `Constructing dictionaries` / duplicate `Reordering reads` lines; renamed the outer dictionary timer to `Reorder dictionary stage time`.
 - Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.

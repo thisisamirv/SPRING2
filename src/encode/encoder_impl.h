@@ -1143,9 +1143,8 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
   }
   SPRING_LOG_INFO("Starting main encoding loop...");
 
-  // Locks only needed for the mutable -t 1 absorption path.
-  const bool need_singleton_locks = (eg.num_thr <= 1);
-  const uint32_t num_locks = need_singleton_locks ? NUM_LOCKS_REORDER : 0;
+  // Shared mutable singleton dict needs locks for every -t (see encode()).
+  const uint32_t num_locks = NUM_LOCKS_REORDER;
   std::vector<OmpLock> read_locks(num_locks);
   std::vector<OmpLock> dictionary_locks(num_locks);
   auto remaining_reads_storage = std::make_unique<bool[]>(
