@@ -450,8 +450,6 @@ bool search_match(const std::bitset<bitset_size> &ref,
   uint64_t lookup_key;
   int64_t bucket_range[2];
   uint64_t bucket_start_index;
-  std::array<uint32_t, MAX_SEARCH_REORDER> candidate_ids{};
-  std::array<size_t, MAX_SEARCH_REORDER> candidate_hamming{};
   bool found_match = 0;
   for (int dictionary_index = 0; dictionary_index < rg.numdict;
        dictionary_index++) {
@@ -472,16 +470,14 @@ bool search_match(const std::bitset<bitset_size> &ref,
       continue;
 
     // claim=false probes are read-only. Taking try_lock (and skipping on
-    // failure) under parallel multi-shift probes races and can drop the
-    // earliest shift hit, breaking -t 1 bit-identical compress.
+    // failure) under concurrent probes races and can drop the earliest shift
+    // hit, breaking -t 1 bit-identical compress.
     const bool lock_dict = mutate_dict && claim;
     if (lock_dict) {
       if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
         continue;
     }
 
-    size_t candidate_count = 0;
-    bool bucket_matches_lookup = false;
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
     if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
       if (lock_dict)
@@ -503,34 +499,35 @@ bool search_match(const std::bitset<bitset_size> &ref,
             .to_ullong();
     apply_bisulfite_depleted_key_mask(
         candidate_key, rg.depleted_base_for_read(first_candidate_id));
-    if (lookup_key == candidate_key) {
-      bucket_matches_lookup = true;
-      const int64_t scan_limit =
-          mutate_dict
-              ? static_cast<int64_t>(maxsearch)
-              : static_cast<int64_t>(maxsearch) * std::max<int64_t>(1, num_thr);
-      int64_t scanned = 0;
-      for (int64_t bucket_index = bucket_range[1] - 1;
-           bucket_index >= bucket_range[0] &&
-           candidate_count < candidate_ids.size() && scanned < scan_limit;
-           bucket_index--, scanned++) {
-        const uint32_t read_id =
-            dict[dictionary_index].read_id[static_cast<size_t>(bucket_index)];
-        if (!owns_read(read_id, owner_tid, num_thr))
-          continue;
-        candidate_ids[candidate_count++] = read_id;
-      }
+    if (lookup_key != candidate_key) {
+      if (lock_dict)
+        dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      continue;
     }
+
+    // Snapshot the bucket span, then drop the dict lock before Hamming.
+    const int64_t bucket_begin = bucket_range[0];
+    const int64_t bucket_end = bucket_range[1];
     if (lock_dict)
       dict_locks[detail::lock_shard(bucket_start_index)].unlock();
 
-    if (!bucket_matches_lookup || candidate_count == 0)
-      continue;
+    // Score owned candidates in bucket order and stop at the first accept —
+    // same winner as batch-then-claim, without scoring up to MAX_SEARCH.
+    const int64_t scan_limit = mutate_dict ? static_cast<int64_t>(maxsearch)
+                                           : static_cast<int64_t>(maxsearch) *
+                                                 std::max<int64_t>(1, num_thr);
+    int64_t scanned = 0;
+    int64_t owned_seen = 0;
+    for (int64_t bucket_index = bucket_end - 1;
+         bucket_index >= bucket_begin && scanned < scan_limit &&
+         owned_seen < maxsearch;
+         bucket_index--, scanned++) {
+      const uint32_t read_id =
+          dict[dictionary_index].read_id[static_cast<size_t>(bucket_index)];
+      if (!owns_read(read_id, owner_tid, num_thr))
+        continue;
+      ++owned_seen;
 
-    // Batch-score (no early exit) for ILP / limb popcount, then claim in order.
-    for (size_t candidate_index = 0; candidate_index < candidate_count;
-         ++candidate_index) {
-      const uint32_t read_id = candidate_ids[candidate_index];
       const std::bitset<bitset_size> &length_mask =
           !use_reverse_match
               ? length_masks[0][rg.max_readlen -
@@ -539,15 +536,10 @@ bool search_match(const std::bitset<bitset_size> &ref,
               : length_masks[shift][rg.max_readlen -
                                     std::min<int>(ref_len + shift,
                                                   read_lengths[read_id])];
-      candidate_hamming[candidate_index] = masked_hamming(
-          ref, reads[read_id], length_mask, ref_depleted, &rg.mask_lsb);
-    }
-
-    for (size_t candidate_index = 0; candidate_index < candidate_count;
-         ++candidate_index) {
-      if (candidate_hamming[candidate_index] > thresh)
+      if (masked_hamming(ref, reads[read_id], length_mask, ref_depleted,
+                         &rg.mask_lsb) > thresh) {
         continue;
-      const uint32_t read_id = candidate_ids[candidate_index];
+      }
       if (!remaining_reads[read_id])
         continue;
       if (!claim) {
@@ -872,29 +864,16 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       if (!stop_searching &&
           (reference_position < MAX_CONTIG_GROWTH - 2 * rg.max_readlen) &&
           rg.shift_step > 0) {
-        // Multi-shift probe-then-claim: score shifts without claiming, then
-        // take the first hit in (shift, forward-before-reverse) order — same
-        // as the historical early-exit loop. Parallelize shifts only off the
-        // shared pool (e.g. -t 1) to avoid nested oversubscription.
+        // Historical early-exit shift loop: first (shift, forward-then-reverse)
+        // hit wins. Probe+claim in one pass — faster than scoring every shift.
         const std::bitset<bitset_size> initial_fwd = reference_read;
         const std::bitset<bitset_size> initial_rev = reverse_reference_read;
         const int shift_step = rg.shift_step;
         const int num_steps = (rg.maxshift + shift_step - 1) / shift_step;
-        struct ShiftHit {
-          bool found = false;
-          bool reverse = false;
-          int shift = 0;
-          uint32_t read_id = 0;
-        };
-        std::vector<ShiftHit> shift_hits(
-            static_cast<size_t>(std::max(0, num_steps)));
-        const bool parallel_shifts =
-            !ThreadPool::on_worker_thread() && num_steps >= 4;
-
-        auto probe_shift_step = [&](int step_index) {
+        for (int step_index = 0; step_index < num_steps; ++step_index) {
           const int shift = step_index * shift_step;
           if (shift >= rg.maxshift) {
-            return;
+            break;
           }
           std::bitset<bitset_size> fwd = initial_fwd;
           std::bitset<bitset_size> rev = initial_rev;
@@ -908,61 +887,25 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, false, shift, reference_length, rg,
                   static_cast<uint32_t>(current_read_id), thread_id, num_thr,
-                  mutate_dict, /*claim=*/false)) {
-            shift_hits[static_cast<size_t>(step_index)] = {true, false, shift,
-                                                           probe_id};
-            return;
+                  mutate_dict, /*claim=*/true)) {
+            matched_read_id = probe_id;
+            matched_reverse = false;
+            matched_shift = shift;
+            found_match = 1;
+            break;
           }
           if (detail::search_match<bitset_size>(
                   rev, index_masks_data, dict_locks_data, read_locks_data,
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, true, shift, reference_length, rg,
                   static_cast<uint32_t>(current_read_id), thread_id, num_thr,
-                  mutate_dict, /*claim=*/false)) {
-            shift_hits[static_cast<size_t>(step_index)] = {true, true, shift,
-                                                           probe_id};
+                  mutate_dict, /*claim=*/true)) {
+            matched_read_id = probe_id;
+            matched_reverse = true;
+            matched_shift = shift;
+            found_match = 1;
+            break;
           }
-        };
-
-        if (parallel_shifts) {
-          parallel_for(0, num_steps, num_steps, [&](int64_t step_index) {
-            probe_shift_step(static_cast<int>(step_index));
-          });
-        } else {
-          for (int step_index = 0; step_index < num_steps; ++step_index) {
-            probe_shift_step(step_index);
-            if (shift_hits[static_cast<size_t>(step_index)].found) {
-              break;
-            }
-          }
-        }
-
-        for (int step_index = 0; step_index < num_steps; ++step_index) {
-          const ShiftHit &hit = shift_hits[static_cast<size_t>(step_index)];
-          if (!hit.found || !remaining_reads[hit.read_id]) {
-            continue;
-          }
-          bool claimed = false;
-          if (mutate_dict) {
-            if (read_locks_data[detail::lock_shard(hit.read_id)].try_lock()) {
-              if (remaining_reads[hit.read_id]) {
-                remaining_reads[hit.read_id] = 0;
-                claimed = true;
-              }
-              read_locks_data[detail::lock_shard(hit.read_id)].unlock();
-            }
-          } else {
-            remaining_reads[hit.read_id] = 0;
-            claimed = true;
-          }
-          if (!claimed) {
-            continue;
-          }
-          matched_read_id = hit.read_id;
-          matched_reverse = hit.reverse;
-          matched_shift = hit.shift;
-          found_match = 1;
-          break;
         }
 
         if (found_match == 1) {
