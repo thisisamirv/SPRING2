@@ -26,6 +26,23 @@ except ImportError:
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[2]
 BUILD_DIR = ROOT_DIR / "out" / "build"
 
+# Large paired-end benchmark inputs: Google Brain NovaSeq WES IDT 50x HG001
+# (CC0) hosted on the public AWS Open Data bucket (fast from GitHub Actions).
+BIG_BENCH_INPUT_DIR = ROOT_DIR / "tests" / "fixtures" / "input"
+BIG_BENCH_URL_R1 = (
+    "https://s3.amazonaws.com/genomics-benchmark-datasets/google-brain/fastq/"
+    "novaseq/wes_idt/50x/HG001.novaseq.wes_idt.50x.R1.fastq.gz"
+)
+BIG_BENCH_URL_R2 = (
+    "https://s3.amazonaws.com/genomics-benchmark-datasets/google-brain/fastq/"
+    "novaseq/wes_idt/50x/HG001.novaseq.wes_idt.50x.R2.fastq.gz"
+)
+BIG_BENCH_MD5_R1 = "aa116578f2c69bd360027e5e43daeda0"
+BIG_BENCH_MD5_R2 = "ba2d3480345391cf14f42fc9928bc101"
+BIG_BENCH_PATH_R1 = BIG_BENCH_INPUT_DIR / "HG001.novaseq.wes_idt.50x.R1.fastq.gz"
+BIG_BENCH_PATH_R2 = BIG_BENCH_INPUT_DIR / "HG001.novaseq.wes_idt.50x.R2.fastq.gz"
+BIG_BENCH_LABEL = "HG001 NovaSeq WES IDT 50x"
+
 
 @dataclass
 class CommandMetrics:
@@ -119,6 +136,12 @@ def ensure_spring_binary(
         )
 
 
+def _print_flushed(text: str, *, end: str = "\n") -> None:
+    """Write to stdout and flush so CI logs show progress immediately."""
+
+    print(text, end=end, flush=True)
+
+
 def download_file(
     url: str,
     destination: pathlib.Path,
@@ -148,6 +171,13 @@ def download_file(
         try:
             digest = hashlib.md5(usedforsecurity=False)
             bytes_written = 0
+            last_report = 0.0
+            label = destination.name
+            _print_flushed(
+                f"Downloading {label}"
+                + (f" (attempt {attempt}/{max_attempts})" if attempt > 1 else "")
+                + f"\n  from {url}"
+            )
             with urllib.request.urlopen(request, timeout=120) as response:
                 expected_size_header = response.headers.get("Content-Length")
                 expected_size = (
@@ -158,6 +188,21 @@ def download_file(
                         output.write(chunk)
                         digest.update(chunk)
                         bytes_written += len(chunk)
+                        now = time.perf_counter()
+                        if now - last_report < 2.0 and (
+                            expected_size is None or bytes_written < expected_size
+                        ):
+                            continue
+                        last_report = now
+                        mb = bytes_written / (1024 * 1024)
+                        if expected_size:
+                            total_mb = expected_size / (1024 * 1024)
+                            pct = 100.0 * bytes_written / expected_size
+                            _print_flushed(
+                                f"  {label}: {mb:.0f}/{total_mb:.0f} MB ({pct:.0f}%)"
+                            )
+                        else:
+                            _print_flushed(f"  {label}: {mb:.0f} MB")
 
             if expected_size is not None and bytes_written != expected_size:
                 raise OSError(
@@ -170,6 +215,7 @@ def download_file(
                     f"received {digest.hexdigest()}"
                 )
             tmp_destination.replace(destination)
+            _print_flushed(f"Downloaded {label}")
             return
         except urllib.error.HTTPError as error:
             if error.code not in retry_statuses or attempt == max_attempts:
@@ -269,6 +315,82 @@ def _resource_usage_after(
     return usage.ru_utime - before[0], usage.ru_stime - before[1]
 
 
+def _emit_captured_line(
+    line: str,
+    *,
+    echo: bool,
+    log_handle,
+    output_lines: list[str],
+    lock: threading.Lock,
+) -> None:
+    """Record one captured output line and mirror it to stdout/log immediately.
+
+    SPRING2 progress bars rewrite the console with ``\\r`` (no ``\\n``). CI log
+    capture and line-oriented readers would otherwise hold those updates until
+    the process exits; treat ``\\r`` as a line boundary and emit a real newline
+    so each percentage update appears live in Actions logs.
+    """
+
+    text = line if line.endswith("\n") else line + "\n"
+    with lock:
+        output_lines.append(text)
+        if echo:
+            _print_flushed(text, end="")
+        if log_handle is not None:
+            log_handle.write(text)
+            log_handle.flush()
+
+
+def _drain_process_output(
+    stream,
+    *,
+    echo: bool,
+    log_handle,
+    output_lines: list[str],
+    lock: threading.Lock,
+) -> None:
+    """Copy subprocess stdout, splitting on both newline and carriage return."""
+
+    pending = ""
+    while True:
+        chunk = stream.read(4096)
+        if not chunk:
+            break
+        pending += chunk
+        while pending:
+            index_cr = pending.find("\r")
+            index_lf = pending.find("\n")
+            if index_cr < 0 and index_lf < 0:
+                break
+            if index_lf >= 0 and (index_cr < 0 or index_lf < index_cr):
+                line, pending = pending[:index_lf], pending[index_lf + 1 :]
+                _emit_captured_line(
+                    line,
+                    echo=echo,
+                    log_handle=log_handle,
+                    output_lines=output_lines,
+                    lock=lock,
+                )
+                continue
+            line, pending = pending[:index_cr], pending[index_cr + 1 :]
+            pending = pending.removeprefix("\n")
+            _emit_captured_line(
+                line,
+                echo=echo,
+                log_handle=log_handle,
+                output_lines=output_lines,
+                lock=lock,
+            )
+    if pending:
+        _emit_captured_line(
+            pending,
+            echo=echo,
+            log_handle=log_handle,
+            output_lines=output_lines,
+            lock=lock,
+        )
+
+
 def run_logged_process(
     command: Sequence[str],
     *,
@@ -290,8 +412,9 @@ def run_logged_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        # Unbuffered binary pipes are unavailable in text mode; chunked reads
+        # below still surface flushed child output (progress uses std::flush).
         bufsize=1,
-        universal_newlines=True,
     )
 
     output_lines: list[str] = []
@@ -299,14 +422,13 @@ def run_logged_process(
 
     def reader() -> None:
         assert process.stdout is not None
-        for line in process.stdout:
-            with lock:
-                output_lines.append(line)
-                if echo:
-                    print(line, end="")
-                if log_handle is not None:
-                    log_handle.write(line)
-                    log_handle.flush()
+        _drain_process_output(
+            process.stdout,
+            echo=echo,
+            log_handle=log_handle,
+            output_lines=output_lines,
+            lock=lock,
+        )
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
@@ -494,16 +616,16 @@ def runner_help_contains(command_prefix: Sequence[str], needle: str) -> bool:
 def print_metrics_block(title: str, metrics: CommandMetrics) -> None:
     """Print a compact timing and resource summary for one subprocess."""
 
-    print(title)
-    print(f"  elapsed time:     {metrics.elapsed_seconds:.3f}s")
+    _print_flushed(title)
+    _print_flushed(f"  elapsed time:     {metrics.elapsed_seconds:.3f}s")
     if metrics.cpu_percent is not None:
-        print(f"  cpu usage:        {metrics.cpu_percent}")
+        _print_flushed(f"  cpu usage:        {metrics.cpu_percent}")
     if metrics.user_seconds is not None or metrics.system_seconds is not None:
-        print(
+        _print_flushed(
             "  cpu time:         user "
             f"{(metrics.user_seconds or 0.0):.3f}s, system {(metrics.system_seconds or 0.0):.3f}s"
         )
     if metrics.max_rss_kb is not None:
-        print(
+        _print_flushed(
             f"  peak memory:      {metrics.max_rss_kb} KB ({metrics.max_rss_kb / 1024:.2f} MB RSS)"
         )

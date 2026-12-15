@@ -8,6 +8,9 @@ import subprocess
 import time
 
 from bench_common import (
+    BIG_BENCH_LABEL,
+    BIG_BENCH_PATH_R1,
+    BIG_BENCH_PATH_R2,
     ROOT_DIR,
     default_spring_binary,
     ensure_directory,
@@ -17,8 +20,8 @@ from bench_common import (
 )
 
 SPRING_BIN = env_or_default_path("SPRING_BIN", default_spring_binary())
-INPUT_R1 = ROOT_DIR / "tests" / "fixtures" / "input" / "SRR8185389_1.fastq.gz"
-INPUT_R2 = ROOT_DIR / "tests" / "fixtures" / "input" / "SRR8185389_2.fastq.gz"
+INPUT_R1 = BIG_BENCH_PATH_R1
+INPUT_R2 = BIG_BENCH_PATH_R2
 OUTPUT_DIR = ROOT_DIR / "out" / "tests" / "bench" / "thread_test"
 
 
@@ -35,7 +38,7 @@ def main() -> int:
     ensure_directory(OUTPUT_DIR)
     ensure_spring_binary(SPRING_BIN, copy_runtime_dlls=True)
     print("=== CRC Threading Test ===")
-    print("Testing different thread counts with SRR8185389 dataset\n")
+    print(f"Testing different thread counts with {BIG_BENCH_LABEL} dataset\n")
     results: list[dict[str, object]] = []
     for threads in (1, 2, 4, 8):
         print(f"\n--- Testing with {threads} thread(s) ---")

@@ -2,8 +2,6 @@
 
 # Changelog
 
-## Unreleased
-
 ## V1.5.0
 
 ### Added

@@ -9,6 +9,12 @@ import shutil
 import subprocess
 
 from bench_common import (
+    BIG_BENCH_MD5_R1,
+    BIG_BENCH_MD5_R2,
+    BIG_BENCH_PATH_R1,
+    BIG_BENCH_PATH_R2,
+    BIG_BENCH_URL_R1,
+    BIG_BENCH_URL_R2,
     ROOT_DIR,
     decompress_gzip_to_file,
     default_spring_binary,
@@ -28,19 +34,15 @@ from bench_common import (
 )
 
 TMP_DIR = ROOT_DIR / "out" / "tests" / "bench" / "comparison"
-TMP_INPUT_DIR = ROOT_DIR / "tests" / "fixtures" / "input"
+TMP_INPUT_DIR = BIG_BENCH_PATH_R1.parent
 TMP_LOG_DIR = TMP_DIR / "logs"
 TMP_OUTPUT_DIR = TMP_DIR / "runs"
-URL_R1 = (
-    "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR818/009/SRR8185389/SRR8185389_1.fastq.gz"
-)
-URL_R2 = (
-    "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR818/009/SRR8185389/SRR8185389_2.fastq.gz"
-)
-MD5_R1 = "ad5e8dced2ead9f8c181d1c30b5fddad"
-MD5_R2 = "635d06de10de8a662a4d07b5064fe802"
-DEFAULT_PATH_R1 = TMP_INPUT_DIR / "SRR8185389_1.fastq.gz"
-DEFAULT_PATH_R2 = TMP_INPUT_DIR / "SRR8185389_2.fastq.gz"
+URL_R1 = BIG_BENCH_URL_R1
+URL_R2 = BIG_BENCH_URL_R2
+MD5_R1 = BIG_BENCH_MD5_R1
+MD5_R2 = BIG_BENCH_MD5_R2
+DEFAULT_PATH_R1 = BIG_BENCH_PATH_R1
+DEFAULT_PATH_R2 = BIG_BENCH_PATH_R2
 SPRING_V1_ENV_NAME = "spring_v1"
 MAX_SHORT_READ_LENGTH = 511
 DISK_PATH_SELECTION_MESSAGE = (

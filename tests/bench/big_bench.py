@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the large paired-end benchmark against the SRR8185389 dataset."""
+"""Run the large paired-end benchmark against Google Brain HG001 WES IDT 50x."""
 
 from __future__ import annotations
 
@@ -8,6 +8,13 @@ import os
 import pathlib
 
 from bench_common import (
+    BIG_BENCH_LABEL,
+    BIG_BENCH_MD5_R1,
+    BIG_BENCH_MD5_R2,
+    BIG_BENCH_PATH_R1,
+    BIG_BENCH_PATH_R2,
+    BIG_BENCH_URL_R1,
+    BIG_BENCH_URL_R2,
     ROOT_DIR,
     default_spring_binary,
     download_file,
@@ -20,20 +27,11 @@ from bench_common import (
 )
 
 TMP_DIR = ROOT_DIR / "out" / "tests" / "bench" / "big"
-TMP_INPUT_DIR = ROOT_DIR / "tests" / "fixtures" / "input"
 TMP_LOG_DIR = TMP_DIR / "logs"
 TMP_OUTPUT_DIR = TMP_DIR / "runs"
 BIG_BENCH_LOG = TMP_LOG_DIR / "big_bench.log"
-URL_R1 = (
-    "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR818/009/SRR8185389/SRR8185389_1.fastq.gz"
-)
-URL_R2 = (
-    "https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR818/009/SRR8185389/SRR8185389_2.fastq.gz"
-)
-MD5_R1 = "ad5e8dced2ead9f8c181d1c30b5fddad"
-MD5_R2 = "635d06de10de8a662a4d07b5064fe802"
-PATH_R1 = TMP_INPUT_DIR / "SRR8185389_1.fastq.gz"
-PATH_R2 = TMP_INPUT_DIR / "SRR8185389_2.fastq.gz"
+PATH_R1 = BIG_BENCH_PATH_R1
+PATH_R2 = BIG_BENCH_PATH_R2
 
 
 def parse_args() -> argparse.Namespace:
@@ -59,7 +57,7 @@ def threads() -> str:
 def log_line(message: str) -> None:
     """Write a message to stdout and to the benchmark log file."""
 
-    print(message)
+    print(message, flush=True)
     ensure_directory(BIG_BENCH_LOG.parent)
     with BIG_BENCH_LOG.open("a", encoding="utf-8") as handle:
         handle.write(message + "\n")
@@ -103,13 +101,13 @@ def show_step_timing_summary(log_path: pathlib.Path) -> None:
 def initialize_environment() -> None:
     """Prepare directories, logs, and benchmark inputs."""
 
-    ensure_directory(TMP_INPUT_DIR)
+    ensure_directory(PATH_R1.parent)
     ensure_directory(TMP_LOG_DIR)
     ensure_directory(TMP_OUTPUT_DIR)
     if BIG_BENCH_LOG.exists():
         BIG_BENCH_LOG.unlink()
-    download_file(URL_R1, PATH_R1, MD5_R1)
-    download_file(URL_R2, PATH_R2, MD5_R2)
+    download_file(BIG_BENCH_URL_R1, PATH_R1, BIG_BENCH_MD5_R1)
+    download_file(BIG_BENCH_URL_R2, PATH_R2, BIG_BENCH_MD5_R2)
 
 
 def main() -> int:
@@ -123,16 +121,16 @@ def main() -> int:
         copy_runtime_dlls=True,
     )
 
-    output_file = TMP_OUTPUT_DIR / "SRR8185389_pe.sp"
-    decomp_base = TMP_OUTPUT_DIR / "SRR8185389_pe.roundtrip.fastq"
-    decomp_file_1 = TMP_OUTPUT_DIR / "SRR8185389_pe.roundtrip.fastq.R1"
-    decomp_file_2 = TMP_OUTPUT_DIR / "SRR8185389_pe.roundtrip.fastq.R2"
+    output_file = TMP_OUTPUT_DIR / "HG001_wes_idt_50x_pe.sp"
+    decomp_base = TMP_OUTPUT_DIR / "HG001_wes_idt_50x_pe.roundtrip.fastq"
+    decomp_file_1 = TMP_OUTPUT_DIR / "HG001_wes_idt_50x_pe.roundtrip.fastq.R1"
+    decomp_file_2 = TMP_OUTPUT_DIR / "HG001_wes_idt_50x_pe.roundtrip.fastq.R2"
     for path in (output_file, decomp_file_1, decomp_file_2):
         if path.exists():
             path.unlink()
 
     verbose_args: list[str] = [] if args.no_debug else ["-v", "debug"]
-    log_line("Running Spring paired-end compression (SRR2990433)")
+    log_line(f"Running Spring paired-end compression ({BIG_BENCH_LABEL})")
     log_line(f"  R1:      {PATH_R1}")
     log_line(f"  R2:      {PATH_R2}")
     log_line(f"  threads: {threads()}")
@@ -152,7 +150,7 @@ def main() -> int:
             "-q",
             "lossless",
             "-n",
-            "Big Benchmark SRR2990433",
+            f"Big Benchmark {BIG_BENCH_LABEL}",
         ],
         log_path=BIG_BENCH_LOG,
     )
