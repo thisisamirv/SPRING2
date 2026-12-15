@@ -511,22 +511,27 @@ bool search_match(const std::bitset<bitset_size> &ref,
     if (lock_dict)
       dict_locks[detail::lock_shard(bucket_start_index)].unlock();
 
-    // Score owned candidates in bucket order and stop at the first accept —
-    // same winner as batch-then-claim, without scoring up to MAX_SEARCH.
+    // Walk live candidates in bucket order; stop at the first accept.
+    // Shared-dict (mutate_dict) may claim any remaining read; ownership
+    // mode only scores owned reads and widens the scan window by -t.
     const int64_t scan_limit = mutate_dict ? static_cast<int64_t>(maxsearch)
                                            : static_cast<int64_t>(maxsearch) *
                                                  std::max<int64_t>(1, num_thr);
     int64_t scanned = 0;
-    int64_t owned_seen = 0;
+    int64_t considered = 0;
     for (int64_t bucket_index = bucket_end - 1;
          bucket_index >= bucket_begin && scanned < scan_limit &&
-         owned_seen < maxsearch;
+         considered < maxsearch;
          bucket_index--, scanned++) {
       const uint32_t read_id =
           dict[dictionary_index].read_id[static_cast<size_t>(bucket_index)];
-      if (!owns_read(read_id, owner_tid, num_thr))
+      if (!mutate_dict && !owns_read(read_id, owner_tid, num_thr))
         continue;
-      ++owned_seen;
+      // Skip dead slots before Hamming so claimed/removed reads do not
+      // exhaust the search budget (immutable-dict large-chunk trap).
+      if (!remaining_reads[read_id])
+        continue;
+      ++considered;
 
       const std::bitset<bitset_size> &length_mask =
           !use_reverse_match
@@ -540,8 +545,6 @@ bool search_match(const std::bitset<bitset_size> &ref,
                          &rg.mask_lsb) > thresh) {
         continue;
       }
-      if (!remaining_reads[read_id])
-        continue;
       if (!claim) {
         matched_read_id = read_id;
         found_match = 1;
@@ -577,9 +580,11 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              uint16_t *read_lengths, const reorder_global<bitset_size> &rg,
              reorder_encoder_artifact &artifact) {
   const int num_thr = std::max(1, rg.num_thr);
-  // -t 1 keeps historical dict.remove mutations for bit-identical archives.
-  // -t > 1 uses disjoint read ownership against an immutable shared dict.
-  const bool mutate_dict = (num_thr == 1);
+  // Shared mutable dictionary (Spring v1 / historical OpenMP): any thread may
+  // claim any remaining read and remove it from buckets. Strided seeds keep
+  // parallelism; try_lock races mean -t > 1 archives are not bit-identical
+  // across runs. -t 1 has no races and stays bit-identical.
+  const bool mutate_dict = true;
   const uint32_t num_locks = NUM_LOCKS_REORDER;
   std::vector<OmpLock> dict_locks(mutate_dict ? num_locks : 0);
   std::vector<OmpLock> read_locks(mutate_dict ? num_locks : 0);
@@ -1317,7 +1322,7 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
                    std::to_string(rg.numdict) +
                    ", clean_reads=" + format_uint_with_commas(rg.numreads));
   if (rg.num_thr > 1) {
-    SPRING_LOG_INFO("Reorder mode: deterministic parallel (threads=" +
+    SPRING_LOG_INFO("Reorder mode: shared-dict parallel (threads=" +
                     std::to_string(rg.num_thr) + ")");
   } else {
     SPRING_LOG_INFO("Reorder mode: deterministic");

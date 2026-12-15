@@ -290,9 +290,10 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
             const encoder_global_b<bitset_size> &egb) {
   static const int thresh_s = THRESH_ENCODER;
   static const int maxsearch = MAX_SEARCH_ENCODER;
-  // Parallel encode keeps the singleton dict immutable and claims only
-  // owned pool entries so absorption is not schedule-dependent.
-  const bool mutate_singleton_dict = (eg.num_thr <= 1);
+  // Shared mutable singleton dict (Spring v1 style): any thread may absorb
+  // any remaining singleton. try_lock/remove races mean -t > 1 is not
+  // bit-identical across runs; -t 1 stays deterministic.
+  const bool mutate_singleton_dict = true;
 
   std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(eg.numdict_s));
@@ -600,9 +601,6 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     if (bucket_start_index >=
                         dictionaries[dictionary_index].numkeys)
                       continue;
-                    // -t 1: lock around mutable dict remove (historical path).
-                    // -t > 1: immutable shared dict + exclusive ownership —
-                    // no locks.
                     if (mutate_singleton_dict) {
                       dictionary_locks[detail::lock_shard(bucket_start_index)]
                           .lock();
@@ -634,32 +632,25 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                          3 * dictionaries[dictionary_index].start)
                             .to_ullong();
                     if (lookup_key == candidate_key) {
-                      // Score owned candidates in order and absorb every
-                      // accept (same set as batch-then-claim, without a
-                      // full pre-score pass).
+                      // Absorb every in-threshold remaining singleton in
+                      // bucket order (shared-dict path; remove keeps the
+                      // live window packed).
                       const int64_t scan_limit =
-                          mutate_singleton_dict
-                              ? static_cast<int64_t>(maxsearch)
-                              : static_cast<int64_t>(maxsearch) *
-                                    std::max<int64_t>(1, eg.num_thr);
+                          static_cast<int64_t>(maxsearch);
                       int64_t scanned = 0;
-                      int64_t owned_seen = 0;
+                      int64_t considered = 0;
                       const auto &probe_ref =
                           orientation_index ? reverse_bitset : forward_bitset;
                       for (int64_t bucket_index = bucket_range[1] - 1;
                            bucket_index >= bucket_range[0] &&
-                           scanned < scan_limit && owned_seen < maxsearch;
+                           scanned < scan_limit && considered < maxsearch;
                            bucket_index--, scanned++) {
                         const uint32_t read_id =
                             dictionaries[dictionary_index]
                                 .read_id[static_cast<size_t>(bucket_index)];
-                        if (!mutate_singleton_dict &&
-                            !detail::owns_read(read_orders[read_id],
-                                               static_cast<int>(thread_id),
-                                               eg.num_thr)) {
+                        if (!remaining_reads[read_id])
                           continue;
-                        }
-                        ++owned_seen;
+                        ++considered;
                         if (detail::masked_hamming_dna(
                                 probe_ref, reads[read_id],
                                 length_masks_row0[eg.max_readlen -

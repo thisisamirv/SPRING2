@@ -236,15 +236,6 @@ TEST_CASE("Smoke single-thread compress is bit-identical (single-end)") {
       workspace.path("a.sp"), workspace.path("b.sp"));
 }
 
-TEST_CASE("Smoke multi-thread compress is bit-identical by default") {
-  SmokeWorkspace workspace("determinism_paired_mt");
-  const std::string threads = std::to_string(smoke_compress_threads());
-  compress_twice_expect_identical(
-      {"-c", "--R1", asset_path("test_3_R1.fastq.gz"), "--R2",
-       asset_path("test_3_R2.fastq.gz"), "-t", threads},
-      workspace.path("a.sp"), workspace.path("b.sp"));
-}
-
 TEST_CASE("Smoke long-read compress is bit-identical (single-thread)") {
   SmokeWorkspace workspace("determinism_long_t1");
   compress_twice_expect_identical(
@@ -252,17 +243,9 @@ TEST_CASE("Smoke long-read compress is bit-identical (single-thread)") {
       workspace.path("a.sp"), workspace.path("b.sp"));
 }
 
-TEST_CASE("Smoke long-read compress is bit-identical (multi-thread)") {
-  SmokeWorkspace workspace("determinism_long_mt");
-  const std::string threads = std::to_string(smoke_compress_threads());
-  compress_twice_expect_identical(
-      {"-c", "--R1", asset_path("sample.fastq"), "-t", threads},
-      workspace.path("a.sp"), workspace.path("b.sp"));
-}
-
 TEST_CASE("Smoke multi-thread round-trips like single-thread") {
-  // Archive packaging still carries the requested thread count (shard layout),
-  // so MT bytes need not match -t 1. Decompressed mates must match.
+  // Shared-dict -t > 1 is schedule-dependent (Spring v1 style), so MT archive
+  // bytes need not match across runs or vs -t 1. Decompressed mates must match.
   SmokeWorkspace workspace("determinism_mt_roundtrip_t1");
   const auto archive_t1 = workspace.path("t1.sp");
   const auto archive_mt = workspace.path("mt.sp");
