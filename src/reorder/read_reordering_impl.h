@@ -1158,7 +1158,7 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
       if (shard.order_bytes.size() != aligned_count * sizeof(uint32_t)) {
         write_errors_data[static_cast<size_t>(tid)] =
             "Reorder shard order/orientation size mismatch.";
-        continue;
+        break;
       }
 
       std::string encoded_reads;

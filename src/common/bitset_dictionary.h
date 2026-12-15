@@ -288,7 +288,7 @@ inline void count_bucket_sizes(bbhashdict &dictionary,
                 std::to_string(local_dictionary->numkeys) +
                 ", actual_bytes=" + std::to_string(current_hash) +
                 ", index=" + std::to_string(hash_index));
-            continue;
+            break;
           }
           std::atomic_ref<uint32_t>(startpos_raw[current_hash + 1])
               .fetch_add(1, std::memory_order_relaxed);
@@ -360,7 +360,7 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
             std::to_string(local_dictionary->numkeys) +
             ", actual_bytes=" + std::to_string(current_hash) +
             ", index=" + std::to_string(hash_index));
-        continue;
+        break;
       }
 
       uint32_t insert_index;

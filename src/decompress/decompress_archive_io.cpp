@@ -157,7 +157,7 @@ std::vector<std::string> decompress_legacy_unpack_seq_chunks(
               }
               // Leave empty; trailing empties are allowed, internal holes are
               // not.
-              continue;
+              break;
             }
 
             std::vector<char> packed_bytes =

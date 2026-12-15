@@ -1170,7 +1170,7 @@ reorder_compress_streams(const compression_params &cp,
             const block_range current_block =
                 block_read_range(block_num, num_reads_per_block, read_limit);
             if (!current_block.valid) {
-              continue;
+              break;
             }
 
             output_block_buffers block_buffers;

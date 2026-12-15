@@ -1229,7 +1229,7 @@ preprocess(const std::string &infile_1, const std::string &infile_2,
                   const uint32_t begin_read =
                       static_cast<uint32_t>(thread_id) * num_reads_per_block;
                   if (begin_read >= reads_in_step)
-                    continue;
+                    break;
                   const uint32_t end_read =
                       std::min(begin_read + num_reads_per_block, reads_in_step);
 
