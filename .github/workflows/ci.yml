@@ -433,7 +433,6 @@ jobs:
             cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
               -DCMAKE_MAKE_PROGRAM=/work/${{ matrix.ninja_path }} \
               -DSPRING_BUILD_TESTS=ON \
-              -DLIBRAPIDARCHIVE_WITH_ISAL=OFF \
               -DCMAKE_C_FLAGS='-march=armv8-a+crc' \
               -DCMAKE_CXX_FLAGS='-march=armv8-a+crc' \
               -DSPRING_ENABLE_IPO=OFF && \

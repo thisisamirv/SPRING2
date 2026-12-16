@@ -17,8 +17,6 @@ CHECKING_LINE_PREFIX = "Checking "
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
-BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2"
-BZIP2_SRC_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "src"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash" / "include"
 PTHASH_EXTERNAL_DIR = ROOT_DIR / "vendor" / "pthash" / "external"
 
@@ -28,8 +26,6 @@ INCLUDE_DIRS = (
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
-    BZIP2_INCLUDE_DIR,
-    BZIP2_SRC_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
     PTHASH_EXTERNAL_DIR / "xxHash",
     PTHASH_EXTERNAL_DIR / "bits" / "include",
@@ -51,13 +47,6 @@ SUPPRESSIONS = (
     "identicalInnerCondition:*vendor/libbsc/detectors.cpp",
     "identicalInnerCondition:*vendor/libbsc/filters/detectors.cpp",
     "legacyUninitvar:*vendor/libbsc/st/st.cpp",
-    "duplInheritedMember:*vendor/indexed_bzip2/*",
-    (
-        "identicalConditionAfterEarlyExit:*vendor/indexed_bzip2/src/rapidgzip/"
-        "chunkdecoding/GzipChunk.hpp"
-    ),
-    "sameIteratorExpression:*vendor/indexed_bzip2/src/core/FasterVector.hpp",
-    "uninitvar:*vendor/indexed_bzip2/isa-l/*",
     "arrayIndexOutOfBoundsCond:*vendor/libdeflate/*",
     "objectIndex:*vendor/libdeflate/*",
     "unknownMacro:*vendor/pthash/*",

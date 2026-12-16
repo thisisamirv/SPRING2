@@ -41,8 +41,6 @@ LINT_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "include"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
-BZIP2_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2"
-BZIP2_ISAL_INCLUDE_DIR = ROOT_DIR / "vendor" / "indexed_bzip2" / "isa-l" / "include"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash"
 EXTRA_INCLUDES = (
     ROOT_DIR / "src",
@@ -57,8 +55,6 @@ EXTRA_INCLUDES = (
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
-    BZIP2_INCLUDE_DIR,
-    BZIP2_ISAL_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
 )
 TIDY_CHECKS = (

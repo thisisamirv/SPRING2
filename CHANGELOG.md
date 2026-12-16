@@ -19,7 +19,7 @@
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
 - Replaced vendored libarchive with a purpose-built C++20 ustar/pax tar codec (`tar_utils`) for `.sp` pack/unpack, nested selective reads, and extract path guards.
-- Dropped unused vendored zstd (no remaining callers) and pruned vendored compression deps to SPRING2’s call surface: libdeflate keeps gzip/deflate compress + CRC32 for levels 1–9 (x86/ARM); cloudflare_zlib keeps gzip file I/O, inflate/deflate core, and `uncompress`. Archive integrity CRCs now use libdeflate instead of zlib `crc32`.
+- Dropped unused vendored zstd and indexed_bzip2/rapidgzip (no remaining callers) and pruned vendored compression deps to SPRING2’s call surface: libdeflate keeps gzip/deflate compress + CRC32 for levels 1–9 (x86/ARM); cloudflare_zlib keeps gzip file I/O, inflate/deflate core, and `uncompress`. Archive integrity CRCs now use libdeflate instead of zlib `crc32`.
 
 ### Fixed
 
@@ -36,7 +36,7 @@
 - Hardened shared I/O: gzip/BGZF/tar extract, reverse-complement on lowercase/high-bit bytes, and `sha256_file` failing closed on mid-stream read errors.
 - Hardened assay detect/strip: grouped R3/I2 sampling, SE bisulfite ratios, poly-A false depletion, empty-read strip guards, deferred ATAC latch padding, and R3 CB/UMI counting.
 - Fixed multi-thread compress (`-t > 1`) crashing in libbsc/libsais OpenMP; inner libbsc OpenMP is off by default while app OpenMP stays on.
-- Fixed build/release footguns that affect shipped binaries: OpenMP DLL bundling with static libgcc/libstdc++, MSVC ARM64 keeping app OpenMP, ISA-L x86-only defaults, BMI2 libdeflate, WinLibs POSIX (not MCF) on Windows GCC, and release packaging pins/`-rc` tags.
+- Fixed build/release footguns that affect shipped binaries: OpenMP DLL bundling with static libgcc/libstdc++, MSVC ARM64 keeping app OpenMP, BMI2 libdeflate, WinLibs POSIX (not MCF) on Windows GCC, and release packaging pins/`-rc` tags.
 
 ## V1.4.0
 

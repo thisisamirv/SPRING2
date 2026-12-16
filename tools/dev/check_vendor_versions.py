@@ -61,18 +61,6 @@ CHECKS: tuple[Check, ...] = (
         note="VERSION.txt is the zlib API string; Cloudflare rarely bumps it.",
     ),
     Check(
-        "vendor/indexed_bzip2/VERSION.txt",
-        "mxmlnkn/rapidgzip",
-        "release_tag",
-        "indexed_bzip2 (rapidgzip)",
-    ),
-    Check(
-        "vendor/indexed_bzip2/isa-l/VERSION.txt",
-        "intel/isa-l",
-        "release_tag",
-        "isa-l",
-    ),
-    Check(
         "vendor/pthash/VERSION.txt",
         "jermp/pthash",
         "commit",
@@ -141,9 +129,9 @@ def github_get(path: str) -> Any:
 def normalize_tag(tag: str) -> str:
     tag = tag.strip()
     tag = re.sub(r"^refs/tags/", "", tag)
-    # rapidgzip-v0.16.2, nasm-3.01, v1.6.0
+    # nasm-3.01, v1.6.0
     tag = re.sub(
-        r"^(rapidgzip-v|rapidgzip-|nasm-|v)",
+        r"^(nasm-|v)",
         "",
         tag,
         flags=re.IGNORECASE,

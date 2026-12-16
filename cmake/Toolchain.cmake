@@ -113,15 +113,6 @@ endif()
 # Platform-specific vendor build options
 # =============================================================================
 
-option(LIBRAPIDARCHIVE_WITH_ISAL "Build rapidgzip with Intel ISA-L support" ON)
-# Default ISA-L off outside x86_64/AMD64 (and always on Apple): local Linux
-# ARM builds previously required a manual -DLIBRAPIDARCHIVE_WITH_ISAL=OFF.
-if(
-    APPLE
-    OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$"
-)
-    set(LIBRAPIDARCHIVE_WITH_ISAL OFF CACHE BOOL "" FORCE)
-endif()
 if(APPLE)
     # Several vendored libs (e.g. libdeflate) unconditionally compile both their
     # arm/ and x86/ CPU-feature-detection sources and rely on #ifdef guards to

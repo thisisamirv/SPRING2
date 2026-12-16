@@ -32,7 +32,6 @@ set(spring_libs
     ZLIB::ZLIB
     libbsc
     pthash
-    rapidgzip::rapidgzip
 )
 
 function(spring_enable_precompiled_headers_if_requested target_name)

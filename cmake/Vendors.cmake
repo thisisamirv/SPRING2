@@ -50,7 +50,6 @@ endmacro()
 
 set(PTHASH_DIR "${build_vendor_dir}/pthash")
 set(CLOUDFLARE_ZLIB_DIR ${build_vendor_dir}/cloudflare_zlib)
-set(INDEXED_BZIP2_DIR ${build_vendor_dir}/indexed_bzip2)
 set(LIBBSC_DIR ${build_vendor_dir}/libbsc)
 set(LIBDEFLATE_DIR ${build_vendor_dir}/libdeflate)
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
@@ -180,7 +179,3 @@ endif()
 add_vendor_subdirectory_no_install("${LIBDEFLATE_DIR}" "${CMAKE_BINARY_DIR}/libdeflate-build")
 
 add_vendor_subdirectory_no_install("${CLOUDFLARE_ZLIB_DIR}" "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")
-
-# LIBRAPIDARCHIVE_WITH_ISAL is owned by Toolchain.cmake (defaults off outside
-# x86_64/Apple). Do not force ON here.
-add_vendor_subdirectory_no_install("${INDEXED_BZIP2_DIR}" "${CMAKE_BINARY_DIR}/indexed_bzip2-build" EXCLUDE_FROM_ALL)

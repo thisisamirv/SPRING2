@@ -105,7 +105,6 @@ jobs:
             python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B out/build -G Ninja \
               -DCMAKE_MAKE_PROGRAM=\$NINJA_PATH \
-              -DLIBRAPIDARCHIVE_WITH_ISAL=OFF \
               \$CMAKE_EXTRA_FLAGS && \
             cmake --build out/build --parallel && \
             cmake --install out/build --prefix out && \
@@ -323,7 +322,7 @@ jobs:
           if (-not (Test-Path $vendoredNinja)) {
             throw "Unable to locate vendored Ninja for Windows arm64 at $vendoredNinja"
           }
-          # Skip win64 NASM on ARM64 hosts (x86_64 binary; ISA-L is off anyway).
+          # Skip win64 NASM on ARM64 hosts (x86_64 binary).
 
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_VSDEVCMD=$vsDevCmd"
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NINJA=$vendoredNinja"
