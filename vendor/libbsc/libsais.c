@@ -21,21 +21,15 @@ Please see the file LICENSE for full copyright information.
 
 --*/
 
-
-
-
-
-
-
-
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* SPRING2: public API limited to BWT/unbwt (SA/GSA/int/ctx wrappers removed).
+ */
 #include "libsais.h"
-
 #include "platform.h"
 
 #undef INLINE
@@ -98,19 +92,6 @@ typedef union LIBSAIS_THREAD_STATE {
 
   uint8_t padding[64];
 } LIBSAIS_THREAD_STATE;
-
-typedef struct LIBSAIS_CONTEXT {
-  sa_sint_t *buckets;
-  LIBSAIS_THREAD_STATE *thread_state;
-  fast_sint_t threads;
-} LIBSAIS_CONTEXT;
-
-typedef struct LIBSAIS_UNBWT_CONTEXT {
-  sa_uint_t *bucket2;
-  uint16_t *fastbits;
-  sa_uint_t *buckets;
-  fast_sint_t threads;
-} LIBSAIS_UNBWT_CONTEXT;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define RESTRICT __restrict__
@@ -261,37 +242,6 @@ static void libsais_free_thread_state(LIBSAIS_THREAD_STATE *thread_state) {
     libsais_free_aligned(thread_state[0].state.cache);
     libsais_free_aligned(thread_state[0].state.buckets);
     libsais_free_aligned(thread_state);
-  }
-}
-
-static LIBSAIS_CONTEXT *libsais_create_ctx_main(sa_sint_t threads) {
-  LIBSAIS_CONTEXT *RESTRICT ctx =
-      (LIBSAIS_CONTEXT *)libsais_alloc_aligned(sizeof(LIBSAIS_CONTEXT), 64);
-  sa_sint_t *RESTRICT buckets = (sa_sint_t *)libsais_alloc_aligned(
-      (size_t)8 * ALPHABET_SIZE * sizeof(sa_sint_t), 4096);
-  LIBSAIS_THREAD_STATE *RESTRICT thread_state =
-      threads > 1 ? libsais_alloc_thread_state(threads) : NULL;
-
-  if (ctx != NULL && buckets != NULL &&
-      (thread_state != NULL || threads == 1)) {
-    ctx->buckets = buckets;
-    ctx->threads = threads;
-    ctx->thread_state = thread_state;
-
-    return ctx;
-  }
-
-  libsais_free_thread_state(thread_state);
-  libsais_free_aligned(buckets);
-  libsais_free_aligned(ctx);
-  return NULL;
-}
-
-static void libsais_free_ctx_main(LIBSAIS_CONTEXT *ctx) {
-  if (ctx != NULL) {
-    libsais_free_thread_state(ctx->thread_state);
-    libsais_free_aligned(ctx->buckets);
-    libsais_free_aligned(ctx);
   }
 }
 
@@ -1047,8 +997,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         memset(buckets, 0, (size_t)4 * ALPHABET_SIZE * sizeof(sa_sint_t));
 
         fast_sint_t t;
@@ -2367,8 +2316,7 @@ static void libsais_radix_sort_lms_suffixes_32s_6k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_radix_sort_lms_suffixes_32s_6k_block_sort(
             induction_bucket, cache - block_start, block_start, block_size);
       }
@@ -2424,8 +2372,7 @@ static void libsais_radix_sort_lms_suffixes_32s_2k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_radix_sort_lms_suffixes_32s_2k_block_sort(
             induction_bucket, cache - block_start, block_start, block_size);
       }
@@ -2957,8 +2904,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         sa_sint_t *RESTRICT induction_bucket = &buckets[4 * ALPHABET_SIZE];
         sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
 
@@ -3691,8 +3637,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         d = libsais_partial_sorting_scan_left_to_right_32s_6k_block_sort(
             T, buckets, d, cache - block_start, block_start, block_size);
       }
@@ -3751,8 +3696,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         d = libsais_partial_sorting_scan_left_to_right_32s_4k_block_sort(
             T, k, buckets, d, cache - block_start, block_start, block_size);
       }
@@ -3810,8 +3754,7 @@ static void libsais_partial_sorting_scan_left_to_right_32s_1k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_partial_sorting_scan_left_to_right_32s_1k_block_sort(
             T, buckets, cache - block_start, block_start, block_size);
       }
@@ -4380,8 +4323,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
         sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
 
@@ -4472,8 +4414,7 @@ static sa_sint_t libsais_partial_gsa_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
         sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
 
@@ -5252,8 +5193,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         d = libsais_partial_sorting_scan_right_to_left_32s_6k_block_sort(
             T, buckets, d, cache - block_start, block_start, block_size);
       }
@@ -5312,8 +5252,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         d = libsais_partial_sorting_scan_right_to_left_32s_4k_block_sort(
             T, k, buckets, d, cache - block_start, block_start, block_size);
       }
@@ -5371,8 +5310,7 @@ static void libsais_partial_sorting_scan_right_to_left_32s_1k_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_partial_sorting_scan_right_to_left_32s_1k_block_sort(
             T, buckets, cache - block_start, block_start, block_size);
       }
@@ -5598,8 +5536,7 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t, position = 0;
         for (t = 0; t < omp_num_threads; ++t) {
           if (t > 0 && thread_state[t].state.count > 0) {
@@ -5654,8 +5591,7 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t, position = 0;
         for (t = 0; t < omp_num_threads; ++t) {
           if (t > 0 && thread_state[t].state.count > 0) {
@@ -5961,8 +5897,7 @@ static void libsais_gather_marked_lms_suffixes_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t, position = (fast_sint_t)n + (fast_sint_t)fs;
 
         for (t = omp_num_threads - 1; t >= 0; --t) {
@@ -7193,8 +7128,7 @@ static void libsais_final_bwt_scan_left_to_right_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = 0; t < omp_num_threads; ++t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -7266,8 +7200,7 @@ static void libsais_final_bwt_aux_scan_left_to_right_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = 0; t < omp_num_threads; ++t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -7339,8 +7272,7 @@ static void libsais_final_sorting_scan_left_to_right_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = 0; t < omp_num_threads; ++t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -7406,8 +7338,7 @@ static void libsais_final_sorting_scan_left_to_right_32s_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_final_sorting_scan_left_to_right_32s_block_sort(
             T, buckets, cache - block_start, block_start, block_size);
       }
@@ -8376,8 +8307,7 @@ static void libsais_final_bwt_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = omp_num_threads - 1; t >= 0; --t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -8449,8 +8379,7 @@ static void libsais_final_bwt_aux_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = omp_num_threads - 1; t >= 0; --t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -8522,8 +8451,7 @@ static void libsais_final_sorting_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = omp_num_threads - 1; t >= 0; --t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -8595,8 +8523,7 @@ static void libsais_final_gsa_scan_right_to_left_8u_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t;
         for (t = omp_num_threads - 1; t >= 0; --t) {
           sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
@@ -8662,8 +8589,7 @@ static void libsais_final_sorting_scan_right_to_left_32s_block_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         libsais_final_sorting_scan_right_to_left_32s_block_sort(
             T, buckets, cache - block_start, block_start, block_size);
       }
@@ -9338,8 +9264,7 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
+      LIBSAIS_OMP_MASTER {
         fast_sint_t t, position;
 
         for (position = m, t = omp_num_threads - 1; t >= 0; --t) {
@@ -10002,33 +9927,6 @@ static sa_sint_t libsais_main(const uint8_t *T, sa_sint_t *SA, sa_sint_t n,
   return index;
 }
 
-static sa_sint_t libsais_main_int(sa_sint_t *T, sa_sint_t *SA, sa_sint_t n,
-                                  sa_sint_t k, sa_sint_t fs,
-                                  sa_sint_t threads) {
-  LIBSAIS_THREAD_STATE *RESTRICT thread_state =
-      threads > 1 ? libsais_alloc_thread_state(threads) : NULL;
-
-  sa_sint_t index =
-      thread_state != NULL || threads == 1
-          ? libsais_main_32s_entry(T, SA, n, k, fs, threads, thread_state)
-          : -2;
-
-  libsais_free_thread_state(thread_state);
-
-  return index;
-}
-
-static sa_sint_t libsais_main_ctx(const LIBSAIS_CONTEXT *ctx, const uint8_t *T,
-                                  sa_sint_t *SA, sa_sint_t n, sa_sint_t flags,
-                                  sa_sint_t r, sa_sint_t *I, sa_sint_t fs,
-                                  sa_sint_t *freq) {
-  return ctx != NULL && (ctx->buckets != NULL &&
-                         (ctx->thread_state != NULL || ctx->threads == 1))
-             ? libsais_main_8u(T, SA, n, ctx->buckets, flags, r, I, fs, freq,
-                               (sa_sint_t)ctx->threads, ctx->thread_state)
-             : -2;
-}
-
 static void libsais_bwt_copy_8u(uint8_t *RESTRICT U, sa_sint_t *RESTRICT A,
                                 sa_sint_t n) {
   const fast_sint_t prefetch_distance = 64;
@@ -10076,109 +9974,6 @@ static void libsais_bwt_copy_8u_omp(uint8_t *RESTRICT U, sa_sint_t *RESTRICT A,
     libsais_bwt_copy_8u(U + omp_block_start, A + omp_block_start,
                         (sa_sint_t)omp_block_size);
   }
-}
-
-void *libsais_create_ctx(void) { return (void *)libsais_create_ctx_main(1); }
-
-void libsais_free_ctx(void *ctx) {
-  libsais_free_ctx_main((LIBSAIS_CONTEXT *)ctx);
-}
-
-int32_t libsais(const uint8_t *T, int32_t *SA, int32_t n, int32_t fs,
-                int32_t *freq) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  return libsais_main(T, SA, n, LIBSAIS_FLAGS_NONE, 0, NULL, fs, freq, 1);
-}
-
-int32_t libsais_gsa(const uint8_t *T, int32_t *SA, int32_t n, int32_t fs,
-                    int32_t *freq) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (n > 0 && T[n - 1] != 0) ||
-      (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  return libsais_main(T, SA, n, LIBSAIS_FLAGS_GSA, 0, NULL, fs, freq, 1);
-}
-
-int32_t libsais_int(int32_t *T, int32_t *SA, int32_t n, int32_t k, int32_t fs) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (n == 1) {
-      SA[0] = 0;
-    }
-    return 0;
-  }
-
-  return libsais_main_int(T, SA, n, k, fs, 1);
-}
-
-int32_t libsais_ctx(const void *ctx, const uint8_t *T, int32_t *SA, int32_t n,
-                    int32_t fs, int32_t *freq) {
-  if ((ctx == NULL) || (T == NULL) || (SA == NULL) || (n < 0) || (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  return libsais_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, SA, n,
-                          LIBSAIS_FLAGS_NONE, 0, NULL, fs, freq);
-}
-
-int32_t libsais_gsa_ctx(const void *ctx, const uint8_t *T, int32_t *SA,
-                        int32_t n, int32_t fs, int32_t *freq) {
-  if ((ctx == NULL) || (T == NULL) || (SA == NULL) || (n < 0) ||
-      (n > 0 && T[n - 1] != 0) || (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  return libsais_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, SA, n,
-                          LIBSAIS_FLAGS_GSA, 0, NULL, fs, freq);
 }
 
 int32_t libsais_bwt(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
@@ -10240,152 +10035,7 @@ int32_t libsais_bwt_aux(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
   return index;
 }
 
-int32_t libsais_bwt_ctx(const void *ctx, const uint8_t *T, uint8_t *U,
-                        int32_t *A, int32_t n, int32_t fs, int32_t *freq) {
-  if ((ctx == NULL) || (T == NULL) || (U == NULL) || (A == NULL) || (n < 0) ||
-      (fs < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      U[0] = T[0];
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return n;
-  }
-
-  sa_sint_t index = libsais_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, A, n,
-                                     LIBSAIS_FLAGS_BWT, 0, NULL, fs, freq);
-  if (index >= 0) {
-    index++;
-
-    U[0] = T[n - 1];
-    libsais_bwt_copy_8u_omp(U + 1, A, index - 1,
-                            (sa_sint_t)((const LIBSAIS_CONTEXT *)ctx)->threads);
-    libsais_bwt_copy_8u_omp(U + index, A + index, n - index,
-                            (sa_sint_t)((const LIBSAIS_CONTEXT *)ctx)->threads);
-  }
-
-  return index;
-}
-
-int32_t libsais_bwt_aux_ctx(const void *ctx, const uint8_t *T, uint8_t *U,
-                            int32_t *A, int32_t n, int32_t fs, int32_t *freq,
-                            int32_t r, int32_t *I) {
-  if ((ctx == NULL) || (T == NULL) || (U == NULL) || (A == NULL) || (n < 0) ||
-      (fs < 0) || (r < 2) || ((r & (r - 1)) != 0) || (I == NULL)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      U[0] = T[0];
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    I[0] = n;
-    return 0;
-  }
-
-  sa_sint_t index = libsais_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, A, n,
-                                     LIBSAIS_FLAGS_BWT, r, I, fs, freq);
-  if (index == 0) {
-    U[0] = T[n - 1];
-    libsais_bwt_copy_8u_omp(U + 1, A, I[0] - 1,
-                            (sa_sint_t)((const LIBSAIS_CONTEXT *)ctx)->threads);
-    libsais_bwt_copy_8u_omp(U + I[0], A + I[0], n - I[0],
-                            (sa_sint_t)((const LIBSAIS_CONTEXT *)ctx)->threads);
-  }
-
-  return index;
-}
-
 #if defined(LIBSAIS_OPENMP)
-
-void *libsais_create_ctx_omp(int32_t threads) {
-  if (threads < 0) {
-    return NULL;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return (void *)libsais_create_ctx_main(threads);
-}
-
-int32_t libsais_omp(const uint8_t *T, int32_t *SA, int32_t n, int32_t fs,
-                    int32_t *freq, int32_t threads) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (fs < 0) || (threads < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return libsais_main(T, SA, n, LIBSAIS_FLAGS_NONE, 0, NULL, fs, freq, threads);
-}
-
-int32_t libsais_gsa_omp(const uint8_t *T, int32_t *SA, int32_t n, int32_t fs,
-                        int32_t *freq, int32_t threads) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (n > 0 && T[n - 1] != 0) ||
-      (fs < 0) || (threads < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (n == 1) {
-      SA[0] = 0;
-      if (freq != NULL) {
-        freq[T[0]]++;
-      }
-    }
-    return 0;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return libsais_main(T, SA, n, LIBSAIS_FLAGS_GSA, 0, NULL, fs, freq, threads);
-}
-
-int32_t libsais_int_omp(int32_t *T, int32_t *SA, int32_t n, int32_t k,
-                        int32_t fs, int32_t threads) {
-  if ((T == NULL) || (SA == NULL) || (n < 0) || (fs < 0) || (threads < 0)) {
-    return -1;
-  } else if (n <= 1) {
-    if (n == 1) {
-      SA[0] = 0;
-    }
-    return 0;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return libsais_main_int(T, SA, n, k, fs, threads);
-}
 
 int32_t libsais_bwt_omp(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
                         int32_t fs, int32_t *freq, int32_t threads) {
@@ -10458,49 +10108,6 @@ int32_t libsais_bwt_aux_omp(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
 }
 
 #endif
-
-static LIBSAIS_UNBWT_CONTEXT *libsais_unbwt_create_ctx_main(sa_sint_t threads) {
-  LIBSAIS_UNBWT_CONTEXT *RESTRICT ctx =
-      (LIBSAIS_UNBWT_CONTEXT *)libsais_alloc_aligned(
-          sizeof(LIBSAIS_UNBWT_CONTEXT), 64);
-  sa_uint_t *RESTRICT bucket2 = (sa_uint_t *)libsais_alloc_aligned(
-      ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t), 4096);
-  uint16_t *RESTRICT fastbits = (uint16_t *)libsais_alloc_aligned(
-      (1 + (1 << UNBWT_FASTBITS)) * sizeof(uint16_t), 4096);
-  sa_uint_t *RESTRICT buckets =
-      threads > 1 ? (sa_uint_t *)libsais_alloc_aligned(
-                        (size_t)threads *
-                            (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) *
-                            sizeof(sa_uint_t),
-                        4096)
-                  : NULL;
-
-  if (ctx != NULL && bucket2 != NULL && fastbits != NULL &&
-      (buckets != NULL || threads == 1)) {
-    ctx->bucket2 = bucket2;
-    ctx->fastbits = fastbits;
-    ctx->buckets = buckets;
-    ctx->threads = threads;
-
-    return ctx;
-  }
-
-  libsais_free_aligned(buckets);
-  libsais_free_aligned(fastbits);
-  libsais_free_aligned(bucket2);
-  libsais_free_aligned(ctx);
-
-  return NULL;
-}
-
-static void libsais_unbwt_free_ctx_main(LIBSAIS_UNBWT_CONTEXT *ctx) {
-  if (ctx != NULL) {
-    libsais_free_aligned(ctx->buckets);
-    libsais_free_aligned(ctx->fastbits);
-    libsais_free_aligned(ctx->bucket2);
-    libsais_free_aligned(ctx);
-  }
-}
 
 static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT T,
                                             fast_sint_t n,
@@ -10963,123 +10570,117 @@ static void libsais_unbwt_init_parallel(
 
 #pragma omp barrier
 
-LIBSAIS_OMP_MASTER
-      {
-        {
-          sa_uint_t *RESTRICT bucket1_temp = buckets;
+      LIBSAIS_OMP_MASTER{{sa_uint_t *RESTRICT bucket1_temp = buckets;
 
-          fast_sint_t t;
-          for (t = 0; t < omp_num_threads; ++t,
-              bucket1_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
-            fast_sint_t c;
-            for (c = 0; c < ALPHABET_SIZE; c += 1) {
-              sa_uint_t A = bucket1[c], B = bucket1_temp[c];
-              bucket1[c] = A + B;
-              bucket1_temp[c] = A;
-            }
-          }
-        }
-
-        {
-          fast_uint_t sum, c;
-          for (sum = 1, c = 0; c < ALPHABET_SIZE; ++c) {
-            fast_uint_t prev = sum;
-            sum += bucket1[c];
-            bucket1[c] = (sa_uint_t)prev;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
+      fast_sint_t t;
+      for (t = 0; t < omp_num_threads; ++t,
+          bucket1_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
         fast_sint_t c;
         for (c = 0; c < ALPHABET_SIZE; c += 1) {
-          sa_uint_t A = bucket1[c], B = bucket1_local[c];
-          bucket1_local[c] = A + B;
-        }
-
-        memset(bucket2_local, 0,
-               ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
-        libsais_unbwt_compute_bigram_histogram_parallel(
-            T, index, bucket1_local, bucket2_local, omp_block_start,
-            omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t omp_bucket2_stride =
-            ((ALPHABET_SIZE * ALPHABET_SIZE) / omp_num_threads) & (-16);
-        fast_sint_t omp_bucket2_start = omp_thread_num * omp_bucket2_stride;
-        fast_sint_t omp_bucket2_size =
-            omp_thread_num < omp_num_threads - 1
-                ? omp_bucket2_stride
-                : (ALPHABET_SIZE * ALPHABET_SIZE) - omp_bucket2_start;
-
-        sa_uint_t *RESTRICT bucket2_temp = buckets + ALPHABET_SIZE;
-
-        fast_sint_t t;
-        for (t = 0; t < omp_num_threads; ++t,
-            bucket2_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
-          fast_sint_t c;
-          for (c = omp_bucket2_start; c < omp_bucket2_start + omp_bucket2_size;
-               c += 1) {
-            sa_uint_t A = bucket2[c], B = bucket2_temp[c];
-            bucket2[c] = A + B;
-            bucket2_temp[c] = A;
-          }
+          sa_uint_t A = bucket1[c], B = bucket1_temp[c];
+          bucket1[c] = A + B;
+          bucket1_temp[c] = A;
         }
       }
+    }
 
-#pragma omp barrier
-
-LIBSAIS_OMP_MASTER
-      {
-
-        libsais_unbwt_calculate_fastbits(bucket2, fastbits, lastc, shift);
-
-        {
-          fast_sint_t t;
-          for (t = omp_num_threads - 1; t >= 1; --t) {
-            sa_uint_t *RESTRICT dst_bucket1 =
-                buckets + t * (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
-            sa_uint_t *RESTRICT src_bucket1 =
-                dst_bucket1 - (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
-
-            memcpy(dst_bucket1, src_bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
-          }
-
-          memcpy(buckets, bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t c;
-        for (c = 0; c < ALPHABET_SIZE * ALPHABET_SIZE; c += 1) {
-          sa_uint_t A = bucket2[c], B = bucket2_local[c];
-          bucket2_local[c] = A + B;
-        }
-
-        libsais_unbwt_calculate_biPSI(T, P, bucket1_local, bucket2_local, index,
-                                      omp_block_start,
-                                      omp_block_start + omp_block_size);
-      }
-
-#pragma omp barrier
-
-LIBSAIS_OMP_MASTER
-      {
-        memcpy(bucket2,
-               buckets + ALPHABET_SIZE +
-                   (omp_num_threads - 1) *
-                       (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)),
-               ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
+    {
+      fast_uint_t sum, c;
+      for (sum = 1, c = 0; c < ALPHABET_SIZE; ++c) {
+        fast_uint_t prev = sum;
+        sum += bucket1[c];
+        bucket1[c] = (sa_uint_t)prev;
       }
     }
   }
+
+#pragma omp barrier
+
+  {
+    fast_sint_t c;
+    for (c = 0; c < ALPHABET_SIZE; c += 1) {
+      sa_uint_t A = bucket1[c], B = bucket1_local[c];
+      bucket1_local[c] = A + B;
+    }
+
+    memset(bucket2_local, 0, ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
+    libsais_unbwt_compute_bigram_histogram_parallel(
+        T, index, bucket1_local, bucket2_local, omp_block_start,
+        omp_block_size);
+  }
+
+#pragma omp barrier
+
+  {
+    fast_sint_t omp_bucket2_stride =
+        ((ALPHABET_SIZE * ALPHABET_SIZE) / omp_num_threads) & (-16);
+    fast_sint_t omp_bucket2_start = omp_thread_num * omp_bucket2_stride;
+    fast_sint_t omp_bucket2_size =
+        omp_thread_num < omp_num_threads - 1
+            ? omp_bucket2_stride
+            : (ALPHABET_SIZE * ALPHABET_SIZE) - omp_bucket2_start;
+
+    sa_uint_t *RESTRICT bucket2_temp = buckets + ALPHABET_SIZE;
+
+    fast_sint_t t;
+    for (t = 0; t < omp_num_threads;
+         ++t, bucket2_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
+      fast_sint_t c;
+      for (c = omp_bucket2_start; c < omp_bucket2_start + omp_bucket2_size;
+           c += 1) {
+        sa_uint_t A = bucket2[c], B = bucket2_temp[c];
+        bucket2[c] = A + B;
+        bucket2_temp[c] = A;
+      }
+    }
+  }
+
+#pragma omp barrier
+
+  LIBSAIS_OMP_MASTER {
+
+    libsais_unbwt_calculate_fastbits(bucket2, fastbits, lastc, shift);
+
+    {
+      fast_sint_t t;
+      for (t = omp_num_threads - 1; t >= 1; --t) {
+        sa_uint_t *RESTRICT dst_bucket1 =
+            buckets + t * (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
+        sa_uint_t *RESTRICT src_bucket1 =
+            dst_bucket1 - (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
+
+        memcpy(dst_bucket1, src_bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
+      }
+
+      memcpy(buckets, bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
+    }
+  }
+
+#pragma omp barrier
+
+  {
+    fast_sint_t c;
+    for (c = 0; c < ALPHABET_SIZE * ALPHABET_SIZE; c += 1) {
+      sa_uint_t A = bucket2[c], B = bucket2_local[c];
+      bucket2_local[c] = A + B;
+    }
+
+    libsais_unbwt_calculate_biPSI(T, P, bucket1_local, bucket2_local, index,
+                                  omp_block_start,
+                                  omp_block_start + omp_block_size);
+  }
+
+#pragma omp barrier
+
+  LIBSAIS_OMP_MASTER {
+    memcpy(bucket2,
+           buckets + ALPHABET_SIZE +
+               (omp_num_threads - 1) *
+                   (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)),
+           ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
+  }
+}
+}
 }
 
 #endif
@@ -11748,36 +11349,9 @@ static sa_sint_t libsais_unbwt_main(const uint8_t *T, uint8_t *U, sa_uint_t *P,
   return index;
 }
 
-static sa_sint_t libsais_unbwt_main_ctx(const LIBSAIS_UNBWT_CONTEXT *ctx,
-                                        const uint8_t *T, uint8_t *U,
-                                        sa_uint_t *P, sa_sint_t n,
-                                        const sa_sint_t *freq, sa_sint_t r,
-                                        const sa_uint_t *I) {
-  return ctx != NULL && ctx->bucket2 != NULL && ctx->fastbits != NULL &&
-                 (ctx->buckets != NULL || ctx->threads == 1)
-             ? libsais_unbwt_core(T, U, P, n, freq, r, I, ctx->bucket2,
-                                  ctx->fastbits, ctx->buckets,
-                                  (sa_sint_t)ctx->threads)
-             : -2;
-}
-
-void *libsais_unbwt_create_ctx(void) {
-  return (void *)libsais_unbwt_create_ctx_main(1);
-}
-
-void libsais_unbwt_free_ctx(void *ctx) {
-  libsais_unbwt_free_ctx_main((LIBSAIS_UNBWT_CONTEXT *)ctx);
-}
-
 int32_t libsais_unbwt(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
                       const int32_t *freq, int32_t i) {
   return libsais_unbwt_aux(T, U, A, n, freq, n, &i);
-}
-
-int32_t libsais_unbwt_ctx(const void *ctx, const uint8_t *T, uint8_t *U,
-                          int32_t *A, int32_t n, const int32_t *freq,
-                          int32_t i) {
-  return libsais_unbwt_aux_ctx(ctx, T, U, A, n, freq, n, &i);
 }
 
 int32_t libsais_unbwt_aux(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
@@ -11806,47 +11380,7 @@ int32_t libsais_unbwt_aux(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
                             (const sa_uint_t *)I, 1);
 }
 
-int32_t libsais_unbwt_aux_ctx(const void *ctx, const uint8_t *T, uint8_t *U,
-                              int32_t *A, int32_t n, const int32_t *freq,
-                              int32_t r, const int32_t *I) {
-  if ((T == NULL) || (U == NULL) || (A == NULL) || (n < 0) ||
-      ((r != n) && ((r < 2) || ((r & (r - 1)) != 0))) || (I == NULL)) {
-    return -1;
-  } else if (n <= 1) {
-    if (I[0] != n) {
-      return -1;
-    }
-    if (n == 1) {
-      U[0] = T[0];
-    }
-    return 0;
-  }
-
-  fast_sint_t t;
-  for (t = 0; t <= (n - 1) / r; ++t) {
-    if (I[t] <= 0 || I[t] > n) {
-      return -1;
-    }
-  }
-
-  return libsais_unbwt_main_ctx((const LIBSAIS_UNBWT_CONTEXT *)ctx, T, U,
-                                (sa_uint_t *)A, n, freq, r,
-                                (const sa_uint_t *)I);
-}
-
 #if defined(LIBSAIS_OPENMP)
-
-void *libsais_unbwt_create_ctx_omp(int32_t threads) {
-  if (threads < 0) {
-    return NULL;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return (void *)libsais_unbwt_create_ctx_main(threads);
-}
 
 int32_t libsais_unbwt_omp(const uint8_t *T, uint8_t *U, int32_t *A, int32_t n,
                           const int32_t *freq, int32_t i, int32_t threads) {

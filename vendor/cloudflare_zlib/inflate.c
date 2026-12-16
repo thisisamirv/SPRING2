@@ -4,10 +4,9 @@
  */
 
 #include "inflate.h"
+#include "inffast.h"
 #include "inftrees.h"
 #include "zutil.h"
-
-#include "inffast.h"
 
 #ifdef MAKEFIXED
 #ifndef BUILDFIXED

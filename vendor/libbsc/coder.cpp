@@ -27,14 +27,11 @@ See also the bsc and libbsc web site:
 
 --*/
 
-#include <memory.h>
-
 #include "coder.h"
-
 #include "libbsc.h"
 #include "platform.h"
-
 #include "qlfc.h"
+#include <memory.h>
 
 int bsc_coder_init(int features) {
   int result = LIBBSC_NO_ERROR;

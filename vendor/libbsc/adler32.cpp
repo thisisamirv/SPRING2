@@ -27,12 +27,10 @@ See also the bsc and libbsc web site:
 
 --*/
 
+#include "adler32.h"
+#include "platform.h"
 #include <memory.h>
 #include <stdint.h>
-
-#include "adler32.h"
-
-#include "platform.h"
 
 #define BASE 65521UL
 #define NMAX 5504

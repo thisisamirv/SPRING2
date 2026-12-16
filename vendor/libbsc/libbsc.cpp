@@ -27,17 +27,15 @@ See also the bsc and libbsc web site:
 
 --*/
 
-#include <memory.h>
-#include <stdlib.h>
-#include <string.h>
-
 #include "libbsc.h"
-#include "platform.h"
-
 #include "adler32.h"
 #include "bwt.h"
 #include "coder.h"
 #include "lzp.h"
+#include "platform.h"
+#include <memory.h>
+#include <stdlib.h>
+#include <string.h>
 
 int bsc_init_full(int features, void *(*malloc)(size_t size),
                   void *(*zero_malloc)(size_t size),

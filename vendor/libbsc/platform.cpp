@@ -30,9 +30,7 @@ See also the bsc and libbsc web site:
 #include <memory.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "platform.h"
-
 #include "libbsc.h"
 
 #if defined(_WIN32)

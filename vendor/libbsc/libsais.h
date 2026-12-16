@@ -1,4 +1,4 @@
-﻿/*--
+/*--
 
 This file is a part of libsais, a library for linear time suffix array,
 longest common prefix array and burrows wheeler transform construction.
@@ -20,6 +20,8 @@ longest common prefix array and burrows wheeler transform construction.
 Please see the file LICENSE for full copyright information.
 
 --*/
+
+/* SPRING2: BWT + reverse BWT only (plain SA/GSA/int/ctx APIs removed). */
 
 #ifndef LIBSAIS_H
 #define LIBSAIS_H 1
@@ -49,58 +51,12 @@ extern "C" {
 
 #include <stdint.h>
 
-LIBSAIS_API void *libsais_create_ctx(void);
-
-#if defined(LIBSAIS_OPENMP)
-
-LIBSAIS_API void *libsais_create_ctx_omp(int32_t threads);
-#endif
-
-LIBSAIS_API void libsais_free_ctx(void *ctx);
-
-LIBSAIS_API int32_t libsais(const uint8_t *T, int32_t *SA, int32_t n,
-                            int32_t fs, int32_t *freq);
-
-LIBSAIS_API int32_t libsais_gsa(const uint8_t *T, int32_t *SA, int32_t n,
-                                int32_t fs, int32_t *freq);
-
-LIBSAIS_API int32_t libsais_int(int32_t *T, int32_t *SA, int32_t n, int32_t k,
-                                int32_t fs);
-
-LIBSAIS_API int32_t libsais_ctx(const void *ctx, const uint8_t *T, int32_t *SA,
-                                int32_t n, int32_t fs, int32_t *freq);
-
-LIBSAIS_API int32_t libsais_gsa_ctx(const void *ctx, const uint8_t *T,
-                                    int32_t *SA, int32_t n, int32_t fs,
-                                    int32_t *freq);
-
-#if defined(LIBSAIS_OPENMP)
-
-LIBSAIS_API int32_t libsais_omp(const uint8_t *T, int32_t *SA, int32_t n,
-                                int32_t fs, int32_t *freq, int32_t threads);
-
-LIBSAIS_API int32_t libsais_gsa_omp(const uint8_t *T, int32_t *SA, int32_t n,
-                                    int32_t fs, int32_t *freq, int32_t threads);
-
-LIBSAIS_API int32_t libsais_int_omp(int32_t *T, int32_t *SA, int32_t n,
-                                    int32_t k, int32_t fs, int32_t threads);
-#endif
-
 LIBSAIS_API int32_t libsais_bwt(const uint8_t *T, uint8_t *U, int32_t *A,
                                 int32_t n, int32_t fs, int32_t *freq);
 
 LIBSAIS_API int32_t libsais_bwt_aux(const uint8_t *T, uint8_t *U, int32_t *A,
                                     int32_t n, int32_t fs, int32_t *freq,
                                     int32_t r, int32_t *I);
-
-LIBSAIS_API int32_t libsais_bwt_ctx(const void *ctx, const uint8_t *T,
-                                    uint8_t *U, int32_t *A, int32_t n,
-                                    int32_t fs, int32_t *freq);
-
-LIBSAIS_API int32_t libsais_bwt_aux_ctx(const void *ctx, const uint8_t *T,
-                                        uint8_t *U, int32_t *A, int32_t n,
-                                        int32_t fs, int32_t *freq, int32_t r,
-                                        int32_t *I);
 
 #if defined(LIBSAIS_OPENMP)
 
@@ -114,30 +70,12 @@ LIBSAIS_API int32_t libsais_bwt_aux_omp(const uint8_t *T, uint8_t *U,
                                         int32_t threads);
 #endif
 
-LIBSAIS_API void *libsais_unbwt_create_ctx(void);
-
-#if defined(LIBSAIS_OPENMP)
-
-LIBSAIS_API void *libsais_unbwt_create_ctx_omp(int32_t threads);
-#endif
-
-LIBSAIS_API void libsais_unbwt_free_ctx(void *ctx);
-
 LIBSAIS_API int32_t libsais_unbwt(const uint8_t *T, uint8_t *U, int32_t *A,
                                   int32_t n, const int32_t *freq, int32_t i);
-
-LIBSAIS_API int32_t libsais_unbwt_ctx(const void *ctx, const uint8_t *T,
-                                      uint8_t *U, int32_t *A, int32_t n,
-                                      const int32_t *freq, int32_t i);
 
 LIBSAIS_API int32_t libsais_unbwt_aux(const uint8_t *T, uint8_t *U, int32_t *A,
                                       int32_t n, const int32_t *freq, int32_t r,
                                       const int32_t *I);
-
-LIBSAIS_API int32_t libsais_unbwt_aux_ctx(const void *ctx, const uint8_t *T,
-                                          uint8_t *U, int32_t *A, int32_t n,
-                                          const int32_t *freq, int32_t r,
-                                          const int32_t *I);
 
 #if defined(LIBSAIS_OPENMP)
 

@@ -26,12 +26,10 @@ See also the bsc and libbsc web site:
 
 --*/
 
-#include <memory.h>
-
 #include "filters.h"
-
 #include "libbsc.h"
 #include "platform.h"
+#include <memory.h>
 
 int bsc_reverse_block(unsigned char *T, int n, int features) {
 

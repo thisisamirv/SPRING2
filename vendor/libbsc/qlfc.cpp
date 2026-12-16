@@ -29,16 +29,12 @@ See also the bsc and libbsc web site:
 
 #include <memory.h>
 #include <stddef.h>
-
 #include "qlfc.h"
-
 #include "libbsc.h"
 #include "platform.h"
-
 #include "coder_tables.h"
 #include "predictor.h"
 #include "rangecoder.h"
-
 #include "qlfc_model.h"
 
 /* SPRING2: QLFC-static only (no dynamic CPU dispatch / adaptive / fast). */
@@ -628,7 +624,6 @@ unsigned char *QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
 #endif
 
-
 #if defined(QLFC_STATIC_ENCODE_FUNCTION_NAME)
 
 int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
@@ -1009,7 +1004,6 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
 #endif
 
-
 #if defined(QLFC_STATIC_DECODE_FUNCTION_NAME) &&                              \
     (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
@@ -1034,7 +1028,6 @@ static const unsigned char ALIGNED(64) rank16_shuffle[16][16] = {
 };
 
 #endif
-
 
 #if defined(QLFC_STATIC_DECODE_FUNCTION_NAME)
 
@@ -1371,8 +1364,6 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 }
 
 #endif
-
-
 
 int bsc_qlfc_init(int features) {
   (void)features;

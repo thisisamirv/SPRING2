@@ -28,15 +28,12 @@ See also the bsc and libbsc web site:
 
 /* SPRING2: CPU libsais BWT only (CUDA/libcubwt paths removed). */
 
+#include "bwt.h"
+#include "libbsc.h"
+#include "libsais.h"
+#include "platform.h"
 #include <memory.h>
 #include <stdlib.h>
-
-#include "bwt.h"
-
-#include "libbsc.h"
-#include "platform.h"
-
-#include "libsais.h"
 
 #if defined(LIBBSC_OPENMP) && !defined(LIBSAIS_OPENMP)
 #error                                                                         \

@@ -30,9 +30,8 @@ See also the bsc and libbsc web site:
 #ifndef _LIBBSC_CODER_PREDICTOR_H
 #define _LIBBSC_CODER_PREDICTOR_H
 
-#include "platform.h"
-
 #include "coder_tables.h"
+#include "platform.h"
 
 struct ProbabilityCounter {
 

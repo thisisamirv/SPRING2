@@ -1,15 +1,14 @@
 ﻿#ifndef PTHASH_BUILDERS_SEARCH_HPP
 #define PTHASH_BUILDERS_SEARCH_HPP
 
-#include <atomic>
-#include <mutex>
-#include <thread>
-#include <vector>
-
 #include "bit_vector.hpp"
 #include "builders_util.hpp"
 #include "hasher.hpp"
 #include "search_util.hpp"
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 namespace pthash {
 

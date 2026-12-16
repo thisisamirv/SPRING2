@@ -26,12 +26,10 @@ See also the bsc and libbsc web site:
 
 --*/
 
-#include <memory.h>
-
 #include "qlfc_model.h"
-
 #include "libbsc.h"
 #include "platform.h"
+#include <memory.h>
 
 QlfcStatisticalModel1 g_QlfcStatisticalModel1;
 

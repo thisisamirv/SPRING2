@@ -32,15 +32,14 @@ See also the bsc and libbsc web site:
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
-#include <stdexcept>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
 #include "libbsc/bsc.h"
 #include "libbsc/filters.h"
 #include "libbsc/libbsc.h"
 #include "libbsc/platform.h"
+#include <stdexcept>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 namespace spring {
 namespace bsc {

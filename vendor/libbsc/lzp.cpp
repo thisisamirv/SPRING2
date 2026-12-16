@@ -30,9 +30,7 @@ See also the bsc and libbsc web site:
 #include <memory.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "lzp.h"
-
 #include "libbsc.h"
 #include "platform.h"
 

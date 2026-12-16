@@ -3,11 +3,10 @@
 
 /* SPRING2: builder-only bit vector for MPHF search (Minimal=false). */
 
+#include "essentials.hpp"
 #include <cassert>
 #include <cstdint>
 #include <vector>
-
-#include "essentials.hpp"
 
 namespace bits {
 

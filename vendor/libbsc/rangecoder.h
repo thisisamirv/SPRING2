@@ -30,9 +30,8 @@ See also the bsc and libbsc web site:
 #ifndef _LIBBSC_CODER_RANGECODER_H
 #define _LIBBSC_CODER_RANGECODER_H
 
-#include <string.h>
-
 #include "platform.h"
+#include <string.h>
 
 class RangeCoder {
 
