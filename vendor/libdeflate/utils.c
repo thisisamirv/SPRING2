@@ -27,21 +27,10 @@
 
 #include "lib_common.h"
 
-#include "libdeflate.h"
-
-#ifdef FREESTANDING
-#define malloc NULL
-#define free NULL
-#else
 #include <stdlib.h>
-#endif
 
-malloc_func_t libdeflate_default_malloc_func = malloc;
-free_func_t libdeflate_default_free_func = free;
-
-void *libdeflate_aligned_malloc(malloc_func_t malloc_func, size_t alignment,
-                                size_t size) {
-  void *ptr = (*malloc_func)(sizeof(void *) + alignment - 1 + size);
+void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
+  void *ptr = malloc(sizeof(void *) + alignment - 1 + size);
 
   if (ptr) {
     void *orig_ptr = ptr;
@@ -52,69 +41,10 @@ void *libdeflate_aligned_malloc(malloc_func_t malloc_func, size_t alignment,
   return ptr;
 }
 
-void libdeflate_aligned_free(free_func_t free_func, void *ptr) {
-  (*free_func)(((void **)ptr)[-1]);
-}
-
-LIBDEFLATEAPI void libdeflate_set_memory_allocator(malloc_func_t malloc_func,
-                                                   free_func_t free_func) {
-  libdeflate_default_malloc_func = malloc_func;
-  libdeflate_default_free_func = free_func;
-}
-
-#ifdef FREESTANDING
-#undef memset
-void *__attribute__((weak)) memset(void *s, int c, size_t n) {
-  u8 *p = s;
-  size_t i;
-
-  for (i = 0; i < n; i++)
-    p[i] = c;
-  return s;
-}
-
-#undef memcpy
-void *__attribute__((weak)) memcpy(void *dest, const void *src, size_t n) {
-  u8 *d = dest;
-  const u8 *s = src;
-  size_t i;
-
-  for (i = 0; i < n; i++)
-    d[i] = s[i];
-  return dest;
-}
-
-#undef memmove
-void *__attribute__((weak)) memmove(void *dest, const void *src, size_t n) {
-  u8 *d = dest;
-  const u8 *s = src;
-  size_t i;
-
-  if (d <= s)
-    return memcpy(d, s, n);
-
-  for (i = n; i > 0; i--)
-    d[i - 1] = s[i - 1];
-  return dest;
-}
-
-#undef memcmp
-int __attribute__((weak)) memcmp(const void *s1, const void *s2, size_t n) {
-  const u8 *p1 = s1;
-  const u8 *p2 = s2;
-  size_t i;
-
-  for (i = 0; i < n; i++) {
-    if (p1[i] != p2[i])
-      return (int)p1[i] - (int)p2[i];
-  }
-  return 0;
-}
-#endif
+void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 #include <stdio.h>
-#include <stdlib.h>
 NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
                                           int line) {
   fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);

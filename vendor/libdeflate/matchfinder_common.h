@@ -11,8 +11,6 @@
 #define MATCHFINDER_ALIGNED _aligned_attribute(MATCHFINDER_MEM_ALIGNMENT)
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
 #include "matchfinder_impl_arm.h"
-#elif defined(ARCH_RISCV)
-#include "matchfinder_impl_riscv.h"
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 #include "matchfinder_impl_x86.h"
 #endif

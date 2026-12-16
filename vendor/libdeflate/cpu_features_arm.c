@@ -33,7 +33,6 @@
 
 #if defined(__arm__) || defined(__aarch64__)
 #include "cpu_features_arm.h"
-#include "cpu_features_common.h"
 
 #ifdef ARM_CPU_FEATURES_KNOWN
 
@@ -172,26 +171,14 @@ static u32 query_arm_cpu_features(void) {
 #error "unhandled case"
 #endif
 
-static const struct cpu_feature arm_cpu_feature_table[] = {
-    {ARM_CPU_FEATURE_NEON, "neon"},
-    {ARM_CPU_FEATURE_PMULL, "pmull"},
-    {ARM_CPU_FEATURE_PREFER_PMULL, "prefer_pmull"},
-    {ARM_CPU_FEATURE_CRC32, "crc32"},
-    {ARM_CPU_FEATURE_SHA3, "sha3"},
-    {ARM_CPU_FEATURE_DOTPROD, "dotprod"},
-};
-
 volatile u32 libdeflate_arm_cpu_features = 0;
 
 void libdeflate_init_arm_cpu_features(void) {
   u32 features = query_arm_cpu_features();
 
-#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(TEST_SUPPORT__DO_NOT_USE)
+#if defined(__APPLE__) && TARGET_OS_OSX
   features |= ARM_CPU_FEATURE_PREFER_PMULL;
 #endif
-
-  disable_cpu_features_for_testing(&features, arm_cpu_feature_table,
-                                   ARRAY_LEN(arm_cpu_feature_table));
 
   libdeflate_arm_cpu_features = features | ARM_CPU_FEATURES_KNOWN;
 }

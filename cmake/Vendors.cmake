@@ -176,8 +176,7 @@ if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
         PRIVATE ${SPRING_LIBBSC_OPENMP_DEFINITIONS}
     )
 endif()
-set(LIBDEFLATE_BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
-set(LIBDEFLATE_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+# SPRING2 uses libdeflate for gzip/deflate compress (levels 1-9) + CRC32 only.
 add_vendor_subdirectory_no_install("${LIBDEFLATE_DIR}" "${CMAKE_BINARY_DIR}/libdeflate-build")
 
 add_vendor_subdirectory_no_install("${CLOUDFLARE_ZLIB_DIR}" "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")

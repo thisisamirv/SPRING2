@@ -7,4 +7,7 @@ struct libdeflate_compressor;
 
 unsigned int libdeflate_get_compression_level(struct libdeflate_compressor *c);
 
+size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
+                                         size_t in_nbytes);
+
 #endif

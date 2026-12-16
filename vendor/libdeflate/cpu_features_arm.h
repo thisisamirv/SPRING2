@@ -39,8 +39,7 @@
 #define ARM_CPU_FEATURE_SHA3 (1 << 4)
 #define ARM_CPU_FEATURE_DOTPROD (1 << 5)
 
-#if !defined(FREESTANDING) &&                                                  \
-    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
+#if (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
     (defined(__linux__) || (defined(__APPLE__) && defined(ARCH_ARM64)) ||      \
      (defined(_WIN32) && defined(ARCH_ARM64)))
 

@@ -30,8 +30,6 @@
 #include "deflate_compress.h"
 #include "deflate_constants.h"
 
-#define SUPPORT_NEAR_OPTIMAL_PARSING 1
-
 #define MIN_BLOCK_LENGTH 5000
 
 #define SOFT_MAX_BLOCK_LENGTH 300000
@@ -46,26 +44,9 @@
 #define MAX_OFFSET_CODEWORD_LEN DEFLATE_MAX_OFFSET_CODEWORD_LEN
 #define MAX_PRE_CODEWORD_LEN DEFLATE_MAX_PRE_CODEWORD_LEN
 
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-
-#define BIT_COST 16
-
-#define LITERAL_NOSTAT_BITS 13
-#define LENGTH_NOSTAT_BITS 13
-#define OFFSET_NOSTAT_BITS 10
-
-#define MATCH_CACHE_LENGTH (SOFT_MAX_BLOCK_LENGTH * 5)
-
-#endif
-
 #define MATCHFINDER_WINDOW_ORDER DEFLATE_WINDOW_ORDER
 #include "hc_matchfinder.h"
 #include "ht_matchfinder.h"
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-#include "bt_matchfinder.h"
-
-#define MAX_MATCHES_PER_POS (DEFLATE_MAX_MATCH_LEN - DEFLATE_MIN_MATCH_LEN + 1)
-#endif
 
 #define MAX_BLOCK_LENGTH                                                       \
   MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                            \
@@ -78,9 +59,6 @@ static forceinline void check_buildtime_parameters(void) {
   STATIC_ASSERT(SEQ_STORE_LENGTH * DEFLATE_MIN_MATCH_LEN >= MIN_BLOCK_LENGTH);
   STATIC_ASSERT(FAST_SEQ_STORE_LENGTH * HT_MATCHFINDER_MIN_MATCH_LEN >=
                 MIN_BLOCK_LENGTH);
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-  STATIC_ASSERT(MIN_BLOCK_LENGTH * MAX_MATCHES_PER_POS <= MATCH_CACHE_LENGTH);
-#endif
 
   STATIC_ASSERT(FAST_SOFT_MAX_BLOCK_LENGTH <= SOFT_MAX_BLOCK_LENGTH);
 
@@ -189,28 +167,6 @@ struct deflate_sequence {
   u16 offset_slot;
 };
 
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-
-struct deflate_costs {
-
-  u32 literal[DEFLATE_NUM_LITERALS];
-
-  u32 length[DEFLATE_MAX_MATCH_LEN + 1];
-
-  u32 offset_slot[DEFLATE_NUM_OFFSET_SYMS];
-};
-
-struct deflate_optimum_node {
-
-  u32 cost_to_end;
-
-#define OPTIMUM_OFFSET_SHIFT 9
-#define OPTIMUM_LEN_MASK (((u32)1 << OPTIMUM_OFFSET_SHIFT) - 1)
-  u32 item;
-};
-
-#endif
-
 #define NUM_LITERAL_OBSERVATION_TYPES 8
 #define NUM_MATCH_OBSERVATION_TYPES 2
 #define NUM_OBSERVATION_TYPES                                                  \
@@ -229,8 +185,6 @@ struct libdeflate_compressor {
 
   void (*impl)(struct libdeflate_compressor *restrict c, const u8 *in,
                size_t in_nbytes, struct deflate_output_bitstream *os);
-
-  free_func_t free_func;
 
   unsigned compression_level;
 
@@ -284,40 +238,6 @@ struct libdeflate_compressor {
       struct deflate_sequence sequences[FAST_SEQ_STORE_LENGTH + 1];
 
     } f;
-
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-
-    struct {
-
-      struct bt_matchfinder bt_mf;
-
-      struct lz_match match_cache[MATCH_CACHE_LENGTH + MAX_MATCHES_PER_POS +
-                                  DEFLATE_MAX_MATCH_LEN - 1];
-
-      struct deflate_optimum_node optimum_nodes[MAX_BLOCK_LENGTH + 1];
-
-      struct deflate_costs costs;
-
-      struct deflate_costs costs_saved;
-
-      u8 offset_slot_full[DEFLATE_MAX_MATCH_OFFSET + 1];
-
-      u32 prev_observations[NUM_OBSERVATION_TYPES];
-      u32 prev_num_observations;
-
-      u32 new_match_len_freqs[DEFLATE_MAX_MATCH_LEN + 1];
-      u32 match_len_freqs[DEFLATE_MAX_MATCH_LEN + 1];
-
-      unsigned max_optim_passes;
-
-      u32 min_improvement_to_continue;
-
-      u32 min_bits_to_use_nonfinal_path;
-
-      u32 max_len_to_optimize_static_block;
-
-    } n;
-#endif
 
   } p;
 };
@@ -978,28 +898,6 @@ static void deflate_flush_block(struct libdeflate_compressor *c,
 
   ASSERT(bitcount <= 7);
   deflate_compute_full_len_codewords(c, codes);
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-  if (sequences == NULL) {
-
-    struct deflate_optimum_node *cur_node = &c->p.n.optimum_nodes[0];
-    struct deflate_optimum_node *const end_node =
-        &c->p.n.optimum_nodes[block_length];
-    do {
-      u32 length = cur_node->item & OPTIMUM_LEN_MASK;
-      u32 offset = cur_node->item >> OPTIMUM_OFFSET_SHIFT;
-
-      if (length == 1) {
-
-        ADD_BITS(codes->codewords.litlen[offset], codes->lens.litlen[offset]);
-        FLUSH_BITS();
-      } else {
-
-        WRITE_MATCH(c, codes, length, offset, c->p.n.offset_slot_full[offset]);
-      }
-      cur_node += length;
-    } while (cur_node != end_node);
-  } else
-#endif
   {
 
     const struct deflate_sequence *seq;
@@ -1566,721 +1464,31 @@ static void deflate_compress_lazy2(struct libdeflate_compressor *restrict c,
   deflate_compress_lazy_generic(c, in, in_nbytes, os, true);
 }
 
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-
-static void deflate_tally_item_list(struct libdeflate_compressor *c,
-                                    u32 block_length) {
-  struct deflate_optimum_node *cur_node = &c->p.n.optimum_nodes[0];
-  struct deflate_optimum_node *end_node = &c->p.n.optimum_nodes[block_length];
-
-  do {
-    u32 length = cur_node->item & OPTIMUM_LEN_MASK;
-    u32 offset = cur_node->item >> OPTIMUM_OFFSET_SHIFT;
-
-    if (length == 1) {
-
-      c->freqs.litlen[offset]++;
-    } else {
-
-      c->freqs.litlen[DEFLATE_FIRST_LEN_SYM + deflate_length_slot[length]]++;
-      c->freqs.offset[c->p.n.offset_slot_full[offset]]++;
-    }
-    cur_node += length;
-  } while (cur_node != end_node);
-
-  c->freqs.litlen[DEFLATE_END_OF_BLOCK]++;
-}
-
-static void deflate_choose_all_literals(struct libdeflate_compressor *c,
-                                        const u8 *block, u32 block_length) {
-  u32 i;
-
-  deflate_reset_symbol_frequencies(c);
-  for (i = 0; i < block_length; i++)
-    c->freqs.litlen[block[i]]++;
-  c->freqs.litlen[DEFLATE_END_OF_BLOCK]++;
-
-  deflate_make_huffman_codes(&c->freqs, &c->codes);
-}
-
-static u32 deflate_compute_true_cost(struct libdeflate_compressor *c) {
-  u32 cost = 0;
-  unsigned sym;
-
-  deflate_precompute_huffman_header(c);
-
-  memset(&c->codes.lens.litlen[c->o.precode.num_litlen_syms], 0,
-         DEFLATE_NUM_LITLEN_SYMS - c->o.precode.num_litlen_syms);
-
-  cost += 5 + 5 + 4 + (3 * c->o.precode.num_explicit_lens);
-  for (sym = 0; sym < DEFLATE_NUM_PRECODE_SYMS; sym++) {
-    cost += c->o.precode.freqs[sym] *
-            (c->o.precode.lens[sym] + deflate_extra_precode_bits[sym]);
-  }
-
-  for (sym = 0; sym < DEFLATE_FIRST_LEN_SYM; sym++)
-    cost += c->freqs.litlen[sym] * c->codes.lens.litlen[sym];
-
-  for (; sym < DEFLATE_FIRST_LEN_SYM + ARRAY_LEN(deflate_extra_length_bits);
-       sym++)
-    cost += c->freqs.litlen[sym] *
-            (c->codes.lens.litlen[sym] +
-             deflate_extra_length_bits[sym - DEFLATE_FIRST_LEN_SYM]);
-
-  for (sym = 0; sym < ARRAY_LEN(deflate_extra_offset_bits); sym++)
-    cost += c->freqs.offset[sym] *
-            (c->codes.lens.offset[sym] + deflate_extra_offset_bits[sym]);
-  return cost;
-}
-
-static void deflate_set_costs_from_codes(struct libdeflate_compressor *c,
-                                         const struct deflate_lens *lens) {
-  unsigned i;
-
-  for (i = 0; i < DEFLATE_NUM_LITERALS; i++) {
-    u32 bits = (lens->litlen[i] ? lens->litlen[i] : LITERAL_NOSTAT_BITS);
-
-    c->p.n.costs.literal[i] = bits * BIT_COST;
-  }
-
-  for (i = DEFLATE_MIN_MATCH_LEN; i <= DEFLATE_MAX_MATCH_LEN; i++) {
-    unsigned length_slot = deflate_length_slot[i];
-    unsigned litlen_sym = DEFLATE_FIRST_LEN_SYM + length_slot;
-    u32 bits = (lens->litlen[litlen_sym] ? lens->litlen[litlen_sym]
-                                         : LENGTH_NOSTAT_BITS);
-
-    bits += deflate_extra_length_bits[length_slot];
-    c->p.n.costs.length[i] = bits * BIT_COST;
-  }
-
-  for (i = 0; i < ARRAY_LEN(deflate_offset_slot_base); i++) {
-    u32 bits = (lens->offset[i] ? lens->offset[i] : OFFSET_NOSTAT_BITS);
-
-    bits += deflate_extra_offset_bits[i];
-    c->p.n.costs.offset_slot[i] = bits * BIT_COST;
-  }
-}
-
-static const struct {
-  u8 used_lits_to_lit_cost[257];
-  u8 len_sym_cost;
-} default_litlen_costs[] = {
-    {
-
-        .used_lits_to_lit_cost =
-            {
-                6,   6,   22,  32,  38,  43,  48,  51,  54,  57,  59,  61,  64,
-                65,  67,  69,  70,  72,  73,  74,  75,  76,  77,  79,  80,  80,
-                81,  82,  83,  84,  85,  85,  86,  87,  88,  88,  89,  89,  90,
-                91,  91,  92,  92,  93,  93,  94,  95,  95,  96,  96,  96,  97,
-                97,  98,  98,  99,  99,  99,  100, 100, 101, 101, 101, 102, 102,
-                102, 103, 103, 104, 104, 104, 105, 105, 105, 105, 106, 106, 106,
-                107, 107, 107, 108, 108, 108, 108, 109, 109, 109, 109, 110, 110,
-                110, 111, 111, 111, 111, 112, 112, 112, 112, 112, 113, 113, 113,
-                113, 114, 114, 114, 114, 114, 115, 115, 115, 115, 115, 116, 116,
-                116, 116, 116, 117, 117, 117, 117, 117, 118, 118, 118, 118, 118,
-                118, 119, 119, 119, 119, 119, 120, 120, 120, 120, 120, 120, 121,
-                121, 121, 121, 121, 121, 121, 122, 122, 122, 122, 122, 122, 123,
-                123, 123, 123, 123, 123, 123, 124, 124, 124, 124, 124, 124, 124,
-                125, 125, 125, 125, 125, 125, 125, 125, 126, 126, 126, 126, 126,
-                126, 126, 127, 127, 127, 127, 127, 127, 127, 127, 128, 128, 128,
-                128, 128, 128, 128, 128, 128, 129, 129, 129, 129, 129, 129, 129,
-                129, 129, 130, 130, 130, 130, 130, 130, 130, 130, 130, 131, 131,
-                131, 131, 131, 131, 131, 131, 131, 131, 132, 132, 132, 132, 132,
-                132, 132, 132, 132, 132, 133, 133, 133, 133, 133, 133, 133, 133,
-                133, 133, 134, 134, 134, 134, 134, 134, 134, 134,
-            },
-        .len_sym_cost = 109,
-    },
-    {
-
-        .used_lits_to_lit_cost =
-            {
-                16,  16,  32,  41,  48,  53,  57,  60,  64,  66,  69,  71,  73,
-                75,  76,  78,  80,  81,  82,  83,  85,  86,  87,  88,  89,  90,
-                91,  92,  92,  93,  94,  95,  96,  96,  97,  98,  98,  99,  99,
-                100, 101, 101, 102, 102, 103, 103, 104, 104, 105, 105, 106, 106,
-                107, 107, 108, 108, 108, 109, 109, 110, 110, 110, 111, 111, 112,
-                112, 112, 113, 113, 113, 114, 114, 114, 115, 115, 115, 115, 116,
-                116, 116, 117, 117, 117, 118, 118, 118, 118, 119, 119, 119, 119,
-                120, 120, 120, 120, 121, 121, 121, 121, 122, 122, 122, 122, 122,
-                123, 123, 123, 123, 124, 124, 124, 124, 124, 125, 125, 125, 125,
-                125, 126, 126, 126, 126, 126, 127, 127, 127, 127, 127, 128, 128,
-                128, 128, 128, 128, 129, 129, 129, 129, 129, 129, 130, 130, 130,
-                130, 130, 130, 131, 131, 131, 131, 131, 131, 131, 132, 132, 132,
-                132, 132, 132, 133, 133, 133, 133, 133, 133, 133, 134, 134, 134,
-                134, 134, 134, 134, 134, 135, 135, 135, 135, 135, 135, 135, 135,
-                136, 136, 136, 136, 136, 136, 136, 136, 137, 137, 137, 137, 137,
-                137, 137, 137, 138, 138, 138, 138, 138, 138, 138, 138, 138, 139,
-                139, 139, 139, 139, 139, 139, 139, 139, 140, 140, 140, 140, 140,
-                140, 140, 140, 140, 141, 141, 141, 141, 141, 141, 141, 141, 141,
-                141, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 142, 143,
-                143, 143, 143, 143, 143, 143, 143, 143, 143, 144,
-            },
-        .len_sym_cost = 93,
-    },
-    {
-
-        .used_lits_to_lit_cost =
-            {
-                32,  32,  48,  57,  64,  69,  73,  76,  80,  82,  85,  87,  89,
-                91,  92,  94,  96,  97,  98,  99,  101, 102, 103, 104, 105, 106,
-                107, 108, 108, 109, 110, 111, 112, 112, 113, 114, 114, 115, 115,
-                116, 117, 117, 118, 118, 119, 119, 120, 120, 121, 121, 122, 122,
-                123, 123, 124, 124, 124, 125, 125, 126, 126, 126, 127, 127, 128,
-                128, 128, 129, 129, 129, 130, 130, 130, 131, 131, 131, 131, 132,
-                132, 132, 133, 133, 133, 134, 134, 134, 134, 135, 135, 135, 135,
-                136, 136, 136, 136, 137, 137, 137, 137, 138, 138, 138, 138, 138,
-                139, 139, 139, 139, 140, 140, 140, 140, 140, 141, 141, 141, 141,
-                141, 142, 142, 142, 142, 142, 143, 143, 143, 143, 143, 144, 144,
-                144, 144, 144, 144, 145, 145, 145, 145, 145, 145, 146, 146, 146,
-                146, 146, 146, 147, 147, 147, 147, 147, 147, 147, 148, 148, 148,
-                148, 148, 148, 149, 149, 149, 149, 149, 149, 149, 150, 150, 150,
-                150, 150, 150, 150, 150, 151, 151, 151, 151, 151, 151, 151, 151,
-                152, 152, 152, 152, 152, 152, 152, 152, 153, 153, 153, 153, 153,
-                153, 153, 153, 154, 154, 154, 154, 154, 154, 154, 154, 154, 155,
-                155, 155, 155, 155, 155, 155, 155, 155, 156, 156, 156, 156, 156,
-                156, 156, 156, 156, 157, 157, 157, 157, 157, 157, 157, 157, 157,
-                157, 158, 158, 158, 158, 158, 158, 158, 158, 158, 158, 158, 159,
-                159, 159, 159, 159, 159, 159, 159, 159, 159, 160,
-            },
-        .len_sym_cost = 84,
-    },
-};
-
-static void deflate_choose_default_litlen_costs(struct libdeflate_compressor *c,
-                                                const u8 *block_begin,
-                                                u32 block_length, u32 *lit_cost,
-                                                u32 *len_sym_cost) {
-  u32 num_used_literals = 0;
-  u32 literal_freq = block_length;
-  u32 match_freq = 0;
-  u32 cutoff;
-  u32 i;
-
-  memset(c->freqs.litlen, 0, DEFLATE_NUM_LITERALS * sizeof(c->freqs.litlen[0]));
-  cutoff = literal_freq >> 11;
-  for (i = 0; i < block_length; i++)
-    c->freqs.litlen[block_begin[i]]++;
-  for (i = 0; i < DEFLATE_NUM_LITERALS; i++) {
-    if (c->freqs.litlen[i] > cutoff)
-      num_used_literals++;
-  }
-  if (num_used_literals == 0)
-    num_used_literals = 1;
-
-  match_freq = 0;
-  i = choose_min_match_len(num_used_literals, c->max_search_depth);
-  for (; i < ARRAY_LEN(c->p.n.match_len_freqs); i++) {
-    match_freq += c->p.n.match_len_freqs[i];
-    literal_freq -= i * c->p.n.match_len_freqs[i];
-  }
-  if ((s32)literal_freq < 0)
-    literal_freq = 0;
-
-  if (match_freq > literal_freq)
-    i = 2;
-  else if (match_freq * 4 > literal_freq)
-    i = 1;
-  else
-    i = 0;
-
-  STATIC_ASSERT(BIT_COST == 16);
-  *lit_cost = default_litlen_costs[i].used_lits_to_lit_cost[num_used_literals];
-  *len_sym_cost = default_litlen_costs[i].len_sym_cost;
-}
-
-static forceinline u32 deflate_default_length_cost(u32 len, u32 len_sym_cost) {
-  unsigned slot = deflate_length_slot[len];
-  u32 num_extra_bits = deflate_extra_length_bits[slot];
-
-  return len_sym_cost + (num_extra_bits * BIT_COST);
-}
-
-static forceinline u32 deflate_default_offset_slot_cost(unsigned slot) {
-  u32 num_extra_bits = deflate_extra_offset_bits[slot];
-
-  u32 offset_sym_cost = 4 * BIT_COST + (907 * BIT_COST) / 1000;
-
-  return offset_sym_cost + (num_extra_bits * BIT_COST);
-}
-
-static void deflate_set_default_costs(struct libdeflate_compressor *c,
-                                      u32 lit_cost, u32 len_sym_cost) {
-  u32 i;
-
-  for (i = 0; i < DEFLATE_NUM_LITERALS; i++)
-    c->p.n.costs.literal[i] = lit_cost;
-
-  for (i = DEFLATE_MIN_MATCH_LEN; i <= DEFLATE_MAX_MATCH_LEN; i++)
-    c->p.n.costs.length[i] = deflate_default_length_cost(i, len_sym_cost);
-
-  for (i = 0; i < ARRAY_LEN(deflate_offset_slot_base); i++)
-    c->p.n.costs.offset_slot[i] = deflate_default_offset_slot_cost(i);
-}
-
-static forceinline void deflate_adjust_cost(u32 *cost_p, u32 default_cost,
-                                            int change_amount) {
-  if (change_amount == 0)
-
-    *cost_p = (default_cost + 3 * *cost_p) / 4;
-  else if (change_amount == 1)
-    *cost_p = (default_cost + *cost_p) / 2;
-  else if (change_amount == 2)
-    *cost_p = (5 * default_cost + 3 * *cost_p) / 8;
-  else
-
-    *cost_p = (3 * default_cost + *cost_p) / 4;
-}
-
-static forceinline void
-deflate_adjust_costs_impl(struct libdeflate_compressor *c, u32 lit_cost,
-                          u32 len_sym_cost, int change_amount) {
-  u32 i;
-
-  for (i = 0; i < DEFLATE_NUM_LITERALS; i++)
-    deflate_adjust_cost(&c->p.n.costs.literal[i], lit_cost, change_amount);
-
-  for (i = DEFLATE_MIN_MATCH_LEN; i <= DEFLATE_MAX_MATCH_LEN; i++)
-    deflate_adjust_cost(&c->p.n.costs.length[i],
-                        deflate_default_length_cost(i, len_sym_cost),
-                        change_amount);
-
-  for (i = 0; i < ARRAY_LEN(deflate_offset_slot_base); i++)
-    deflate_adjust_cost(&c->p.n.costs.offset_slot[i],
-                        deflate_default_offset_slot_cost(i), change_amount);
-}
-
-static void deflate_adjust_costs(struct libdeflate_compressor *c, u32 lit_cost,
-                                 u32 len_sym_cost) {
-  u64 total_delta = 0;
-  u64 cutoff;
-  int i;
-
-  for (i = 0; i < NUM_OBSERVATION_TYPES; i++) {
-    u64 prev =
-        (u64)c->p.n.prev_observations[i] * c->split_stats.num_observations;
-    u64 cur =
-        (u64)c->split_stats.observations[i] * c->p.n.prev_num_observations;
-
-    total_delta += prev > cur ? prev - cur : cur - prev;
-  }
-  cutoff = ((u64)c->p.n.prev_num_observations *
-            c->split_stats.num_observations * 200) /
-           512;
-
-  if (total_delta > 3 * cutoff)
-
-    deflate_set_default_costs(c, lit_cost, len_sym_cost);
-  else if (4 * total_delta > 9 * cutoff)
-    deflate_adjust_costs_impl(c, lit_cost, len_sym_cost, 3);
-  else if (2 * total_delta > 3 * cutoff)
-    deflate_adjust_costs_impl(c, lit_cost, len_sym_cost, 2);
-  else if (2 * total_delta > cutoff)
-    deflate_adjust_costs_impl(c, lit_cost, len_sym_cost, 1);
-  else
-    deflate_adjust_costs_impl(c, lit_cost, len_sym_cost, 0);
-}
-
-static void deflate_set_initial_costs(struct libdeflate_compressor *c,
-                                      const u8 *block_begin, u32 block_length,
-                                      bool is_first_block) {
-  u32 lit_cost, len_sym_cost;
-
-  deflate_choose_default_litlen_costs(c, block_begin, block_length, &lit_cost,
-                                      &len_sym_cost);
-  if (is_first_block)
-    deflate_set_default_costs(c, lit_cost, len_sym_cost);
-  else
-    deflate_adjust_costs(c, lit_cost, len_sym_cost);
-}
-
-static void deflate_find_min_cost_path(struct libdeflate_compressor *c,
-                                       const u32 block_length,
-                                       const struct lz_match *cache_ptr) {
-  struct deflate_optimum_node *end_node = &c->p.n.optimum_nodes[block_length];
-  struct deflate_optimum_node *cur_node = end_node;
-
-  cur_node->cost_to_end = 0;
-  do {
-    unsigned num_matches;
-    u32 literal;
-    u32 best_cost_to_end;
-
-    cur_node--;
-    cache_ptr--;
-
-    num_matches = cache_ptr->length;
-    literal = cache_ptr->offset;
-
-    best_cost_to_end =
-        c->p.n.costs.literal[literal] + (cur_node + 1)->cost_to_end;
-    cur_node->item = (literal << OPTIMUM_OFFSET_SHIFT) | 1;
-
-    if (num_matches) {
-      const struct lz_match *match;
-      u32 len;
-      u32 offset;
-      u32 offset_slot;
-      u32 offset_cost;
-      u32 cost_to_end;
-
-      match = cache_ptr - num_matches;
-      len = DEFLATE_MIN_MATCH_LEN;
-      do {
-        offset = match->offset;
-        offset_slot = c->p.n.offset_slot_full[offset];
-        offset_cost = c->p.n.costs.offset_slot[offset_slot];
-        do {
-          cost_to_end = offset_cost + c->p.n.costs.length[len] +
-                        (cur_node + len)->cost_to_end;
-          if (cost_to_end < best_cost_to_end) {
-            best_cost_to_end = cost_to_end;
-            cur_node->item = len | (offset << OPTIMUM_OFFSET_SHIFT);
-          }
-        } while (++len <= match->length);
-      } while (++match != cache_ptr);
-      cache_ptr -= num_matches;
-    }
-    cur_node->cost_to_end = best_cost_to_end;
-  } while (cur_node != &c->p.n.optimum_nodes[0]);
-
-  deflate_reset_symbol_frequencies(c);
-  deflate_tally_item_list(c, block_length);
-  deflate_make_huffman_codes(&c->freqs, &c->codes);
-}
-
-static void deflate_optimize_and_flush_block(
-    struct libdeflate_compressor *c, struct deflate_output_bitstream *os,
-    const u8 *block_begin, u32 block_length, const struct lz_match *cache_ptr,
-    bool is_first_block, bool is_final_block, bool *used_only_literals) {
-  unsigned num_passes_remaining = c->p.n.max_optim_passes;
-  u32 best_true_cost = UINT32_MAX;
-  u32 true_cost;
-  u32 only_lits_cost;
-  u32 static_cost = UINT32_MAX;
-  struct deflate_sequence seq_;
-  struct deflate_sequence *seq = NULL;
-  u32 i;
-
-  deflate_choose_all_literals(c, block_begin, block_length);
-  only_lits_cost = deflate_compute_true_cost(c);
-
-  for (i = block_length; i <= MIN(block_length - 1 + DEFLATE_MAX_MATCH_LEN,
-                                  ARRAY_LEN(c->p.n.optimum_nodes) - 1);
-       i++)
-    c->p.n.optimum_nodes[i].cost_to_end = 0x80000000;
-
-  if (block_length <= c->p.n.max_len_to_optimize_static_block) {
-
-    c->p.n.costs_saved = c->p.n.costs;
-
-    deflate_set_costs_from_codes(c, &c->static_codes.lens);
-    deflate_find_min_cost_path(c, block_length, cache_ptr);
-    static_cost = c->p.n.optimum_nodes[0].cost_to_end / BIT_COST;
-    static_cost += 7;
-
-    c->p.n.costs = c->p.n.costs_saved;
-  }
-
-  deflate_set_initial_costs(c, block_begin, block_length, is_first_block);
-
-  do {
-
-    deflate_find_min_cost_path(c, block_length, cache_ptr);
-
-    true_cost = deflate_compute_true_cost(c);
-
-    if (true_cost + c->p.n.min_improvement_to_continue > best_true_cost)
-      break;
-
-    best_true_cost = true_cost;
-
-    c->p.n.costs_saved = c->p.n.costs;
-
-    deflate_set_costs_from_codes(c, &c->codes.lens);
-
-  } while (--num_passes_remaining);
-
-  *used_only_literals = false;
-  if (MIN(only_lits_cost, static_cost) < best_true_cost) {
-    if (only_lits_cost < static_cost) {
-
-      deflate_choose_all_literals(c, block_begin, block_length);
-      deflate_set_costs_from_codes(c, &c->codes.lens);
-      seq_.litrunlen_and_length = block_length;
-      seq = &seq_;
-      *used_only_literals = true;
-    } else {
-
-      deflate_set_costs_from_codes(c, &c->static_codes.lens);
-      deflate_find_min_cost_path(c, block_length, cache_ptr);
-    }
-  } else if (true_cost >=
-             best_true_cost + c->p.n.min_bits_to_use_nonfinal_path) {
-
-    c->p.n.costs = c->p.n.costs_saved;
-    deflate_find_min_cost_path(c, block_length, cache_ptr);
-    deflate_set_costs_from_codes(c, &c->codes.lens);
-  }
-  deflate_flush_block(c, os, block_begin, block_length, seq, is_final_block);
-}
-
-static void deflate_near_optimal_init_stats(struct libdeflate_compressor *c) {
-  init_block_split_stats(&c->split_stats);
-  memset(c->p.n.new_match_len_freqs, 0, sizeof(c->p.n.new_match_len_freqs));
-  memset(c->p.n.match_len_freqs, 0, sizeof(c->p.n.match_len_freqs));
-}
-
-static void deflate_near_optimal_merge_stats(struct libdeflate_compressor *c) {
-  unsigned i;
-
-  merge_new_observations(&c->split_stats);
-  for (i = 0; i < ARRAY_LEN(c->p.n.match_len_freqs); i++) {
-    c->p.n.match_len_freqs[i] += c->p.n.new_match_len_freqs[i];
-    c->p.n.new_match_len_freqs[i] = 0;
-  }
-}
-
-static void deflate_near_optimal_save_stats(struct libdeflate_compressor *c) {
-  int i;
-
-  for (i = 0; i < NUM_OBSERVATION_TYPES; i++)
-    c->p.n.prev_observations[i] = c->split_stats.observations[i];
-  c->p.n.prev_num_observations = c->split_stats.num_observations;
-}
-
-static void
-deflate_near_optimal_clear_old_stats(struct libdeflate_compressor *c) {
-  int i;
-
-  for (i = 0; i < NUM_OBSERVATION_TYPES; i++)
-    c->split_stats.observations[i] = 0;
-  c->split_stats.num_observations = 0;
-  memset(c->p.n.match_len_freqs, 0, sizeof(c->p.n.match_len_freqs));
-}
-
-static void
-deflate_compress_near_optimal(struct libdeflate_compressor *restrict c,
-                              const u8 *in, size_t in_nbytes,
-                              struct deflate_output_bitstream *os) {
-  const u8 *in_next = in;
-  const u8 *in_block_begin = in_next;
-  const u8 *in_end = in_next + in_nbytes;
-  const u8 *in_cur_base = in_next;
-  const u8 *in_next_slide =
-      in_next + MIN(in_end - in_next, MATCHFINDER_WINDOW_SIZE);
-  u32 max_len = DEFLATE_MAX_MATCH_LEN;
-  u32 nice_len = MIN(c->nice_match_length, max_len);
-  struct lz_match *cache_ptr = c->p.n.match_cache;
-  u32 next_hashes[2] = {0, 0};
-  bool prev_block_used_only_literals = false;
-
-  bt_matchfinder_init(&c->p.n.bt_mf);
-  deflate_near_optimal_init_stats(c);
-
-  do {
-
-    const u8 *const in_max_block_end =
-        choose_max_block_end(in_block_begin, in_end, SOFT_MAX_BLOCK_LENGTH);
-    const u8 *prev_end_block_check = NULL;
-    bool change_detected = false;
-    const u8 *next_observation = in_next;
-    u32 min_len;
-
-    if (prev_block_used_only_literals)
-      min_len = DEFLATE_MAX_MATCH_LEN + 1;
-    else
-      min_len = calculate_min_match_len(in_block_begin,
-                                        in_max_block_end - in_block_begin,
-                                        c->max_search_depth);
-
-    for (;;) {
-      struct lz_match *matches;
-      u32 best_len;
-      size_t remaining = in_end - in_next;
-
-      if (in_next == in_next_slide) {
-        bt_matchfinder_slide_window(&c->p.n.bt_mf);
-        in_cur_base = in_next;
-        in_next_slide = in_next + MIN(remaining, MATCHFINDER_WINDOW_SIZE);
-      }
-
-      matches = cache_ptr;
-      best_len = 0;
-      adjust_max_and_nice_len(&max_len, &nice_len, remaining);
-      if (likely(max_len >= BT_MATCHFINDER_REQUIRED_NBYTES)) {
-        cache_ptr = bt_matchfinder_get_matches(
-            &c->p.n.bt_mf, in_cur_base, in_next - in_cur_base, max_len,
-            nice_len, c->max_search_depth, next_hashes, matches);
-        if (cache_ptr > matches)
-          best_len = cache_ptr[-1].length;
-      }
-      if (in_next >= next_observation) {
-        if (best_len >= min_len) {
-          observe_match(&c->split_stats, best_len);
-          next_observation = in_next + best_len;
-          c->p.n.new_match_len_freqs[best_len]++;
-        } else {
-          observe_literal(&c->split_stats, *in_next);
-          next_observation = in_next + 1;
-        }
-      }
-
-      cache_ptr->length = cache_ptr - matches;
-      cache_ptr->offset = *in_next;
-      in_next++;
-      cache_ptr++;
-
-      if (best_len >= DEFLATE_MIN_MATCH_LEN && best_len >= nice_len) {
-        --best_len;
-        do {
-          remaining = in_end - in_next;
-          if (in_next == in_next_slide) {
-            bt_matchfinder_slide_window(&c->p.n.bt_mf);
-            in_cur_base = in_next;
-            in_next_slide = in_next + MIN(remaining, MATCHFINDER_WINDOW_SIZE);
-          }
-          adjust_max_and_nice_len(&max_len, &nice_len, remaining);
-          if (max_len >= BT_MATCHFINDER_REQUIRED_NBYTES) {
-            bt_matchfinder_skip_byte(&c->p.n.bt_mf, in_cur_base,
-                                     in_next - in_cur_base, nice_len,
-                                     c->max_search_depth, next_hashes);
-          }
-          cache_ptr->length = 0;
-          cache_ptr->offset = *in_next;
-          in_next++;
-          cache_ptr++;
-        } while (--best_len);
-      }
-
-      if (in_next >= in_max_block_end)
-        break;
-
-      if (cache_ptr >= &c->p.n.match_cache[MATCH_CACHE_LENGTH])
-        break;
-
-      if (!ready_to_check_block(&c->split_stats, in_block_begin, in_next,
-                                in_end))
-        continue;
-
-      if (do_end_block_check(&c->split_stats, in_next - in_block_begin)) {
-        change_detected = true;
-        break;
-      }
-
-      deflate_near_optimal_merge_stats(c);
-      prev_end_block_check = in_next;
-    }
-
-    if (change_detected && prev_end_block_check != NULL) {
-
-      struct lz_match *orig_cache_ptr = cache_ptr;
-      const u8 *in_block_end = prev_end_block_check;
-      u32 block_length = in_block_end - in_block_begin;
-      bool is_first = (in_block_begin == in);
-      bool is_final = false;
-      u32 num_bytes_to_rewind = in_next - in_block_end;
-      size_t cache_len_rewound;
-
-      do {
-        cache_ptr--;
-        cache_ptr -= cache_ptr->length;
-      } while (--num_bytes_to_rewind);
-      cache_len_rewound = orig_cache_ptr - cache_ptr;
-
-      deflate_optimize_and_flush_block(c, os, in_block_begin, block_length,
-                                       cache_ptr, is_first, is_final,
-                                       &prev_block_used_only_literals);
-      memmove(c->p.n.match_cache, cache_ptr,
-              cache_len_rewound * sizeof(*cache_ptr));
-      cache_ptr = &c->p.n.match_cache[cache_len_rewound];
-      deflate_near_optimal_save_stats(c);
-
-      deflate_near_optimal_clear_old_stats(c);
-      in_block_begin = in_block_end;
-    } else {
-
-      u32 block_length = in_next - in_block_begin;
-      bool is_first = (in_block_begin == in);
-      bool is_final = (in_next == in_end);
-
-      deflate_near_optimal_merge_stats(c);
-      deflate_optimize_and_flush_block(c, os, in_block_begin, block_length,
-                                       cache_ptr, is_first, is_final,
-                                       &prev_block_used_only_literals);
-      cache_ptr = &c->p.n.match_cache[0];
-      deflate_near_optimal_save_stats(c);
-      deflate_near_optimal_init_stats(c);
-      in_block_begin = in_next;
-    }
-  } while (in_next != in_end && !os->overflow);
-}
-
-static void deflate_init_offset_slot_full(struct libdeflate_compressor *c) {
-  u32 offset_slot;
-  u32 offset;
-  u32 offset_end;
-
-  for (offset_slot = 0; offset_slot < ARRAY_LEN(deflate_offset_slot_base);
-       offset_slot++) {
-    offset = deflate_offset_slot_base[offset_slot];
-    offset_end = offset + (1 << deflate_extra_offset_bits[offset_slot]);
-    do {
-      c->p.n.offset_slot_full[offset] = offset_slot;
-    } while (++offset != offset_end);
-  }
-}
-
-#endif
-
 LIBDEFLATEAPI struct libdeflate_compressor *
-libdeflate_alloc_compressor_ex(int compression_level,
-                               const struct libdeflate_options *options) {
+libdeflate_alloc_compressor(int compression_level) {
   struct libdeflate_compressor *c;
   size_t size = offsetof(struct libdeflate_compressor, p);
 
   check_buildtime_parameters();
 
-  if (options->sizeof_options != sizeof(*options))
+  /* SPRING2 only uses levels 1-9. */
+  if (compression_level < 1 || compression_level > 9)
     return NULL;
 
-  if (compression_level == -1)
-    compression_level = 6;
-
-  if (compression_level < 0 || compression_level > 12)
-    return NULL;
-
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-  if (compression_level >= 10)
-    size += sizeof(c->p.n);
+  if (compression_level >= 2)
+    size += sizeof(c->p.g);
   else
-#endif
-  {
-    if (compression_level >= 2)
-      size += sizeof(c->p.g);
-    else if (compression_level == 1)
-      size += sizeof(c->p.f);
-  }
+    size += sizeof(c->p.f);
 
-  c = libdeflate_aligned_malloc(options->malloc_func
-                                    ? options->malloc_func
-                                    : libdeflate_default_malloc_func,
-                                MATCHFINDER_MEM_ALIGNMENT, size);
+  c = libdeflate_aligned_malloc(MATCHFINDER_MEM_ALIGNMENT, size);
   if (!c)
     return NULL;
-  c->free_func =
-      options->free_func ? options->free_func : libdeflate_default_free_func;
 
   c->compression_level = compression_level;
 
   c->max_passthrough_size = 55 - (compression_level * 4);
 
   switch (compression_level) {
-  case 0:
-    c->max_passthrough_size = SIZE_MAX;
-    c->impl = NULL;
-    break;
   case 1:
     c->impl = deflate_compress_fastest;
 
@@ -2322,59 +1530,16 @@ libdeflate_alloc_compressor_ex(int compression_level,
     c->nice_match_length = DEFLATE_MAX_MATCH_LEN;
     break;
   case 9:
-#if !SUPPORT_NEAR_OPTIMAL_PARSING
   default:
-#endif
     c->impl = deflate_compress_lazy2;
     c->max_search_depth = 600;
     c->nice_match_length = DEFLATE_MAX_MATCH_LEN;
     break;
-#if SUPPORT_NEAR_OPTIMAL_PARSING
-  case 10:
-    c->impl = deflate_compress_near_optimal;
-    c->max_search_depth = 35;
-    c->nice_match_length = 75;
-    c->p.n.max_optim_passes = 2;
-    c->p.n.min_improvement_to_continue = 32;
-    c->p.n.min_bits_to_use_nonfinal_path = 32;
-    c->p.n.max_len_to_optimize_static_block = 0;
-    deflate_init_offset_slot_full(c);
-    break;
-  case 11:
-    c->impl = deflate_compress_near_optimal;
-    c->max_search_depth = 100;
-    c->nice_match_length = 150;
-    c->p.n.max_optim_passes = 4;
-    c->p.n.min_improvement_to_continue = 16;
-    c->p.n.min_bits_to_use_nonfinal_path = 16;
-    c->p.n.max_len_to_optimize_static_block = 1000;
-    deflate_init_offset_slot_full(c);
-    break;
-  case 12:
-  default:
-    c->impl = deflate_compress_near_optimal;
-    c->max_search_depth = 300;
-    c->nice_match_length = DEFLATE_MAX_MATCH_LEN;
-    c->p.n.max_optim_passes = 10;
-    c->p.n.min_improvement_to_continue = 1;
-    c->p.n.min_bits_to_use_nonfinal_path = 1;
-    c->p.n.max_len_to_optimize_static_block = 10000;
-    deflate_init_offset_slot_full(c);
-    break;
-#endif
   }
 
   deflate_init_static_codes(c);
 
   return c;
-}
-
-LIBDEFLATEAPI struct libdeflate_compressor *
-libdeflate_alloc_compressor(int compression_level) {
-  static const struct libdeflate_options defaults = {
-      .sizeof_options = sizeof(defaults),
-  };
-  return libdeflate_alloc_compressor_ex(compression_level, &defaults);
 }
 
 LIBDEFLATEAPI size_t libdeflate_deflate_compress(
@@ -2407,15 +1572,15 @@ LIBDEFLATEAPI size_t libdeflate_deflate_compress(
 
 LIBDEFLATEAPI void libdeflate_free_compressor(struct libdeflate_compressor *c) {
   if (c)
-    libdeflate_aligned_free(c->free_func, c);
+    libdeflate_aligned_free(c);
 }
 
 unsigned int libdeflate_get_compression_level(struct libdeflate_compressor *c) {
   return c->compression_level;
 }
 
-LIBDEFLATEAPI size_t libdeflate_deflate_compress_bound(
-    struct libdeflate_compressor *c, size_t in_nbytes) {
+size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
+                                         size_t in_nbytes) {
   size_t max_blocks;
 
   STATIC_ASSERT(2 * MIN_BLOCK_LENGTH <= UINT16_MAX);

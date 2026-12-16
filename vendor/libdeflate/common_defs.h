@@ -49,15 +49,12 @@
 #pragma warning(disable : 4245)
 #pragma warning(disable : 4295)
 #endif
-#ifndef FREESTANDING
 #include <string.h>
-#endif
 
 #undef ARCH_X86_64
 #undef ARCH_X86_32
 #undef ARCH_ARM64
 #undef ARCH_ARM32
-#undef ARCH_RISCV
 #ifdef _MSC_VER
 
 #if defined(_M_X64) && !defined(_M_ARM64EC)
@@ -78,8 +75,6 @@
 #define ARCH_ARM64
 #elif defined(__arm__)
 #define ARCH_ARM32
-#elif defined(__riscv)
-#define ARCH_RISCV
 #endif
 #endif
 
@@ -304,23 +299,7 @@ static forceinline u64 bswap64(u64 v) {
 #if (defined(__GNUC__) || defined(__clang__)) &&                               \
     (defined(ARCH_X86_64) || defined(ARCH_X86_32) ||                           \
      defined(__ARM_FEATURE_UNALIGNED) || defined(__powerpc64__) ||             \
-     defined(__powerpc__) || defined(__POWERPC__) ||                           \
-     defined(                                                                  \
-         __riscv_misaligned_fast) || /*                                        \
-                                      * For all compilation purposes,          \
-                                      * WebAssembly behaves like any other CPU \
-                                      * instruction set. Even though           \
-                                      * WebAssembly engine might be running on \
-                                      * top of different actual CPU            \
-                                      * architectures, the WebAssembly spec    \
-                                      * itself permits unaligned access and it \
-                                      * will be fast on most of those          \
-                                      * platforms, and simulated at the engine \
-                                      * level on others, so it's worth         \
-                                      * treating it as a CPU architecture with \
-                                      * fast unaligned access.                 \
-                                      */                                       \
-     defined(__wasm__))
+     defined(__powerpc__) || defined(__POWERPC__) || defined(__wasm__))
 #define UNALIGNED_ACCESS_IS_FAST 1
 #elif defined(_MSC_VER)
 #define UNALIGNED_ACCESS_IS_FAST 1
@@ -328,11 +307,7 @@ static forceinline u64 bswap64(u64 v) {
 #define UNALIGNED_ACCESS_IS_FAST 0
 #endif
 
-#ifdef FREESTANDING
-#define MEMCOPY __builtin_memcpy
-#else
 #define MEMCOPY memcpy
-#endif
 
 #define DEFINE_UNALIGNED_TYPE(type)                                            \
   static forceinline type load_##type##_unaligned(const void *p) {             \

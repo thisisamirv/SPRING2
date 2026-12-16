@@ -26,7 +26,6 @@
  */
 
 #include "cpu_features_x86.h"
-#include "cpu_features_common.h"
 
 #ifdef X86_CPU_FEATURES_KNOWN
 
@@ -59,20 +58,6 @@ static inline u64 read_xcr(u32 index) {
 #endif
 }
 
-static const struct cpu_feature x86_cpu_feature_table[] = {
-    {X86_CPU_FEATURE_SSE2, "sse2"},
-    {X86_CPU_FEATURE_PCLMULQDQ, "pclmulqdq"},
-    {X86_CPU_FEATURE_AVX, "avx"},
-    {X86_CPU_FEATURE_AVX2, "avx2"},
-    {X86_CPU_FEATURE_BMI2, "bmi2"},
-    {X86_CPU_FEATURE_ZMM, "zmm"},
-    {X86_CPU_FEATURE_AVX512BW, "avx512bw"},
-    {X86_CPU_FEATURE_AVX512VL, "avx512vl"},
-    {X86_CPU_FEATURE_VPCLMULQDQ, "vpclmulqdq"},
-    {X86_CPU_FEATURE_AVX512VNNI, "avx512_vnni"},
-    {X86_CPU_FEATURE_AVXVNNI, "avx_vnni"},
-};
-
 volatile u32 libdeflate_x86_cpu_features = 0;
 
 static inline bool os_supports_avx512(u64 xcr0) {
@@ -86,9 +71,6 @@ static inline bool os_supports_avx512(u64 xcr0) {
 
 static inline bool allow_512bit_vectors(const u32 manufacturer[3], u32 family,
                                         u32 model) {
-#ifdef TEST_SUPPORT__DO_NOT_USE
-  return true;
-#endif
   if (memcmp(manufacturer, "GenuineIntel", 12) != 0)
     return true;
   if (family != 6)
@@ -162,9 +144,6 @@ void libdeflate_init_x86_cpu_features(void) {
     features |= X86_CPU_FEATURE_AVXVNNI;
 
 out:
-  disable_cpu_features_for_testing(&features, x86_cpu_feature_table,
-                                   ARRAY_LEN(x86_cpu_feature_table));
-
   libdeflate_x86_cpu_features = features | X86_CPU_FEATURES_KNOWN;
 }
 
