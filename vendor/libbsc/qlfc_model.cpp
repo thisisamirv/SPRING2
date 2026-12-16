@@ -1,5 +1,4 @@
 ﻿
-
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -35,7 +34,6 @@ See also the bsc and libbsc web site:
 #include "platform.h"
 
 QlfcStatisticalModel1 g_QlfcStatisticalModel1;
-QlfcStatisticalModel2 g_QlfcStatisticalModel2;
 
 void bsc_qlfc_memset(void *dst, int size, short v) {
   for (int i = 0; i < size / 2; ++i)
@@ -64,18 +62,9 @@ int bsc_qlfc_init_static_model() {
   bsc_qlfc_memset(&g_QlfcStatisticalModel1.Run,
                   sizeof(g_QlfcStatisticalModel1.Run), 2048);
 
-  bsc_qlfc_memset(&g_QlfcStatisticalModel2.Rank,
-                  sizeof(g_QlfcStatisticalModel2.Rank), 4096);
-  bsc_qlfc_memset(&g_QlfcStatisticalModel2.Run,
-                  sizeof(g_QlfcStatisticalModel2.Run), 1024);
-
   return LIBBSC_NO_ERROR;
 }
 
 void bsc_qlfc_init_model(QlfcStatisticalModel1 *model) {
   memcpy(model, &g_QlfcStatisticalModel1, sizeof(QlfcStatisticalModel1));
-}
-
-void bsc_qlfc_init_model(QlfcStatisticalModel2 *model) {
-  memcpy(model, &g_QlfcStatisticalModel2, sizeof(QlfcStatisticalModel2));
 }

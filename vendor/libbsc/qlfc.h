@@ -1,5 +1,4 @@
 ﻿
-
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -40,22 +39,8 @@ int bsc_qlfc_static_encode_block(const unsigned char *input,
                                  unsigned char *output, int inputSize,
                                  int outputSize);
 
-int bsc_qlfc_adaptive_encode_block(const unsigned char *input,
-                                   unsigned char *output, int inputSize,
-                                   int outputSize);
-
-int bsc_qlfc_fast_encode_block(const unsigned char *input,
-                               unsigned char *output, int inputSize,
-                               int outputSize);
-
 int bsc_qlfc_static_decode_block(const unsigned char *input,
                                  unsigned char *output);
-
-int bsc_qlfc_adaptive_decode_block(const unsigned char *input,
-                                   unsigned char *output);
-
-int bsc_qlfc_fast_decode_block(const unsigned char *input,
-                               unsigned char *output);
 
 #ifdef __cplusplus
 }

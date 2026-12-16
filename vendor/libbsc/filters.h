@@ -1,5 +1,4 @@
 ﻿
-
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -53,19 +52,7 @@ See also the bsc and libbsc web site:
 extern "C" {
 #endif
 
-LIBBSC_API int bsc_detect_segments(const unsigned char *input, int n,
-                                   int *segments, int k, int features);
-
-LIBBSC_API int bsc_detect_contextsorder(const unsigned char *input, int n,
-                                        int features);
-
 LIBBSC_API int bsc_reverse_block(unsigned char *T, int n, int features);
-
-LIBBSC_API int bsc_detect_recordsize(const unsigned char *input, int n,
-                                     int features);
-
-LIBBSC_API int bsc_reorder_forward(unsigned char *T, int n, int recordSize,
-                                   int features);
 
 LIBBSC_API int bsc_reorder_reverse(unsigned char *T, int n, int recordSize,
                                    int features);

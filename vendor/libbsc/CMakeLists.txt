@@ -8,7 +8,6 @@ add_library(
     bsc_str_array.cpp
     bwt.cpp
     coder.cpp
-    detectors.cpp
     libbsc.cpp
     libsais.c
     lzp.cpp
@@ -16,7 +15,6 @@ add_library(
     preprocessing.cpp
     qlfc.cpp
     qlfc_model.cpp
-    st.cpp
 )
 target_include_directories(
     libbsc

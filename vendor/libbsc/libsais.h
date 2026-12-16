@@ -151,35 +151,6 @@ LIBSAIS_API int32_t libsais_unbwt_aux_omp(const uint8_t *T, uint8_t *U,
                                           const int32_t *I, int32_t threads);
 #endif
 
-LIBSAIS_API int32_t libsais_plcp(const uint8_t *T, const int32_t *SA,
-                                 int32_t *PLCP, int32_t n);
-
-LIBSAIS_API int32_t libsais_plcp_gsa(const uint8_t *T, const int32_t *SA,
-                                     int32_t *PLCP, int32_t n);
-
-LIBSAIS_API int32_t libsais_plcp_int(const int32_t *T, const int32_t *SA,
-                                     int32_t *PLCP, int32_t n);
-
-LIBSAIS_API int32_t libsais_lcp(const int32_t *PLCP, const int32_t *SA,
-                                int32_t *LCP, int32_t n);
-
-#if defined(LIBSAIS_OPENMP)
-
-LIBSAIS_API int32_t libsais_plcp_omp(const uint8_t *T, const int32_t *SA,
-                                     int32_t *PLCP, int32_t n, int32_t threads);
-
-LIBSAIS_API int32_t libsais_plcp_gsa_omp(const uint8_t *T, const int32_t *SA,
-                                         int32_t *PLCP, int32_t n,
-                                         int32_t threads);
-
-LIBSAIS_API int32_t libsais_plcp_int_omp(const int32_t *T, const int32_t *SA,
-                                         int32_t *PLCP, int32_t n,
-                                         int32_t threads);
-
-LIBSAIS_API int32_t libsais_lcp_omp(const int32_t *PLCP, const int32_t *SA,
-                                    int32_t *LCP, int32_t n, int32_t threads);
-#endif
-
 #ifdef __cplusplus
 }
 #endif

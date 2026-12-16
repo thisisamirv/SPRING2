@@ -38,7 +38,6 @@ See also the bsc and libbsc web site:
 #include "bwt.h"
 #include "coder.h"
 #include "lzp.h"
-#include "st.h"
 
 int bsc_init_full(int features, void *(*malloc)(size_t size),
                   void *(*zero_malloc)(size_t size),
@@ -51,13 +50,6 @@ int bsc_init_full(int features, void *(*malloc)(size_t size),
     result = bsc_coder_init(features);
   if (result == LIBBSC_NO_ERROR)
     result = bsc_bwt_init(features);
-
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  if (result == LIBBSC_NO_ERROR)
-    result = bsc_st_init(features);
-
-#endif
 
   return result;
 }
@@ -92,29 +84,6 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
     mode = LIBBSC_BLOCKSORTER_BWT;
     break;
 
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    mode = LIBBSC_BLOCKSORTER_ST3;
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    mode = LIBBSC_BLOCKSORTER_ST4;
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    mode = LIBBSC_BLOCKSORTER_ST5;
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    mode = LIBBSC_BLOCKSORTER_ST6;
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    mode = LIBBSC_BLOCKSORTER_ST7;
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    mode = LIBBSC_BLOCKSORTER_ST8;
-    break;
-
-#endif
-
   default:
     return LIBBSC_BAD_PARAMETER;
   }
@@ -122,12 +91,6 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
     mode += (LIBBSC_CODER_QLFC_STATIC << 5);
-    break;
-  case LIBBSC_CODER_QLFC_ADAPTIVE:
-    mode += (LIBBSC_CODER_QLFC_ADAPTIVE << 5);
-    break;
-  case LIBBSC_CODER_QLFC_FAST:
-    mode += (LIBBSC_CODER_QLFC_FAST << 5);
     break;
 
   default:
@@ -179,29 +142,6 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
   case LIBBSC_BLOCKSORTER_BWT:
     index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes, features);
     break;
-
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    index = bsc_st_encode(data, lzSize, 3, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    index = bsc_st_encode(data, lzSize, 4, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    index = bsc_st_encode(data, lzSize, 5, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    index = bsc_st_encode(data, lzSize, 6, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    index = bsc_st_encode(data, lzSize, 7, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    index = bsc_st_encode(data, lzSize, 8, features);
-    break;
-
-#endif
 
   default:
     return LIBBSC_BAD_PARAMETER;
@@ -261,29 +201,6 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
     mode = LIBBSC_BLOCKSORTER_BWT;
     break;
 
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    mode = LIBBSC_BLOCKSORTER_ST3;
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    mode = LIBBSC_BLOCKSORTER_ST4;
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    mode = LIBBSC_BLOCKSORTER_ST5;
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    mode = LIBBSC_BLOCKSORTER_ST6;
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    mode = LIBBSC_BLOCKSORTER_ST7;
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    mode = LIBBSC_BLOCKSORTER_ST8;
-    break;
-
-#endif
-
   default:
     return LIBBSC_BAD_PARAMETER;
   }
@@ -291,12 +208,6 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
     mode += (LIBBSC_CODER_QLFC_STATIC << 5);
-    break;
-  case LIBBSC_CODER_QLFC_ADAPTIVE:
-    mode += (LIBBSC_CODER_QLFC_ADAPTIVE << 5);
-    break;
-  case LIBBSC_CODER_QLFC_FAST:
-    mode += (LIBBSC_CODER_QLFC_FAST << 5);
     break;
 
   default:
@@ -340,29 +251,6 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
   case LIBBSC_BLOCKSORTER_BWT:
     index = bsc_bwt_encode(output, lzSize, &num_indexes, indexes, features);
     break;
-
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    index = bsc_st_encode(output, lzSize, 3, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    index = bsc_st_encode(output, lzSize, 4, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    index = bsc_st_encode(output, lzSize, 5, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    index = bsc_st_encode(output, lzSize, 6, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    index = bsc_st_encode(output, lzSize, 7, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    index = bsc_st_encode(output, lzSize, 8, features);
-    break;
-
-#endif
 
   default:
     return LIBBSC_BAD_PARAMETER;
@@ -432,29 +320,6 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
     test_mode = LIBBSC_BLOCKSORTER_BWT;
     break;
 
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    test_mode = LIBBSC_BLOCKSORTER_ST3;
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    test_mode = LIBBSC_BLOCKSORTER_ST4;
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    test_mode = LIBBSC_BLOCKSORTER_ST5;
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    test_mode = LIBBSC_BLOCKSORTER_ST6;
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    test_mode = LIBBSC_BLOCKSORTER_ST7;
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    test_mode = LIBBSC_BLOCKSORTER_ST8;
-    break;
-
-#endif
-
   default:
     if (blockSorter > 0)
       return LIBBSC_DATA_CORRUPT;
@@ -463,12 +328,6 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
     test_mode += (LIBBSC_CODER_QLFC_STATIC << 5);
-    break;
-  case LIBBSC_CODER_QLFC_ADAPTIVE:
-    test_mode += (LIBBSC_CODER_QLFC_ADAPTIVE << 5);
-    break;
-  case LIBBSC_CODER_QLFC_FAST:
-    test_mode += (LIBBSC_CODER_QLFC_FAST << 5);
     break;
 
   default:
@@ -571,29 +430,6 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
         bsc_bwt_decode(data, lzSize, index, num_indexes, indexes, features);
     break;
 
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    result = bsc_st_decode(data, lzSize, 3, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    result = bsc_st_decode(data, lzSize, 4, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    result = bsc_st_decode(data, lzSize, 5, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    result = bsc_st_decode(data, lzSize, 6, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    result = bsc_st_decode(data, lzSize, 7, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    result = bsc_st_decode(data, lzSize, 8, index, features);
-    break;
-
-#endif
-
   default:
     return LIBBSC_DATA_CORRUPT;
   }
@@ -683,29 +519,6 @@ int bsc_decompress(const unsigned char *input, int inputSize,
     result =
         bsc_bwt_decode(output, lzSize, index, num_indexes, indexes, features);
     break;
-
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-
-  case LIBBSC_BLOCKSORTER_ST3:
-    result = bsc_st_decode(output, lzSize, 3, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST4:
-    result = bsc_st_decode(output, lzSize, 4, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST5:
-    result = bsc_st_decode(output, lzSize, 5, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST6:
-    result = bsc_st_decode(output, lzSize, 6, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST7:
-    result = bsc_st_decode(output, lzSize, 7, index, features);
-    break;
-  case LIBBSC_BLOCKSORTER_ST8:
-    result = bsc_st_decode(output, lzSize, 8, index, features);
-    break;
-
-#endif
 
   default:
     return LIBBSC_DATA_CORRUPT;

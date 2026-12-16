@@ -340,22 +340,7 @@ public:
   ProbabilityMixer mixerOfRunMantissa[32];
 };
 
-struct QlfcStatisticalModel2 {
-
-public:
-  struct Rank {
-    short Exponent[ALPHABET_SIZE][8];
-    short Mantissa[ALPHABET_SIZE][8][ALPHABET_SIZE];
-  } Rank;
-
-  struct Run {
-    short Exponent[ALPHABET_SIZE][32];
-    short Mantissa[ALPHABET_SIZE][32][32];
-  } Run;
-};
-
 int bsc_qlfc_init_static_model();
 void bsc_qlfc_init_model(QlfcStatisticalModel1 *model);
-void bsc_qlfc_init_model(QlfcStatisticalModel2 *model);
 
 #endif

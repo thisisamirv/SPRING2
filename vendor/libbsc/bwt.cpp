@@ -1,5 +1,4 @@
 ﻿
-
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -27,6 +26,8 @@ See also the bsc and libbsc web site:
 
 --*/
 
+/* SPRING2: CPU libsais BWT only (CUDA/libcubwt paths removed). */
+
 #include <memory.h>
 #include <stdlib.h>
 
@@ -42,132 +43,14 @@ See also the bsc and libbsc web site:
     "LIBBSC_OPENMP requires LIBSAIS_OPENMP to be defined. Please define LIBSAIS_OPENMP and enable OpenMP support for libsais."
 #endif
 
-#if defined(LIBBSC_CUDA_SUPPORT) && defined(LIBBSC_OPENMP)
-
-omp_lock_t bwt_cuda_lock;
-void *bwt_cuda_device_storage = NULL;
-int bwt_cuda_device_storage_size = 0;
-
 int bsc_bwt_init(int features) {
-  if (features & LIBBSC_FEATURE_CUDA) {
-    omp_init_lock(&bwt_cuda_lock);
-  }
-
+  (void)features;
   return LIBBSC_NO_ERROR;
-}
-
-#else
-
-int bsc_bwt_init(int features) { return LIBBSC_NO_ERROR; }
-
-#endif
-
-int bsc_bwt_gpu_encode(unsigned char *T, int n, unsigned char *num_indexes,
-                       int *indexes, int features) {
-  int index = -1;
-
-  if (features & LIBBSC_FEATURE_CUDA) {
-#ifdef LIBBSC_CUDA_SUPPORT
-    if (num_indexes != NULL && indexes != NULL) {
-      int I[256];
-
-      int mod = n / 8;
-      {
-        mod |= mod >> 1;
-        mod |= mod >> 2;
-        mod |= mod >> 4;
-        mod |= mod >> 8;
-        mod |= mod >> 16;
-        mod >>= 1;
-      }
-
-#ifdef LIBBSC_OPENMP
-      omp_set_lock(&bwt_cuda_lock);
-
-      if (bwt_cuda_device_storage_size < n) {
-        if (bwt_cuda_device_storage != NULL) {
-          libcubwt_free_device_storage(bwt_cuda_device_storage);
-
-          bwt_cuda_device_storage = NULL;
-          bwt_cuda_device_storage_size = 0;
-        }
-
-        if (libcubwt_allocate_device_storage(
-                &bwt_cuda_device_storage, n + (n / 32)) == LIBCUBWT_NO_ERROR) {
-          bwt_cuda_device_storage_size = n + (n / 32);
-        }
-      }
-
-      if (bwt_cuda_device_storage_size >= n) {
-        index = (int)libcubwt_bwt_aux(bwt_cuda_device_storage, T, T, n, mod + 1,
-                                      (unsigned int *)I);
-      }
-
-      omp_unset_lock(&bwt_cuda_lock);
-#else
-      void *bwt_cuda_device_storage = NULL;
-
-      if (libcubwt_allocate_device_storage(&bwt_cuda_device_storage, n) ==
-          LIBCUBWT_NO_ERROR) {
-        index = (int)libcubwt_bwt_aux(bwt_cuda_device_storage, T, T, n, mod + 1,
-                                      (unsigned int *)I);
-
-        libcubwt_free_device_storage(bwt_cuda_device_storage);
-      }
-#endif
-
-      if (index == 0) {
-        num_indexes[0] = (unsigned char)((n - 1) / (mod + 1));
-        index = I[0];
-        for (int t = 0; t < num_indexes[0]; ++t)
-          indexes[t] = I[t + 1] - 1;
-      }
-    } else {
-#ifdef LIBBSC_OPENMP
-      omp_set_lock(&bwt_cuda_lock);
-
-      if (bwt_cuda_device_storage_size < n) {
-        if (bwt_cuda_device_storage != NULL) {
-          libcubwt_free_device_storage(bwt_cuda_device_storage);
-
-          bwt_cuda_device_storage = NULL;
-          bwt_cuda_device_storage_size = 0;
-        }
-
-        if (libcubwt_allocate_device_storage(
-                &bwt_cuda_device_storage, n + (n / 32)) == LIBCUBWT_NO_ERROR) {
-          bwt_cuda_device_storage_size = n + (n / 32);
-        }
-      }
-
-      if (bwt_cuda_device_storage_size >= n) {
-        index = (int)libcubwt_bwt(bwt_cuda_device_storage, T, T, n);
-      }
-
-      omp_unset_lock(&bwt_cuda_lock);
-#else
-      void *bwt_cuda_device_storage = NULL;
-
-      if (libcubwt_allocate_device_storage(&bwt_cuda_device_storage, n) ==
-          LIBCUBWT_NO_ERROR) {
-        index = (int)libcubwt_bwt(bwt_cuda_device_storage, T, T, n);
-
-        libcubwt_free_device_storage(bwt_cuda_device_storage);
-      }
-#endif
-    }
-#endif
-  }
-
-  return index;
 }
 
 int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
                    int *indexes, int features) {
-  int index = bsc_bwt_gpu_encode(T, n, num_indexes, indexes, features);
-  if (index >= 0) {
-    return index;
-  }
+  int index = -1;
 
   if (int *RESTRICT A = (int *)bsc_malloc(n * sizeof(int))) {
     if (num_indexes != NULL && indexes != NULL) {
@@ -191,6 +74,7 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
           T, T, A, n, 0, NULL, mod + 1, I,
           numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
 #else
+      (void)features;
       index = libsais_bwt_aux(T, T, A, n, 0, NULL, mod + 1, I);
 #endif
 
@@ -209,6 +93,7 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
           T, T, A, n, 0, NULL,
           numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
 #else
+      (void)features;
       index = libsais_bwt(T, T, A, n, 0, NULL);
 #endif
     }
@@ -227,63 +112,12 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-int bsc_bwt_gpu_decode(unsigned char *T, int n, int index, int features) {
-  int result = -1;
-
-#ifdef LIBBSC_CUDA_SUPPORT
-  if (features & LIBBSC_FEATURE_CUDA) {
-    int storage_approx_length = (n / 3) | 0x1fffff;
-
-#ifdef LIBBSC_OPENMP
-    omp_set_lock(&bwt_cuda_lock);
-
-    if (bwt_cuda_device_storage_size < storage_approx_length) {
-      if (bwt_cuda_device_storage != NULL) {
-        libcubwt_free_device_storage(bwt_cuda_device_storage);
-
-        bwt_cuda_device_storage = NULL;
-        bwt_cuda_device_storage_size = 0;
-      }
-
-      if (libcubwt_allocate_device_storage(&bwt_cuda_device_storage,
-                                           storage_approx_length +
-                                               (storage_approx_length / 32)) ==
-          LIBCUBWT_NO_ERROR) {
-        bwt_cuda_device_storage_size =
-            storage_approx_length + (storage_approx_length / 32);
-      }
-    }
-
-    if (bwt_cuda_device_storage_size >= storage_approx_length) {
-      result =
-          (int)libcubwt_unbwt(bwt_cuda_device_storage, T, T, n, NULL, index);
-    }
-
-    omp_unset_lock(&bwt_cuda_lock);
-#else
-    void *bwt_cuda_device_storage = NULL;
-
-    if (libcubwt_allocate_device_storage(&bwt_cuda_device_storage,
-                                         storage_approx_length) ==
-        LIBCUBWT_NO_ERROR) {
-      result =
-          (int)libcubwt_unbwt(bwt_cuda_device_storage, T, T, n, NULL, index);
-
-      libcubwt_free_device_storage(bwt_cuda_device_storage);
-    }
-#endif
-  }
-#endif
-
-  return result;
-}
-
 int bsc_bwt_decode(unsigned char *T, int n, int index,
                    unsigned char num_indexes, int *indexes, int features) {
   if ((T == NULL) || (n < 0) || (index <= 0) || (index > n)) {
     return LIBBSC_BAD_PARAMETER;
   }
-  if (n <= 1 || bsc_bwt_gpu_decode(T, n, index, features) == 0) {
+  if (n <= 1) {
     return LIBBSC_NO_ERROR;
   }
   if (int *P = (int *)bsc_malloc((n + 1) * sizeof(int))) {
@@ -312,6 +146,7 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
       index = libsais_unbwt_aux_omp(T, T, P, n, NULL, mod + 1, I,
                                     numThreads > 1 ? numThreads : 1);
 #else
+      (void)features;
       index = libsais_unbwt_aux(T, T, P, n, NULL, mod + 1, I);
 #endif
     } else {
@@ -322,6 +157,7 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
       index = libsais_unbwt_omp(T, T, P, n, NULL, index,
                                 numThreads > 1 ? numThreads : 1);
 #else
+      (void)features;
       index = libsais_unbwt(T, T, P, n, NULL, index);
 #endif
     }
@@ -336,6 +172,6 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
     }
 
     return LIBBSC_NO_ERROR;
-  };
+  }
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
