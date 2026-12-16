@@ -517,26 +517,31 @@ bool search_match(const std::bitset<bitset_size> &ref,
       continue;
     }
 
-    // Snapshot the bucket span, then drop the dict lock before Hamming.
+    // Snapshot candidate IDs under the dict lock, then drop it before
+    // Hamming. Unlocked loads of read_id[] race bbhashdict::remove shifts.
     const int64_t bucket_begin = bucket_range[0];
     const int64_t bucket_end = bucket_range[1];
-    if (lock_dict)
-      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
-
     // Walk live candidates in bucket order; stop at the first accept.
     // Shared-dict (mutate_dict) may claim any remaining read; ownership
     // mode only scores owned reads and widens the scan window by -t.
     const int64_t scan_limit = mutate_dict ? static_cast<int64_t>(maxsearch)
                                            : static_cast<int64_t>(maxsearch) *
                                                  std::max<int64_t>(1, num_thr);
-    int64_t scanned = 0;
+    const int64_t to_copy =
+        std::min(scan_limit, std::max<int64_t>(0, bucket_end - bucket_begin));
+    std::vector<uint32_t> candidates(static_cast<size_t>(to_copy));
+    for (int64_t i = 0; i < to_copy; ++i) {
+      candidates[static_cast<size_t>(i)] =
+          dict[dictionary_index]
+              .read_id[static_cast<size_t>(bucket_end - 1 - i)];
+    }
+    if (lock_dict)
+      dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+
     int64_t considered = 0;
-    for (int64_t bucket_index = bucket_end - 1;
-         bucket_index >= bucket_begin && scanned < scan_limit &&
-         considered < maxsearch;
-         bucket_index--, scanned++) {
-      const uint32_t read_id =
-          dict[dictionary_index].read_id[static_cast<size_t>(bucket_index)];
+    for (const uint32_t read_id : candidates) {
+      if (considered >= maxsearch)
+        break;
       if (!mutate_dict && !owns_read(read_id, owner_tid, num_thr))
         continue;
       // Skip dead slots before Hamming so claimed/removed reads do not

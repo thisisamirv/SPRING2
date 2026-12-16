@@ -657,6 +657,19 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     }
                     const int64_t bucket_begin = bucket_range[0];
                     const int64_t bucket_end = bucket_range[1];
+                    // Snapshot IDs under the dict lock; unlocked read_id[]
+                    // loads race bbhashdict::remove (same as reorder).
+                    const int64_t scan_limit = static_cast<int64_t>(maxsearch);
+                    const int64_t to_copy = std::min(
+                        scan_limit,
+                        std::max<int64_t>(0, bucket_end - bucket_begin));
+                    std::vector<uint32_t> candidates(
+                        static_cast<size_t>(to_copy));
+                    for (int64_t i = 0; i < to_copy; ++i) {
+                      candidates[static_cast<size_t>(i)] =
+                          dictionaries[dictionary_index]
+                              .read_id[static_cast<size_t>(bucket_end - 1 - i)];
+                    }
                     if (mutate_singleton_dict) {
                       dictionary_locks[detail::lock_shard(bucket_start_index)]
                           .unlock();
@@ -664,18 +677,12 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
 
                     // Absorb in-threshold remaining singletons without
                     // holding the dict lock; try_lock skips contested reads.
-                    const int64_t scan_limit = static_cast<int64_t>(maxsearch);
-                    int64_t scanned = 0;
                     int64_t considered = 0;
                     const auto &probe_ref =
                         orientation_index ? reverse_bitset : forward_bitset;
-                    for (int64_t bucket_index = bucket_end - 1;
-                         bucket_index >= bucket_begin && scanned < scan_limit &&
-                         considered < maxsearch;
-                         bucket_index--, scanned++) {
-                      const uint32_t read_id =
-                          dictionaries[dictionary_index]
-                              .read_id[static_cast<size_t>(bucket_index)];
+                    for (const uint32_t read_id : candidates) {
+                      if (considered >= maxsearch)
+                        break;
                       if (!detail::is_remaining_read(remaining_reads, read_id))
                         continue;
                       ++considered;
