@@ -7,9 +7,13 @@ name: Benchmark
 permissions:
   contents: read
 
+env:
+  THREADS: "8"
+  PYTHONUNBUFFERED: "1"
+
 jobs:
-  benchmark:
-    name: Build and run benchmarks
+  build:
+    name: Build SPRING2
     runs-on: ubuntu-latest
 
     steps:
@@ -61,13 +65,115 @@ jobs:
           cmake --build out/build --parallel --target spring2
           cmake --install out/build --prefix out
 
-      - name: Run small / assay benchmark
+      - name: Upload SPRING2 binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: spring2-linux
+          path: out/bin/spring2
+          if-no-files-found: error
+
+  quick:
+    name: quick
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
+      - name: Run quick / assay benchmark
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
-          THREADS: "8"
-          PYTHONUNBUFFERED: "1"
         run: |
-          python3 -u tests/bench/small_bench.py
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/quick.py
+
+  bench_memory:
+    name: bench_memory
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
+      - name: Run memory-path benchmark
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
+        run: |
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/bench_memory.py
+
+      - name: Upload memory result
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-result-memory
+          path: out/tests/bench/comparison/results/current_memory.json
+          if-no-files-found: error
+
+  bench_disk:
+    name: bench_disk
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
+      - name: Run disk-path benchmark
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
+        run: |
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/bench_disk.py
+
+      - name: Upload disk result
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-result-disk
+          path: out/tests/bench/comparison/results/current_disk.json
+          if-no-files-found: error
+
+  bench_legacy:
+    name: bench_legacy
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
 
       - name: Install mamba
         uses: conda-incubator/setup-miniconda@v4
@@ -77,20 +183,51 @@ jobs:
           conda-remove-defaults: true
           use-mamba: true
 
-      - name: Create spring_v1 environment with bioconda::spring
+      - name: Create spring_legacy environment with bioconda::spring
         shell: bash -el {0}
         run: |
           mamba --version
           # --skip-run-link-scripts avoids libmamba's security warning about
           # pre/post-link scripts; bioconda::spring does not need them here.
-          mamba create -y --skip-run-link-scripts -n spring_v1 \
+          mamba create -y --skip-run-link-scripts -n spring_legacy \
             -c conda-forge -c bioconda bioconda::spring
 
-      - name: Run comparison benchmark
+      - name: Run Legacy SPRING benchmark
         shell: bash -el {0}
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
-          THREADS: "8"
-          PYTHONUNBUFFERED: "1"
         run: |
-          python3 -u tests/bench/comparison_bench.py
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/bench_legacy.py
+
+      - name: Upload legacy result
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-result-legacy
+          path: out/tests/bench/comparison/results/legacy.json
+          if-no-files-found: error
+
+  bench_report:
+    name: bench_report
+    needs:
+      - bench_memory
+      - bench_disk
+      - bench_legacy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download bench results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bench-result-*
+          path: out/tests/bench/comparison/results
+          merge-multiple: true
+
+      - name: Print comparison report
+        run: |
+          python3 -u tests/bench/bench_report.py

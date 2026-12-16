@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 
-from bench_common import (
+from helpers import (
     BIG_BENCH_LABEL,
     BIG_BENCH_PATH_R1,
     BIG_BENCH_PATH_R2,

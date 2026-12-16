@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared helpers for the Python benchmark runners in tests/bench."""
+"""Shared helpers for the Python runners in tests/bench."""
 
 from __future__ import annotations
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Compare SPRING2 against legacy Spring on the same FASTQ inputs."""
+"""Shared suite logic for the SPRING2 vs Legacy SPRING bench_* runners."""
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import shutil
 import subprocess
+from typing import Any
 
-from bench_common import (
+from helpers import (
     BIG_BENCH_MD5_R1,
     BIG_BENCH_MD5_R2,
     BIG_BENCH_PATH_R1,
@@ -35,18 +37,25 @@ TMP_DIR = ROOT_DIR / "out" / "tests" / "bench" / "comparison"
 TMP_INPUT_DIR = BIG_BENCH_PATH_R1.parent
 TMP_LOG_DIR = TMP_DIR / "logs"
 TMP_OUTPUT_DIR = TMP_DIR / "runs"
+TMP_RESULTS_DIR = TMP_DIR / "results"
 URL_R1 = BIG_BENCH_URL_R1
 URL_R2 = BIG_BENCH_URL_R2
 MD5_R1 = BIG_BENCH_MD5_R1
 MD5_R2 = BIG_BENCH_MD5_R2
 DEFAULT_PATH_R1 = BIG_BENCH_PATH_R1
 DEFAULT_PATH_R2 = BIG_BENCH_PATH_R2
-SPRING_V1_ENV_NAME = "spring_v1"
+LEGACY_SPRING_ENV_NAME = "spring_legacy"
 MAX_SHORT_READ_LENGTH = 511
 DISK_PATH_SELECTION_MESSAGE = (
     "Disk-backed compression path selected based on estimated peak working "
     "memory and available memory."
 )
+
+# Internal labels used by runners / result filenames.
+LABEL_MEMORY = "current_memory"
+LABEL_DISK = "current_disk"
+LABEL_LEGACY = "legacy"
+RESULT_LABELS = (LABEL_MEMORY, LABEL_DISK, LABEL_LEGACY)
 
 
 class BenchmarkResult(dict):
@@ -85,6 +94,7 @@ def ensure_inputs() -> tuple[pathlib.Path, pathlib.Path | None]:
     ensure_directory(TMP_INPUT_DIR)
     ensure_directory(TMP_LOG_DIR)
     ensure_directory(TMP_OUTPUT_DIR)
+    ensure_directory(TMP_RESULTS_DIR)
     path_1 = input_fastq_1()
     path_2 = input_fastq_2()
     if path_1 == DEFAULT_PATH_R1:
@@ -96,39 +106,95 @@ def ensure_inputs() -> tuple[pathlib.Path, pathlib.Path | None]:
     return path_1, path_2 if path_2 and path_2.exists() else None
 
 
-def ensure_spring_v1_prefix() -> list[str]:
-    """Return the command prefix that runs legacy Spring from mamba."""
+def ensure_legacy_spring_prefix() -> list[str]:
+    """Return the command prefix that runs Legacy SPRING from mamba."""
 
     mamba = shutil.which("mamba")
     if not mamba:
         raise RuntimeError(
-            f"Install mamba and create the {SPRING_V1_ENV_NAME} environment."
+            "Install mamba and create the "
+            f"{LEGACY_SPRING_ENV_NAME} environment for Legacy SPRING."
         )
     env_list = subprocess.run(
         [mamba, "env", "list"], capture_output=True, text=True, check=True
     )
-    if SPRING_V1_ENV_NAME not in env_list.stdout:
+    if LEGACY_SPRING_ENV_NAME not in env_list.stdout:
         raise RuntimeError(
-            f"Required mamba environment not found: {SPRING_V1_ENV_NAME}."
+            "Required Legacy SPRING mamba environment not found: "
+            f"{LEGACY_SPRING_ENV_NAME}."
         )
     subprocess.run(
-        [mamba, "run", "-n", SPRING_V1_ENV_NAME, "spring", "--help"],
+        [mamba, "run", "-n", LEGACY_SPRING_ENV_NAME, "spring", "--help"],
         cwd=ROOT_DIR,
         capture_output=True,
         text=True,
         check=True,
     )
-    return [mamba, "run", "-n", SPRING_V1_ENV_NAME, "spring"]
+    return [mamba, "run", "-n", LEGACY_SPRING_ENV_NAME, "spring"]
 
 
 def benchmark_display_name(label: str) -> str:
     """Map an internal benchmark label to a human-readable display name."""
 
     return {
-        "current_memory": "SPRING2 (memory)",
-        "current_disk": "SPRING2 (disk)",
-        "spring_v1": "Spring v1",
+        LABEL_MEMORY: "SPRING2 (memory)",
+        LABEL_DISK: "SPRING2 (disk)",
+        LABEL_LEGACY: "Legacy SPRING",
     }[label]
+
+
+def result_path(label: str) -> pathlib.Path:
+    """Return the JSON path used to persist one benchmark result."""
+
+    return TMP_RESULTS_DIR / f"{label}.json"
+
+
+def save_result(label: str, result: BenchmarkResult) -> pathlib.Path:
+    """Write one benchmark result to disk and return its path."""
+
+    ensure_directory(TMP_RESULTS_DIR)
+    path = result_path(label)
+    payload = dict(result)
+    payload["result_label"] = label
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print_flushed(f"Stored result: {path}")
+    return path
+
+
+def load_result(label: str) -> BenchmarkResult:
+    """Load one previously stored benchmark result."""
+
+    path = result_path(label)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Missing comparison result for {benchmark_display_name(label)}: {path}"
+        )
+    payload: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    # Steps are stored as [[name, seconds], ...]; keep that shape for tables.
+    return BenchmarkResult(payload)
+
+
+def load_all_results(
+    labels: tuple[str, ...] = RESULT_LABELS,
+) -> list[BenchmarkResult]:
+    """Load every requested result file in display order."""
+
+    return [load_result(label) for label in labels]
+
+
+def prepare_inputs() -> tuple[list[pathlib.Path], int]:
+    """Ensure inputs exist and return paths plus max read length."""
+
+    input_1, input_2 = ensure_inputs()
+    input_paths = [input_1] + ([input_2] if input_2 is not None else [])
+    max_read_length = detect_max_read_length(input_1)
+    print_flushed(
+        f"Comparison inputs: {', '.join(path.name for path in input_paths)} "
+        f"(max read length {max_read_length})"
+    )
+    return input_paths, max_read_length
 
 
 def run_benchmark(
@@ -146,8 +212,8 @@ def run_benchmark(
     roundtrip_prefix = TMP_OUTPUT_DIR / f"{output_prefix.name}.roundtrip.fastq"
     if len(input_paths) == 1:
         decompressed_paths = [roundtrip_prefix]
-    elif label == "spring_v1":
-        # Legacy Spring PE single-prefix restores use .1/.2 (not .R1/.R2).
+    elif label == LABEL_LEGACY:
+        # Legacy SPRING PE single-prefix restores use .1/.2 (not .R1/.R2).
         decompressed_paths = [
             pathlib.Path(f"{roundtrip_prefix}.1"),
             pathlib.Path(f"{roundtrip_prefix}.2"),
@@ -162,9 +228,9 @@ def run_benchmark(
         stale.unlink(missing_ok=True)
 
     memory_budget: str | None
-    if label == "current_memory":
+    if label == LABEL_MEMORY:
         memory_budget = os.environ.get("SPRING_MEMORY_PATH_MEMORY_GB", "1024")
-    elif label == "current_disk":
+    elif label == LABEL_DISK:
         memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB", "0.00001")
     else:
         memory_budget = None
@@ -173,8 +239,8 @@ def run_benchmark(
     print_flushed(f"Compressing ({', '.join(path.name for path in input_paths)})")
 
     # -v enables SPRING2 step timers (progress bars are quiet-mode only).
-    spring_args = ["-c"] if label == "spring_v1" else ["-v", "-c"]
-    if label == "spring_v1":
+    spring_args = ["-c"] if label == LABEL_LEGACY else ["-v", "-c"]
+    if label == LABEL_LEGACY:
         spring_args.extend(["-i", str(input_paths[0])])
         if len(input_paths) == 2:
             spring_args.append(str(input_paths[1]))
@@ -201,19 +267,19 @@ def run_benchmark(
         log_path=compress_log,
     )
     compress_output = compress_metrics.output
-    if label == "current_disk" and DISK_PATH_SELECTION_MESSAGE not in compress_output:
+    if label == LABEL_DISK and DISK_PATH_SELECTION_MESSAGE not in compress_output:
         raise RuntimeError(
             "SPRING2 disk_path benchmark did not report disk-backed path selection."
         )
-    if label == "current_memory" and DISK_PATH_SELECTION_MESSAGE in compress_output:
+    if label == LABEL_MEMORY and DISK_PATH_SELECTION_MESSAGE in compress_output:
         raise RuntimeError(
             "SPRING2 memory_path benchmark unexpectedly reported "
             "disk-backed path selection."
         )
 
     print_flushed(f"Decompressing {benchmark_display_name(label)}")
-    if label == "spring_v1":
-        # Legacy Spring has no --unzip; PE takes two explicit -o paths.
+    if label == LABEL_LEGACY:
+        # Legacy SPRING has no --unzip; PE takes two explicit -o paths.
         decompress_args = ["-d", "-i", str(compressed_paths[0]), "-o"]
         decompress_args.extend(str(path) for path in decompressed_paths)
     else:
@@ -269,6 +335,25 @@ def run_benchmark(
         compress_steps=compress_steps,
         decompress_steps=decompress_steps,
     )
+
+
+def run_and_store(
+    label: str,
+    runner_prefix: list[str],
+    *,
+    require_spring2: bool = False,
+    require_legacy: bool = False,
+) -> BenchmarkResult:
+    """Run one labeled benchmark, persist the JSON result, and return it."""
+
+    if require_spring2:
+        ensure_spring_binary(spring_bin())
+    if require_legacy:
+        runner_prefix = ensure_legacy_spring_prefix()
+    input_paths, max_read_length = prepare_inputs()
+    result = run_benchmark(label, runner_prefix, input_paths, max_read_length)
+    save_result(label, result)
+    return result
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -374,8 +459,8 @@ def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
                 order.append(name)
         return order
 
-    memory_label = "SPRING2 (memory)"
-    v1_label = "Spring v1"
+    memory_label = benchmark_display_name(LABEL_MEMORY)
+    legacy_label = benchmark_display_name(LABEL_LEGACY)
 
     def build_rows(key: str) -> list[tuple[str, ...]]:
         stage_names = collect_stage_order(key)
@@ -390,27 +475,27 @@ def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
                     by_label[str(result["label"])] = value
                 cells.append("-" if value is None else f"{value:.0f}")
             memory_seconds = by_label.get(memory_label)
-            v1_seconds = by_label.get(v1_label)
+            legacy_seconds = by_label.get(legacy_label)
             if (
                 memory_seconds is not None
-                and v1_seconds is not None
+                and legacy_seconds is not None
                 and not stage.startswith("TOTAL")
             ):
-                cells.append(f"{memory_seconds - v1_seconds:+.0f}")
+                cells.append(f"{memory_seconds - legacy_seconds:+.0f}")
             else:
                 cells.append("-")
             rows.append(tuple(cells))
         return rows
 
     tool_headers = tuple(str(result["label"]) for result in results)
-    headers = ("Stage", *tool_headers, "Δ mem-v1")
+    headers = ("Stage", *tool_headers, "Δ mem-legacy")
     _print_aligned_table(
-        "Compression stage timings (seconds; SPRING2 -v / Spring v1 defaults)",
+        "Compression stage timings (seconds; SPRING2 -v / Legacy SPRING defaults)",
         headers,
         build_rows("compress_steps"),
     )
     _print_aligned_table(
-        "Decompression stage timings (seconds; SPRING2 -v / Spring v1 defaults)",
+        "Decompression stage timings (seconds; SPRING2 -v / Legacy SPRING defaults)",
         headers,
         build_rows("decompress_steps"),
     )
@@ -418,36 +503,3 @@ def print_stage_timing_tables(results: list[BenchmarkResult]) -> None:
         "  Note: SPRING2 step clocks are whole seconds; quiet progress bars are"
     )
     print_flushed("  replaced by -v step logs here so stage costs are visible in CI.")
-
-
-def main() -> int:
-    """Run all comparison benchmark variants and print a final summary."""
-
-    input_1, input_2 = ensure_inputs()
-    ensure_spring_binary(spring_bin())
-    spring_v1_prefix = ensure_spring_v1_prefix()
-    input_paths = [input_1] + ([input_2] if input_2 is not None else [])
-    max_read_length = detect_max_read_length(input_1)
-    print_flushed(
-        f"Comparison inputs: {', '.join(path.name for path in input_paths)} "
-        f"(max read length {max_read_length})"
-    )
-
-    current_memory = run_benchmark(
-        "current_memory", [str(spring_bin())], input_paths, max_read_length
-    )
-    current_disk = run_benchmark(
-        "current_disk", [str(spring_bin())], input_paths, max_read_length
-    )
-    spring_v1 = run_benchmark(
-        "spring_v1", spring_v1_prefix, input_paths, max_read_length
-    )
-
-    all_results = [current_memory, current_disk, spring_v1]
-    print_comparison_table(all_results)
-    print_stage_timing_tables(all_results)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

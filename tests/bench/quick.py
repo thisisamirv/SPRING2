@@ -8,7 +8,7 @@ import os
 import pathlib
 import shutil
 
-from bench_common import (
+from helpers import (
     ROOT_DIR,
     default_preview_binary,
     default_spring_binary,
