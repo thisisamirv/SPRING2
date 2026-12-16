@@ -5,10 +5,14 @@
 #include "io_utils.h"
 #include "preprocess_artifacts.h"
 #include "progress.h"
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -60,17 +64,18 @@ TEST_CASE("append_encoded_dna_bits rejects oversized reads") {
 }
 
 TEST_CASE("build_raw_string_block_bytes rejects length past string size") {
-  std::string values[1] = {"ACGT"};
-  uint32_t lengths[1] = {8};
-  CHECK_THROWS_AS(build_raw_string_block_bytes(values, 1, lengths),
-                  std::runtime_error);
+  std::array<std::string, 1> values{"ACGT"};
+  std::array<uint32_t, 1> lengths{8};
+  CHECK_THROWS_AS(
+      build_raw_string_block_bytes(values.data(), 1, lengths.data()),
+      std::runtime_error);
 }
 
 TEST_CASE("build_raw_string_block_bytes copies prefix by length") {
-  std::string values[2] = {"ACGTAAAA", "TT"};
-  uint32_t lengths[2] = {4, 2};
+  std::array<std::string, 2> values{"ACGTAAAA", "TT"};
+  std::array<uint32_t, 2> lengths{4, 2};
   const std::vector<char> bytes =
-      build_raw_string_block_bytes(values, 2, lengths);
+      build_raw_string_block_bytes(values.data(), 2, lengths.data());
   CHECK(std::string(bytes.begin(), bytes.end()) == "ACGTTT");
 }
 
@@ -87,9 +92,14 @@ public:
     std::filesystem::current_path(path);
   }
 
+  scoped_current_path(const scoped_current_path &) = delete;
+  auto operator=(const scoped_current_path &) -> scoped_current_path & = delete;
+  scoped_current_path(scoped_current_path &&) = delete;
+  auto operator=(scoped_current_path &&) -> scoped_current_path & = delete;
+
   ~scoped_current_path() {
-    std::error_code ec;
-    std::filesystem::current_path(original_path_, ec);
+    std::error_code error_code;
+    std::filesystem::current_path(original_path_, error_code);
   }
 
 private:
@@ -98,13 +108,23 @@ private:
 
 class stream_redirect {
 public:
-  explicit stream_redirect(std::ostream &stream) : stream_(stream) {
-    original_buffer_ = stream_.rdbuf(buffer_.rdbuf());
+  explicit stream_redirect(std::ostream &stream)
+      : stream_(stream), original_buffer_(stream_.rdbuf(buffer_.rdbuf())) {}
+
+  stream_redirect(const stream_redirect &) = delete;
+  auto operator=(const stream_redirect &) -> stream_redirect & = delete;
+  stream_redirect(stream_redirect &&) = delete;
+  auto operator=(stream_redirect &&) -> stream_redirect & = delete;
+
+  ~stream_redirect() {
+    try {
+      stream_.rdbuf(original_buffer_);
+    } catch (const std::ios_base::failure &failure) {
+      static_cast<void>(failure.what());
+    }
   }
 
-  ~stream_redirect() { stream_.rdbuf(original_buffer_); }
-
-  [[nodiscard]] std::string str() const { return buffer_.str(); }
+  [[nodiscard]] auto str() const -> std::string { return buffer_.str(); }
 
 private:
   std::ostream &stream_;
@@ -112,7 +132,7 @@ private:
   std::streambuf *original_buffer_ = nullptr;
 };
 
-std::filesystem::path make_test_directory() {
+auto make_test_directory() -> std::filesystem::path {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto path = std::filesystem::temp_directory_path() /
                     ("spring2-gzip-progress-" + std::to_string(tick));
@@ -120,7 +140,8 @@ std::filesystem::path make_test_directory() {
   return path;
 }
 
-void write_gzip_fastq(const std::filesystem::path &path, int read_count) {
+auto write_gzip_fastq(const std::filesystem::path &path, int read_count)
+    -> void {
   gzip_ostream output(path.string(), 1);
   REQUIRE(output.is_open());
 
@@ -139,7 +160,7 @@ void write_gzip_fastq(const std::filesystem::path &path, int read_count) {
   output.close();
 }
 
-compression_params make_test_params() {
+auto make_test_params() -> compression_params {
   compression_params cp{};
   cp.encoding.paired_end = false;
   cp.encoding.preserve_order = false;
@@ -166,14 +187,15 @@ compression_params make_test_params() {
   return cp;
 }
 
-std::vector<int> extract_percentages(const std::string &progress_output) {
+auto extract_percentages(const std::string &progress_output)
+    -> std::vector<int> {
   std::vector<int> percentages;
   size_t pos = 0;
   while ((pos = progress_output.find('%', pos)) != std::string::npos) {
     size_t start = pos;
-    while (start > 0 && ((progress_output[start - 1] >= '0' &&
-                          progress_output[start - 1] <= '9') ||
-                         progress_output[start - 1] == '-')) {
+    while (start > 0 && ((progress_output.at(start - 1) >= '0' &&
+                          progress_output.at(start - 1) <= '9') ||
+                         progress_output.at(start - 1) == '-')) {
       --start;
     }
 
@@ -194,7 +216,7 @@ TEST_CASE("Preprocess gzip progress stays within bounds") {
   std::vector<int> percentages;
   {
     const scoped_current_path cwd_guard(test_dir);
-    stream_redirect captured_stdout(std::cout);
+    const stream_redirect captured_stdout(std::cout);
 
     compression_params cp = make_test_params();
     ProgressBar progress(true);
@@ -220,10 +242,14 @@ TEST_CASE("extract_gzip_detailed_info copies flg/mtime/xfl/os from header") {
   const std::filesystem::path gzip_path = test_dir / "probe.fastq.gz";
   write_gzip_fastq(gzip_path, 1);
 
-  unsigned char header[10] = {};
+  std::array<unsigned char, 10> header{};
   {
+    std::array<char, header.size()> header_bytes{};
     std::ifstream raw(gzip_path, std::ios::binary);
-    REQUIRE(static_cast<bool>(raw.read(reinterpret_cast<char *>(header), 10)));
+    REQUIRE(static_cast<bool>(
+        raw.read(header_bytes.data(),
+                 static_cast<std::streamsize>(header_bytes.size()))));
+    std::memcpy(header.data(), header_bytes.data(), header.size());
   }
 
   bool is_gzipped = false;
@@ -244,13 +270,13 @@ TEST_CASE("extract_gzip_detailed_info copies flg/mtime/xfl/os from header") {
 
   REQUIRE(is_gzipped);
   CHECK(member_count >= 1);
-  CHECK(flg == header[3]);
-  CHECK(xfl == header[8]);
-  CHECK(os == header[9]);
-  const uint32_t expected_mtime = static_cast<uint32_t>(header[4]) |
-                                  (static_cast<uint32_t>(header[5]) << 8) |
-                                  (static_cast<uint32_t>(header[6]) << 16) |
-                                  (static_cast<uint32_t>(header[7]) << 24);
+  CHECK(flg == header.at(3));
+  CHECK(xfl == header.at(8));
+  CHECK(os == header.at(9));
+  const uint32_t expected_mtime = static_cast<uint32_t>(header.at(4)) |
+                                  (static_cast<uint32_t>(header.at(5)) << 8U) |
+                                  (static_cast<uint32_t>(header.at(6)) << 16U) |
+                                  (static_cast<uint32_t>(header.at(7)) << 24U);
   CHECK(mtime == expected_mtime);
 
   std::filesystem::remove_all(test_dir);

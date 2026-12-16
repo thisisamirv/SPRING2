@@ -1,6 +1,7 @@
 // Merged unit tests. Sources: common_io_hardening_unit_tests.cpp,
 // dna_parse_unit_tests.cpp
 #include "../../src/common/bgzf.h"
+#include "../../src/common/bounded_access.h"
 #include "../../src/common/bundle_manifest.h"
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
@@ -10,10 +11,13 @@
 #include "parse_utils.h"
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -27,7 +31,7 @@ using namespace spring;
 
 namespace {
 
-std::filesystem::path make_test_directory(const char *tag) {
+auto make_test_directory(const char *tag) -> std::filesystem::path {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
   // Build with append (not operator+) to avoid a GCC 14 -Warray-bounds false
   // positive on SSO string temporaries under -Werror.
@@ -43,8 +47,10 @@ std::filesystem::path make_test_directory(const char *tag) {
 } // namespace
 
 TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
-  const std::vector<char> input = {'A', 'C', 'G', 'T', 'A', 'C', 'G', 'T',
-                                   'N', 'N', 'A', 'A', 'C', 'C', 'G', 'G'};
+  const std::vector<char> input = {
+      'A', 'C', 'G', 'T', 'A', 'C', 'G', 'T',
+      'N', 'N', 'A', 'A', 'C', 'C', 'G', 'G',
+  };
   const std::vector<char> compressed = bsc_compress_bytes(input);
   REQUIRE_FALSE(compressed.empty());
   const std::vector<char> restored = bsc_decompress_bytes(compressed);
@@ -52,10 +58,11 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
 }
 
 TEST_CASE("FASTA layout round-trips blank and wrap segments") {
+  constexpr uint32_t kWrapWidth = 100;
   FastaLineSegments segments = {
-      {100},         // trivial single line
-      {100, 0, 100}, // blank between wraps
-      {0},           // empty record
+      {kWrapWidth},
+      {kWrapWidth, 0, kWrapWidth},
+      {0},
   };
   const auto bytes = build_fasta_layout_block_bytes(segments, 0, 3);
   REQUIRE_FALSE(bytes.empty());
@@ -66,44 +73,44 @@ TEST_CASE("FASTA layout round-trips blank and wrap segments") {
       std::string_view(restored_bytes.data(), restored_bytes.size()), decoded,
       3);
   REQUIRE(decoded.size() == 3);
-  CHECK(decoded[0] == segments[0]);
-  CHECK(decoded[1] == segments[1]);
-  CHECK(decoded[2] == segments[2]);
-  CHECK(fasta_line_segments_are_trivial(decoded[0], 100));
-  CHECK_FALSE(fasta_line_segments_are_trivial(decoded[1], 200));
-  CHECK(fasta_line_segments_are_trivial(decoded[2], 0));
+  CHECK(decoded.at(0) == segments.at(0));
+  CHECK(decoded.at(1) == segments.at(1));
+  CHECK(decoded.at(2) == segments.at(2));
+  CHECK(fasta_line_segments_are_trivial(decoded.at(0), kWrapWidth));
+  CHECK_FALSE(fasta_line_segments_are_trivial(decoded.at(1), 200));
+  CHECK(fasta_line_segments_are_trivial(decoded.at(2), 0));
 }
 
 TEST_CASE("safe_bsc_str_array_decompress accepts trailing empty strings") {
-  std::string values[3] = {"abc", "de", ""};
-  uint32_t lengths[3] = {3, 2, 0};
+  std::array<std::string, 3> values{"abc", "de", ""};
+  std::array<uint32_t, 3> lengths{3, 2, 0};
   const std::vector<char> compressed =
-      bsc_str_array_compress_bytes(values, 3, lengths);
+      bsc_str_array_compress_bytes(values.data(), 3, lengths.data());
   REQUIRE_FALSE(compressed.empty());
 
-  std::string decoded[3];
-  uint32_t decoded_lengths[3] = {3, 2, 0};
+  std::array<std::string, 3> decoded;
+  std::array<uint32_t, 3> decoded_lengths{3, 2, 0};
   CHECK_NOTHROW(safe_bsc_str_array_decompress_bytes(
       std::string_view(compressed.data(), compressed.size()), "test-trailing",
-      decoded, 3, decoded_lengths));
-  CHECK(decoded[0] == "abc");
-  CHECK(decoded[1] == "de");
-  CHECK(decoded[2].empty());
+      decoded.data(), 3, decoded_lengths.data()));
+  CHECK(decoded.at(0) == "abc");
+  CHECK(decoded.at(1) == "de");
+  CHECK(decoded.at(2).empty());
 }
 
 TEST_CASE("safe_bsc_str_array_decompress accepts all-empty payload") {
-  std::string values[2] = {"", ""};
-  uint32_t lengths[2] = {0, 0};
+  std::array<std::string, 2> values{"", ""};
+  std::array<uint32_t, 2> lengths{0, 0};
   const std::vector<char> compressed =
-      bsc_str_array_compress_bytes(values, 2, lengths);
+      bsc_str_array_compress_bytes(values.data(), 2, lengths.data());
   // All-empty may compress to header-only / empty payload.
-  std::string decoded[2];
-  uint32_t decoded_lengths[2] = {0, 0};
+  std::array<std::string, 2> decoded;
+  std::array<uint32_t, 2> decoded_lengths{0, 0};
   CHECK_NOTHROW(safe_bsc_str_array_decompress_bytes(
       std::string_view(compressed.data(), compressed.size()), "test-all-empty",
-      decoded, 2, decoded_lengths));
-  CHECK(decoded[0].empty());
-  CHECK(decoded[1].empty());
+      decoded.data(), 2, decoded_lengths.data()));
+  CHECK(decoded.at(0).empty());
+  CHECK(decoded.at(1).empty());
 }
 
 TEST_CASE("compress_id_block_bytes rejects more than 255 token pairs") {
@@ -113,19 +120,20 @@ TEST_CASE("compress_id_block_bytes rejects more than 255 token pairs") {
     id.push_back('a');
     id.push_back('!');
   }
-  std::string ids[1] = {id};
-  CHECK_THROWS_AS(compress_id_block_bytes(ids, 1, false), std::runtime_error);
+  std::array<std::string, 1> ids{id};
+  CHECK_THROWS_AS(compress_id_block_bytes(ids.data(), 1, false),
+                  std::runtime_error);
 }
 
 TEST_CASE("extract_gzip_detailed_info counts concatenated gzip members") {
   const auto dir = make_test_directory("members");
   const auto path = dir / "concat.fastq.gz";
   {
-    const std::string a = gzip_compress_string("@a\nACGT\n+\nIIII\n", 1);
-    const std::string b = gzip_compress_string("@b\nTGCA\n+\nIIII\n", 1);
+    const std::string member_a = gzip_compress_string("@a\nACGT\n+\nIIII\n", 1);
+    const std::string member_b = gzip_compress_string("@b\nTGCA\n+\nIIII\n", 1);
     std::ofstream out(path, std::ios::binary);
-    out.write(a.data(), static_cast<std::streamsize>(a.size()));
-    out.write(b.data(), static_cast<std::streamsize>(b.size()));
+    out.write(member_a.data(), static_cast<std::streamsize>(member_a.size()));
+    out.write(member_b.data(), static_cast<std::streamsize>(member_b.size()));
   }
 
   bool is_gzipped = false;
@@ -152,57 +160,57 @@ TEST_CASE("extract_gzip_detailed_info counts concatenated gzip members") {
 TEST_CASE("quality binning tables cover full uint8_t range") {
   std::array<char, 256> illumina{};
   generate_illumina_binning_table(illumina.data());
-  CHECK(illumina[127] == static_cast<char>(33 + 40));
-  CHECK(illumina[255] == static_cast<char>(33 + 40));
+  CHECK(illumina.at(127) == static_cast<char>(33 + 40));
+  CHECK(illumina.at(255) == static_cast<char>(33 + 40));
 
   std::array<char, 256> binary{};
   generate_binary_binning_table(binary.data(), 20, 40, 2);
-  CHECK(binary[0] == static_cast<char>(33 + 2));
-  CHECK(binary[255] == static_cast<char>(33 + 40));
+  CHECK(binary.at(0) == static_cast<char>(33 + 2));
+  CHECK(binary.at(255) == static_cast<char>(33 + 40));
 }
 
 TEST_CASE("bgzf_eof_block is 28 bytes with BSIZE 27") {
   const std::string eof = bgzf_eof_block();
   REQUIRE(eof.size() == 28);
-  CHECK(static_cast<unsigned char>(eof[0]) == 0x1f);
-  CHECK(static_cast<unsigned char>(eof[1]) == 0x8b);
-  CHECK(static_cast<unsigned char>(eof[16]) == 0x1b);
-  CHECK(static_cast<unsigned char>(eof[17]) == 0x00);
+  CHECK(static_cast<unsigned char>(eof.at(0)) == 0x1f);
+  CHECK(static_cast<unsigned char>(eof.at(1)) == 0x8b);
+  CHECK(static_cast<unsigned char>(eof.at(16)) == 0x1b);
+  CHECK(static_cast<unsigned char>(eof.at(17)) == 0x00);
 }
 
 TEST_CASE("read_fastq_block concatenates wrapped FASTA sequences") {
   std::istringstream input(">r1\nACGT\nTGCA\n>r2\nAA\n");
-  std::string ids[2];
-  std::string reads[2];
-  uint32_t lengths[2] = {0, 0};
-  uint8_t contains_n[2] = {0, 0};
-  const uint32_t count =
-      read_fastq_block(&input, ids, reads, nullptr, 2, true, lengths,
-                       contains_n, nullptr, nullptr, nullptr, false, nullptr);
+  std::array<std::string, 2> ids;
+  std::array<std::string, 2> reads;
+  std::array<uint32_t, 2> lengths{0, 0};
+  std::array<uint8_t, 2> contains_n{0, 0};
+  const uint32_t count = read_fastq_block(
+      &input, ids.data(), reads.data(), nullptr, 2, true, lengths.data(),
+      contains_n.data(), nullptr, nullptr, nullptr, false, nullptr);
   REQUIRE(count == 2);
-  CHECK(ids[0] == ">r1");
-  CHECK(reads[0] == "ACGTTGCA");
-  CHECK(lengths[0] == 8);
-  CHECK(ids[1] == ">r2");
-  CHECK(reads[1] == "AA");
-  CHECK(lengths[1] == 2);
+  CHECK(ids.at(0) == ">r1");
+  CHECK(reads.at(0) == "ACGTTGCA");
+  CHECK(lengths.at(0) == 8);
+  CHECK(ids.at(1) == ">r2");
+  CHECK(reads.at(1) == "AA");
+  CHECK(lengths.at(1) == 2);
 }
 
 TEST_CASE("read_fastq_block keeps quality-less @ FASTA two-line records") {
   std::istringstream input("@r1\nACGT\n@r2\nTTAA\n");
-  std::string ids[2];
-  std::string reads[2];
-  uint32_t lengths[2] = {0, 0};
-  const uint32_t count =
-      read_fastq_block(&input, ids, reads, nullptr, 2, true, lengths, nullptr,
-                       nullptr, nullptr, nullptr, false, nullptr);
+  std::array<std::string, 2> ids;
+  std::array<std::string, 2> reads;
+  std::array<uint32_t, 2> lengths{0, 0};
+  const uint32_t count = read_fastq_block(
+      &input, ids.data(), reads.data(), nullptr, 2, true, lengths.data(),
+      nullptr, nullptr, nullptr, nullptr, false, nullptr);
   REQUIRE(count == 2);
-  CHECK(ids[0] == "@r1");
-  CHECK(reads[0] == "ACGT");
-  CHECK(lengths[0] == 4);
-  CHECK(ids[1] == "@r2");
-  CHECK(reads[1] == "TTAA");
-  CHECK(lengths[1] == 4);
+  CHECK(ids.at(0) == "@r1");
+  CHECK(reads.at(0) == "ACGT");
+  CHECK(lengths.at(0) == 4);
+  CHECK(ids.at(1) == "@r2");
+  CHECK(reads.at(1) == "TTAA");
+  CHECK(lengths.at(1) == 4);
 }
 
 TEST_CASE("bundle_manifest rejects trailing junk in alias CRC fields") {
@@ -275,8 +283,12 @@ TEST_CASE("Testing integer parsing") {
 }
 
 TEST_CASE("Testing double parsing") {
-  CHECK(parse_double_or_throw("1.23", "err") == doctest::Approx(1.23));
-  CHECK(parse_double_or_throw("-4.56", "err") == doctest::Approx(-4.56));
+  constexpr double kParsedPositive = 1.23;
+  constexpr double kParsedNegative = 4.56;
+  CHECK(parse_double_or_throw("1.23", "err") ==
+        doctest::Approx(kParsedPositive));
+  CHECK(parse_double_or_throw("-4.56", "err") ==
+        doctest::Approx(-kParsedNegative));
   CHECK_THROWS_AS(parse_double_or_throw("abc", "err"), std::runtime_error);
 }
 
@@ -295,51 +307,55 @@ TEST_CASE("format_uint_with_commas groups thousands") {
 }
 
 TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
-  constexpr size_t N = 256;
-  std::bitset<N> ref;
-  std::bitset<N> read;
-  std::bitset<N> mask;
-  for (size_t i = 0; i < 200; ++i) {
-    mask[i] = true;
+  constexpr size_t kMaskBits = 256;
+  constexpr size_t kMaskWidth = 200;
+  constexpr size_t kMaskedDiffA = 50;
+  constexpr size_t kMaskedDiffB = 100;
+  constexpr size_t kUnmaskedDiff = 220;
+  std::bitset<kMaskBits> ref;
+  std::bitset<kMaskBits> read;
+  std::bitset<kMaskBits> mask;
+  for (size_t bit_index = 0; bit_index < kMaskWidth; ++bit_index) {
+    spring::at(mask, bit_index) = true;
   }
   // Differ in 3 masked positions and 1 unmasked (ignored).
-  ref[10] = 1;
-  read[10] = 0;
-  ref[50] = 1;
-  read[50] = 0;
-  ref[100] = 1;
-  read[100] = 0;
-  ref[220] = 1; // outside mask
-  read[220] = 0;
+  spring::at(ref, 10) = true;
+  spring::at(read, 10) = false;
+  spring::at(ref, kMaskedDiffA) = true;
+  spring::at(read, kMaskedDiffA) = false;
+  spring::at(ref, kMaskedDiffB) = true;
+  spring::at(read, kMaskedDiffB) = false;
+  spring::at(ref, kUnmaskedDiff) = true;
+  spring::at(read, kUnmaskedDiff) = false;
   const size_t limb = detail::masked_hamming_dna(ref, read, mask);
   const size_t classic = ((ref ^ read) & mask).count();
   CHECK(limb == classic);
   CHECK(limb == 3);
 
-  uint64_t limbs[detail::bitset_limb_count<N>()];
-  detail::load_bitset_limbs(mask, limbs);
-  CHECK(detail::popcount_limbs<detail::bitset_limb_count<N>()>(limbs) ==
-        mask.count());
+  std::array<uint64_t, detail::bitset_limb_count<kMaskBits>()> limbs{};
+  detail::load_bitset_limbs(mask, limbs.data());
+  CHECK(detail::popcount_limbs<detail::bitset_limb_count<kMaskBits>()>(
+            limbs.data()) == mask.count());
 }
 
 TEST_CASE("first_hamming_accept picks earliest below threshold") {
-  const size_t hamm[] = {9, 5, 3, 4};
-  CHECK(detail::first_hamming_accept(hamm, 4, 4) == 2);
-  CHECK(detail::first_hamming_accept(hamm, 4, 2) == 4);
+  const std::array<size_t, 4> hamm{9, 5, 3, 4};
+  CHECK(detail::first_hamming_accept(hamm.data(), hamm.size(), 4) == 2);
+  CHECK(detail::first_hamming_accept(hamm.data(), hamm.size(), 2) == 4);
 }
 
 TEST_CASE("parallel_for visits every index exactly once") {
   CHECK(default_parallel_thread_count() >= 1);
-  constexpr int64_t n = 1000;
-  std::vector<std::atomic<int>> hits(static_cast<size_t>(n));
+  constexpr int64_t index_count = 1000;
+  std::vector<std::atomic<int>> hits(static_cast<size_t>(index_count));
   for (auto &hit : hits) {
     hit.store(0, std::memory_order_relaxed);
   }
-  parallel_for(0, n, 4, [&](int64_t index) {
-    hits[static_cast<size_t>(index)].fetch_add(1, std::memory_order_relaxed);
+  parallel_for(0, index_count, 4, [&](int64_t index) {
+    hits.at(static_cast<size_t>(index)).fetch_add(1, std::memory_order_relaxed);
   });
-  for (int64_t index = 0; index < n; ++index) {
-    CHECK(hits[static_cast<size_t>(index)].load() == 1);
+  for (int64_t index = 0; index < index_count; ++index) {
+    CHECK(hits.at(static_cast<size_t>(index)).load() == 1);
   }
 }
 
@@ -361,19 +377,20 @@ TEST_CASE("parallel_for propagates worker exceptions") {
 }
 
 TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
-  constexpr int64_t n = 20000;
+  constexpr int64_t index_count = 20000;
   std::atomic<int> max_seen{0};
   std::atomic<int> active{0};
   {
     const ScopedParallelThreadBudget budget(2);
     CHECK(ScopedParallelThreadBudget::current() == 2);
-    parallel_for(0, n, [&](int64_t) {
+    parallel_for(0, index_count, [&](int64_t) {
       const int now = active.fetch_add(1, std::memory_order_relaxed) + 1;
       int prev = max_seen.load(std::memory_order_relaxed);
       while (now > prev && !max_seen.compare_exchange_weak(
                                prev, now, std::memory_order_relaxed)) {
       }
-      std::this_thread::sleep_for(std::chrono::microseconds(50));
+      constexpr int kWorkerPauseUs = 50;
+      std::this_thread::sleep_for(std::chrono::microseconds(kWorkerPauseUs));
       active.fetch_sub(1, std::memory_order_relaxed);
     });
   }
@@ -387,7 +404,9 @@ TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
 TEST_CASE("parallel_for grain size falls back to serial for tiny ranges") {
   int sum = 0;
   // Below default grain (4096): two-arg overload must run serially.
-  parallel_for(0, 100, [&](int64_t index) { sum += static_cast<int>(index); });
+  constexpr int64_t kTinyRange = 100;
+  parallel_for(0, kTinyRange,
+               [&](int64_t index) { sum += static_cast<int>(index); });
   CHECK(sum == 4950);
 }
 

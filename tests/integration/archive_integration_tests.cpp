@@ -1,17 +1,24 @@
 // Merged archive / compat / grouped integration tests.
 #include "common/fs_utils.h"
 #include "common/io_utils.h"
+#include "common/progress.h"
+#include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include "workflow/archive_preview.h"
 #include "workflow/workflow_api.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iostream>
+#include <iterator>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // --- from archive_integration_tests.cpp ---
@@ -22,24 +29,27 @@ using namespace integration_test_support;
 
 namespace {
 
+constexpr int kIntegrityRecords = 100;
+
 TEST_CASE("Archive Integrity Verification Test") {
-  std::string test_dir = "integrity_test_tmp";
+  const std::string test_dir = "integrity_test_tmp";
   fs::create_directories(test_dir);
 
-  std::string input_fastq = test_dir + "/input.fastq";
-  std::string archive_sp = test_dir + "/test.sp";
+  const std::string input_fastq = test_dir + "/input.fastq";
+  const std::string archive_sp = test_dir + "/test.sp";
 
-  create_dummy_fastq(input_fastq, 100);
+  create_dummy_fastq(input_fastq, kIntegrityRecords);
 
-  std::string compress_cmd = spring_exe() + " -c -a --R1 " + q(input_fastq) +
-                             " -o " + q(archive_sp) + " -t 1";
+  const std::string compress_cmd = spring_exe() + " -c -a --R1 " +
+                                   q(input_fastq) + " -o " + q(archive_sp) +
+                                   " -t 1";
   run_spring(compress_cmd);
 
   const std::string spring2_path = spring_exe();
-  std::string audit_cmd = spring2_path + " -p -a " + q(archive_sp);
+  const std::string audit_cmd = spring2_path + " -p -a " + q(archive_sp);
   run_spring(audit_cmd);
 
-  std::string corrupt_dir = test_dir + "/corrupt_work";
+  const std::string corrupt_dir = test_dir + "/corrupt_work";
   fs::create_directories(corrupt_dir);
   REQUIRE(system_status("tar -xf " + q(archive_sp) + " -C " + q(corrupt_dir)) ==
           0);
@@ -50,24 +60,25 @@ TEST_CASE("Archive Integrity Verification Test") {
   REQUIRE(cp_size > 16);
   fs::resize_file(cp_path, cp_size / 2);
 
-  std::string corrupted_sp = test_dir + "/corrupted.sp";
+  const std::string corrupted_sp = test_dir + "/corrupted.sp";
   // Relative archive path: GNU tar treats "D:/..." as a remote host on Windows.
-  std::string retar_cmd =
+  const std::string retar_cmd =
       "cd " + q(corrupt_dir) + " && tar -cf " + q("../corrupted.sp") + " *";
   REQUIRE(system_status(retar_cmd) == 0);
 
-  std::string audit_log = test_dir + "/corrupt_audit.log";
-  std::string audit_corrupt_cmd = spring2_path + " -p -a " + q(corrupted_sp) +
-                                  " > " + q(audit_log) + " 2>&1";
-  int ret = system_status(audit_corrupt_cmd);
+  const std::string audit_log = test_dir + "/corrupt_audit.log";
+  const std::string audit_corrupt_cmd = spring2_path + " -p -a " +
+                                        q(corrupted_sp) + " > " + q(audit_log) +
+                                        " 2>&1";
+  const int ret = system_status(audit_corrupt_cmd);
 
   bool audit_detected_corruption = (ret != 0);
   if (!audit_detected_corruption) {
     REQUIRE(fs::exists(audit_log));
     std::ifstream ifs(audit_log, std::ios::binary);
     REQUIRE(ifs.is_open());
-    std::string output((std::istreambuf_iterator<char>(ifs)),
-                       std::istreambuf_iterator<char>());
+    const std::string output((std::istreambuf_iterator<char>(ifs)),
+                             std::istreambuf_iterator<char>());
     REQUIRE(!output.empty());
     audit_detected_corruption =
         output.find("Original Input 1:  input.fastq") == std::string::npos;
@@ -91,10 +102,14 @@ TEST_CASE(
 
   fs::remove_all(test_dir);
   fs::create_directories(test_dir);
-  create_custom_fastq(input_fastq, 1000, false, false, 150);
+  constexpr int kLayoutRecords = 1000;
+  constexpr int kLayoutReadLength = 150;
+  create_custom_fastq(input_fastq, kLayoutRecords, false, false,
+                      kLayoutReadLength);
   run_spring(spring_exe() + " -c --R1 " + q(input_fastq) + " -o " +
              q(archive_path) + " -t 4 --assay dna -q lossless");
-  create_custom_fastq(long_input_fastq, 128, false, false, 700);
+  constexpr int kLongReadLength = 700;
+  create_custom_fastq(long_input_fastq, 128, false, false, kLongReadLength);
   run_spring(spring_exe() + " -c --R1 " + q(long_input_fastq) + " -o " +
              long_archive_path + " -t 4 --assay dna -q lossless");
 
@@ -145,7 +160,8 @@ TEST_CASE("Corrupt long-read archive reports a normal decompression error") {
   const std::string output_fastq = test_dir + "/restored.fastq";
   const std::string decompress_log = test_dir + "/decompress.log";
 
-  create_custom_fastq(input_fastq, 128, false, false, 700);
+  constexpr int kCorruptLongReadLength = 700;
+  create_custom_fastq(input_fastq, 128, false, false, kCorruptLongReadLength);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -189,7 +205,8 @@ TEST_CASE("Preview and SpringReader reject truncated metadata") {
   const std::string corrupted_archive = test_dir + "/corrupted.sp";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_dummy_fastq(input_fastq, 200);
+  constexpr int kTruncatedMetadataRecords = 200;
+  create_dummy_fastq(input_fastq, kTruncatedMetadataRecords);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -231,8 +248,9 @@ TEST_CASE("Decompression rejects colliding output paths") {
   const std::string duplicate_log = test_dir + "/duplicate.log";
   const std::string overwrite_log = test_dir + "/overwrite.log";
 
-  create_dummy_fastq(r1_fastq, 180);
-  create_dummy_fastq(r2_fastq, 180);
+  constexpr int kCollisionRecords = 180;
+  create_dummy_fastq(r1_fastq, kCollisionRecords);
+  create_dummy_fastq(r2_fastq, kCollisionRecords);
 
   run_spring(spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
              " -o " + q(paired_archive) + " -t 1");
@@ -259,7 +277,8 @@ TEST_CASE("Compression rejects archive paths that overwrite inputs") {
   const std::string input_fastq = test_dir + "/input.fastq";
   const std::string collision_log = test_dir + "/collision.log";
 
-  create_dummy_fastq(input_fastq, 160);
+  constexpr int kOverwriteRecords = 160;
+  create_dummy_fastq(input_fastq, kOverwriteRecords);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(input_fastq) + " -t 1 > " +
@@ -283,13 +302,23 @@ using namespace integration_test_support;
 
 namespace {
 
-struct CoutCapture {
+class CoutCapture {
+public:
   explicit CoutCapture(std::ostream &sink)
       : previous_(std::cout.rdbuf(sink.rdbuf())) {}
-  ~CoutCapture() { std::cout.rdbuf(previous_); }
+  ~CoutCapture() noexcept {
+    try {
+      std::cout.rdbuf(previous_);
+    } catch (...) {
+      previous_ = nullptr;
+    }
+  }
   CoutCapture(const CoutCapture &) = delete;
-  CoutCapture &operator=(const CoutCapture &) = delete;
+  auto operator=(const CoutCapture &) -> CoutCapture & = delete;
+  CoutCapture(CoutCapture &&) = delete;
+  auto operator=(CoutCapture &&) -> CoutCapture & = delete;
 
+private:
   std::streambuf *previous_;
 };
 
@@ -308,7 +337,7 @@ struct CompatFixture {
   std::string expected_assay;
 };
 
-std::string data_root() {
+auto data_root() -> std::string {
 #ifdef INTEGRATION_TEST_ASSET_DIR
   return fs::path(INTEGRATION_TEST_ASSET_DIR).generic_string();
 #else
@@ -316,35 +345,35 @@ std::string data_root() {
 #endif
 }
 
-std::string asset_path(const std::string &relative) {
+auto asset_path(const std::string &relative) -> std::string {
   return (fs::path(data_root()) / relative).generic_string();
 }
 
-std::string normalize_newlines(std::string text) {
+auto normalize_newlines(std::string text) -> std::string {
   std::erase(text, '\r');
   return text;
 }
 
-std::string normalize_record_id(std::string text) {
+auto normalize_record_id(std::string text) -> std::string {
   if (!text.empty() && (text.front() == '@' || text.front() == '>')) {
     text.erase(text.begin());
   }
   return text;
 }
 
-std::string trim(std::string value) {
+auto trim(std::string value) -> std::string {
   while (!value.empty() &&
-         std::isspace(static_cast<unsigned char>(value.front()))) {
+         std::isspace(static_cast<unsigned char>(value.front())) != 0) {
     value.erase(value.begin());
   }
   while (!value.empty() &&
-         std::isspace(static_cast<unsigned char>(value.back()))) {
+         std::isspace(static_cast<unsigned char>(value.back())) != 0) {
     value.pop_back();
   }
   return value;
 }
 
-std::vector<std::string> split(const std::string &value, char delim) {
+auto split(const std::string &value, char delim) -> std::vector<std::string> {
   std::vector<std::string> parts;
   std::string current;
   for (const char ch : value) {
@@ -359,13 +388,12 @@ std::vector<std::string> split(const std::string &value, char delim) {
   return parts;
 }
 
-bool has_check(const CompatFixture &fixture, const char *name) {
-  return std::find(fixture.checks.begin(), fixture.checks.end(), name) !=
-         fixture.checks.end();
+auto has_check(const CompatFixture &fixture, const char *name) -> bool {
+  return std::ranges::find(fixture.checks, name) != fixture.checks.end();
 }
 
-std::string load_reference_bytes(const std::string &relative_path,
-                                 const bool gzipped) {
+auto load_reference_bytes(const std::string &relative_path, const bool gzipped)
+    -> std::string {
   const std::string path = asset_path(relative_path);
   REQUIRE(fs::exists(path));
   if (gzipped) {
@@ -374,11 +402,13 @@ std::string load_reference_bytes(const std::string &relative_path,
   return normalize_newlines(read_file_binary(path));
 }
 
-std::string load_restored_bytes(const fs::path &path) {
+constexpr unsigned char kGzipId2 = 0x8B;
+
+auto load_restored_bytes(const fs::path &path) -> std::string {
   if (fs::exists(path)) {
     const std::string bytes = read_file_binary(path.generic_string());
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0x1f &&
-        static_cast<unsigned char>(bytes[1]) == 0x8b) {
+    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes.at(0)) == 0x1F &&
+        static_cast<unsigned char>(bytes.at(1)) == kGzipId2) {
       // decompress(..., unzip=false) may still emit gzip when the archive
       // recorded gzipped inputs; compare the inflated payload.
       return normalize_newlines(read_gzip_file_binary(path.generic_string()));
@@ -392,7 +422,7 @@ std::string load_restored_bytes(const fs::path &path) {
   return normalize_newlines(read_gzip_file_binary(gzip_path.generic_string()));
 }
 
-std::vector<CompatFixture> load_compat_manifest() {
+auto load_compat_manifest() -> std::vector<CompatFixture> {
   const fs::path manifest_path =
       fs::path(data_root()) / "compat" / "manifest.tsv";
   INFO("compat manifest=" << manifest_path.generic_string());
@@ -408,35 +438,35 @@ std::vector<CompatFixture> load_compat_manifest() {
     if (!line.empty() && line.back() == '\r') {
       line.pop_back();
     }
-    if (line.empty() || line[0] == '#') {
+    if (line.empty() || line.front() == '#') {
       continue;
     }
     if (!saw_header) {
       saw_header = true;
-      if (line.rfind("id\t", 0) == 0) {
+      if (line.starts_with("id\t")) {
         continue;
       }
     }
     const auto cols = split(line, '\t');
     REQUIRE_MESSAGE(cols.size() >= 12, "Bad manifest row: " << line);
     CompatFixture fixture;
-    fixture.id = trim(cols[0]);
-    fixture.kind = trim(cols[1]);
-    fixture.archive = trim(cols[2]);
-    fixture.expected_version = trim(cols[3]);
-    fixture.ref_r1 = trim(cols[4]);
-    fixture.ref_r2 = trim(cols[5]);
-    fixture.ref_r3 = trim(cols[6]);
-    fixture.ref_i1 = trim(cols[7]);
-    fixture.ref_i2 = trim(cols[8]);
-    fixture.refs_gzipped = trim(cols[9]) == "1";
-    for (std::string check : split(cols[10], ',')) {
+    fixture.id = trim(cols.at(0));
+    fixture.kind = trim(cols.at(1));
+    fixture.archive = trim(cols.at(2));
+    fixture.expected_version = trim(cols.at(3));
+    fixture.ref_r1 = trim(cols.at(4));
+    fixture.ref_r2 = trim(cols.at(5));
+    fixture.ref_r3 = trim(cols.at(6));
+    fixture.ref_i1 = trim(cols.at(7));
+    fixture.ref_i2 = trim(cols.at(8));
+    fixture.refs_gzipped = trim(cols.at(9)) == "1";
+    for (std::string check : split(cols.at(10), ',')) {
       check = trim(check);
       if (!check.empty()) {
         fixture.checks.push_back(check);
       }
     }
-    fixture.expected_assay = trim(cols[11]);
+    fixture.expected_assay = trim(cols.at(11));
     fixtures.push_back(std::move(fixture));
   }
   REQUIRE_FALSE(fixtures.empty());
@@ -549,7 +579,7 @@ void check_audit(const CompatFixture &fixture) {
   CHECK_NOTHROW(preview(archive_path, true));
 }
 
-bool next_fastq_record(std::istringstream &stream, ReadRecord &record) {
+auto next_fastq_record(std::istringstream &stream, ReadRecord &record) -> bool {
   std::string id_line;
   std::string plus_line;
   if (!std::getline(stream, id_line)) {
@@ -563,40 +593,34 @@ bool next_fastq_record(std::istringstream &stream, ReadRecord &record) {
   return true;
 }
 
-void check_reader(const CompatFixture &fixture) {
-  const std::string archive_path = asset_path(fixture.archive);
-  REQUIRE(fs::exists(archive_path));
-  SpringReader reader(archive_path, 1);
+void expect_fastq_record(const ReadRecord &actual, const ReadRecord &expected) {
+  CHECK(normalize_record_id(actual.id) == normalize_record_id(expected.id));
+  CHECK(actual.sequence == expected.sequence);
+  CHECK(actual.quality == expected.quality);
+}
 
-  if (!fixture.ref_r2.empty() && fixture.ref_r3.empty() &&
-      fixture.ref_i1.empty() && fixture.ref_i2.empty()) {
-    std::istringstream r1_stream(
-        load_reference_bytes(fixture.ref_r1, fixture.refs_gzipped));
-    std::istringstream r2_stream(
-        load_reference_bytes(fixture.ref_r2, fixture.refs_gzipped));
-    ReadRecord actual_r1;
-    ReadRecord actual_r2;
-    ReadRecord expected_r1;
-    ReadRecord expected_r2;
-    int count = 0;
-    while (reader.next(actual_r1, actual_r2)) {
-      REQUIRE(next_fastq_record(r1_stream, expected_r1));
-      REQUIRE(next_fastq_record(r2_stream, expected_r2));
-      CHECK(normalize_record_id(actual_r1.id) ==
-            normalize_record_id(expected_r1.id));
-      CHECK(actual_r1.sequence == expected_r1.sequence);
-      CHECK(actual_r1.quality == expected_r1.quality);
-      CHECK(normalize_record_id(actual_r2.id) ==
-            normalize_record_id(expected_r2.id));
-      CHECK(actual_r2.sequence == expected_r2.sequence);
-      CHECK(actual_r2.quality == expected_r2.quality);
-      ++count;
-    }
-    CHECK_MESSAGE(count > 0,
-                  "SpringReader produced no paired records for " << fixture.id);
-    return;
+void check_paired_reader(SpringReader &reader, const CompatFixture &fixture) {
+  std::istringstream r1_stream(
+      load_reference_bytes(fixture.ref_r1, fixture.refs_gzipped));
+  std::istringstream r2_stream(
+      load_reference_bytes(fixture.ref_r2, fixture.refs_gzipped));
+  ReadRecord actual_r1;
+  ReadRecord actual_r2;
+  ReadRecord expected_r1;
+  ReadRecord expected_r2;
+  int count = 0;
+  while (reader.next(actual_r1, actual_r2)) {
+    REQUIRE(next_fastq_record(r1_stream, expected_r1));
+    REQUIRE(next_fastq_record(r2_stream, expected_r2));
+    expect_fastq_record(actual_r1, expected_r1);
+    expect_fastq_record(actual_r2, expected_r2);
+    ++count;
   }
+  CHECK_MESSAGE(count > 0,
+                "SpringReader produced no paired records for " << fixture.id);
+}
 
+void check_single_reader(SpringReader &reader, const CompatFixture &fixture) {
   ReadRecord record;
   int record_count = 0;
   while (reader.next(record)) {
@@ -611,6 +635,20 @@ void check_reader(const CompatFixture &fixture) {
   }
   CHECK_MESSAGE(record_count > 0,
                 "SpringReader produced no records for " << fixture.id);
+}
+
+void check_reader(const CompatFixture &fixture) {
+  const std::string archive_path = asset_path(fixture.archive);
+  REQUIRE(fs::exists(archive_path));
+  SpringReader reader(archive_path, 1);
+
+  if (!fixture.ref_r2.empty() && fixture.ref_r3.empty() &&
+      fixture.ref_i1.empty() && fixture.ref_i2.empty()) {
+    check_paired_reader(reader, fixture);
+    return;
+  }
+
+  check_single_reader(reader, fixture);
 }
 
 } // namespace
@@ -662,10 +700,11 @@ TEST_CASE(
   const fs::path corrupted_archive_path =
       fs::absolute(fs::path(test_dir) / "grouped_corrupted.sp");
 
-  create_dummy_fastq(r1_fastq, 500);
-  create_dummy_fastq(r2_fastq, 500);
-  create_dummy_fastq(r3_fastq, 500);
-  create_dummy_fastq(i1_fastq, 500);
+  constexpr int kGroupedNoteRecords = 500;
+  create_dummy_fastq(r1_fastq, kGroupedNoteRecords);
+  create_dummy_fastq(r2_fastq, kGroupedNoteRecords);
+  create_dummy_fastq(r3_fastq, kGroupedNoteRecords);
+  create_dummy_fastq(i1_fastq, kGroupedNoteRecords);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -749,9 +788,10 @@ TEST_CASE("Grouped decompression accepts five explicit output files") {
   const std::string out_i1 = test_dir + "/out_I1.fastq";
   const std::string out_i2 = test_dir + "/out_I2.fastq";
 
+  constexpr int kFiveOutputRecords = 1000;
   create_grouped_sc_rna_like_fastqs(r1_fastq, r2_fastq, i1_fastq, i2_fastq,
-                                    1000);
-  create_dummy_fastq(r3_fastq, 1000);
+                                    kFiveOutputRecords);
+  create_dummy_fastq(r3_fastq, kFiveOutputRecords);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -764,10 +804,13 @@ TEST_CASE("Grouped decompression accepts five explicit output files") {
   run_spring(compress_cmd);
   run_spring(decompress_cmd);
 
-  for (const auto &[original_path, restored_path] :
-       {std::pair{r1_fastq, out_r1}, std::pair{r2_fastq, out_r2},
-        std::pair{r3_fastq, out_r3}, std::pair{i1_fastq, out_i1},
-        std::pair{i2_fastq, out_i2}}) {
+  for (const auto &[original_path, restored_path] : {
+           std::pair{r1_fastq, out_r1},
+           std::pair{r2_fastq, out_r2},
+           std::pair{r3_fastq, out_r3},
+           std::pair{i1_fastq, out_i1},
+           std::pair{i2_fastq, out_i2},
+       }) {
     check_bytes_equal(read_file_binary(restored_path),
                       read_file_binary(original_path),
                       "grouped lane round-trip");
@@ -790,10 +833,11 @@ TEST_CASE("Grouped decompression derives unique default output names") {
   const std::string archive_path =
       fs::absolute(fs::path(test_dir) / "grouped.sp").generic_string();
 
-  create_dummy_fastq(r1_fastq, 120);
-  create_dummy_fastq(r2_fastq, 120);
-  create_dummy_fastq(r3_fastq, 120);
-  create_dummy_fastq(i1_fastq, 120);
+  constexpr int kDefaultNameRecords = 120;
+  create_dummy_fastq(r1_fastq, kDefaultNameRecords);
+  create_dummy_fastq(r2_fastq, kDefaultNameRecords);
+  create_dummy_fastq(r3_fastq, kDefaultNameRecords);
+  create_dummy_fastq(i1_fastq, kDefaultNameRecords);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " --R3 " +
@@ -802,7 +846,7 @@ TEST_CASE("Grouped decompression derives unique default output names") {
   run_spring(compress_cmd);
 
   {
-    ScopedCurrentPath cwd_guard(test_dir);
+    const ScopedCurrentPath cwd_guard(test_dir);
     const std::string decompress_cmd =
         spring_exe() + " -d -i " + q(archive_path) + " -t 1";
     run_spring(decompress_cmd);
@@ -831,8 +875,9 @@ TEST_CASE("Grouped aliased R3 output honors requested target format") {
   const std::string out_r2 = test_dir + "/out_R2.fastq";
   const std::string out_r3 = test_dir + "/out_R3.fastq.gz";
 
-  create_dummy_fastq(r1_fastq, 250);
-  create_dummy_fastq(r2_fastq, 250);
+  constexpr int kAliasFormatRecords = 250;
+  create_dummy_fastq(r1_fastq, kAliasFormatRecords);
+  create_dummy_fastq(r2_fastq, kAliasFormatRecords);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -876,8 +921,9 @@ TEST_CASE("Grouped decompression rejects invalid read3 alias metadata") {
   const std::string corrupted_archive = test_dir + "/grouped_alias_corrupt.sp";
   const std::string corrupt_log = test_dir + "/corrupt.log";
 
-  create_dummy_fastq(r1_fastq, 200);
-  create_dummy_fastq(r2_fastq, 200);
+  constexpr int kInvalidAliasRecords = 200;
+  create_dummy_fastq(r1_fastq, kInvalidAliasRecords);
+  create_dummy_fastq(r2_fastq, kInvalidAliasRecords);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -917,8 +963,9 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
   const std::string decompress_log = test_dir + "/decompress.log";
 
   // Distinct mates so flipping the alias label changes the bound digests.
-  create_custom_paired_fastqs(r1_fastq, r2_fastq, 200, false, false, false,
-                              false);
+  constexpr int kFlippedAliasRecords = 200;
+  create_custom_paired_fastqs(r1_fastq, r2_fastq, kFlippedAliasRecords, false,
+                              false, false, false);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -978,9 +1025,10 @@ TEST_CASE(
   const std::string corrupted_archive = test_dir + "/grouped_index_corrupt.sp";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_dummy_fastq(r1_fastq, 200);
-  create_dummy_fastq(r2_fastq, 200);
-  create_dummy_fastq(i1_fastq, 200);
+  constexpr int kIndexManifestRecords = 200;
+  create_dummy_fastq(r1_fastq, kIndexManifestRecords);
+  create_dummy_fastq(r2_fastq, kIndexManifestRecords);
+  create_dummy_fastq(i1_fastq, kIndexManifestRecords);
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +

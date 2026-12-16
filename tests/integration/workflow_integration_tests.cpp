@@ -1,16 +1,24 @@
 // Merged workflow / storage-path / reader integration tests.
 #include "common/archive_integrity.h"
 #include "common/fs_utils.h"
+#include "common/integrity_utils.h"
 #include "common/params.h"
+#include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <random>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 // --- from storage_path_integration_tests.cpp ---
 
@@ -19,7 +27,7 @@ using namespace integration_test_support;
 
 namespace {
 
-std::string sample_asset_path(const std::string &name) {
+auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef INTEGRATION_TEST_ASSET_DIR
   return (fs::path(INTEGRATION_TEST_ASSET_DIR) / name).generic_string();
 #else
@@ -27,46 +35,66 @@ std::string sample_asset_path(const std::string &name) {
 #endif
 }
 
-enum class ChunkOrderFixture { Random, Aligned, UnevenN };
+enum class ChunkOrderFixture : uint8_t { Random, Aligned, UnevenN };
+
+constexpr uint32_t kChunkOrderSeed = 9382U;
+constexpr uint32_t kAlignedTemplateSeed = 751U;
+constexpr int kChunkOrderReadLength = 150;
+constexpr int kChunkOrderRecords = 200;
+constexpr std::size_t kAlignedTagBases = 8;
+constexpr std::size_t kUnevenNIndex = 37;
+constexpr int kQualityBias = 53;
+
+auto random_base(std::mt19937 &generator,
+                 std::uniform_int_distribution<int> &base_distribution,
+                 const std::array<char, 4> &bases) -> char {
+  return bases.at(static_cast<std::size_t>(base_distribution(generator)));
+}
 
 void create_chunk_order_fastq(const std::string &path, const int mate,
                               const ChunkOrderFixture fixture,
-                              const int num_records = 200) {
-  static constexpr char kBases[] = {'A', 'C', 'G', 'T'};
-  static constexpr int kReadLength = 150;
-  std::mt19937 rng(9382U + static_cast<uint32_t>(mate));
-  std::mt19937 template_rng(751U);
+                              const int num_records = kChunkOrderRecords) {
+  static constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
+  std::mt19937 rng(kChunkOrderSeed + static_cast<uint32_t>(mate));
+  // Both mates must share one deterministic aligned template.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed)
+  std::mt19937 template_rng(kAlignedTemplateSeed);
   std::uniform_int_distribution<int> base_distribution(0, 3);
 
-  std::string aligned_template(kReadLength, 'A');
+  std::string aligned_template(kChunkOrderReadLength, 'A');
   for (char &base : aligned_template) {
-    base = kBases[base_distribution(template_rng)];
+    base = random_base(template_rng, base_distribution, kBases);
   }
 
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < num_records; ++record) {
-    std::string sequence(kReadLength, 'A');
+    std::string sequence(kChunkOrderReadLength, 'A');
     for (char &base : sequence) {
-      base = kBases[base_distribution(rng)];
+      base = random_base(rng, base_distribution, kBases);
     }
 
     if (fixture == ChunkOrderFixture::Aligned) {
       sequence = aligned_template;
-      const uint32_t tag =
-          static_cast<uint32_t>(record + (mate - 1) * num_records);
-      for (uint32_t base_index = 0; base_index < 8; ++base_index) {
-        sequence[base_index] = kBases[(tag >> (2U * base_index)) & 3U];
+      const auto tag =
+          static_cast<uint32_t>(record + ((mate - 1) * num_records));
+      for (std::size_t base_index = 0; base_index < kAlignedTagBases;
+           ++base_index) {
+        const auto base_selector =
+            static_cast<std::size_t>((tag >> (2U * base_index)) & 3U);
+        sequence.at(base_index) = kBases.at(base_selector);
       }
     }
     if (fixture == ChunkOrderFixture::UnevenN &&
         record % (mate == 1 ? 13 : 7) == 0) {
-      sequence[37] = 'N';
+      sequence.at(kUnevenNIndex) = 'N';
     }
 
-    std::string quality(kReadLength, '!');
-    for (int base_index = 0; base_index < kReadLength; ++base_index) {
-      quality[base_index] =
-          static_cast<char>(53 + (record * 3 + base_index + mate * 5) % 21);
+    std::string quality(kChunkOrderReadLength, '!');
+    for (int base_index = 0; base_index < kChunkOrderReadLength; ++base_index) {
+      const int quality_offset =
+          (((record * 3) + base_index + (mate * 5)) % 21);
+      quality.at(static_cast<std::size_t>(base_index)) =
+          static_cast<char>(kQualityBias + quality_offset);
     }
     write_fastq_record(output,
                        "@pair" + std::to_string(record + 1) + "/" +
@@ -228,6 +256,60 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
 //                           "Streaming aligned shard" banner to confirm the
 //                           new code path was taken.
 // ---------------------------------------------------------------------------
+struct DiskPathVariant {
+  std::string name;
+  std::string compress_extra_flags;
+  std::string decompress_extra_flags;
+  bool sorted = false;
+  std::vector<std::string> expected_log_fragments;
+};
+
+void run_disk_path_variant(const std::string &test_dir,
+                           const DiskPathVariant &variant,
+                           const std::string &input) {
+  CAPTURE(variant.name);
+
+  const std::string archive = test_dir + "/" + variant.name + ".sp";
+  const std::string output = test_dir + "/" + variant.name + ".fastq";
+  const std::string log_file = test_dir + "/" + variant.name + ".log";
+
+  const std::string compress_cmd =
+      spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) + " " +
+      variant.compress_extra_flags + " > " + log_file + " 2>&1";
+  REQUIRE(system_status(compress_cmd) == 0);
+
+  if (!variant.expected_log_fragments.empty()) {
+    const std::string log_contents = read_file_binary(log_file);
+    bool found_expected_fragment = false;
+    for (const std::string &expected_fragment :
+         variant.expected_log_fragments) {
+      if (log_contents.find(expected_fragment) != std::string::npos) {
+        found_expected_fragment = true;
+        break;
+      }
+    }
+    CHECK(found_expected_fragment);
+  }
+
+  const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
+                                     " -o " + q(output) + " " +
+                                     variant.decompress_extra_flags;
+  run_spring(decompress_cmd);
+
+  if (variant.sorted) {
+    const std::string original = read_file_binary(input);
+    const std::string result = read_file_binary(output);
+    const auto count_lines = [](const std::string &text) {
+      return std::count(text.begin(), text.end(), '\n');
+    };
+    CHECK(count_lines(result) == count_lines(original));
+    CHECK(result.size() > 0);
+  } else {
+    check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                      (variant.name + " round-trip").c_str());
+  }
+}
+
 TEST_CASE(
     "All five disk-path memory-reduction variants produce correct output") {
   const std::string test_dir = "disk_path_variants_tmp";
@@ -236,83 +318,52 @@ TEST_CASE(
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
 
-  struct Variant {
-    std::string name;
-    std::string compress_extra_flags;
-    std::string decompress_extra_flags;
-    bool sorted = false;
-    std::vector<std::string> expected_log_fragments; // empty means no log check
+  const std::vector<DiskPathVariant> variants = {
+      {
+          .name = "memory_path",
+          .compress_extra_flags = "-m 1024",
+          .decompress_extra_flags = "",
+          .sorted = false,
+          .expected_log_fragments = {},
+      },
+      {
+          .name = "disk_path_external_mphf",
+          .compress_extra_flags = "-m 0.00001 -v debug",
+          .decompress_extra_flags = "",
+          .sorted = false,
+          .expected_log_fragments =
+              {
+                  "disk_path: RAM budget sufficient for in-memory MPHF",
+                  "disk_path: using external-memory MPHF builder",
+              },
+      },
+      {
+          .name = "disk_path_thread_capped",
+          .compress_extra_flags = "-m 0.00001 -t 4 -v debug",
+          .decompress_extra_flags = "",
+          .sorted = false,
+          // On most machines the external-MPHF path fires instead of thread
+          // capping; round-trip correctness is verified regardless.
+          .expected_log_fragments = {},
+      },
+      {
+          .name = "disk_path_order_stripped",
+          .compress_extra_flags = "-m 0.00001 -s o",
+          .decompress_extra_flags = "",
+          .sorted = true,
+          .expected_log_fragments = {},
+      },
+      {
+          .name = "disk_path_disk_streaming",
+          .compress_extra_flags = "-m 0.00001 -v info",
+          .decompress_extra_flags = "",
+          .sorted = false,
+          .expected_log_fragments = {"Streaming aligned shard"},
+      },
   };
 
-  const std::vector<Variant> variants = {
-      {"memory_path", "-m 1024", "", false, {}},
-      {"disk_path_external_mphf",
-       "-m 0.00001 -v debug",
-       "",
-       false,
-       {"disk_path: RAM budget sufficient for in-memory MPHF",
-        "disk_path: using external-memory MPHF builder"}},
-      {"disk_path_thread_capped",
-       "-m 0.00001 -t 4 -v debug",
-       "",
-       false,
-       // On most machines the external-MPHF path fires instead of thread
-       // capping; round-trip correctness is verified regardless.
-       {}},
-      {"disk_path_order_stripped", "-m 0.00001 -s o", "", true, {}},
-      {"disk_path_disk_streaming",
-       "-m 0.00001 -v info",
-       "",
-       false,
-       {"Streaming aligned shard"}},
-  };
-
-  for (const auto &v : variants) {
-    CAPTURE(v.name);
-
-    const std::string archive = test_dir + "/" + v.name + ".sp";
-    const std::string output = test_dir + "/" + v.name + ".fastq";
-    const std::string log_file = test_dir + "/" + v.name + ".log";
-
-    const std::string compress_cmd =
-        spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) + " " +
-        v.compress_extra_flags + " > " + log_file + " 2>&1";
-    REQUIRE(system_status(compress_cmd) == 0);
-
-    if (!v.expected_log_fragments.empty()) {
-      const std::string log_contents = read_file_binary(log_file);
-      bool found_expected_fragment = false;
-      for (const std::string &expected_fragment : v.expected_log_fragments) {
-        if (log_contents.find(expected_fragment) != std::string::npos) {
-          found_expected_fragment = true;
-          break;
-        }
-      }
-      CHECK(found_expected_fragment);
-    }
-
-    const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
-                                       " -o " + q(output) + " " +
-                                       v.decompress_extra_flags;
-    run_spring(decompress_cmd);
-
-    if (v.sorted) {
-      // Order was stripped; compare sorted lines.
-      // Load both files, sort their lines, and compare.
-      const std::string original = read_file_binary(input);
-      const std::string result = read_file_binary(output);
-      // Line-count must match at minimum.
-      auto count_lines = [](const std::string &s) {
-        return std::count(s.begin(), s.end(), '\n');
-      };
-      CHECK(count_lines(result) == count_lines(original));
-      // Byte-exact match is not required when order is stripped, but the
-      // decompressed file must be non-empty and the same size class.
-      CHECK(result.size() > 0);
-    } else {
-      check_bytes_equal(read_file_binary(output), read_file_binary(input),
-                        (v.name + " round-trip").c_str());
-    }
+  for (const auto &variant : variants) {
+    run_disk_path_variant(test_dir, variant, input);
   }
 
   // Cross-check: all non-sorted paths must produce identical output.
@@ -379,7 +430,10 @@ TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
   fs::create_directories(test_dir);
   // 120 bp + --level < 6 selects coarse search: maxshift=min(60,50)=50,
   // shift_step=2. Default level 6 keeps Illumina-scale reads in dense mode.
-  create_custom_fastq(input, 200, false, false, 120);
+  constexpr int kMaxshiftRecords = 200;
+  constexpr int kMaxshiftReadLength = 120;
+  create_custom_fastq(input, kMaxshiftRecords, false, false,
+                      kMaxshiftReadLength);
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
                           q(archive) + " -t 1 -l 5 -m 1024 -v info > " +
@@ -427,7 +481,10 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
 
   fs::create_directories(test_dir);
   // 200 reads, 75 bp — comfortably above the forced chunk size of 10.
-  create_custom_fastq(input, 200, false, false, 75);
+  constexpr int kChunkedReorderRecords = 200;
+  constexpr int kChunkedReorderReadLength = 75;
+  create_custom_fastq(input, kChunkedReorderRecords, false, false,
+                      kChunkedReorderReadLength);
 
   // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
   const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
@@ -464,9 +521,27 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
   };
 
   const std::vector<Variant> variants = {
-      {"singleton_memory", ChunkOrderFixture::Random, "1024", 1, false},
-      {"aligned_disk", ChunkOrderFixture::Aligned, "0.00001", 4, true},
-      {"uneven_n_memory", ChunkOrderFixture::UnevenN, "1024", 1, false},
+      {
+          .name = "singleton_memory",
+          .fixture = ChunkOrderFixture::Random,
+          .memory = "1024",
+          .threads = 1,
+          .expect_disk_path = false,
+      },
+      {
+          .name = "aligned_disk",
+          .fixture = ChunkOrderFixture::Aligned,
+          .memory = "0.00001",
+          .threads = 4,
+          .expect_disk_path = true,
+      },
+      {
+          .name = "uneven_n_memory",
+          .fixture = ChunkOrderFixture::UnevenN,
+          .memory = "1024",
+          .threads = 1,
+          .expect_disk_path = false,
+      },
   };
 
   for (const Variant &variant : variants) {
@@ -524,7 +599,9 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
 
   fs::create_directories(test_dir);
   // 300 reads, 75 bp (all distinct so most will be singletons).
-  create_custom_fastq(input, 300, false, false, 75);
+  constexpr int kSpillRecords = 300;
+  constexpr int kSpillReadLength = 75;
+  create_custom_fastq(input, kSpillRecords, false, false, kSpillReadLength);
 
   // Chunk size 10 → 30 chunks; -m 0.00001 forces disk_path mode → use_spill.
   const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
@@ -562,25 +639,27 @@ using namespace integration_test_support;
 namespace {
 
 TEST_CASE("Multi-thread compression compatibility") {
-  std::string test_dir = "thread_test_tmp";
+  const std::string test_dir = "thread_test_tmp";
   fs::create_directories(test_dir);
 
-  std::string input_fastq = test_dir + "/input.fastq";
-  create_dummy_fastq(input_fastq, 1000);
+  const std::string input_fastq = test_dir + "/input.fastq";
+  constexpr int kThreadCompatRecords = 1000;
+  create_dummy_fastq(input_fastq, kThreadCompatRecords);
 
-  for (int compress_threads : {1, 4, 8}) {
-    std::string archive_sp =
+  for (const int compress_threads : {1, 4, 8}) {
+    const std::string archive_sp =
         test_dir + "/test_t" + std::to_string(compress_threads) + ".sp";
-    std::string output_fastq =
+    const std::string output_fastq =
         test_dir + "/output_t" + std::to_string(compress_threads) + ".fastq";
 
-    std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
-                               " -o " + q(archive_sp) + " -t " +
-                               std::to_string(compress_threads);
+    const std::string compress_cmd = spring_exe() + " -c --R1 " +
+                                     q(input_fastq) + " -o " + q(archive_sp) +
+                                     " -t " + std::to_string(compress_threads);
     run_spring(compress_cmd);
 
-    std::string decompress_cmd = spring_exe() + " -d -i " + q(archive_sp) +
-                                 " -o " + q(output_fastq) + " -t 1";
+    const std::string decompress_cmd = spring_exe() + " -d -i " +
+                                       q(archive_sp) + " -o " +
+                                       q(output_fastq) + " -t 1";
     run_spring(decompress_cmd);
   }
 
@@ -597,8 +676,9 @@ TEST_CASE("Paired FASTQ preserves per-stream plus lines and line endings") {
   const std::string out_r1 = test_dir + "/roundtrip_R1.fastq";
   const std::string out_r2 = test_dir + "/roundtrip_R2.fastq";
 
-  create_custom_paired_fastqs(r1_fastq, r2_fastq, 1500, false, true, false,
-                              true);
+  constexpr int kPairedMetadataRecords = 1500;
+  create_custom_paired_fastqs(r1_fastq, r2_fastq, kPairedMetadataRecords, false,
+                              true, false, true);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " -o " +
@@ -626,7 +706,12 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
   const std::string archive_path = test_dir + "/late_long.sp";
   const std::string output_fastq = test_dir + "/restored.fastq";
 
-  create_late_long_fastq(input_fastq, 10000, 10032, 80, 700);
+  constexpr int kLateShortRecords = 10000;
+  constexpr int kLateTotalRecords = 10032;
+  constexpr int kLateShortLength = 80;
+  constexpr int kLateLongLength = 700;
+  create_late_long_fastq(input_fastq, kLateShortRecords, kLateTotalRecords,
+                         kLateShortLength, kLateLongLength);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -646,7 +731,7 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
   read_compression_params(cp_input, cp);
   REQUIRE(cp_input.good());
   CHECK(cp.encoding.long_flag);
-  CHECK(cp.read_info.max_readlen == 700);
+  CHECK(cp.read_info.max_readlen == kLateLongLength);
 
   fs::remove_all(test_dir);
 }
@@ -658,7 +743,9 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
   const std::string input_fastq = test_dir + "/input.fastq";
   const std::string archive_path = test_dir + "/late_crlf.sp";
 
-  create_delayed_crlf_fastq(input_fastq, 10040, 10000);
+  constexpr int kLateCrlfRecords = 10040;
+  constexpr int kLateCrlfLfRecords = 10000;
+  create_delayed_crlf_fastq(input_fastq, kLateCrlfRecords, kLateCrlfLfRecords);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -676,6 +763,33 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
   fs::remove_all(test_dir);
 }
 
+auto binary_trunc_mode() -> std::ios::openmode {
+  return static_cast<std::ios::openmode>(
+      static_cast<unsigned>(std::ios::binary) |
+      static_cast<unsigned>(std::ios::trunc));
+}
+
+void rewrite_integrity_manifest(const std::string &extract_dir) {
+  std::unordered_map<std::string, std::string> members;
+  for (const auto &entry : fs::directory_iterator(extract_dir)) {
+    if (!entry.is_regular_file()) {
+      continue;
+    }
+    const std::string name = entry.path().filename().string();
+    if (name == kIntegrityManifestName || name == "_repack_tmp.tar") {
+      continue;
+    }
+    members.emplace(name, read_file_binary(entry.path().string()));
+  }
+  const archive_integrity_manifest manifest =
+      build_integrity_manifest_from_memory(members);
+  std::ofstream meta_output(extract_dir + "/" + kIntegrityManifestName,
+                            binary_trunc_mode());
+  REQUIRE(meta_output.is_open());
+  meta_output << serialize_integrity_manifest(manifest);
+  REQUIRE(meta_output.good());
+}
+
 TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   const std::string test_dir = "paired_gzip_profile_test_tmp";
   fs::create_directories(test_dir);
@@ -689,8 +803,9 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   const std::string out_r1 = test_dir + "/roundtrip_R1.fastq.gz";
   const std::string out_r2 = test_dir + "/roundtrip_R2.fastq.gz";
 
-  create_dummy_fastq(r1_fastq, 600);
-  create_dummy_fastq(r2_fastq, 600);
+  constexpr int kGzipProfileRecords = 600;
+  create_dummy_fastq(r1_fastq, kGzipProfileRecords);
+  create_dummy_fastq(r2_fastq, kGzipProfileRecords);
   create_gzip_copy(r1_fastq, baseline_r1, 1);
   create_gzip_copy(r2_fastq, baseline_r2, 9);
 
@@ -716,34 +831,14 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   cp.gzip.streams[0].xfl = 4;
   cp.gzip.streams[1].xfl = 2;
   {
-    std::ofstream cp_output(extract_dir + "/cp.bin",
-                            std::ios::binary | std::ios::trunc);
+    std::ofstream cp_output(extract_dir + "/cp.bin", binary_trunc_mode());
     REQUIRE(cp_output.is_open());
     write_compression_params(cp_output, cp);
   }
 
   // Mutating cp.bin invalidates the stored member digest; rebuild
   // integrity.meta so decompress still passes container SHA-256 checks.
-  {
-    std::unordered_map<std::string, std::string> members;
-    for (const auto &entry : fs::directory_iterator(extract_dir)) {
-      if (!entry.is_regular_file()) {
-        continue;
-      }
-      const std::string name = entry.path().filename().string();
-      if (name == kIntegrityManifestName || name == "_repack_tmp.tar") {
-        continue;
-      }
-      members[name] = read_file_binary(entry.path().string());
-    }
-    const archive_integrity_manifest manifest =
-        build_integrity_manifest_from_memory(members);
-    std::ofstream meta_output(extract_dir + "/" + kIntegrityManifestName,
-                              std::ios::binary | std::ios::trunc);
-    REQUIRE(meta_output.is_open());
-    meta_output << serialize_integrity_manifest(manifest);
-    REQUIRE(meta_output.good());
-  }
+  rewrite_integrity_manifest(extract_dir);
 
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");
   REQUIRE(system_status(
@@ -774,12 +869,59 @@ using namespace integration_test_support;
 
 namespace {
 
+void expect_digests_unavailable(SpringReader &reader) {
+  CHECK_THROWS_WITH(
+      [&]() -> lossless_digest_check { return reader.verify_digests(); }(),
+      "SpringReader digests are only available after the archive has "
+      "been fully consumed.");
+}
+
+void expect_single_end_ids(SpringReader &reader, int num_records) {
+  ReadRecord record;
+  int count = 0;
+  while (reader.next(record)) {
+    CHECK(record.id == std::string("@read_") + std::to_string(count));
+    count++;
+  }
+  CHECK(count == num_records);
+}
+
+void expect_single_end_digests(SpringReader &reader,
+                               const std::string &archive_spring) {
+  auto contents = read_files_from_tar_memory(archive_spring, {"cp.bin"});
+  REQUIRE(contents.contains("cp.bin"));
+  compression_params cp{};
+  std::istringstream cp_input(contents["cp.bin"], std::ios::binary);
+  read_compression_params(cp_input, cp);
+  REQUIRE(cp_input.good());
+
+  std::array<uint32_t, 2> seq_crc{};
+  std::array<uint32_t, 2> qual_crc{};
+  std::array<uint32_t, 2> id_crc{};
+  reader.get_digests(seq_crc.data(), qual_crc.data(), id_crc.data());
+  CHECK(seq_crc.at(0) == cp.read_info.sequence_crc[0]);
+  CHECK(qual_crc.at(0) == cp.read_info.quality_crc[0]);
+  CHECK(id_crc.at(0) == cp.read_info.id_crc[0]);
+
+  const lossless_digest_check check = reader.verify_digests();
+  CHECK_FALSE(check.mismatch);
+  CHECK(check.stream_count == 1);
+}
+
+void check_single_end_reader(const std::string &archive_spring,
+                             int num_records) {
+  SpringReader reader(archive_spring, 1);
+  expect_digests_unavailable(reader);
+  expect_single_end_ids(reader, num_records);
+  expect_single_end_digests(reader, archive_spring);
+}
+
 TEST_CASE("SpringReader Integration Test") {
-  std::string test_dir = "reader_test_tmp";
+  const std::string test_dir = "reader_test_tmp";
   fs::create_directories(test_dir);
 
-  std::string input_fastq = test_dir + "/input.fastq";
-  std::string archive_spring = test_dir + "/test.spring";
+  const std::string input_fastq = test_dir + "/input.fastq";
+  const std::string archive_spring = test_dir + "/test.spring";
 
   const int num_records = 100;
   create_dummy_fastq(input_fastq, num_records);
@@ -790,42 +932,32 @@ TEST_CASE("SpringReader Integration Test") {
   run_spring(compress_cmd.str());
 
   SUBCASE("Stream decompression (Single End)") {
-    SpringReader reader(archive_spring, 1);
-
-    CHECK_THROWS_WITH(
-        [&]() -> lossless_digest_check { return reader.verify_digests(); }(),
-        "SpringReader digests are only available after the archive has "
-        "been fully consumed.");
-
-    ReadRecord rec;
-    int count = 0;
-    while (reader.next(rec)) {
-      CHECK(rec.id == std::string("@read_") + std::to_string(count));
-      count++;
-    }
-    CHECK(count == num_records);
-
-    auto contents = read_files_from_tar_memory(archive_spring, {"cp.bin"});
-    REQUIRE(contents.contains("cp.bin"));
-    compression_params cp{};
-    std::istringstream cp_input(contents["cp.bin"], std::ios::binary);
-    read_compression_params(cp_input, cp);
-    REQUIRE(cp_input.good());
-
-    uint32_t seq_crc[2] = {0, 0};
-    uint32_t qual_crc[2] = {0, 0};
-    uint32_t id_crc[2] = {0, 0};
-    reader.get_digests(seq_crc, qual_crc, id_crc);
-    CHECK(seq_crc[0] == cp.read_info.sequence_crc[0]);
-    CHECK(qual_crc[0] == cp.read_info.quality_crc[0]);
-    CHECK(id_crc[0] == cp.read_info.id_crc[0]);
-
-    const lossless_digest_check check = reader.verify_digests();
-    CHECK_FALSE(check.mismatch);
-    CHECK(check.stream_count == 1);
+    check_single_end_reader(archive_spring, num_records);
   }
 
   fs::remove_all(test_dir);
+}
+
+void expect_read_ids(SpringReader &reader, int expected_count) {
+  ReadRecord record;
+  int count = 0;
+  while (reader.next(record)) {
+    CHECK(record.id == std::string("@read_") + std::to_string(count));
+    count++;
+  }
+  CHECK(count == expected_count);
+}
+
+void expect_paired_read_ids(SpringReader &reader, int expected_count) {
+  ReadRecord mate1;
+  ReadRecord mate2;
+  int count = 0;
+  while (reader.next(mate1, mate2)) {
+    CHECK(mate1.id == std::string("@read_") + std::to_string(count));
+    CHECK(mate2.id == std::string("@read_") + std::to_string(count));
+    count++;
+  }
+  CHECK(count == expected_count);
 }
 
 TEST_CASE("SpringReader streams grouped archives via primary read member") {
@@ -838,10 +970,11 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
   const std::string i1_fastq = test_dir + "/input_I1.fastq";
   const std::string archive_path = test_dir + "/grouped_reader.sp";
 
-  create_dummy_fastq(r1_fastq, 120);
-  create_dummy_fastq(r2_fastq, 120);
-  create_dummy_fastq(r3_fastq, 120);
-  create_dummy_fastq(i1_fastq, 120);
+  constexpr int kGroupedReaderRecords = 120;
+  create_dummy_fastq(r1_fastq, kGroupedReaderRecords);
+  create_dummy_fastq(r2_fastq, kGroupedReaderRecords);
+  create_dummy_fastq(r3_fastq, kGroupedReaderRecords);
+  create_dummy_fastq(i1_fastq, kGroupedReaderRecords);
 
   std::ostringstream compress_cmd;
   compress_cmd << spring_exe() << " -c --R1 " << q(r1_fastq) << " --R2 "
@@ -851,35 +984,17 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
 
   SpringReader reader(archive_path, 1);
   CHECK(reader.lane() == SpringReaderLane::Reads);
-  ReadRecord mate1;
-  ReadRecord mate2;
-  int count = 0;
-  while (reader.next(mate1, mate2)) {
-    CHECK(mate1.id == std::string("@read_") + std::to_string(count));
-    CHECK(mate2.id == std::string("@read_") + std::to_string(count));
-    count++;
-  }
-  CHECK(count == 120);
+  expect_paired_read_ids(reader, kGroupedReaderRecords);
 
   SpringReader r3_reader(archive_path, SpringReaderLane::Read3, 1);
   CHECK(r3_reader.lane() == SpringReaderLane::Read3);
-  ReadRecord r3;
-  int r3_count = 0;
-  while (r3_reader.next(r3)) {
-    CHECK(r3.id == std::string("@read_") + std::to_string(r3_count));
-    r3_count++;
-  }
-  CHECK(r3_count == 120);
+  expect_read_ids(r3_reader, kGroupedReaderRecords);
 
   SpringReader i1_reader(archive_path, SpringReaderLane::Index, 1);
   CHECK(i1_reader.lane() == SpringReaderLane::Index);
-  ReadRecord i1;
-  int i1_count = 0;
-  while (i1_reader.next(i1)) {
-    CHECK(i1.id == std::string("@read_") + std::to_string(i1_count));
-    i1_count++;
-  }
-  CHECK(i1_count == 120);
+  expect_read_ids(i1_reader, kGroupedReaderRecords);
+  ReadRecord mate1;
+  ReadRecord mate2;
   CHECK_THROWS_AS(i1_reader.next(mate1, mate2), std::runtime_error);
 
   fs::remove_all(test_dir);

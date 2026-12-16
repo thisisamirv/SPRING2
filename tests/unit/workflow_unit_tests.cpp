@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <stdexcept>
 #include <string>
 
@@ -20,12 +21,19 @@ using namespace spring;
 
 namespace {
 
-std::filesystem::path write_temp_file(const std::string &name,
-                                      const std::string &contents) {
+struct temp_file_spec {
+  std::string name;
+  std::string contents;
+};
+
+auto write_temp_file(const temp_file_spec &spec) -> std::filesystem::path {
   const auto path =
-      std::filesystem::temp_directory_path() / ("spring2_wf_" + name);
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out << contents;
+      std::filesystem::temp_directory_path() / ("spring2_wf_" + spec.name);
+  const auto open_mode =
+      static_cast<std::ios::openmode>(static_cast<unsigned>(std::ios::binary) |
+                                      static_cast<unsigned>(std::ios::trunc));
+  std::ofstream out(path, open_mode);
+  out << spec.contents;
   out.close();
   return path;
 }
@@ -33,19 +41,22 @@ std::filesystem::path write_temp_file(const std::string &name,
 } // namespace
 
 TEST_CASE("detect_input_format_from_content rejects truncated @ FASTQ") {
-  const auto path = write_temp_file("trunc.fastq", "@read1\nACGT\n");
+  const auto path =
+      write_temp_file({.name = "trunc.fastq", .contents = "@read1\nACGT\n"});
   bool detected = false;
   CHECK_THROWS_AS(detect_input_format_from_content(path.string(), detected),
                   std::runtime_error);
   std::filesystem::remove(path);
 
-  const auto ok = write_temp_file("ok.fastq", "@read1\nACGT\n+\nIIII\n");
+  const auto ok = write_temp_file(
+      {.name = "ok.fastq", .contents = "@read1\nACGT\n+\nIIII\n"});
   CHECK(detect_input_format_from_content(ok.string(), detected) ==
         input_record_format::fastq);
   CHECK(detected);
   std::filesystem::remove(ok);
 
-  const auto fasta = write_temp_file("ok.fasta", ">read1\nACGT\n");
+  const auto fasta =
+      write_temp_file({.name = "ok.fasta", .contents = ">read1\nACGT\n"});
   CHECK(detect_input_format_from_content(fasta.string(), detected) ==
         input_record_format::fasta);
   std::filesystem::remove(fasta);
@@ -77,7 +88,7 @@ TEST_CASE("compress rejects non-positive threads and out-of-range levels") {
 
 namespace {
 
-std::string sample_asset_path(const std::string &name) {
+auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef UNIT_TEST_ASSET_DIR
   return (std::filesystem::path(UNIT_TEST_ASSET_DIR) / name).generic_string();
 #else
@@ -86,7 +97,7 @@ std::string sample_asset_path(const std::string &name) {
 #endif
 }
 
-double bytes_to_gib(const uint64_t bytes) {
+auto bytes_to_gib(const uint64_t bytes) -> double {
   return static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
 }
 
@@ -160,17 +171,23 @@ namespace {
 // Replicate the constants from compression_workflow.cpp so the tests verify
 // the same arithmetic without creating a build dependency on that TU.
 constexpr uint64_t kExternalMphfBytesPerKey = 40;
-constexpr uint64_t kBytesPerEncoderThread = 4ULL << 30; // 4 GiB
+constexpr uint64_t kBytesPerEncoderThread = 4ULL << 30U; // 4 GiB
+
+struct memory_thread_budget {
+  uint64_t available_memory_bytes = 0;
+  int current_threads = 1;
+};
 
 // Replicates the disk-space estimate formula from compress_standard.
-uint64_t estimate_external_mphf_disk_bytes(uint64_t total_clean_reads) {
+auto estimate_external_mphf_disk_bytes(uint64_t total_clean_reads) -> uint64_t {
   return total_clean_reads * kExternalMphfBytesPerKey;
 }
 
 // Replicates the thread-capping formula from compress_standard
 // (compression_workflow.cpp): unknown RAM budget falls back to 1 thread.
-int compute_safe_thread_count(uint64_t available_memory_bytes,
-                              int current_threads) {
+auto compute_safe_thread_count(const memory_thread_budget &budget) -> int {
+  const uint64_t available_memory_bytes = budget.available_memory_bytes;
+  const int current_threads = budget.current_threads;
   const uint64_t thread_budget =
       available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
   const int safe =
@@ -219,24 +236,30 @@ TEST_CASE("External MPHF is skipped when disk estimate is not met") {
 
 TEST_CASE("Thread count capping is proportional to available memory") {
   // 100 GiB available → budget = 50 GiB → 50/4 = 12 threads
-  CHECK(compute_safe_thread_count(100ULL << 30, 20) == 12);
+  CHECK(compute_safe_thread_count({.available_memory_bytes = 100ULL << 30U,
+                                   .current_threads = 20}) == 12);
   // 32 GiB available → budget = 16 GiB → 16/4 = 4 threads
-  CHECK(compute_safe_thread_count(32ULL << 30, 20) == 4);
+  CHECK(compute_safe_thread_count({.available_memory_bytes = 32ULL << 30U,
+                                   .current_threads = 20}) == 4);
   // 8 GiB available → budget = 4 GiB → 4/4 = 1 thread
-  CHECK(compute_safe_thread_count(8ULL << 30, 20) == 1);
+  CHECK(compute_safe_thread_count({.available_memory_bytes = 8ULL << 30U,
+                                   .current_threads = 20}) == 1);
 }
 
 TEST_CASE("Thread count capping never goes below 1") {
   // Even with a tiny memory budget, safe_threads >= 1.
-  CHECK(compute_safe_thread_count(1ULL << 20, 16) == 1); // 1 MiB available
+  CHECK(compute_safe_thread_count({.available_memory_bytes = 1ULL << 20U,
+                                   .current_threads = 16}) == 1);
   // Unknown/zero RAM budget must not leave the requested thread count uncapped.
-  CHECK(compute_safe_thread_count(0, 8) == 1);
+  CHECK(compute_safe_thread_count(
+            {.available_memory_bytes = 0, .current_threads = 8}) == 1);
 }
 
 TEST_CASE("Thread count capping does not increase above current thread count") {
   // If available memory would allow more threads than currently requested,
   // the cap must not increase the count.
-  CHECK(compute_safe_thread_count(512ULL << 30, 4) == 4); // 512 GiB, 4 threads
+  CHECK(compute_safe_thread_count({.available_memory_bytes = 512ULL << 30U,
+                                   .current_threads = 4}) == 4);
 }
 
 // ---------------------------------------------------------------------------

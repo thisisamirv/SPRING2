@@ -10,8 +10,12 @@
 #include "assay_sc_bisulfite.h"
 #include "assay_sc_rna.h"
 #include "params.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -22,24 +26,49 @@ using namespace spring;
 
 namespace {
 
+constexpr double kTiedAtacScore = 80.0;
+constexpr double kTiedRnaScore = 40.0;
+constexpr double kDominantBisulfiteScore = 90.0;
+constexpr double kLowSpecialtyScore = 10.0;
+constexpr int kStartupTotalReads = 12050;
+constexpr int kStartupFragmentCap = 10000;
+constexpr int kShortSampleLength = 80;
+constexpr int kLongSampleLength = 700;
+constexpr int kDetectorSampleReads = 100;
+constexpr int kBisulfiteSampleReads = 1001;
+
+struct sampling_fastq_spec {
+  int total_reads = 0;
+  int short_reads = 0;
+  int short_len = 0;
+  int long_len = 0;
+};
+
 TEST_CASE("Specialty assay ties prefer ATAC/RNA over bisulfite") {
-  CHECK(std::string(pick_specialty_assay(80.0, 80.0, 40.0)) == "atac");
-  CHECK(std::string(pick_specialty_assay(80.0, 40.0, 80.0)) == "rna");
-  CHECK(std::string(pick_specialty_assay(80.0, 40.0, 40.0)) == "bisulfite");
-  CHECK(std::string(pick_specialty_assay(90.0, 80.0, 80.0)) == "bisulfite");
-  CHECK(pick_specialty_assay(10.0, 10.0, 10.0) == nullptr);
+  CHECK(std::string(pick_specialty_assay(kTiedAtacScore, kTiedAtacScore,
+                                         kTiedRnaScore)) == "atac");
+  CHECK(std::string(pick_specialty_assay(kTiedAtacScore, kTiedRnaScore,
+                                         kTiedAtacScore)) == "rna");
+  CHECK(std::string(pick_specialty_assay(kTiedAtacScore, kTiedRnaScore,
+                                         kTiedRnaScore)) == "bisulfite");
+  CHECK(std::string(pick_specialty_assay(kDominantBisulfiteScore,
+                                         kTiedAtacScore, kTiedAtacScore)) ==
+        "bisulfite");
+  CHECK(pick_specialty_assay(kLowSpecialtyScore, kLowSpecialtyScore,
+                             kLowSpecialtyScore) == nullptr);
 }
 
-void create_sampling_fastq(const std::string &path, int total_reads,
-                           int short_reads, int short_len, int long_len) {
+auto create_sampling_fastq(const std::string &path,
+                           const sampling_fastq_spec &spec) -> void {
   std::ofstream out(path, std::ios::binary);
-  static constexpr char kBaseCycle[] = {'A', 'C', 'G', 'T'};
-  for (int i = 0; i < total_reads; ++i) {
-    const int read_len = i < short_reads ? short_len : long_len;
+  static constexpr std::array<char, 4> kBaseCycle{'A', 'C', 'G', 'T'};
+  for (int i = 0; i < spec.total_reads; ++i) {
+    const int read_len = i < spec.short_reads ? spec.short_len : spec.long_len;
     std::string read;
     read.reserve(static_cast<size_t>(read_len));
     for (int j = 0; j < read_len; ++j) {
-      read.push_back(kBaseCycle[(i + j) % 4]);
+      const auto base_index = static_cast<size_t>((i + j) % 4);
+      read.push_back(kBaseCycle.at(base_index));
     }
     out << "@sample_" << i << "\n";
     out << read << "\n";
@@ -48,321 +77,326 @@ void create_sampling_fastq(const std::string &path, int total_reads,
   }
 }
 
-TEST_CASE("Testing AssayDetector") {
+TEST_CASE("Startup sampling stops at 10,000 fragments") {
   AssayDetector detector;
+  const std::string test_fq = "test_startup_sample_limit.fq";
+  create_sampling_fastq(test_fq, {
+                                     .total_reads = kStartupTotalReads,
+                                     .short_reads = kStartupFragmentCap,
+                                     .short_len = kShortSampleLength,
+                                     .long_len = kLongSampleLength,
+                                 });
 
-  SUBCASE("Startup sampling stops at 10,000 fragments") {
-    std::string test_fq = "test_startup_sample_limit.fq";
-    create_sampling_fastq(test_fq, 12050, 10000, 80, 700);
+  const AssayDetector::StartupAnalysisResult res =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(res.input_summary.sampled_fragments ==
+        static_cast<uint64_t>(kStartupFragmentCap));
+  CHECK(res.input_summary.max_read_length ==
+        static_cast<uint32_t>(kShortSampleLength));
+  CHECK_FALSE(res.input_summary.requires_long_mode());
 
-    AssayDetector::StartupAnalysisResult res =
-        detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
-    CHECK(res.input_summary.sampled_fragments == 10000);
-    CHECK(res.input_summary.max_read_length == 80);
-    CHECK_FALSE(res.input_summary.requires_long_mode());
+  std::filesystem::remove(test_fq);
+}
 
-    std::filesystem::remove(test_fq);
+TEST_CASE("No reads parsed") {
+  AssayDetector detector;
+  const AssayDetector::DetectionResult res =
+      detector.detect("", "", "", "", "");
+  CHECK(res.assay == "dna");
+  CHECK(res.confidence == "low (no reads parsed)");
+}
+
+TEST_CASE("detect() sniffs FASTA and classifies poly-A tails") {
+  AssayDetector detector;
+  const std::string test_fa = "test_rna_detect.fa";
+  std::ofstream out(test_fa);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << ">read" << i << "\n";
+    out << "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fa, "", "", "", "");
+  CHECK(res.assay == "rna");
+  CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
+
+  std::filesystem::remove(test_fa);
+}
+
+TEST_CASE("Test poly-A detection signature directly") {
+  AssayDetector detector;
+  const std::string test_fq = "test_sc_rna.fq";
+  std::ofstream out(test_fq);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", "", "");
+  CHECK(res.assay == "rna");
+  CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Test ATAC Tn5 detection signature directly") {
+  AssayDetector detector;
+  const std::string test_fq = "test_sc_atac.fq";
+  const std::string test_i1 = "test_sc_atac_I1.fq";
+  std::ofstream out(test_fq);
+  std::ofstream out_i1(test_i1);
+  // Terminal mosaic-end overlap (matches strip); internal-only 12-mers must
+  // not classify ATAC.
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_i1 << "@i1_" << i << "\n";
+    out_i1 << "ACGTACGTACGTACGT\n";
+    out_i1 << "+\n";
+    out_i1 << "IIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+  out_i1.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", test_i1, "");
+  CHECK(res.assay == "sc-atac");
+  CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
+  CHECK(res.confidence.find("explicit lanes") != std::string::npos);
+
+  std::filesystem::remove(test_fq);
+  std::filesystem::remove(test_i1);
+}
+
+TEST_CASE("R3 CB header tags do not inflate sc CB fractions") {
+  AssayDetector detector;
+  const std::string test_r1 = "test_r3_cb_R1.fq";
+  const std::string test_r2 = "test_r3_cb_R2.fq";
+  const std::string test_r3 = "test_r3_cb_R3.fq";
+  std::ofstream out_r1(test_r1);
+  std::ofstream out_r2(test_r2);
+  std::ofstream out_r3(test_r3);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out_r1 << "@r1_" << i << "\n";
+    out_r1 << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    out_r1 << "+\n";
+    out_r1 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_r2 << "@r2_" << i << "\n";
+    out_r2 << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    out_r2 << "+\n";
+    out_r2 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    // CB tags on R3 must not count toward headers_with_cb_tag / total_reads.
+    out_r3 << "@r3_" << i << " CB:Z:AAAAAAAAAAAAAAA\n";
+    out_r3 << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
+    out_r3 << "+\n";
+    out_r3 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out_r1.close();
+  out_r2.close();
+  out_r3.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_r1, test_r2, test_r3, "", "");
+  CHECK(res.confidence.find("CB tags") == std::string::npos);
+
+  std::filesystem::remove(test_r1);
+  std::filesystem::remove(test_r2);
+  std::filesystem::remove(test_r3);
+}
+
+TEST_CASE("Multiome R3 Tn5 chemistry influences base assay") {
+  AssayDetector detector;
+  const std::string test_r1 = "test_multiome_R1.fq";
+  const std::string test_r2 = "test_multiome_R2.fq";
+  const std::string test_r3 = "test_multiome_R3.fq";
+  const std::string test_i1 = "test_multiome_I1.fq";
+  std::ofstream out_r1(test_r1);
+  std::ofstream out_r2(test_r2);
+  std::ofstream out_r3(test_r3);
+  std::ofstream out_i1(test_i1);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out_r1 << "@r1_" << i << "\n";
+    out_r1 << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    out_r1 << "+\n";
+    out_r1 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_r2 << "@r2_" << i << "\n";
+    out_r2 << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    out_r2 << "+\n";
+    out_r2 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_r3 << "@r3_" << i << "\n";
+    out_r3 << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
+    out_r3 << "+\n";
+    out_r3 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_i1 << "@i1_" << i << "\n";
+    out_i1 << "ACGTACGTACGTACGT\n";
+    out_i1 << "+\n";
+    out_i1 << "IIIIIIIIIIIIIIII\n";
+  }
+  out_r1.close();
+  out_r2.close();
+  out_r3.close();
+  out_i1.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_r1, test_r2, test_r3, test_i1, "");
+  CHECK(res.assay == "sc-atac");
+  CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
+
+  std::filesystem::remove(test_r1);
+  std::filesystem::remove(test_r2);
+  std::filesystem::remove(test_r3);
+  std::filesystem::remove(test_i1);
+}
+
+TEST_CASE("Missing index path does not force sc-atac") {
+  AssayDetector detector;
+  const std::string test_fq = "test_atac_missing_i1.fq";
+  std::ofstream out(test_fq);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", "definitely_missing_i1.fq", "");
+  CHECK(res.assay == "atac");
+  CHECK(res.confidence.find("explicit lanes") == std::string::npos);
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Bulk DNA with real index lane stays dna not sc-dna") {
+  AssayDetector detector;
+  const std::string test_fq = "test_bulk_dna_with_i1.fq";
+  const std::string test_i1 = "test_bulk_dna_I1.fq";
+  std::ofstream out(test_fq);
+  std::ofstream out_i1(test_i1);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+    out_i1 << "@i1_" << i << "\n";
+    out_i1 << "ACGTACGTACGTACGT\n";
+    out_i1 << "+\n";
+    out_i1 << "IIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+  out_i1.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", test_i1, "");
+  CHECK(res.assay == "dna");
+  CHECK(res.assay != "sc-dna");
+  CHECK(res.confidence.find("sc:") == std::string::npos);
+
+  std::filesystem::remove(test_fq);
+  std::filesystem::remove(test_i1);
+}
+
+TEST_CASE("Test Bisulfite signature directly") {
+  AssayDetector detector;
+  const std::string test_fq = "test_bisulfite.fq";
+  std::ofstream out(test_fq);
+  for (int i = 0; i < kBisulfiteSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", "", "");
+  CHECK(res.assay == "bisulfite");
+  CHECK(res.confidence.find("-depletion") != std::string::npos);
+  CHECK(res.depleted_base_by_stream[0] == 'C');
+  CHECK(res.depleted_base_by_stream[1] == 'C');
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Lowercase bisulfite FASTQ still detects C-depletion") {
+  AssayDetector detector;
+  const std::string test_fq = "test_bisulfite_lower.fq";
+  std::ofstream out(test_fq);
+  for (int i = 0; i < kDetectorSampleReads; ++i) {
+    out << "@read" << i << "\n";
+    out << "gtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgttt\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", "", "");
+  CHECK(res.assay == "bisulfite");
+  CHECK(res.depleted_base_by_stream[0] == 'C');
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Small clear bisulfite library is not forced to dna") {
+  AssayDetector detector;
+  const std::string test_fq = "test_bisulfite_small.fq";
+  std::ofstream out(test_fq);
+  for (int i = 0; i < 40; ++i) {
+    out << "@read" << i << "\n";
+    out << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT\n";
+    out << "+\n";
+    out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+  }
+  out.close();
+
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_fq, "", "", "", "");
+  CHECK(res.assay == "bisulfite");
+  CHECK(res.confidence.find("-depletion") != std::string::npos);
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
+  AssayDetector detector;
+  const std::string test_r1 = "test_sc_bisulfite_R1.fq";
+  const std::string test_r2 = "test_sc_bisulfite_R2.fq";
+  std::ofstream out_r1(test_r1);
+  std::ofstream out_r2(test_r2);
+
+  for (int i = 0; i < kBisulfiteSampleReads; ++i) {
+    out_r1 << "@read" << i << "\n";
+    out_r1 << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGT\n";
+    out_r1 << "+\n";
+    out_r1 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
+
+    out_r2 << "@read" << i << "\n";
+    out_r2 << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+    out_r2 << "+\n";
+    out_r2 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII"
+              "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
   }
 
-  SUBCASE("No reads parsed") {
-    AssayDetector::DetectionResult res = detector.detect("", "", "", "", "");
-    CHECK(res.assay == "dna");
-    CHECK(res.confidence == "low (no reads parsed)");
-  }
+  out_r1.close();
+  out_r2.close();
 
-  SUBCASE("detect() sniffs FASTA and classifies poly-A tails") {
-    std::string test_fa = "test_rna_detect.fa";
-    std::ofstream out(test_fa);
-    for (int i = 0; i < 100; ++i) {
-      out << ">read" << i << "\n";
-      out << "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
-    }
-    out.close();
+  const AssayDetector::DetectionResult res =
+      detector.detect(test_r1, test_r2, "", "", "");
+  CHECK(res.assay == "sc-bisulfite");
+  CHECK(res.confidence.find("-depletion") != std::string::npos);
 
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fa, "", "", "", "");
-    CHECK(res.assay == "rna");
-    CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
-
-    std::filesystem::remove(test_fa);
-  }
-
-  SUBCASE("Test poly-A detection signature directly") {
-    std::string test_fq = "test_sc_rna.fq";
-    std::ofstream out(test_fq);
-    for (int i = 0; i < 100; ++i) {
-      out << "@read" << i << "\n";
-      out << "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", "", "");
-    CHECK(res.assay == "rna");
-    CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
-
-    std::filesystem::remove(test_fq);
-  }
-
-  SUBCASE("Test ATAC Tn5 detection signature directly") {
-    std::string test_fq = "test_sc_atac.fq";
-    std::string test_i1 = "test_sc_atac_I1.fq";
-    std::ofstream out(test_fq);
-    std::ofstream out_i1(test_i1);
-    // Terminal mosaic-end overlap (matches strip); internal-only 12-mers must
-    // not classify ATAC.
-    for (int i = 0; i < 100; ++i) {
-      out << "@read" << i << "\n";
-      out << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_i1 << "@i1_" << i << "\n";
-      out_i1 << "ACGTACGTACGTACGT\n";
-      out_i1 << "+\n";
-      out_i1 << "IIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-    out_i1.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", test_i1, "");
-    CHECK(res.assay == "sc-atac");
-    CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
-    CHECK(res.confidence.find("explicit lanes") != std::string::npos);
-
-    std::filesystem::remove(test_fq);
-    std::filesystem::remove(test_i1);
-  }
-
-  SUBCASE("R3 CB header tags do not inflate sc CB fractions") {
-    std::string test_r1 = "test_r3_cb_R1.fq";
-    std::string test_r2 = "test_r3_cb_R2.fq";
-    std::string test_r3 = "test_r3_cb_R3.fq";
-    std::ofstream out_r1(test_r1);
-    std::ofstream out_r2(test_r2);
-    std::ofstream out_r3(test_r3);
-    for (int i = 0; i < 100; ++i) {
-      out_r1 << "@r1_" << i << "\n";
-      out_r1
-          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
-      out_r1 << "+\n";
-      out_r1
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_r2 << "@r2_" << i << "\n";
-      out_r2
-          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
-      out_r2 << "+\n";
-      out_r2
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      // CB tags on R3 must not count toward headers_with_cb_tag / total_reads.
-      out_r3 << "@r3_" << i << " CB:Z:AAAAAAAAAAAAAAA\n";
-      out_r3
-          << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
-      out_r3 << "+\n";
-      out_r3
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out_r1.close();
-    out_r2.close();
-    out_r3.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_r1, test_r2, test_r3, "", "");
-    CHECK(res.confidence.find("CB tags") == std::string::npos);
-
-    std::filesystem::remove(test_r1);
-    std::filesystem::remove(test_r2);
-    std::filesystem::remove(test_r3);
-  }
-
-  SUBCASE("Multiome R3 Tn5 chemistry influences base assay") {
-    std::string test_r1 = "test_multiome_R1.fq";
-    std::string test_r2 = "test_multiome_R2.fq";
-    std::string test_r3 = "test_multiome_R3.fq";
-    std::string test_i1 = "test_multiome_I1.fq";
-    std::ofstream out_r1(test_r1);
-    std::ofstream out_r2(test_r2);
-    std::ofstream out_r3(test_r3);
-    std::ofstream out_i1(test_i1);
-    for (int i = 0; i < 100; ++i) {
-      out_r1 << "@r1_" << i << "\n";
-      out_r1
-          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
-      out_r1 << "+\n";
-      out_r1
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_r2 << "@r2_" << i << "\n";
-      out_r2
-          << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
-      out_r2 << "+\n";
-      out_r2
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_r3 << "@r3_" << i << "\n";
-      out_r3
-          << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
-      out_r3 << "+\n";
-      out_r3
-          << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_i1 << "@i1_" << i << "\n";
-      out_i1 << "ACGTACGTACGTACGT\n";
-      out_i1 << "+\n";
-      out_i1 << "IIIIIIIIIIIIIIII\n";
-    }
-    out_r1.close();
-    out_r2.close();
-    out_r3.close();
-    out_i1.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_r1, test_r2, test_r3, test_i1, "");
-    CHECK(res.assay == "sc-atac");
-    CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
-
-    std::filesystem::remove(test_r1);
-    std::filesystem::remove(test_r2);
-    std::filesystem::remove(test_r3);
-    std::filesystem::remove(test_i1);
-  }
-
-  SUBCASE("Missing index path does not force sc-atac") {
-    std::string test_fq = "test_atac_missing_i1.fq";
-    std::ofstream out(test_fq);
-    for (int i = 0; i < 100; ++i) {
-      out << "@read" << i << "\n";
-      out << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACTGTCTCTTATACACATCT\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", "definitely_missing_i1.fq", "");
-    CHECK(res.assay == "atac");
-    CHECK(res.confidence.find("explicit lanes") == std::string::npos);
-
-    std::filesystem::remove(test_fq);
-  }
-
-  SUBCASE("Bulk DNA with real index lane stays dna not sc-dna") {
-    std::string test_fq = "test_bulk_dna_with_i1.fq";
-    std::string test_i1 = "test_bulk_dna_I1.fq";
-    std::ofstream out(test_fq);
-    std::ofstream out_i1(test_i1);
-    for (int i = 0; i < 100; ++i) {
-      out << "@read" << i << "\n";
-      out << "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-      out_i1 << "@i1_" << i << "\n";
-      out_i1 << "ACGTACGTACGTACGT\n";
-      out_i1 << "+\n";
-      out_i1 << "IIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-    out_i1.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", test_i1, "");
-    CHECK(res.assay == "dna");
-    CHECK(res.assay != "sc-dna");
-    CHECK(res.confidence.find("sc:") == std::string::npos);
-
-    std::filesystem::remove(test_fq);
-    std::filesystem::remove(test_i1);
-  }
-
-  SUBCASE("Test Bisulfite signature directly") {
-    std::string test_fq = "test_bisulfite.fq";
-    std::ofstream out(test_fq);
-    for (int i = 0; i < 1001; ++i) {
-      out << "@read" << i << "\n";
-      out << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", "", "");
-    CHECK(res.assay == "bisulfite");
-    CHECK(res.confidence.find("-depletion") != std::string::npos);
-    CHECK(res.depleted_base_by_stream[0] == 'C');
-    CHECK(res.depleted_base_by_stream[1] == 'C');
-
-    std::filesystem::remove(test_fq);
-  }
-
-  SUBCASE("Lowercase bisulfite FASTQ still detects C-depletion") {
-    std::string test_fq = "test_bisulfite_lower.fq";
-    std::ofstream out(test_fq);
-    for (int i = 0; i < 100; ++i) {
-      out << "@read" << i << "\n";
-      out << "gtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgtttgttt\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", "", "");
-    CHECK(res.assay == "bisulfite");
-    CHECK(res.depleted_base_by_stream[0] == 'C');
-
-    std::filesystem::remove(test_fq);
-  }
-
-  SUBCASE("Small clear bisulfite library is not forced to dna") {
-    std::string test_fq = "test_bisulfite_small.fq";
-    std::ofstream out(test_fq);
-    for (int i = 0; i < 40; ++i) {
-      out << "@read" << i << "\n";
-      out << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT\n";
-      out << "+\n";
-      out << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-    out.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_fq, "", "", "", "");
-    CHECK(res.assay == "bisulfite");
-    CHECK(res.confidence.find("-depletion") != std::string::npos);
-
-    std::filesystem::remove(test_fq);
-  }
-
-  SUBCASE("Infer sc-Bisulfite from paired layout heuristic") {
-    std::string test_r1 = "test_sc_bisulfite_R1.fq";
-    std::string test_r2 = "test_sc_bisulfite_R2.fq";
-    std::ofstream out_r1(test_r1);
-    std::ofstream out_r2(test_r2);
-
-    for (int i = 0; i < 1001; ++i) {
-      out_r1 << "@read" << i << "\n";
-      out_r1 << "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGT\n";
-      out_r1 << "+\n";
-      out_r1 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-
-      out_r2 << "@read" << i << "\n";
-      out_r2 << "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
-      out_r2 << "+\n";
-      out_r2 << "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII"
-                "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII\n";
-    }
-
-    out_r1.close();
-    out_r2.close();
-
-    AssayDetector::DetectionResult res =
-        detector.detect(test_r1, test_r2, "", "", "");
-    CHECK(res.assay == "sc-bisulfite");
-    CHECK(res.confidence.find("-depletion") != std::string::npos);
-
-    std::filesystem::remove(test_r1);
-    std::filesystem::remove(test_r2);
-  }
+  std::filesystem::remove(test_r1);
+  std::filesystem::remove(test_r2);
 }
 
 } // namespace
@@ -400,7 +434,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     INFO("Missing bisulfite fixtures under " << data_dir);
     REQUIRE(std::filesystem::exists(r1));
     REQUIRE(std::filesystem::exists(r2));
-    AssayDetector::DetectionResult res = detector.detect(r1, r2, "", "", "");
+    const AssayDetector::DetectionResult res =
+        detector.detect(r1, r2, "", "", "");
     CHECK(res.assay == "bisulfite");
     CHECK(res.confidence.find("-depletion") != std::string::npos);
   }
@@ -415,7 +450,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     REQUIRE(std::filesystem::exists(r2));
     REQUIRE(std::filesystem::exists(r3));
     REQUIRE(std::filesystem::exists(i1));
-    AssayDetector::DetectionResult res = detector.detect(r1, r2, r3, i1, "");
+    const AssayDetector::DetectionResult res =
+        detector.detect(r1, r2, r3, i1, "");
     CHECK(res.assay == "sc-atac");
     CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
   }
@@ -430,7 +466,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     REQUIRE(std::filesystem::exists(r2));
     REQUIRE(std::filesystem::exists(i1));
     REQUIRE(std::filesystem::exists(i2));
-    AssayDetector::DetectionResult res = detector.detect(r1, r2, "", i1, i2);
+    const AssayDetector::DetectionResult res =
+        detector.detect(r1, r2, "", i1, i2);
     CHECK(res.assay == "sc-rna");
     CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
   }
@@ -439,7 +476,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     const std::string r1 = data_dir + "test_1.fastq.gz";
     INFO("Missing DNA fixture: " << r1);
     REQUIRE(std::filesystem::exists(r1));
-    AssayDetector::DetectionResult res = detector.detect(r1, "", "", "", "");
+    const AssayDetector::DetectionResult res =
+        detector.detect(r1, "", "", "", "");
     CHECK(res.assay == "dna");
   }
 }
@@ -459,22 +497,30 @@ using spring::should_consider_atac_adapter_stripping;
 using spring::update_atac_adapter_strip_sample;
 
 TEST_CASE("ATAC strip sample waits for min eligible reads before deciding") {
+  constexpr uint32_t kPartialEligible = 100;
+  constexpr uint64_t kPartialBases = 500;
+  constexpr uint32_t kDecisionThreshold = 1000;
+  constexpr uint32_t kEarlyEligible = 800;
+  constexpr uint64_t kEarlyBases = 800;
   AtacAdapterStripSample sample;
-  CHECK_FALSE(update_atac_adapter_strip_sample(sample, 100, 500,
-                                               /*end_of_input=*/false, 1000));
+  CHECK_FALSE(update_atac_adapter_strip_sample(
+      sample, kPartialEligible, kPartialBases,
+      /*end_of_input=*/false, kDecisionThreshold));
   CHECK_FALSE(sample.decided);
-  CHECK(sample.eligible_reads == 100);
+  CHECK(sample.eligible_reads == kPartialEligible);
 
-  CHECK_FALSE(update_atac_adapter_strip_sample(sample, 100, 0,
-                                               /*end_of_input=*/false, 1000));
+  CHECK_FALSE(update_atac_adapter_strip_sample(sample, kPartialEligible, 0,
+                                               /*end_of_input=*/false,
+                                               kDecisionThreshold));
   CHECK_FALSE(sample.decided);
-  CHECK(sample.eligible_reads == 200);
+  CHECK(sample.eligible_reads == kPartialEligible + kPartialEligible);
 
-  CHECK(update_atac_adapter_strip_sample(sample, 800, 800,
-                                         /*end_of_input=*/false, 1000));
+  CHECK(update_atac_adapter_strip_sample(sample, kEarlyEligible, kEarlyBases,
+                                         /*end_of_input=*/false,
+                                         kDecisionThreshold));
   CHECK(sample.decided);
   CHECK(sample.active);
-  CHECK(sample.eligible_reads == 1000);
+  CHECK(sample.eligible_reads == kDecisionThreshold);
 }
 
 TEST_CASE("ATAC strip sample ignores all-N steps until real eligible reads") {
@@ -485,7 +531,8 @@ TEST_CASE("ATAC strip sample ignores all-N steps until real eligible reads") {
 
   CHECK(update_atac_adapter_strip_sample(
       sample, kAtacAdapterStripMinSampleReads,
-      kAtacAdapterStripMinSampleReads * 2, /*end_of_input=*/false));
+      static_cast<uint64_t>(kAtacAdapterStripMinSampleReads) * 2U,
+      /*end_of_input=*/false));
   CHECK(sample.decided);
   CHECK(sample.active);
 }
@@ -494,7 +541,7 @@ TEST_CASE("ATAC strip sample can disable on sparse evidence at EOF") {
   AtacAdapterStripSample sample;
   // Sparse: 14 bases on 1/64 reads ≈ 0.22 avg over the min sample window.
   const uint32_t eligible = kAtacAdapterStripMinSampleReads;
-  const uint64_t stripped = (eligible / 64) * 14;
+  const uint64_t stripped = (static_cast<uint64_t>(eligible) / 64U) * 14U;
   CHECK(update_atac_adapter_strip_sample(sample, eligible, stripped,
                                          /*end_of_input=*/true));
   CHECK(sample.decided);
@@ -503,9 +550,12 @@ TEST_CASE("ATAC strip sample can disable on sparse evidence at EOF") {
 
 TEST_CASE("ATAC strip sample decides early on short/EOF step") {
   AtacAdapterStripSample sample;
-  CHECK(update_atac_adapter_strip_sample(sample, 50, 50 * 12,
-                                         /*end_of_input=*/true,
-                                         kAtacAdapterStripMinSampleReads));
+  constexpr uint32_t kEofEligible = 50;
+  constexpr uint64_t kEofStrippedBases =
+      static_cast<uint64_t>(kEofEligible) * 12U;
+  CHECK(update_atac_adapter_strip_sample(
+      sample, kEofEligible, kEofStrippedBases,
+      /*end_of_input=*/true, kAtacAdapterStripMinSampleReads));
   CHECK(sample.decided);
   CHECK(sample.active);
 }
@@ -546,7 +596,7 @@ TEST_CASE("ATAC adapter-only read is not stripped to empty") {
   CHECK_FALSE(has_atac_adapter(adapter_only));
 
   std::string read = adapter_only;
-  uint32_t len = static_cast<uint32_t>(read.size());
+  auto len = static_cast<uint32_t>(read.size());
   const uint8_t info = spring::detect_atac_adapter_tail_info(read, len);
   CHECK(info == 0);
   spring::strip_atac_adapter_tail(read, len, info);
@@ -568,27 +618,30 @@ TEST_CASE("ATAC adapter-only read is not stripped to empty") {
 TEST_CASE("PE ATAC adapter rate uses max per-mate rate not hits/fragments") {
   // Both mates at 5%: old hits/fragments = 10/100 = 10% (>5% → 90). Max mate
   // rate stays 5% (>1% → 70), matching SE at the same per-read rate.
+  constexpr uint32_t kLaneReads = 100;
+  constexpr uint32_t kMateLength = 50;
+  constexpr double kFivePercentScore = 70.0;
   AssayDetectionStats pe;
-  pe.total_reads = 100;
-  pe.r1_lengths.assign(100, 50);
-  pe.r2_lengths.assign(100, 50);
+  pe.total_reads = kLaneReads;
+  pe.r1_lengths.assign(kLaneReads, kMateLength);
+  pe.r2_lengths.assign(kLaneReads, kMateLength);
   pe.atac_adapters_r1 = 5;
   pe.atac_adapters_r2 = 5;
   const auto pe_score = score_atac_assay(pe, /*reference_loaded=*/false);
-  CHECK(pe_score.score == 70.0);
+  CHECK(pe_score.score == kFivePercentScore);
 
   AssayDetectionStats se;
-  se.total_reads = 100;
-  se.r1_lengths.assign(100, 50);
+  se.total_reads = kLaneReads;
+  se.r1_lengths.assign(kLaneReads, kMateLength);
   se.atac_adapters_r1 = 5;
   const auto se_score = score_atac_assay(se, /*reference_loaded=*/false);
   CHECK(se_score.score == pe_score.score);
 
   // R3-only adapters at 5% match SE/PE rate (multiome chemistry lane).
   AssayDetectionStats r3_only;
-  r3_only.total_reads = 100;
-  r3_only.r1_lengths.assign(100, 50);
-  r3_only.r3_lengths.assign(100, 50);
+  r3_only.total_reads = kLaneReads;
+  r3_only.r1_lengths.assign(kLaneReads, kMateLength);
+  r3_only.r3_lengths.assign(kLaneReads, kMateLength);
   r3_only.atac_adapters_r3 = 5;
   CHECK(score_atac_assay(r3_only, false).score == pe_score.score);
 }
@@ -597,22 +650,25 @@ TEST_CASE("Lane signal rate ignores undersampled lanes") {
   using spring::kMinLaneSamplesForSignalRate;
   using spring::max_lane_signal_rate;
 
+  constexpr uint32_t kLaneReads = 100;
+  constexpr uint32_t kMateLength = 50;
+  constexpr double kFivePercent = 5.0;
   AssayDetectionStats tiny_r3;
-  tiny_r3.total_reads = 100;
-  tiny_r3.r1_lengths.assign(100, 50);
-  tiny_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate - 1, 50);
+  tiny_r3.total_reads = kLaneReads;
+  tiny_r3.r1_lengths.assign(kLaneReads, kMateLength);
+  tiny_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate - 1, kMateLength);
   tiny_r3.atac_adapters_r3 =
       kMinLaneSamplesForSignalRate - 1; // rate would be 1.0
   CHECK(max_lane_signal_rate(0, 0, tiny_r3.atac_adapters_r3, tiny_r3) == 0.0);
   CHECK(score_atac_assay(tiny_r3, false).score == 0.0);
 
   AssayDetectionStats enough_r3;
-  enough_r3.total_reads = 100;
-  enough_r3.r1_lengths.assign(100, 50);
-  enough_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate, 50);
+  enough_r3.total_reads = kLaneReads;
+  enough_r3.r1_lengths.assign(kLaneReads, kMateLength);
+  enough_r3.r3_lengths.assign(kMinLaneSamplesForSignalRate, kMateLength);
   enough_r3.atac_adapters_r3 = 5; // 10% of 50
   CHECK(max_lane_signal_rate(0, 0, enough_r3.atac_adapters_r3, enough_r3) ==
-        doctest::Approx(5.0 / kMinLaneSamplesForSignalRate));
+        doctest::Approx(kFivePercent / kMinLaneSamplesForSignalRate));
 }
 
 TEST_CASE("ATAC detect rejects read_length past string size") {
@@ -629,7 +685,7 @@ TEST_CASE("ATAC restore throws when quality length mismatches overlap") {
   std::string qual = "IIII";
   const std::string bad_qual = "II"; // too short for overlap packed in info
   // Build a valid adapter_info for overlap 12, adapter 0.
-  const uint8_t info = static_cast<uint8_t>(12u << 1);
+  const auto info = static_cast<uint8_t>(12U << 1U);
   CHECK_THROWS_AS(
       spring::restore_atac_adapter_tail(seq, &qual, info, &bad_qual),
       std::runtime_error);
@@ -647,24 +703,30 @@ TEST_CASE("sc-ATAC consider respects grouped archive notes") {
 }
 
 TEST_CASE("PE poly-A on one mate is not diluted by the other") {
+  constexpr uint32_t kLaneReads = 100;
+  constexpr uint32_t kBarcodeLength = 28;
+  constexpr uint32_t kInsertLength = 90;
+  constexpr uint32_t kBalancedLength = 50;
+  constexpr double kHighPolyAScore = 80.0;
+  constexpr double kMediumPolyAScore = 60.0;
   AssayDetectionStats pe;
-  pe.total_reads = 100;
-  pe.r1_lengths.assign(100, 28); // barcode mate: no poly-A
-  pe.r2_lengths.assign(100, 90);
+  pe.total_reads = kLaneReads;
+  pe.r1_lengths.assign(kLaneReads, kBarcodeLength); // barcode mate: no poly-A
+  pe.r2_lengths.assign(kLaneReads, kInsertLength);
   pe.poly_a_tails_r2 = 12; // 12% of R2 — should stay >5% high band
   const auto pe_score = score_rna_assay(pe, /*reference_loaded=*/false,
                                         /*suppress_poly_a_signal=*/false);
-  CHECK(pe_score.score == 80.0);
+  CHECK(pe_score.score == kHighPolyAScore);
 
   // Both mates at 3%: old hits/fragments = 6%. Max rate = 3% → medium band.
   AssayDetectionStats both;
-  both.total_reads = 100;
-  both.r1_lengths.assign(100, 50);
-  both.r2_lengths.assign(100, 50);
+  both.total_reads = kLaneReads;
+  both.r1_lengths.assign(kLaneReads, kBalancedLength);
+  both.r2_lengths.assign(kLaneReads, kBalancedLength);
   both.poly_a_tails_r1 = 3;
   both.poly_a_tails_r2 = 3;
   const auto both_score = score_rna_assay(both, false, false);
-  CHECK(both_score.score == 60.0);
+  CHECK(both_score.score == kMediumPolyAScore);
 }
 
 // --- from assay_bisulfite_unit_tests.cpp ---
@@ -676,23 +738,27 @@ using spring::compression_params;
 using spring::score_bisulfite_assay;
 
 TEST_CASE("Directional PE bisulfite keeps per-stream depleted bases") {
+  constexpr uint32_t kReads = 2000;
+  constexpr uint32_t kMajorBase = 800;
+  constexpr uint32_t kBalancedBase = 400;
+  constexpr double kMinDirectionalScore = 160.0;
   AssayDetectionStats stats;
-  stats.total_reads = 2000;
+  stats.total_reads = kReads;
   // R1: strong C-depletion (C rare vs T)
   stats.r1_C = 20;
-  stats.r1_T = 800;
-  stats.r1_G = 400;
-  stats.r1_A = 400;
+  stats.r1_T = kMajorBase;
+  stats.r1_G = kBalancedBase;
+  stats.r1_A = kBalancedBase;
   // R2: strong G-depletion (G rare vs A)
-  stats.r2_C = 400;
-  stats.r2_T = 400;
+  stats.r2_C = kBalancedBase;
+  stats.r2_T = kBalancedBase;
   stats.r2_G = 20;
-  stats.r2_A = 800;
+  stats.r2_A = kMajorBase;
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'C');
   CHECK(score.depleted_base_by_stream[1] == 'G');
-  CHECK(score.breakdown.score >= 160.0);
+  CHECK(score.breakdown.score >= kMinDirectionalScore);
 
   AssayDetector::DetectionResult detection;
   detection.assay = "bisulfite";
@@ -710,16 +776,22 @@ TEST_CASE("Directional PE bisulfite keeps per-stream depleted bases") {
 }
 
 TEST_CASE("Uniform C-depleted PE arms C-escape ternary packing") {
+  constexpr uint32_t kReads = 2000;
+  constexpr uint32_t kR1T = 800;
+  constexpr uint32_t kR1Balanced = 400;
+  constexpr uint32_t kR2T = 780;
+  constexpr uint32_t kR2G = 390;
+  constexpr uint32_t kR2A = 410;
   AssayDetectionStats stats;
-  stats.total_reads = 2000;
+  stats.total_reads = kReads;
   stats.r1_C = 10;
-  stats.r1_T = 800;
-  stats.r1_G = 400;
-  stats.r1_A = 400;
+  stats.r1_T = kR1T;
+  stats.r1_G = kR1Balanced;
+  stats.r1_A = kR1Balanced;
   stats.r2_C = 12;
-  stats.r2_T = 780;
-  stats.r2_G = 390;
-  stats.r2_A = 410;
+  stats.r2_T = kR2T;
+  stats.r2_G = kR2G;
+  stats.r2_A = kR2A;
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'C');
@@ -739,16 +811,22 @@ TEST_CASE("Uniform C-depleted PE arms C-escape ternary packing") {
 }
 
 TEST_CASE("Uniform G-depleted PE arms G-escape ternary packing") {
+  constexpr uint32_t kReads = 2000;
+  constexpr uint32_t kR1Balanced = 400;
+  constexpr uint32_t kR1A = 800;
+  constexpr uint32_t kR2C = 390;
+  constexpr uint32_t kR2T = 410;
+  constexpr uint32_t kR2A = 780;
   AssayDetectionStats stats;
-  stats.total_reads = 2000;
-  stats.r1_C = 400;
-  stats.r1_T = 400;
+  stats.total_reads = kReads;
+  stats.r1_C = kR1Balanced;
+  stats.r1_T = kR1Balanced;
   stats.r1_G = 10;
-  stats.r1_A = 800;
-  stats.r2_C = 390;
-  stats.r2_T = 410;
+  stats.r1_A = kR1A;
+  stats.r2_C = kR2C;
+  stats.r2_T = kR2T;
   stats.r2_G = 12;
-  stats.r2_A = 780;
+  stats.r2_A = kR2A;
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'G');
@@ -768,36 +846,51 @@ TEST_CASE("Uniform G-depleted PE arms G-escape ternary packing") {
 }
 
 TEST_CASE("SE bisulfite mirrors depleted base into stream 1") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kMajorT = 500;
+  constexpr uint32_t kBalanced = 250;
+  constexpr double kObservedC = 10.0;
+  constexpr double kRatioEpsilon = 1e-9;
+  constexpr double kMinCRatio = 0.01;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
+  stats.total_reads = kReads;
   stats.r1_C = 10;
-  stats.r1_T = 500;
-  stats.r1_G = 250;
-  stats.r1_A = 250;
+  stats.r1_T = kMajorT;
+  stats.r1_G = kBalanced;
+  stats.r1_A = kBalanced;
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'C');
   CHECK(score.depleted_base_by_stream[1] == 'C');
   // Absent R2 must not collapse c_ratio via min(r1, 0/(0+1)).
-  CHECK(score.c_ratio == doctest::Approx(10.0 / (10 + 500 + 1)).epsilon(1e-9));
-  CHECK(score.c_ratio > 0.01);
+  CHECK(score.c_ratio ==
+        doctest::Approx(kObservedC /
+                        (kObservedC + static_cast<double>(kMajorT) + 1.0))
+            .epsilon(kRatioEpsilon));
+  CHECK(score.c_ratio > kMinCRatio);
 }
 
 TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kModerateC = 55;
+  constexpr uint32_t kModerateT = 400;
+  constexpr uint32_t kModerateOther = 200;
+  constexpr double kModerateFloor = 0.05;
+  constexpr double kRatioEpsilon = 1e-9;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
+  stats.total_reads = kReads;
   // Moderate C-depletion on R1 only (~0.12); previously min with absent R2
   // forced c_ratio to 0 and incorrectly armed ternary.
-  stats.r1_C = 55;
-  stats.r1_T = 400;
-  stats.r1_G = 200;
-  stats.r1_A = 200;
+  stats.r1_C = kModerateC;
+  stats.r1_T = kModerateT;
+  stats.r1_G = kModerateOther;
+  stats.r1_A = kModerateOther;
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'C');
   CHECK(score.depleted_base_by_stream[1] == 'C');
-  CHECK(score.c_ratio >
-        doctest::Approx(0.05).epsilon(1e-9)); // stays moderate, not ~0
+  CHECK(score.c_ratio > doctest::Approx(kModerateFloor)
+                            .epsilon(kRatioEpsilon)); // stays moderate, not ~0
 
   AssayDetector::DetectionResult detection;
   detection.assay = "bisulfite";
@@ -812,12 +905,15 @@ TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
 }
 
 TEST_CASE("SE strong depletion still arms ternary without R2") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kMajorT = 500;
+  constexpr uint32_t kBalanced = 250;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
+  stats.total_reads = kReads;
   stats.r1_C = 10;
-  stats.r1_T = 500;
-  stats.r1_G = 250;
-  stats.r1_A = 250;
+  stats.r1_T = kMajorT;
+  stats.r1_G = kBalanced;
+  stats.r1_A = kBalanced;
 
   const auto score = score_bisulfite_assay(stats);
   AssayDetector::DetectionResult detection;
@@ -834,13 +930,15 @@ TEST_CASE("SE strong depletion still arms ternary without R2") {
 }
 
 TEST_CASE("Pure poly-A mate does not score as G-depletion") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kBalanced = 200;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
-  stats.r1_C = 200;
-  stats.r1_T = 200;
-  stats.r1_G = 200;
-  stats.r1_A = 200;
-  stats.r2_A = 1000;
+  stats.total_reads = kReads;
+  stats.r1_C = kBalanced;
+  stats.r1_T = kBalanced;
+  stats.r1_G = kBalanced;
+  stats.r1_A = kBalanced;
+  stats.r2_A = kReads;
   stats.r2_G = 5;
 
   const auto score = score_bisulfite_assay(stats);
@@ -849,13 +947,15 @@ TEST_CASE("Pure poly-A mate does not score as G-depletion") {
 }
 
 TEST_CASE("Pure poly-T mate does not score as C-depletion") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kBalanced = 200;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
-  stats.r1_C = 200;
-  stats.r1_T = 200;
-  stats.r1_G = 200;
-  stats.r1_A = 200;
-  stats.r2_T = 1000;
+  stats.total_reads = kReads;
+  stats.r1_C = kBalanced;
+  stats.r1_T = kBalanced;
+  stats.r1_G = kBalanced;
+  stats.r1_A = kBalanced;
+  stats.r2_T = kReads;
   stats.r2_C = 5;
 
   const auto score = score_bisulfite_assay(stats);
@@ -866,30 +966,37 @@ TEST_CASE("Pure poly-T mate does not score as C-depletion") {
 TEST_CASE(
     "Small bisulfite libraries still score without a 500-fragment floor") {
   AssayDetectionStats stats;
+  constexpr uint32_t kDepletedT = 200;
+  constexpr uint32_t kOtherBase = 100;
+  constexpr double kMinSmallLibraryScore = 80.0;
   stats.total_reads = 40; // previously ignored entirely
   stats.r1_C = 5;
-  stats.r1_T = 200;
-  stats.r1_G = 100;
-  stats.r1_A = 100;
+  stats.r1_T = kDepletedT;
+  stats.r1_G = kOtherBase;
+  stats.r1_A = kOtherBase;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.breakdown.score >= 80.0);
+  CHECK(score.breakdown.score >= kMinSmallLibraryScore);
   CHECK(score.depleted_base_by_stream[0] == 'C');
   CHECK(score.depleted_base_by_stream[1] == 'C');
 }
 
 TEST_CASE("Same-stream strong C and G picks the more depleted base") {
+  constexpr uint32_t kReads = 1000;
+  constexpr uint32_t kComplementT = 460;
+  constexpr uint32_t kComplementA = 490;
   AssayDetectionStats stats;
-  stats.total_reads = 1000;
+  stats.total_reads = kReads;
   // Both C and G look "strong", but G is more depleted (ratio 0.02 vs 0.08).
   stats.r1_C = 40;
-  stats.r1_T = 460; // c_ratio ≈ 40/501 ≈ 0.08
+  stats.r1_T = kComplementT; // c_ratio ≈ 40/501 ≈ 0.08
   stats.r1_G = 10;
-  stats.r1_A = 490; // g_ratio ≈ 10/501 ≈ 0.02
+  stats.r1_A = kComplementA; // g_ratio ≈ 10/501 ≈ 0.02
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.depleted_base_by_stream[0] == 'G');
-  CHECK(score.breakdown.evidence[0].find("G-depletion") != std::string::npos);
+  CHECK(score.breakdown.evidence.at(0).find("G-depletion") !=
+        std::string::npos);
 }
 
 TEST_CASE("is_bisulfite_assay covers bulk and sc labels") {
@@ -939,9 +1046,8 @@ using spring::strip_grouped_sc_rna_index_suffix_from_id;
 
 namespace {
 
-compression_params make_sc_rna_cp(const std::string &confidence,
-                                  bool cb_len_was_explicit,
-                                  bool preserve_order = true) {
+auto make_sc_rna_cp(const std::string &confidence, bool cb_len_was_explicit,
+                    bool preserve_order = true) -> compression_params {
   compression_params cp{};
   cp.encoding.preserve_order = preserve_order;
   cp.encoding.long_flag = false;
@@ -1022,7 +1128,7 @@ TEST_CASE("RNA restore throws when quality length mismatches run") {
   std::string qual = "IIII";
   const std::string bad_qual = "II";
   // run=12, base=A → (12 << 1) | 0
-  const uint16_t info = static_cast<uint16_t>(12u << 1);
+  const auto info = static_cast<uint16_t>(12U << 1U);
   CHECK_THROWS_AS(spring::restore_rna_tail(seq, &qual, info, &bad_qual),
                   std::runtime_error);
 }
@@ -1038,7 +1144,7 @@ TEST_CASE("Poly-A detection matches contiguous strip, not composition window") {
       "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   CHECK(has_poly_a_tail(contiguous_a));
   std::string stripped = contiguous_a;
-  uint32_t len = static_cast<uint32_t>(stripped.size());
+  auto len = static_cast<uint32_t>(stripped.size());
   CHECK(detect_and_strip_rna_tail(stripped, len) != 0);
   CHECK(len < contiguous_a.size());
 
@@ -1052,7 +1158,7 @@ TEST_CASE("Poly-A detection matches contiguous strip, not composition window") {
 
 TEST_CASE("Full-read poly-A homopolymer is not stripped to empty") {
   std::string all_a(40, 'A');
-  uint32_t len = static_cast<uint32_t>(all_a.size());
+  auto len = static_cast<uint32_t>(all_a.size());
   // Detection and strip both refuse runs that would leave length 0.
   CHECK_FALSE(has_poly_a_tail(all_a));
   CHECK(detect_and_strip_rna_tail(all_a, len) == 0);

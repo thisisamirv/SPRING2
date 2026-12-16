@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../support/doctest.h"
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -49,9 +50,9 @@ void replace_exact_in_file(const std::string &path, const std::string &from,
 
 struct ScopedCurrentPath {
   explicit ScopedCurrentPath(const std::string &path);
-  ~ScopedCurrentPath();
+  ~ScopedCurrentPath() noexcept;
 
-  std::string original;
+  std::filesystem::path original;
 };
 
 // Quote one argument for the platform shell used by std::system.
@@ -71,7 +72,7 @@ int system_status(const std::string &cmd);
 // destruction (including when the variable was previously unset).
 struct ScopedEnvVar {
   ScopedEnvVar(const char *name, const char *value);
-  ~ScopedEnvVar();
+  ~ScopedEnvVar() noexcept;
 
   ScopedEnvVar(const ScopedEnvVar &) = delete;
   ScopedEnvVar &operator=(const ScopedEnvVar &) = delete;

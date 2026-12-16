@@ -1,11 +1,19 @@
 #include "integration_test_support.h"
 #include <filesystem>
 #include <fstream>
+#include <ios>
+#include <iterator>
+#include <string>
+#include <utility>
 
 namespace fs = std::filesystem;
 using namespace integration_test_support;
 
 namespace {
+
+constexpr int kAtacLikeRecords = 50000;
+constexpr int kGroupedAtacRecords = 2000;
+constexpr int kGroupedRnaRecords = 5000;
 
 TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
   const std::string test_dir = "atac_test_tmp";
@@ -16,7 +24,7 @@ TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
   const std::string output_fastq = test_dir + "/roundtrip.fastq";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_atac_like_fastq(input_fastq, 50000);
+  create_atac_like_fastq(input_fastq, kAtacLikeRecords);
 
   const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
                                         q(input_fastq) + " -o " +
@@ -56,7 +64,7 @@ TEST_CASE("Sparse ATAC read-through keeps adapter stripping disabled") {
   const std::string output_fastq = test_dir + "/roundtrip.fastq";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_sparse_atac_like_fastq(input_fastq, 50000);
+  create_sparse_atac_like_fastq(input_fastq, kAtacLikeRecords);
 
   const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
                                         q(input_fastq) + " -o " +
@@ -103,10 +111,10 @@ TEST_CASE("Grouped sc-ATAC auto mode round-trips with N-containing reads") {
   const std::string out_i1 = test_dir + "/roundtrip_I1.fastq";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_atac_like_fastq(r1_fastq, 2000);
-  create_atac_like_fastq(r2_fastq, 2000);
-  create_dummy_fastq(r3_fastq, 2000);
-  create_dummy_fastq(i1_fastq, 2000);
+  create_atac_like_fastq(r1_fastq, kGroupedAtacRecords);
+  create_atac_like_fastq(r2_fastq, kGroupedAtacRecords);
+  create_dummy_fastq(r3_fastq, kGroupedAtacRecords);
+  create_dummy_fastq(i1_fastq, kGroupedAtacRecords);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " --R3 " +
@@ -136,9 +144,12 @@ TEST_CASE("Grouped sc-ATAC auto mode round-trips with N-containing reads") {
         std::string::npos);
   }
 
-  for (const auto &[original_path, restored_path] :
-       {std::pair{r1_fastq, out_r1}, std::pair{r2_fastq, out_r2},
-        std::pair{r3_fastq, out_r3}, std::pair{i1_fastq, out_i1}}) {
+  for (const auto &[original_path, restored_path] : {
+           std::pair{r1_fastq, out_r1},
+           std::pair{r2_fastq, out_r2},
+           std::pair{r3_fastq, out_r3},
+           std::pair{i1_fastq, out_i1},
+       }) {
     check_bytes_equal(read_file_binary(restored_path),
                       read_file_binary(original_path),
                       "sc-ATAC lane round-trip");
@@ -168,7 +179,7 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
   const std::string preview_log = test_dir + "/preview.log";
 
   create_grouped_sc_rna_like_fastqs(r1_fastq, r2_fastq, i1_fastq, i2_fastq,
-                                    5000);
+                                    kGroupedRnaRecords);
 
   const std::string compress_auto_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -215,9 +226,12 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
                               "token from index reads") != std::string::npos);
   }
 
-  for (const auto &[original_path, restored_path] :
-       {std::pair{r1_fastq, out_r1}, std::pair{r2_fastq, out_r2},
-        std::pair{i1_fastq, out_i1}, std::pair{i2_fastq, out_i2}}) {
+  for (const auto &[original_path, restored_path] : {
+           std::pair{r1_fastq, out_r1},
+           std::pair{r2_fastq, out_r2},
+           std::pair{i1_fastq, out_i1},
+           std::pair{i2_fastq, out_i2},
+       }) {
     check_bytes_equal(read_file_binary(restored_path),
                       read_file_binary(original_path),
                       "sc-RNA lane round-trip");

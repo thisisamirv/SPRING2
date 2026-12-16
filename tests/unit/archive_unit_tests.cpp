@@ -1,15 +1,24 @@
 // Merged unit tests. Sources: archive_integrity_unit_tests.cpp,
 // archive_metadata_version_unit_tests.cpp, bundle_manifest_unit_tests.cpp
 #include "../../src/common/archive_integrity.h"
+#include "../../src/common/bounded_access.h"
 #include "../../src/common/bundle_manifest.h"
+#include "../../src/common/fs_utils.h"
 #include "../../src/common/params.h"
 #include "../../src/common/sha256.h"
+#include "../../src/decompress/archive_record_reconstruction.h"
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <ios>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -36,8 +45,8 @@ TEST_CASE("SHA-256 hex round-trip") {
   CHECK_FALSE(spring::sha256_from_hex(hex.substr(0, 63), parsed));
 }
 
-TEST_CASE("integrity.meta serialize/parse and root of sorted digests") {
-  std::unordered_map<std::string, std::string> members = {
+TEST_CASE("integrity.meta sorts members and hashes the root") {
+  const std::unordered_map<std::string, std::string> members = {
       {"z.bin", "zzz"},
       {"a.bin", "aaa"},
       {"m.bin", "mmm"},
@@ -45,33 +54,46 @@ TEST_CASE("integrity.meta serialize/parse and root of sorted digests") {
   const spring::archive_integrity_manifest built =
       spring::build_integrity_manifest_from_memory(members);
   REQUIRE(built.members.size() == 3);
-  CHECK(built.members[0].path == "a.bin");
-  CHECK(built.members[1].path == "m.bin");
-  CHECK(built.members[2].path == "z.bin");
+  CHECK(built.members.at(0).path == "a.bin");
+  CHECK(built.members.at(1).path == "m.bin");
+  CHECK(built.members.at(2).path == "z.bin");
   CHECK(built.root == spring::compute_integrity_root(built.members));
+}
 
+TEST_CASE("integrity.meta serialize/parse round-trips sorted digests") {
+  const std::unordered_map<std::string, std::string> members = {
+      {"z.bin", "zzz"},
+      {"a.bin", "aaa"},
+      {"m.bin", "mmm"},
+  };
+  const spring::archive_integrity_manifest built =
+      spring::build_integrity_manifest_from_memory(members);
   const std::string text = spring::serialize_integrity_manifest(built);
   const spring::archive_integrity_manifest parsed =
       spring::parse_integrity_manifest(text);
   CHECK(parsed.version == spring::kIntegrityManifestVersion);
   CHECK(parsed.root == built.root);
   REQUIRE(parsed.members.size() == built.members.size());
-  for (size_t i = 0; i < parsed.members.size(); ++i) {
-    CHECK(parsed.members[i].path == built.members[i].path);
-    CHECK(parsed.members[i].digest == built.members[i].digest);
+  for (size_t index = 0; index < parsed.members.size(); ++index) {
+    CHECK(parsed.members.at(index).path == built.members.at(index).path);
+    CHECK(parsed.members.at(index).digest == built.members.at(index).digest);
   }
 }
 
 TEST_CASE("append_integrity_manifest_to_sources then verify") {
   std::vector<tar_archive_source> sources = {
-      {.archive_path = "cp.bin",
-       .disk_path = std::string(),
-       .contents = "params",
-       .from_memory = true},
-      {.archive_path = "read_seq.bin",
-       .disk_path = std::string(),
-       .contents = "ACGT",
-       .from_memory = true},
+      {
+          .archive_path = "cp.bin",
+          .disk_path = std::string(),
+          .contents = "params",
+          .from_memory = true,
+      },
+      {
+          .archive_path = "read_seq.bin",
+          .disk_path = std::string(),
+          .contents = "ACGT",
+          .from_memory = true,
+      },
   };
   spring::append_integrity_manifest_to_sources(sources);
   REQUIRE(sources.size() == 3);
@@ -96,7 +118,7 @@ TEST_CASE("append_integrity_manifest_to_sources then verify") {
 }
 
 TEST_CASE("verify_archive_integrity skips legacy archives without manifest") {
-  std::unordered_map<std::string, std::string> files = {
+  const std::unordered_map<std::string, std::string> files = {
       {"cp.bin", "x"},
   };
   const spring::archive_integrity_result result =
@@ -105,7 +127,7 @@ TEST_CASE("verify_archive_integrity skips legacy archives without manifest") {
 }
 
 TEST_CASE("verify_archive_integrity rejects undeclared members") {
-  std::unordered_map<std::string, std::string> members = {
+  const std::unordered_map<std::string, std::string> members = {
       {"a.bin", "a"},
   };
   const spring::archive_integrity_manifest manifest =
@@ -134,9 +156,27 @@ TEST_CASE("parse_integrity_manifest rejects bad root") {
 
 namespace {
 
-constexpr char kExpectedLegacyArchiveVersion[] = "1.0.0-rc.1";
+constexpr std::string_view kExpectedLegacyArchiveVersion = "1.0.0-rc.1";
+constexpr int kSampleReadsPerBlock = 123;
+constexpr int kSampleLongReadsPerBlock = 45;
+constexpr uint32_t kSampleNumReads = 100;
+constexpr uint32_t kSampleCleanReadsPerMate = 50;
+constexpr uint32_t kSampleMaxReadLength = 151;
+constexpr uint32_t kSampleQualityCrc1 = 44;
+constexpr uint32_t kSampleIdCrc0 = 55;
+constexpr uint32_t kSampleIdCrc1 = 66;
+constexpr size_t kLegacyPairedIdCodeOffset = 44;
+constexpr size_t kLegacyPairedIdMatchOffset = 45;
+constexpr size_t kLegacyLongBlockOffset = 52;
 
-spring::compression_params make_sample_params() {
+template <typename T>
+auto write_object(std::ostream &output, const T &value) -> void {
+  std::array<char, sizeof(T)> bytes{};
+  std::memcpy(bytes.data(), &value, sizeof(T));
+  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+auto make_sample_params() -> spring::compression_params {
   spring::compression_params cp{};
   cp.encoding.paired_end = true;
   cp.encoding.preserve_order = true;
@@ -145,16 +185,16 @@ spring::compression_params make_sample_params() {
   cp.encoding.long_flag = false;
   cp.encoding.num_thr = 4;
   cp.encoding.compression_level = 6;
-  cp.encoding.num_reads_per_block = 123;
-  cp.encoding.num_reads_per_block_long = 45;
+  cp.encoding.num_reads_per_block = kSampleReadsPerBlock;
+  cp.encoding.num_reads_per_block_long = kSampleLongReadsPerBlock;
   cp.encoding.fasta_mode = false;
   cp.encoding.use_crlf = false;
   cp.encoding.use_crlf_by_stream[0] = false;
   cp.encoding.use_crlf_by_stream[1] = true;
-  cp.read_info.num_reads = 100;
-  cp.read_info.num_reads_clean[0] = 50;
-  cp.read_info.num_reads_clean[1] = 50;
-  cp.read_info.max_readlen = 151;
+  cp.read_info.num_reads = kSampleNumReads;
+  cp.read_info.num_reads_clean[0] = kSampleCleanReadsPerMate;
+  cp.read_info.num_reads_clean[1] = kSampleCleanReadsPerMate;
+  cp.read_info.max_readlen = kSampleMaxReadLength;
   cp.read_info.paired_id_code = 7;
   cp.read_info.paired_id_match = true;
   cp.read_info.input_filename_1 = "reads_1.fastq.gz";
@@ -166,9 +206,9 @@ spring::compression_params make_sample_params() {
   cp.read_info.sequence_crc[0] = 11;
   cp.read_info.sequence_crc[1] = 22;
   cp.read_info.quality_crc[0] = 33;
-  cp.read_info.quality_crc[1] = 44;
-  cp.read_info.id_crc[0] = 55;
-  cp.read_info.id_crc[1] = 66;
+  cp.read_info.quality_crc[1] = kSampleQualityCrc1;
+  cp.read_info.id_crc[0] = kSampleIdCrc0;
+  cp.read_info.id_crc[1] = kSampleIdCrc1;
   cp.read_info.quality_header_has_id_by_stream[0] = false;
   cp.read_info.quality_header_has_id_by_stream[1] = true;
   cp.read_info.digest_length_framed = true;
@@ -179,15 +219,15 @@ spring::compression_params make_sample_params() {
   return cp;
 }
 
-std::string
-serialize_current_archive_metadata(const spring::compression_params &cp) {
+auto serialize_current_archive_metadata(const spring::compression_params &cp)
+    -> std::string {
   std::ostringstream output(std::ios::binary);
   spring::write_compression_params(output, cp);
   return output.str();
 }
 
-std::string
-serialize_legacy_archive_metadata(const spring::compression_params &cp) {
+auto serialize_legacy_archive_metadata(const spring::compression_params &cp)
+    -> std::string {
   std::ostringstream output(std::ios::binary);
 
   spring::write_bool(output, cp.encoding.paired_end);
@@ -200,103 +240,135 @@ serialize_legacy_archive_metadata(const spring::compression_params &cp) {
   spring::write_bool(output, cp.quality.ill_bin_flag);
   spring::write_bool(output, cp.quality.bin_thr_flag);
   const double reserved_qvz_ratio = 0.0;
-  output.write(reinterpret_cast<const char *>(&reserved_qvz_ratio),
-               sizeof(double)); // reserved (was qvz_ratio)
-  output.write(reinterpret_cast<const char *>(&cp.quality.bin_thr_thr),
-               sizeof(unsigned int));
-  output.write(reinterpret_cast<const char *>(&cp.quality.bin_thr_high),
-               sizeof(unsigned int));
-  output.write(reinterpret_cast<const char *>(&cp.quality.bin_thr_low),
-               sizeof(unsigned int));
-  output.write(reinterpret_cast<const char *>(&cp.read_info.num_reads),
-               sizeof(uint32_t));
-  output.write(reinterpret_cast<const char *>(&cp.read_info.num_reads_clean[0]),
-               sizeof(uint32_t));
-  output.write(reinterpret_cast<const char *>(&cp.read_info.num_reads_clean[1]),
-               sizeof(uint32_t));
-  output.write(reinterpret_cast<const char *>(&cp.read_info.max_readlen),
-               sizeof(uint32_t));
-  output.write(reinterpret_cast<const char *>(&cp.read_info.paired_id_code),
-               sizeof(uint8_t));
+  write_object(output, reserved_qvz_ratio); // reserved (was qvz_ratio)
+  write_object(output, cp.quality.bin_thr_thr);
+  write_object(output, cp.quality.bin_thr_high);
+  write_object(output, cp.quality.bin_thr_low);
+  write_object(output, cp.read_info.num_reads);
+  write_object(output, cp.read_info.num_reads_clean[0]);
+  write_object(output, cp.read_info.num_reads_clean[1]);
+  write_object(output, cp.read_info.max_readlen);
+  write_object(output, cp.read_info.paired_id_code);
   spring::write_bool(output, cp.read_info.paired_id_match);
-  output.write(reinterpret_cast<const char *>(&cp.encoding.num_reads_per_block),
-               sizeof(int));
-  output.write(
-      reinterpret_cast<const char *>(&cp.encoding.num_reads_per_block_long),
-      sizeof(int));
-  output.write(reinterpret_cast<const char *>(&cp.encoding.num_thr),
-               sizeof(int));
-  output.write(reinterpret_cast<const char *>(&cp.encoding.compression_level),
-               sizeof(int));
-  output.write(reinterpret_cast<const char *>(cp.read_info.file_len_seq_thr),
-               sizeof(uint64_t) *
-                   spring::compression_params::ReadMetadata::kFileLenThrSize);
-  output.write(reinterpret_cast<const char *>(cp.read_info.file_len_id_thr),
-               sizeof(uint64_t) *
-                   spring::compression_params::ReadMetadata::kFileLenThrSize);
+  write_object(output, cp.encoding.num_reads_per_block);
+  write_object(output, cp.encoding.num_reads_per_block_long);
+  write_object(output, cp.encoding.num_thr);
+  write_object(output, cp.encoding.compression_level);
+  write_object(output, cp.read_info.file_len_seq_thr);
+  write_object(output, cp.read_info.file_len_id_thr);
   spring::write_bool(output, cp.encoding.use_crlf);
   spring::write_string(output, cp.read_info.input_filename_1);
   spring::write_string(output, cp.read_info.input_filename_2);
   spring::write_string(output, cp.read_info.note);
   spring::write_bool(output, cp.encoding.fasta_mode);
 
-  for (int i = 0; i < 2; ++i) {
-    spring::write_bool(output, cp.gzip.streams[i].was_gzipped);
+  for (const auto &stream : cp.gzip.streams) {
+    spring::write_bool(output, stream.was_gzipped);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(reinterpret_cast<const char *>(&cp.gzip.streams[i].flg),
-                 sizeof(uint8_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.flg);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(reinterpret_cast<const char *>(&cp.gzip.streams[i].mtime),
-                 sizeof(uint32_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.mtime);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(reinterpret_cast<const char *>(&cp.gzip.streams[i].xfl),
-                 sizeof(uint8_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.xfl);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(reinterpret_cast<const char *>(&cp.gzip.streams[i].os),
-                 sizeof(uint8_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.os);
   }
-  for (int i = 0; i < 2; ++i) {
-    spring::write_string(output, cp.gzip.streams[i].name);
+  for (const auto &stream : cp.gzip.streams) {
+    spring::write_string(output, stream.name);
   }
-  for (int i = 0; i < 2; ++i) {
-    spring::write_bool(output, cp.gzip.streams[i].is_bgzf);
+  for (const auto &stream : cp.gzip.streams) {
+    spring::write_bool(output, stream.is_bgzf);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(
-        reinterpret_cast<const char *>(&cp.gzip.streams[i].bgzf_block_size),
-        sizeof(uint16_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.bgzf_block_size);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(
-        reinterpret_cast<const char *>(&cp.gzip.streams[i].uncompressed_size),
-        sizeof(uint64_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.uncompressed_size);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(
-        reinterpret_cast<const char *>(&cp.gzip.streams[i].compressed_size),
-        sizeof(uint64_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.compressed_size);
   }
-  for (int i = 0; i < 2; ++i) {
-    output.write(
-        reinterpret_cast<const char *>(&cp.gzip.streams[i].member_count),
-        sizeof(uint32_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_object(output, stream.member_count);
   }
 
   return output.str();
 }
 
-std::string serialize_legacy_spring_raw_cp() {
+struct v2_trailer_search {
+  bool found = false;
+  size_t length_position = 0;
+  uint32_t length = 0;
+};
+
+auto find_v2_trailer(const std::string &v2_bytes) -> v2_trailer_search {
+  // Core is large (threshold tables); the extension trailer is small and starts
+  // with digests_present=1. Prefer the smallest valid trailer length.
+  v2_trailer_search best;
+  for (size_t pos = 8; pos + 4 < v2_bytes.size(); ++pos) {
+    uint32_t candidate = 0;
+    std::memcpy(&candidate, spring::offset_data(v2_bytes, pos),
+                sizeof(candidate));
+    if (pos + 4 + candidate != v2_bytes.size()) {
+      continue;
+    }
+    if (candidate < 25 || candidate > 1024 * 1024) {
+      continue;
+    }
+    if (static_cast<unsigned char>(v2_bytes.at(pos + 4)) != 1) {
+      continue;
+    }
+    if (!best.found || candidate < best.length) {
+      best.found = true;
+      best.length = candidate;
+      best.length_position = pos;
+    }
+  }
+  return best;
+}
+
+auto serialize_v1_peek_archive_metadata(const spring::compression_params &cp)
+    -> std::string {
+  // Format v1 layout: core + digests + extensions without a length prefix or
+  // digests_present flag (presence inferred via peek).
+  std::ostringstream v2_stream(std::ios::binary);
+  spring::write_compression_params(v2_stream, cp);
+  const std::string v2_bytes = v2_stream.str();
+
+  const v2_trailer_search trailer = find_v2_trailer(v2_bytes);
+  REQUIRE(trailer.found);
+  const std::string core = v2_bytes.substr(8, trailer.length_position - 8);
+  const std::string trailer_bytes =
+      v2_bytes.substr(trailer.length_position + 4, trailer.length);
+  REQUIRE(!trailer_bytes.empty());
+  // Drop leading digests_present=true byte; v1 starts with the raw digest
+  // block.
+  REQUIRE(static_cast<unsigned char>(trailer_bytes.at(0)) == 1);
+  const std::string v1_trailer = trailer_bytes.substr(1);
+
+  std::ostringstream output(std::ios::binary);
+  const uint32_t magic = spring::ARCHIVE_METADATA_MAGIC;
+  const uint32_t version = spring::ARCHIVE_FORMAT_VERSION_V1;
+  write_object(output, magic);
+  write_object(output, version);
+  output.write(core.data(), static_cast<std::streamsize>(core.size()));
+  output.write(v1_trailer.data(),
+               static_cast<std::streamsize>(v1_trailer.size()));
+  return output.str();
+}
+
+auto serialize_legacy_spring_raw_cp() -> std::string {
   std::string bytes(64, '\0');
 
-  auto write_byte = [&](size_t offset, uint8_t value) {
-    bytes[offset] = static_cast<char>(value);
+  const auto write_byte = [&](size_t offset, uint8_t value) {
+    spring::at(bytes, offset) = static_cast<char>(value);
   };
-  auto write_trivial = [&](size_t offset, const auto &value) {
-    std::memcpy(bytes.data() + offset, &value, sizeof(value));
+  const auto write_trivial = [&](size_t offset, const auto &value) {
+    std::memcpy(spring::offset_data(bytes, offset), &value, sizeof(value));
   };
 
   write_byte(0, 1);
@@ -327,14 +399,14 @@ std::string serialize_legacy_spring_raw_cp() {
   write_trivial(36, num_reads_clean_1);
   write_trivial(40, max_readlen);
 
-  write_byte(44, 0);
-  write_byte(45, 1);
+  write_byte(kLegacyPairedIdCodeOffset, 0);
+  write_byte(kLegacyPairedIdMatchOffset, 1);
 
   const int num_reads_per_block = 4;
   const int num_reads_per_block_long = 2;
   const int num_thr = 3;
   write_trivial(48, num_reads_per_block);
-  write_trivial(52, num_reads_per_block_long);
+  write_trivial(kLegacyLongBlockOffset, num_reads_per_block_long);
   write_trivial(56, num_thr);
 
   return bytes;
@@ -364,68 +436,6 @@ TEST_CASE("Current archive metadata stores format header") {
   CHECK(plan.archive_version.valid);
   CHECK(plan.archive_version.major == 1);
   CHECK(plan.archive_version.minor == 0);
-}
-
-bool find_v2_trailer(const std::string &v2_bytes, size_t &trailer_len_pos,
-                     uint32_t &trailer_len) {
-  // Core is large (threshold tables); the extension trailer is small and starts
-  // with digests_present=1. Prefer the smallest valid trailer length.
-  bool found = false;
-  uint32_t best_len = 0;
-  size_t best_pos = 0;
-  for (size_t pos = 8; pos + 4 < v2_bytes.size(); ++pos) {
-    uint32_t candidate = 0;
-    std::memcpy(&candidate, v2_bytes.data() + pos, sizeof(uint32_t));
-    if (pos + 4 + candidate != v2_bytes.size()) {
-      continue;
-    }
-    if (candidate < 25 || candidate > 1024 * 1024) {
-      continue;
-    }
-    if (static_cast<unsigned char>(v2_bytes[pos + 4]) != 1) {
-      continue;
-    }
-    if (!found || candidate < best_len) {
-      found = true;
-      best_len = candidate;
-      best_pos = pos;
-    }
-  }
-  if (found) {
-    trailer_len_pos = best_pos;
-    trailer_len = best_len;
-  }
-  return found;
-}
-
-std::string
-serialize_v1_peek_archive_metadata(const spring::compression_params &cp) {
-  // Format v1 layout: core + digests + extensions without a length prefix or
-  // digests_present flag (presence inferred via peek).
-  std::ostringstream v2_stream(std::ios::binary);
-  spring::write_compression_params(v2_stream, cp);
-  const std::string v2_bytes = v2_stream.str();
-
-  size_t trailer_len_pos = 0;
-  uint32_t trailer_len = 0;
-  REQUIRE(find_v2_trailer(v2_bytes, trailer_len_pos, trailer_len));
-  const std::string core = v2_bytes.substr(8, trailer_len_pos - 8);
-  const std::string trailer = v2_bytes.substr(trailer_len_pos + 4, trailer_len);
-  REQUIRE(!trailer.empty());
-  // Drop leading digests_present=true byte; v1 starts with the raw digest
-  // block.
-  REQUIRE(static_cast<unsigned char>(trailer[0]) == 1);
-  const std::string v1_trailer = trailer.substr(1);
-
-  std::ostringstream output(std::ios::binary);
-  const uint32_t magic = spring::ARCHIVE_METADATA_MAGIC;
-  const uint32_t version = spring::ARCHIVE_FORMAT_VERSION_V1;
-  output.write(reinterpret_cast<const char *>(&magic), sizeof(uint32_t));
-  output.write(reinterpret_cast<const char *>(&version), sizeof(uint32_t));
-  output.write(core.data(), static_cast<std::streamsize>(core.size()));
-  output.write(v1_trailer.data(),
-               static_cast<std::streamsize>(v1_trailer.size()));
-  return output.str();
 }
 
 TEST_CASE("Format v1 peek-based digest trailer remains readable") {
@@ -462,14 +472,14 @@ TEST_CASE("Format v2 rejects truncated digest block inside trailer") {
   const spring::compression_params cp = make_sample_params();
   std::string bytes = serialize_current_archive_metadata(cp);
 
-  size_t trailer_len_pos = 0;
-  uint32_t found_len = 0;
-  REQUIRE(find_v2_trailer(bytes, trailer_len_pos, found_len));
-  REQUIRE(found_len > 8);
+  const v2_trailer_search trailer = find_v2_trailer(bytes);
+  REQUIRE(trailer.found);
+  REQUIRE(trailer.length > 8);
   const uint32_t short_len = 5; // bool + 4 bytes != full digest block
-  std::memcpy(bytes.data() + trailer_len_pos, &short_len, sizeof(uint32_t));
-  bytes.resize(trailer_len_pos + 4 + short_len);
-  bytes[trailer_len_pos + 4] = 1; // digests_present
+  std::memcpy(spring::offset_data(bytes, trailer.length_position), &short_len,
+              sizeof(short_len));
+  bytes.resize(trailer.length_position + 4 + short_len);
+  bytes.at(trailer.length_position + 4) = 1; // digests_present
 
   std::istringstream input(bytes, std::ios::binary);
   spring::compression_params parsed{};
