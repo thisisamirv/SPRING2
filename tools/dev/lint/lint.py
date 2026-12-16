@@ -37,7 +37,6 @@ IS_MSYS_WINDOWS = bool(MSYSTEM) or UNAME.startswith(("MSYS_", "MINGW", "CYGWIN")
 IS_MACOS = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt" or IS_MSYS_WINDOWS
 
-LINT_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "include"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
@@ -639,8 +638,6 @@ def build_clang_tidy_common_args() -> list[str]:
         args.extend(
             [
                 f"--extra-arg-before=--target={target}",
-                f"--extra-arg=-I{LINT_INCLUDE_DIR}",
-                "--extra-arg=-fopenmp",
                 "--extra-arg=-w",
                 "--extra-arg=-fconstexpr-steps=4194304",
             ]
@@ -755,10 +752,8 @@ def build_clang_tidy_common_args() -> list[str]:
     args.extend(
         [
             f"--extra-arg-before=--target={host_arch}-linux-gnu",
-            f"--extra-arg=-I{LINT_INCLUDE_DIR}",
             "--extra-arg=-isystem",
             f"--extra-arg={ROOT_DIR / 'tests' / 'support'}",
-            "--extra-arg=-fopenmp",
             "--extra-arg=-w",
             "--extra-arg=-fconstexpr-steps=4194304",
             "--extra-arg=-D__malloc__(...)=__malloc__",
@@ -966,10 +961,7 @@ def main() -> int:
         file_clang_tidy_args = clang_tidy_args_for_file(
             clang_tidy_common_args, file_path, vendor_tidy_exclusions
         )
-        include_args = []
-        if IS_MSYS_WINDOWS:
-            include_args.append(f"-I{LINT_INCLUDE_DIR}")
-        include_args.extend(f"-I{include_dir}" for include_dir in EXTRA_INCLUDES)
+        include_args = [f"-I{include_dir}" for include_dir in EXTRA_INCLUDES]
         driver_args = ["--driver-mode=g++", "-std=c++20", "-x", "c++"]
         if file_path.suffix.lower() == ".c":
             driver_args = ["--driver-mode=gcc", "-std=gnu11", "-x", "c"]

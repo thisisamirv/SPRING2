@@ -43,7 +43,7 @@ struct hash64 {
   [[nodiscard]] uint64_t mix() const { return ::pthash::mix(m_hash); }
 
 private:
-  uint64_t m_hash;
+  uint64_t m_hash = 0;
 };
 
 struct xxhash_64 {

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
 import sys
@@ -19,32 +20,38 @@ LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash"
 
+# Match clang-tidy / MSVC project include layout (flat "params.h" style includes).
+# Stubs satisfy missingIncludeSystem without feeding real MSVC/Clang system
+# headers (those use preprocessor features cppcheck cannot evaluate).
+SYSTEM_STUB_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "system-stubs"
+
 INCLUDE_DIRS = (
     ROOT_DIR / "src",
+    ROOT_DIR / "src" / "common",
+    ROOT_DIR / "src" / "assays",
+    ROOT_DIR / "src" / "decompress",
+    ROOT_DIR / "src" / "encode",
+    ROOT_DIR / "src" / "preprocess",
+    ROOT_DIR / "src" / "reorder",
+    ROOT_DIR / "src" / "workflow",
+    ROOT_DIR / "tests" / "support",
     ROOT_DIR / "vendor",
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
+    SYSTEM_STUB_INCLUDE_DIR,
 )
 
+# Match vendored build flags from cmake (see vendor/libbsc/CMakeLists.txt).
+DEFINES = ("LIBBSC_NO_UNALIGNED_ACCESS",)
+
 SUPPRESSIONS = (
-    "missingInclude",
-    "missingIncludeSystem",
     "normalCheckLevelMaxBranches",
     "toomanyconfigs",
-    f"*:{(ROOT_DIR / 'tests' / 'support' / 'doctest.h').as_posix()}",
-    "resourceLeak:*vendor/libbsc/*",
-    "preprocessorErrorDirective:*vendor/libbsc/*",
-    "dangerousTypeCast:*vendor/libbsc/*",
-    "arrayIndexOutOfBoundsCond:*vendor/libbsc/*",
-    "objectIndex:*vendor/libbsc/*",
-    "arrayIndexOutOfBoundsCond:*vendor/libdeflate/*",
-    "objectIndex:*vendor/libdeflate/*",
-    "unknownMacro:*vendor/pthash/*",
-    "uninitvar:*vendor/cloudflare_zlib/deflate.c",
-    "simplecppPortabilityNoEofNewline:*vendor/cloudflare_zlib/*",
 )
+
+IS_WINDOWS = os.name == "nt" or sys.platform.startswith(("win", "cygwin", "msys"))
 
 
 def print_error(message: str) -> None:
@@ -91,13 +98,27 @@ def resolve_targets(arguments: list[str]) -> list[pathlib.Path]:
     return list(DEFAULT_TARGETS)
 
 
+def host_platform_defines() -> list[str]:
+    """Force host OS macros so platform #ifdefs resolve like a real build."""
+
+    if IS_WINDOWS:
+        return ["_WIN32", "WIN32", "NOMINMAX", "WIN32_LEAN_AND_MEAN"]
+    system = platform.system().lower()
+    if system == "darwin":
+        return ["__APPLE__"]
+    return ["__linux__"]
+
+
 def build_cppcheck_command(cppcheck_bin: str, targets: list[pathlib.Path]) -> list[str]:
     """Build the full cppcheck command line for the selected targets."""
 
     command = [
         cppcheck_bin,
         "--error-exitcode=1",
-        "--enable=warning,performance,portability",
+        "--enable=warning,performance,portability,missingInclude",
+        # cppcheck ships std/posix/windows models; do not feed real MSVC/Clang
+        # system headers (their preprocessor constructs are not supported).
+        "--library=std,posix,windows",
         # Assume little-endian like all supported SPRING2 CI/release hosts.
         # Big-endian analysis would need a separate configure; do not pretend
         # to be portable across endianness with forced macros alone.
@@ -105,6 +126,8 @@ def build_cppcheck_command(cppcheck_bin: str, targets: list[pathlib.Path]) -> li
         "-D__ORDER_LITTLE_ENDIAN__=1234",
         "-D__ORDER_BIG_ENDIAN__=4321",
     ]
+    command.extend(f"-D{define}" for define in DEFINES)
+    command.extend(f"-D{define}" for define in host_platform_defines())
     command.extend(f"--suppress={suppression}" for suppression in SUPPRESSIONS)
     for include_dir in INCLUDE_DIRS:
         command.extend(["-I", str(include_dir)])

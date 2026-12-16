@@ -197,9 +197,8 @@ Writer::Writer(std::string *memory_out) : memory_out_(memory_out) {
   }
 }
 
-Writer::Writer(FromFile disk_path)
-    : disk_path_(std::move(disk_path.path)),
-      file_(std::fopen(disk_path_.c_str(), "wb")) {
+Writer::Writer(const FromFile &disk_path)
+    : disk_path_(disk_path.path), file_(std::fopen(disk_path_.c_str(), "wb")) {
   if (file_ == nullptr) {
     throw std::runtime_error("Failed to open archive for writing: " +
                              disk_path_);
@@ -336,9 +335,9 @@ void Writer::finish() {
   finished_ = true;
 }
 
-Reader::Reader(FromMemory memory) : memory_(memory.bytes) {}
+Reader::Reader(const FromMemory &memory) : memory_(memory.bytes) {}
 
-Reader::Reader(FromFile disk_path)
+Reader::Reader(const FromFile &disk_path)
     : file_(std::fopen(disk_path.path.c_str(), "rb")) {
   if (file_ == nullptr) {
     throw std::runtime_error("Failed to open archive: " + disk_path.path);

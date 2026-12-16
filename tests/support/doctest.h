@@ -1339,43 +1339,43 @@ struct ContextOptions {
 
   String out;
   String order_by;
-  unsigned rand_seed;
+  unsigned rand_seed = 0;
 
-  unsigned first;
-  unsigned last;
+  unsigned first = 0;
+  unsigned last = 0;
 
-  int abort_after;
-  int subcase_filter_levels;
+  int abort_after = 0;
+  int subcase_filter_levels = 0;
 
-  bool success;
-  bool case_sensitive;
-  bool exit;
-  bool duration;
-  bool minimal;
-  bool quiet;
-  bool no_throw;
-  bool no_exitcode;
-  bool no_run;
-  bool no_intro;
-  bool no_version;
-  bool no_colors;
-  bool force_colors;
-  bool no_breaks;
-  bool no_skip;
-  bool gnu_file_line;
-  bool no_path_in_filenames;
+  bool success = false;
+  bool case_sensitive = false;
+  bool exit = false;
+  bool duration = false;
+  bool minimal = false;
+  bool quiet = false;
+  bool no_throw = false;
+  bool no_exitcode = false;
+  bool no_run = false;
+  bool no_intro = false;
+  bool no_version = false;
+  bool no_colors = false;
+  bool force_colors = false;
+  bool no_breaks = false;
+  bool no_skip = false;
+  bool gnu_file_line = false;
+  bool no_path_in_filenames = false;
   String strip_file_prefixes;
-  bool no_line_numbers;
-  bool no_debug_output;
-  bool no_skipped_summary;
-  bool no_time_in_output;
+  bool no_line_numbers = false;
+  bool no_debug_output = false;
+  bool no_skipped_summary = false;
+  bool no_time_in_output = false;
 
-  bool help;
-  bool version;
-  bool count;
-  bool list_test_cases;
-  bool list_test_suites;
-  bool list_reporters;
+  bool help = false;
+  bool version = false;
+  bool count = false;
+  bool list_test_cases = false;
+  bool list_test_suites = false;
+  bool list_reporters = false;
 };
 
 DOCTEST_INTERFACE const ContextOptions *getContextOptions();
@@ -1689,7 +1689,7 @@ namespace detail {
   }
 
 struct DOCTEST_INTERFACE Result {
-  bool m_passed;
+  bool m_passed = false;
   String m_decomp;
 
   Result() = default;
@@ -1956,8 +1956,8 @@ namespace doctest {
 
 struct DOCTEST_INTERFACE SubcaseSignature {
   String m_name;
-  const char *m_file;
-  int m_line;
+  const char *m_file = nullptr;
+  int m_line = 0;
 
   bool operator==(const SubcaseSignature &other) const;
   bool operator<(const SubcaseSignature &other) const;
@@ -2048,17 +2048,17 @@ namespace doctest {
 struct DOCTEST_INTERFACE TestCaseData {
   String m_file;
 
-  unsigned m_line;
-  const char *m_name;
-  const char *m_test_suite;
-  const char *m_description;
-  bool m_skip;
-  bool m_no_breaks;
-  bool m_no_output;
-  bool m_may_fail;
-  bool m_should_fail;
-  int m_expected_failures;
-  double m_timeout;
+  unsigned m_line = 0;
+  const char *m_name = nullptr;
+  const char *m_test_suite = nullptr;
+  const char *m_description = nullptr;
+  bool m_skip = false;
+  bool m_no_breaks = false;
+  bool m_no_output = false;
+  bool m_may_fail = false;
+  bool m_should_fail = false;
+  int m_expected_failures = 0;
+  double m_timeout = 0.0;
 };
 
 #ifndef DOCTEST_CONFIG_DISABLE
@@ -2287,9 +2287,9 @@ namespace doctest {
 
 struct DOCTEST_INTERFACE MessageData {
   String m_string;
-  const char *m_file;
-  int m_line;
-  assertType::Enum m_severity;
+  const char *m_file = nullptr;
+  int m_line = 0;
+  assertType::Enum m_severity = assertType::Enum{};
 };
 
 #ifndef DOCTEST_CONFIG_DISABLE
@@ -2530,25 +2530,25 @@ enum Enum {
 }
 
 struct DOCTEST_INTERFACE CurrentTestCaseStats {
-  int numAssertsCurrentTest;
-  int numAssertsFailedCurrentTest;
-  double seconds;
-  int failure_flags;
-  bool testCaseSuccess;
+  int numAssertsCurrentTest = 0;
+  int numAssertsFailedCurrentTest = 0;
+  double seconds = 0.0;
+  int failure_flags = 0;
+  bool testCaseSuccess = false;
 };
 
 struct DOCTEST_INTERFACE TestCaseException {
   String error_string;
-  bool is_crash;
+  bool is_crash = false;
 };
 
 struct DOCTEST_INTERFACE TestRunStats {
-  unsigned numTestCases;
-  unsigned numTestCasesPassingFilters;
-  unsigned numTestSuitesPassingFilters;
-  unsigned numTestCasesFailed;
-  int numAsserts;
-  int numAssertsFailed;
+  unsigned numTestCases = 0;
+  unsigned numTestCasesPassingFilters = 0;
+  unsigned numTestSuitesPassingFilters = 0;
+  unsigned numTestCasesFailed = 0;
+  int numAsserts = 0;
+  int numAssertsFailed = 0;
 };
 
 struct QueryData {
@@ -4213,8 +4213,8 @@ template <typename T> using MultiLaneAtomic = Atomic<T>;
 template <typename T> class MultiLaneAtomic {
   struct CacheLineAlignedAtomic {
     Atomic<T> atomic{};
-    char
-        padding[DOCTEST_MULTI_LANE_ATOMICS_CACHE_LINE_SIZE - sizeof(Atomic<T>)];
+    char padding[DOCTEST_MULTI_LANE_ATOMICS_CACHE_LINE_SIZE -
+                 sizeof(Atomic<T>)]{};
   };
   CacheLineAlignedAtomic m_atomics[DOCTEST_MULTI_LANE_ATOMICS_THREAD_LANES];
 
@@ -4337,8 +4337,8 @@ namespace doctest {
 namespace detail {
 
 struct ContextState : ContextOptions, TestRunStats, CurrentTestCaseStats {
-  MultiLaneAtomic<int> numAssertsCurrentTest_atomic;
-  MultiLaneAtomic<int> numAssertsFailedCurrentTest_atomic;
+  MultiLaneAtomic<int> numAssertsCurrentTest_atomic{};
+  MultiLaneAtomic<int> numAssertsFailedCurrentTest_atomic{};
 
   std::vector<std::vector<String>> filters = decltype(filters)(9);
 
@@ -4864,8 +4864,9 @@ void color_to_stream(std::ostream &s, Color::Enum code) {
     WORD origFgAttrs;
     WORD origBgAttrs;
 
-    ConsoleHelper() {
-      stdoutHandle = GetStdHandle(STD_OUTPUT_HANDLE);
+    ConsoleHelper()
+        : stdoutHandle(GetStdHandle(STD_OUTPUT_HANDLE)), origFgAttrs(0),
+          origBgAttrs(0) {
       CONSOLE_SCREEN_BUFFER_INFO csbiInfo;
       GetConsoleScreenBufferInfo(stdoutHandle, &csbiInfo);
       origFgAttrs =
@@ -4990,13 +4991,13 @@ std::ostream &operator<<(std::ostream &out, const Whitespace &ws);
 
 struct ConsoleReporter : public IReporter {
   std::ostream &s;
-  bool hasLoggedCurrentTestStart;
+  bool hasLoggedCurrentTestStart = false;
   std::vector<SubcaseSignature> subcasesStack;
-  size_t currentSubcaseLevel;
+  size_t currentSubcaseLevel = 0;
   DOCTEST_DECLARE_MUTEX(mutex)
 
   const ContextOptions &opt;
-  const TestCaseData *tc;
+  const TestCaseData *tc = nullptr;
 
   ConsoleReporter(const ContextOptions &co);
 
@@ -5883,7 +5884,7 @@ static class DiscardOStream : public std::ostream {
 private:
   class : public std::streambuf {
   private:
-    char buf[1024];
+    char buf[1024]{};
 
   protected:
     std::streamsize xsputn(const char_type *, std::streamsize count) override {
@@ -7560,7 +7561,7 @@ void JUnitReporter::test_run_end(const TestRunStats &p) {
   std::string binary_name = skipPathFromFilename(opt.binary_name.c_str());
 #ifdef DOCTEST_PLATFORM_WINDOWS
   if (binary_name.rfind(".exe") != std::string::npos)
-    binary_name = binary_name.substr(0, binary_name.length() - 4);
+    binary_name.resize(binary_name.length() - 4);
 #endif
 
   xml.startElement("testsuites");
@@ -7816,7 +7817,7 @@ void XmlReporter::test_run_start() {
   std::string binary_name = skipPathFromFilename(opt.binary_name.c_str());
 #ifdef DOCTEST_PLATFORM_WINDOWS
   if (binary_name.rfind(".exe") != std::string::npos)
-    binary_name = binary_name.substr(0, binary_name.length() - 4);
+    binary_name.resize(binary_name.length() - 4);
 #endif
 
   xml.startElement("doctest").writeAttribute("binary", binary_name);
@@ -8628,7 +8629,8 @@ std::set<TestCase> &getRegisteredTests() {
 
 TestCase::TestCase(funcType test, const char *file, unsigned line,
                    const TestSuite &test_suite, const String &type,
-                   int template_id) noexcept {
+                   int template_id) noexcept
+    : m_test(test), m_type(type), m_template_id(template_id) {
   m_file = file;
   m_line = line;
   m_name = nullptr;
@@ -8641,10 +8643,6 @@ TestCase::TestCase(funcType test, const char *file, unsigned line,
   m_should_fail = test_suite.m_should_fail;
   m_expected_failures = test_suite.m_expected_failures;
   m_timeout = test_suite.m_timeout;
-
-  m_test = test;
-  m_type = type;
-  m_template_id = template_id;
 }
 
 TestCase::TestCase(const TestCase &other) noexcept : TestCaseData() {
@@ -9073,7 +9071,7 @@ XmlWriter::ScopedElement XmlWriter::scopedElement(std::string const &name) {
 
 XmlWriter &XmlWriter::endElement() {
   newlineIfNecessary();
-  m_indent = m_indent.substr(0, m_indent.size() - 2);
+  m_indent.resize(m_indent.size() - 2);
   if (m_tagIsOpen) {
     m_os << "/>";
     m_tagIsOpen = false;

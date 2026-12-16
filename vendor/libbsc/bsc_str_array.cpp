@@ -57,6 +57,17 @@ struct BSC_BLOCK_HEADER {
 #define BSC_FTELL ftell
 #define BSC_FILEOFFSET long
 
+struct FileCloser {
+  FILE *f = nullptr;
+  explicit FileCloser(FILE *fp) : f(fp) {}
+  ~FileCloser() {
+    if (f != nullptr)
+      fclose(f);
+  }
+  FileCloser(const FileCloser &) = delete;
+  FileCloser &operator=(const FileCloser &) = delete;
+};
+
 int paramFeatures() {
   return LIBBSC_FEATURE_FASTMODE | LIBBSC_FEATURE_MULTITHREADING;
 }
@@ -104,6 +115,7 @@ void Decompression(const char *infile, std::string *str_array,
     fprintf(stderr, "Can't open input file: %s!\n", infile);
     throw std::runtime_error("BSC error.");
   }
+  FileCloser input_guard(fInput);
 
   if (BSC_FSEEK(fInput, 0, SEEK_END)) {
     fprintf(stderr, "IO error on file: %s!\n", infile);
@@ -251,8 +263,6 @@ void Decompression(const char *infile, std::string *str_array,
 
   if (buffer != NULL)
     bsc_free(buffer);
-
-  fclose(fInput);
 }
 
 } // namespace

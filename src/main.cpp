@@ -27,8 +27,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-// omp.h (in pch.h) may pull in <windows.h> without NOMINMAX, defining
-// min/max as macros.  Undefine them here so std::min/std::max work normally.
+// Some Windows headers define min/max as macros; clear them so
+// std::min/std::max work normally.
 #ifdef min
 #undef min
 #endif

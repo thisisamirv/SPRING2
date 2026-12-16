@@ -98,7 +98,8 @@ typedef union LIBSAIS_THREAD_STATE {
 #elif defined(_MSC_VER) || defined(__INTEL_COMPILER)
 #define RESTRICT __restrict
 #else
-#error Your compiler, configuration or platform is not supported.
+/* Portable fallback for analyzers / compilers without a restrict keyword. */
+#define RESTRICT
 #endif
 
 #if defined(__has_builtin)
@@ -138,7 +139,8 @@ typedef union LIBSAIS_THREAD_STATE {
 #define libsais_prefetchr(address) __prefetch2((const void *)(address), 0)
 #define libsais_prefetchw(address) __prefetch2((const void *)(address), 16)
 #else
-#error Your compiler, configuration or platform is not supported.
+#define libsais_prefetchr(address) ((void)(address))
+#define libsais_prefetchw(address) ((void)(address))
 #endif
 
 #if !defined(__LITTLE_ENDIAN__) && !defined(__BIG_ENDIAN__)
@@ -178,7 +180,15 @@ typedef union LIBSAIS_THREAD_STATE {
 #elif !defined(__LITTLE_ENDIAN__) && defined(__BIG_ENDIAN__)
 #define libsais_bswap16(x) (x)
 #else
-#error Your compiler, configuration or platform is not supported.
+/* Default to little-endian (all SPRING2 release/CI hosts). */
+#define __LITTLE_ENDIAN__
+#if defined(HAS_BUILTIN_BSWAP16)
+#define libsais_bswap16(x) (__builtin_bswap16(x))
+#elif defined(_MSC_VER) && !defined(__INTEL_COMPILER)
+#define libsais_bswap16(x) (_byteswap_ushort(x))
+#else
+#define libsais_bswap16(x) ((uint16_t)(x >> 8) | (uint16_t)(x << 8))
+#endif
 #endif
 
 static void *libsais_align_up(const void *address, size_t alignment) {

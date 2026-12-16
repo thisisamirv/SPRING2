@@ -84,9 +84,9 @@ private:
     return build_config;
   }
 
-  uint64_t m_seed;
-  uint64_t m_num_keys;
-  uint64_t m_table_size;
+  uint64_t m_seed = 0;
+  uint64_t m_num_keys = 0;
+  uint64_t m_table_size = 0;
   Bucketer m_bucketer;
   Encoder m_pilots;
 };

@@ -61,7 +61,8 @@ template <typename T> struct file {
 
   void close() {
     if (is_open()) {
-      if (munmap((char *)m_data, m_size) == -1) {
+      if (munmap(const_cast<void *>(static_cast<void const *>(m_data)),
+                 m_size) == -1) {
         throw std::runtime_error("munmap failed when closing file");
       }
       ::close(m_fd);
@@ -162,7 +163,9 @@ template <typename T> struct file_source : public file<T const> {
     }
     base::set_size(fs.st_size);
     base::set_data(mmap<T const *>(base::fd(), base::bytes(), PROT_READ));
-    if (posix_madvise((void *)base::data(), base::bytes(), adv)) {
+    if (posix_madvise(
+            const_cast<void *>(static_cast<void const *>(base::data())),
+            base::bytes(), adv)) {
       throw std::runtime_error("madvise failed");
     }
   }

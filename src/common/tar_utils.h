@@ -40,7 +40,7 @@ struct FromFile {
 class Writer {
 public:
   explicit Writer(std::string *memory_out);
-  explicit Writer(FromFile disk_path);
+  explicit Writer(const FromFile &disk_path);
   Writer(const Writer &) = delete;
   Writer &operator=(const Writer &) = delete;
   ~Writer();
@@ -64,8 +64,8 @@ private:
 
 class Reader {
 public:
-  explicit Reader(FromMemory memory);
-  explicit Reader(FromFile disk_path);
+  explicit Reader(const FromMemory &memory);
+  explicit Reader(const FromFile &disk_path);
   explicit Reader(ByteSource source);
   Reader(const Reader &) = delete;
   Reader &operator=(const Reader &) = delete;

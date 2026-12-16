@@ -52,10 +52,14 @@ struct compact_vector {
       m_data[block] &= ~(m_mask << shift);
       m_data[block] |= v << shift;
 
-      uint64_t res_shift = 64 - shift;
-      if (res_shift < m_width) {
-        m_data[block + 1] &= ~(m_mask >> res_shift);
-        m_data[block + 1] |= v >> res_shift;
+      // Only spill into the next word when the field crosses a 64-bit boundary.
+      // When shift==0, res_shift would be 64 and >> 64 is undefined.
+      if (shift != 0) {
+        uint64_t res_shift = 64 - shift;
+        if (res_shift < m_width) {
+          m_data[block + 1] &= ~(m_mask >> res_shift);
+          m_data[block + 1] |= v >> res_shift;
+        }
       }
     }
 

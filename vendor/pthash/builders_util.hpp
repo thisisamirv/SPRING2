@@ -61,8 +61,8 @@ struct seed_runtime_error : public std::runtime_error {
 
 #pragma pack(push, 4)
 struct bucket_payload_pair {
-  bucket_id_type bucket_id;
-  uint64_t payload;
+  bucket_id_type bucket_id = 0;
+  uint64_t payload = 0;
 
   bucket_payload_pair() = default;
   bucket_payload_pair(bucket_id_type bucket_id, uint64_t payload)
