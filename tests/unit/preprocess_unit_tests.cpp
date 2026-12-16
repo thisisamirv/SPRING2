@@ -198,7 +198,7 @@ TEST_CASE("Preprocess gzip progress stays within bounds") {
 
     compression_params cp = make_test_params();
     ProgressBar progress(true);
-    progress.set_stage("Preprocessing", 0.0F, 1.0F);
+    progress.set_stage("Preprocessing", {.start_pct = 0.0F, .end_pct = 1.0F});
 
     preprocess(gzip_fastq.string(), "", cp, false, &progress, nullptr);
     progress.finalize();

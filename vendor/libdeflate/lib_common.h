@@ -1,4 +1,4 @@
-﻿
+
 #ifndef LIB_LIB_COMMON_H
 #define LIB_LIB_COMMON_H
 

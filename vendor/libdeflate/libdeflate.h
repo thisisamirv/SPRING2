@@ -1,4 +1,4 @@
-﻿
+
 #ifndef LIBDEFLATE_H
 #define LIBDEFLATE_H
 

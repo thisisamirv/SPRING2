@@ -1,4 +1,4 @@
-﻿#ifndef INFFAST_H
+#ifndef INFFAST_H
 #define INFFAST_H
 
 #include "zutil.h"

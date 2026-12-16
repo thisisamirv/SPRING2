@@ -5,7 +5,9 @@
 #define SPRING_FS_UTILS_H_
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -25,11 +27,12 @@ bool path_has_gzip_suffix(const std::string &path);
 uint64_t estimate_input_file_size_bytes(const std::string &input_path);
 uint64_t
 estimate_total_input_size_bytes(const std::vector<std::string> &input_paths);
-std::string resolve_archive_entry_disk_path(const std::string &root_dir,
-                                            const std::string &entry_name);
-void write_archive_member_file(const std::string &root_dir,
+std::string
+resolve_archive_entry_disk_path(const std::filesystem::path &root_dir,
+                                const std::string &entry_name);
+void write_archive_member_file(const std::filesystem::path &root_dir,
                                const std::string &entry_name,
-                               const std::string &contents);
+                               std::string_view contents);
 void create_tar_archive_from_sources(
     const std::string &archive_path,
     const std::vector<tar_archive_source> &sources);

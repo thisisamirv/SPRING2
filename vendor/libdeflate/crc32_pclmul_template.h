@@ -1,11 +1,11 @@
-﻿#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
 #include "common_defs.h"
 
 #include <immintrin.h>
 
-#if defined(_MSC_VER) && !defined(__clang__) &&                                \
-    !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
+// GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
+#if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
 #define LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED 1
 typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;

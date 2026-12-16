@@ -1,4 +1,4 @@
-﻿
+
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for

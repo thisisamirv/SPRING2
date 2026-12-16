@@ -55,7 +55,7 @@ public:
     std::atomic_ref(empty_bin[static_cast<size_t>(startposidx)])
         .store(1, std::memory_order_relaxed);
   }
-  void findpos(int64_t *dictidx, const uint64_t &startposidx);
+  void findpos(int64_t *dictidx, const uint64_t &startposidx) const;
   void remove(const int64_t *dictidx, const uint64_t &startposidx,
               const int64_t read_id_to_remove);
 

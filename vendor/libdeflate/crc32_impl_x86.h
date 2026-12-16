@@ -1,4 +1,4 @@
-﻿/*
+/*
  * x86/crc32_impl.h - x86 implementations of the gzip CRC-32 algorithm
  *
  * Copyright 2016 Eric Biggers

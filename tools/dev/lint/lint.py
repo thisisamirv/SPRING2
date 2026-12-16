@@ -57,141 +57,11 @@ EXTRA_INCLUDES = (
     PTHASH_INCLUDE_DIR,
 )
 TIDY_CHECKS = (
+    # Enable everything except ecosystems we do not use.
     "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-google-*,-cert-*,-llvm-*"
-    ",-cppcoreguidelines-avoid-magic-numbers,-readability-magic-numbers"
-    ",-misc-const-correctness,-readability-identifier-length"
-    ",-bugprone-empty-catch,-misc-include-cleaner"
-    ",-modernize-use-trailing-return-type"
-    ",-cppcoreguidelines-pro-bounds-pointer-arithmetic"
-    ",-cppcoreguidelines-pro-bounds-avoid-unchecked-container-access"
-    ",-misc-use-internal-linkage,-readability-isolate-declaration"
-    ",-readability-math-missing-parentheses"
-    ",-modernize-return-braced-init-list,-concurrency-mt-unsafe"
-    ",-misc-non-private-member-variables-in-classes"
-    ",-bugprone-random-generator-seed,-bugprone-narrowing-conversions"
-    ",-cppcoreguidelines-narrowing-conversions"
-    ",-hicpp-explicit-conversions,-hicpp-named-parameter"
-    ",-readability-named-parameter,-performance-avoid-endl"
-    ",-cppcoreguidelines-macro-usage,-cppcoreguidelines-macro-to-enum"
-    ",-modernize-macro-to-enum"
-    ",-readability-use-concise-preprocessor-directives"
-    ",-modernize-use-using,-modernize-avoid-c-style-cast"
-    ",-cppcoreguidelines-pro-type-cstyle-cast"
-    ",-cppcoreguidelines-pro-type-reinterpret-cast"
-    ",-cppcoreguidelines-owning-memory,-cppcoreguidelines-no-malloc"
-    ",-hicpp-no-malloc,-cppcoreguidelines-avoid-c-arrays"
-    ",-hicpp-avoid-c-arrays,-modernize-avoid-c-arrays"
-    ",-cppcoreguidelines-pro-bounds-constant-array-index"
-    ",-cppcoreguidelines-pro-type-vararg,-hicpp-vararg"
-    ",-hicpp-signed-bitwise,-cppcoreguidelines-init-variables"
-    ",-openmp-use-default-none"
-    ",-readability-function-cognitive-complexity"
-    ",-bugprone-easily-swappable-parameters,-modernize-loop-convert"
-    ",-bugprone-too-small-loop-variable"
-    ",-readability-static-accessed-through-instance"
-    ",-readability-use-std-min-max,-readability-container-data-pointer"
-    ",-readability-make-member-function-const"
-    ",-hicpp-braces-around-statements,-readability-braces-around-statements"
-    ",-readability-inconsistent-ifelse-braces"
-    ",-portability-template-virtual-member-function,-hicpp-use-auto"
-    ",-modernize-use-auto,-readability-redundant-control-flow"
-    ",-performance-unnecessary-copy-initialization,-hicpp-use-nullptr"
-    ",-modernize-use-nullptr,-readability-implicit-bool-conversion"
-    ",-readability-non-const-parameter,-readability-else-after-return"
-    ",-cppcoreguidelines-pro-type-member-init,-hicpp-member-init"
-    ",-cppcoreguidelines-pro-bounds-array-to-pointer-decay"
-    ",-hicpp-no-array-decay,-android-cloexec-fopen"
-    ",-openmp-exception-escape,-abseil-string-find-str-contains"
-    ",-cppcoreguidelines-avoid-non-const-global-variables"
-    ",-bugprone-exception-escape,-bugprone-signal-handler"
-    ",-performance-inefficient-string-concatenation"
-    ",-bugprone-branch-clone,-bugprone-switch-missing-default-case"
-    ",-bugprone-command-processor,-misc-predictable-rand"
-    ",-hicpp-uppercase-literal-suffix,-readability-container-size-empty"
-    ",-cppcoreguidelines-avoid-do-while,-clang-analyzer-security.ArrayBound"
-    ",-readability-simplify-boolean-expr"
-    ",-clang-analyzer-cplusplus.NewDeleteLeaks"
-    ",-misc-use-anonymous-namespace"
-    ",-cppcoreguidelines-pro-type-union-access"
-    ",-bugprone-macro-parentheses"
-    ",-bugprone-implicit-widening-of-multiplication-result"
-    ",-readability-avoid-nested-conditional-operator"
-    ",-hicpp-deprecated-headers,-modernize-deprecated-headers"
-    ",-misc-redundant-expression,-cppcoreguidelines-avoid-goto"
-    ",-hicpp-avoid-goto,-modernize-redundant-void-arg"
-    ",-readability-redundant-casting"
-    ",-readability-inconsistent-declaration-parameter-name"
-    ",-clang-analyzer-core.BitwiseShift,-bugprone-casting-through-void"
-    ",-cppcoreguidelines-use-enum-class,-performance-enum-size"
-    ",-readability-uppercase-literal-suffix"
-    ",-readability-redundant-parentheses"
-    ",-bugprone-assignment-in-if-condition,-modernize-use-bool-literals"
-    ",-bugprone-inc-dec-in-conditions,-clang-analyzer-core.NullPointerArithm"
-    ",-hicpp-function-size,-readability-function-size"
-    ",-clang-analyzer-deadcode.DeadStores"
-    ",-clang-analyzer-core.uninitialized.Assign"
-    ",-bugprone-reserved-identifier,-performance-no-int-to-ptr"
-    ",-bugprone-suspicious-string-compare,-hicpp-multiway-paths-covered"
-    ",-readability-redundant-member-init,-readability-container-contains"
-    ",-misc-no-recursion,-readability-duplicate-include"
-    ",-bugprone-signed-char-misuse,-modernize-avoid-variadic-functions"
-    ",-bugprone-multi-level-implicit-pointer-conversion"
-    ",-readability-avoid-unconditional-preprocessor-if"
-    ",-clang-analyzer-core.UndefinedBinaryOperatorResult"
-    ",-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling"
-    ",-clang-analyzer-security.insecureAPI.strcpy"
-    ",-readability-redundant-preprocessor,-misc-confusable-identifiers"
-    ",-modernize-use-designated-initializers,-portability-simd-intrinsics"
-    ",-modernize-use-integer-sign-comparison,-misc-unused-parameters"
-    ",-readability-suspicious-call-argument,-hicpp-no-assembler"
-    ",-readability-avoid-return-with-void-value,-clang-analyzer-unix.Stream"
-    ",-modernize-concat-nested-namespaces"
-    ",-readability-convert-member-functions-to-static"
-    ",-bugprone-unchecked-string-to-number-conversion"
-    ",-performance-inefficient-vector-operation"
-    ",-clang-analyzer-core.NullDereference,-portability-avoid-pragma-once"
-    ",-cppcoreguidelines-non-private-member-variables-in-classes"
-    ",-cppcoreguidelines-special-member-functions,-hicpp-special-member-functions"
-    ",-readability-redundant-string-init,-modernize-use-nodiscard"
-    ",-cppcoreguidelines-use-default-member-init"
-    ",-modernize-use-default-member-init,-readability-const-return-type"
-    ",-cppcoreguidelines-avoid-const-or-ref-data-members"
-    ",-performance-unnecessary-value-param"
-    ",-misc-anonymous-namespace-in-header,-readability-qualified-auto"
-    ",-hicpp-use-emplace,-modernize-use-emplace,-boost-use-ranges"
-    ",-modernize-use-ranges,-readability-avoid-const-params-in-decls"
-    ",-readability-redundant-access-specifiers"
-    ",-readability-redundant-typename"
-    ",-bugprone-throwing-static-initialization"
-    ",-cppcoreguidelines-pro-type-const-cast"
-    ",-bugprone-unintended-char-ostream-output"
-    ",-modernize-use-constraints,-misc-override-with-different-visibility"
-    ",-bugprone-derived-method-shadowing-base-method"
-    ",-bugprone-unchecked-optional-access"
-    ",-cppcoreguidelines-rvalue-reference-param-not-moved"
-    ",-clang-analyzer-optin.portability.UnixAPI"
-    ",-bugprone-suspicious-stringview-data-usage"
-    ",-clang-analyzer-unix.StdCLibraryFunctions"
-    ",-hicpp-exception-baseclass,-misc-throw-by-value-catch-by-reference"
-    ",-bugprone-string-literal-with-embedded-nul"
-    ",-modernize-use-scoped-lock"
-    ",-cppcoreguidelines-misleading-capture-default-by-value"
-    ",-cppcoreguidelines-pro-type-static-cast-downcast,-android-cloexec-dup"
-    ",-misc-multiple-inheritance,-readability-use-anyofallof"
-    ",-modernize-type-traits,-cppcoreguidelines-missing-std-forward"
-    ",-cppcoreguidelines-explicit-virtual-functions,-hicpp-use-override"
-    ",-modernize-use-override,-modernize-use-std-numbers"
-    ",-clang-analyzer-valist.Uninitialized"
-    ",-bugprone-non-zero-enum-to-bool-conversion"
-    ",-bugprone-sizeof-expression,-bugprone-not-null-terminated-result"
-    # Newer LLVM releases enabled these checks through the wildcard. They
-    # impose repository-wide style churn or flag valid unsigned bitwise code.
-    ",-bugprone-signed-bitwise,-readability-trailing-comma"
-    ",-readability-redundant-lambda-parameter-list"
-    ",-performance-faster-string-find,-performance-prefer-single-char-overloads"
-    # MSVC STL _BITMASK_OPS macro combines valid enum flags via bitwise OR,
-    # producing combined values not listed as named enumerators.  This is a
-    # known false positive with MSVC's <filesystem> / <xfilesystem_abi.h>.
+    ",-android-*,-abseil-*,-boost-*"
+    # MSVC STL _BITMASK_OPS macro OR-combines enum flags; known false positive
+    # in <filesystem> / <xfilesystem_abi.h>.
     ",-clang-analyzer-optin.core.EnumCastOutOfRange"
 )
 VENDOR_TIDY_CHECKS = (
@@ -539,36 +409,67 @@ def load_compile_commands_file_set(compile_db_path: pathlib.Path) -> set[str]:
     return normalized_entries
 
 
+def _is_compiler_resource_include(include_dir: str) -> bool:
+    """Skip compiler-private headers that confuse clang-tidy's preprocessor."""
+
+    normalized = include_dir.replace("\\", "/").lower()
+    if "/lib/clang/" in normalized and normalized.endswith("/include"):
+        return True
+    return bool(re.search(r"/lib/gcc/.*/include$", normalized))
+
+
+def discover_system_include_dirs() -> list[str]:
+    """Query the host C++ compiler for system include directories."""
+
+    compilers: list[str] = []
+    for name in ("clang++", "g++", "c++"):
+        resolved = shutil.which(name)
+        if resolved:
+            compilers.append(resolved)
+
+    for compiler in compilers:
+        process = subprocess.run(
+            [compiler, "-E", "-x", "c++", "-", "-v"],
+            input="",
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+        includes: list[str] = []
+        capture = False
+        for line in (process.stderr or "").splitlines():
+            if "#include <...> search starts here:" in line:
+                capture = True
+                continue
+            if "End of search list." in line:
+                break
+            if capture:
+                include_dir = line.strip()
+                if include_dir.startswith("("):
+                    continue
+                if not include_dir or not pathlib.Path(include_dir).is_dir():
+                    continue
+                if _is_compiler_resource_include(include_dir):
+                    continue
+                includes.append(include_dir)
+        if includes:
+            return includes
+
+    include_env = os.environ.get("INCLUDE", "")
+    env_includes: list[str] = []
+    for entry in include_env.split(os.pathsep):
+        entry = entry.strip()
+        if entry and pathlib.Path(entry).is_dir():
+            env_includes.append(entry)
+    return env_includes
+
+
 def discover_linux_system_include_dirs() -> list[str]:
     """Query GCC for Linux system include directories used by clang-tidy."""
 
-    gxx = shutil.which("g++")
-    if not gxx:
-        return []
-
-    process = subprocess.run(
-        [gxx, "-E", "-x", "c++", "-", "-v"],
-        input="",
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
-    lines = process.stderr.splitlines()
-    includes: list[str] = []
-    capture = False
-    for line in lines:
-        if "#include <...> search starts here:" in line:
-            capture = True
-            continue
-        if "End of search list." in line:
-            break
-        if capture:
-            include_dir = line.strip()
-            if include_dir and not re.search(r"/lib/gcc/.*/include$", include_dir):
-                includes.append(include_dir)
-    return includes
+    return discover_system_include_dirs()
 
 
 def _is_clangcl_compile_db() -> bool:
@@ -617,6 +518,7 @@ def _host_cpu_arch() -> str:
 def build_clang_tidy_common_args() -> list[str]:
     """Build the host-specific clang-tidy argument prefix."""
 
+    clang_tidy_config = ROOT_DIR / ".clang-tidy"
     args = [
         "-quiet",
         f"-checks={TIDY_CHECKS}",
@@ -624,14 +526,19 @@ def build_clang_tidy_common_args() -> list[str]:
         "-header-filter=^$",
         "--system-headers=false",
     ]
+    if clang_tidy_config.is_file():
+        args.append(f"--config-file={clang_tidy_config}")
     host_arch = _host_cpu_arch()
 
     if IS_WINDOWS:
-        if _is_clangcl_compile_db():
-            # ClangCL compile commands use MSVC-style /std:c++20 flags.  Under
-            # the MinGW GNU triple those flags are not mapped to a C++ standard,
-            # so C++20 features (starts_with, ranges, …) appear missing.  Use
-            # the MSVC triple so clang-tidy interprets /std:c++20 correctly.
+        system_includes = discover_system_include_dirs()
+        has_msvc_stl = any(
+            "msvc" in include_dir.replace("\\", "/").lower()
+            for include_dir in system_includes
+        )
+        if _is_clangcl_compile_db() or has_msvc_stl:
+            # ClangCL / MSVC STL: use the MSVC triple so /std:c++20 and
+            # MSVC headers are interpreted correctly.
             target = f"{host_arch}-pc-windows-msvc"
         else:
             target = f"{host_arch}-w64-windows-gnu"
@@ -642,11 +549,22 @@ def build_clang_tidy_common_args() -> list[str]:
                 "--extra-arg=-fconstexpr-steps=4194304",
             ]
         )
+        if "windows-msvc" in target:
+            # Windows SDK headers require a target architecture macro.
+            if host_arch == "aarch64":
+                arch_defines = ("_WIN64", "_ARM64_", "WIN32")
+            else:
+                arch_defines = ("_WIN64", "_M_X64", "_AMD64_", "WIN32")
+            for define in arch_defines:
+                args.append(f"--extra-arg=-D{define}")
+        for include_dir in system_includes:
+            args.extend(
+                [
+                    "--extra-arg-before=-isystem",
+                    f"--extra-arg-before={include_dir}",
+                ]
+            )
         # MSYS2 CLANG64 uses libc++ whose headers live under clang64/include/c++/v1/.
-        # clang-tidy cannot find them automatically when the x86_64-w64-windows-gnu
-        # target is active because that target normally implies GCC's libstdc++.
-        # Detect CLANG64 by resolving clang++ to a path that contains "clang64"
-        # and add the libc++ directory as an explicit system include.
         clangxx_path = shutil.which("clang++") or shutil.which("clang")
         if clangxx_path:
             clangxx_resolved = pathlib.Path(clangxx_path).resolve()

@@ -1,11 +1,13 @@
-// Reorders paired-end mate indices to match Spring's reordered read layout
-// while preserving pair relationships for later reconstruction.
+// DNA/archive I/O / pipeline TUs Reorders paired-end mate indices to match
+// Spring's reordered read layout while preserving pair relationships for later
+// reconstruction.
 
 #include "paired_end_mate_ordering.h"
 #include "params.h"
 #include "progress.h"
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace spring {
@@ -17,7 +19,7 @@ void validate_reordered_positions(
     const std::string &block_id, std::vector<uint32_t> &read_index_by_order) {
   for (uint32_t read_index = 0; read_index < reordered_positions.size();
        read_index++) {
-    const uint32_t current_order = reordered_positions[read_index];
+    const uint32_t current_order = reordered_positions.at(read_index);
     if (current_order >= reordered_positions.size()) {
       SPRING_LOG_DEBUG(
           "block_id=" + block_id +
@@ -27,7 +29,7 @@ void validate_reordered_positions(
           ", index=" + std::to_string(read_index));
       throw std::runtime_error("Paired-end order value out of range.");
     }
-    if (read_index_by_order[current_order] != UINT32_MAX) {
+    if (read_index_by_order.at(current_order) != UINT32_MAX) {
       SPRING_LOG_DEBUG(
           "block_id=" + block_id +
           ", pe_encode read-order duplicate value: expected_bytes=" +
@@ -36,17 +38,17 @@ void validate_reordered_positions(
           ", index=" + std::to_string(read_index));
       throw std::runtime_error("Paired-end order contains duplicates.");
     }
-    read_index_by_order[current_order] = read_index;
+    read_index_by_order.at(current_order) = read_index;
   }
 }
 
 void reorder_first_mates(std::vector<uint32_t> &reordered_positions,
                          const uint32_t mate_count) {
   uint32_t next_first_mate_order = 0;
-  for (uint32_t read_index = 0; read_index < reordered_positions.size();
-       read_index++) {
-    if (reordered_positions[read_index] < mate_count)
-      reordered_positions[read_index] = next_first_mate_order++;
+  for (unsigned int &reordered_position : reordered_positions) {
+    if (reordered_position < mate_count) {
+      reordered_position = next_first_mate_order++;
+    }
   }
 }
 
@@ -55,15 +57,17 @@ void reorder_second_mates(std::vector<uint32_t> &reordered_positions,
                           const uint32_t mate_count) {
   for (uint32_t read_index = 0; read_index < reordered_positions.size();
        read_index++) {
-    if (reordered_positions[read_index] < mate_count)
+    if (reordered_positions.at(read_index) < mate_count) {
       continue;
+    }
 
-    const uint32_t original_order = reordered_positions[read_index];
+    const uint32_t original_order = reordered_positions.at(read_index);
     const uint32_t mate_original_order = original_order - mate_count;
-    const uint32_t mate_read_index = read_index_by_order[mate_original_order];
+    const uint32_t mate_read_index =
+        read_index_by_order.at(mate_original_order);
     const uint32_t mate_reordered_position =
-        reordered_positions[mate_read_index];
-    reordered_positions[read_index] = mate_reordered_position + mate_count;
+        reordered_positions.at(mate_read_index);
+    reordered_positions.at(read_index) = mate_reordered_position + mate_count;
   }
 }
 
@@ -94,7 +98,7 @@ void pe_encode(std::vector<uint32_t> &read_order_entries,
                                read_index_by_order);
 
   for (uint32_t order = 0; order < num_reads; order++) {
-    if (read_index_by_order[order] == UINT32_MAX) {
+    if (read_index_by_order.at(order) == UINT32_MAX) {
       SPRING_LOG_DEBUG("block_id=" + block_id +
                        ", pe_encode missing order entry: expected_bytes=" +
                        std::to_string(num_reads) +

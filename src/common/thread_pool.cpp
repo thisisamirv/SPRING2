@@ -1,19 +1,26 @@
-// Implements the shared jthread work queue and parallel thread budget.
+// Implements the shared jthread work queue
+// and parallel thread budget.
 
 #include "thread_pool.h"
+
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
+#include <stop_token>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace spring {
 
 namespace {
 
-int clamp_worker_count(int requested) {
+auto clamp_worker_count(int requested) -> int {
   if (requested <= 0) {
     const unsigned hardware = std::thread::hardware_concurrency();
     return hardware == 0 ? 1 : static_cast<int>(hardware);
@@ -22,31 +29,37 @@ int clamp_worker_count(int requested) {
 }
 
 // 0 => use hardware default via default_parallel_thread_count().
-std::atomic<int> g_parallel_thread_budget{0};
+auto parallel_thread_budget() -> std::atomic<int> & {
+  static std::atomic<int> budget{0};
+  return budget;
+}
 
-thread_local bool g_on_pool_worker = false;
+auto on_pool_worker_flag() -> bool & {
+  thread_local bool on_worker = false;
+  return on_worker;
+}
 
 } // namespace
 
 ScopedParallelThreadBudget::ScopedParallelThreadBudget(int thread_count)
-    : previous_(g_parallel_thread_budget.exchange(std::max(1, thread_count),
+    : previous_(parallel_thread_budget().exchange(std::max(1, thread_count),
                                                   std::memory_order_acq_rel)) {}
 
 ScopedParallelThreadBudget::~ScopedParallelThreadBudget() {
-  g_parallel_thread_budget.store(previous_, std::memory_order_release);
+  parallel_thread_budget().store(previous_, std::memory_order_release);
 }
 
-int ScopedParallelThreadBudget::current() {
-  const int budget = g_parallel_thread_budget.load(std::memory_order_acquire);
+auto ScopedParallelThreadBudget::current() -> int {
+  const int budget = parallel_thread_budget().load(std::memory_order_acquire);
   return budget > 0 ? budget : default_parallel_thread_count();
 }
 
 struct ThreadPool::Impl {
   explicit Impl(int worker_count)
-      : worker_count_(clamp_worker_count(worker_count)), stop_(false) {
-    workers_.reserve(static_cast<size_t>(worker_count_));
+      : worker_count_(clamp_worker_count(worker_count)) {
+    workers_.reserve(static_cast<std::size_t>(worker_count_));
     for (int index = 0; index < worker_count_; ++index) {
-      workers_.emplace_back([this](std::stop_token stop_token) {
+      workers_.emplace_back([this](const std::stop_token &stop_token) {
         for (;;) {
           std::function<void()> task;
           {
@@ -62,22 +75,27 @@ struct ThreadPool::Impl {
             task = std::move(tasks_.front());
             tasks_.pop_front();
           }
-          g_on_pool_worker = true;
+          on_pool_worker_flag() = true;
           try {
             task();
           } catch (...) {
-            g_on_pool_worker = false;
+            on_pool_worker_flag() = false;
             throw;
           }
-          g_on_pool_worker = false;
+          on_pool_worker_flag() = false;
         }
       });
     }
   }
 
+  Impl(const Impl &) = delete;
+  auto operator=(const Impl &) -> Impl & = delete;
+  Impl(Impl &&) = delete;
+  auto operator=(Impl &&) -> Impl & = delete;
+
   ~Impl() {
     {
-      std::lock_guard<std::mutex> lock(mutex_);
+      const std::scoped_lock lock(mutex_);
       stop_ = true;
     }
     condition_.notify_all();
@@ -86,7 +104,7 @@ struct ThreadPool::Impl {
 
   void submit(std::function<void()> task) {
     {
-      std::lock_guard<std::mutex> lock(mutex_);
+      const std::scoped_lock lock(mutex_);
       if (stop_) {
         throw std::runtime_error("ThreadPool is stopped");
       }
@@ -95,34 +113,41 @@ struct ThreadPool::Impl {
     condition_.notify_one();
   }
 
+  [[nodiscard]] auto worker_count() const -> int { return worker_count_; }
+
+private:
   int worker_count_;
   std::mutex mutex_;
   std::condition_variable_any condition_;
   std::deque<std::function<void()>> tasks_;
   std::vector<std::jthread> workers_;
-  bool stop_;
+  bool stop_ = false;
 };
 
 ThreadPool::ThreadPool(int worker_count) : impl_(new Impl(worker_count)) {}
 
 ThreadPool::~ThreadPool() { delete impl_; }
 
-int ThreadPool::worker_count() const noexcept { return impl_->worker_count_; }
+auto ThreadPool::worker_count() const noexcept -> int {
+  return impl_->worker_count();
+}
 
 void ThreadPool::submit(std::function<void()> task) {
   impl_->submit(std::move(task));
 }
 
-bool ThreadPool::on_worker_thread() noexcept { return g_on_pool_worker; }
+auto ThreadPool::on_worker_thread() noexcept -> bool {
+  return on_pool_worker_flag();
+}
 
-ThreadPool &ThreadPool::shared() {
+auto ThreadPool::shared() -> ThreadPool & {
   // Size to hardware so queued work from -t <= cores stays busy; larger -t
   // still works via the task queue.
   static ThreadPool pool(default_parallel_thread_count());
   return pool;
 }
 
-int default_parallel_thread_count() {
+auto default_parallel_thread_count() -> int {
   const unsigned hardware = std::thread::hardware_concurrency();
   return hardware == 0 ? 1 : static_cast<int>(hardware);
 }

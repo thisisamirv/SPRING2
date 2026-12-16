@@ -1,4 +1,4 @@
-﻿/*
+/*
  * arm/crc32_impl.h - ARM implementations of the gzip CRC-32 algorithm
  *
  * Copyright 2022 Eric Biggers

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * x86/matchfinder_impl.h - x86 implementations of matchfinder functions
  *
  * Copyright 2016 Eric Biggers

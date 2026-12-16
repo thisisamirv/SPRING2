@@ -4,11 +4,12 @@
 #ifndef SPRING_DNA_UTILS_H_
 #define SPRING_DNA_UTILS_H_
 
+#include <array>
 #include <string>
 
 namespace spring {
 
-extern const char chartorevchar[128];
+extern const std::array<char, 128> chartorevchar;
 
 // Map a/c/g/t/n to ACGTN; leave other bytes unchanged.
 [[nodiscard]] inline char dna_ascii_upper(char base) {
@@ -20,13 +21,14 @@ extern const char chartorevchar[128];
 // and reject high-bit bytes that would OOB the 128-entry chartorevchar table.
 [[nodiscard]] inline char complement_base(char base) {
   const unsigned char upper = static_cast<unsigned char>(dna_ascii_upper(base));
-  if (upper >= 128)
+  if (upper >= chartorevchar.size())
     return 'N';
-  const char complemented = chartorevchar[upper];
+  const char complemented = chartorevchar.at(upper);
   return complemented != '\0' ? complemented : 'N';
 }
 
-void reverse_complement(char *input_bases, char *output_bases, int readlen);
+void reverse_complement(const char *input_bases, char *output_bases,
+                        int readlen);
 std::string reverse_complement(const std::string &input_bases, int readlen);
 
 } // namespace spring

@@ -1,4 +1,4 @@
-﻿#ifndef INFLATE_H
+#ifndef INFLATE_H
 #define INFLATE_H
 
 #include "inftrees.h"

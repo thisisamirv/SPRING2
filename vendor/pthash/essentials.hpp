@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_EXTERNAL_BITS_ESSENTIALS_HPP
+#ifndef PTHASH_EXTERNAL_BITS_ESSENTIALS_HPP
 #define PTHASH_EXTERNAL_BITS_ESSENTIALS_HPP
 
 /* SPRING2: essentials slimmed to symbols used by pthash builders. */

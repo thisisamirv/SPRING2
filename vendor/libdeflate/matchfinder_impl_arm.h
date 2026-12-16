@@ -1,4 +1,4 @@
-﻿/*
+/*
  * arm/matchfinder_impl.h - ARM implementations of matchfinder functions
  *
  * Copyright 2016 Eric Biggers

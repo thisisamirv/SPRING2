@@ -1,4 +1,4 @@
-﻿#ifndef TREES_H
+#ifndef TREES_H
 #define TREES_H
 
 #include "deflate.h"

@@ -1,32 +1,39 @@
-// Explicit encoder-template instantiations kept in a dedicated translation
-// unit so they do not force reorder code into the same compile.
+// DNA/archive I/O / pipeline TUs Explicit encoder-template instantiations kept
+// in a dedicated translation unit so they do not force reorder code into the
+// same compile.
 
 #include "encoder_impl.h"
 #include "params.h"
+#include "read_reordering.h"
+#include "stream_reordering.h"
 #include "workflow/compression_dispatch_internal.h"
+#include <array>
+#include <cstddef>
 
 namespace spring::dispatch_detail {
 
+namespace {
 template <size_t bitset_size>
-reordered_stream_artifact
-call_encoder_main(const reorder_encoder_artifact &artifact,
-                  compression_params &params) {
+[[nodiscard]] auto call_encoder_main(const reorder_encoder_artifact &artifact,
+                                     compression_params &params)
+    -> reordered_stream_artifact {
   return encoder_main<bitset_size>(artifact, params);
 }
+} // namespace
 
 const std::array<encoder_template_main_fn, 24> encoder_dispatchers = {
-    &call_encoder_main<64>,   &call_encoder_main<128>,
-    &call_encoder_main<192>,  &call_encoder_main<256>,
-    &call_encoder_main<320>,  &call_encoder_main<384>,
-    &call_encoder_main<448>,  &call_encoder_main<512>,
-    &call_encoder_main<576>,  &call_encoder_main<640>,
-    &call_encoder_main<704>,  &call_encoder_main<768>,
-    &call_encoder_main<832>,  &call_encoder_main<896>,
-    &call_encoder_main<960>,  &call_encoder_main<1024>,
-    &call_encoder_main<1088>, &call_encoder_main<1152>,
-    &call_encoder_main<1216>, &call_encoder_main<1280>,
-    &call_encoder_main<1344>, &call_encoder_main<1408>,
-    &call_encoder_main<1472>, &call_encoder_main<1536>,
+    &call_encoder_main<kBitsetStep * 1>,  &call_encoder_main<kBitsetStep * 2>,
+    &call_encoder_main<kBitsetStep * 3>,  &call_encoder_main<kBitsetStep * 4>,
+    &call_encoder_main<kBitsetStep * 5>,  &call_encoder_main<kBitsetStep * 6>,
+    &call_encoder_main<kBitsetStep * 7>,  &call_encoder_main<kBitsetStep * 8>,
+    &call_encoder_main<kBitsetStep * 9>,  &call_encoder_main<kBitsetStep * 10>,
+    &call_encoder_main<kBitsetStep * 11>, &call_encoder_main<kBitsetStep * 12>,
+    &call_encoder_main<kBitsetStep * 13>, &call_encoder_main<kBitsetStep * 14>,
+    &call_encoder_main<kBitsetStep * 15>, &call_encoder_main<kBitsetStep * 16>,
+    &call_encoder_main<kBitsetStep * 17>, &call_encoder_main<kBitsetStep * 18>,
+    &call_encoder_main<kBitsetStep * 19>, &call_encoder_main<kBitsetStep * 20>,
+    &call_encoder_main<kBitsetStep * 21>, &call_encoder_main<kBitsetStep * 22>,
+    &call_encoder_main<kBitsetStep * 23>, &call_encoder_main<kBitsetStep * 24>,
 };
 
 } // namespace spring::dispatch_detail

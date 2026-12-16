@@ -1,10 +1,15 @@
 #include "legacy_id_codec.h"
+
+#include "bounded_access.h"
+
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spring {
@@ -20,17 +25,36 @@ constexpr uint8_t kLegacyIdEnd = 6;
 
 constexpr uint32_t kLegacyArithmeticWordLength = 26;
 constexpr size_t kMaxLegacyIdTokens = 1024;
+constexpr uint32_t kLegacyByteAlphabet = 256;
+constexpr uint32_t kLegacyTokenAlphabet = 10;
+constexpr uint32_t kLegacyModelStep = 10;
+constexpr uint32_t kBitsPerLegacyInteger = 4;
+constexpr uint32_t kShiftBit = 1U;
+
+struct model_settings {
+  uint32_t alphabet_card;
+  uint32_t rescale_limit;
+  uint32_t step_size;
+};
+
+struct arithmetic_window {
+  uint32_t lower;
+  uint32_t upper;
+  uint32_t total;
+};
 
 class bit_reader {
 public:
   explicit bit_reader(std::string_view bytes) : bytes_(bytes) {}
 
-  uint8_t read_bit() {
+  auto read_bit() -> uint8_t {
     if (byte_offset_ >= bytes_.size()) {
       throw std::runtime_error("Truncated legacy Spring ID stream.");
     }
-    const uint8_t byte = static_cast<uint8_t>(bytes_[byte_offset_]);
-    const uint8_t bit = static_cast<uint8_t>((byte >> (7 - bit_offset_)) & 1U);
+    const auto byte =
+        static_cast<uint32_t>(static_cast<uint8_t>(bytes_.at(byte_offset_)));
+    const auto shift = 7U - static_cast<uint32_t>(bit_offset_);
+    const auto bit = static_cast<uint8_t>((byte >> shift) & kShiftBit);
     ++bit_offset_;
     if (bit_offset_ == 8) {
       bit_offset_ = 0;
@@ -39,10 +63,10 @@ public:
     return bit;
   }
 
-  uint32_t read_bits(const uint8_t bit_count) {
+  auto read_bits(const uint8_t bit_count) -> uint32_t {
     uint32_t value = 0;
-    for (int bit = bit_count - 1; bit >= 0; --bit) {
-      value |= static_cast<uint32_t>(read_bit()) << bit;
+    for (int bit = static_cast<int>(bit_count) - 1; bit >= 0; --bit) {
+      value |= static_cast<uint32_t>(read_bit()) << static_cast<uint32_t>(bit);
     }
     return value;
   }
@@ -56,44 +80,44 @@ private:
 class arithmetic_decoder {
 public:
   explicit arithmetic_decoder(std::string_view bytes)
-      : reader_(bytes), l_(0), u_((1U << kLegacyArithmeticWordLength) - 1),
-        t_(reader_.read_bits(kLegacyArithmeticWordLength)) {}
+      : reader_(bytes), t_(reader_.read_bits(kLegacyArithmeticWordLength)) {}
 
-  uint32_t symbol_range(const uint32_t n) const {
+  [[nodiscard]] auto symbol_range(const uint32_t symbol_count) const
+      -> uint32_t {
     const uint64_t range = static_cast<uint64_t>(u_) - l_ + 1;
     const uint64_t tag_gap = static_cast<uint64_t>(t_) - l_ + 1;
-    return static_cast<uint32_t>((tag_gap * n - 1) / range);
+    return static_cast<uint32_t>(((tag_gap * symbol_count) - 1) / range);
   }
 
-  void advance(const uint32_t cum_count_x_1, const uint32_t cum_count_x,
-               const uint32_t n) {
+  void advance(const arithmetic_window window) {
     const uint64_t range = static_cast<uint64_t>(u_) - l_ + 1;
     const uint32_t msb_shift = kLegacyArithmeticWordLength - 1;
     const uint32_t smsb_shift = kLegacyArithmeticWordLength - 2;
-    const uint32_t msb_clear_mask = (1U << msb_shift) - 1;
+    const uint32_t msb_clear_mask = (kShiftBit << msb_shift) - 1;
 
-    u_ = l_ + static_cast<uint32_t>((range * cum_count_x) / n) - 1;
-    l_ = l_ + static_cast<uint32_t>((range * cum_count_x_1) / n);
+    u_ = l_ + static_cast<uint32_t>((range * window.upper) / window.total) - 1;
+    l_ = l_ + static_cast<uint32_t>((range * window.lower) / window.total);
 
-    uint8_t msb_l = static_cast<uint8_t>(l_ >> msb_shift);
-    uint8_t msb_u = static_cast<uint8_t>(u_ >> msb_shift);
+    auto msb_l = static_cast<uint8_t>(l_ >> msb_shift);
+    auto msb_u = static_cast<uint8_t>(u_ >> msb_shift);
     bool e1_e2 = msb_l == msb_u;
     bool e3 = false;
     if (!e1_e2) {
-      const uint8_t smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
-      const uint8_t smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
+      const auto smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
+      const auto smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
       e3 = smsb_l == 0x01 && smsb_u == 0x02;
     }
 
     while (e1_e2 || e3) {
       if (e1_e2) {
-        l_ = (l_ & msb_clear_mask) << 1;
-        u_ = ((u_ & msb_clear_mask) << 1) + 1;
-        t_ = ((t_ & msb_clear_mask) << 1) + reader_.read_bit();
+        l_ = (l_ & msb_clear_mask) << kShiftBit;
+        u_ = ((u_ & msb_clear_mask) << kShiftBit) + 1;
+        t_ = ((t_ & msb_clear_mask) << kShiftBit) + reader_.read_bit();
       } else {
-        l_ = (l_ << 1) & msb_clear_mask;
-        u_ = (((u_ << 1) & msb_clear_mask) | (1U << msb_shift)) + 1;
-        t_ = (((t_ & msb_clear_mask) << 1) ^ (1U << msb_shift)) +
+        l_ = (l_ << kShiftBit) & msb_clear_mask;
+        u_ = (((u_ << kShiftBit) & msb_clear_mask) | (kShiftBit << msb_shift)) +
+             1;
+        t_ = (((t_ & msb_clear_mask) << kShiftBit) ^ (kShiftBit << msb_shift)) +
              reader_.read_bit();
       }
 
@@ -102,8 +126,8 @@ public:
       e1_e2 = msb_l == msb_u;
       e3 = false;
       if (!e1_e2) {
-        const uint8_t smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
-        const uint8_t smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
+        const auto smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
+        const auto smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
         e3 = smsb_l == 0x01 && smsb_u == 0x02;
       }
     }
@@ -111,58 +135,61 @@ public:
 
 private:
   bit_reader reader_;
-  uint32_t l_;
-  uint32_t u_;
-  uint32_t t_;
+  uint32_t l_ = 0;
+  uint32_t u_ = (kShiftBit << kLegacyArithmeticWordLength) - 1;
+  uint32_t t_ = 0;
 };
 
 struct stream_model {
-  explicit stream_model(const uint32_t alphabet_card,
-                        const uint32_t rescale_limit, const uint32_t step_size)
-      : counts(alphabet_card, 1), alphabet_card(alphabet_card), step(step_size),
-        n(alphabet_card), rescale(rescale_limit) {}
-
   std::vector<uint32_t> counts;
-  uint32_t alphabet_card;
-  uint32_t step;
-  uint32_t n;
-  uint32_t rescale;
+  uint32_t alphabet_card = 0;
+  uint32_t step = 0;
+  uint32_t total = 0;
+  uint32_t rescale = 0;
 };
 
 using model_array = std::vector<stream_model>;
 
-model_array make_model_array(const uint32_t context_size,
-                             const uint32_t alphabet_card,
-                             const uint32_t step_size,
-                             const uint32_t rescale_limit) {
+auto make_stream_model(const model_settings &settings) -> stream_model {
+  return {
+      .counts = std::vector<uint32_t>(settings.alphabet_card, 1),
+      .alphabet_card = settings.alphabet_card,
+      .step = settings.step_size,
+      .total = settings.alphabet_card,
+      .rescale = settings.rescale_limit,
+  };
+}
+
+auto make_model_array(const uint32_t context_size,
+                      const model_settings &settings) -> model_array {
   model_array models;
   models.reserve(context_size);
   for (uint32_t i = 0; i < context_size; ++i) {
-    models.emplace_back(alphabet_card, rescale_limit, step_size);
+    models.push_back(make_stream_model(settings));
   }
   return models;
 }
 
 void update_model(stream_model &model, const uint32_t symbol) {
-  model.counts[symbol] += model.step;
-  model.n += model.step;
-  if (model.n < model.rescale) {
+  model.counts.at(symbol) += model.step;
+  model.total += model.step;
+  if (model.total < model.rescale) {
     return;
   }
 
-  model.n = 0;
+  model.total = 0;
   for (uint32_t &count : model.counts) {
-    count = (count >> 1U) + 1U;
-    model.n += count;
+    count = (count >> kShiftBit) + kShiftBit;
+    model.total += count;
   }
 }
 
-uint32_t read_value(arithmetic_decoder &decoder, stream_model &model) {
-  const uint32_t target = decoder.symbol_range(model.n);
+auto read_value(arithmetic_decoder &decoder, stream_model &model) -> uint32_t {
+  const uint32_t target = decoder.symbol_range(model.total);
   uint32_t cumulative = 0;
   uint32_t symbol = 0;
   for (; symbol < model.alphabet_card; ++symbol) {
-    cumulative += model.counts[symbol];
+    cumulative += model.counts.at(symbol);
     if (target < cumulative) {
       break;
     }
@@ -173,26 +200,14 @@ uint32_t read_value(arithmetic_decoder &decoder, stream_model &model) {
 
   uint32_t lower = 0;
   for (uint32_t i = 0; i < symbol; ++i) {
-    lower += model.counts[i];
+    lower += model.counts.at(i);
   }
-  decoder.advance(lower, cumulative, model.n);
+  decoder.advance({.lower = lower, .upper = cumulative, .total = model.total});
   update_model(model, symbol);
   return symbol;
 }
 
 struct legacy_id_models {
-  explicit legacy_id_models(const uint32_t rescale_limit)
-      : alpha_len(make_model_array(kMaxLegacyIdTokens, 256, 10, rescale_limit)),
-        alpha_value(
-            make_model_array(kMaxLegacyIdTokens, 256, 10, rescale_limit)),
-        chars(make_model_array(kMaxLegacyIdTokens, 256, 10, rescale_limit)),
-        integer(
-            make_model_array(kMaxLegacyIdTokens * 4, 256, 10, rescale_limit)),
-        delta(make_model_array(kMaxLegacyIdTokens, 256, 10, rescale_limit)),
-        zero_run(make_model_array(kMaxLegacyIdTokens, 256, 10, rescale_limit)),
-        token_type(
-            make_model_array(kMaxLegacyIdTokens, 10, 10, rescale_limit)) {}
-
   model_array alpha_len;
   model_array alpha_value;
   model_array chars;
@@ -202,18 +217,41 @@ struct legacy_id_models {
   model_array token_type;
 };
 
-uint32_t parse_decimal_token(const std::string &id, const uint32_t offset,
-                             const uint32_t length) {
-  if (offset + length > id.size()) {
+auto make_legacy_id_models(const uint32_t rescale_limit) -> legacy_id_models {
+  const model_settings byte_model{
+      .alphabet_card = kLegacyByteAlphabet,
+      .rescale_limit = rescale_limit,
+      .step_size = kLegacyModelStep,
+  };
+  const model_settings token_model{
+      .alphabet_card = kLegacyTokenAlphabet,
+      .rescale_limit = rescale_limit,
+      .step_size = kLegacyModelStep,
+  };
+  return {
+      .alpha_len = make_model_array(kMaxLegacyIdTokens, byte_model),
+      .alpha_value = make_model_array(kMaxLegacyIdTokens, byte_model),
+      .chars = make_model_array(kMaxLegacyIdTokens, byte_model),
+      .integer = make_model_array(kMaxLegacyIdTokens * kBitsPerLegacyInteger,
+                                  byte_model),
+      .delta = make_model_array(kMaxLegacyIdTokens, byte_model),
+      .zero_run = make_model_array(kMaxLegacyIdTokens, byte_model),
+      .token_type = make_model_array(kMaxLegacyIdTokens, token_model),
+  };
+}
+
+auto parse_decimal_token(const std::string &id, const uint32_t offset,
+                         const uint32_t length) -> uint32_t {
+  if (static_cast<size_t>(offset) + length > id.size()) {
     throw std::runtime_error("Corrupt legacy Spring ID token reference.");
   }
   uint32_t value = 0;
   for (uint32_t i = 0; i < length; ++i) {
-    const char ch = id[offset + i];
-    if (!std::isdigit(static_cast<unsigned char>(ch))) {
+    const char ch = id.at(static_cast<size_t>(offset) + i);
+    if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
       throw std::runtime_error("Corrupt legacy Spring digit token.");
     }
-    value = value * 10U + static_cast<uint32_t>(ch - '0');
+    value = (value * 10U) + static_cast<uint32_t>(ch - '0');
   }
   return value;
 }
@@ -231,48 +269,49 @@ void decompress_one_legacy_id(
       throw std::runtime_error("Legacy Spring ID exceeds token limit.");
     }
 
-    const uint32_t token = read_value(decoder, models.token_type[token_index]);
+    const uint32_t token =
+        read_value(decoder, models.token_type.at(token_index));
     if (token == kLegacyIdEnd) {
       break;
     }
 
-    const uint32_t token_offset = static_cast<uint32_t>(id.size());
+    const auto token_offset = static_cast<uint32_t>(id.size());
     uint32_t token_length = 0;
     switch (token) {
     case kLegacyIdMatch: {
-      token_length = prev_token_lengths[token_index];
-      const uint32_t prev_offset = prev_token_offsets[token_index];
-      if (prev_offset + token_length > prev_id.size()) {
+      token_length = prev_token_lengths.at(token_index);
+      const uint32_t prev_offset = prev_token_offsets.at(token_index);
+      if (static_cast<size_t>(prev_offset) + token_length > prev_id.size()) {
         throw std::runtime_error("Corrupt legacy Spring match token.");
       }
       id.append(prev_id, prev_offset, token_length);
       break;
     }
     case kLegacyIdAlpha: {
-      token_length = read_value(decoder, models.alpha_len[token_index]);
+      token_length = read_value(decoder, models.alpha_len.at(token_index));
       id.reserve(id.size() + token_length);
       for (uint32_t i = 0; i < token_length; ++i) {
         id.push_back(static_cast<char>(
-            read_value(decoder, models.alpha_value[token_index])));
+            read_value(decoder, models.alpha_value.at(token_index))));
       }
       break;
     }
     case kLegacyIdDigit: {
       uint32_t value = 0;
       const uint32_t base_index = token_index << 2U;
-      value |= read_value(decoder, models.integer[base_index]);
-      value |= read_value(decoder, models.integer[base_index + 1]) << 8U;
-      value |= read_value(decoder, models.integer[base_index + 2]) << 16U;
-      value |= read_value(decoder, models.integer[base_index + 3]) << 24U;
+      value |= read_value(decoder, models.integer.at(base_index));
+      value |= read_value(decoder, models.integer.at(base_index + 1)) << 8U;
+      value |= read_value(decoder, models.integer.at(base_index + 2)) << 16U;
+      value |= read_value(decoder, models.integer.at(base_index + 3)) << 24U;
       const std::string digits = std::to_string(value);
       token_length = static_cast<uint32_t>(digits.size());
       id.append(digits);
       break;
     }
     case kLegacyIdDelta: {
-      const uint32_t prev_offset = prev_token_offsets[token_index];
-      const uint32_t prev_length = prev_token_lengths[token_index];
-      const uint32_t delta = read_value(decoder, models.delta[token_index]);
+      const uint32_t prev_offset = prev_token_offsets.at(token_index);
+      const uint32_t prev_length = prev_token_lengths.at(token_index);
+      const uint32_t delta = read_value(decoder, models.delta.at(token_index));
       const uint32_t value =
           parse_decimal_token(prev_id, prev_offset, prev_length) + delta;
       const std::string digits = std::to_string(value);
@@ -281,13 +320,13 @@ void decompress_one_legacy_id(
       break;
     }
     case kLegacyIdZeros: {
-      token_length = read_value(decoder, models.zero_run[token_index]);
+      token_length = read_value(decoder, models.zero_run.at(token_index));
       id.append(token_length, '0');
       break;
     }
     case kLegacyIdChar: {
       id.push_back(
-          static_cast<char>(read_value(decoder, models.chars[token_index])));
+          static_cast<char>(read_value(decoder, models.chars.at(token_index))));
       token_length = 1;
       break;
     }
@@ -295,8 +334,8 @@ void decompress_one_legacy_id(
       throw std::runtime_error("Corrupt legacy Spring token type.");
     }
 
-    prev_token_offsets[token_index] = token_offset;
-    prev_token_lengths[token_index] = token_length;
+    prev_token_offsets.at(token_index) = token_offset;
+    prev_token_lengths.at(token_index) = token_length;
     ++token_index;
   }
 
@@ -317,13 +356,14 @@ void decompress_legacy_id_block_bytes(std::string_view input_bytes,
   }
 
   arithmetic_decoder decoder(input_bytes);
-  legacy_id_models models(1U << 20U);
+  legacy_id_models models = make_legacy_id_models(kShiftBit << 20U);
   std::string prev_id;
   std::array<uint32_t, kMaxLegacyIdTokens> prev_token_offsets{};
   std::array<uint32_t, kMaxLegacyIdTokens> prev_token_lengths{};
+  const std::span<std::string> ids(id_array, num_ids);
 
   for (uint32_t i = 0; i < num_ids; ++i) {
-    decompress_one_legacy_id(decoder, models, id_array[i], prev_id,
+    decompress_one_legacy_id(decoder, models, spring::at(ids, i), prev_id,
                              prev_token_offsets, prev_token_lengths);
   }
 }

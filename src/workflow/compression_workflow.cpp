@@ -1,50 +1,81 @@
-// Implements the top-level compression workflows, including grouped bundle
-// orchestration on top of the shared workflow helpers.
+// pipeline TUs enable-all remainder Implements the top-level compression
+// workflows, including grouped bundle orchestration on top of the shared
+// workflow helpers.
 
 #include "archive_integrity.h"
 #include "assay_bisulfite.h"
 #include "assay_detector.h"
 #include "assay_sc_bisulfite.h"
+#include "bounded_access.h"
+#include "bundle_manifest.h"
 #include "compression_dispatch.h"
+#include "fs_utils.h"
 #include "input_preparation.h"
 #include "io_utils.h"
 #include "paired_end_mate_ordering.h"
+#include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
 #include "quality_id_reordering.h"
+#include "read_reordering.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"
 #include "version.h"
+#include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>
-#include <charconv>
+#include <chrono>
+#include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace spring {
 
 namespace {
 
-[[nodiscard]] uint64_t parse_meta_u64(const std::string &text,
-                                      const char *field_name) {
-  const auto begin = text.data();
-  const auto end = text.data() + text.size();
-  uint64_t value = 0;
-  const auto parsed = std::from_chars(begin, end, value);
-  if (parsed.ec != std::errc{} || parsed.ptr != end) {
+constexpr float kStagePreprocessEnd = 0.25F;
+constexpr float kStageReorderEnd = 0.50F;
+constexpr float kStageEncodeEnd = 0.85F;
+constexpr float kStageStreamsEnd = 0.95F;
+
+[[nodiscard]] auto parse_meta_u64(const std::string &text,
+                                  const char *field_name) -> uint64_t {
+  const auto fail = [field_name]() -> void {
     throw std::runtime_error(std::string("Corrupt intermediate metadata for ") +
                              field_name + ".");
+  };
+  if (text.empty()) {
+    fail();
+  }
+  uint64_t value = 0;
+  for (const char digit : text) {
+    if (digit < '0' || digit > '9') {
+      fail();
+    }
+    const auto digit_value = static_cast<unsigned>(digit - '0');
+    if (value > (std::numeric_limits<uint64_t>::max() - digit_value) / 10) {
+      fail();
+    }
+    value = (value * 10) + digit_value;
   }
   return value;
 }
 
-[[nodiscard]] uint32_t parse_meta_u32(const std::string &text,
-                                      const char *field_name) {
+[[nodiscard]] auto parse_meta_u32(const std::string &text,
+                                  const char *field_name) -> uint32_t {
   const uint64_t value = parse_meta_u64(text, field_name);
   if (value > std::numeric_limits<uint32_t>::max()) {
     throw std::runtime_error(std::string("Intermediate metadata for ") +
@@ -53,8 +84,8 @@ namespace {
   return static_cast<uint32_t>(value);
 }
 
-[[nodiscard]] uint64_t file_size_or_throw(const std::filesystem::path &path,
-                                          const char *label) {
+[[nodiscard]] auto file_size_or_throw(const std::filesystem::path &path,
+                                      const char *label) -> uint64_t {
   std::error_code file_ec;
   const uint64_t size = std::filesystem::file_size(path, file_ec);
   if (file_ec) {
@@ -125,8 +156,8 @@ void release_reordered_stream_artifact(reordered_stream_artifact &artifact) {
   artifact.unaligned_char_count = 0;
 }
 
-std::string read_binary_file(const std::string &path) {
-  std::ifstream input(path, std::ios::binary);
+auto read_binary_file(const std::string &path) -> std::string {
+  std::ifstream const input(path, std::ios::binary);
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open intermediate file '" + path +
                              "'.");
@@ -142,18 +173,19 @@ std::string read_binary_file(const std::string &path) {
 }
 
 template <typename T>
-std::string vector_to_bytes(const std::vector<T> &values) {
+auto vector_to_bytes(const std::vector<T> &values) -> std::string {
   if (values.empty()) {
     return {};
   }
 
-  return std::string(reinterpret_cast<const char *>(values.data()),
-                     values.size() * sizeof(T));
+  std::string bytes(values.size() * sizeof(T), '\0');
+  std::memcpy(bytes.data(), values.data(), bytes.size());
+  return bytes;
 }
 
 template <typename T>
-std::vector<T> bytes_to_vector(const std::string &bytes,
-                               const char *field_name) {
+auto bytes_to_vector(const std::string &bytes, const char *field_name)
+    -> std::vector<T> {
   if ((bytes.size() % sizeof(T)) != 0) {
     throw std::runtime_error(std::string("Corrupt intermediate artifact for ") +
                              field_name + ".");
@@ -200,7 +232,7 @@ void spill_reorder_encoder_artifact(const reorder_encoder_artifact &artifact,
 
   for (size_t index = 0; index < artifact.aligned_shards.size(); ++index) {
     const std::string prefix = "aligned_shards/" + std::to_string(index) + "/";
-    const reorder_encoder_shard &shard = artifact.aligned_shards[index];
+    const reorder_encoder_shard &shard = artifact.aligned_shards.at(index);
     write_archive_member_file(root_dir, prefix + "read_bytes.bin",
                               shard.read_bytes);
     write_archive_member_file(root_dir, prefix + "orientation_bytes.bin",
@@ -216,9 +248,9 @@ void spill_reorder_encoder_artifact(const reorder_encoder_artifact &artifact,
   }
 }
 
-reorder_encoder_artifact
-load_reorder_encoder_artifact(const std::string &root_dir,
-                              bool stream_from_disk = false) {
+auto load_reorder_encoder_artifact(const std::string &root_dir,
+                                   bool stream_from_disk = false)
+    -> reorder_encoder_artifact {
   reorder_encoder_artifact artifact;
   artifact.singleton_count =
       parse_meta_u32(read_binary_file(resolve_archive_entry_disk_path(
@@ -245,7 +277,7 @@ load_reorder_encoder_artifact(const std::string &root_dir,
     for (size_t index = 0; index < shard_count; ++index) {
       const std::string prefix =
           "aligned_shards/" + std::to_string(index) + "/";
-      reorder_encoder_shard &shard = artifact.aligned_shards[index];
+      reorder_encoder_shard &shard = artifact.aligned_shards.at(index);
       shard.flag_file =
           resolve_archive_entry_disk_path(root_dir, prefix + "flag_bytes.bin");
       shard.read_file =
@@ -272,7 +304,7 @@ load_reorder_encoder_artifact(const std::string &root_dir,
     for (size_t index = 0; index < shard_count; ++index) {
       const std::string prefix =
           "aligned_shards/" + std::to_string(index) + "/";
-      reorder_encoder_shard &shard = artifact.aligned_shards[index];
+      reorder_encoder_shard &shard = artifact.aligned_shards.at(index);
       shard.read_bytes = read_binary_file(
           resolve_archive_entry_disk_path(root_dir, prefix + "read_bytes.bin"));
       shard.orientation_bytes =
@@ -299,21 +331,21 @@ void spill_post_encode_side_stream_artifact(
   for (int stream_index = 0; stream_index < 2; ++stream_index) {
     write_archive_member_file(
         root_dir, "quality_" + std::to_string(stream_index + 1) + ".raw",
-        artifact.raw_quality_streams[stream_index]);
+        artifact.raw_quality_streams.at(stream_index));
     write_archive_member_file(root_dir,
                               "id_" + std::to_string(stream_index + 1) + ".raw",
-                              artifact.raw_id_streams[stream_index]);
+                              artifact.raw_id_streams.at(stream_index));
     write_archive_member_file(
         root_dir, "tail_" + std::to_string(stream_index + 1) + ".rawbin",
-        artifact.raw_tail_streams[stream_index]);
+        artifact.raw_tail_streams.at(stream_index));
     write_archive_member_file(
         root_dir, "atac_adapter_" + std::to_string(stream_index + 1) + ".bsc",
-        artifact.compressed_atac_adapter_streams[stream_index]);
+        artifact.compressed_atac_adapter_streams.at(stream_index));
   }
 }
 
-reordered_stream_artifact
-load_reordered_stream_artifact(const std::string &root_dir) {
+auto load_reordered_stream_artifact(const std::string &root_dir)
+    -> reordered_stream_artifact {
   reordered_stream_artifact artifact;
   artifact.unaligned_char_count =
       parse_meta_u64(read_binary_file(resolve_archive_entry_disk_path(
@@ -358,7 +390,7 @@ load_reordered_stream_artifact(const std::string &root_dir) {
         member_paths.push_back(entry.path());
       }
     }
-    std::sort(member_paths.begin(), member_paths.end());
+    std::ranges::sort(member_paths);
     for (const std::filesystem::path &member_path : member_paths) {
       const std::string archive_path =
           std::filesystem::relative(member_path, archive_root).generic_string();
@@ -370,14 +402,639 @@ load_reordered_stream_artifact(const std::string &root_dir) {
   return artifact;
 }
 
+void configure_disk_backed_mphf(compression_params &cp,
+                                const std::filesystem::path &standard_work_dir,
+                                const uint64_t available_memory_bytes) {
+  const uint64_t total_clean_reads =
+      static_cast<uint64_t>(cp.read_info.num_reads_clean[0]) +
+      static_cast<uint64_t>(cp.read_info.num_reads_clean[1]);
+  // Conservative disk-space estimate for pthash external builder:
+  // peak ≈ num_keys × (sizeof(bucket_payload_pair)=16 +
+  // sizeof(uint64_t)=8) plus bucket-count overhead (~10 bytes/key).  Use
+  // 40 bytes/key overall.
+  const uint64_t external_mphf_disk_needed = total_clean_reads * 40;
+  // Conservative in-memory estimate for the in-core MPHF builder path.
+  // Keep headroom for the rest of the pipeline by requiring at least
+  // ~2x this estimate before preferring in-memory mode.
+  const uint64_t in_memory_mphf_needed = total_clean_reads * 40;
+  const bool can_afford_in_memory_mphf =
+      available_memory_bytes > 0 &&
+      available_memory_bytes >= (in_memory_mphf_needed * 2);
+  std::error_code space_ec;
+  const auto disk_info = std::filesystem::space(standard_work_dir, space_ec);
+  const bool disk_ok =
+      !space_ec && disk_info.available >= external_mphf_disk_needed;
+  if (can_afford_in_memory_mphf) {
+    cp.encoding.use_external_mphf = false;
+    cp.encoding.mphf_tmp_dir.clear();
+    SPRING_LOG_INFO(
+        "disk_path: RAM budget sufficient for in-memory MPHF "
+        "(available_memory=" +
+        std::to_string(available_memory_bytes >> 20U) +
+        " MiB, estimated_needed=" +
+        std::to_string(in_memory_mphf_needed >> 20U) +
+        " MiB); using in-memory builder to avoid temp-disk latency.");
+  } else if (disk_ok) {
+    // External-memory MPHF: off-load MPHF key data to disk temp files
+    // so the in-memory sort/search structures never materialise
+    // simultaneously.
+    cp.encoding.use_external_mphf = true;
+    cp.encoding.mphf_tmp_dir = standard_work_dir.string();
+    SPRING_LOG_INFO(
+        "disk_path: using external-memory MPHF builder (available=" +
+        std::to_string(disk_info.available >> 20U) + " MiB, needed=" +
+        std::to_string(external_mphf_disk_needed >> 20U) + " MiB)");
+  } else {
+    // Thread capping: insufficient temp-disk for external MPHF — reduce
+    // thread count to keep per-thread encoder buffers within budget.
+    // Assume half the available memory is available for thread buffers;
+    // allow ~4 GiB per thread.
+    constexpr uint64_t kBytesPerThread = 4ULL << 30U;
+    const uint64_t thread_budget =
+        available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
+    // No measured RAM budget: fall back to a single encoder thread so
+    // per-thread buffers cannot balloon unbounded.
+    const int safe_threads =
+        thread_budget > 0 ? static_cast<int>(std::max(
+                                uint64_t{1}, thread_budget / kBytesPerThread))
+                          : 1;
+    if (safe_threads < cp.encoding.num_thr) {
+      SPRING_LOG_INFO(
+          "disk_path: insufficient temp-disk for external MPHF "
+          "(available=" +
+          std::to_string(space_ec ? 0U : disk_info.available >> 20U) +
+          " MiB, needed=" + std::to_string(external_mphf_disk_needed >> 20U) +
+          " MiB); reducing encoding threads " +
+          std::to_string(cp.encoding.num_thr) + " -> " +
+          std::to_string(safe_threads));
+      cp.encoding.num_thr = safe_threads;
+    }
+  }
+}
+
+template <typename StageMembers, typename StageFromDir>
+void encode_short_read_members(
+    compression_params &cp, preprocess_artifact &preprocess_output,
+    std::unordered_map<std::string, std::string> &archive_members,
+    const compression_io_config &io_config, ProgressBar &progress,
+    const bool preserve_order, const std::filesystem::path &standard_work_dir,
+    const bool preserve_quality,
+    const std::filesystem::path &reorder_artifact_dir, const bool preserve_id,
+    const std::filesystem::path &encoder_artifact_dir,
+    const bool use_disk_workspace,
+    const std::filesystem::path &side_stream_artifact_dir,
+    const uint64_t available_memory_bytes,
+    const StageMembers &stage_archive_members,
+    const StageFromDir &stage_archive_members_from_dir) {
+  reorder_encoder_artifact reorder_artifact;
+  post_encode_side_stream_artifact post_encode_side_streams;
+  reordered_stream_artifact reordered_streams_artifact;
+  bool reordered_streams_loaded = false;
+  auto ensure_reordered_streams_loaded = [&]() -> void {
+    if (reordered_streams_loaded || !use_disk_workspace) {
+      return;
+    }
+
+    reordered_streams_artifact =
+        load_reordered_stream_artifact(encoder_artifact_dir.string());
+    reordered_streams_loaded = true;
+  };
+  auto const release_reordered_streams = [&]() -> void {
+    if (!reordered_streams_loaded) {
+      return;
+    }
+
+    release_reordered_stream_artifact(reordered_streams_artifact);
+    reordered_streams_loaded = false;
+  };
+  const bool needs_post_encode_side_streams =
+      !preserve_order &&
+      (preserve_quality || preserve_id || cp.encoding.poly_at_stripped ||
+       cp.encoding.atac_adapter_stripped);
+  if (!needs_post_encode_side_streams) {
+    SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
+                     "(preserve_order=true or streams stripped). ");
+  }
+  if (needs_post_encode_side_streams) {
+    post_encode_side_streams =
+        std::move(preprocess_output.post_encode_side_streams);
+    if (use_disk_workspace) {
+      spill_post_encode_side_stream_artifact(post_encode_side_streams,
+                                             side_stream_artifact_dir.string());
+      release_post_encode_side_stream_artifact(post_encode_side_streams);
+    }
+  }
+
+  // disk_path memory reduction: choose between external-MPHF (B) and
+  // thread reduction (C) based on available temp-disk capacity.
+  if (use_disk_workspace) {
+    configure_disk_backed_mphf(cp, standard_work_dir, available_memory_bytes);
+  }
+
+  if (use_disk_workspace) {
+    // Chunked reorder will write streams and per-chunk singleton sequences
+    // directly to reorder_artifact_dir to avoid accumulating ~29 GB of
+    // stream data + ~7 GB/chunk of singleton bytes in RAM.
+    cp.encoding.reorder_spill_dir = reorder_artifact_dir.string();
+  }
+
+  run_timed_step("Reordering ...", "Reordering", [&]() -> void {
+    progress.set_stage("Reordering", {
+                                         .start_pct = kStagePreprocessEnd,
+                                         .end_pct = kStageReorderEnd,
+                                     });
+    reorder_artifact =
+        call_reorder(std::move(preprocess_output.reorder_inputs), cp);
+    if (use_disk_workspace) {
+      // reorder_main pre-spills singleton_read_bytes when use_chunked &&
+      // reorder_spill_dir is set, so spill_reorder_encoder_artifact (which
+      // calls reset_directory and would wipe those files) must be skipped.
+      if (reorder_artifact.singleton_read_file.empty()) {
+        spill_reorder_encoder_artifact(reorder_artifact,
+                                       reorder_artifact_dir.string());
+      }
+      release_reorder_encoder_artifact(reorder_artifact);
+    }
+  });
+
+  run_timed_step("Encoding ...", "Encoding", [&]() -> void {
+    progress.set_stage("Encoding", {
+                                       .start_pct = kStageReorderEnd,
+                                       .end_pct = kStageEncodeEnd,
+                                   });
+    if (use_disk_workspace) {
+      // stream_from_disk=true: file paths are recorded in the artifact
+      // instead of loading raw bytes into RAM, so both readsingletons()
+      // and the aligned-shard encoder loop stream directly from disk —
+      // avoiding the ~27+ GB singleton buffer peak and the ~25 GB
+      // aligned-shard peak that would otherwise coexist in memory during
+      // encoding.
+      // encoder_metadata_spill_dir: the encoder flushes per-thread
+      // position/orientation/noise/order/length metadata directly to disk
+      // instead of accumulating ~15 GB of vectors in RAM.  The per-thread
+      // files are stream-merged into final artifact files after the loop.
+      cp.encoding.encoder_metadata_spill_dir = encoder_artifact_dir.string();
+      reorder_encoder_artifact encoder_input =
+          load_reorder_encoder_artifact(reorder_artifact_dir.string(),
+                                        /*stream_from_disk=*/true);
+      reordered_streams_artifact = call_encoder(encoder_input, cp);
+      release_reorder_encoder_artifact(encoder_input);
+      std::error_code cleanup_ec;
+      std::filesystem::remove_all(reorder_artifact_dir, cleanup_ec);
+      // encoder_main already wrote all metadata to encoder_artifact_dir;
+      // skip spill_reordered_stream_artifact (it would call
+      // reset_directory and delete the files we just wrote).
+      release_reordered_stream_artifact(reordered_streams_artifact);
+      reordered_streams_loaded = false;
+    } else {
+      reordered_streams_artifact = call_encoder(reorder_artifact, cp);
+      reordered_streams_loaded = true;
+    }
+  });
+  release_reorder_encoder_artifact(reorder_artifact);
+
+  if (needs_post_encode_side_streams) {
+    run_timed_step(
+        "Reordering and compressing quality and/or ids ...",
+        "Reordering and compressing quality and/or ids", [&]() -> void {
+          auto quality_id_members =
+              use_disk_workspace
+                  ? reorder_compress_quality_id(
+                        side_stream_artifact_dir.string(),
+                        resolve_archive_entry_disk_path(
+                            encoder_artifact_dir.string(),
+                            "read_order_entries.bin"),
+                        cp, side_stream_artifact_dir.string(),
+                        available_memory_bytes)
+                  : reorder_compress_quality_id(
+                        post_encode_side_streams,
+                        reordered_streams_artifact.read_order_entries, cp);
+          if (use_disk_workspace) {
+            stage_archive_members(quality_id_members);
+          } else {
+            merge_archive_members(archive_members,
+                                  std::move(quality_id_members));
+          }
+        });
+    if (use_disk_workspace) {
+      std::error_code cleanup_ec;
+      std::filesystem::remove_all(side_stream_artifact_dir, cleanup_ec);
+    }
+  }
+
+  if (!preserve_order && io_config.paired_end) {
+    run_timed_step(
+        "Encoding pairing information ...", "Encoding pairing information",
+        [&]() -> void {
+          ensure_reordered_streams_loaded();
+          pe_encode(reordered_streams_artifact.read_order_entries, cp);
+          if (use_disk_workspace) {
+            write_archive_member_file(
+                encoder_artifact_dir.string(), "read_order_entries.bin",
+                vector_to_bytes(reordered_streams_artifact.read_order_entries));
+          }
+        });
+  }
+
+  run_timed_step(
+      "Reordering and compressing streams ...",
+      "Reordering and compressing streams", [&]() -> void {
+        progress.set_stage(
+            "Compressing streams",
+            {.start_pct = kStageEncodeEnd, .end_pct = kStageStreamsEnd});
+        if (use_disk_workspace) {
+          stage_archive_members_from_dir(encoder_artifact_dir /
+                                         "archive_members");
+          stage_archive_members(reorder_compress_streams(
+              cp, encoder_artifact_dir.string(),
+              resolve_archive_entry_disk_path(encoder_artifact_dir.string(),
+                                              "read_order_entries.bin"),
+              available_memory_bytes));
+        } else {
+          ensure_reordered_streams_loaded();
+          merge_archive_members(
+              archive_members,
+              std::move(reordered_streams_artifact.archive_members));
+          merge_archive_members(
+              archive_members,
+              reorder_compress_streams(
+                  cp, reordered_streams_artifact,
+                  &reordered_streams_artifact.read_order_entries));
+        }
+      });
+
+  release_reordered_streams();
+  if (use_disk_workspace) {
+    std::error_code cleanup_ec;
+    std::filesystem::remove_all(encoder_artifact_dir, cleanup_ec);
+  }
+}
+
+void run_standard_preprocess_attempts(
+    compression_params &cp, bool &long_flag,
+    preprocess_artifact &preprocess_output,
+    prepared_compression_inputs &prepared_inputs,
+    input_detection_summary &preprocess_seed_summary,
+    const compression_params &preprocess_seed_cp,
+    const compression_io_config &io_config, ProgressBar &progress,
+    const bool fasta_input, const bool validate_sample_during_preprocess,
+    const bool pairing_only_flag, const int num_thr) {
+  for (int preprocess_attempt = 0;; ++preprocess_attempt) {
+    compression_params attempt_cp = preprocess_seed_cp;
+    attempt_cp.encoding.long_flag =
+        preprocess_seed_summary.requires_long_mode();
+    attempt_cp.encoding.use_crlf = preprocess_seed_summary.use_crlf();
+    spring::at(attempt_cp.encoding.use_crlf_by_stream, std::size_t{0}) =
+        preprocess_seed_summary.use_crlf_by_stream.at(0);
+    spring::at(attempt_cp.encoding.use_crlf_by_stream, std::size_t{1}) =
+        io_config.paired_end ? preprocess_seed_summary.use_crlf_by_stream.at(1)
+                             : false;
+
+    try {
+      run_timed_step("Preprocessing ...", "Preprocessing", [&]() -> void {
+        progress.set_stage("Preprocessing",
+                           {.start_pct = 0.0F, .end_pct = kStagePreprocessEnd});
+        preprocess_output = preprocess(
+            prepared_inputs.input_path_1, prepared_inputs.input_path_2,
+            attempt_cp, fasta_input, &progress,
+            validate_sample_during_preprocess ? &preprocess_seed_summary
+                                              : nullptr);
+      });
+      cp = std::move(attempt_cp);
+      long_flag = cp.encoding.long_flag;
+      break;
+    } catch (const preprocess_retry_exception &retry) {
+      if (preprocess_attempt >= 1) {
+        throw;
+      }
+
+      preprocess_seed_summary = retry.updated_summary();
+      if (preprocess_seed_summary.requires_long_mode()) {
+        SPRING_LOG_INFO(
+            "Preprocessing found long-read properties outside the startup "
+            "sample; running full input pre-scan before retry.");
+      } else {
+        SPRING_LOG_INFO("Preprocessing found startup metadata outside the "
+                        "startup sample; "
+                        "retrying with updated properties.");
+      }
+
+      cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
+      prepared_inputs = prepare_compression_inputs(io_config, num_thr);
+
+      if (preprocess_seed_summary.requires_long_mode()) {
+        preprocess_seed_summary = detect_input_properties(
+            prepared_inputs.input_path_1, prepared_inputs.input_path_2,
+            io_config.paired_end, fasta_input);
+      }
+    }
+  }
+}
+
+void log_effective_encoding_options(const compression_params &cp) {
+  SPRING_LOG_DEBUG(
+      "Effective encoding options: paired_end=" +
+      std::string(cp.encoding.paired_end ? "true" : "false") +
+      ", preserve_order=" +
+      std::string(cp.encoding.preserve_order ? "true" : "false") +
+      ", preserve_id=" +
+      std::string(cp.encoding.preserve_id ? "true" : "false") +
+      ", preserve_quality=" +
+      std::string(cp.encoding.preserve_quality ? "true" : "false") +
+      ", fasta_mode=" + std::string(cp.encoding.fasta_mode ? "true" : "false"));
+}
+
+struct standard_setup_inputs {
+  compression_io_config io_config;
+  int num_thr = 1;
+  bool pairing_only_flag = false;
+  bool no_quality_flag = false;
+  bool no_ids_flag = false;
+  string_list quality_options;
+  int compression_level = 1;
+  std::string note;
+  std::string r3_path;
+  std::string i1_path;
+  std::string i2_path;
+  std::string assay_type;
+  std::string cb_source_path;
+  uint32_t cb_len = 0;
+  bool cb_len_was_explicit = false;
+  uint64_t available_memory_bytes = 0;
+  std::string inherited_assay_confidence;
+};
+
+struct standard_compression_setup {
+  prepared_compression_inputs prepared_inputs;
+  compression_params cp{};
+  bool long_flag = false;
+  bool fasta_input = false;
+  bool preserve_order = false;
+  bool preserve_quality = false;
+  bool preserve_id = false;
+  input_detection_summary detected_input{};
+  AssayDetector::StartupAnalysisResult startup_sample{};
+};
+
+auto configure_standard_compression(const standard_setup_inputs &inputs)
+    -> standard_compression_setup {
+  const compression_io_config &io_config = inputs.io_config;
+  const int num_thr = inputs.num_thr;
+  const bool pairing_only_flag = inputs.pairing_only_flag;
+  const bool no_quality_flag = inputs.no_quality_flag;
+  const bool no_ids_flag = inputs.no_ids_flag;
+  const string_list &quality_options = inputs.quality_options;
+  const int compression_level = inputs.compression_level;
+  const std::string &note = inputs.note;
+  const std::string &r3_path = inputs.r3_path;
+  const std::string &i1_path = inputs.i1_path;
+  const std::string &i2_path = inputs.i2_path;
+  const std::string &assay_type = inputs.assay_type;
+  const std::string &cb_source_path = inputs.cb_source_path;
+  const uint32_t cb_len = inputs.cb_len;
+  const bool cb_len_was_explicit = inputs.cb_len_was_explicit;
+  const uint64_t available_memory_bytes = inputs.available_memory_bytes;
+  const std::string &inherited_assay_confidence =
+      inputs.inherited_assay_confidence;
+  prepared_compression_inputs prepared_inputs =
+      prepare_compression_inputs(io_config, num_thr);
+  const input_record_format input_format_1 =
+      detect_input_format(prepared_inputs.input_path_1);
+  input_record_format input_format = input_format_1;
+  if (io_config.paired_end) {
+    const input_record_format input_format_2 =
+        detect_input_format(prepared_inputs.input_path_2);
+    if (input_format_1 != input_format_2) {
+      cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
+      throw std::runtime_error(
+          "Paired-end inputs must both be FASTQ or both be FASTA.");
+    }
+    input_format = input_format_2;
+  }
+  const bool fasta_input = input_format == input_record_format::fasta;
+  const bool preserve_order = !pairing_only_flag;
+  const bool preserve_id = !no_ids_flag;
+  const bool preserve_quality = !no_quality_flag && !fasta_input;
+
+  SPRING_LOG_INFO(
+      "Analyzing first 10,000 fragments for startup properties and assay...");
+  AssayDetector detector;
+  const AssayDetector::StartupAnalysisResult startup_sample =
+      detector.analyze_startup_sample(
+          prepared_inputs.input_path_1,
+          io_config.paired_end ? prepared_inputs.input_path_2 : "", r3_path,
+          std::string(i1_path), i2_path, io_config.paired_end, fasta_input);
+
+  input_detection_summary detected_input = startup_sample.input_summary;
+  if (detected_input.requires_long_mode()) {
+    SPRING_LOG_INFO("Startup sample indicates long-read mode; running full "
+                    "input pre-scan.");
+    detected_input = detect_input_properties(prepared_inputs.input_path_1,
+                                             prepared_inputs.input_path_2,
+                                             io_config.paired_end, fasta_input);
+  }
+
+  const bool use_crlf = detected_input.use_crlf();
+  const bool long_flag = detected_input.requires_long_mode();
+  SPRING_LOG_DEBUG(
+      "Detected maximum read length=" +
+      std::to_string(detected_input.max_read_length) + ", use_crlf=" +
+      std::string(use_crlf ? "true" : "false") + ", non_acgtn_symbols=" +
+      std::string(detected_input.contains_non_acgtn_symbols ? "true"
+                                                            : "false") +
+      ", long_mode=" + std::string(long_flag ? "true" : "false"));
+
+  if (detected_input.contains_non_acgtn_symbols) {
+    SPRING_LOG_INFO("Detected non-ACGTN symbols in read sequences; "
+                    "switching to long-read mode to preserve sequence "
+                    "alphabet losslessly.");
+  }
+
+  if (long_flag) {
+    SPRING_LOG_INFO("Auto-detected long-read mode.");
+  } else {
+    SPRING_LOG_INFO("Auto-detected short-read mode.");
+  }
+
+  compression_params cp{};
+  cp.encoding.paired_end = io_config.paired_end;
+  cp.encoding.preserve_order = preserve_order;
+  cp.encoding.preserve_quality = preserve_quality;
+  cp.encoding.preserve_id = preserve_id;
+  cp.encoding.long_flag = long_flag;
+  cp.encoding.use_crlf = use_crlf;
+  spring::at(cp.encoding.use_crlf_by_stream, std::size_t{0}) =
+      detected_input.use_crlf_by_stream.at(0);
+  spring::at(cp.encoding.use_crlf_by_stream, std::size_t{1}) =
+      io_config.paired_end ? detected_input.use_crlf_by_stream.at(1) : false;
+  cp.encoding.num_reads_per_block = NUM_READS_PER_BLOCK;
+  cp.encoding.num_reads_per_block_long = NUM_READS_PER_BLOCK_LONG;
+  cp.encoding.num_thr = num_thr;
+  cp.encoding.compression_level = compression_level;
+  cp.encoding.available_memory_bytes = available_memory_bytes;
+  cp.read_info.note = note;
+
+  std::string final_assay = assay_type;
+  std::string final_confidence = "N/A";
+  if (assay_type == "auto") {
+    const AssayDetector::DetectionResult &res = startup_sample.assay_result;
+    final_assay = res.assay;
+    final_confidence = res.confidence;
+
+    apply_bisulfite_auto_config(cp, res);
+    apply_sc_bisulfite_auto_config(cp, res);
+    SPRING_LOG_INFO("Auto-detected assay: " + final_assay +
+                    " (confidence: " + final_confidence + ")");
+  } else if (!inherited_assay_confidence.empty()) {
+    final_confidence = inherited_assay_confidence;
+  }
+
+  cp.read_info.assay = final_assay;
+  cp.read_info.assay_confidence = final_confidence;
+  const std::string_view spring_version(std::cbegin(spring::VERSION),
+                                        std::prev(std::cend(spring::VERSION)));
+  cp.read_info.compressor_version.assign(spring_version.begin(),
+                                         spring_version.end());
+  cp.encoding.cb_len = cb_len;
+  cp.encoding.cb_len_was_explicit = cb_len_was_explicit;
+  cp.encoding.cb_prefix_source_external = !cb_source_path.empty();
+
+  cp.encoding.fasta_mode = fasta_input;
+  cp.read_info.input_filename_1 =
+      std::filesystem::path(io_config.input_path_1).filename().string();
+  if (io_config.paired_end) {
+    cp.read_info.input_filename_2 =
+        std::filesystem::path(io_config.input_path_2).filename().string();
+  }
+
+  SPRING_LOG_DEBUG("Archive metadata inputs: name1='" +
+                   cp.read_info.input_filename_1 + "'" +
+                   (cp.encoding.paired_end
+                        ? (", name2='" + cp.read_info.input_filename_2 + "'")
+                        : std::string()));
+
+  extract_gzip_detailed_info(
+      io_config.input_path_1, cp.gzip.streams[0].was_gzipped,
+      cp.gzip.streams[0].flg, cp.gzip.streams[0].mtime, cp.gzip.streams[0].xfl,
+      cp.gzip.streams[0].os, cp.gzip.streams[0].name,
+      cp.gzip.streams[0].is_bgzf, cp.gzip.streams[0].bgzf_block_size,
+      cp.gzip.streams[0].uncompressed_size, cp.gzip.streams[0].compressed_size,
+      cp.gzip.streams[0].member_count);
+  if (io_config.paired_end) {
+    extract_gzip_detailed_info(
+        io_config.input_path_2, cp.gzip.streams[1].was_gzipped,
+        cp.gzip.streams[1].flg, cp.gzip.streams[1].mtime,
+        cp.gzip.streams[1].xfl, cp.gzip.streams[1].os, cp.gzip.streams[1].name,
+        cp.gzip.streams[1].is_bgzf, cp.gzip.streams[1].bgzf_block_size,
+        cp.gzip.streams[1].uncompressed_size,
+        cp.gzip.streams[1].compressed_size, cp.gzip.streams[1].member_count);
+  }
+
+  if (preserve_quality) {
+    configure_quality_options(cp, quality_options);
+  }
+
+  SPRING_LOG_INFO(std::string("Detected input format: ") +
+                  input_format_name(input_format));
+  if (fasta_input) {
+    SPRING_LOG_INFO("FASTA input detected; quality values will not be stored.");
+  }
+
+  if (prepared_inputs.input_1_was_gzipped ||
+      prepared_inputs.input_2_was_gzipped) {
+    SPRING_LOG_INFO("Detected gzipped input; streaming decompression directly "
+                    "into compression without staging full plain FASTQ files.");
+  }
+
+  log_effective_encoding_options(cp);
+
+  return standard_compression_setup{
+      .prepared_inputs = std::move(prepared_inputs),
+      .cp = std::move(cp),
+      .long_flag = long_flag,
+      .fasta_input = fasta_input,
+      .preserve_order = preserve_order,
+      .preserve_quality = preserve_quality,
+      .preserve_id = preserve_id,
+      .detected_input = detected_input,
+      .startup_sample = startup_sample,
+  };
+}
+
+void remove_standard_work_dir(
+    const bool use_disk_workspace,
+    const std::filesystem::path &standard_work_dir) noexcept {
+  if (!use_disk_workspace) {
+    return;
+  }
+
+  try {
+    std::error_code cleanup_ec;
+    std::filesystem::remove_all(standard_work_dir, cleanup_ec);
+    if (cleanup_ec) {
+      Logger::log_warning("Failed to remove work directory '" +
+                          standard_work_dir.string() +
+                          "': " + cleanup_ec.message());
+    }
+  } catch (const std::exception &cleanup_error) {
+    (void)cleanup_error;
+  }
+}
+
+void stage_named_archive_member(
+    std::unordered_map<std::string, std::string> &staged_paths,
+    const std::string &archive_path,
+    const std::filesystem::path &standard_work_dir,
+    const std::string &contents) {
+  write_archive_member_file(standard_work_dir.string(), archive_path, contents);
+  staged_paths.insert_or_assign(
+      archive_path, resolve_archive_entry_disk_path(standard_work_dir.string(),
+                                                    archive_path));
+}
+
+void stage_named_archive_members(
+    std::unordered_map<std::string, std::string> &staged_paths,
+    const std::filesystem::path &standard_work_dir,
+    const std::unordered_map<std::string, std::string> &archive_members) {
+  for (const auto &[archive_path, contents] : archive_members) {
+    stage_named_archive_member(staged_paths, archive_path, standard_work_dir,
+                               contents);
+  }
+}
+
+void stage_archive_members_from_directory(
+    const std::filesystem::path &standard_work_dir,
+    std::unordered_map<std::string, std::string> &staged_paths,
+    const std::filesystem::path &archive_root_dir) {
+  if (!std::filesystem::exists(archive_root_dir)) {
+    return;
+  }
+
+  std::vector<std::filesystem::path> member_paths;
+  for (const std::filesystem::directory_entry &entry :
+       std::filesystem::recursive_directory_iterator(archive_root_dir)) {
+    if (entry.is_regular_file()) {
+      member_paths.push_back(entry.path());
+    }
+  }
+  std::ranges::sort(member_paths);
+  for (const std::filesystem::path &member_path : member_paths) {
+    const std::string archive_path =
+        std::filesystem::relative(member_path, archive_root_dir)
+            .generic_string();
+    stage_named_archive_member(staged_paths, archive_path, standard_work_dir,
+                               read_binary_file(member_path.string()));
+  }
+}
+
 void compress_standard(
     const string_list &input_paths, const string_list &output_paths,
     const int num_thr, const bool pairing_only_flag, const bool no_quality_flag,
     const bool no_ids_flag, const string_list &quality_options,
     const int compression_level, const std::string &note,
     const log_level /*verbosity_level*/, const bool audit_flag,
-    const std::string &r3_path, const std::string &i1_path,
-    const std::string &i2_path, const std::string &assay_type,
+    const std::string &r3_path, std::string_view i1_path,
+    const std::string &i2_path, std::string_view assay_type,
     const std::string &cb_source_path, uint32_t cb_len,
     bool cb_len_was_explicit = false,
     std::string *archive_bytes_output = nullptr,
@@ -388,7 +1045,7 @@ void compress_standard(
     // instead of "N/A" (used so grouped R3/index inherit auto confidence from
     // the primary rather than looking like an explicit -y selection).
     const std::string &inherited_assay_confidence = {},
-    const std::string &temp_dir = {}) {
+    std::string_view temp_dir = {}) {
   const auto compression_start = clock_type::now();
 
   const compression_io_config io_config =
@@ -398,8 +1055,8 @@ void compress_standard(
       storage_path == compression_storage_path::disk_path &&
       archive_bytes_output == nullptr;
   const std::filesystem::path standard_work_dir =
-      resolve_compression_workspace_dir(io_config.archive_path, temp_dir,
-                                        ".work-tmp");
+      resolve_compression_workspace_dir(io_config.archive_path,
+                                        std::string(temp_dir), ".work-tmp");
   const std::filesystem::path reorder_artifact_dir =
       standard_work_dir / "intermediate" / "reorder";
   const std::filesystem::path encoder_artifact_dir =
@@ -407,55 +1064,25 @@ void compress_standard(
   const std::filesystem::path side_stream_artifact_dir =
       standard_work_dir / "intermediate" / "side-streams";
   std::unordered_map<std::string, std::string> staged_archive_member_paths;
-  auto cleanup_standard_work_dir = [&]() noexcept {
-    if (!use_disk_workspace) {
-      return;
-    }
-
-    std::error_code cleanup_ec;
-    std::filesystem::remove_all(standard_work_dir, cleanup_ec);
-    if (cleanup_ec) {
-      Logger::log_warning("Failed to remove work directory '" +
-                          standard_work_dir.string() +
-                          "': " + cleanup_ec.message());
-    }
+  const auto cleanup_standard_work_dir = [&]() noexcept -> void {
+    remove_standard_work_dir(use_disk_workspace, standard_work_dir);
   };
-  auto stage_archive_member = [&](const std::string &archive_path,
-                                  const std::string &contents) {
-    write_archive_member_file(standard_work_dir.string(), archive_path,
-                              contents);
-    staged_archive_member_paths.insert_or_assign(
-        archive_path, resolve_archive_entry_disk_path(
-                          standard_work_dir.string(), archive_path));
+  const auto stage_archive_member = [&](const std::string &archive_path,
+                                        const std::string &contents) -> void {
+    stage_named_archive_member(staged_archive_member_paths, archive_path,
+                               standard_work_dir, contents);
   };
-  auto stage_archive_members =
-      [&](const std::unordered_map<std::string, std::string> &archive_members) {
-        for (const auto &[archive_path, contents] : archive_members) {
-          stage_archive_member(archive_path, contents);
-        }
-      };
-  auto stage_archive_members_from_dir =
-      [&](const std::filesystem::path &archive_root_dir) {
-        if (!std::filesystem::exists(archive_root_dir)) {
-          return;
-        }
-
-        std::vector<std::filesystem::path> member_paths;
-        for (const std::filesystem::directory_entry &entry :
-             std::filesystem::recursive_directory_iterator(archive_root_dir)) {
-          if (entry.is_regular_file()) {
-            member_paths.push_back(entry.path());
-          }
-        }
-        std::sort(member_paths.begin(), member_paths.end());
-        for (const std::filesystem::path &member_path : member_paths) {
-          const std::string archive_path =
-              std::filesystem::relative(member_path, archive_root_dir)
-                  .generic_string();
-          stage_archive_member(archive_path,
-                               read_binary_file(member_path.string()));
-        }
-      };
+  const auto stage_archive_members =
+      [&](const std::unordered_map<std::string, std::string> &archive_members)
+      -> void {
+    stage_named_archive_members(staged_archive_member_paths, standard_work_dir,
+                                archive_members);
+  };
+  const auto stage_archive_members_from_dir =
+      [&](const std::filesystem::path &archive_root_dir) -> void {
+    stage_archive_members_from_directory(
+        standard_work_dir, staged_archive_member_paths, archive_root_dir);
+  };
   if (use_disk_workspace) {
     cleanup_standard_work_dir();
     create_directories_or_throw(standard_work_dir,
@@ -465,169 +1092,39 @@ void compress_standard(
   }
 
   try {
+    standard_compression_setup setup = configure_standard_compression({
+        .io_config = io_config,
+        .num_thr = num_thr,
+        .pairing_only_flag = pairing_only_flag,
+        .no_quality_flag = no_quality_flag,
+        .no_ids_flag = no_ids_flag,
+        .quality_options = quality_options,
+        .compression_level = compression_level,
+        .note = note,
+        .r3_path = r3_path,
+        .i1_path = std::string(i1_path),
+        .i2_path = i2_path,
+        .assay_type = std::string(assay_type),
+        .cb_source_path = cb_source_path,
+        .cb_len = cb_len,
+        .cb_len_was_explicit = cb_len_was_explicit,
+        .available_memory_bytes = available_memory_bytes,
+        .inherited_assay_confidence = inherited_assay_confidence,
+    });
     prepared_compression_inputs prepared_inputs =
-        prepare_compression_inputs(io_config, num_thr);
-    const input_record_format input_format_1 =
-        detect_input_format(prepared_inputs.input_path_1);
-    input_record_format input_format = input_format_1;
-    if (io_config.paired_end) {
-      const input_record_format input_format_2 =
-          detect_input_format(prepared_inputs.input_path_2);
-      if (input_format_1 != input_format_2) {
-        cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
-        throw std::runtime_error(
-            "Paired-end inputs must both be FASTQ or both be FASTA.");
-      }
-      input_format = input_format_2;
-    }
-    const bool fasta_input = input_format == input_record_format::fasta;
-    const bool preserve_order = !pairing_only_flag;
-    const bool preserve_id = !no_ids_flag;
-    const bool preserve_quality = !no_quality_flag && !fasta_input;
-
-    SPRING_LOG_INFO(
-        "Analyzing first 10,000 fragments for startup properties and assay...");
-    AssayDetector detector;
+        std::move(setup.prepared_inputs);
+    compression_params cp = std::move(setup.cp);
+    bool long_flag = setup.long_flag;
+    const bool fasta_input = setup.fasta_input;
+    const bool preserve_order = setup.preserve_order;
+    const bool preserve_quality = setup.preserve_quality;
+    const bool preserve_id = setup.preserve_id;
+    const input_detection_summary detected_input = setup.detected_input;
     const AssayDetector::StartupAnalysisResult startup_sample =
-        detector.analyze_startup_sample(
-            prepared_inputs.input_path_1,
-            io_config.paired_end ? prepared_inputs.input_path_2 : "", r3_path,
-            i1_path, i2_path, io_config.paired_end, fasta_input);
-
-    input_detection_summary detected_input = startup_sample.input_summary;
-    if (detected_input.requires_long_mode()) {
-      SPRING_LOG_INFO("Startup sample indicates long-read mode; running full "
-                      "input pre-scan.");
-      detected_input = detect_input_properties(
-          prepared_inputs.input_path_1, prepared_inputs.input_path_2,
-          io_config.paired_end, fasta_input);
-    }
-
-    const bool use_crlf = detected_input.use_crlf();
-    bool long_flag = detected_input.requires_long_mode();
-    SPRING_LOG_DEBUG(
-        "Detected maximum read length=" +
-        std::to_string(detected_input.max_read_length) + ", use_crlf=" +
-        std::string(use_crlf ? "true" : "false") + ", non_acgtn_symbols=" +
-        std::string(detected_input.contains_non_acgtn_symbols ? "true"
-                                                              : "false") +
-        ", long_mode=" + std::string(long_flag ? "true" : "false"));
-
-    if (detected_input.contains_non_acgtn_symbols) {
-      SPRING_LOG_INFO("Detected non-ACGTN symbols in read sequences; "
-                      "switching to long-read mode to preserve sequence "
-                      "alphabet losslessly.");
-    }
-
-    if (long_flag) {
-      SPRING_LOG_INFO("Auto-detected long-read mode.");
-    } else {
-      SPRING_LOG_INFO("Auto-detected short-read mode.");
-    }
-
-    compression_params cp{};
-    cp.encoding.paired_end = io_config.paired_end;
-    cp.encoding.preserve_order = preserve_order;
-    cp.encoding.preserve_quality = preserve_quality;
-    cp.encoding.preserve_id = preserve_id;
-    cp.encoding.long_flag = long_flag;
-    cp.encoding.use_crlf = use_crlf;
-    cp.encoding.use_crlf_by_stream[0] = detected_input.use_crlf_by_stream[0];
-    cp.encoding.use_crlf_by_stream[1] =
-        io_config.paired_end ? detected_input.use_crlf_by_stream[1] : false;
-    cp.encoding.num_reads_per_block = NUM_READS_PER_BLOCK;
-    cp.encoding.num_reads_per_block_long = NUM_READS_PER_BLOCK_LONG;
-    cp.encoding.num_thr = num_thr;
-    cp.encoding.compression_level = compression_level;
-    cp.encoding.available_memory_bytes = available_memory_bytes;
-    cp.read_info.note = note;
-
-    std::string final_assay = assay_type;
-    std::string final_confidence = "N/A";
-    if (assay_type == "auto") {
-      const AssayDetector::DetectionResult &res = startup_sample.assay_result;
-      final_assay = res.assay;
-      final_confidence = res.confidence;
-
-      apply_bisulfite_auto_config(cp, res);
-      apply_sc_bisulfite_auto_config(cp, res);
-      SPRING_LOG_INFO("Auto-detected assay: " + final_assay +
-                      " (confidence: " + final_confidence + ")");
-    } else if (!inherited_assay_confidence.empty()) {
-      final_confidence = inherited_assay_confidence;
-    }
-
-    cp.read_info.assay = final_assay;
-    cp.read_info.assay_confidence = final_confidence;
-    cp.read_info.compressor_version = spring::VERSION;
-    cp.encoding.cb_len = cb_len;
-    cp.encoding.cb_len_was_explicit = cb_len_was_explicit;
-    cp.encoding.cb_prefix_source_external = !cb_source_path.empty();
-
-    cp.encoding.fasta_mode = fasta_input;
-    cp.read_info.input_filename_1 =
-        std::filesystem::path(io_config.input_path_1).filename().string();
-    if (io_config.paired_end) {
-      cp.read_info.input_filename_2 =
-          std::filesystem::path(io_config.input_path_2).filename().string();
-    }
-
-    SPRING_LOG_DEBUG("Archive metadata inputs: name1='" +
-                     cp.read_info.input_filename_1 + "'" +
-                     (cp.encoding.paired_end
-                          ? (", name2='" + cp.read_info.input_filename_2 + "'")
-                          : std::string()));
-
-    extract_gzip_detailed_info(
-        io_config.input_path_1, cp.gzip.streams[0].was_gzipped,
-        cp.gzip.streams[0].flg, cp.gzip.streams[0].mtime,
-        cp.gzip.streams[0].xfl, cp.gzip.streams[0].os, cp.gzip.streams[0].name,
-        cp.gzip.streams[0].is_bgzf, cp.gzip.streams[0].bgzf_block_size,
-        cp.gzip.streams[0].uncompressed_size,
-        cp.gzip.streams[0].compressed_size, cp.gzip.streams[0].member_count);
-    if (io_config.paired_end) {
-      extract_gzip_detailed_info(
-          io_config.input_path_2, cp.gzip.streams[1].was_gzipped,
-          cp.gzip.streams[1].flg, cp.gzip.streams[1].mtime,
-          cp.gzip.streams[1].xfl, cp.gzip.streams[1].os,
-          cp.gzip.streams[1].name, cp.gzip.streams[1].is_bgzf,
-          cp.gzip.streams[1].bgzf_block_size,
-          cp.gzip.streams[1].uncompressed_size,
-          cp.gzip.streams[1].compressed_size, cp.gzip.streams[1].member_count);
-    }
-
-    if (preserve_quality)
-      configure_quality_options(cp, quality_options);
-
-    SPRING_LOG_INFO(std::string("Detected input format: ") +
-                    input_format_name(input_format));
-    if (fasta_input) {
-      SPRING_LOG_INFO(
-          "FASTA input detected; quality values will not be stored.");
-    }
-
-    if (prepared_inputs.input_1_was_gzipped ||
-        prepared_inputs.input_2_was_gzipped) {
-      SPRING_LOG_INFO(
-          "Detected gzipped input; streaming decompression directly "
-          "into compression without staging full plain FASTQ files.");
-    }
-
-    SPRING_LOG_DEBUG(
-        "Effective encoding options: paired_end=" +
-        std::string(cp.encoding.paired_end ? "true" : "false") +
-        ", preserve_order=" +
-        std::string(cp.encoding.preserve_order ? "true" : "false") +
-        ", preserve_id=" +
-        std::string(cp.encoding.preserve_id ? "true" : "false") +
-        ", preserve_quality=" +
-        std::string(cp.encoding.preserve_quality ? "true" : "false") +
-        ", fasta_mode=" +
-        std::string(cp.encoding.fasta_mode ? "true" : "false"));
-
+        std::move(setup.startup_sample);
     auto *progress_ptr = ProgressBar::GlobalInstance();
     ProgressBar dummy_progress(true);
-    auto &progress = progress_ptr ? *progress_ptr : dummy_progress;
+    auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
 
     const compression_params preprocess_seed_cp = cp;
     input_detection_summary preprocess_seed_summary = detected_input;
@@ -635,55 +1132,11 @@ void compress_standard(
         !startup_sample.input_summary.requires_long_mode();
     preprocess_artifact preprocess_output;
 
-    for (int preprocess_attempt = 0;; ++preprocess_attempt) {
-      compression_params attempt_cp = preprocess_seed_cp;
-      attempt_cp.encoding.long_flag =
-          preprocess_seed_summary.requires_long_mode();
-      attempt_cp.encoding.use_crlf = preprocess_seed_summary.use_crlf();
-      attempt_cp.encoding.use_crlf_by_stream[0] =
-          preprocess_seed_summary.use_crlf_by_stream[0];
-      attempt_cp.encoding.use_crlf_by_stream[1] =
-          io_config.paired_end ? preprocess_seed_summary.use_crlf_by_stream[1]
-                               : false;
-
-      try {
-        run_timed_step("Preprocessing ...", "Preprocessing", [&] {
-          progress.set_stage("Preprocessing", 0.0F, 0.25F);
-          preprocess_output = preprocess(
-              prepared_inputs.input_path_1, prepared_inputs.input_path_2,
-              attempt_cp, fasta_input, &progress,
-              validate_sample_during_preprocess ? &preprocess_seed_summary
-                                                : nullptr);
-        });
-        cp = std::move(attempt_cp);
-        long_flag = cp.encoding.long_flag;
-        break;
-      } catch (const preprocess_retry_exception &retry) {
-        if (preprocess_attempt >= 1) {
-          throw;
-        }
-
-        preprocess_seed_summary = retry.updated_summary();
-        if (preprocess_seed_summary.requires_long_mode()) {
-          SPRING_LOG_INFO(
-              "Preprocessing found long-read properties outside the startup "
-              "sample; running full input pre-scan before retry.");
-        } else {
-          SPRING_LOG_INFO("Preprocessing found startup metadata outside the "
-                          "startup sample; "
-                          "retrying with updated properties.");
-        }
-
-        cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
-        prepared_inputs = prepare_compression_inputs(io_config, num_thr);
-
-        if (preprocess_seed_summary.requires_long_mode()) {
-          preprocess_seed_summary = detect_input_properties(
-              prepared_inputs.input_path_1, prepared_inputs.input_path_2,
-              io_config.paired_end, fasta_input);
-        }
-      }
-    }
+    run_standard_preprocess_attempts(
+        cp, long_flag, preprocess_output, prepared_inputs,
+        preprocess_seed_summary, preprocess_seed_cp, io_config, progress,
+        fasta_input, validate_sample_during_preprocess, pairing_only_flag,
+        num_thr);
     cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
 
     std::unordered_map<std::string, std::string> archive_members;
@@ -704,249 +1157,12 @@ void compress_standard(
     }
 
     if (!long_flag) {
-      reorder_encoder_artifact reorder_artifact;
-      post_encode_side_stream_artifact post_encode_side_streams;
-      reordered_stream_artifact reordered_streams_artifact;
-      bool reordered_streams_loaded = false;
-      auto ensure_reordered_streams_loaded = [&]() {
-        if (reordered_streams_loaded || !use_disk_workspace) {
-          return;
-        }
-
-        reordered_streams_artifact =
-            load_reordered_stream_artifact(encoder_artifact_dir.string());
-        reordered_streams_loaded = true;
-      };
-      auto release_reordered_streams = [&]() {
-        if (!reordered_streams_loaded) {
-          return;
-        }
-
-        release_reordered_stream_artifact(reordered_streams_artifact);
-        reordered_streams_loaded = false;
-      };
-      const bool needs_post_encode_side_streams =
-          !preserve_order &&
-          (preserve_quality || preserve_id || cp.encoding.poly_at_stripped ||
-           cp.encoding.atac_adapter_stripped);
-      if (!needs_post_encode_side_streams) {
-        SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
-                         "(preserve_order=true or streams stripped). ");
-      }
-      if (needs_post_encode_side_streams) {
-        post_encode_side_streams =
-            std::move(preprocess_output.post_encode_side_streams);
-        if (use_disk_workspace) {
-          spill_post_encode_side_stream_artifact(
-              post_encode_side_streams, side_stream_artifact_dir.string());
-          release_post_encode_side_stream_artifact(post_encode_side_streams);
-        }
-      }
-
-      // disk_path memory reduction: choose between external-MPHF (B) and
-      // thread reduction (C) based on available temp-disk capacity.
-      if (use_disk_workspace) {
-        const uint64_t total_clean_reads =
-            static_cast<uint64_t>(cp.read_info.num_reads_clean[0]) +
-            static_cast<uint64_t>(cp.read_info.num_reads_clean[1]);
-        // Conservative disk-space estimate for pthash external builder:
-        // peak ≈ num_keys × (sizeof(bucket_payload_pair)=16 +
-        // sizeof(uint64_t)=8) plus bucket-count overhead (~10 bytes/key).  Use
-        // 40 bytes/key overall.
-        const uint64_t external_mphf_disk_needed = total_clean_reads * 40;
-        // Conservative in-memory estimate for the in-core MPHF builder path.
-        // Keep headroom for the rest of the pipeline by requiring at least
-        // ~2x this estimate before preferring in-memory mode.
-        const uint64_t in_memory_mphf_needed = total_clean_reads * 40;
-        const bool can_afford_in_memory_mphf =
-            available_memory_bytes > 0 &&
-            available_memory_bytes >= (in_memory_mphf_needed * 2);
-        std::error_code space_ec;
-        const auto disk_info =
-            std::filesystem::space(standard_work_dir, space_ec);
-        const bool disk_ok =
-            !space_ec && disk_info.available >= external_mphf_disk_needed;
-        if (can_afford_in_memory_mphf) {
-          cp.encoding.use_external_mphf = false;
-          cp.encoding.mphf_tmp_dir.clear();
-          SPRING_LOG_INFO(
-              "disk_path: RAM budget sufficient for in-memory MPHF "
-              "(available_memory=" +
-              std::to_string(available_memory_bytes >> 20) +
-              " MiB, estimated_needed=" +
-              std::to_string(in_memory_mphf_needed >> 20) +
-              " MiB); using in-memory builder to avoid temp-disk latency.");
-        } else if (disk_ok) {
-          // External-memory MPHF: off-load MPHF key data to disk temp files
-          // so the in-memory sort/search structures never materialise
-          // simultaneously.
-          cp.encoding.use_external_mphf = true;
-          cp.encoding.mphf_tmp_dir = standard_work_dir.string();
-          SPRING_LOG_INFO(
-              "disk_path: using external-memory MPHF builder (available=" +
-              std::to_string(disk_info.available >> 20) + " MiB, needed=" +
-              std::to_string(external_mphf_disk_needed >> 20) + " MiB)");
-        } else {
-          // Thread capping: insufficient temp-disk for external MPHF — reduce
-          // thread count to keep per-thread encoder buffers within budget.
-          // Assume half the available memory is available for thread buffers;
-          // allow ~4 GiB per thread.
-          constexpr uint64_t kBytesPerThread = 4ULL << 30;
-          const uint64_t thread_budget =
-              available_memory_bytes > 0 ? available_memory_bytes / 2 : 0;
-          // No measured RAM budget: fall back to a single encoder thread so
-          // per-thread buffers cannot balloon unbounded.
-          const int safe_threads =
-              thread_budget > 0
-                  ? static_cast<int>(
-                        std::max(uint64_t{1}, thread_budget / kBytesPerThread))
-                  : 1;
-          if (safe_threads < cp.encoding.num_thr) {
-            SPRING_LOG_INFO(
-                "disk_path: insufficient temp-disk for external MPHF "
-                "(available=" +
-                std::to_string(space_ec ? 0 : disk_info.available >> 20) +
-                " MiB, needed=" +
-                std::to_string(external_mphf_disk_needed >> 20) +
-                " MiB); reducing encoding threads " +
-                std::to_string(cp.encoding.num_thr) + " -> " +
-                std::to_string(safe_threads));
-            cp.encoding.num_thr = safe_threads;
-          }
-        }
-      }
-
-      if (use_disk_workspace) {
-        // Chunked reorder will write streams and per-chunk singleton sequences
-        // directly to reorder_artifact_dir to avoid accumulating ~29 GB of
-        // stream data + ~7 GB/chunk of singleton bytes in RAM.
-        cp.encoding.reorder_spill_dir = reorder_artifact_dir.string();
-      }
-
-      run_timed_step("Reordering ...", "Reordering", [&] {
-        progress.set_stage("Reordering", 0.25F, 0.50F);
-        reorder_artifact =
-            call_reorder(std::move(preprocess_output.reorder_inputs), cp);
-        if (use_disk_workspace) {
-          // reorder_main pre-spills singleton_read_bytes when use_chunked &&
-          // reorder_spill_dir is set, so spill_reorder_encoder_artifact (which
-          // calls reset_directory and would wipe those files) must be skipped.
-          if (reorder_artifact.singleton_read_file.empty()) {
-            spill_reorder_encoder_artifact(reorder_artifact,
-                                           reorder_artifact_dir.string());
-          }
-          release_reorder_encoder_artifact(reorder_artifact);
-        }
-      });
-
-      run_timed_step("Encoding ...", "Encoding", [&] {
-        progress.set_stage("Encoding", 0.50F, 0.85F);
-        if (use_disk_workspace) {
-          // stream_from_disk=true: file paths are recorded in the artifact
-          // instead of loading raw bytes into RAM, so both readsingletons()
-          // and the aligned-shard encoder loop stream directly from disk —
-          // avoiding the ~27+ GB singleton buffer peak and the ~25 GB
-          // aligned-shard peak that would otherwise coexist in memory during
-          // encoding.
-          // encoder_metadata_spill_dir: the encoder flushes per-thread
-          // position/orientation/noise/order/length metadata directly to disk
-          // instead of accumulating ~15 GB of vectors in RAM.  The per-thread
-          // files are stream-merged into final artifact files after the loop.
-          cp.encoding.encoder_metadata_spill_dir =
-              encoder_artifact_dir.string();
-          reorder_encoder_artifact encoder_input =
-              load_reorder_encoder_artifact(reorder_artifact_dir.string(),
-                                            /*stream_from_disk=*/true);
-          reordered_streams_artifact = call_encoder(encoder_input, cp);
-          release_reorder_encoder_artifact(encoder_input);
-          std::error_code cleanup_ec;
-          std::filesystem::remove_all(reorder_artifact_dir, cleanup_ec);
-          // encoder_main already wrote all metadata to encoder_artifact_dir;
-          // skip spill_reordered_stream_artifact (it would call
-          // reset_directory and delete the files we just wrote).
-          release_reordered_stream_artifact(reordered_streams_artifact);
-          reordered_streams_loaded = false;
-        } else {
-          reordered_streams_artifact = call_encoder(reorder_artifact, cp);
-          reordered_streams_loaded = true;
-        }
-      });
-      release_reorder_encoder_artifact(reorder_artifact);
-
-      if (needs_post_encode_side_streams) {
-        run_timed_step(
-            "Reordering and compressing quality and/or ids ...",
-            "Reordering and compressing quality and/or ids", [&] {
-              auto quality_id_members =
-                  use_disk_workspace
-                      ? reorder_compress_quality_id(
-                            side_stream_artifact_dir.string(),
-                            resolve_archive_entry_disk_path(
-                                encoder_artifact_dir.string(),
-                                "read_order_entries.bin"),
-                            cp, side_stream_artifact_dir.string(),
-                            available_memory_bytes)
-                      : reorder_compress_quality_id(
-                            post_encode_side_streams,
-                            reordered_streams_artifact.read_order_entries, cp);
-              if (use_disk_workspace) {
-                stage_archive_members(quality_id_members);
-              } else {
-                merge_archive_members(archive_members,
-                                      std::move(quality_id_members));
-              }
-            });
-        if (use_disk_workspace) {
-          std::error_code cleanup_ec;
-          std::filesystem::remove_all(side_stream_artifact_dir, cleanup_ec);
-        }
-      }
-
-      if (!preserve_order && io_config.paired_end) {
-        run_timed_step(
-            "Encoding pairing information ...", "Encoding pairing information",
-            [&] {
-              ensure_reordered_streams_loaded();
-              pe_encode(reordered_streams_artifact.read_order_entries, cp);
-              if (use_disk_workspace) {
-                write_archive_member_file(
-                    encoder_artifact_dir.string(), "read_order_entries.bin",
-                    vector_to_bytes(
-                        reordered_streams_artifact.read_order_entries));
-              }
-            });
-      }
-
-      run_timed_step(
-          "Reordering and compressing streams ...",
-          "Reordering and compressing streams", [&] {
-            progress.set_stage("Compressing streams", 0.85F, 0.95F);
-            if (use_disk_workspace) {
-              stage_archive_members_from_dir(encoder_artifact_dir /
-                                             "archive_members");
-              stage_archive_members(reorder_compress_streams(
-                  cp, encoder_artifact_dir.string(),
-                  resolve_archive_entry_disk_path(encoder_artifact_dir.string(),
-                                                  "read_order_entries.bin"),
-                  available_memory_bytes));
-            } else {
-              ensure_reordered_streams_loaded();
-              merge_archive_members(
-                  archive_members,
-                  std::move(reordered_streams_artifact.archive_members));
-              merge_archive_members(
-                  archive_members,
-                  reorder_compress_streams(
-                      cp, reordered_streams_artifact,
-                      &reordered_streams_artifact.read_order_entries));
-            }
-          });
-
-      release_reordered_streams();
-      if (use_disk_workspace) {
-        std::error_code cleanup_ec;
-        std::filesystem::remove_all(encoder_artifact_dir, cleanup_ec);
-      }
+      encode_short_read_members(
+          cp, preprocess_output, archive_members, io_config, progress,
+          preserve_order, standard_work_dir, preserve_quality,
+          reorder_artifact_dir, preserve_id, encoder_artifact_dir,
+          use_disk_workspace, side_stream_artifact_dir, available_memory_bytes,
+          stage_archive_members, stage_archive_members_from_dir);
     }
 
     std::vector<tar_archive_source> archive_sources;
@@ -956,14 +1172,16 @@ void compress_standard(
       archive_sources =
           build_archive_sources_from_disk(staged_archive_member_paths);
     } else {
-      archive_members["cp.bin"] = serialize_compression_params(cp);
+      archive_members.insert_or_assign("cp.bin",
+                                       serialize_compression_params(cp));
       print_compressed_stream_sizes(archive_members);
       archive_sources = build_archive_sources(archive_members);
     }
     append_integrity_manifest_to_sources(archive_sources);
 
-    run_timed_step("Creating tar archive ...", "Tar archive", [&] {
-      progress.set_stage("Creating archive", 0.95F, 1.0F);
+    run_timed_step("Creating tar archive ...", "Tar archive", [&]() -> void {
+      progress.set_stage("Creating archive",
+                         {.start_pct = kStageStreamsEnd, .end_pct = 1.0F});
       if (archive_bytes_output != nullptr) {
         *archive_bytes_output =
             create_tar_archive_from_sources_bytes(archive_sources);
@@ -999,7 +1217,7 @@ void compress_standard(
                   << format_uint_with_commas(archive_bytes_output->size())
                   << " bytes\n";
       } else {
-        fs::path archive_file_path{io_config.archive_path};
+        fs::path const archive_file_path{io_config.archive_path};
         std::cout << "Total size:    "
                   << format_uint_with_commas(
                          file_size_or_throw(archive_file_path, "archive"))
@@ -1017,6 +1235,223 @@ void compress_standard(
     cleanup_standard_work_dir();
     throw;
   }
+}
+
+void compress_grouped_bundle(const CompressOptions &options,
+                             const compression_storage_plan &storage_plan,
+                             ProgressBar &progress, const bool has_r3,
+                             const bool has_i1, const bool has_i2) {
+  if (has_i2 && !has_i1) {
+    throw std::runtime_error(
+        "Grouped compression: I2 requires I1 (set i1_path with i2_path).");
+  }
+  if (options.input_paths.size() < 2) {
+    throw std::runtime_error(
+        "Grouped compression requires at least R1 and R2.");
+  }
+  if (options.output_paths.size() > 1) {
+    throw std::runtime_error(
+        "Number of output files not equal to 1 for grouped compression.");
+  }
+
+  const std::string output_archive_path =
+      options.output_paths.empty()
+          ? default_archive_name_from_input(options.input_paths.at(0))
+          : options.output_paths.at(0);
+  validate_compression_target(options.input_paths, output_archive_path);
+  const std::string read_archive_name = "reads_group.sp";
+  const std::string read3_archive_name = "read3_group.sp";
+  const std::string index_archive_name = "index_group.sp";
+
+  const string_list read_inputs = {
+      options.input_paths.at(0),
+      options.input_paths.at(1),
+  };
+  string_list read3_inputs;
+  string_list index_inputs;
+  if (has_r3) {
+    read3_inputs.push_back(options.r3_path);
+  }
+  if (has_i1) {
+    index_inputs.push_back(options.i1_path);
+    if (has_i2) {
+      index_inputs.push_back(options.i2_path);
+    }
+  }
+
+  SPRING_LOG_INFO("Detected grouped lanes; compressing as grouped bundle "
+                  "(read pair + optional read3 + optional index pair).");
+
+  const std::filesystem::path output_archive_fs_path(output_archive_path);
+  const std::filesystem::path grouped_temp_dir =
+      resolve_compression_workspace_dir(output_archive_fs_path,
+                                        options.temp_dir, ".grouped-tmp");
+  create_directories_or_throw(grouped_temp_dir, "grouped temp directory");
+
+  const std::string read_archive_path =
+      (grouped_temp_dir / read_archive_name).string();
+  const std::string read3_archive_path =
+      (grouped_temp_dir / read3_archive_name).string();
+  const std::string index_archive_path =
+      (grouped_temp_dir / index_archive_name).string();
+
+  auto const cleanup_grouped_temp = [&]() noexcept -> void {
+    try {
+      std::error_code cleanup_ec;
+      std::filesystem::remove_all(grouped_temp_dir, cleanup_ec);
+      if (cleanup_ec) {
+        Logger::log_warning("Failed to remove grouped temp directory '" +
+                            grouped_temp_dir.string() +
+                            "': " + cleanup_ec.message());
+      }
+    } catch (const std::exception &cleanup_error) {
+      (void)cleanup_error;
+    }
+  };
+
+  try {
+    // Pass R3/I2 into primary compress so assay auto-detection can sample
+    // multiome / SC layout lanes. They are not encoded into the reads
+    // archive; only startup analysis uses these paths.
+    compress_standard(
+        read_inputs, {read_archive_path}, options.num_threads,
+        options.strip_order, options.strip_quality, options.strip_ids,
+        options.quality_options, options.compression_level, options.note,
+        options.verbosity, false, options.r3_path, options.i1_path,
+        options.i2_path, options.assay, options.i1_path, options.cb_len,
+        options.cb_len_was_explicit, nullptr, storage_plan.selected_path,
+        storage_plan.available_memory_bytes);
+
+    // Keep R3/index assay labels consistent with the primary. After -y auto,
+    // also inherit confidence so secondaries are not treated as explicit -y
+    // (which would arm transforms more aggressively than the primary did).
+    std::string grouped_assay = options.assay;
+    std::string grouped_confidence;
+    if (options.assay == "auto") {
+      const archive_assay_metadata primary_assay =
+          assay_metadata_from_archive_path(read_archive_path,
+                                           read_archive_name);
+      grouped_assay = primary_assay.assay;
+      grouped_confidence = primary_assay.confidence;
+    }
+
+    std::string read3_alias_source;
+    if (has_r3) {
+      if (paths_refer_to_same_file(options.r3_path,
+                                   options.input_paths.at(0))) {
+        read3_alias_source = "R1";
+      } else if (paths_refer_to_same_file(options.r3_path,
+                                          options.input_paths.at(1))) {
+        read3_alias_source = "R2";
+      } else {
+        compress_standard(
+            read3_inputs, {read3_archive_path}, options.num_threads,
+            options.strip_order, options.strip_quality, options.strip_ids,
+            options.quality_options, options.compression_level,
+            options.note.empty() ? std::string("read3-group")
+                                 : (options.note + " | read3-group"),
+            options.verbosity, false, "", "", "", grouped_assay, "",
+            options.cb_len, options.cb_len_was_explicit, nullptr,
+            storage_plan.selected_path, storage_plan.available_memory_bytes,
+            grouped_confidence);
+      }
+    }
+
+    if (has_i1) {
+      compress_standard(
+          index_inputs, {index_archive_path}, options.num_threads,
+          options.strip_order, options.strip_quality, options.strip_ids,
+          options.quality_options, options.compression_level,
+          options.note.empty() ? std::string("index-group")
+                               : (options.note + " | index-group"),
+          options.verbosity, false, "", "", "", grouped_assay, "",
+          options.cb_len, options.cb_len_was_explicit, nullptr,
+          storage_plan.selected_path, storage_plan.available_memory_bytes,
+          grouped_confidence);
+    }
+
+    bundle_manifest manifest{
+        .version = kBundleVersion,
+        .read_archive_name = read_archive_name,
+        .has_r3 = has_r3,
+        .read3_archive_name = has_r3 && read3_alias_source.empty()
+                                  ? read3_archive_name
+                                  : std::string(),
+        .read3_alias_source = read3_alias_source,
+        .has_index = has_i1,
+        .index_archive_name = has_i1 ? index_archive_name : std::string(),
+        .has_i2 = has_i2,
+        .r1_name = std::filesystem::path(options.input_paths.at(0))
+                       .filename()
+                       .string(),
+        .r2_name = std::filesystem::path(options.input_paths.at(1))
+                       .filename()
+                       .string(),
+        .r3_name =
+            has_r3 ? std::filesystem::path(options.r3_path).filename().string()
+                   : std::string(),
+        .i1_name =
+            has_i1 ? std::filesystem::path(options.i1_path).filename().string()
+                   : std::string(),
+        .i2_name =
+            has_i2 ? std::filesystem::path(options.i2_path).filename().string()
+                   : std::string(),
+    };
+    if (!read3_alias_source.empty()) {
+      populate_read3_alias_digests_from_read_archive(manifest,
+                                                     read_archive_path);
+    }
+    std::vector<tar_archive_source> bundle_sources;
+    bundle_sources.push_back({
+        .archive_path = read_archive_name,
+        .disk_path = read_archive_path,
+        .contents = std::string(),
+        .from_memory = false,
+    });
+    if (has_r3 && read3_alias_source.empty()) {
+      bundle_sources.push_back({
+          .archive_path = read3_archive_name,
+          .disk_path = read3_archive_path,
+          .contents = std::string(),
+          .from_memory = false,
+      });
+    }
+    if (has_i1) {
+      bundle_sources.push_back({
+          .archive_path = index_archive_name,
+          .disk_path = index_archive_path,
+          .contents = std::string(),
+          .from_memory = false,
+      });
+    }
+    bundle_sources.push_back({
+        .archive_path = kBundleManifestName,
+        .disk_path = std::string(),
+        .contents = serialize_bundle_manifest(manifest),
+        .from_memory = true,
+    });
+    append_integrity_manifest_to_sources(bundle_sources);
+
+    run_timed_step(
+        "Creating grouped bundle archive ...", "Tar archive", [&]() -> void {
+          progress.set_stage("Creating archive",
+                             {.start_pct = kStageStreamsEnd, .end_pct = 1.0F});
+          create_tar_archive_from_sources(output_archive_path, bundle_sources);
+        });
+    SPRING_LOG_DEBUG("Grouped archive created at: " + output_archive_path);
+
+    if (options.audit) {
+      SPRING_LOG_DEBUG("Running post-compression audit for grouped archive.");
+      perform_audit(output_archive_path);
+    }
+
+    cleanup_grouped_temp();
+  } catch (...) {
+    cleanup_grouped_temp();
+    throw;
+  }
+
+  ProgressBar::SetGlobalInstance(nullptr);
 }
 
 } // namespace
@@ -1091,200 +1526,8 @@ void compress(const CompressOptions &options) {
   const bool grouped_bundle = has_r3 || has_i1 || has_i2;
 
   if (grouped_bundle) {
-    if (has_i2 && !has_i1) {
-      throw std::runtime_error(
-          "Grouped compression: I2 requires I1 (set i1_path with i2_path).");
-    }
-    if (options.input_paths.size() < 2) {
-      throw std::runtime_error(
-          "Grouped compression requires at least R1 and R2.");
-    }
-    if (options.output_paths.size() > 1) {
-      throw std::runtime_error(
-          "Number of output files not equal to 1 for grouped compression.");
-    }
-
-    const std::string output_archive_path =
-        options.output_paths.empty()
-            ? default_archive_name_from_input(options.input_paths[0])
-            : options.output_paths[0];
-    validate_compression_target(options.input_paths, output_archive_path);
-    const std::string read_archive_name = "reads_group.sp";
-    const std::string read3_archive_name = "read3_group.sp";
-    const std::string index_archive_name = "index_group.sp";
-
-    const string_list read_inputs = {options.input_paths[0],
-                                     options.input_paths[1]};
-    string_list read3_inputs;
-    string_list index_inputs;
-    if (has_r3) {
-      read3_inputs.push_back(options.r3_path);
-    }
-    if (has_i1) {
-      index_inputs.push_back(options.i1_path);
-      if (has_i2) {
-        index_inputs.push_back(options.i2_path);
-      }
-    }
-
-    SPRING_LOG_INFO("Detected grouped lanes; compressing as grouped bundle "
-                    "(read pair + optional read3 + optional index pair).");
-
-    const std::filesystem::path output_archive_fs_path(output_archive_path);
-    const std::filesystem::path grouped_temp_dir =
-        resolve_compression_workspace_dir(output_archive_fs_path,
-                                          options.temp_dir, ".grouped-tmp");
-    create_directories_or_throw(grouped_temp_dir, "grouped temp directory");
-
-    const std::string read_archive_path =
-        (grouped_temp_dir / read_archive_name).string();
-    const std::string read3_archive_path =
-        (grouped_temp_dir / read3_archive_name).string();
-    const std::string index_archive_path =
-        (grouped_temp_dir / index_archive_name).string();
-
-    auto cleanup_grouped_temp = [&]() noexcept {
-      std::error_code cleanup_ec;
-      std::filesystem::remove_all(grouped_temp_dir, cleanup_ec);
-      if (cleanup_ec) {
-        Logger::log_warning("Failed to remove grouped temp directory '" +
-                            grouped_temp_dir.string() +
-                            "': " + cleanup_ec.message());
-      }
-    };
-
-    try {
-      // Pass R3/I2 into primary compress so assay auto-detection can sample
-      // multiome / SC layout lanes. They are not encoded into the reads
-      // archive; only startup analysis uses these paths.
-      compress_standard(
-          read_inputs, {read_archive_path}, options.num_threads,
-          options.strip_order, options.strip_quality, options.strip_ids,
-          options.quality_options, options.compression_level, options.note,
-          options.verbosity, false, options.r3_path, options.i1_path,
-          options.i2_path, options.assay, options.i1_path, options.cb_len,
-          options.cb_len_was_explicit, nullptr, storage_plan.selected_path,
-          storage_plan.available_memory_bytes);
-
-      // Keep R3/index assay labels consistent with the primary. After -y auto,
-      // also inherit confidence so secondaries are not treated as explicit -y
-      // (which would arm transforms more aggressively than the primary did).
-      std::string grouped_assay = options.assay;
-      std::string grouped_confidence;
-      if (options.assay == "auto") {
-        const archive_assay_metadata primary_assay =
-            assay_metadata_from_archive_path(read_archive_path,
-                                             read_archive_name);
-        grouped_assay = primary_assay.assay;
-        grouped_confidence = primary_assay.confidence;
-      }
-
-      std::string read3_alias_source;
-      if (has_r3) {
-        if (paths_refer_to_same_file(options.r3_path, options.input_paths[0])) {
-          read3_alias_source = "R1";
-        } else if (paths_refer_to_same_file(options.r3_path,
-                                            options.input_paths[1])) {
-          read3_alias_source = "R2";
-        } else {
-          compress_standard(
-              read3_inputs, {read3_archive_path}, options.num_threads,
-              options.strip_order, options.strip_quality, options.strip_ids,
-              options.quality_options, options.compression_level,
-              options.note.empty() ? std::string("read3-group")
-                                   : (options.note + " | read3-group"),
-              options.verbosity, false, "", "", "", grouped_assay, "",
-              options.cb_len, options.cb_len_was_explicit, nullptr,
-              storage_plan.selected_path, storage_plan.available_memory_bytes,
-              grouped_confidence);
-        }
-      }
-
-      if (has_i1) {
-        compress_standard(
-            index_inputs, {index_archive_path}, options.num_threads,
-            options.strip_order, options.strip_quality, options.strip_ids,
-            options.quality_options, options.compression_level,
-            options.note.empty() ? std::string("index-group")
-                                 : (options.note + " | index-group"),
-            options.verbosity, false, "", "", "", grouped_assay, "",
-            options.cb_len, options.cb_len_was_explicit, nullptr,
-            storage_plan.selected_path, storage_plan.available_memory_bytes,
-            grouped_confidence);
-      }
-
-      bundle_manifest manifest{
-          .version = kBundleVersion,
-          .read_archive_name = read_archive_name,
-          .has_r3 = has_r3,
-          .read3_archive_name = has_r3 && read3_alias_source.empty()
-                                    ? read3_archive_name
-                                    : std::string(),
-          .read3_alias_source = read3_alias_source,
-          .has_index = has_i1,
-          .index_archive_name = has_i1 ? index_archive_name : std::string(),
-          .has_i2 = has_i2,
-          .r1_name =
-              std::filesystem::path(options.input_paths[0]).filename().string(),
-          .r2_name =
-              std::filesystem::path(options.input_paths[1]).filename().string(),
-          .r3_name =
-              has_r3
-                  ? std::filesystem::path(options.r3_path).filename().string()
-                  : std::string(),
-          .i1_name =
-              has_i1
-                  ? std::filesystem::path(options.i1_path).filename().string()
-                  : std::string(),
-          .i2_name =
-              has_i2
-                  ? std::filesystem::path(options.i2_path).filename().string()
-                  : std::string()};
-      if (!read3_alias_source.empty()) {
-        populate_read3_alias_digests_from_read_archive(manifest,
-                                                       read_archive_path);
-      }
-      std::vector<tar_archive_source> bundle_sources;
-      bundle_sources.push_back({.archive_path = read_archive_name,
-                                .disk_path = read_archive_path,
-                                .contents = std::string(),
-                                .from_memory = false});
-      if (has_r3 && read3_alias_source.empty()) {
-        bundle_sources.push_back({.archive_path = read3_archive_name,
-                                  .disk_path = read3_archive_path,
-                                  .contents = std::string(),
-                                  .from_memory = false});
-      }
-      if (has_i1) {
-        bundle_sources.push_back({.archive_path = index_archive_name,
-                                  .disk_path = index_archive_path,
-                                  .contents = std::string(),
-                                  .from_memory = false});
-      }
-      bundle_sources.push_back({.archive_path = kBundleManifestName,
-                                .disk_path = std::string(),
-                                .contents = serialize_bundle_manifest(manifest),
-                                .from_memory = true});
-      append_integrity_manifest_to_sources(bundle_sources);
-
-      run_timed_step("Creating grouped bundle archive ...", "Tar archive", [&] {
-        progress.set_stage("Creating archive", 0.95F, 1.0F);
-        create_tar_archive_from_sources(output_archive_path, bundle_sources);
-      });
-      SPRING_LOG_DEBUG("Grouped archive created at: " + output_archive_path);
-
-      if (options.audit) {
-        SPRING_LOG_DEBUG("Running post-compression audit for grouped archive.");
-        perform_audit(output_archive_path);
-      }
-
-      cleanup_grouped_temp();
-    } catch (...) {
-      cleanup_grouped_temp();
-      throw;
-    }
-
-    ProgressBar::SetGlobalInstance(nullptr);
+    compress_grouped_bundle(options, storage_plan, progress, has_r3, has_i1,
+                            has_i2);
     return;
   }
 

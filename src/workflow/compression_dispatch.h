@@ -15,7 +15,7 @@ struct compression_params;
 [[nodiscard]] size_t rounded_bitset_size(size_t encoded_bits_per_read);
 
 reorder_encoder_artifact call_reorder(reorder_input_artifact artifact,
-                                      compression_params &cp);
+                                      const compression_params &cp);
 
 reordered_stream_artifact call_encoder(const reorder_encoder_artifact &artifact,
                                        compression_params &cp);

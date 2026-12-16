@@ -2,18 +2,44 @@
 // poly-A/T tail stripping and restoration.
 
 #include "assay_rna.h"
+
+#include "assay_detector.h"
 #include "dna_utils.h"
+#include "params.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace spring {
 
-bool should_enable_rna_tail_stripping(const compression_params &cp) {
+namespace {
+
+auto text_contains(std::string_view text, std::string_view needle) -> bool {
+  return !std::ranges::search(text, needle).empty();
+}
+
+constexpr double kPolyAStrongFraction = 0.05;
+constexpr double kPolyAStrongScore = 80.0;
+constexpr double kPolyAModerateFraction = 0.015;
+constexpr double kPolyAModerateScore = 60.0;
+constexpr double kExonStrongRatio = 10.0;
+constexpr double kExonStrongScore = 60.0;
+constexpr double kExonModerateRatio = 5.0;
+constexpr double kExonModerateScore = 30.0;
+constexpr std::uint32_t kMaxPackedTailRun = 32767U;
+
+} // namespace
+
+auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
   // Grouped index/read-3 members may inherit the primary assay label; do not
   // apply genomic poly-A/T stripping to those lanes.
-  if (cp.read_info.note.find("index-group") != std::string::npos ||
-      cp.read_info.note.find("read3-group") != std::string::npos) {
+  if (text_contains(cp.read_info.note, "index-group") ||
+      text_contains(cp.read_info.note, "read3-group")) {
     return false;
   }
   // Match ATAC: FASTA has no qualities; skip strip rather than inventing
@@ -27,9 +53,8 @@ bool should_enable_rna_tail_stripping(const compression_params &cp) {
           cp.read_info.assay_confidence.starts_with("high"));
 }
 
-AssayScoreBreakdown score_rna_assay(const AssayDetectionStats &stats,
-                                    bool reference_loaded,
-                                    bool suppress_poly_a_signal) {
+auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
+                     bool suppress_poly_a_signal) -> AssayScoreBreakdown {
   AssayScoreBreakdown result;
   if (stats.r1_lengths.empty() && stats.r2_lengths.empty() &&
       stats.r3_lengths.empty()) {
@@ -43,53 +68,55 @@ AssayScoreBreakdown score_rna_assay(const AssayDetectionStats &stats,
       max_lane_signal_rate(stats.poly_a_tails_r1, stats.poly_a_tails_r2,
                            stats.poly_a_tails_r3, stats);
   if (!suppress_poly_a_signal) {
-    if (poly_a_frac > 0.05) {
-      result.score += 80.0;
+    if (poly_a_frac > kPolyAStrongFraction) {
+      result.score += kPolyAStrongScore;
       result.evidence.emplace_back("poly-A/T tails (>5%)");
-    } else if (poly_a_frac > 0.015) {
-      result.score += 60.0;
+    } else if (poly_a_frac > kPolyAModerateFraction) {
+      result.score += kPolyAModerateScore;
       result.evidence.emplace_back("poly-A/T tails");
     }
   }
 
   if (reference_loaded && stats.total_sampled_kmers > 0) {
-    const double rna_ref_score =
-        static_cast<double>(stats.rna_hits) / (stats.intron_hits + 1);
-    if (rna_ref_score > 10.0) {
-      result.score += 60.0;
+    const double rna_ref_score = static_cast<double>(stats.rna_hits) /
+                                 (static_cast<double>(stats.intron_hits) + 1.0);
+    if (rna_ref_score > kExonStrongRatio) {
+      result.score += kExonStrongScore;
       result.evidence.emplace_back("exon alignment");
-    } else if (rna_ref_score > 5.0) {
-      result.score += 30.0;
+    } else if (rna_ref_score > kExonModerateRatio) {
+      result.score += kExonModerateScore;
     }
   }
 
   return result;
 }
 
-uint16_t detect_rna_tail_info(const std::string &read_str,
-                              uint32_t read_length) {
+auto detect_rna_tail_info(const std::string &read_str, uint32_t read_length)
+    -> uint16_t {
   if (read_length <= POLY_AT_TAIL_MIN_LEN || read_length > read_str.size()) {
     return 0;
   }
-  const char last = dna_ascii_upper(read_str[read_length - 1]);
+  const char last = dna_ascii_upper(read_str.at(read_length - 1U));
   if (last != 'A' && last != 'T') {
     return 0;
   }
   uint32_t run = 0;
   while (run < read_length &&
-         dna_ascii_upper(read_str[read_length - 1 - run]) == last) {
+         dna_ascii_upper(read_str.at(read_length - 1U - run)) == last) {
     ++run;
   }
   // Leave at least one residual base so short-read encode never sees length 0.
   // Packed as (run << 1) | is_T into uint16_t — reject runs that would shift
   // out of range (short-read MAX_READ_LEN is 511; this guards misuse).
-  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length || run > 32767U) {
+  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length ||
+      run > kMaxPackedTailRun) {
     return 0;
   }
-  return static_cast<uint16_t>((run << 1) | (last == 'T' ? 1 : 0));
+  const unsigned is_t_bit = (last == 'T') ? 1U : 0U;
+  return static_cast<uint16_t>((run << 1U) | is_t_bit);
 }
 
-bool has_poly_a_tail(const std::string &seq) {
+auto has_poly_a_tail(const std::string &seq) -> bool {
   // Same criterion as strip: contiguous terminal A/T run >
   // POLY_AT_TAIL_MIN_LEN. Composition counts in a fixed window can label RNA
   // from non-strippable tails.
@@ -99,31 +126,35 @@ bool has_poly_a_tail(const std::string &seq) {
   return detect_rna_tail_info(seq, static_cast<uint32_t>(seq.size())) != 0;
 }
 
-uint16_t detect_and_strip_rna_tail(std::string &read_str,
-                                   uint32_t &read_length) {
+auto detect_and_strip_rna_tail(std::string &read_str, uint32_t &read_length)
+    -> uint16_t {
   const uint16_t tail_info = detect_rna_tail_info(read_str, read_length);
   if (tail_info == 0) {
     return 0;
   }
-  const uint32_t run = static_cast<uint32_t>(tail_info) >> 1;
+  const uint32_t run = static_cast<uint32_t>(tail_info) >> 1U;
   read_length -= run;
   read_str.resize(read_length);
   return tail_info;
 }
 
-void restore_rna_tail(std::string &read_str, std::string *quality_str,
-                      uint16_t tail_info, const std::string *tail_qual) {
-  if (tail_info == 0)
+auto restore_rna_tail(std::string &read_str, std::string *quality_str,
+                      uint16_t tail_info, const std::string *tail_qual)
+    -> void {
+  if (tail_info == 0) {
     return;
-  const char base = (tail_info & 1) ? 'T' : 'A';
-  const uint32_t run = tail_info >> 1;
-  if (tail_qual != nullptr && tail_qual->size() != static_cast<size_t>(run)) {
+  }
+  const auto packed = static_cast<unsigned>(tail_info);
+  const char base = ((packed & 1U) != 0U) ? 'T' : 'A';
+  const uint32_t run = packed >> 1U;
+  if (tail_qual != nullptr &&
+      tail_qual->size() != static_cast<std::size_t>(run)) {
     throw std::runtime_error(
         "Corrupt RNA tail metadata: quality length does not match run");
   }
   read_str.append(run, base);
-  if (quality_str) {
-    if (tail_qual) {
+  if (quality_str != nullptr) {
+    if (tail_qual != nullptr) {
       quality_str->append(*tail_qual);
     } else {
       quality_str->append(run, 'I');

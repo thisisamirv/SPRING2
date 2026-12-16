@@ -1,4 +1,4 @@
-﻿/*
+/*
  * ht_matchfinder.h - Lempel-Ziv matchfinding with a hash table
  *
  * Copyright 2022 Eric Biggers

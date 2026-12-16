@@ -1,125 +1,180 @@
-// SHA-256 implementation (public-domain style compact reference).
+// SHA-256 implementation (public-domain style
+// compact reference).
 
 #include "sha256.h"
-#include <cstdio>
+
+#include "bounded_access.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
+#include <ios>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace spring {
 namespace {
 
-constexpr uint32_t rotr(uint32_t value, uint32_t bits) {
-  return (value >> bits) | (value << (32 - bits));
-}
-
-constexpr uint32_t kSha256RoundConstants[64] = {
-    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
-    0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U,
-    0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U,
-    0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
-    0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU, 0x983e5152U,
-    0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
-    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU,
-    0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
-    0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U,
-    0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U, 0x1e376c08U,
-    0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU,
-    0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
-    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+constexpr std::uint32_t kBitsPerByte = 8U;
+constexpr std::uint32_t kWordBytes = 4U;
+constexpr std::uint32_t kScheduleWords = 64U;
+constexpr std::size_t kLengthFieldBytes = 8U;
+constexpr std::size_t kPadBoundary = 56U;
+constexpr std::size_t kFileChunkBytes = 1U << 16U;
+constexpr std::uint32_t kNibbleMask = 0x0fU;
+constexpr std::uint32_t kByteMask = 0xffU;
+constexpr std::array<char, 16> kHexDigits = {
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 };
 
-int hex_nibble(char c) {
-  if (c >= '0' && c <= '9') {
-    return c - '0';
+// FIPS 180-4 initial hash values (first 32 bits of fractional parts of sqrt of
+// primes).
+constexpr std::array<std::uint32_t, kSha256StateWords> kSha256InitialState = {
+    0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+    0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U,
+};
+
+// FIPS 180-4 round constants (first 32 bits of fractional parts of cube roots
+// of primes).
+constexpr std::array<std::uint32_t, kScheduleWords> kSha256RoundConstants = {
+    {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU,
+        0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U,
+        0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U,
+        0xc19bf174U, 0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
+        0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU, 0x983e5152U,
+        0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+        0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU,
+        0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U,
+        0xd6990624U, 0xf40e3585U, 0x106aa070U, 0x19a4c116U, 0x1e376c08U,
+        0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU,
+        0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+        0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+    },
+};
+
+constexpr auto rotate_right(std::uint32_t value, std::uint32_t bits)
+    -> std::uint32_t {
+  return (value >> bits) | (value << (32U - bits));
+}
+
+constexpr auto load_be_word(std::span<const std::uint8_t, kWordBytes> bytes)
+    -> std::uint32_t {
+  return (static_cast<std::uint32_t>(spring::at(bytes, 0)) << 24U) |
+         (static_cast<std::uint32_t>(spring::at(bytes, 1)) << 16U) |
+         (static_cast<std::uint32_t>(spring::at(bytes, 2)) << 8U) |
+         static_cast<std::uint32_t>(spring::at(bytes, 3));
+}
+
+auto hex_nibble(char character) -> int {
+  if (character >= '0' && character <= '9') {
+    return character - '0';
   }
-  if (c >= 'a' && c <= 'f') {
-    return c - 'a' + 10;
+  if (character >= 'a' && character <= 'f') {
+    return character - 'a' + 10;
   }
-  if (c >= 'A' && c <= 'F') {
-    return c - 'A' + 10;
+  if (character >= 'A' && character <= 'F') {
+    return character - 'A' + 10;
   }
   return -1;
 }
 
 } // namespace
 
-Sha256::Sha256() {
-  state_[0] = 0x6a09e667U;
-  state_[1] = 0xbb67ae85U;
-  state_[2] = 0x3c6ef372U;
-  state_[3] = 0xa54ff53aU;
-  state_[4] = 0x510e527fU;
-  state_[5] = 0x9b05688cU;
-  state_[6] = 0x1f83d9abU;
-  state_[7] = 0x5be0cd19U;
-}
+Sha256::Sha256() : state_(kSha256InitialState) {}
 
-void Sha256::transform(const uint8_t block[64]) {
-  uint32_t w[64];
-  for (int i = 0; i < 16; ++i) {
-    w[i] = (static_cast<uint32_t>(block[i * 4]) << 24) |
-           (static_cast<uint32_t>(block[i * 4 + 1]) << 16) |
-           (static_cast<uint32_t>(block[i * 4 + 2]) << 8) |
-           static_cast<uint32_t>(block[i * 4 + 3]);
+void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
+  std::array<std::uint32_t, kScheduleWords> schedule{};
+  for (std::uint32_t word_index = 0; word_index < 16U; ++word_index) {
+    const std::size_t byte_offset =
+        static_cast<std::size_t>(word_index) * kWordBytes;
+    const std::array<std::uint8_t, kWordBytes> word_bytes = {
+        spring::at(block, byte_offset),
+        spring::at(block, byte_offset + 1U),
+        spring::at(block, byte_offset + 2U),
+        spring::at(block, byte_offset + 3U),
+    };
+    schedule.at(word_index) =
+        load_be_word(std::span<const std::uint8_t, kWordBytes>(word_bytes));
   }
-  for (int i = 16; i < 64; ++i) {
-    const uint32_t s0 =
-        rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-    const uint32_t s1 =
-        rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-  }
-
-  uint32_t a = state_[0];
-  uint32_t b = state_[1];
-  uint32_t c = state_[2];
-  uint32_t d = state_[3];
-  uint32_t e = state_[4];
-  uint32_t f = state_[5];
-  uint32_t g = state_[6];
-  uint32_t h = state_[7];
-
-  for (int i = 0; i < 64; ++i) {
-    const uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-    const uint32_t ch = (e & f) ^ ((~e) & g);
-    const uint32_t temp1 = h + S1 + ch + kSha256RoundConstants[i] + w[i];
-    const uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-    const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-    const uint32_t temp2 = S0 + maj;
-    h = g;
-    g = f;
-    f = e;
-    e = d + temp1;
-    d = c;
-    c = b;
-    b = a;
-    a = temp1 + temp2;
+  for (std::uint32_t word_index = 16U; word_index < kScheduleWords;
+       ++word_index) {
+    const std::uint32_t word_m15 = schedule.at(word_index - 15U);
+    const std::uint32_t word_m2 = schedule.at(word_index - 2U);
+    const std::uint32_t sigma0 = rotate_right(word_m15, 7U) ^
+                                 rotate_right(word_m15, 18U) ^ (word_m15 >> 3U);
+    const std::uint32_t sigma1 = rotate_right(word_m2, 17U) ^
+                                 rotate_right(word_m2, 19U) ^ (word_m2 >> 10U);
+    schedule.at(word_index) = schedule.at(word_index - 16U) + sigma0 +
+                              schedule.at(word_index - 7U) + sigma1;
   }
 
-  state_[0] += a;
-  state_[1] += b;
-  state_[2] += c;
-  state_[3] += d;
-  state_[4] += e;
-  state_[5] += f;
-  state_[6] += g;
-  state_[7] += h;
+  std::uint32_t working_a = state_.at(0);
+  std::uint32_t working_b = state_.at(1);
+  std::uint32_t working_c = state_.at(2);
+  std::uint32_t working_d = state_.at(3);
+  std::uint32_t working_e = state_.at(4);
+  std::uint32_t working_f = state_.at(5);
+  std::uint32_t working_g = state_.at(6);
+  std::uint32_t working_h = state_.at(7);
+
+  for (std::uint32_t round = 0; round < kScheduleWords; ++round) {
+    const std::uint32_t sum1 = rotate_right(working_e, 6U) ^
+                               rotate_right(working_e, 11U) ^
+                               rotate_right(working_e, 25U);
+    const std::uint32_t choice =
+        (working_e & working_f) ^ ((~working_e) & working_g);
+    const std::uint32_t temp1 = working_h + sum1 + choice +
+                                kSha256RoundConstants.at(round) +
+                                schedule.at(round);
+    const std::uint32_t sum0 = rotate_right(working_a, 2U) ^
+                               rotate_right(working_a, 13U) ^
+                               rotate_right(working_a, 22U);
+    const std::uint32_t majority = (working_a & working_b) ^
+                                   (working_a & working_c) ^
+                                   (working_b & working_c);
+    const std::uint32_t temp2 = sum0 + majority;
+    working_h = working_g;
+    working_g = working_f;
+    working_f = working_e;
+    working_e = working_d + temp1;
+    working_d = working_c;
+    working_c = working_b;
+    working_b = working_a;
+    working_a = temp1 + temp2;
+  }
+
+  state_.at(0) += working_a;
+  state_.at(1) += working_b;
+  state_.at(2) += working_c;
+  state_.at(3) += working_d;
+  state_.at(4) += working_e;
+  state_.at(5) += working_f;
+  state_.at(6) += working_g;
+  state_.at(7) += working_h;
 }
 
 void Sha256::update(const void *data, std::size_t length) {
-  const auto *bytes = static_cast<const uint8_t *>(data);
-  bit_length_ += static_cast<uint64_t>(length) * 8U;
-  while (length > 0) {
-    const std::size_t space = 64 - buffer_len_;
-    const std::size_t take = length < space ? length : space;
-    for (std::size_t i = 0; i < take; ++i) {
-      buffer_[buffer_len_ + i] = bytes[i];
+  const auto *bytes = static_cast<const std::uint8_t *>(data);
+  const std::span<const std::uint8_t> input(bytes, length);
+  bit_length_ += static_cast<std::uint64_t>(length) * kBitsPerByte;
+  std::size_t offset = 0;
+  while (offset < input.size()) {
+    const std::size_t space = kSha256BlockBytes - buffer_len_;
+    const std::size_t remaining = input.size() - offset;
+    const std::size_t take = remaining < space ? remaining : space;
+    for (std::size_t index = 0; index < take; ++index) {
+      buffer_.at(buffer_len_ + index) = spring::at(input, offset + index);
     }
     buffer_len_ += take;
-    bytes += take;
-    length -= take;
-    if (buffer_len_ == 64) {
-      transform(buffer_);
+    offset += take;
+    if (buffer_len_ == kSha256BlockBytes) {
+      transform(std::span<const std::uint8_t, kSha256BlockBytes>(buffer_));
       buffer_len_ = 0;
     }
   }
@@ -127,54 +182,59 @@ void Sha256::update(const void *data, std::size_t length) {
 
 void Sha256::update(std::string_view data) { update(data.data(), data.size()); }
 
-sha256_digest Sha256::final() {
-  const uint64_t message_bits = bit_length_;
-  buffer_[buffer_len_++] = 0x80;
-  if (buffer_len_ > 56) {
-    while (buffer_len_ < 64) {
-      buffer_[buffer_len_++] = 0;
+auto Sha256::final() -> sha256_digest {
+  const std::uint64_t message_bits = bit_length_;
+  buffer_.at(buffer_len_++) = 0x80U;
+  if (buffer_len_ > kPadBoundary) {
+    while (buffer_len_ < kSha256BlockBytes) {
+      buffer_.at(buffer_len_++) = 0;
     }
-    transform(buffer_);
+    transform(std::span<const std::uint8_t, kSha256BlockBytes>(buffer_));
     buffer_len_ = 0;
   }
-  while (buffer_len_ < 56) {
-    buffer_[buffer_len_++] = 0;
+  while (buffer_len_ < kPadBoundary) {
+    buffer_.at(buffer_len_++) = 0;
   }
-  for (int i = 7; i >= 0; --i) {
-    buffer_[buffer_len_++] =
-        static_cast<uint8_t>((message_bits >> (i * 8)) & 0xffU);
+  for (std::size_t shift_index = 0; shift_index < kLengthFieldBytes;
+       ++shift_index) {
+    const std::size_t shift_bytes = (kLengthFieldBytes - 1U - shift_index);
+    buffer_.at(buffer_len_++) = static_cast<std::uint8_t>(
+        (message_bits >> (shift_bytes * kBitsPerByte)) & kByteMask);
   }
-  transform(buffer_);
+  transform(std::span<const std::uint8_t, kSha256BlockBytes>(buffer_));
   buffer_len_ = 0;
 
   sha256_digest digest{};
-  for (int i = 0; i < 8; ++i) {
-    digest[i * 4] = static_cast<uint8_t>((state_[i] >> 24) & 0xffU);
-    digest[i * 4 + 1] = static_cast<uint8_t>((state_[i] >> 16) & 0xffU);
-    digest[i * 4 + 2] = static_cast<uint8_t>((state_[i] >> 8) & 0xffU);
-    digest[i * 4 + 3] = static_cast<uint8_t>(state_[i] & 0xffU);
+  for (std::size_t word_index = 0; word_index < kSha256StateWords;
+       ++word_index) {
+    const std::uint32_t word = state_.at(word_index);
+    const std::size_t base = word_index * kWordBytes;
+    digest.at(base) = static_cast<std::uint8_t>((word >> 24U) & kByteMask);
+    digest.at(base + 1U) = static_cast<std::uint8_t>((word >> 16U) & kByteMask);
+    digest.at(base + 2U) = static_cast<std::uint8_t>((word >> 8U) & kByteMask);
+    digest.at(base + 3U) = static_cast<std::uint8_t>(word & kByteMask);
   }
   return digest;
 }
 
-sha256_digest sha256_bytes(std::string_view data) {
+auto sha256_bytes(std::string_view data) -> sha256_digest {
   Sha256 hasher;
   hasher.update(data);
   return hasher.final();
 }
 
-sha256_digest sha256_file(const std::string &path) {
+auto sha256_file(const std::string &path) -> sha256_digest {
   std::ifstream input(path, std::ios::binary);
   if (!input) {
     throw std::runtime_error("Failed to open file for SHA-256: " + path);
   }
   Sha256 hasher;
-  char buffer[1 << 16];
+  std::array<char, kFileChunkBytes> chunk{};
   while (input) {
-    input.read(buffer, sizeof(buffer));
+    input.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
     const std::streamsize got = input.gcount();
     if (got > 0) {
-      hasher.update(buffer, static_cast<std::size_t>(got));
+      hasher.update(chunk.data(), static_cast<std::size_t>(got));
     }
   }
   // Normal EOF sets failbit after the last short read; badbit means a real
@@ -185,28 +245,32 @@ sha256_digest sha256_file(const std::string &path) {
   return hasher.final();
 }
 
-std::string sha256_to_hex(const sha256_digest &digest) {
-  static constexpr char kHex[] = "0123456789abcdef";
+auto sha256_to_hex(const sha256_digest &digest) -> std::string {
   std::string hex;
-  hex.resize(kSha256DigestBytes * 2);
-  for (std::size_t i = 0; i < kSha256DigestBytes; ++i) {
-    hex[i * 2] = kHex[(digest[i] >> 4) & 0xf];
-    hex[i * 2 + 1] = kHex[digest[i] & 0xf];
+  hex.resize(kSha256DigestBytes * 2U);
+  for (std::size_t index = 0; index < kSha256DigestBytes; ++index) {
+    const std::uint8_t byte = digest.at(index);
+    const std::size_t high =
+        (static_cast<std::uint32_t>(byte) >> 4U) & kNibbleMask;
+    const std::size_t low = static_cast<std::uint32_t>(byte) & kNibbleMask;
+    hex.at(index * 2U) = kHexDigits.at(high);
+    hex.at((index * 2U) + 1U) = kHexDigits.at(low);
   }
   return hex;
 }
 
-bool sha256_from_hex(std::string_view hex, sha256_digest &out) {
-  if (hex.size() != kSha256DigestBytes * 2) {
+auto sha256_from_hex(std::string_view hex, sha256_digest &out) -> bool {
+  if (hex.size() != kSha256DigestBytes * 2U) {
     return false;
   }
-  for (std::size_t i = 0; i < kSha256DigestBytes; ++i) {
-    const int hi = hex_nibble(hex[i * 2]);
-    const int lo = hex_nibble(hex[i * 2 + 1]);
-    if (hi < 0 || lo < 0) {
+  for (std::size_t index = 0; index < kSha256DigestBytes; ++index) {
+    const int high = hex_nibble(spring::at(hex, index * 2U));
+    const int low = hex_nibble(spring::at(hex, (index * 2U) + 1U));
+    if (high < 0 || low < 0) {
       return false;
     }
-    out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    out.at(index) = static_cast<std::uint8_t>(
+        (static_cast<unsigned>(high) << 4U) | static_cast<unsigned>(low));
   }
   return true;
 }

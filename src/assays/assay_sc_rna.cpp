@@ -2,20 +2,35 @@
 // and grouped index identifier reconstruction.
 
 #include "assay_sc_rna.h"
+
+#include "params.h"
+
+#include <algorithm>
+#include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace spring {
 
-bool is_grouped_index_archive_note(const std::string &note) {
-  return note.find("index-group") != std::string::npos;
+namespace {
+
+auto text_contains(std::string_view text, std::string_view needle) -> bool {
+  return !std::ranges::search(text, needle).empty();
 }
 
-bool is_grouped_read3_archive_note(const std::string &note) {
-  return note.find("read3-group") != std::string::npos;
+} // namespace
+
+auto is_grouped_index_archive_note(const std::string &note) -> bool {
+  return text_contains(note, "index-group");
 }
 
-bool should_enable_sc_rna_cb_prefix_stripping(const compression_params &cp) {
+auto is_grouped_read3_archive_note(const std::string &note) -> bool {
+  return text_contains(note, "read3-group");
+}
+
+auto should_enable_sc_rna_cb_prefix_stripping(const compression_params &cp)
+    -> bool {
   // Index and read-3 grouped members inherit the primary assay label for
   // metadata consistency; never strip CB prefixes from those lanes.
   if (cp.encoding.long_flag || !cp.encoding.preserve_order ||
@@ -39,17 +54,18 @@ bool should_enable_sc_rna_cb_prefix_stripping(const compression_params &cp) {
          cp.read_info.assay_confidence.starts_with("high");
 }
 
-bool should_enable_grouped_sc_rna_index_suffix_stripping(
-    const compression_params &cp) {
+auto should_enable_grouped_sc_rna_index_suffix_stripping(
+    const compression_params &cp) -> bool {
   return !cp.encoding.long_flag && cp.encoding.preserve_order &&
          cp.encoding.preserve_id && cp.read_info.assay == "sc-rna" &&
          is_grouped_index_archive_note(cp.read_info.note);
 }
 
-bool strip_grouped_sc_rna_index_suffix_from_id(
-    std::string &id, const std::string &stream_1_seq,
-    const std::string *stream_2_seq) {
-  const size_t last_colon = id.rfind(':');
+auto strip_grouped_sc_rna_index_suffix_from_id(std::string &id,
+                                               const std::string &stream_1_seq,
+                                               const std::string *stream_2_seq)
+    -> bool {
+  const std::size_t last_colon = id.rfind(':');
   if (last_colon == std::string::npos || last_colon + 1 >= id.size()) {
     return false;
   }
@@ -57,7 +73,7 @@ bool strip_grouped_sc_rna_index_suffix_from_id(
   std::string_view suffix{id};
   suffix.remove_prefix(last_colon + 1);
   if (stream_2_seq != nullptr) {
-    const size_t plus = suffix.find('+');
+    const std::size_t plus = suffix.find('+');
     if (plus == std::string::npos || plus == 0 || plus + 1 >= suffix.size()) {
       return false;
     }
@@ -75,9 +91,10 @@ bool strip_grouped_sc_rna_index_suffix_from_id(
   return true;
 }
 
-void append_grouped_sc_rna_index_suffix_to_id(std::string &id,
+auto append_grouped_sc_rna_index_suffix_to_id(std::string &id,
                                               const std::string &index_read_1,
-                                              const std::string *index_read_2) {
+                                              const std::string *index_read_2)
+    -> void {
   if (id.empty()) {
     throw std::runtime_error("Corrupt grouped sc-RNA index metadata: empty ID");
   }
@@ -88,7 +105,7 @@ void append_grouped_sc_rna_index_suffix_to_id(std::string &id,
   }
 
   id.append(index_read_1);
-  if (index_read_2) {
+  if (index_read_2 != nullptr) {
     id.push_back('+');
     id.append(*index_read_2);
   }

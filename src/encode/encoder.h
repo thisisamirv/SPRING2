@@ -8,10 +8,12 @@
 #include "raii.h"
 #include "read_reordering.h"
 #include "stream_reordering.h"
+#include <array>
 #include <bitset>
 #include <cstdint>
 #include <list>
 #include <string>
+#include <vector>
 
 namespace spring {
 
@@ -32,7 +34,7 @@ struct encoder_global {
 
   // 256×256 so writecontig can index any uint8_t after uppercasing; unset
   // entries stay '\0' and must be rejected rather than emitted.
-  char enc_noise[256][256] = {{0}};
+  std::array<std::array<char, 256>, 256> enc_noise{};
   bool bisulfite_ternary = false;
   // 'C' => pack {A,G,T}; 'G' => pack {A,C,T}. Meaningful only when ternary.
   char bisulfite_ternary_escape_base = 'C';
@@ -62,24 +64,24 @@ struct encoded_metadata_buffer {
 };
 
 // Non-template helpers (definitions in encoder.cpp)
-std::string buildcontig(std::list<contig_reads> &current_contig,
-                        const uint32_t &list_size);
+[[nodiscard]] auto buildcontig(std::list<contig_reads> &current_contig,
+                               const uint32_t &list_size) -> std::string;
 
-void writecontig(const std::string &ref,
+auto writecontig(const std::string &ref,
                  std::list<contig_reads> &current_contig,
                  encoded_metadata_buffer &metadata_output,
-                 const encoder_global &eg, uint64_t &abs_pos);
+                 const encoder_global &eg, uint64_t &abs_pos) -> void;
 
-std::string pack_compress_seq(
+[[nodiscard]] auto pack_compress_seq(
     const encoder_global &encoder_state,
     const std::vector<encoded_metadata_buffer> &thread_metadata_outputs,
-    uint64_t *thread_sequence_lengths);
+    uint64_t *thread_sequence_lengths) -> std::string;
 
-void getDataParams(encoder_global &eg, const compression_params &cp,
-                   const reorder_encoder_artifact &reorder_artifact);
+auto getDataParams(encoder_global &eg, const compression_params &cp,
+                   const reorder_encoder_artifact &reorder_artifact) -> void;
 
-void correct_order(uint32_t *order_s, const encoder_global &eg,
-                   reorder_encoder_artifact &reorder_artifact);
+auto correct_order(uint32_t *order_s, const encoder_global &eg,
+                   reorder_encoder_artifact &reorder_artifact) -> void;
 
 // Template interface (definitions in encoder_impl.h)
 template <size_t bitset_size>

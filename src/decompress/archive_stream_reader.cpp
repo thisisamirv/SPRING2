@@ -1,29 +1,69 @@
-// Streaming archive reader utilities and DecompressionSink implementations
-// used to pull records out of SPRING archives for library-style consumers.
+// pipeline TUs enable-all remainder DNA/archive I/O / pipeline TUs Streaming
+// archive reader utilities and DecompressionSink implementations used to pull
+// records out of SPRING archives for library-style consumers.
 #include "archive_stream_reader.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
+#include "bounded_access.h"
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
+#include "integrity_utils.h"
 #include "params.h"
 #include "progress.h"
 #include "workflow_internal.h"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <queue>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace spring {
 
 namespace {
 
+struct digest_words {
+  std::span<uint32_t, 2> sequence;
+  std::span<uint32_t, 2> quality;
+  std::span<uint32_t, 2> id;
+};
+
+auto crc_data(std::span<const uint32_t, 2> words) -> const uint32_t * {
+  return words.data();
+}
+
+void copy_crc_lane(std::span<const uint32_t, 2> source,
+                   std::span<uint32_t, 2> dest) {
+  spring::at(dest, 0) = spring::at(source, 0);
+  spring::at(dest, 1) = spring::at(source, 1);
+}
+
+auto take_record(std::span<std::string> ids, std::span<std::string> reads,
+                 std::span<const std::string> qualities, uint32_t index)
+    -> ReadRecord {
+  ReadRecord record;
+  record.id = spring::at(ids, index);
+  record.sequence = spring::at(reads, index);
+  if (!qualities.empty()) {
+    record.quality = spring::at(qualities, index);
+  }
+  return record;
+}
+
 class SpringReaderShutdown final : public std::exception {
 public:
-  const char *what() const noexcept override {
+  [[nodiscard]] auto what() const noexcept -> const char * override {
     return "SpringReader shutdown requested";
   }
 };
@@ -45,17 +85,16 @@ public:
     set_digest_length_framed(digest_length_framed);
   }
 
-  void consume_step(std::string *id_buffer, std::string *read_buffer,
-                    const std::string *quality_buffer, uint32_t count,
-                    int stream_index) override {
+  void consume_step(std::string *id_buffer, int stream_index,
+                    std::string *read_buffer, uint32_t count,
+                    const std::string *quality_buffer) override {
 
     std::unique_lock<std::mutex> lock(mutex_.get());
     const auto wait_start = std::chrono::steady_clock::now();
     const bool was_full = queue_.get().size() >= max_queue_size_;
     // Throttle decompression if the queue is full
-    cv_.get().wait(lock, [this] {
-      return queue_.get().size() < max_queue_size_ || shutdown_requested_.get();
-    });
+    cv_.get().wait(
+        lock, std::bind_front(&BufferDecompressionSink::queue_has_room, this));
     if (shutdown_requested_.get()) {
       throw SpringReaderShutdown();
     }
@@ -67,10 +106,17 @@ public:
               .count());
     }
 
+    const std::span<std::string> ids(id_buffer, count);
+    const std::span<std::string> reads(read_buffer, count);
+    std::span<const std::string> qualities;
+    if (quality_buffer != nullptr) {
+      qualities = std::span<const std::string>(quality_buffer, count);
+    }
     for (uint32_t i = 0; i < count; ++i) {
-      update_stream_digests(stream_index, read_buffer[i],
-                            quality_buffer ? &quality_buffer[i] : nullptr,
-                            id_buffer[i]);
+      const std::string *quality =
+          qualities.empty() ? nullptr : &spring::at(qualities, i);
+      update_stream_digests(stream_index, spring::at(reads, i), quality,
+                            spring::at(ids, i));
     }
 
     // Aliased R3: decode both mates for digests, but only queue the selected
@@ -82,12 +128,7 @@ public:
       current_step_.first.clear();
       current_step_.first.reserve(count);
       for (uint32_t i = 0; i < count; ++i) {
-        ReadRecord rec;
-        rec.id = id_buffer[i];
-        rec.sequence = read_buffer[i];
-        if (quality_buffer)
-          rec.quality = quality_buffer[i];
-        current_step_.first.push_back(std::move(rec));
+        current_step_.first.push_back(take_record(ids, reads, qualities, i));
       }
       current_step_.second.clear();
       queue_.get().push(std::move(current_step_));
@@ -105,12 +146,7 @@ public:
       current_step_.first.clear();
       current_step_.first.reserve(count);
       for (uint32_t i = 0; i < count; ++i) {
-        ReadRecord rec;
-        rec.id = id_buffer[i];
-        rec.sequence = read_buffer[i];
-        if (quality_buffer)
-          rec.quality = quality_buffer[i];
-        current_step_.first.push_back(std::move(rec));
+        current_step_.first.push_back(take_record(ids, reads, qualities, i));
       }
       if (!paired_end_) {
         queue_.get().push(std::move(current_step_));
@@ -127,12 +163,7 @@ public:
       current_step_.second.clear();
       current_step_.second.reserve(count);
       for (uint32_t i = 0; i < count; ++i) {
-        ReadRecord rec;
-        rec.id = id_buffer[i];
-        rec.sequence = read_buffer[i];
-        if (quality_buffer)
-          rec.quality = quality_buffer[i];
-        current_step_.second.push_back(std::move(rec));
+        current_step_.second.push_back(take_record(ids, reads, qualities, i));
       }
       if (current_step_.first.size() != current_step_.second.size()) {
         throw std::runtime_error(
@@ -171,13 +202,14 @@ public:
                      ", max_queue_depth=" + std::to_string(max_queue_depth_));
   }
 
-  void copy_digests(uint32_t seq_crc[2], uint32_t qual_crc[2],
-                    uint32_t id_crc[2]) const {
-    for (int i = 0; i < 2; ++i) {
-      seq_crc[i] = sequence_crc_[i];
-      qual_crc[i] = quality_crc_[i];
-      id_crc[i] = id_crc_[i];
-    }
+  void copy_digests(const digest_words &out) const {
+    copy_crc_lane(sequence_crc_, out.sequence);
+    copy_crc_lane(quality_crc_, out.quality);
+    copy_crc_lane(id_crc_, out.id);
+  }
+
+  [[nodiscard]] auto queue_has_room() const -> bool {
+    return queue_.get().size() < max_queue_size_ || shutdown_requested_.get();
   }
 
 private:
@@ -202,9 +234,9 @@ class SpringReader::Impl {
 public:
   // Disallow copying and moving for safety of background thread and resources.
   Impl(const Impl &) = delete;
-  Impl &operator=(const Impl &) = delete;
+  auto operator=(const Impl &) -> Impl & = delete;
   Impl(Impl &&) = delete;
-  Impl &operator=(Impl &&) = delete;
+  auto operator=(Impl &&) -> Impl & = delete;
 
   Impl(std::string archive_path, SpringReaderLane lane, int num_thr)
       : archive_path_(std::move(archive_path)), lane_(lane),
@@ -239,9 +271,8 @@ public:
     } catch (const std::exception &) {
       throw std::runtime_error("Failed to parse archive metadata.");
     }
-    const archive_decompression_plan decompression_plan =
-        build_archive_decompression_plan(params_);
-    ensure_archive_decompression_plan_supported(decompression_plan);
+    decompression_plan_ = build_archive_decompression_plan(params_);
+    ensure_archive_decompression_plan_supported(decompression_plan_);
 
     decode_num_thr_ =
         (user_num_thr_ > 0) ? user_num_thr_ : params_.encoding.num_thr;
@@ -254,70 +285,29 @@ public:
         std::string(expose_as_single_end_ ? "true" : "false") + ", long_mode=" +
         std::string(params_.encoding.long_flag ? "true" : "false") +
         ", archive_format_version=" +
-        std::to_string(decompression_plan.archive_format_version) +
-        ", compressor_version=" + decompression_plan.compressor_version +
+        std::to_string(decompression_plan_.archive_format_version) +
+        ", compressor_version=" + decompression_plan_.compressor_version +
         ", decompression_route=" +
-        archive_decompression_route_name(decompression_plan) +
+        archive_decompression_route_name(decompression_plan_) +
         ", encoding_threads=" + std::to_string(params_.encoding.num_thr) +
         ", decoding_threads=" + std::to_string(decode_num_thr_));
 
     // Start worker thread
-    worker_thread_ = std::thread([this, decompression_plan]() {
-      try {
-        const auto worker_start = std::chrono::steady_clock::now();
-        const bool sink_paired_end =
-            params_.encoding.paired_end && emit_stream_only_ < 0;
-        BufferDecompressionSink sink(
-            queue_, mutex_, cv_, shutdown_requested_, sink_paired_end, 2,
-            params_.read_info.digest_length_framed, emit_stream_only_);
-        execute_archive_decompression_plan(artifact_, sink, params_,
-                                           decompression_plan, decode_num_thr_);
-        sink.log_summary();
-        sink.copy_digests(sequence_crc_, quality_crc_, id_crc_);
-        const auto elapsed_ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - worker_start)
-                .count();
-        SPRING_LOG_DEBUG("block_id=spring-reader:worker, SpringReader worker "
-                         "finished: elapsed_ms=" +
-                         std::to_string(elapsed_ms));
-
-        {
-          std::scoped_lock<std::mutex> lock(mutex_);
-          digests_ready_ = true;
-          worker_done_ = true;
-        }
-        cv_.notify_all();
-      } catch (const SpringReaderShutdown &) {
-        std::scoped_lock<std::mutex> lock(mutex_);
-        worker_done_ = true;
-        cv_.notify_all();
-      } catch (...) {
-        std::scoped_lock<std::mutex> lock(mutex_);
-        SPRING_LOG_DEBUG(
-            "block_id=spring-reader:worker, SpringReader worker error branch: "
-            "archive=" +
-            archive_path_ +
-            ", queued_batches=" + std::to_string(queue_.size()) +
-            ", popped_batches=" + std::to_string(queue_batches_popped_));
-        worker_exception_ = std::current_exception();
-        worker_done_ = true;
-        cv_.notify_all();
-      }
-    });
+    worker_thread_ = std::thread(&Impl::run_worker, this);
   }
 
   ~Impl() {
     {
-      std::scoped_lock<std::mutex> lock(mutex_);
+      std::scoped_lock<std::mutex> const lock(mutex_);
       shutdown_requested_ = true;
     }
     cv_.notify_all();
-    if (worker_thread_.joinable())
+    if (worker_thread_.joinable()) {
       worker_thread_.join();
+    }
   }
 
-  bool next(ReadRecord &mate1, ReadRecord *mate2) {
+  auto next(ReadRecord &mate1, ReadRecord *mate2) -> bool {
     for (;;) {
       if (!current_step_cache_.first.empty() &&
           cache_pos_ < current_step_cache_.first.size()) {
@@ -328,14 +318,15 @@ public:
               std::to_string(current_step_cache_.first.size()) + " vs " +
               std::to_string(current_step_cache_.second.size()) + ").");
         }
-        mate1 = std::move(current_step_cache_.first[cache_pos_]);
-        if (mate2)
-          *mate2 = std::move(current_step_cache_.second[cache_pos_]);
+        mate1 = std::move(current_step_cache_.first.at(cache_pos_));
+        if (mate2 != nullptr) {
+          *mate2 = std::move(current_step_cache_.second.at(cache_pos_));
+        }
         cache_pos_++;
 
         const bool empty_mate1 = mate1.id.empty() && mate1.sequence.empty();
-        const bool empty_mate2 =
-            !mate2 || (mate2->id.empty() && mate2->sequence.empty());
+        const bool empty_mate2 = (mate2 == nullptr) ||
+                                 (mate2->id.empty() && mate2->sequence.empty());
         if (empty_mate1 && empty_mate2) {
           throw std::runtime_error(
               "Corrupt archive: SpringReader encountered an empty record "
@@ -349,7 +340,7 @@ public:
       std::unique_lock<std::mutex> lock(mutex_);
       const bool queue_was_empty = queue_.empty() && !worker_done_;
       const auto wait_start = std::chrono::steady_clock::now();
-      cv_.wait(lock, [this] { return !queue_.empty() || worker_done_; });
+      cv_.wait(lock, std::bind_front(&Impl::batch_ready, this));
       if (queue_was_empty) {
         consumer_wait_events_++;
         consumer_wait_ns_total_ += static_cast<uint64_t>(
@@ -369,8 +360,9 @@ public:
         std::rethrow_exception(worker_exception_);
       }
 
-      if (queue_.empty() && worker_done_)
+      if (queue_.empty() && worker_done_) {
         return false;
+      }
 
       current_step_cache_ = std::move(queue_.front());
       queue_.pop();
@@ -407,21 +399,22 @@ public:
     }
   }
 
-  [[nodiscard]] const compression_params &params() const { return params_; }
+  [[nodiscard]] auto params() const -> const compression_params & {
+    return params_;
+  }
 
-  [[nodiscard]] SpringReaderLane lane() const { return lane_; }
+  [[nodiscard]] auto lane() const -> SpringReaderLane { return lane_; }
 
-  [[nodiscard]] bool expose_as_single_end() const {
+  [[nodiscard]] auto expose_as_single_end() const -> bool {
     return expose_as_single_end_;
   }
 
-  [[nodiscard]] bool api_paired_end() const {
+  [[nodiscard]] auto api_paired_end() const -> bool {
     return params_.encoding.paired_end && !expose_as_single_end_;
   }
 
-  void get_digests(uint32_t seq_crc[2], uint32_t qual_crc[2],
-                   uint32_t id_crc[2]) {
-    std::scoped_lock<std::mutex> lock(mutex_);
+  void get_digests(const digest_words &out) {
+    std::scoped_lock<std::mutex> const lock(mutex_);
     const bool cache_drained = current_step_cache_.first.empty() ||
                                cache_pos_ >= current_step_cache_.first.size();
     if (worker_exception_) {
@@ -432,26 +425,29 @@ public:
           "SpringReader digests are only available after the archive has "
           "been fully consumed.");
     }
-    for (int i = 0; i < 2; ++i) {
-      seq_crc[i] = sequence_crc_[i];
-      qual_crc[i] = quality_crc_[i];
-      id_crc[i] = id_crc_[i];
-    }
+    copy_crc_lane(sequence_crc_, out.sequence);
+    copy_crc_lane(quality_crc_, out.quality);
+    copy_crc_lane(id_crc_, out.id);
   }
 
-  [[nodiscard]] lossless_digest_check verify_digests() {
-    uint32_t seq_crc[2] = {0, 0};
-    uint32_t qual_crc[2] = {0, 0};
-    uint32_t id_crc[2] = {0, 0};
-    get_digests(seq_crc, qual_crc, id_crc);
+  [[nodiscard]] auto verify_digests() -> lossless_digest_check {
+    std::array<uint32_t, 2> seq_crc{};
+    std::array<uint32_t, 2> qual_crc{};
+    std::array<uint32_t, 2> id_crc{};
+    get_digests(digest_words{
+        .sequence = seq_crc,
+        .quality = qual_crc,
+        .id = id_crc,
+    });
 
     const digest_verification_result result = verify_reconstructed_digests(
         params_.encoding.preserve_order, params_.encoding.preserve_quality,
         params_.encoding.preserve_id, params_.quality.ill_bin_flag,
         params_.quality.bin_thr_flag, params_.read_info.digests_present,
-        params_.encoding.paired_end, params_.read_info.sequence_crc,
-        params_.read_info.quality_crc, params_.read_info.id_crc, seq_crc,
-        qual_crc, id_crc);
+        params_.encoding.paired_end, crc_data(params_.read_info.sequence_crc),
+        crc_data(params_.read_info.quality_crc),
+        crc_data(params_.read_info.id_crc), seq_crc.data(), qual_crc.data(),
+        id_crc.data());
     if (result.status == digest_check_status::skipped_lossy ||
         result.status == digest_check_status::skipped_no_digests) {
       return {};
@@ -460,7 +456,73 @@ public:
   }
 
 private:
-  static const char *lane_name(SpringReaderLane lane) {
+  auto mark_worker_done(const std::exception_ptr &error, bool digests_ready)
+      -> void {
+    try {
+      {
+        std::scoped_lock<std::mutex> const lock(mutex_);
+        if (error) {
+          worker_exception_ = error;
+        }
+        if (digests_ready) {
+          digests_ready_ = true;
+        }
+        worker_done_ = true;
+      }
+      cv_.notify_all();
+    } catch (const std::exception &failure) {
+      static_cast<void>(failure.what());
+    }
+  }
+
+  auto run_worker() -> void {
+    try {
+      const auto worker_start = std::chrono::steady_clock::now();
+      const bool sink_paired_end =
+          params_.encoding.paired_end && emit_stream_only_ < 0;
+      BufferDecompressionSink sink(
+          queue_, mutex_, cv_, shutdown_requested_, sink_paired_end, 2,
+          params_.read_info.digest_length_framed, emit_stream_only_);
+      execute_archive_decompression_plan(artifact_, sink, params_,
+                                         decompression_plan_, decode_num_thr_);
+      sink.log_summary();
+      sink.copy_digests(digest_words{
+          .sequence = sequence_crc_,
+          .quality = quality_crc_,
+          .id = id_crc_,
+      });
+      const auto elapsed_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - worker_start)
+              .count();
+      SPRING_LOG_DEBUG("block_id=spring-reader:worker, SpringReader worker "
+                       "finished: elapsed_ms=" +
+                       std::to_string(elapsed_ms));
+      mark_worker_done(nullptr, true);
+    } catch (const SpringReaderShutdown &) {
+      mark_worker_done(nullptr, false);
+    } catch (...) {
+      const std::exception_ptr error = std::current_exception();
+      try {
+        std::scoped_lock<std::mutex> const lock(mutex_);
+        SPRING_LOG_DEBUG(
+            "block_id=spring-reader:worker, SpringReader worker error "
+            "branch: archive=" +
+            archive_path_ +
+            ", queued_batches=" + std::to_string(queue_.size()) +
+            ", popped_batches=" + std::to_string(queue_batches_popped_));
+      } catch (const std::exception &failure) {
+        static_cast<void>(failure.what());
+      }
+      mark_worker_done(error, false);
+    }
+  }
+
+  [[nodiscard]] auto batch_ready() const -> bool {
+    return !queue_.empty() || worker_done_;
+  }
+
+  static auto lane_name(SpringReaderLane lane) -> const char * {
     switch (lane) {
     case SpringReaderLane::Reads:
       return "reads";
@@ -475,7 +537,7 @@ private:
   void load_member_archive_bytes(const std::string &member_name) {
     const auto grouped_archives =
         read_files_from_tar_memory(archive_path_, {member_name});
-    auto member_it = grouped_archives.find(member_name);
+    auto const member_it = grouped_archives.find(member_name);
     if (member_it == grouped_archives.end()) {
       throw std::runtime_error("Failed to read grouped archive member: " +
                                member_name);
@@ -498,7 +560,8 @@ private:
         // alone via next(ReadRecord&).
         const auto read_member_bytes = read_files_from_tar_memory(
             archive_path_, {manifest.read_archive_name});
-        auto member_it = read_member_bytes.find(manifest.read_archive_name);
+        auto const member_it =
+            read_member_bytes.find(manifest.read_archive_name);
         if (member_it == read_member_bytes.end()) {
           throw std::runtime_error("Failed to read grouped archive member: " +
                                    manifest.read_archive_name);
@@ -527,6 +590,7 @@ private:
   SpringReaderLane lane_ = SpringReaderLane::Reads;
   decompression_archive_artifact artifact_;
   compression_params params_;
+  archive_decompression_plan decompression_plan_;
   int user_num_thr_;
   int decode_num_thr_ = 1;
   int emit_stream_only_ = -1;
@@ -540,9 +604,9 @@ private:
   bool worker_done_ = false;
   bool digests_ready_ = false;
   std::exception_ptr worker_exception_ = nullptr;
-  uint32_t sequence_crc_[2] = {0, 0};
-  uint32_t quality_crc_[2] = {0, 0};
-  uint32_t id_crc_[2] = {0, 0};
+  std::array<uint32_t, 2> sequence_crc_{};
+  std::array<uint32_t, 2> quality_crc_{};
+  std::array<uint32_t, 2> id_crc_{};
   uint64_t consumer_wait_events_ = 0;
   uint64_t consumer_wait_ns_total_ = 0;
   uint64_t queue_batches_popped_ = 0;
@@ -562,13 +626,13 @@ SpringReader::SpringReader(const std::string &archive_path,
 
 SpringReader::~SpringReader() = default;
 
-SpringReaderLane SpringReader::lane() const { return impl_->lane(); }
+auto SpringReader::lane() const -> SpringReaderLane { return impl_->lane(); }
 
-const compression_params &SpringReader::params() const {
+auto SpringReader::params() const -> const compression_params & {
   return impl_->params();
 }
 
-bool SpringReader::next(ReadRecord &record) {
+auto SpringReader::next(ReadRecord &record) -> bool {
   if (impl_->api_paired_end()) {
     SPRING_LOG_DEBUG("block_id=spring-reader:api, SpringReader API mode "
                      "mismatch: next(record) called for paired-end archive");
@@ -577,7 +641,7 @@ bool SpringReader::next(ReadRecord &record) {
   return impl_->next(record, nullptr);
 }
 
-bool SpringReader::next(ReadRecord &mate1, ReadRecord &mate2) {
+auto SpringReader::next(ReadRecord &mate1, ReadRecord &mate2) -> bool {
   if (!impl_->api_paired_end()) {
     SPRING_LOG_DEBUG(
         "block_id=spring-reader:api, SpringReader API mode mismatch: "
@@ -587,12 +651,17 @@ bool SpringReader::next(ReadRecord &mate1, ReadRecord &mate2) {
   return impl_->next(mate1, &mate2);
 }
 
-void SpringReader::get_digests(uint32_t seq_crc[2], uint32_t qual_crc[2],
-                               uint32_t id_crc[2]) {
-  impl_->get_digests(seq_crc, qual_crc, id_crc);
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+void SpringReader::get_digests(uint32_t *seq_crc, uint32_t *qual_crc,
+                               uint32_t *id_crc) {
+  impl_->get_digests(digest_words{
+      .sequence = std::span<uint32_t, 2>(seq_crc, 2),
+      .quality = std::span<uint32_t, 2>(qual_crc, 2),
+      .id = std::span<uint32_t, 2>(id_crc, 2),
+  });
 }
 
-lossless_digest_check SpringReader::verify_digests() {
+auto SpringReader::verify_digests() -> lossless_digest_check {
   return impl_->verify_digests();
 }
 

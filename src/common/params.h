@@ -199,7 +199,7 @@ struct compression_params {
 // Metadata serialization helpers.
 void write_bool(std::ostream &out, bool value);
 bool read_bool(std::istream &in);
-void write_string(std::ostream &out, const std::string &s);
+void write_string(std::ostream &out, const std::string &value);
 std::string read_string(std::istream &in);
 void write_compression_params(std::ostream &out, const compression_params &cp);
 void read_compression_params(std::istream &in, compression_params &cp);

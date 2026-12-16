@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_EXTERNAL_BITS_COMPACT_VECTOR_HPP
+#ifndef PTHASH_EXTERNAL_BITS_COMPACT_VECTOR_HPP
 #define PTHASH_EXTERNAL_BITS_COMPACT_VECTOR_HPP
 
 /* SPRING2: compact_vector slimmed to pilot encode/access. */

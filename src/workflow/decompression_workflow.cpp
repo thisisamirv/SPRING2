@@ -1,20 +1,37 @@
-// Implements the top-level decompression workflows on top of the shared
-// workflow helpers.
+// pipeline TUs enable-all remainder Implements the top-level decompression
+// workflows on top of the shared workflow helpers.
 
 #include "archive_integrity.h"
+#include "archive_record_reconstruction.h"
+#include "bounded_access.h"
+#include "bundle_manifest.h"
+#include "fs_utils.h"
+#include "integrity_utils.h"
+#include "params.h"
 #include "progress.h"
 #include "thread_pool.h"
 #include "workflow_internal.h"
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <iostream>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace spring {
 
 namespace {
 
-bool peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
-                                    const int stream_index) {
+auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
+                                    const int stream_index) -> bool {
   if (stream_index < 0 || stream_index > 1) {
     throw std::runtime_error(
         "Invalid stream index while peeking gzip metadata.");
@@ -36,7 +53,75 @@ bool peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
         std::string("Could not parse cp.bin while peeking gzip metadata: ") +
         ex.what());
   }
-  return cp.gzip.streams[stream_index].was_gzipped;
+  return spring::at(cp.gzip.streams, static_cast<std::size_t>(stream_index))
+      .was_gzipped;
+}
+
+void verify_decompression_digests(DecompressionSink &sink,
+                                  const compression_params &cp,
+                                  const digest_channel_mask channels) {
+  // Only show the timed "Verifying integrity" step when a real CRC compare
+  // will run. Lossy / no-digest archives skip without a no-op timed stage.
+  if (!channels.any()) {
+    SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
+                     "channels (e.g. order stripped).");
+  } else if (!cp.read_info.digests_present) {
+    // Legacy Spring / pre-digest SPRING2 archives: decompress still succeeds;
+    // --audit is the hard gate for missing digests on lossless channels.
+    Logger::log_warning(
+        "Archive has verifiable channels but no stored digests; skipping "
+        "reconstructed-digest verification.");
+  } else {
+    run_timed_step("Verifying integrity ...", "Integrity check", [&]() -> void {
+      std::array<std::uint32_t, 2> seq_crc{};
+      std::array<std::uint32_t, 2> qual_crc{};
+      std::array<std::uint32_t, 2> id_crc{};
+      sink.get_digests(seq_crc.data(), qual_crc.data(), id_crc.data());
+      const std::span<const std::uint32_t, 2> stored_sequence(
+          cp.read_info.sequence_crc);
+      const std::span<const std::uint32_t, 2> stored_quality(
+          cp.read_info.quality_crc);
+      const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
+      const digest_verification_result result = verify_reconstructed_digests(
+          channels, /*digests_present=*/true, cp.encoding.paired_end,
+          stored_sequence.data(), stored_quality.data(), stored_id.data(),
+          seq_crc.data(), qual_crc.data(), id_crc.data());
+
+      switch (result.status) {
+      case digest_check_status::verified:
+        SPRING_LOG_DEBUG(
+            "Integrity digests verified (channels: sequence" +
+            std::string(result.channels.quality ? "+quality" : "") +
+            std::string(result.channels.id ? "+id" : "") + ").");
+        break;
+      case digest_check_status::skipped_lossy:
+      case digest_check_status::skipped_no_digests:
+        // Unreachable: gated on channels.any() && digests_present above.
+        break;
+      case digest_check_status::mismatch:
+        for (int stream_index = 0; stream_index < result.check.stream_count;
+             ++stream_index) {
+          const auto index = static_cast<std::size_t>(stream_index);
+          if (spring::at(result.check.sequence_mismatch, index)) {
+            Logger::log_error("Stream " + std::to_string(stream_index + 1) +
+                              " sequence digest mismatch.");
+          }
+          if (spring::at(result.check.quality_mismatch, index)) {
+            Logger::log_error("Stream " + std::to_string(stream_index + 1) +
+                              " quality digest mismatch.");
+          }
+          if (spring::at(result.check.id_mismatch, index)) {
+            Logger::log_error("Stream " + std::to_string(stream_index + 1) +
+                              " ID digest mismatch.");
+          }
+        }
+        Logger::log_error("Integrity check failed during decompression.");
+        throw std::runtime_error(
+            "ARCHIVE INTEGRITY CHECK FAILED: Reconstructed data does not match "
+            "original digests. The archive may be corrupted.");
+      }
+    });
+  }
 }
 
 void decompress_archive_artifact(const decompression_archive_artifact &artifact,
@@ -46,7 +131,7 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
   const auto decompression_start = clock_type::now();
   auto *progress_ptr = ProgressBar::GlobalInstance();
   ProgressBar dummy_progress(true);
-  auto &progress = progress_ptr ? *progress_ptr : dummy_progress;
+  auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
   compression_params cp{};
 
   const std::string container_label =
@@ -84,32 +169,34 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
   validate_output_targets(
       io_config.archive_path,
       paired_end ? std::vector<std::string>{io_config.output_path_1,
-                                            io_config.output_path_2}
+                                            io_config.output_path_2,}
                  : std::vector<std::string>{io_config.output_path_1});
 
-  auto has_compressed_suffix = [](const std::string &path) {
+  auto const has_compressed_suffix = [](const std::string &path) -> bool {
     return path_has_gzip_suffix(path);
   };
 
-  bool should_gzip[2] = {false, false};
-  bool should_bgzf[2] = {false, false};
-  int compression_levels[2] = {cp.encoding.compression_level,
-                               cp.encoding.compression_level};
-  for (int i = 0; i < (paired_end ? 2 : 1); i++) {
+  std::array<bool, 2> should_gzip{};
+  std::array<bool, 2> should_bgzf{};
+  std::array<int, 2> compression_levels{
+      cp.encoding.compression_level,
+      cp.encoding.compression_level,
+  };
+  for (int stream_index = 0; stream_index < (paired_end ? 2 : 1);
+       ++stream_index) {
+    const auto index = static_cast<std::size_t>(stream_index);
     const std::string &path =
-        (i == 0) ? io_config.output_path_1 : io_config.output_path_2;
+        (stream_index == 0) ? io_config.output_path_1 : io_config.output_path_2;
     if (!unzip_flag && has_compressed_suffix(path)) {
-      should_gzip[i] = true;
-      should_bgzf[i] =
-          (i == 0) ? cp.gzip.streams[0].is_bgzf : cp.gzip.streams[1].is_bgzf;
-      compression_levels[i] = gzip_output_compression_level(
-          (i == 0) ? cp.gzip.streams[0] : cp.gzip.streams[1],
-          cp.encoding.compression_level);
+      should_gzip.at(index) = true;
+      should_bgzf.at(index) = spring::at(cp.gzip.streams, index).is_bgzf;
+      compression_levels.at(index) = gzip_output_compression_level(
+          spring::at(cp.gzip.streams, index), cp.encoding.compression_level);
     }
   }
 
-  const bool write_enabled[2] = {true, true};
-  std::unique_ptr<DecompressionSink> sink =
+  const std::array<bool, 2> write_enabled{true, true};
+  const std::unique_ptr<DecompressionSink> sink =
       std::make_unique<FileDecompressionSink>(
           io_config.output_path_1, io_config.output_path_2, cp, num_thr,
           compression_levels, should_gzip, should_bgzf, write_enabled);
@@ -121,61 +208,7 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
-  // Only show the timed "Verifying integrity" step when a real CRC compare
-  // will run. Lossy / no-digest archives skip without a no-op timed stage.
-  if (!channels.any()) {
-    SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
-                     "channels (e.g. order stripped).");
-  } else if (!cp.read_info.digests_present) {
-    // Legacy Spring / pre-digest SPRING2 archives: decompress still succeeds;
-    // --audit is the hard gate for missing digests on lossless channels.
-    Logger::log_warning(
-        "Archive has verifiable channels but no stored digests; skipping "
-        "reconstructed-digest verification.");
-  } else {
-    run_timed_step("Verifying integrity ...", "Integrity check", [&] {
-      uint32_t seq_crc[2] = {0, 0};
-      uint32_t qual_crc[2] = {0, 0};
-      uint32_t id_crc[2] = {0, 0};
-      sink->get_digests(seq_crc, qual_crc, id_crc);
-      const digest_verification_result result = verify_reconstructed_digests(
-          channels, /*digests_present=*/true, cp.encoding.paired_end,
-          cp.read_info.sequence_crc, cp.read_info.quality_crc,
-          cp.read_info.id_crc, seq_crc, qual_crc, id_crc);
-
-      switch (result.status) {
-      case digest_check_status::verified:
-        SPRING_LOG_DEBUG(
-            "Integrity digests verified (channels: sequence" +
-            std::string(result.channels.quality ? "+quality" : "") +
-            std::string(result.channels.id ? "+id" : "") + ").");
-        break;
-      case digest_check_status::skipped_lossy:
-      case digest_check_status::skipped_no_digests:
-        // Unreachable: gated on channels.any() && digests_present above.
-        break;
-      case digest_check_status::mismatch:
-        for (int i = 0; i < result.check.stream_count; ++i) {
-          if (result.check.sequence_mismatch[i]) {
-            Logger::log_error("Stream " + std::to_string(i + 1) +
-                              " sequence digest mismatch.");
-          }
-          if (result.check.quality_mismatch[i]) {
-            Logger::log_error("Stream " + std::to_string(i + 1) +
-                              " quality digest mismatch.");
-          }
-          if (result.check.id_mismatch[i]) {
-            Logger::log_error("Stream " + std::to_string(i + 1) +
-                              " ID digest mismatch.");
-          }
-        }
-        Logger::log_error("Integrity check failed during decompression.");
-        throw std::runtime_error(
-            "ARCHIVE INTEGRITY CHECK FAILED: Reconstructed data does not match "
-            "original digests. The archive may be corrupted.");
-      }
-    });
-  }
+  verify_decompression_digests(*sink, cp, channels);
 
   const auto decompression_end = clock_type::now();
   if (Logger::is_info_enabled()) {
@@ -193,25 +226,25 @@ void decompress_standard(const std::vector<std::string> &input_paths,
                          const std::vector<std::string> &output_paths,
                          const int num_thr, const bool unzip_flag) {
   decompression_archive_artifact artifact;
-  artifact.files = read_all_files_from_tar_memory(input_paths[0]);
+  artifact.files = read_all_files_from_tar_memory(input_paths.at(0));
   artifact.scratch_dir.clear();
   decompress_archive_artifact(artifact, input_paths, output_paths, num_thr,
                               unzip_flag);
 }
 
 void decompress_standard_from_memory(
-    const std::string &archive_contents, const std::string &archive_label,
+    const std::string &archive_contents, std::string_view archive_label,
     const std::vector<std::string> &output_paths, const int num_thr,
     const bool unzip_flag) {
   decompression_archive_artifact artifact;
   artifact.files = read_all_files_from_tar_bytes(archive_contents);
   artifact.scratch_dir.clear();
-  decompress_archive_artifact(artifact, {archive_label}, output_paths, num_thr,
-                              unzip_flag);
+  decompress_archive_artifact(artifact, {std::string(archive_label)},
+                              output_paths, num_thr, unzip_flag);
 }
 
 void materialize_aliased_group_output_from_memory(
-    const std::string &read_archive_contents, const std::string &alias_source,
+    const std::string &read_archive_contents, std::string_view alias_source,
     const std::string &alias_output_path, const int num_thr,
     const bool unzip_flag) {
   decompression_archive_artifact artifact;
@@ -224,18 +257,23 @@ void materialize_aliased_group_output_from_memory(
       build_archive_decompression_plan(cp);
   ensure_archive_decompression_plan_supported(decompression_plan);
 
-  const int selected_stream = (alias_source == "R2") ? 1 : 0;
-  bool should_gzip[2] = {false, false};
-  bool should_bgzf[2] = {false, false};
-  bool write_enabled[2] = {false, false};
-  int compression_levels[2] = {cp.encoding.compression_level,
-                               cp.encoding.compression_level};
-  write_enabled[selected_stream] = true;
+  const auto selected_stream =
+      static_cast<std::size_t>((alias_source == "R2") ? 1 : 0);
+  std::array<bool, 2> should_gzip{};
+  std::array<bool, 2> should_bgzf{};
+  std::array<bool, 2> write_enabled{};
+  std::array<int, 2> compression_levels{
+      cp.encoding.compression_level,
+      cp.encoding.compression_level,
+  };
+  write_enabled.at(selected_stream) = true;
   if (!unzip_flag && path_has_gzip_suffix(alias_output_path)) {
-    should_gzip[selected_stream] = true;
-    should_bgzf[selected_stream] = cp.gzip.streams[selected_stream].is_bgzf;
-    compression_levels[selected_stream] = gzip_output_compression_level(
-        cp.gzip.streams[selected_stream], cp.encoding.compression_level);
+    should_gzip.at(selected_stream) = true;
+    should_bgzf.at(selected_stream) =
+        spring::at(cp.gzip.streams, selected_stream).is_bgzf;
+    compression_levels.at(selected_stream) = gzip_output_compression_level(
+        spring::at(cp.gzip.streams, selected_stream),
+        cp.encoding.compression_level);
   }
 
   const std::string output_path_1 =
@@ -254,16 +292,21 @@ void materialize_aliased_group_output_from_memory(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
-  uint32_t seq_crc[2] = {0, 0};
-  uint32_t qual_crc[2] = {0, 0};
-  uint32_t id_crc[2] = {0, 0};
+  std::array<std::uint32_t, 2> seq_crc{};
+  std::array<std::uint32_t, 2> qual_crc{};
+  std::array<std::uint32_t, 2> id_crc{};
   if (channels.any()) {
-    sink.get_digests(seq_crc, qual_crc, id_crc);
+    sink.get_digests(seq_crc.data(), qual_crc.data(), id_crc.data());
   }
+  const std::span<const std::uint32_t, 2> stored_sequence(
+      cp.read_info.sequence_crc);
+  const std::span<const std::uint32_t, 2> stored_quality(
+      cp.read_info.quality_crc);
+  const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
   const digest_verification_result result = verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
-      cp.read_info.sequence_crc, cp.read_info.quality_crc, cp.read_info.id_crc,
-      seq_crc, qual_crc, id_crc);
+      stored_sequence.data(), stored_quality.data(), stored_id.data(),
+      seq_crc.data(), qual_crc.data(), id_crc.data());
   switch (result.status) {
   case digest_check_status::verified:
   case digest_check_status::skipped_lossy:
@@ -274,17 +317,19 @@ void materialize_aliased_group_output_from_memory(
         "reconstructed-digest verification.");
     break;
   case digest_check_status::mismatch:
-    for (int i = 0; i < result.check.stream_count; ++i) {
-      if (result.check.sequence_mismatch[i]) {
-        Logger::log_error("Stream " + std::to_string(i + 1) +
+    for (int stream_index = 0; stream_index < result.check.stream_count;
+         ++stream_index) {
+      const auto index = static_cast<std::size_t>(stream_index);
+      if (spring::at(result.check.sequence_mismatch, index)) {
+        Logger::log_error("Stream " + std::to_string(stream_index + 1) +
                           " sequence digest mismatch.");
       }
-      if (result.check.quality_mismatch[i]) {
-        Logger::log_error("Stream " + std::to_string(i + 1) +
+      if (spring::at(result.check.quality_mismatch, index)) {
+        Logger::log_error("Stream " + std::to_string(stream_index + 1) +
                           " quality digest mismatch.");
       }
-      if (result.check.id_mismatch[i]) {
-        Logger::log_error("Stream " + std::to_string(i + 1) +
+      if (spring::at(result.check.id_mismatch, index)) {
+        Logger::log_error("Stream " + std::to_string(stream_index + 1) +
                           " ID digest mismatch.");
       }
     }
@@ -292,6 +337,147 @@ void materialize_aliased_group_output_from_memory(
         "ARCHIVE INTEGRITY CHECK FAILED: Reconstructed data does not match "
         "original digests. The archive may be corrupted.");
   }
+}
+
+void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
+                               const std::vector<std::string> &output_paths,
+                               const int num_thr, const bool unzip_flag,
+                               const std::string &manifest_text) {
+  const bundle_manifest manifest =
+      read_bundle_manifest_from_string(manifest_text);
+  SPRING_LOG_INFO("Detected grouped bundle archive (reads + optional read3 + "
+                  "optional index reads).");
+
+  std::vector<std::string> resolved_outputs;
+  const bool generated_grouped_names =
+      output_paths.empty() || output_paths.size() == 1;
+  if (output_paths.empty()) {
+    resolved_outputs = build_default_grouped_output_paths(manifest);
+  } else if (output_paths.size() == 1) {
+    resolved_outputs.push_back(output_paths.at(0) + ".R1");
+    resolved_outputs.push_back(output_paths.at(0) + ".R2");
+    if (manifest.has_r3) {
+      resolved_outputs.push_back(output_paths.at(0) + ".R3");
+    }
+    if (manifest.has_index) {
+      resolved_outputs.push_back(output_paths.at(0) + ".I1");
+      if (manifest.has_i2) {
+        resolved_outputs.push_back(output_paths.at(0) + ".I2");
+      }
+    }
+  } else {
+    size_t expected = 2;
+    if (manifest.has_r3) {
+      expected += 1;
+    }
+    if (manifest.has_index) {
+      expected += manifest.has_i2 ? 2 : 1;
+    }
+    if (output_paths.size() != expected) {
+      throw std::runtime_error(
+          "Grouped decompression output count does not match bundle layout.");
+    }
+    resolved_outputs = output_paths;
+  }
+
+  const auto top_level_files =
+      read_all_files_from_tar_memory(input_paths.at(0));
+  require_archive_integrity(top_level_files, input_paths.at(0),
+                            /*warn_if_absent=*/true);
+  auto const require_member =
+      [&](const std::string &member_name) -> const std::string & {
+    auto const member_it = top_level_files.find(member_name);
+    if (member_it == top_level_files.end()) {
+      throw std::runtime_error("Grouped archive is missing required member: " +
+                               member_name);
+    }
+    return member_it->second;
+  };
+
+  // Match standard-archive behavior: generated names restore .gz from each
+  // member's gzip metadata, and --unzip strips .gz from those names.
+  if (generated_grouped_names) {
+    size_t out_idx = 0;
+    const std::string &read_member = require_member(manifest.read_archive_name);
+    resolved_outputs.at(out_idx) = apply_generated_decompress_output_name(
+        resolved_outputs.at(out_idx),
+        peek_member_stream_was_gzipped(read_member, 0), unzip_flag);
+    ++out_idx;
+    resolved_outputs.at(out_idx) = apply_generated_decompress_output_name(
+        resolved_outputs.at(out_idx),
+        peek_member_stream_was_gzipped(read_member, 1), unzip_flag);
+    ++out_idx;
+    if (manifest.has_r3) {
+      bool r3_was_gzipped = false;
+      if (!manifest.read3_alias_source.empty()) {
+        const int alias_stream = (manifest.read3_alias_source == "R2") ? 1 : 0;
+        r3_was_gzipped =
+            peek_member_stream_was_gzipped(read_member, alias_stream);
+      } else {
+        r3_was_gzipped = peek_member_stream_was_gzipped(
+            require_member(manifest.read3_archive_name), 0);
+      }
+      resolved_outputs.at(out_idx) = apply_generated_decompress_output_name(
+          resolved_outputs.at(out_idx), r3_was_gzipped, unzip_flag);
+      ++out_idx;
+    }
+    if (manifest.has_index) {
+      const std::string &index_member =
+          require_member(manifest.index_archive_name);
+      resolved_outputs.at(out_idx) = apply_generated_decompress_output_name(
+          resolved_outputs.at(out_idx),
+          peek_member_stream_was_gzipped(index_member, 0), unzip_flag);
+      ++out_idx;
+      if (manifest.has_i2) {
+        resolved_outputs.at(out_idx) = apply_generated_decompress_output_name(
+            resolved_outputs.at(out_idx),
+            peek_member_stream_was_gzipped(index_member, 1), unzip_flag);
+        ++out_idx;
+      }
+    }
+  }
+
+  validate_output_targets(input_paths.at(0), resolved_outputs);
+
+  std::vector<std::string> const read_outputs = {
+      resolved_outputs.at(0),
+      resolved_outputs.at(1),
+  };
+  decompress_standard_from_memory(require_member(manifest.read_archive_name),
+                                  manifest.read_archive_name, read_outputs,
+                                  num_thr, unzip_flag);
+
+  size_t next_output = 2;
+  if (manifest.has_r3) {
+    if (!manifest.read3_alias_source.empty()) {
+      const std::string &read_member =
+          require_member(manifest.read_archive_name);
+      verify_read3_alias_binding(manifest, read_member,
+                                 /*require_digests=*/false);
+      materialize_aliased_group_output_from_memory(
+          read_member, manifest.read3_alias_source,
+          resolved_outputs.at(next_output++), num_thr, unzip_flag);
+    } else {
+      decompress_standard_from_memory(
+          require_member(manifest.read3_archive_name),
+          manifest.read3_archive_name, {resolved_outputs.at(next_output++)},
+          num_thr, unzip_flag);
+    }
+  }
+
+  if (manifest.has_index) {
+    std::vector<std::string> index_outputs = {
+        resolved_outputs.at(next_output++),
+    };
+    if (manifest.has_i2) {
+      index_outputs.push_back(resolved_outputs.at(next_output++));
+    }
+    decompress_standard_from_memory(require_member(manifest.index_archive_name),
+                                    manifest.index_archive_name, index_outputs,
+                                    num_thr, unzip_flag);
+  }
+
+  ProgressBar::SetGlobalInstance(nullptr);
 }
 
 } // namespace
@@ -315,142 +501,15 @@ void decompress(const std::vector<std::string> &input_paths,
   SPRING_LOG_DEBUG("Decompression request: threads=" + std::to_string(num_thr) +
                    ", unzip=" + std::string(unzip_flag ? "true" : "false"));
 
-  if (input_paths.size() != 1)
+  if (input_paths.size() != 1) {
     throw std::runtime_error("Number of input files not equal to 1");
+  }
 
   const auto manifest_contents =
-      read_files_from_tar_memory(input_paths[0], {kBundleManifestName});
+      read_files_from_tar_memory(input_paths.at(0), {kBundleManifestName});
   if (manifest_contents.contains(kBundleManifestName)) {
-    const bundle_manifest manifest = read_bundle_manifest_from_string(
-        manifest_contents.at(kBundleManifestName));
-    SPRING_LOG_INFO("Detected grouped bundle archive (reads + optional read3 + "
-                    "optional index reads).");
-
-    std::vector<std::string> resolved_outputs;
-    const bool generated_grouped_names =
-        output_paths.empty() || output_paths.size() == 1;
-    if (output_paths.empty()) {
-      resolved_outputs = build_default_grouped_output_paths(manifest);
-    } else if (output_paths.size() == 1) {
-      resolved_outputs.push_back(output_paths[0] + ".R1");
-      resolved_outputs.push_back(output_paths[0] + ".R2");
-      if (manifest.has_r3) {
-        resolved_outputs.push_back(output_paths[0] + ".R3");
-      }
-      if (manifest.has_index) {
-        resolved_outputs.push_back(output_paths[0] + ".I1");
-        if (manifest.has_i2)
-          resolved_outputs.push_back(output_paths[0] + ".I2");
-      }
-    } else {
-      size_t expected = 2;
-      if (manifest.has_r3)
-        expected += 1;
-      if (manifest.has_index)
-        expected += manifest.has_i2 ? 2 : 1;
-      if (output_paths.size() != expected) {
-        throw std::runtime_error(
-            "Grouped decompression output count does not match bundle layout.");
-      }
-      resolved_outputs = output_paths;
-    }
-
-    const auto top_level_files = read_all_files_from_tar_memory(input_paths[0]);
-    require_archive_integrity(top_level_files, input_paths[0],
-                              /*warn_if_absent=*/true);
-    auto require_member =
-        [&](const std::string &member_name) -> const std::string & {
-      auto member_it = top_level_files.find(member_name);
-      if (member_it == top_level_files.end()) {
-        throw std::runtime_error(
-            "Grouped archive is missing required member: " + member_name);
-      }
-      return member_it->second;
-    };
-
-    // Match standard-archive behavior: generated names restore .gz from each
-    // member's gzip metadata, and --unzip strips .gz from those names.
-    if (generated_grouped_names) {
-      size_t out_idx = 0;
-      const std::string &read_member =
-          require_member(manifest.read_archive_name);
-      resolved_outputs[out_idx] = apply_generated_decompress_output_name(
-          resolved_outputs[out_idx],
-          peek_member_stream_was_gzipped(read_member, 0), unzip_flag);
-      ++out_idx;
-      resolved_outputs[out_idx] = apply_generated_decompress_output_name(
-          resolved_outputs[out_idx],
-          peek_member_stream_was_gzipped(read_member, 1), unzip_flag);
-      ++out_idx;
-      if (manifest.has_r3) {
-        bool r3_was_gzipped = false;
-        if (!manifest.read3_alias_source.empty()) {
-          const int alias_stream =
-              (manifest.read3_alias_source == "R2") ? 1 : 0;
-          r3_was_gzipped =
-              peek_member_stream_was_gzipped(read_member, alias_stream);
-        } else {
-          r3_was_gzipped = peek_member_stream_was_gzipped(
-              require_member(manifest.read3_archive_name), 0);
-        }
-        resolved_outputs[out_idx] = apply_generated_decompress_output_name(
-            resolved_outputs[out_idx], r3_was_gzipped, unzip_flag);
-        ++out_idx;
-      }
-      if (manifest.has_index) {
-        const std::string &index_member =
-            require_member(manifest.index_archive_name);
-        resolved_outputs[out_idx] = apply_generated_decompress_output_name(
-            resolved_outputs[out_idx],
-            peek_member_stream_was_gzipped(index_member, 0), unzip_flag);
-        ++out_idx;
-        if (manifest.has_i2) {
-          resolved_outputs[out_idx] = apply_generated_decompress_output_name(
-              resolved_outputs[out_idx],
-              peek_member_stream_was_gzipped(index_member, 1), unzip_flag);
-          ++out_idx;
-        }
-      }
-    }
-
-    validate_output_targets(input_paths[0], resolved_outputs);
-
-    std::vector<std::string> read_outputs = {resolved_outputs[0],
-                                             resolved_outputs[1]};
-    decompress_standard_from_memory(require_member(manifest.read_archive_name),
-                                    manifest.read_archive_name, read_outputs,
-                                    num_thr, unzip_flag);
-
-    size_t next_output = 2;
-    if (manifest.has_r3) {
-      if (!manifest.read3_alias_source.empty()) {
-        const std::string &read_member =
-            require_member(manifest.read_archive_name);
-        verify_read3_alias_binding(manifest, read_member,
-                                   /*require_digests=*/false);
-        materialize_aliased_group_output_from_memory(
-            read_member, manifest.read3_alias_source,
-            resolved_outputs[next_output++], num_thr, unzip_flag);
-      } else {
-        decompress_standard_from_memory(
-            require_member(manifest.read3_archive_name),
-            manifest.read3_archive_name, {resolved_outputs[next_output++]},
-            num_thr, unzip_flag);
-      }
-    }
-
-    if (manifest.has_index) {
-      std::vector<std::string> index_outputs = {
-          resolved_outputs[next_output++]};
-      if (manifest.has_i2) {
-        index_outputs.push_back(resolved_outputs[next_output++]);
-      }
-      decompress_standard_from_memory(
-          require_member(manifest.index_archive_name),
-          manifest.index_archive_name, index_outputs, num_thr, unzip_flag);
-    }
-
-    ProgressBar::SetGlobalInstance(nullptr);
+    decompress_grouped_bundle(input_paths, output_paths, num_thr, unzip_flag,
+                              manifest_contents.at(kBundleManifestName));
     return;
   }
 

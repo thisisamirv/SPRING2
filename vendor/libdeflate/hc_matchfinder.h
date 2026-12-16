@@ -1,4 +1,4 @@
-﻿/*
+/*
  * hc_matchfinder.h - Lempel-Ziv matchfinding with a hash table of linked lists
  *
  * Copyright 2016 Eric Biggers

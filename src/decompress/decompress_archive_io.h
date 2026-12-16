@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -113,8 +114,8 @@ private:
 std::vector<std::string>
 slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
                            const std::string &member_name,
-                           const uint64_t *file_len_thr, uint32_t num_reads,
-                           uint32_t num_reads_per_block);
+                           std::span<const uint64_t> file_len_thr,
+                           uint32_t num_reads, uint32_t num_reads_per_block);
 
 std::string make_decompress_step_log_message(const char *label,
                                              uint32_t num_reads_done,
@@ -135,8 +136,12 @@ public:
                            const compression_params &cp);
   ~reference_sequence_store() = default;
 
-  [[nodiscard]] std::string read(uint64_t start_offset,
-                                 uint32_t read_length) const;
+  struct read_request {
+    uint64_t start_offset = 0;
+    uint32_t length = 0;
+  };
+
+  [[nodiscard]] std::string read(read_request request) const;
 
 private:
   [[nodiscard]] size_t find_chunk_index(uint64_t offset) const;
@@ -161,14 +166,23 @@ decode_packed_sequence_chunk_bytes(const std::vector<char> &packed_bytes,
                                    bool bisulfite_ternary,
                                    char bisulfite_ternary_escape_base = 'C');
 
-uint64_t compute_num_reads_per_step(const uint32_t num_reads,
-                                    const uint32_t num_reads_per_block,
-                                    const int num_thr, const bool paired_end);
+struct reads_per_step_request {
+  uint32_t num_reads = 0;
+  uint32_t num_reads_per_block = 0;
+  int thread_count = 0;
+  bool paired_end = false;
+};
 
-uint32_t compute_num_reads_cur_step(const uint32_t num_reads,
-                                    const uint32_t num_reads_done,
-                                    const uint64_t num_reads_per_step,
-                                    const bool paired_end);
+struct current_step_request {
+  uint32_t num_reads = 0;
+  uint32_t num_reads_done = 0;
+  uint64_t num_reads_per_step = 0;
+  bool paired_end = false;
+};
+
+uint64_t compute_num_reads_per_step(const reads_per_step_request &request);
+
+uint32_t compute_num_reads_cur_step(const current_step_request &request);
 
 int resolve_archive_encoding_thread_count(const compression_params &cp);
 

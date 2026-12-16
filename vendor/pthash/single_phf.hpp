@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_SINGLE_PHF_HPP
+#ifndef PTHASH_SINGLE_PHF_HPP
 #define PTHASH_SINGLE_PHF_HPP
 
 /* SPRING2: single_phf with Minimal=false (no free-slot / elias-fano mapper). */

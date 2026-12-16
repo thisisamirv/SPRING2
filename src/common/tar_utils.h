@@ -5,6 +5,7 @@
 #define SPRING_TAR_UTILS_H_
 
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -51,14 +52,14 @@ public:
   void finish();
 
 private:
-  void write_raw(const void *data, size_t n);
+  void write_raw(const void *data, size_t byte_count);
   void write_padding(uint64_t payload_size);
   void write_file_entry(std::string_view archive_path, uint64_t size,
                         const std::function<void()> &write_payload);
 
   std::string *memory_out_ = nullptr;
   std::string disk_path_;
-  void *file_ = nullptr; // FILE*
+  std::fstream file_;
   bool finished_ = false;
 };
 
@@ -77,7 +78,7 @@ public:
   std::string read_payload();
   // Read up to `n` payload bytes (0 = payload exhausted). Padding is consumed
   // automatically when the payload is fully drained.
-  size_t read_payload_chunk(char *dst, size_t n);
+  size_t read_payload_chunk(char *dst, size_t byte_count);
   // Consume tar block padding after payload has been fully drained via
   // read_payload_chunk. No-op if already finished.
   void finish_payload();
@@ -85,14 +86,14 @@ public:
   void skip_payload();
 
 private:
-  size_t read_raw(char *dst, size_t n);
-  void read_exact(char *dst, size_t n);
+  size_t read_raw(char *dst, size_t byte_count);
+  void read_exact(char *dst, size_t byte_count);
   void consume_padding(uint64_t payload_size);
   bool parse_header(Entry &entry, uint64_t &payload_size);
 
   std::string_view memory_;
   size_t memory_pos_ = 0;
-  void *file_ = nullptr; // FILE*
+  std::fstream file_;
   ByteSource source_;
   uint64_t remaining_payload_ = 0;
   uint64_t entry_payload_size_ = 0;

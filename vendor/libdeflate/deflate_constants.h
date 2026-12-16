@@ -1,4 +1,4 @@
-﻿
+
 
 #ifndef LIB_DEFLATE_CONSTANTS_H
 #define LIB_DEFLATE_CONSTANTS_H

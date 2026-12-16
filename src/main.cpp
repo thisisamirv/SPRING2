@@ -1,6 +1,7 @@
-// Implements the Spring command-line entrypoint, including option parsing
-// and dispatch to compress/decompress modes.
+// DNA/archive I/O / pipeline TUs Implements the Spring command-line entrypoint,
+// including option parsing and dispatch to compress/decompress modes.
 
+#include "bounded_access.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -26,7 +28,22 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// Leaf Win32 headers are not self-contained; windows.h supplies their types.
+// The APIs used below are declared in the headers included after it.
+// NOLINTNEXTLINE(misc-include-cleaner)
 #include <windows.h>
+// Windows SDK declares SetConsoleCP here. MinGW puts it in wincon.h (pulled
+// in by windows.h) and does not ship this header.
+#if __has_include(<consoleapi2.h>)
+#include <consoleapi2.h>
+#endif
+#include <errhandlingapi.h>
+#include <processenv.h>
+// SIGBREAK is a Win32 extension from signal.h; <csignal> does not provide it.
+// NOLINTNEXTLINE(modernize-deprecated-headers)
+#include <signal.h>
+#include <winerror.h>
+#include <winnls.h>
 // Some Windows headers define min/max as macros; clear them so
 // std::min/std::max work normally.
 #ifdef min
@@ -42,11 +59,14 @@ namespace {
 constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
 // Hard ceiling for --threads; prevents accidental worker blowups.
 constexpr int kMaxNumThreads = 512;
+// Conventional shell status for Ctrl+C: 128 + SIGINT.
+constexpr int kInterruptExitCode = 130;
 
-int default_num_threads() {
+auto default_num_threads() -> int {
   const unsigned int hardware_threads = std::thread::hardware_concurrency();
-  if (hardware_threads == 0)
+  if (hardware_threads == 0) {
     return 8;
+  }
 
   const int preferred_threads = static_cast<int>(hardware_threads) - 1;
   return std::min(std::max(1, preferred_threads), 16);
@@ -89,14 +109,15 @@ struct command_line_options {
   bool unzip_flag = false;
 };
 
-int print_invalid_mode_and_exit(const std::string &options_description) {
+auto print_invalid_mode_and_exit(const std::string &options_description)
+    -> int {
   std::cout << "Exactly one of compress, decompress, or preview needs to be "
                "specified \n";
   std::cout << options_description << "\n";
   return 1;
 }
 
-std::string build_options_description() {
+auto build_options_description() -> std::string {
   std::ostringstream options;
   options
       << "Allowed options:\n\n"
@@ -212,7 +233,7 @@ std::string build_options_description() {
   return options.str();
 }
 
-std::string strip_quotes(const std::string &value) {
+auto strip_quotes(const std::string &value) -> std::string {
   if (value.size() >= 2 && ((value.front() == '"' && value.back() == '"') ||
                             (value.front() == '\'' && value.back() == '\''))) {
     return value.substr(1, value.size() - 2);
@@ -222,260 +243,448 @@ std::string strip_quotes(const std::string &value) {
 
 void require_value(const std::vector<std::string> &args, size_t index,
                    const char *option_name) {
-  if (index >= args.size())
+  if (index >= args.size()) {
     throw std::runtime_error(std::string("Missing value for ") + option_name);
+  }
 }
 
-std::vector<std::string>
-collect_option_values(const std::vector<std::string> &args, size_t &index) {
+auto collect_option_values(const std::vector<std::string> &args, size_t &index)
+    -> std::vector<std::string> {
   std::vector<std::string> values;
   // Always take the first value (caller used require_value). Paths may start
   // with '-' (e.g. -out.sp); further values stop at real option tokens.
   if (index < args.size()) {
-    values.push_back(args[index++]);
+    values.push_back(args.at(index++));
   }
-  while (index < args.size() && !spring::is_cli_option_token(args[index])) {
-    values.push_back(args[index]);
+  while (index < args.size() && !spring::is_cli_option_token(args.at(index))) {
+    values.push_back(args.at(index));
     index++;
   }
   return values;
 }
 
-bool is_verbose_level_token(const std::string &value) {
+auto is_verbose_level_token(const std::string &value) -> bool {
   return value == "info" || value == "debug";
 }
 
-spring::log_level parse_log_level(const std::string &value) {
-  if (value == "info")
+auto parse_log_level(const std::string &value) -> spring::log_level {
+  if (value == "info") {
     return spring::log_level::info;
-  if (value == "debug")
+  }
+  if (value == "debug") {
     return spring::log_level::debug;
+  }
   throw std::runtime_error("Invalid --verbose level: " + value +
                            ". Valid values are: info, debug.");
 }
 
-void parse_command_line(int argc, char **argv, command_line_options &options) {
-  const std::vector<std::string> args(argv + 1, argv + argc);
-  size_t index = 0;
+auto collect_program_arguments(int argc, char **argv)
+    -> std::vector<std::string> {
+  std::vector<std::string> args;
+  if (argc <= 1 || argv == nullptr) {
+    return args;
+  }
+  const std::span<char *> argv_span(argv, static_cast<std::size_t>(argc));
+  args.reserve(argv_span.size() - 1);
+  for (std::size_t arg_index = 1; arg_index < argv_span.size(); ++arg_index) {
+    args.emplace_back(spring::at(argv_span, arg_index));
+  }
+  return args;
+}
 
-  while (index < args.size()) {
-    const std::string &arg = args[index++];
+auto matches_option(const std::string &arg, const char *short_name,
+                    const char *long_name) -> bool {
+  return arg == short_name || arg == long_name;
+}
 
-    if (arg == "-h" || arg == "--help") {
-      options.help_flag = true;
-    } else if (arg == "-V" || arg == "--version") {
-      options.version_flag = true;
-    } else if (arg == "-p" || arg == "--preview") {
-      options.preview_flag = true;
-    } else if (arg == "-c" || arg == "--compress") {
-      options.compress_flag = true;
-    } else if (arg == "-d" || arg == "--decompress") {
-      options.decompress_flag = true;
-    } else if (arg == "-s" || arg == "--strip") {
-      require_value(args, index, "--strip");
-      const std::string strip_options = args[index++];
-      if (strip_options.empty()) {
-        throw std::runtime_error("--strip requires a non-empty value. Valid "
-                                 "characters are: i, o, q.");
-      }
-      for (const char c : strip_options) {
-        switch (c) {
-        case 'i':
-          options.no_ids_flag = true;
-          break;
-        case 'o':
-          options.pairing_only_flag = true;
-          break;
-        case 'q':
-          options.no_quality_flag = true;
-          break;
-        default:
-          throw std::runtime_error("Invalid character '" + std::string(1, c) +
-                                   "' in --strip. Valid are: i, o, q.");
-        }
-      }
-    } else if (arg == "-t" || arg == "--threads") {
-      require_value(args, index, "--threads");
-      if (options.num_threads_was_explicit) {
-        throw std::runtime_error("--threads/-t can only be specified once.");
-      }
-      options.num_threads = spring::parse_int_or_throw(
-          args[index++], "Invalid number of threads.");
-      options.num_threads_was_explicit = true;
-    } else if (arg == "-m" || arg == "--memory") {
-      require_value(args, index, "--memory");
-      if (options.memory_cap_was_explicit) {
-        throw std::runtime_error("--memory/-m can only be specified once.");
-      }
-      options.memory_cap_gb =
-          spring::parse_double_or_throw(args[index++], "Invalid memory cap.");
-      options.memory_cap_was_explicit = true;
-    } else if (arg == "-r" || arg == "--compression-route") {
-      require_value(args, index, "--compression-route");
-      if (options.compression_route_was_explicit) {
-        throw std::runtime_error(
-            "--compression-route/-r can only be specified once.");
-      }
-      const std::string route = strip_quotes(args[index++]);
-      if (route == "auto") {
-        options.compression_route = spring::CompressionStorageRoute::automatic;
-      } else if (route == "memory") {
-        options.compression_route = spring::CompressionStorageRoute::memory;
-      } else if (route == "disk") {
-        options.compression_route = spring::CompressionStorageRoute::disk;
-      } else {
-        throw std::runtime_error(
-            "Invalid --compression-route/-r value: " + route +
-            ". Valid values are: auto, memory, disk.");
-      }
-      options.compression_route_was_explicit = true;
-    } else if (arg == "-w" || arg == "--tmp-dir") {
-      require_value(args, index, "--tmp-dir");
-      if (!options.temp_dir.empty()) {
-        throw std::runtime_error("--tmp-dir/-w can only be specified once.");
-      }
-      options.temp_dir = strip_quotes(args[index++]);
-      if (options.temp_dir.empty()) {
-        throw std::runtime_error("--tmp-dir/-w requires a non-empty path.");
-      }
-    } else if (arg == "-l" || arg == "--level") {
-      require_value(args, index, "--level");
-      if (options.compression_level_was_explicit) {
-        throw std::runtime_error("--level/-l can only be specified once.");
-      }
-      options.compression_level = spring::parse_int_or_throw(
-          args[index++], "Invalid compression level.");
-      if (options.compression_level < 1 || options.compression_level > 9)
-        throw std::runtime_error("Compression level must be between 1 and 9.");
-      options.compression_level_was_explicit = true;
-    } else if (arg == "-R1" || arg == "--R1") {
-      require_value(args, index, "--R1");
-      if (!options.r1_path.empty())
-        throw std::runtime_error("--R1 can only be specified once.");
-      options.r1_path = strip_quotes(args[index++]);
-    } else if (arg == "-R2" || arg == "--R2") {
-      require_value(args, index, "--R2");
-      if (!options.r2_path.empty())
-        throw std::runtime_error("--R2 can only be specified once.");
-      options.r2_path = strip_quotes(args[index++]);
-    } else if (arg == "-R3" || arg == "--R3") {
-      require_value(args, index, "--R3");
-      if (!options.r3_path.empty())
-        throw std::runtime_error("--R3 can only be specified once.");
-      options.r3_path = strip_quotes(args[index++]);
-    } else if (arg == "-I1" || arg == "--I1") {
-      require_value(args, index, "--I1");
-      if (!options.i1_path.empty())
-        throw std::runtime_error("--I1 can only be specified once.");
-      options.i1_path = strip_quotes(args[index++]);
-    } else if (arg == "-I2" || arg == "--I2") {
-      require_value(args, index, "--I2");
-      if (!options.i2_path.empty())
-        throw std::runtime_error("--I2 can only be specified once.");
-      options.i2_path = strip_quotes(args[index++]);
-    } else if (arg == "-i" || arg == "--input") {
-      require_value(args, index, "--input");
-      const std::vector<std::string> values =
-          collect_option_values(args, index);
-      if (values.empty())
-        throw std::runtime_error("--input requires at least 1 value.");
-      for (const std::string &value : values) {
-        options.input_paths.push_back(strip_quotes(value));
-      }
-    } else if (arg == "-o" || arg == "--output") {
-      require_value(args, index, "--output");
-      const std::vector<std::string> values =
-          collect_option_values(args, index);
-      if (values.empty())
-        throw std::runtime_error("--output requires at least 1 value.");
-      for (const std::string &value : values) {
-        options.output_paths.push_back(strip_quotes(value));
-      }
-    } else if (arg == "-q" || arg == "--qmod") {
-      // Fixed arity per mode so a following path is not swallowed:
-      // lossless / ill_bin take only the mode token; binary takes thr high low.
-      require_value(args, index, "--qmod");
-      if (!options.quality_options.empty()) {
-        throw std::runtime_error("--qmod/-q can only be specified once.");
-      }
-      if (spring::is_cli_option_token(args[index])) {
-        throw std::runtime_error(
-            "--qmod requires a mode: lossless, ill_bin, or binary.");
-      }
-      const std::string mode = args[index++];
-      if (mode == "qvz") {
-        throw std::runtime_error(
-            "QVZ lossy compression is no longer supported. Use ill_bin or "
-            "binary quality modes instead.");
-      }
-      options.quality_options = {mode};
-      if (mode == "lossless" || mode == "ill_bin") {
-        // No further arguments.
-      } else if (mode == "binary") {
-        for (const char *name : {"threshold", "high", "low"}) {
-          if (index >= args.size() ||
-              spring::is_cli_option_token(args[index])) {
-            throw std::runtime_error(
-                std::string("--qmod binary requires three integers: thr high "
-                            "low (missing ") +
-                name + ").");
-          }
-          options.quality_options.push_back(args[index++]);
-        }
-      } else {
-        throw std::runtime_error(
-            "Invalid --qmod mode: " + mode +
-            ". Valid modes are: lossless, ill_bin, binary.");
-      }
-    } else if (arg == "-n" || arg == "--note") {
-      require_value(args, index, "--note");
-      options.note = strip_quotes(args[index++]);
-    } else if (arg == "-y" || arg == "--assay") {
-      require_value(args, index, "--assay");
-      if (options.assay_was_explicit) {
-        throw std::runtime_error("--assay/-y can only be specified once.");
-      }
-      options.assay = strip_quotes(args[index++]);
-      const std::vector<std::string> valid_assays = {
-          "auto",      "dna",    "rna",     "atac",
-          "bisulfite", "sc-rna", "sc-atac", "sc-bisulfite"};
-      if (std::ranges::find(valid_assays, options.assay) ==
-          valid_assays.end()) {
-        throw std::runtime_error("Invalid --assay value: " + options.assay +
-                                 ". Valid choices: auto, dna, rna, atac, "
-                                 "bisulfite, sc-rna, sc-atac, sc-bisulfite.");
-      }
-      options.assay_was_explicit = true;
-    } else if (arg == "-b" || arg == "--cb-len") {
-      require_value(args, index, "--cb-len");
-      if (options.cb_len_was_explicit) {
-        throw std::runtime_error("--cb-len/-b can only be specified once.");
-      }
-      const int raw = spring::parse_int_or_throw(
-          strip_quotes(args[index++]),
-          "Invalid --cb-len value. Expected an integer between 1 and 64.");
-      if (raw < 1 || raw > 64)
-        throw std::runtime_error("--cb-len must be between 1 and 64.");
-      options.cb_len = static_cast<uint32_t>(raw);
-      options.cb_len_was_explicit = true;
-    } else if (arg == "-v" || arg == "--verbose") {
-      // Optional level arg: only consume the next token when it is a known
-      // level. Otherwise leave it as a positional path so
-      // `spring -d -v sample.sp` still treats sample.sp as the archive.
-      options.log_level = spring::log_level::info;
-      if (index < args.size() && !spring::is_cli_option_token(args[index]) &&
-          is_verbose_level_token(args[index])) {
-        options.log_level = parse_log_level(args[index++]);
-      }
-    } else if (arg == "-a" || arg == "--audit") {
-      options.audit_flag = true;
-    } else if (arg == "-u" || arg == "--unzip") {
-      options.unzip_flag = true;
-    } else if (!arg.empty() && arg[0] != '-') {
-      options.input_paths.push_back(strip_quotes(arg));
-    } else {
-      throw std::runtime_error(std::string("Unknown option: ") + arg);
+void assign_unique_string(std::string &slot, const std::string &value,
+                          const char *once_message) {
+  if (!slot.empty()) {
+    throw std::runtime_error(once_message);
+  }
+  slot = value;
+}
+
+auto parse_switch_flags(const std::string &arg, command_line_options &options)
+    -> bool {
+  if (matches_option(arg, "-h", "--help")) {
+    options.help_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-V", "--version")) {
+    options.version_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-p", "--preview")) {
+    options.preview_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-c", "--compress")) {
+    options.compress_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-d", "--decompress")) {
+    options.decompress_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-a", "--audit")) {
+    options.audit_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-u", "--unzip")) {
+    options.unzip_flag = true;
+    return true;
+  }
+  return false;
+}
+
+auto parse_strip_option(const std::string &arg,
+                        const std::vector<std::string> &args, size_t &index,
+                        command_line_options &options) -> bool {
+  if (!matches_option(arg, "-s", "--strip")) {
+    return false;
+  }
+  require_value(args, index, "--strip");
+  const std::string &strip_options = args.at(index++);
+  if (strip_options.empty()) {
+    throw std::runtime_error("--strip requires a non-empty value. Valid "
+                             "characters are: i, o, q.");
+  }
+  for (const char strip_char : strip_options) {
+    switch (strip_char) {
+    case 'i':
+      options.no_ids_flag = true;
+      break;
+    case 'o':
+      options.pairing_only_flag = true;
+      break;
+    case 'q':
+      options.no_quality_flag = true;
+      break;
+    default:
+      throw std::runtime_error("Invalid character '" +
+                               std::string(1, strip_char) +
+                               "' in --strip. Valid are: i, o, q.");
     }
+  }
+  return true;
+}
+
+auto parse_thread_option(const std::string &arg,
+                         const std::vector<std::string> &args, size_t &index,
+                         command_line_options &options) -> bool {
+  if (!matches_option(arg, "-t", "--threads")) {
+    return false;
+  }
+  require_value(args, index, "--threads");
+  if (options.num_threads_was_explicit) {
+    throw std::runtime_error("--threads/-t can only be specified once.");
+  }
+  options.num_threads = spring::parse_int_or_throw(
+      args.at(index++), "Invalid number of threads.");
+  options.num_threads_was_explicit = true;
+  return true;
+}
+
+auto parse_memory_option(const std::string &arg,
+                         const std::vector<std::string> &args, size_t &index,
+                         command_line_options &options) -> bool {
+  if (!matches_option(arg, "-m", "--memory")) {
+    return false;
+  }
+  require_value(args, index, "--memory");
+  if (options.memory_cap_was_explicit) {
+    throw std::runtime_error("--memory/-m can only be specified once.");
+  }
+  options.memory_cap_gb =
+      spring::parse_double_or_throw(args.at(index++), "Invalid memory cap.");
+  options.memory_cap_was_explicit = true;
+  return true;
+}
+
+auto parse_route_option(const std::string &arg,
+                        const std::vector<std::string> &args, size_t &index,
+                        command_line_options &options) -> bool {
+  if (!matches_option(arg, "-r", "--compression-route")) {
+    return false;
+  }
+  require_value(args, index, "--compression-route");
+  if (options.compression_route_was_explicit) {
+    throw std::runtime_error(
+        "--compression-route/-r can only be specified once.");
+  }
+  const std::string route = strip_quotes(args.at(index++));
+  if (route == "auto") {
+    options.compression_route = spring::CompressionStorageRoute::automatic;
+  } else if (route == "memory") {
+    options.compression_route = spring::CompressionStorageRoute::memory;
+  } else if (route == "disk") {
+    options.compression_route = spring::CompressionStorageRoute::disk;
+  } else {
+    throw std::runtime_error("Invalid --compression-route/-r value: " + route +
+                             ". Valid values are: auto, memory, disk.");
+  }
+  options.compression_route_was_explicit = true;
+  return true;
+}
+
+auto parse_temp_dir_option(const std::string &arg,
+                           const std::vector<std::string> &args, size_t &index,
+                           command_line_options &options) -> bool {
+  if (!matches_option(arg, "-w", "--tmp-dir")) {
+    return false;
+  }
+  require_value(args, index, "--tmp-dir");
+  if (!options.temp_dir.empty()) {
+    throw std::runtime_error("--tmp-dir/-w can only be specified once.");
+  }
+  options.temp_dir = strip_quotes(args.at(index++));
+  if (options.temp_dir.empty()) {
+    throw std::runtime_error("--tmp-dir/-w requires a non-empty path.");
+  }
+  return true;
+}
+
+auto parse_level_option(const std::string &arg,
+                        const std::vector<std::string> &args, size_t &index,
+                        command_line_options &options) -> bool {
+  if (!matches_option(arg, "-l", "--level")) {
+    return false;
+  }
+  require_value(args, index, "--level");
+  if (options.compression_level_was_explicit) {
+    throw std::runtime_error("--level/-l can only be specified once.");
+  }
+  options.compression_level = spring::parse_int_or_throw(
+      args.at(index++), "Invalid compression level.");
+  if (options.compression_level < 1 || options.compression_level > 9) {
+    throw std::runtime_error("Compression level must be between 1 and 9.");
+  }
+  options.compression_level_was_explicit = true;
+  return true;
+}
+
+auto parse_lane_path_option(const std::string &arg,
+                            const std::vector<std::string> &args, size_t &index,
+                            command_line_options &options) -> bool {
+  if (matches_option(arg, "-R1", "--R1")) {
+    require_value(args, index, "--R1");
+    assign_unique_string(options.r1_path, strip_quotes(args.at(index++)),
+                         "--R1 can only be specified once.");
+    return true;
+  }
+  if (matches_option(arg, "-R2", "--R2")) {
+    require_value(args, index, "--R2");
+    assign_unique_string(options.r2_path, strip_quotes(args.at(index++)),
+                         "--R2 can only be specified once.");
+    return true;
+  }
+  if (matches_option(arg, "-R3", "--R3")) {
+    require_value(args, index, "--R3");
+    assign_unique_string(options.r3_path, strip_quotes(args.at(index++)),
+                         "--R3 can only be specified once.");
+    return true;
+  }
+  if (matches_option(arg, "-I1", "--I1")) {
+    require_value(args, index, "--I1");
+    assign_unique_string(options.i1_path, strip_quotes(args.at(index++)),
+                         "--I1 can only be specified once.");
+    return true;
+  }
+  if (matches_option(arg, "-I2", "--I2")) {
+    require_value(args, index, "--I2");
+    assign_unique_string(options.i2_path, strip_quotes(args.at(index++)),
+                         "--I2 can only be specified once.");
+    return true;
+  }
+  return false;
+}
+
+auto append_quoted_values(std::vector<std::string> &destination,
+                          const std::vector<std::string> &values) -> void {
+  for (const std::string &value : values) {
+    destination.push_back(strip_quotes(value));
+  }
+}
+
+auto parse_input_option(const std::string &arg,
+                        const std::vector<std::string> &args, size_t &index,
+                        command_line_options &options) -> bool {
+  if (!matches_option(arg, "-i", "--input")) {
+    return false;
+  }
+  require_value(args, index, "--input");
+  const std::vector<std::string> values = collect_option_values(args, index);
+  if (values.empty()) {
+    throw std::runtime_error("--input requires at least 1 value.");
+  }
+  append_quoted_values(options.input_paths, values);
+  return true;
+}
+
+auto parse_output_option(const std::string &arg,
+                         const std::vector<std::string> &args, size_t &index,
+                         command_line_options &options) -> bool {
+  if (!matches_option(arg, "-o", "--output")) {
+    return false;
+  }
+  require_value(args, index, "--output");
+  const std::vector<std::string> values = collect_option_values(args, index);
+  if (values.empty()) {
+    throw std::runtime_error("--output requires at least 1 value.");
+  }
+  append_quoted_values(options.output_paths, values);
+  return true;
+}
+
+auto parse_qmod_option(const std::string &arg,
+                       const std::vector<std::string> &args, size_t &index,
+                       command_line_options &options) -> bool {
+  // Fixed arity per mode so a following path is not swallowed:
+  // lossless / ill_bin take only the mode token; binary takes thr high low.
+  if (!matches_option(arg, "-q", "--qmod")) {
+    return false;
+  }
+  require_value(args, index, "--qmod");
+  if (!options.quality_options.empty()) {
+    throw std::runtime_error("--qmod/-q can only be specified once.");
+  }
+  if (spring::is_cli_option_token(args.at(index))) {
+    throw std::runtime_error(
+        "--qmod requires a mode: lossless, ill_bin, or binary.");
+  }
+  const std::string &mode = args.at(index++);
+  if (mode == "qvz") {
+    throw std::runtime_error(
+        "QVZ lossy compression is no longer supported. Use ill_bin or "
+        "binary quality modes instead.");
+  }
+  options.quality_options = {mode};
+  if (mode == "lossless" || mode == "ill_bin") {
+    return true;
+  }
+  if (mode != "binary") {
+    throw std::runtime_error("Invalid --qmod mode: " + mode +
+                             ". Valid modes are: lossless, ill_bin, binary.");
+  }
+  for (const char *name : {"threshold", "high", "low"}) {
+    if (index >= args.size() || spring::is_cli_option_token(args.at(index))) {
+      throw std::runtime_error(
+          std::string("--qmod binary requires three integers: thr high "
+                      "low (missing ") +
+          name + ").");
+    }
+    options.quality_options.push_back(args.at(index++));
+  }
+  return true;
+}
+
+auto parse_note_option(const std::string &arg,
+                       const std::vector<std::string> &args, size_t &index,
+                       command_line_options &options) -> bool {
+  if (!matches_option(arg, "-n", "--note")) {
+    return false;
+  }
+  require_value(args, index, "--note");
+  options.note = strip_quotes(args.at(index++));
+  return true;
+}
+
+auto parse_assay_option(const std::string &arg,
+                        const std::vector<std::string> &args, size_t &index,
+                        command_line_options &options) -> bool {
+  if (!matches_option(arg, "-y", "--assay")) {
+    return false;
+  }
+  require_value(args, index, "--assay");
+  if (options.assay_was_explicit) {
+    throw std::runtime_error("--assay/-y can only be specified once.");
+  }
+  options.assay = strip_quotes(args.at(index++));
+  const std::vector<std::string> valid_assays = {
+      "auto",      "dna",    "rna",     "atac",
+      "bisulfite", "sc-rna", "sc-atac", "sc-bisulfite",
+  };
+  if (std::ranges::find(valid_assays, options.assay) == valid_assays.end()) {
+    throw std::runtime_error("Invalid --assay value: " + options.assay +
+                             ". Valid choices: auto, dna, rna, atac, "
+                             "bisulfite, sc-rna, sc-atac, sc-bisulfite.");
+  }
+  options.assay_was_explicit = true;
+  return true;
+}
+
+auto parse_cb_len_option(const std::string &arg,
+                         const std::vector<std::string> &args, size_t &index,
+                         command_line_options &options) -> bool {
+  if (!matches_option(arg, "-b", "--cb-len")) {
+    return false;
+  }
+  require_value(args, index, "--cb-len");
+  if (options.cb_len_was_explicit) {
+    throw std::runtime_error("--cb-len/-b can only be specified once.");
+  }
+  const int raw = spring::parse_int_or_throw(
+      strip_quotes(args.at(index++)),
+      "Invalid --cb-len value. Expected an integer between 1 and 64.");
+  if (raw < 1 || raw > 64) {
+    throw std::runtime_error("--cb-len must be between 1 and 64.");
+  }
+  options.cb_len = static_cast<uint32_t>(raw);
+  options.cb_len_was_explicit = true;
+  return true;
+}
+
+auto parse_verbose_option(const std::string &arg,
+                          const std::vector<std::string> &args, size_t &index,
+                          command_line_options &options) -> bool {
+  // Optional level arg: only consume the next token when it is a known
+  // level. Otherwise leave it as a positional path so
+  // `spring -d -v sample.sp` still treats sample.sp as the archive.
+  if (!matches_option(arg, "-v", "--verbose")) {
+    return false;
+  }
+  options.log_level = spring::log_level::info;
+  if (index < args.size() && !spring::is_cli_option_token(args.at(index)) &&
+      is_verbose_level_token(args.at(index))) {
+    options.log_level = parse_log_level(args.at(index++));
+  }
+  return true;
+}
+
+void apply_command_line_argument(const std::string &arg,
+                                 const std::vector<std::string> &args,
+                                 size_t &index, command_line_options &options) {
+  if (parse_switch_flags(arg, options) ||
+      parse_strip_option(arg, args, index, options) ||
+      parse_thread_option(arg, args, index, options) ||
+      parse_memory_option(arg, args, index, options) ||
+      parse_route_option(arg, args, index, options) ||
+      parse_temp_dir_option(arg, args, index, options) ||
+      parse_level_option(arg, args, index, options) ||
+      parse_lane_path_option(arg, args, index, options) ||
+      parse_input_option(arg, args, index, options) ||
+      parse_output_option(arg, args, index, options) ||
+      parse_qmod_option(arg, args, index, options) ||
+      parse_note_option(arg, args, index, options) ||
+      parse_assay_option(arg, args, index, options) ||
+      parse_cb_len_option(arg, args, index, options) ||
+      parse_verbose_option(arg, args, index, options)) {
+    return;
+  }
+  if (!arg.empty() && arg.at(0) != '-') {
+    options.input_paths.push_back(strip_quotes(arg));
+    return;
+  }
+  throw std::runtime_error(std::string("Unknown option: ") + arg);
+}
+
+void parse_command_line(int argc, char **argv, command_line_options &options) {
+  const std::vector<std::string> args = collect_program_arguments(argc, argv);
+  size_t index = 0;
+  while (index < args.size()) {
+    const std::string &arg = args.at(index++);
+    apply_command_line_argument(arg, args, index, options);
   }
 
   if (options.decompress_flag && !options.compress_flag &&
@@ -484,18 +693,18 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
   }
 }
 
-bool has_exactly_one_mode(const command_line_options &options) {
+auto has_exactly_one_mode(const command_line_options &options) -> bool {
   const int mode_count = static_cast<int>(options.compress_flag) +
                          static_cast<int>(options.decompress_flag) +
                          static_cast<int>(options.preview_flag);
   return mode_count == 1;
 }
 
-bool has_valid_thread_count(const command_line_options &options) {
+auto has_valid_thread_count(const command_line_options &options) -> bool {
   return options.num_threads > 0 && options.num_threads <= kMaxNumThreads;
 }
 
-bool has_valid_memory_cap(const command_line_options &options) {
+auto has_valid_memory_cap(const command_line_options &options) -> bool {
   return std::isfinite(options.memory_cap_gb) && options.memory_cap_gb >= 0.0;
 }
 
@@ -701,7 +910,7 @@ void validate_io_parameters(const command_line_options &options) {
   // Validate compression input count: supports 1 to 5 files depending
   // on whether index reads are provided.
   if (options.compress_flag &&
-      (options.input_paths.size() < 1 || options.input_paths.size() > 5)) {
+      (options.input_paths.empty() || options.input_paths.size() > 5)) {
     throw std::runtime_error(
         "Compression accepts between 1 and 5 input files, but " +
         std::to_string(options.input_paths.size()) + " provided.");
@@ -728,9 +937,10 @@ void validate_io_parameters(const command_line_options &options) {
   }
 }
 
-int max_threads_for_memory_cap_gb(const double memory_cap_gb) {
-  if (!(memory_cap_gb > 0.0) || !std::isfinite(memory_cap_gb))
+auto max_threads_for_memory_cap_gb(const double memory_cap_gb) -> int {
+  if (!(memory_cap_gb > 0.0) || !std::isfinite(memory_cap_gb)) {
     return 0;
+  }
 
   const double capped_threads =
       std::floor(memory_cap_gb / kApproxMemoryCapPerThreadGiB);
@@ -745,8 +955,9 @@ void apply_memory_cap(command_line_options &options) {
   const int memory_capped_threads =
       max_threads_for_memory_cap_gb(options.memory_cap_gb);
   if (memory_capped_threads == 0 ||
-      options.num_threads <= memory_capped_threads)
+      options.num_threads <= memory_capped_threads) {
     return;
+  }
 
   if (options.num_threads_was_explicit) {
     std::cout << "Memory cap detected; reducing requested thread count from "
@@ -760,7 +971,7 @@ void apply_memory_cap(command_line_options &options) {
   options.num_threads = memory_capped_threads;
 }
 
-int print_unexpected_error_and_exit(const std::string &error_message) {
+auto print_unexpected_error_and_exit(const std::string &error_message) -> int {
   std::cout << error_message << "\n";
   return 1;
 }
@@ -811,8 +1022,9 @@ void run_requested_mode(const command_line_options &options) {
 }
 
 void log_options_for_debugging(const command_line_options &options) {
-  if (!spring::Logger::is_debug_enabled())
+  if (!spring::Logger::is_debug_enabled()) {
     return;
+  }
 
   SPRING_LOG_DEBUG("CLI mode: " + std::string(options.compress_flag ? "compress"
                                               : options.decompress_flag
@@ -848,17 +1060,18 @@ void log_options_for_debugging(const command_line_options &options) {
       ", outputs=" + std::to_string(options.output_paths.size()));
 }
 
-int print_interrupt_and_exit() {
+auto print_interrupt_and_exit() -> int {
   std::cerr << "Interrupted.\n";
-  return 130; // conventional 128 + SIGINT
+  return kInterruptExitCode;
 }
 
-int handle_run_exception(const std::exception &e) {
+auto handle_run_exception(const std::exception &error) -> int {
   if (spring::interrupt_requested()) {
     return print_interrupt_and_exit();
   }
   return print_unexpected_error_and_exit(
-      std::string("Program terminated unexpectedly with error: ") + e.what());
+      std::string("Program terminated unexpectedly with error: ") +
+      error.what());
 }
 
 // Async-signal-safe: only touch an atomic flag. A second Ctrl+C restores the
@@ -872,9 +1085,7 @@ void signal_handler(int signum) {
   spring::request_interrupt();
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
+auto run_command_line(int argc, char **argv) -> int {
   if (argc <= 0 || argv == nullptr) {
     std::cerr << "Invalid argument vector.\n";
     return 1;
@@ -927,12 +1138,14 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (options.version_flag) {
-    std::cout << "spring2 version " << spring::VERSION << "\n";
+    std::cout << "spring2 version "
+              << static_cast<const char *>(spring::VERSION) << "\n";
     return 0;
   }
 
-  if (!has_exactly_one_mode(options))
+  if (!has_exactly_one_mode(options)) {
     return print_invalid_mode_and_exit(options_description);
+  }
 
   if (!has_valid_thread_count(options)) {
     std::cout << "Number of threads must be between 1 and " << kMaxNumThreads
@@ -999,4 +1212,27 @@ int main(int argc, char **argv) {
     return print_unexpected_error_and_exit("Program terminated unexpectedly");
   }
   return 0;
+}
+
+} // namespace
+
+auto main(int argc, char **argv) -> int {
+  try {
+    return run_command_line(argc, argv);
+  } catch (const std::exception &e) {
+    try {
+      return handle_run_exception(e);
+    } catch (...) {
+      return 1;
+    }
+  } catch (...) {
+    try {
+      if (spring::interrupt_requested()) {
+        return print_interrupt_and_exit();
+      }
+      return print_unexpected_error_and_exit("Program terminated unexpectedly");
+    } catch (...) {
+      return 1;
+    }
+  }
 }

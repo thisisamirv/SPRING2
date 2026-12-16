@@ -1,32 +1,53 @@
-// Provides cross-platform, console-based progress reporting and ETA estimation
-// during compression and decompression stages.
+// Provides cross-platform, console-based
+// progress reporting and ETA estimation during compression and decompression
+// stages.
 
 #include "progress.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <exception>
 #include <iomanip>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
+#include <string>
 
 namespace spring {
 
 namespace {
-log_level g_log_level = log_level::quiet;
-std::atomic<ProgressBar *> g_global_progress_bar{nullptr};
-std::atomic<bool> g_interrupt_requested{false};
+auto log_level_state() -> log_level & {
+  static log_level level = log_level::quiet;
+  return level;
+}
+
+auto global_progress_bar() -> std::atomic<ProgressBar *> & {
+  static std::atomic<ProgressBar *> bar{nullptr};
+  return bar;
+}
+
+auto interrupt_flag() -> std::atomic<bool> & {
+  static std::atomic<bool> flag{false};
+  return flag;
+}
+
+constexpr float kProgressRenderStep = 0.01F;
+constexpr int kProgressBarWidth = 40;
+constexpr int kProgressLabelWidth = 20;
+constexpr double kProgressPercentScale = 100.0;
 } // namespace
 
 void request_interrupt() noexcept {
-  g_interrupt_requested.store(true, std::memory_order_relaxed);
+  interrupt_flag().store(true, std::memory_order_relaxed);
 }
 
-bool interrupt_requested() noexcept {
-  return g_interrupt_requested.load(std::memory_order_relaxed);
+auto interrupt_requested() noexcept -> bool {
+  return interrupt_flag().load(std::memory_order_relaxed);
 }
 
 void clear_interrupt() noexcept {
-  g_interrupt_requested.store(false, std::memory_order_relaxed);
+  interrupt_flag().store(false, std::memory_order_relaxed);
 }
 
 void throw_if_interrupted() {
@@ -35,33 +56,35 @@ void throw_if_interrupted() {
   }
 }
 
-void Logger::set_level(log_level level) { g_log_level = level; }
+void Logger::set_level(log_level level) { log_level_state() = level; }
 
-bool Logger::is_info_enabled() {
-  return static_cast<int>(g_log_level) >= static_cast<int>(log_level::info);
+auto Logger::is_info_enabled() -> bool {
+  return static_cast<int>(log_level_state()) >=
+         static_cast<int>(log_level::info);
 }
 
-bool Logger::is_debug_enabled() {
-  return static_cast<int>(g_log_level) >= static_cast<int>(log_level::debug);
+auto Logger::is_debug_enabled() -> bool {
+  return static_cast<int>(log_level_state()) >=
+         static_cast<int>(log_level::debug);
 }
 
-ProgressBar *ProgressBar::GlobalInstance() {
-  return g_global_progress_bar.load(std::memory_order_acquire);
+auto ProgressBar::GlobalInstance() -> ProgressBar * {
+  return global_progress_bar().load(std::memory_order_acquire);
 }
 
 void ProgressBar::SetGlobalInstance(ProgressBar *instance) {
-  g_global_progress_bar.store(instance, std::memory_order_release);
+  global_progress_bar().store(instance, std::memory_order_release);
 }
 
 void Logger::log_info(const std::string &msg) {
   if (is_info_enabled()) {
-    std::cout << msg << std::endl;
+    std::cout << msg << '\n' << std::flush;
   }
 }
 
 void Logger::log_debug(const std::string &msg) {
   if (is_debug_enabled()) {
-    std::cout << "[DEBUG] " << msg << std::endl;
+    std::cout << "[DEBUG] " << msg << '\n' << std::flush;
   }
 }
 
@@ -71,12 +94,12 @@ void Logger::log_warning(const std::string &msg) {
   if (!is_info_enabled()) {
     return;
   }
-  std::cout << "WARNING: " << msg << std::endl;
+  std::cout << "WARNING: " << msg << '\n' << std::flush;
 }
 
 void Logger::log_error(const std::string &msg) {
   // Errors are always logged to cerr
-  std::cerr << msg << std::endl;
+  std::cerr << msg << '\n' << std::flush;
 }
 
 ProgressBar::ProgressBar(bool enabled) : enabled_(enabled) {
@@ -87,34 +110,39 @@ ProgressBar::ProgressBar(bool enabled) : enabled_(enabled) {
 }
 
 ProgressBar::~ProgressBar() {
-  if (GlobalInstance() == this) {
-    SetGlobalInstance(nullptr);
-  }
+  try {
+    if (GlobalInstance() == this) {
+      SetGlobalInstance(nullptr);
+    }
 
-  if (enabled_ && !Logger::is_info_enabled()) {
-    finalize();
+    if (enabled_ && !Logger::is_info_enabled()) {
+      finalize();
+    }
+  } catch (const std::exception &error) {
+    // iostream and mutex failures must not escape a destructor.
+    (void)error.what();
   }
 }
 
-void ProgressBar::set_stage(const std::string &label, float start_pct,
-                            float end_pct) {
-  std::scoped_lock<std::mutex> lock(mutex_);
+void ProgressBar::set_stage(const std::string &label, stage_range stage) {
+  const std::scoped_lock<std::mutex> lock(mutex_);
   current_label_ = label;
-  stage_start_ = start_pct;
-  stage_end_ = end_pct;
+  stage_start_ = stage.start_pct;
+  stage_end_ = stage.end_pct;
 }
 
 void ProgressBar::update(float stage_progress) {
-  if (!enabled_ || Logger::is_info_enabled())
+  if (!enabled_ || Logger::is_info_enabled()) {
     return;
+  }
 
-  std::scoped_lock<std::mutex> lock(mutex_);
+  const std::scoped_lock<std::mutex> lock(mutex_);
   const float clamped_stage_progress = std::clamp(stage_progress, 0.0F, 1.0F);
-  float global_pct =
+  const float global_pct =
       stage_start_ + (clamped_stage_progress * (stage_end_ - stage_start_));
 
   // Throttle rendering to 1% increments or significant changes
-  if (std::abs(global_pct - last_rendered_pct_) >= 0.01F ||
+  if (std::abs(global_pct - last_rendered_pct_) >= kProgressRenderStep ||
       global_pct >= 1.0F) {
     render(global_pct);
     last_rendered_pct_ = global_pct;
@@ -122,32 +150,36 @@ void ProgressBar::update(float stage_progress) {
 }
 
 void ProgressBar::finalize() {
-  if (!enabled_ || Logger::is_info_enabled())
+  if (!enabled_ || Logger::is_info_enabled()) {
     return;
+  }
 
-  std::scoped_lock<std::mutex> lock(mutex_);
-  if (finalized_)
+  const std::scoped_lock<std::mutex> lock(mutex_);
+  if (finalized_) {
     return;
+  }
 
   render(1.0F);
-  std::cout << std::endl;
+  std::cout << '\n' << std::flush;
   finalized_ = true;
 }
 
 void ProgressBar::render(float global_progress) {
-  const int bar_width = 40;
-  int pos = static_cast<int>(bar_width * global_progress);
+  const int pos = static_cast<int>(kProgressBarWidth * global_progress);
 
-  std::cout << "\r" << std::left << std::setw(20) << current_label_ << " [";
-  for (int i = 0; i < bar_width; ++i) {
-    if (i < pos)
+  std::cout << "\r" << std::left << std::setw(kProgressLabelWidth)
+            << current_label_ << " [";
+  for (int i = 0; i < kProgressBarWidth; ++i) {
+    if (i < pos) {
       std::cout << "=";
-    else if (i == pos)
+    } else if (i == pos) {
       std::cout << ">";
-    else
+    } else {
       std::cout << " ";
+    }
   }
-  std::cout << "] " << int(global_progress * 100.0) << "%" << std::flush;
+  std::cout << "] " << static_cast<int>(global_progress * kProgressPercentScale)
+            << "%" << std::flush;
 }
 
 } // namespace spring

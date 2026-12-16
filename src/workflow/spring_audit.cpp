@@ -2,86 +2,129 @@
 // workflow helpers.
 
 #include "archive_integrity.h"
+#include "archive_record_reconstruction.h"
+#include "bounded_access.h"
+#include "common/bundle_manifest.h"
+#include "fs_utils.h"
+#include "integrity_utils.h"
+#include "params.h"
+#include "progress.h"
 #include "workflow_internal.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <iostream>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 
 namespace spring {
 
 namespace {
 
-digest_verification_result
-verify_sink_digests(const NullDecompressionSink &sink,
-                    const compression_params &cp) {
+struct reconstructed_stream_digests {
+  std::array<std::uint32_t, 2> sequence{};
+  std::array<std::uint32_t, 2> quality{};
+  std::array<std::uint32_t, 2> id{};
+};
+
+auto copy_digest_array(std::span<const std::uint32_t, 2> values)
+    -> std::array<std::uint32_t, 2> {
+  return {spring::at(values, 0), spring::at(values, 1)};
+}
+
+void fill_reconstructed_digests(const NullDecompressionSink &sink,
+                                reconstructed_stream_digests &digests) {
+  sink.get_digests(digests.sequence.data(), digests.quality.data(),
+                   digests.id.data());
+}
+
+auto verify_sink_digests(const NullDecompressionSink &sink,
+                         const compression_params &cp)
+    -> digest_verification_result {
   const digest_channel_mask channels = digest_channels_for_archive(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
-  uint32_t seq_crc[2] = {0, 0};
-  uint32_t qual_crc[2] = {0, 0};
-  uint32_t id_crc[2] = {0, 0};
+  reconstructed_stream_digests digests;
   if (channels.any()) {
-    sink.get_digests(seq_crc, qual_crc, id_crc);
+    fill_reconstructed_digests(sink, digests);
   }
+  const std::span<const std::uint32_t, 2> stored_sequence(
+      cp.read_info.sequence_crc);
+  const std::span<const std::uint32_t, 2> stored_quality(
+      cp.read_info.quality_crc);
+  const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
   return verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
-      cp.read_info.sequence_crc, cp.read_info.quality_crc, cp.read_info.id_crc,
-      seq_crc, qual_crc, id_crc);
+      stored_sequence.data(), stored_quality.data(), stored_id.data(),
+      digests.sequence.data(), digests.quality.data(), digests.id.data());
 }
 
 void report_digest_mismatches(const compression_params &cp,
-                              const uint32_t seq_crc[2],
-                              const uint32_t qual_crc[2],
-                              const uint32_t id_crc[2],
+                              const reconstructed_stream_digests &digests,
                               const lossless_digest_check &check) {
-  for (int i = 0; i < check.stream_count; ++i) {
-    if (check.sequence_mismatch[i]) {
-      Logger::log_error("Stream " + std::to_string(i + 1) +
-                        " sequence digest mismatch: expected=" +
-                        std::to_string(cp.read_info.sequence_crc[i]) +
-                        " actual=" + std::to_string(seq_crc[i]));
-      std::cerr << "Stream " << (i + 1) << " sequence digest mismatch!\n";
+  const std::array<std::uint32_t, 2> expected_sequence =
+      copy_digest_array(cp.read_info.sequence_crc);
+  const std::array<std::uint32_t, 2> expected_quality =
+      copy_digest_array(cp.read_info.quality_crc);
+  const std::array<std::uint32_t, 2> expected_id =
+      copy_digest_array(cp.read_info.id_crc);
+  for (int stream_index = 0; stream_index < check.stream_count;
+       ++stream_index) {
+    const auto index = static_cast<std::size_t>(stream_index);
+    if (spring::at(check.sequence_mismatch, index)) {
+      Logger::log_error(
+          "Stream " + std::to_string(stream_index + 1) +
+          " sequence digest mismatch: expected=" +
+          std::to_string(expected_sequence.at(index)) +
+          " actual=" + std::to_string(digests.sequence.at(index)));
+      std::cerr << "Stream " << (stream_index + 1)
+                << " sequence digest mismatch!\n";
     }
-    if (check.quality_mismatch[i]) {
-      Logger::log_error("Stream " + std::to_string(i + 1) +
+    if (spring::at(check.quality_mismatch, index)) {
+      Logger::log_error("Stream " + std::to_string(stream_index + 1) +
                         " quality digest mismatch: expected=" +
-                        std::to_string(cp.read_info.quality_crc[i]) +
-                        " actual=" + std::to_string(qual_crc[i]));
-      std::cerr << "Stream " << (i + 1) << " quality digest mismatch!\n";
+                        std::to_string(expected_quality.at(index)) +
+                        " actual=" + std::to_string(digests.quality.at(index)));
+      std::cerr << "Stream " << (stream_index + 1)
+                << " quality digest mismatch!\n";
     }
-    if (check.id_mismatch[i]) {
-      Logger::log_error("Stream " + std::to_string(i + 1) +
+    if (spring::at(check.id_mismatch, index)) {
+      Logger::log_error("Stream " + std::to_string(stream_index + 1) +
                         " ID digest mismatch: expected=" +
-                        std::to_string(cp.read_info.id_crc[i]) +
-                        " actual=" + std::to_string(id_crc[i]));
-      std::cerr << "Stream " << (i + 1) << " ID digest mismatch!\n";
+                        std::to_string(expected_id.at(index)) +
+                        " actual=" + std::to_string(digests.id.at(index)));
+      std::cerr << "Stream " << (stream_index + 1) << " ID digest mismatch!\n";
     }
   }
 }
 
-void finish_audit_digest_outcome(const std::string &archive_label,
+void finish_audit_digest_outcome(std::string_view archive_label,
                                  const compression_params &cp,
                                  const NullDecompressionSink &sink,
                                  const digest_verification_result &result) {
+  const std::string label(archive_label);
   switch (result.status) {
   case digest_check_status::verified:
-    std::cout << "Audit verified digests: " << archive_label << " is valid."
-              << std::endl;
+    std::cout << "Audit verified digests: " << label << " is valid.\n";
     return;
   case digest_check_status::skipped_lossy:
     std::cout << "Audit completed (digest check skipped: no verifiable "
                  "channels, e.g. order stripped): "
-              << archive_label << std::endl;
+              << label << '\n';
     return;
   case digest_check_status::skipped_no_digests:
     throw std::runtime_error("Audit failed: archive has verifiable channels "
                              "but no stored digests (" +
-                             archive_label + ").");
+                             label + ").");
   case digest_check_status::mismatch: {
-    uint32_t seq_crc[2] = {0, 0};
-    uint32_t qual_crc[2] = {0, 0};
-    uint32_t id_crc[2] = {0, 0};
-    sink.get_digests(seq_crc, qual_crc, id_crc);
-    report_digest_mismatches(cp, seq_crc, qual_crc, id_crc, result.check);
+    reconstructed_stream_digests digests;
+    fill_reconstructed_digests(sink, digests);
+    report_digest_mismatches(cp, digests, result.check);
     throw std::runtime_error("Archive integrity audit failed!");
   }
   }
@@ -89,11 +132,12 @@ void finish_audit_digest_outcome(const std::string &archive_label,
 
 void perform_audit_standard_artifact(
     const decompression_archive_artifact &artifact,
-    const std::string &archive_label) {
-  SPRING_LOG_DEBUG("Audit (standard) started for archive: " + archive_label +
+    std::string_view archive_label) {
+  const std::string label(archive_label);
+  SPRING_LOG_DEBUG("Audit (standard) started for archive: " + label +
                    " (in-memory)");
 
-  require_archive_integrity(artifact.files, archive_label,
+  require_archive_integrity(artifact.files, label,
                             /*warn_if_absent=*/true);
 
   compression_params cp{};
@@ -107,11 +151,11 @@ void perform_audit_standard_artifact(
   execute_archive_decompression_plan(artifact, sink, cp, decompression_plan);
 
   const digest_verification_result result = verify_sink_digests(sink, cp);
-  finish_audit_digest_outcome(archive_label, cp, sink, result);
+  finish_audit_digest_outcome(label, cp, sink, result);
 }
 
 void perform_audit_standard_bytes(const std::string &archive_contents,
-                                  const std::string &archive_label) {
+                                  std::string_view archive_label) {
   decompression_archive_artifact artifact;
   artifact.files = read_all_files_from_tar_bytes(archive_contents);
   artifact.scratch_dir.clear();
@@ -135,14 +179,14 @@ void perform_audit(const std::string &archive_path) {
       read_all_files_from_tar_memory(archive_path);
   require_archive_integrity(top_level_files, archive_path,
                             /*warn_if_absent=*/true);
-  auto manifest_it = top_level_files.find(kBundleManifestName);
+  const auto manifest_it = top_level_files.find(kBundleManifestName);
   if (manifest_it != top_level_files.end()) {
     const bundle_manifest manifest =
         read_bundle_manifest_from_string(manifest_it->second);
 
-    auto require_member =
+    const auto require_member =
         [&](const std::string &member_name) -> const std::string & {
-      auto member_it = top_level_files.find(member_name);
+      const auto member_it = top_level_files.find(member_name);
       if (member_it == top_level_files.end()) {
         throw std::runtime_error(
             "Grouped archive is missing required member: " + member_name);
@@ -157,7 +201,7 @@ void perform_audit(const std::string &archive_path) {
         verify_read3_alias_binding(manifest, read_member,
                                    /*require_digests=*/true);
         std::cout << "Audit verified aliased R3 binding to "
-                  << manifest.read3_alias_source << "." << std::endl;
+                  << manifest.read3_alias_source << ".\n";
       } else {
         perform_audit_standard_bytes(
             require_member(manifest.read3_archive_name),
@@ -169,8 +213,7 @@ void perform_audit(const std::string &archive_path) {
                                    manifest.index_archive_name);
     }
 
-    std::cout << "Audit finished: all grouped archive members processed."
-              << std::endl;
+    std::cout << "Audit finished: all grouped archive members processed.\n";
     return;
   }
 

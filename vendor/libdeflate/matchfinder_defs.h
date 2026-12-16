@@ -1,4 +1,4 @@
-﻿
+
 
 #ifndef LIB_MATCHFINDER_DEFS_H
 #define LIB_MATCHFINDER_DEFS_H

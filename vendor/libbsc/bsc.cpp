@@ -1,4 +1,6 @@
-﻿
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
+// vendor compression/C code — rewrite would break hot paths / ABI
+
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -36,10 +38,10 @@ See also the bsc and libbsc web site:
 #include "libbsc/filters.h"
 #include "libbsc/libbsc.h"
 #include "libbsc/platform.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <stdexcept>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 namespace spring {
 namespace bsc {
@@ -61,8 +63,9 @@ struct FileCloser {
   FILE *f = nullptr;
   explicit FileCloser(FILE *fp) : f(fp) {}
   ~FileCloser() {
-    if (f != nullptr)
+    if (f != nullptr) {
       fclose(f);
+    }
   }
   FileCloser(const FileCloser &) = delete;
   FileCloser &operator=(const FileCloser &) = delete;
@@ -74,14 +77,14 @@ int paramFeatures() {
 
 void Decompression(const char *infile, const char *outfile) {
   FILE *fInput = fopen(infile, "rb");
-  if (fInput == NULL) {
+  if (fInput == nullptr) {
     fprintf(stderr, "Can't open input file: %s!\n", infile);
     throw std::runtime_error("BSC error.");
   }
   FileCloser input_guard(fInput);
 
   FILE *fOutput = fopen(outfile, "wb");
-  if (fOutput == NULL) {
+  if (fOutput == nullptr) {
     fprintf(stderr, "Can't create output file: %s!\n", outfile);
     throw std::runtime_error("BSC error.");
   }
@@ -110,7 +113,7 @@ void Decompression(const char *infile, const char *outfile) {
   }
 
   int bufferSize = -1;
-  unsigned char *buffer = NULL;
+  unsigned char *buffer = nullptr;
 
   while (true) {
     BSC_FILEOFFSET blockOffset = 0;
@@ -157,17 +160,20 @@ void Decompression(const char *infile, const char *outfile) {
       }
 
       if ((blockSize > bufferSize) || (dataSize > bufferSize)) {
-        if (blockSize > bufferSize)
+        if (blockSize > bufferSize) {
           bufferSize = blockSize;
-        if (dataSize > bufferSize)
+        }
+        if (dataSize > bufferSize) {
           bufferSize = dataSize;
+        }
 
-        if (buffer != NULL)
+        if (buffer != nullptr) {
           bsc_free(buffer);
+        }
         buffer = (unsigned char *)bsc_malloc(bufferSize);
       }
 
-      if (buffer == NULL) {
+      if (buffer == nullptr) {
         fprintf(stderr,
                 "\nNot enough memory! Please check README file for more "
                 "information.\n");
@@ -183,8 +189,9 @@ void Decompression(const char *infile, const char *outfile) {
       }
     }
 
-    if (dataSize == 0)
+    if (dataSize == 0) {
       break;
+    }
 
     int result =
         bsc_decompress(buffer, blockSize, buffer, dataSize, paramFeatures());
@@ -241,8 +248,9 @@ void Decompression(const char *infile, const char *outfile) {
     }
   }
 
-  if (buffer != NULL)
+  if (buffer != nullptr) {
     bsc_free(buffer);
+  }
 
   if (BSC_FSEEK(fOutput, 0, SEEK_END)) {
     fprintf(stderr, "IO error on file: %s!\n", outfile);
@@ -262,3 +270,4 @@ void BSC_decompress(const char *infile, const char *outfile) {
 
 } // namespace bsc
 } // namespace spring
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

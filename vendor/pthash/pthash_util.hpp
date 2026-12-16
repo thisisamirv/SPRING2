@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_UTILS_UTIL_HPP
+#ifndef PTHASH_UTILS_UTIL_HPP
 #define PTHASH_UTILS_UTIL_HPP
 
 #include <cassert>

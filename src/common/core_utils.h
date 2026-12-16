@@ -14,6 +14,15 @@ template <typename T> inline const char *byte_ptr(const T *value) {
   return reinterpret_cast<const char *>(value);
 }
 
+template <typename T> inline unsigned char *unsigned_byte_ptr(T *value) {
+  return reinterpret_cast<unsigned char *>(value);
+}
+
+template <typename T>
+inline const unsigned char *unsigned_byte_ptr(const T *value) {
+  return reinterpret_cast<const unsigned char *>(value);
+}
+
 } // namespace spring
 
 #endif // SPRING_CORE_UTILS_H_

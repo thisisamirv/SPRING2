@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_BUILDERS_SEARCH_HPP
+#ifndef PTHASH_BUILDERS_SEARCH_HPP
 #define PTHASH_BUILDERS_SEARCH_HPP
 
 #include "bit_vector.hpp"

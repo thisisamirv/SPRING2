@@ -1,4 +1,5 @@
-﻿
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
+// vendor compression/C code — rewrite would break hot paths / ABI
 
 /*--
 
@@ -27,15 +28,15 @@ See also the bsc and libbsc web site:
 
 --*/
 
-#include <memory.h>
-#include <stddef.h>
 #include "qlfc.h"
+#include "coder_tables.h"
 #include "libbsc.h"
 #include "platform.h"
-#include "coder_tables.h"
 #include "predictor.h"
-#include "rangecoder.h"
 #include "qlfc_model.h"
+#include "rangecoder.h"
+#include <cstddef>
+#include <memory.h>
 
 /* SPRING2: QLFC-static only (no dynamic CPU dispatch / adaptive / fast). */
 #define QLFC_TRANSFORM_FUNCTION_NAME bsc_qlfc_transform
@@ -78,8 +79,8 @@ QLFC_TRANSFORM_SCAN_FUNCTION_NAME(const unsigned char *RESTRICT input,
   }
 #endif
 
-  do {
-  } while ((--i >= 0) && (input[i] == currentChar));
+  while ((--i >= 0) && (input[i] == currentChar)) {
+  }
   return i;
 }
 
@@ -655,8 +656,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
   coder.EncodeWord((unsigned int)inputSize);
 
   unsigned char usedChar[ALPHABET_SIZE];
-  for (int i = 0; i < ALPHABET_SIZE; ++i)
+  for (int i = 0; i < ALPHABET_SIZE; ++i) {
     usedChar[i] = 0;
+  }
 
   int prevChar = -1;
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
@@ -668,12 +670,14 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       for (int c = 0; c < ALPHABET_SIZE; ++c) {
         if (c == prevChar || usedChar[c] == 0) {
           if ((currentChar >> (bit + 1)) == (c >> (bit + 1))) {
-            if (c & (1 << bit))
+            if (c & (1 << bit)) {
               bit1 = true;
-            else
+            } else {
               bit0 = true;
-            if (bit0 && bit1)
+            }
+            if (bit0 && bit1) {
               break;
+            }
           }
         }
       }
@@ -700,7 +704,7 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       return LIBBSC_NOT_COMPRESSIBLE;
     }
 
-    int currentChar = *input, runSize;
+    int currentChar = *input, runSize = 0;
     {
       const unsigned char *inputStart = input++;
 
@@ -1004,7 +1008,7 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
 #endif
 
-#if defined(QLFC_STATIC_DECODE_FUNCTION_NAME) &&                              \
+#if defined(QLFC_STATIC_DECODE_FUNCTION_NAME) &&                               \
     (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
@@ -1055,8 +1059,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
   int n = (int)coder.DecodeWord();
 
   unsigned char usedChar[ALPHABET_SIZE];
-  for (int i = 0; i < ALPHABET_SIZE; ++i)
+  for (int i = 0; i < ALPHABET_SIZE; ++i) {
     usedChar[i] = 0;
+  }
 
   int prevChar = -1;
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
@@ -1068,12 +1073,14 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       for (int c = 0; c < ALPHABET_SIZE; ++c) {
         if (c == prevChar || usedChar[c] == 0) {
           if (currentChar == (c >> (bit + 1))) {
-            if (c & (1 << bit))
+            if (c & (1 << bit)) {
               bit1 = true;
-            else
+            } else {
               bit0 = true;
-            if (bit0 && bit1)
+            }
+            if (bit0 && bit1) {
               break;
+            }
           }
         }
       }
@@ -1081,10 +1088,12 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       if (bit0 && bit1) {
         currentChar += currentChar + coder.DecodeBit();
       } else {
-        if (bit0)
+        if (bit0) {
           currentChar += currentChar + 0;
-        if (bit1)
+        }
+        if (bit1) {
           currentChar += currentChar + 1;
+        }
       }
     }
 
@@ -1127,8 +1136,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
         int bitRankSize = 1;
         while (true) {
-          if (bitRankSize == maxRank)
+          if (bitRankSize == maxRank) {
             break;
+          }
           if (coder.DecodeBit((*charPredictor * F_RANK_EM_LR0 +
                                *statePredictor * F_RANK_EM_LR1 +
                                *staticPredictor * F_RANK_EM_LR2) >>
@@ -1163,7 +1173,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
         staticPredictor = &model->Rank.Mantissa[bitRankSize].StaticModel[0];
 
         for (int bit = bitRankSize - 1; bit >= 0; --bit) {
-          unsigned int b = (unsigned int)coder.DecodeBit(
+          auto b = (unsigned int)coder.DecodeBit(
               (charPredictor[rank] * F_RANK_MM_LR0 +
                statePredictor[rank] * F_RANK_MM_LR1 +
                staticPredictor[rank] * F_RANK_MM_LR2) >>
@@ -1197,7 +1207,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
       rank = 0;
       for (int context = 1, bit = maxRank; bit >= 0; --bit) {
-        unsigned int b = (unsigned int)coder.DecodeBit(
+        auto b = (unsigned int)coder.DecodeBit(
             (charPredictor[context] * F_RANK_PM_LR0 +
              statePredictor[context] * F_RANK_PM_LR1 +
              staticPredictor[context] * F_RANK_PM_LR2) >>
@@ -1222,7 +1232,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
     {
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41
-      __m128i *MTFTable_p = (__m128i *)&MTFTable[rank & (-16)];
+      auto *MTFTable_p = (__m128i *)&MTFTable[rank & (-16)];
       __m128i r = _mm_load_si128(MTFTable_p);
       _mm_store_si128(
           MTFTable_p,
@@ -1316,7 +1326,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       staticPredictor = &model->Run.Mantissa[bitRunSize].StaticModel[0];
 
       for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
-        unsigned int b = (unsigned int)coder.DecodeBit(
+        auto b = (unsigned int)coder.DecodeBit(
             (charPredictor[context] * F_RUN_MM_LR0 +
              statePredictor[context] * F_RUN_MM_LR1 +
              staticPredictor[context] * F_RUN_MM_LR2) >>
@@ -1341,8 +1351,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       contextRank4 = ((contextRank4 << 2) | (rank < 3 ? rank : 3)) & 0xff;
       contextRun = ((contextRun << 1) | (runSize < 3 ? 1 : 0)) & 0xf;
 
-      for (; runSize > 0; --runSize)
+      for (; runSize > 0; --runSize) {
         output[i++] = currentChar;
+      }
     } else {
       runHistory[currentChar] = (runHistory[currentChar] + 2) >> 2;
       ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0,
@@ -1373,9 +1384,9 @@ int bsc_qlfc_init(int features) {
 int bsc_qlfc_static_encode_block(const unsigned char *input,
                                  unsigned char *output, int inputSize,
                                  int outputSize) {
-  if (QlfcStatisticalModel1 *model =
+  if (auto *model =
           (QlfcStatisticalModel1 *)bsc_malloc(sizeof(QlfcStatisticalModel1))) {
-    if (unsigned char *buffer =
+    if (auto *buffer =
             (unsigned char *)bsc_malloc(inputSize * sizeof(unsigned char))) {
       int result = bsc_qlfc_static_encode(input, output, buffer, inputSize,
                                           outputSize, model);
@@ -1392,7 +1403,7 @@ int bsc_qlfc_static_encode_block(const unsigned char *input,
 
 int bsc_qlfc_static_decode_block(const unsigned char *input,
                                  unsigned char *output) {
-  if (QlfcStatisticalModel1 *model =
+  if (auto *model =
           (QlfcStatisticalModel1 *)bsc_malloc(sizeof(QlfcStatisticalModel1))) {
     int result = bsc_qlfc_static_decode(input, output, model);
 
@@ -1402,3 +1413,4 @@ int bsc_qlfc_static_decode_block(const unsigned char *input,
   };
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

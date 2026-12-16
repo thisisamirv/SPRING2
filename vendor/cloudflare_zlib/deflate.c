@@ -1,4 +1,5 @@
-﻿/* deflate.c -- compress data using the deflation algorithm
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
+/* deflate.c -- compress data using the deflation algorithm
  * Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler
  * For conditions of distribution and use, see copyright notice in zlib.h
  */
@@ -113,7 +114,7 @@ static uint32_t hash_func(deflate_state *s, void *str) {
 #else
 
 static uint32_t hash_func(deflate_state *s, void *str) {
-  uint32_t w;
+  uint32_t w = 0;
   zmemcpy(&w, str, sizeof(w));
 
   w *= 0x85ebca77u;
@@ -124,7 +125,7 @@ static uint32_t hash_func(deflate_state *s, void *str) {
 #endif
 
 static Pos insert_string(deflate_state *s, Pos str) {
-  Pos match_head;
+  Pos match_head = 0;
   s->ins_h = hash_func(s, &s->window[str]);
   match_head = s->prev[(str)&s->w_mask] = s->head[s->ins_h];
   s->head[s->ins_h] = (Pos)str;
@@ -132,7 +133,7 @@ static Pos insert_string(deflate_state *s, Pos str) {
 }
 
 static void bulk_insert_str(deflate_state *s, Pos startpos, uint32_t count) {
-  uint32_t idx;
+  uint32_t idx = 0;
   for (idx = 0; idx < count; idx++) {
     s->ins_h = hash_func(s, &s->window[startpos + idx]);
     s->prev[(startpos + idx) & s->w_mask] = s->head[s->ins_h];
@@ -146,7 +147,7 @@ static void bulk_insert_str(deflate_state *s, Pos startpos, uint32_t count) {
 int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
                           int memLevel, int strategy, const char *version,
                           int stream_size) {
-  deflate_state *s;
+  deflate_state *s = NULL;
   int wrap = 1;
   static const char my_version[] = ZLIB_VERSION;
 
@@ -154,8 +155,9 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       stream_size != sizeof(z_stream)) {
     return Z_VERSION_ERROR;
   }
-  if (strm == Z_NULL)
+  if (strm == Z_NULL) {
     return Z_STREAM_ERROR;
+}
 
   strm->msg = Z_NULL;
   if (strm->zalloc == (alloc_func)0) {
@@ -166,20 +168,23 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
     strm->opaque = (voidpf)0;
 #endif
   }
-  if (strm->zfree == (free_func)0)
+  if (strm->zfree == (free_func)0) {
 #ifdef Z_SOLO
     return Z_STREAM_ERROR;
 #else
     strm->zfree = zcfree;
+}
 #endif
 
-  if (level == Z_DEFAULT_COMPRESSION)
+  if (level == Z_DEFAULT_COMPRESSION) {
     level = 6;
+}
 
   if (windowBits < 0) {
     wrap = 0;
-    if (windowBits < -15)
+    if (windowBits < -15) {
       return Z_STREAM_ERROR;
+}
     windowBits = -windowBits;
   } else if (windowBits > 15) {
     wrap = 2;
@@ -190,11 +195,13 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       strategy < 0 || strategy > Z_FIXED || (windowBits == 8 && wrap != 1)) {
     return Z_STREAM_ERROR;
   }
-  if (windowBits == 8)
+  if (windowBits == 8) {
     windowBits = 9;
+}
   s = (deflate_state *)ZALLOC(strm, 1, sizeof(deflate_state));
-  if (s == Z_NULL)
+  if (s == Z_NULL) {
     return Z_MEM_ERROR;
+}
   strm->state = (struct internal_state *)s;
   s->strm = strm;
   s->status = INIT_STATE;
@@ -238,21 +245,23 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
 }
 
 static int deflateStateCheck(z_streamp strm) {
-  deflate_state *s;
+  deflate_state *s = NULL;
   if (strm == Z_NULL || strm->zalloc == (alloc_func)0 ||
-      strm->zfree == (free_func)0)
+      strm->zfree == (free_func)0) {
     return 1;
+}
   s = strm->state;
   if (s == Z_NULL || s->strm != strm ||
       (s->status != INIT_STATE && s->status != EXTRA_STATE &&
        s->status != NAME_STATE && s->status != COMMENT_STATE &&
        s->status != HCRC_STATE && s->status != BUSY_STATE &&
-       s->status != FINISH_STATE))
+       s->status != FINISH_STATE)) {
     return 1;
+}
   return 0;
 }
 int ZEXPORT deflateResetKeep(z_streamp strm) {
-  deflate_state *s;
+  deflate_state *s = NULL;
 
   if (deflateStateCheck(strm)) {
     return Z_STREAM_ERROR;
@@ -279,11 +288,12 @@ int ZEXPORT deflateResetKeep(z_streamp strm) {
 }
 
 int ZEXPORT deflateReset(z_streamp strm) {
-  int ret;
+  int ret = 0;
 
   ret = deflateResetKeep(strm);
-  if (ret == Z_OK)
+  if (ret == Z_OK) {
     lm_init(strm->state);
+}
   return ret;
 }
 static void putShortMSB(deflate_state *s, uint32_t b) {
@@ -292,15 +302,17 @@ static void putShortMSB(deflate_state *s, uint32_t b) {
 }
 
 static void flush_pending(z_streamp strm) {
-  uint32_t len;
+  uint32_t len = 0;
   deflate_state *s = strm->state;
 
   _tr_flush_bits(s);
   len = s->pending;
-  if (len > strm->avail_out)
+  if (len > strm->avail_out) {
     len = strm->avail_out;
-  if (len == 0)
+}
+  if (len == 0) {
     return;
+}
 
   zmemcpy(strm->next_out, s->pending_out, len);
   strm->next_out += len;
@@ -314,8 +326,8 @@ static void flush_pending(z_streamp strm) {
 }
 
 int ZEXPORT deflate(z_streamp strm, int flush) {
-  int old_flush;
-  deflate_state *s;
+  int old_flush = 0;
+  deflate_state *s = NULL;
 
   if (deflateStateCheck(strm) || flush > Z_BLOCK || flush < 0) {
     return Z_STREAM_ERROR;
@@ -327,8 +339,9 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
       (s->status == FINISH_STATE && flush != Z_FINISH)) {
     ERR_RETURN(strm, Z_STREAM_ERROR);
   }
-  if (strm->avail_out == 0)
+  if (strm->avail_out == 0) {
     ERR_RETURN(strm, Z_BUF_ERROR);
+}
 
   s->strm = strm;
   old_flush = s->last_flush;
@@ -370,26 +383,29 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
           put_byte(s, s->gzhead->extra_len & 0xff);
           put_byte(s, (s->gzhead->extra_len >> 8) & 0xff);
         }
-        if (s->gzhead->hcrc)
+        if (s->gzhead->hcrc) {
           strm->adler = crc32(strm->adler, s->pending_buf, s->pending);
+}
         s->gzindex = 0;
         s->status = EXTRA_STATE;
       }
     } else {
       uint32_t header = (Z_DEFLATED + ((s->w_bits - 8) << 4)) << 8;
-      uint32_t level_flags;
+      uint32_t level_flags = 0;
 
-      if (s->strategy >= Z_HUFFMAN_ONLY || s->level < 2)
+      if (s->strategy >= Z_HUFFMAN_ONLY || s->level < 2) {
         level_flags = 0;
-      else if (s->level < 6)
+      } else if (s->level < 6) {
         level_flags = 1;
-      else if (s->level == 6)
+      } else if (s->level == 6) {
         level_flags = 2;
-      else
+      } else {
         level_flags = 3;
+}
       header |= (level_flags << 6);
-      if (s->strstart != 0)
+      if (s->strstart != 0) {
         header |= PRESET_DICT;
+}
       header += 31 - (header % 31);
 
       s->status = BUSY_STATE;
@@ -408,37 +424,42 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
 
       while (s->gzindex < (s->gzhead->extra_len & 0xffff)) {
         if (s->pending == s->pending_buf_size) {
-          if (s->gzhead->hcrc && s->pending > beg)
+          if (s->gzhead->hcrc && s->pending > beg) {
             strm->adler =
                 crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
+}
           flush_pending(strm);
           beg = s->pending;
-          if (s->pending == s->pending_buf_size)
+          if (s->pending == s->pending_buf_size) {
             break;
+}
         }
         put_byte(s, s->gzhead->extra[s->gzindex]);
         s->gzindex++;
       }
-      if (s->gzhead->hcrc && s->pending > beg)
+      if (s->gzhead->hcrc && s->pending > beg) {
         strm->adler =
             crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
+}
       if (s->gzindex == s->gzhead->extra_len) {
         s->gzindex = 0;
         s->status = NAME_STATE;
       }
-    } else
+    } else {
       s->status = NAME_STATE;
+}
   }
   if (s->status == NAME_STATE) {
     if (s->gzhead->name != Z_NULL) {
       uint32_t beg = s->pending;
-      int val;
+      int val = 0;
 
       do {
         if (s->pending == s->pending_buf_size) {
-          if (s->gzhead->hcrc && s->pending > beg)
+          if (s->gzhead->hcrc && s->pending > beg) {
             strm->adler =
                 crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
+}
           flush_pending(strm);
           beg = s->pending;
           if (s->pending == s->pending_buf_size) {
@@ -449,26 +470,29 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
         val = s->gzhead->name[s->gzindex++];
         put_byte(s, val);
       } while (val != 0);
-      if (s->gzhead->hcrc && s->pending > beg)
+      if (s->gzhead->hcrc && s->pending > beg) {
         strm->adler =
             crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
+}
       if (val == 0) {
         s->gzindex = 0;
         s->status = COMMENT_STATE;
       }
-    } else
+    } else {
       s->status = COMMENT_STATE;
+}
   }
   if (s->status == COMMENT_STATE) {
     if (s->gzhead->comment != Z_NULL) {
       uint32_t beg = s->pending;
-      int val;
+      int val = 0;
 
       do {
         if (s->pending == s->pending_buf_size) {
-          if (s->gzhead->hcrc && s->pending > beg)
+          if (s->gzhead->hcrc && s->pending > beg) {
             strm->adler =
                 crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
+}
           flush_pending(strm);
           beg = s->pending;
           if (s->pending == s->pending_buf_size) {
@@ -479,26 +503,31 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
         val = s->gzhead->comment[s->gzindex++];
         put_byte(s, val);
       } while (val != 0);
-      if (s->gzhead->hcrc && s->pending > beg)
+      if (s->gzhead->hcrc && s->pending > beg) {
         strm->adler =
             crc32(strm->adler, s->pending_buf + beg, s->pending - beg);
-      if (val == 0)
+}
+      if (val == 0) {
         s->status = HCRC_STATE;
-    } else
+}
+    } else {
       s->status = HCRC_STATE;
+}
   }
   if (s->status == HCRC_STATE) {
     if (s->gzhead->hcrc) {
-      if (s->pending + 2 > s->pending_buf_size)
+      if (s->pending + 2 > s->pending_buf_size) {
         flush_pending(strm);
+}
       if (s->pending + 2 <= s->pending_buf_size) {
         put_byte(s, (uint8_t)(strm->adler & 0xff));
         put_byte(s, (uint8_t)((strm->adler >> 8) & 0xff));
         strm->adler = crc32(0L, Z_NULL, 0);
         s->status = BUSY_STATE;
       }
-    } else
+    } else {
       s->status = BUSY_STATE;
+}
   }
 
   if (s->pending != 0) {
@@ -520,7 +549,7 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
 
   if (strm->avail_in != 0 || s->lookahead != 0 ||
       (flush != Z_NO_FLUSH && s->status != FINISH_STATE)) {
-    block_state bstate;
+    block_state bstate = need_more;
 
     bstate = s->level == 0                   ? deflate_stored(s, flush)
              : s->strategy == Z_HUFFMAN_ONLY ? deflate_huff(s, flush)
@@ -561,10 +590,12 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
   }
   Assert(strm->avail_out > 0, "bug2");
 
-  if (flush != Z_FINISH)
+  if (flush != Z_FINISH) {
     return Z_OK;
-  if (s->wrap <= 0)
+}
+  if (s->wrap <= 0) {
     return Z_STREAM_END;
+}
 
   if (s->wrap == 2) {
     put_byte(s, (uint8_t)(strm->adler & 0xff));
@@ -581,16 +612,18 @@ int ZEXPORT deflate(z_streamp strm, int flush) {
   }
   flush_pending(strm);
 
-  if (s->wrap > 0)
+  if (s->wrap > 0) {
     s->wrap = -s->wrap;
+}
   return s->pending != 0 ? Z_OK : Z_STREAM_END;
 }
 
 int ZEXPORT deflateEnd(z_streamp strm) {
-  int status;
+  int status = 0;
 
-  if (deflateStateCheck(strm))
+  if (deflateStateCheck(strm)) {
     return Z_STREAM_ERROR;
+}
 
   status = strm->state->status;
 
@@ -607,10 +640,12 @@ int ZEXPORT deflateEnd(z_streamp strm) {
 static int read_buf(z_streamp strm, uint8_t *buf, uint32_t size) {
   uint32_t len = strm->avail_in;
 
-  if (len > size)
+  if (len > size) {
     len = size;
-  if (len == 0)
+}
+  if (len == 0) {
     return 0;
+}
 
   strm->avail_in -= len;
 
@@ -648,8 +683,8 @@ static void lm_init(deflate_state *s) {
 static uint32_t longest_match(deflate_state *s, IPos cur_match) {
   uint32_t chain_length = s->max_chain_length;
   uint8_t *scan = s->window + s->strstart;
-  uint8_t *match;
-  int len;
+  uint8_t *match = NULL;
+  int len = 0;
   int best_len = (s->prev_length == 0) ? ACTUAL_MIN_MATCH - 1 : s->prev_length;
   int nice_match = s->nice_match;
   IPos limit =
@@ -669,14 +704,15 @@ static uint32_t longest_match(deflate_state *s, IPos cur_match) {
     chain_length >>= 2;
   }
 
-  if ((uint32_t)nice_match > s->lookahead)
+  if ((uint32_t)nice_match > s->lookahead) {
     nice_match = s->lookahead;
+}
 
   Assert((uint64_t)s->strstart <= s->window_size - MIN_LOOKAHEAD,
          "need lookahead");
 
   do {
-    int cont;
+    int cont = 0;
     Assert(cur_match < s->strstart, "no future");
 
     cont = 1;
@@ -687,14 +723,16 @@ static uint32_t longest_match(deflate_state *s, IPos cur_match) {
         if ((cur_match = prev[cur_match & wmask]) > limit &&
             --chain_length != 0) {
           continue;
-        } else
+        } else {
           cont = 0;
+}
       }
       break;
     } while (1);
 
-    if (!cont)
+    if (!cont) {
       break;
+}
 
     scan += 4, match += 4;
     do {
@@ -712,8 +750,9 @@ static uint32_t longest_match(deflate_state *s, IPos cur_match) {
       }
     } while (scan < strend);
 
-    if (scan > strend)
+    if (scan > strend) {
       scan = strend;
+}
 
     Assert(scan <= s->window + (uint32_t)(s->window_size - 1), "wild scan");
 
@@ -723,15 +762,17 @@ static uint32_t longest_match(deflate_state *s, IPos cur_match) {
     if (len > best_len) {
       s->match_start = cur_match;
       best_len = len;
-      if (len >= nice_match)
+      if (len >= nice_match) {
         break;
+}
       scan_end = *(uint32_t *)(scan + best_len - 3);
     }
   } while ((cur_match = prev[cur_match & wmask]) > limit &&
            --chain_length != 0);
 
-  if ((uint32_t)best_len <= s->lookahead)
+  if ((uint32_t)best_len <= s->lookahead) {
     return (uint32_t)best_len;
+}
   return s->lookahead;
 }
 
@@ -760,9 +801,9 @@ static void check_match(deflate_state *s, IPos start, IPos match, int length) {
 #endif
 
 static void fill_window(deflate_state *s) {
-  uint32_t n, m;
-  Pos *p;
-  uint32_t more;
+  uint32_t n = 0, m = 0;
+  Pos *p = NULL;
+  uint32_t more = 0;
   uint32_t wsize = s->w_size;
 
   Assert(s->lookahead < MIN_LOOKAHEAD, "already enough lookahead");
@@ -783,7 +824,7 @@ static void fill_window(deflate_state *s) {
 
     if (s->strstart >= wsize + MAX_DIST(s)) {
 
-      int i;
+      int i = 0;
       zmemcpy(s->window, s->window + wsize, (unsigned)wsize);
       s->match_start -= wsize;
       s->strstart -= wsize;
@@ -833,8 +874,9 @@ static void fill_window(deflate_state *s) {
 #endif
       more += wsize;
     }
-    if (s->strm->avail_in == 0)
+    if (s->strm->avail_in == 0) {
       break;
+}
 
     Assert(more >= 2, "more < 2");
 
@@ -850,8 +892,9 @@ static void fill_window(deflate_state *s) {
         s->head[ins_h] = (Pos)str;
         str++;
         s->insert--;
-        if (s->lookahead + s->insert < ACTUAL_MIN_MATCH)
+        if (s->lookahead + s->insert < ACTUAL_MIN_MATCH) {
           break;
+}
       }
       s->ins_h = ins_h;
     }
@@ -860,20 +903,22 @@ static void fill_window(deflate_state *s) {
 
   if (s->high_water < s->window_size) {
     uint64_t curr = s->strstart + (ulg)(s->lookahead);
-    uint64_t init;
+    uint64_t init = 0;
 
     if (s->high_water < curr) {
 
       init = s->window_size - curr;
-      if (init > WIN_INIT)
+      if (init > WIN_INIT) {
         init = WIN_INIT;
+}
       zmemzero(s->window + curr, (unsigned)init);
       s->high_water = curr + init;
     } else if (s->high_water < (uint64_t)curr + WIN_INIT) {
 
       init = (uint64_t)curr + WIN_INIT - s->high_water;
-      if (init > s->window_size - s->high_water)
+      if (init > s->window_size - s->high_water) {
         init = s->window_size - s->high_water;
+}
       zmemzero(s->window + s->high_water, (unsigned)init);
       s->high_water += init;
     }
@@ -906,7 +951,7 @@ static void fill_window(deflate_state *s) {
 static block_state deflate_stored(deflate_state *s, int flush) {
 
   uint64_t max_block_size = 0xffff;
-  uint64_t max_start;
+  uint64_t max_start = 0;
 
   if (max_block_size > s->pending_buf_size - 6) {
     max_block_size = s->pending_buf_size - 6;
@@ -921,11 +966,13 @@ static block_state deflate_stored(deflate_state *s, int flush) {
              "slide too late");
 
       fill_window(s);
-      if (s->lookahead == 0 && flush == Z_NO_FLUSH)
+      if (s->lookahead == 0 && flush == Z_NO_FLUSH) {
         return need_more;
+}
 
-      if (s->lookahead == 0)
+      if (s->lookahead == 0) {
         break;
+}
     }
     Assert(s->block_start >= 0L, "block gone");
 
@@ -955,8 +1002,8 @@ static block_state deflate_stored(deflate_state *s, int flush) {
 }
 
 static block_state deflate_fast(deflate_state *s, int flush) {
-  IPos hash_head;
-  int bflush;
+  IPos hash_head = 0;
+  int bflush = 0;
 
   for (;;) {
 
@@ -965,8 +1012,9 @@ static block_state deflate_fast(deflate_state *s, int flush) {
       if (s->lookahead < MIN_LOOKAHEAD && flush == Z_NO_FLUSH) {
         return need_more;
       }
-      if (s->lookahead == 0)
+      if (s->lookahead == 0) {
         break;
+}
     }
 
     hash_head = NIL;
@@ -1021,8 +1069,8 @@ static block_state deflate_fast(deflate_state *s, int flush) {
 }
 
 static block_state deflate_slow(deflate_state *s, int flush) {
-  IPos hash_head;
-  int bflush;
+  IPos hash_head = 0;
+  int bflush = 0;
 
   for (;;) {
 
@@ -1031,8 +1079,9 @@ static block_state deflate_slow(deflate_state *s, int flush) {
       if (s->lookahead < MIN_LOOKAHEAD && flush == Z_NO_FLUSH) {
         return need_more;
       }
-      if (s->lookahead == 0)
+      if (s->lookahead == 0) {
         break;
+}
     }
 
     hash_head = NIL;
@@ -1056,8 +1105,8 @@ static block_state deflate_slow(deflate_state *s, int flush) {
 
     if (s->prev_length >= ACTUAL_MIN_MATCH &&
         s->match_length <= s->prev_length) {
-      uint32_t mov_fwd;
-      uint32_t insert_cnt;
+      uint32_t mov_fwd = 0;
+      uint32_t insert_cnt = 0;
 
       uint32_t max_insert = s->strstart + s->lookahead - ACTUAL_MIN_MATCH;
 
@@ -1070,8 +1119,9 @@ static block_state deflate_slow(deflate_state *s, int flush) {
 
       mov_fwd = s->prev_length - 2;
       insert_cnt = mov_fwd;
-      if (unlikely(insert_cnt > max_insert - s->strstart))
+      if (unlikely(insert_cnt > max_insert - s->strstart)) {
         insert_cnt = max_insert - s->strstart;
+}
 
       bulk_insert_str(s, s->strstart + 1, insert_cnt);
       s->prev_length = ACTUAL_MIN_MATCH - 1;
@@ -1091,8 +1141,9 @@ static block_state deflate_slow(deflate_state *s, int flush) {
       }
       s->strstart++;
       s->lookahead--;
-      if (s->strm->avail_out == 0)
+      if (s->strm->avail_out == 0) {
         return need_more;
+}
     } else {
 
       s->match_available = 1;
@@ -1118,9 +1169,9 @@ static block_state deflate_slow(deflate_state *s, int flush) {
 }
 
 static block_state deflate_rle(deflate_state *s, int flush) {
-  int bflush;
-  uint32_t prev;
-  uint8_t *scan, *strend;
+  int bflush = 0;
+  uint32_t prev = 0;
+  uint8_t *scan = NULL, *strend = NULL;
 
   for (;;) {
 
@@ -1129,8 +1180,9 @@ static block_state deflate_rle(deflate_state *s, int flush) {
       if (s->lookahead <= MAX_MATCH && flush == Z_NO_FLUSH) {
         return need_more;
       }
-      if (s->lookahead == 0)
+      if (s->lookahead == 0) {
         break;
+}
     }
 
     s->match_length = 0;
@@ -1144,8 +1196,9 @@ static block_state deflate_rle(deflate_state *s, int flush) {
                  prev == *++scan && prev == *++scan && prev == *++scan &&
                  prev == *++scan && prev == *++scan && scan < strend);
         s->match_length = MAX_MATCH - (int)(strend - scan);
-        if (s->match_length > s->lookahead)
+        if (s->match_length > s->lookahead) {
           s->match_length = s->lookahead;
+}
       }
       Assert(scan <= s->window + (uint32_t)(s->window_size - 1), "wild scan");
     }
@@ -1179,15 +1232,16 @@ static block_state deflate_rle(deflate_state *s, int flush) {
 }
 
 static block_state deflate_huff(deflate_state *s, int flush) {
-  int bflush;
+  int bflush = 0;
 
   for (;;) {
 
     if (s->lookahead == 0) {
       fill_window(s);
       if (s->lookahead == 0) {
-        if (flush == Z_NO_FLUSH)
+        if (flush == Z_NO_FLUSH) {
           return need_more;
+}
         break;
       }
     }
@@ -1209,3 +1263,4 @@ static block_state deflate_huff(deflate_state *s, int flush) {
     FLUSH_BLOCK(s, 0);
   return block_done;
 }
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

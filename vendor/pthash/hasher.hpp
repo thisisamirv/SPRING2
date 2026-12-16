@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_UTILS_HASHER_HPP
+#ifndef PTHASH_UTILS_HASHER_HPP
 #define PTHASH_UTILS_HASHER_HPP
 
 /* SPRING2: only xxhash_64 over uint64_t keys is used. */

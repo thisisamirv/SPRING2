@@ -1,4 +1,4 @@
-﻿#ifndef INFTREES_H
+#ifndef INFTREES_H
 #define INFTREES_H
 
 #include "zconf.h"

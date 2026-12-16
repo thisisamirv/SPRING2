@@ -1,4 +1,5 @@
-﻿/*
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
+/*
  * deflate_compress.c - a compressor for DEFLATE
  *
  * Copyright 2016 Eric Biggers
@@ -288,17 +289,19 @@ struct deflate_output_bitstream {
   } while (0)
 
 static void heapify_subtree(u32 A[], unsigned length, unsigned subtree_idx) {
-  unsigned parent_idx;
-  unsigned child_idx;
-  u32 v;
+  unsigned parent_idx = 0;
+  unsigned child_idx = 0;
+  u32 v = 0;
 
   v = A[subtree_idx];
   parent_idx = subtree_idx;
   while ((child_idx = parent_idx * 2) <= length) {
-    if (child_idx < length && A[child_idx + 1] > A[child_idx])
+    if (child_idx < length && A[child_idx + 1] > A[child_idx]) {
       child_idx++;
-    if (v >= A[child_idx])
+}
+    if (v >= A[child_idx]) {
       break;
+}
     A[parent_idx] = A[child_idx];
     parent_idx = child_idx;
   }
@@ -306,10 +309,11 @@ static void heapify_subtree(u32 A[], unsigned length, unsigned subtree_idx) {
 }
 
 static void heapify_array(u32 A[], unsigned length) {
-  unsigned subtree_idx;
+  unsigned subtree_idx = 0;
 
-  for (subtree_idx = length / 2; subtree_idx >= 1; subtree_idx--)
+  for (subtree_idx = length / 2; subtree_idx >= 1; subtree_idx--) {
     heapify_subtree(A, length, subtree_idx);
+}
 }
 
 static void heap_sort(u32 A[], unsigned length) {
@@ -336,18 +340,19 @@ static void heap_sort(u32 A[], unsigned length) {
 
 static unsigned sort_symbols(unsigned num_syms, const u32 freqs[], u8 lens[],
                              u32 symout[]) {
-  unsigned sym;
-  unsigned i;
-  unsigned num_used_syms;
-  unsigned num_counters;
+  unsigned sym = 0;
+  unsigned i = 0;
+  unsigned num_used_syms = 0;
+  unsigned num_counters = 0;
   unsigned counters[GET_NUM_COUNTERS(DEFLATE_MAX_NUM_SYMS)];
 
   num_counters = GET_NUM_COUNTERS(num_syms);
 
   memset(counters, 0, num_counters * sizeof(counters[0]));
 
-  for (sym = 0; sym < num_syms; sym++)
+  for (sym = 0; sym < num_syms; sym++) {
     counters[MIN(freqs[sym], num_counters - 1)]++;
+}
 
   num_used_syms = 0;
   for (i = 1; i < num_counters; i++) {
@@ -384,7 +389,7 @@ static void build_tree(u32 A[], unsigned sym_count) {
   unsigned e = 0;
 
   do {
-    u32 new_freq;
+    u32 new_freq = 0;
 
     if (i + 1 <= last_idx &&
         (b == e || (A[i + 1] & FREQ_MASK) <= (A[b] & FREQ_MASK))) {
@@ -413,11 +418,12 @@ static void build_tree(u32 A[], unsigned sym_count) {
 static void compute_length_counts(u32 A[], unsigned root_idx,
                                   unsigned len_counts[],
                                   unsigned max_codeword_len) {
-  unsigned len;
-  int node;
+  unsigned len = 0;
+  int node = 0;
 
-  for (len = 0; len <= max_codeword_len; len++)
+  for (len = 0; len <= max_codeword_len; len++) {
     len_counts[len] = 0;
+}
   len_counts[1] = 2;
 
   A[root_idx] &= SYMBOL_MASK;
@@ -484,21 +490,23 @@ static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
 static void gen_codewords(u32 A[], u8 lens[], const unsigned len_counts[],
                           unsigned max_codeword_len, unsigned num_syms) {
   u32 next_codewords[DEFLATE_MAX_CODEWORD_LEN + 1];
-  unsigned i;
-  unsigned len;
-  unsigned sym;
+  unsigned i = 0;
+  unsigned len = 0;
+  unsigned sym = 0;
 
   for (i = 0, len = max_codeword_len; len >= 1; len--) {
     unsigned count = len_counts[len];
 
-    while (count--)
+    while (count--) {
       lens[A[i++] & SYMBOL_MASK] = len;
+}
   }
 
   next_codewords[0] = 0;
   next_codewords[1] = 0;
-  for (len = 2; len <= max_codeword_len; len++)
+  for (len = 2; len <= max_codeword_len; len++) {
     next_codewords[len] = (next_codewords[len - 1] + len_counts[len - 1]) << 1;
+}
 
   for (sym = 0; sym < num_syms; sym++) {
 
@@ -511,7 +519,7 @@ static void deflate_make_huffman_code(unsigned num_syms,
                                       const u32 freqs[], u8 lens[],
                                       u32 codewords[]) {
   u32 *A = codewords;
-  unsigned num_used_syms;
+  unsigned num_used_syms = 0;
 
   STATIC_ASSERT(DEFLATE_MAX_NUM_SYMS <= 1 << NUM_SYMBOL_BITS);
   STATIC_ASSERT(MAX_BLOCK_LENGTH <= ((u32)1 << NUM_FREQ_BITS) - 1);
@@ -556,19 +564,24 @@ static void deflate_make_huffman_codes(const struct deflate_freqs *freqs,
 }
 
 static void deflate_init_static_codes(struct libdeflate_compressor *c) {
-  unsigned i;
+  unsigned i = 0;
 
-  for (i = 0; i < 144; i++)
+  for (i = 0; i < 144; i++) {
     c->freqs.litlen[i] = 1 << (9 - 8);
-  for (; i < 256; i++)
+}
+  for (; i < 256; i++) {
     c->freqs.litlen[i] = 1 << (9 - 9);
-  for (; i < 280; i++)
+}
+  for (; i < 280; i++) {
     c->freqs.litlen[i] = 1 << (9 - 7);
-  for (; i < 288; i++)
+}
+  for (; i < 288; i++) {
     c->freqs.litlen[i] = 1 << (9 - 8);
+}
 
-  for (i = 0; i < 32; i++)
+  for (i = 0; i < 32; i++) {
     c->freqs.offset[i] = 1 << (5 - 5);
+}
 
   deflate_make_huffman_codes(&c->freqs, &c->static_codes);
 }
@@ -586,11 +599,11 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
                                               const unsigned num_lens,
                                               u32 precode_freqs[],
                                               unsigned precode_items[]) {
-  unsigned *itemptr;
-  unsigned run_start;
-  unsigned run_end;
-  unsigned extra_bits;
-  u8 len;
+  unsigned *itemptr = NULL;
+  unsigned run_start = 0;
+  unsigned run_end = 0;
+  unsigned extra_bits = 0;
+  u8 len = 0;
 
   memset(precode_freqs, 0, DEFLATE_NUM_PRECODE_SYMS * sizeof(precode_freqs[0]));
 
@@ -648,14 +661,18 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
 static void deflate_precompute_huffman_header(struct libdeflate_compressor *c) {
 
   for (c->o.precode.num_litlen_syms = DEFLATE_NUM_LITLEN_SYMS;
-       c->o.precode.num_litlen_syms > 257; c->o.precode.num_litlen_syms--)
-    if (c->codes.lens.litlen[c->o.precode.num_litlen_syms - 1] != 0)
+       c->o.precode.num_litlen_syms > 257; c->o.precode.num_litlen_syms--) {
+    if (c->codes.lens.litlen[c->o.precode.num_litlen_syms - 1] != 0) {
       break;
+}
+}
 
   for (c->o.precode.num_offset_syms = DEFLATE_NUM_OFFSET_SYMS;
-       c->o.precode.num_offset_syms > 1; c->o.precode.num_offset_syms--)
-    if (c->codes.lens.offset[c->o.precode.num_offset_syms - 1] != 0)
+       c->o.precode.num_offset_syms > 1; c->o.precode.num_offset_syms--) {
+    if (c->codes.lens.offset[c->o.precode.num_offset_syms - 1] != 0) {
       break;
+}
+}
 
   STATIC_ASSERT(offsetof(struct deflate_lens, offset) ==
                 DEFLATE_NUM_LITLEN_SYMS);
@@ -675,10 +692,12 @@ static void deflate_precompute_huffman_header(struct libdeflate_compressor *c) {
                             c->o.precode.codewords);
 
   for (c->o.precode.num_explicit_lens = DEFLATE_NUM_PRECODE_SYMS;
-       c->o.precode.num_explicit_lens > 4; c->o.precode.num_explicit_lens--)
+       c->o.precode.num_explicit_lens > 4; c->o.precode.num_explicit_lens--) {
     if (c->o.precode.lens[deflate_precode_lens_permutation
-                              [c->o.precode.num_explicit_lens - 1]] != 0)
+                              [c->o.precode.num_explicit_lens - 1]] != 0) {
       break;
+}
+}
 
   if (c->o.precode.num_litlen_syms != DEFLATE_NUM_LITLEN_SYMS) {
     memmove((u8 *)&c->codes.lens + DEFLATE_NUM_LITLEN_SYMS,
@@ -690,7 +709,7 @@ static void deflate_precompute_huffman_header(struct libdeflate_compressor *c) {
 static void
 deflate_compute_full_len_codewords(struct libdeflate_compressor *c,
                                    const struct deflate_codes *codes) {
-  u32 len;
+  u32 len = 0;
 
   STATIC_ASSERT(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS <= 32);
 
@@ -750,9 +769,9 @@ static void deflate_flush_block(struct libdeflate_compressor *c,
   u32 dynamic_cost = 3;
   u32 static_cost = 3;
   u32 uncompressed_cost = 3;
-  u32 best_cost;
-  struct deflate_codes *codes;
-  unsigned sym;
+  u32 best_cost = 0;
+  struct deflate_codes *codes = NULL;
+  unsigned sym = 0;
 
   ASSERT(block_length >= MIN_BLOCK_LENGTH ||
          (is_final_block && block_length > 0));
@@ -826,8 +845,9 @@ static void deflate_flush_block(struct libdeflate_compressor *c,
 
       STATIC_ASSERT(DEFLATE_BLOCKTYPE_UNCOMPRESSED == 0);
       *out_next++ = (bfinal << bitcount) | bitbuf;
-      if (bitcount > 5)
+      if (bitcount > 5) {
         *out_next++ = 0;
+}
       bitbuf = 0;
       bitcount = 0;
 
@@ -852,8 +872,8 @@ static void deflate_flush_block(struct libdeflate_compressor *c,
   } else {
     const unsigned num_explicit_lens = c->o.precode.num_explicit_lens;
     const unsigned num_precode_items = c->o.precode.num_items;
-    unsigned precode_sym, precode_item;
-    unsigned i;
+    unsigned precode_sym = 0, precode_item = 0;
+    unsigned i = 0;
 
     codes = &c->codes;
     STATIC_ASSERT(CAN_BUFFER(1 + 2 + 5 + 5 + 4 + 3));
@@ -900,12 +920,12 @@ static void deflate_flush_block(struct libdeflate_compressor *c,
   deflate_compute_full_len_codewords(c, codes);
   {
 
-    const struct deflate_sequence *seq;
+    const struct deflate_sequence *seq = NULL;
 
     for (seq = sequences;; seq++) {
       u32 litrunlen = seq->litrunlen_and_length & SEQ_LITRUNLEN_MASK;
       u32 length = seq->litrunlen_and_length >> SEQ_LENGTH_SHIFT;
-      unsigned lit;
+      unsigned lit = 0;
 
       if (CAN_BUFFER(4 * MAX_LITLEN_CODEWORD_LEN)) {
         for (; litrunlen >= 4; litrunlen -= 4) {
@@ -975,7 +995,7 @@ static void deflate_finish_block(struct libdeflate_compressor *c,
 }
 
 static void init_block_split_stats(struct block_split_stats *stats) {
-  int i;
+  int i = 0;
 
   for (i = 0; i < NUM_OBSERVATION_TYPES; i++) {
     stats->new_observations[i] = 0;
@@ -998,7 +1018,7 @@ static forceinline void observe_match(struct block_split_stats *stats,
 }
 
 static void merge_new_observations(struct block_split_stats *stats) {
-  int i;
+  int i = 0;
 
   for (i = 0; i < NUM_OBSERVATION_TYPES; i++) {
     stats->observations[i] += stats->new_observations[i];
@@ -1013,9 +1033,9 @@ static bool do_end_block_check(struct block_split_stats *stats,
   if (stats->num_observations > 0) {
 
     u32 total_delta = 0;
-    u32 num_items;
-    u32 cutoff;
-    int i;
+    u32 num_items = 0;
+    u32 cutoff = 0;
+    int i = 0;
 
     for (i = 0; i < NUM_OBSERVATION_TYPES; i++) {
       u32 expected = stats->observations[i] * stats->num_new_observations;
@@ -1029,11 +1049,13 @@ static bool do_end_block_check(struct block_split_stats *stats,
 
     cutoff = stats->num_new_observations * 200 / 512 * stats->num_observations;
 
-    if (block_length < 10000 && num_items < 8192)
+    if (block_length < 10000 && num_items < 8192) {
       cutoff += (u64)cutoff * (8192 - num_items) / 8192;
+}
 
-    if (total_delta + (block_length / 4096) * stats->num_observations >= cutoff)
+    if (total_delta + (block_length / 4096) * stats->num_observations >= cutoff) {
       return true;
+}
   }
   merge_new_observations(stats);
   return false;
@@ -1052,8 +1074,9 @@ static forceinline bool should_end_block(struct block_split_stats *stats,
                                          const u8 *in_block_begin,
                                          const u8 *in_next, const u8 *in_end) {
 
-  if (!ready_to_check_block(stats, in_block_begin, in_next, in_end))
+  if (!ready_to_check_block(stats, in_block_begin, in_next, in_end)) {
     return false;
+}
 
   return do_end_block_check(stats, in_next - in_block_begin);
 }
@@ -1070,8 +1093,9 @@ static forceinline void deflate_choose_literal(struct libdeflate_compressor *c,
                                                struct deflate_sequence *seq) {
   c->freqs.litlen[literal]++;
 
-  if (gather_split_stats)
+  if (gather_split_stats) {
     observe_literal(&c->split_stats, literal);
+}
 
   STATIC_ASSERT(MAX_BLOCK_LENGTH <= SEQ_LITRUNLEN_MASK);
   seq->litrunlen_and_length++;
@@ -1087,8 +1111,9 @@ static forceinline void deflate_choose_match(struct libdeflate_compressor *c,
 
   c->freqs.litlen[DEFLATE_FIRST_LEN_SYM + length_slot]++;
   c->freqs.offset[offset_slot]++;
-  if (gather_split_stats)
+  if (gather_split_stats) {
     observe_match(&c->split_stats, length);
+}
 
   seq->litrunlen_and_length |= length << SEQ_LENGTH_SHIFT;
   seq->offset = offset;
@@ -1116,22 +1141,24 @@ static u32 choose_min_match_len(u32 num_used_literals, u32 max_search_depth) {
       4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
 
   };
-  u32 min_len;
+  u32 min_len = 0;
 
   STATIC_ASSERT(DEFLATE_MIN_MATCH_LEN <= 3);
   STATIC_ASSERT(ARRAY_LEN(min_lens) <= DEFLATE_NUM_LITERALS + 1);
 
-  if (num_used_literals >= ARRAY_LEN(min_lens))
+  if (num_used_literals >= ARRAY_LEN(min_lens)) {
     return 3;
+}
   min_len = min_lens[num_used_literals];
 
   if (max_search_depth < 16) {
-    if (max_search_depth < 5)
+    if (max_search_depth < 5) {
       min_len = MIN(min_len, 4);
-    else if (max_search_depth < 10)
+    } else if (max_search_depth < 10) {
       min_len = MIN(min_len, 5);
-    else
+    } else {
       min_len = MIN(min_len, 7);
+}
   }
   return min_len;
 }
@@ -1140,34 +1167,39 @@ static u32 calculate_min_match_len(const u8 *data, size_t data_len,
                                    u32 max_search_depth) {
   u8 used[256] = {0};
   u32 num_used_literals = 0;
-  size_t i;
+  size_t i = 0;
 
-  if (data_len < 512)
+  if (data_len < 512) {
     return DEFLATE_MIN_MATCH_LEN;
+}
 
   data_len = MIN(data_len, 4096);
-  for (i = 0; i < data_len; i++)
+  for (i = 0; i < data_len; i++) {
     used[data[i]] = 1;
-  for (i = 0; i < 256; i++)
+}
+  for (i = 0; i < 256; i++) {
     num_used_literals += used[i];
+}
   return choose_min_match_len(num_used_literals, max_search_depth);
 }
 
 static u32 recalculate_min_match_len(const struct deflate_freqs *freqs,
                                      u32 max_search_depth) {
   u32 literal_freq = 0;
-  u32 cutoff;
+  u32 cutoff = 0;
   u32 num_used_literals = 0;
-  int i;
+  int i = 0;
 
-  for (i = 0; i < DEFLATE_NUM_LITERALS; i++)
+  for (i = 0; i < DEFLATE_NUM_LITERALS; i++) {
     literal_freq += freqs->litlen[i];
+}
 
   cutoff = literal_freq >> 10;
 
   for (i = 0; i < DEFLATE_NUM_LITERALS; i++) {
-    if (freqs->litlen[i] > cutoff)
+    if (freqs->litlen[i] > cutoff) {
       num_used_literals++;
+}
   }
   return choose_min_match_len(num_used_literals, max_search_depth);
 }
@@ -1175,8 +1207,9 @@ static u32 recalculate_min_match_len(const struct deflate_freqs *freqs,
 static forceinline const u8 *choose_max_block_end(const u8 *in_block_begin,
                                                   const u8 *in_end,
                                                   size_t soft_max_len) {
-  if (in_end - in_block_begin < soft_max_len + MIN_BLOCK_LENGTH)
+  if (in_end - in_block_begin < soft_max_len + MIN_BLOCK_LENGTH) {
     return in_end;
+}
   return in_block_begin + soft_max_len;
 }
 
@@ -1188,8 +1221,9 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
   u8 *const out_end = out + out_nbytes_avail;
 
   if (unlikely(in_nbytes == 0)) {
-    if (out_nbytes_avail < 5)
+    if (out_nbytes_avail < 5) {
       return 0;
+}
 
     *out_next++ = 1 | (DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1);
 
@@ -1205,8 +1239,9 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
       bfinal = 1;
       len = in_end - in_next;
     }
-    if (out_end - out_next < 5 + len)
+    if (out_end - out_next < 5 + len) {
       return 0;
+}
 
     *out_next++ = bfinal | (DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1);
 
@@ -1244,8 +1279,8 @@ static void deflate_compress_fastest(struct libdeflate_compressor *restrict c,
     deflate_begin_sequences(c, seq);
 
     do {
-      u32 length;
-      u32 offset;
+      u32 length = 0;
+      u32 offset = 0;
       size_t remaining = in_end - in_next;
 
       if (unlikely(remaining < DEFLATE_MAX_MATCH_LEN)) {
@@ -1298,15 +1333,15 @@ static void deflate_compress_greedy(struct libdeflate_compressor *restrict c,
     const u8 *const in_max_block_end =
         choose_max_block_end(in_next, in_end, SOFT_MAX_BLOCK_LENGTH);
     struct deflate_sequence *seq = c->p.g.sequences;
-    u32 min_len;
+    u32 min_len = 0;
 
     init_block_split_stats(&c->split_stats);
     deflate_begin_sequences(c, seq);
     min_len = calculate_min_match_len(in_next, in_max_block_end - in_next,
                                       c->max_search_depth);
     do {
-      u32 length;
-      u32 offset;
+      u32 length = 0;
+      u32 offset = 0;
 
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
       length = hc_matchfinder_longest_match(
@@ -1355,17 +1390,17 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict c,
         choose_max_block_end(in_next, in_end, SOFT_MAX_BLOCK_LENGTH);
     const u8 *next_recalc_min_len = in_next + MIN(in_end - in_next, 10000);
     struct deflate_sequence *seq = c->p.g.sequences;
-    u32 min_len;
+    u32 min_len = 0;
 
     init_block_split_stats(&c->split_stats);
     deflate_begin_sequences(c, seq);
     min_len = calculate_min_match_len(in_next, in_max_block_end - in_next,
                                       c->max_search_depth);
     do {
-      u32 cur_len;
-      u32 cur_offset;
-      u32 next_len;
-      u32 next_offset;
+      u32 cur_len = 0;
+      u32 cur_offset = 0;
+      u32 next_len = 0;
+      u32 next_offset = 0;
 
       if (in_next >= next_recalc_min_len) {
         min_len = recalculate_min_match_len(&c->freqs, c->max_search_depth);
@@ -1466,23 +1501,26 @@ static void deflate_compress_lazy2(struct libdeflate_compressor *restrict c,
 
 LIBDEFLATEAPI struct libdeflate_compressor *
 libdeflate_alloc_compressor(int compression_level) {
-  struct libdeflate_compressor *c;
+  struct libdeflate_compressor *c = NULL;
   size_t size = offsetof(struct libdeflate_compressor, p);
 
   check_buildtime_parameters();
 
   /* SPRING2 only uses levels 1-9. */
-  if (compression_level < 1 || compression_level > 9)
+  if (compression_level < 1 || compression_level > 9) {
     return NULL;
+}
 
-  if (compression_level >= 2)
+  if (compression_level >= 2) {
     size += sizeof(c->p.g);
-  else
+  } else {
     size += sizeof(c->p.f);
+}
 
   c = libdeflate_aligned_malloc(MATCHFINDER_MEM_ALIGNMENT, size);
-  if (!c)
+  if (!c) {
     return NULL;
+}
 
   c->compression_level = compression_level;
 
@@ -1547,8 +1585,9 @@ LIBDEFLATEAPI size_t libdeflate_deflate_compress(
     void *out, size_t out_nbytes_avail) {
   struct deflate_output_bitstream os;
 
-  if (unlikely(in_nbytes <= c->max_passthrough_size))
+  if (unlikely(in_nbytes <= c->max_passthrough_size)) {
     return deflate_compress_none(in, in_nbytes, out, out_nbytes_avail);
+}
 
   os.bitbuf = 0;
   os.bitcount = 0;
@@ -1558,8 +1597,9 @@ LIBDEFLATEAPI size_t libdeflate_deflate_compress(
 
   (*c->impl)(c, in, in_nbytes, &os);
 
-  if (os.overflow)
+  if (os.overflow) {
     return 0;
+}
 
   ASSERT(os.bitcount <= 7);
   if (os.bitcount) {
@@ -1571,8 +1611,9 @@ LIBDEFLATEAPI size_t libdeflate_deflate_compress(
 }
 
 LIBDEFLATEAPI void libdeflate_free_compressor(struct libdeflate_compressor *c) {
-  if (c)
+  if (c) {
     libdeflate_aligned_free(c);
+}
 }
 
 unsigned int libdeflate_get_compression_level(struct libdeflate_compressor *c) {
@@ -1581,10 +1622,11 @@ unsigned int libdeflate_get_compression_level(struct libdeflate_compressor *c) {
 
 size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
                                          size_t in_nbytes) {
-  size_t max_blocks;
+  size_t max_blocks = 0;
 
   STATIC_ASSERT(2 * MIN_BLOCK_LENGTH <= UINT16_MAX);
   max_blocks = MAX(DIV_ROUND_UP(in_nbytes, MIN_BLOCK_LENGTH), 1);
 
   return (5 * max_blocks) + in_nbytes;
 }
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

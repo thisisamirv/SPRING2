@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_UTILS_LOGGER_HPP
+#ifndef PTHASH_UTILS_LOGGER_HPP
 #define PTHASH_UTILS_LOGGER_HPP
 
 #include <cassert>

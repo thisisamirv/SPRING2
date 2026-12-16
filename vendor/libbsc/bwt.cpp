@@ -1,4 +1,5 @@
-﻿
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
+
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -33,7 +34,7 @@ See also the bsc and libbsc web site:
 #include "libsais.h"
 #include "platform.h"
 #include <memory.h>
-#include <stdlib.h>
+#include <cstdlib>
 
 #if defined(LIBBSC_OPENMP) && !defined(LIBSAIS_OPENMP)
 #error                                                                         \
@@ -50,7 +51,7 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
   int index = -1;
 
   if (int *RESTRICT A = (int *)bsc_malloc(n * sizeof(int))) {
-    if (num_indexes != NULL && indexes != NULL) {
+    if (num_indexes != nullptr && indexes != nullptr) {
       int I[256];
 
       int mod = n / 8;
@@ -72,14 +73,15 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
           numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
 #else
       (void)features;
-      index = libsais_bwt_aux(T, T, A, n, 0, NULL, mod + 1, I);
+      index = libsais_bwt_aux(T, T, A, n, 0, nullptr, mod + 1, I);
 #endif
 
       if (index == 0) {
         num_indexes[0] = (unsigned char)((n - 1) / (mod + 1));
         index = I[0];
-        for (int t = 0; t < num_indexes[0]; ++t)
+        for (int t = 0; t < num_indexes[0]; ++t) {
           indexes[t] = I[t + 1] - 1;
+}
       }
     } else {
 #ifdef LIBBSC_OPENMP
@@ -91,7 +93,7 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
           numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
 #else
       (void)features;
-      index = libsais_bwt(T, T, A, n, 0, NULL);
+      index = libsais_bwt(T, T, A, n, 0, nullptr);
 #endif
     }
 
@@ -111,7 +113,7 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
 
 int bsc_bwt_decode(unsigned char *T, int n, int index,
                    unsigned char num_indexes, int *indexes, int features) {
-  if ((T == NULL) || (n < 0) || (index <= 0) || (index > n)) {
+  if ((T == nullptr) || (n < 0) || (index <= 0) || (index > n)) {
     return LIBBSC_BAD_PARAMETER;
   }
   if (n <= 1) {
@@ -129,7 +131,7 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
     }
 
     if (num_indexes == (unsigned char)((n - 1) / (mod + 1)) &&
-        indexes != NULL) {
+        indexes != nullptr) {
       int I[256];
       I[0] = index;
       for (int t = 0; t < num_indexes; ++t) {
@@ -144,7 +146,7 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
                                     numThreads > 1 ? numThreads : 1);
 #else
       (void)features;
-      index = libsais_unbwt_aux(T, T, P, n, NULL, mod + 1, I);
+      index = libsais_unbwt_aux(T, T, P, n, nullptr, mod + 1, I);
 #endif
     } else {
 #ifdef LIBBSC_OPENMP
@@ -155,7 +157,7 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
                                 numThreads > 1 ? numThreads : 1);
 #else
       (void)features;
-      index = libsais_unbwt(T, T, P, n, NULL, index);
+      index = libsais_unbwt(T, T, P, n, nullptr, index);
 #endif
     }
 
@@ -172,3 +174,4 @@ int bsc_bwt_decode(unsigned char *T, int n, int index,
   }
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

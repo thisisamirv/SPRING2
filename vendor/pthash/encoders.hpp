@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_UTILS_ENCODERS_HPP
+#ifndef PTHASH_UTILS_ENCODERS_HPP
 #define PTHASH_UTILS_ENCODERS_HPP
 
 /* SPRING2: only the compact pilot encoder is used. */

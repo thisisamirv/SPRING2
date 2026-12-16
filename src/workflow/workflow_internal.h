@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -74,8 +75,7 @@ void ensure_archive_decompression_plan_supported(
     const archive_decompression_plan &decompression_plan);
 
 std::string default_archive_name_from_input(const std::string &input_path);
-bool paths_refer_to_same_file(const std::string &left,
-                              const std::string &right);
+bool paths_refer_to_same_file(const std::string &left, std::string_view right);
 std::string normalized_path_key(const std::string &path);
 void validate_output_targets(const std::string &archive_path,
                              const std::vector<std::string> &output_paths);
@@ -90,7 +90,7 @@ struct archive_assay_metadata {
 // inheritance after the primary was compressed with -y auto.
 archive_assay_metadata
 assay_metadata_from_archive_path(const std::string &archive_path,
-                                 const std::string &archive_label);
+                                 std::string_view archive_label);
 // Bind aliased R3 to the selected mate's CRCs from the primary read archive.
 void populate_read3_alias_digests_from_read_archive(
     bundle_manifest &manifest, const std::string &read_archive_path);
@@ -113,7 +113,7 @@ resolve_compression_workspace_dir(const std::filesystem::path &archive_path,
                                   const char *suffix);
 int gzip_output_compression_level(
     const compression_params::GzipMetadata::Stream &stream, int default_level);
-std::string append_group_role_suffix(const std::string &path,
+std::string append_group_role_suffix(std::string_view path,
                                      const std::string &suffix);
 std::vector<std::string>
 build_default_grouped_output_paths(const bundle_manifest &manifest);
@@ -167,7 +167,7 @@ std::string archive_decompression_route_name(
     const archive_decompression_plan &decompression_plan);
 void execute_archive_decompression_plan(
     const decompression_archive_artifact &artifact, DecompressionSink &sink,
-    compression_params &cp,
+    const compression_params &cp,
     const archive_decompression_plan &decompression_plan,
     int decoding_thread_count = 0);
 std::vector<tar_archive_source> build_archive_sources(

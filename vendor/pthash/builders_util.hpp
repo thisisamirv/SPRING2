@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_BUILDERS_UTIL_HPP
+#ifndef PTHASH_BUILDERS_UTIL_HPP
 #define PTHASH_BUILDERS_UTIL_HPP
 
 /* SPRING2: builder helpers for single_phf (Minimal=false). */

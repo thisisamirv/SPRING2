@@ -32,12 +32,17 @@ public:
   static void log_error(const std::string &msg);
 };
 
+struct stage_range {
+  float start_pct;
+  float end_pct;
+};
+
 class ProgressBar {
 public:
   ProgressBar(bool enabled);
   ~ProgressBar();
 
-  void set_stage(const std::string &label, float start_pct, float end_pct);
+  void set_stage(const std::string &label, stage_range stage);
   void update(float stage_progress); // stage_progress is 0.0 to 1.0
   void finalize();
 
@@ -59,15 +64,13 @@ private:
 } // namespace spring
 
 #define SPRING_LOG_INFO(msg)                                                   \
-  do {                                                                         \
-    if (spring::Logger::is_info_enabled())                                     \
-      spring::Logger::log_info((msg));                                         \
-  } while (false)
+  ((void)(spring::Logger::is_info_enabled()                                    \
+              ? (spring::Logger::log_info((msg)), 0)                           \
+              : 0))
 
 #define SPRING_LOG_DEBUG(msg)                                                  \
-  do {                                                                         \
-    if (spring::Logger::is_debug_enabled())                                    \
-      spring::Logger::log_debug((msg));                                        \
-  } while (false)
+  ((void)(spring::Logger::is_debug_enabled()                                   \
+              ? (spring::Logger::log_debug((msg)), 0)                          \
+              : 0))
 
 #endif // SPRING_PROGRESS_H

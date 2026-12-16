@@ -1,4 +1,4 @@
-﻿/*
+/*
  * common_defs.h
  *
  * Copyright 2016 Eric Biggers

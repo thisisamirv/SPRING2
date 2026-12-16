@@ -6,33 +6,36 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
 namespace spring {
 
 constexpr std::size_t kSha256DigestBytes = 32;
-using sha256_digest = std::array<uint8_t, kSha256DigestBytes>;
+constexpr std::size_t kSha256BlockBytes = 64;
+constexpr std::size_t kSha256StateWords = 8;
+using sha256_digest = std::array<std::uint8_t, kSha256DigestBytes>;
 
 class Sha256 {
 public:
   Sha256();
   void update(const void *data, std::size_t length);
   void update(std::string_view data);
-  sha256_digest final();
+  auto final() -> sha256_digest;
 
 private:
-  void transform(const uint8_t block[64]);
-  uint64_t bit_length_ = 0;
-  uint32_t state_[8]{};
-  uint8_t buffer_[64]{};
+  void transform(std::span<const std::uint8_t, kSha256BlockBytes> block);
+  std::uint64_t bit_length_ = 0;
+  std::array<std::uint32_t, kSha256StateWords> state_{};
+  std::array<std::uint8_t, kSha256BlockBytes> buffer_{};
   std::size_t buffer_len_ = 0;
 };
 
-sha256_digest sha256_bytes(std::string_view data);
-sha256_digest sha256_file(const std::string &path);
-std::string sha256_to_hex(const sha256_digest &digest);
-bool sha256_from_hex(std::string_view hex, sha256_digest &out);
+auto sha256_bytes(std::string_view data) -> sha256_digest;
+auto sha256_file(const std::string &path) -> sha256_digest;
+auto sha256_to_hex(const sha256_digest &digest) -> std::string;
+auto sha256_from_hex(std::string_view hex, sha256_digest &out) -> bool;
 
 } // namespace spring
 

@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_UTILS_BUCKETERS_HPP
+#ifndef PTHASH_UTILS_BUCKETERS_HPP
 #define PTHASH_UTILS_BUCKETERS_HPP
 
 /* SPRING2: only range_bucketer is used. */

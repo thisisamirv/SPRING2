@@ -1,4 +1,4 @@
-﻿
+
 
 #ifndef LIB_GZIP_CONSTANTS_H
 #define LIB_GZIP_CONSTANTS_H

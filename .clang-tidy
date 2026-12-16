@@ -1,0 +1,32 @@
+# Check set is driven by tools/dev/lint/lint.py (-checks=...). This file only
+# supplies CheckOptions so enabled checks stay usable for compression/systems code.
+CheckOptions:
+  - key: readability-identifier-length.MinimumVariableNameLength
+    value: '2'
+  - key: readability-identifier-length.MinimumParameterNameLength
+    value: '2'
+  - key: readability-identifier-length.MinimumLoopCounterNameLength
+    value: '1'
+  - key: readability-identifier-length.MinimumExceptionNameLength
+    value: '2'
+  - key: readability-identifier-length.IgnoredVariableNames
+    value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
+  - key: readability-identifier-length.IgnoredParameterNames
+    value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
+  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34;35;36;40;48;56;64;127;128;255;256;512;1024;2048;4096;65535;65536'
+  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredFloatingPointValues
+    value: '0.0;1.0;2.0;100.0;1024.0'
+  - key: readability-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34;35;36;40;48;56;64;127;128;255;256;512;1024;2048;4096;65535;65536'
+  - key: readability-magic-numbers.IgnoredFloatingPointValues
+    value: '0.0;1.0;2.0;100.0;1024.0'
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '50'
+  - key: cppcoreguidelines-avoid-do-while.IgnoreMacros
+    value: 'true'
+  # `[] -> void` is ill-formed in this C++20 build. Keep lambdas as `[] {`.
+  - key: modernize-use-trailing-return-type.TransformLambdas
+    value: 'none'
+  - key: misc-include-cleaner.IgnoreHeaders
+    value: '(memory|utility|algorithm|iterator|type_traits|limits|new|initializer_list|compare|concepts|bit|version|xmemory|xutility|xstring|vector|string|array|span|cstddef|cstdint|cstdio|cstdlib|cstring|cmath|cassert|stdexcept|exception|system_error|iosfwd|ios|istream|ostream|fstream|sstream|iostream|iomanip|filesystem|mutex|thread|atomic|chrono|functional|optional|variant|tuple|map|set|unordered_map|unordered_set|deque|list|queue|stack|numeric|random|condition_variable|future|shared_mutex|stop_token|semaphore|latch|barrier|source_location|format|charconv|cctype|cwctype|clocale|locale|codecvt|regex|valarray|complex|numbers|ratio|any|scoped_allocator|memory_resource)'

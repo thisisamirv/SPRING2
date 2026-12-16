@@ -1,4 +1,4 @@
-﻿#ifndef LIB_DEFLATE_COMPRESS_H
+#ifndef LIB_DEFLATE_COMPRESS_H
 #define LIB_DEFLATE_COMPRESS_H
 
 #include "libdeflate.h"

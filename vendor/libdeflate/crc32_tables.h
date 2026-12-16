@@ -1,4 +1,4 @@
-﻿
+
 
 #ifndef LIB_CRC32_TABLES_H
 #define LIB_CRC32_TABLES_H

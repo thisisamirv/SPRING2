@@ -136,10 +136,10 @@ void decompress_id_block_bytes(std::string_view input_bytes,
 // Quality helpers.
 std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
                                                uint32_t num_strings,
-                                               uint32_t *string_lengths);
+                                               uint32_t const *string_lengths);
 
 void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
-                      char *quantization_table);
+                      const char *quantization_table);
 
 // Callers must provide a 256-entry table; high bytes map to the top bin.
 void generate_illumina_binning_table(char *illumina_binning_table);

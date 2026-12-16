@@ -1,4 +1,5 @@
-﻿/* crc32.c -- compute the CRC-32 of a data stream
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
+/* crc32.c -- compute the CRC-32 of a data stream
  * Copyright (C) 1995-2022 Mark Adler
  * For conditions of distribution and use, see copyright notice in zlib.h
  *
@@ -172,8 +173,9 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 
 static unsigned long crc32_generic(unsigned long crc,
                                    const unsigned char FAR *buf, uInt len) {
-  if (buf == Z_NULL)
+  if (buf == Z_NULL) {
     return 0UL;
+}
 
 #ifdef DYNAMIC_CRC_TABLE
   if (crc_table_empty)
@@ -182,13 +184,14 @@ static unsigned long crc32_generic(unsigned long crc,
 
 #ifdef BYFOUR
   if (sizeof(void *) == sizeof(z_size_t)) {
-    z_crc_t endian;
+    z_crc_t endian = 0;
 
     endian = 1;
-    if (*((unsigned char *)(&endian)))
+    if (*((unsigned char *)(&endian))) {
       return crc32_little(crc, buf, len);
-    else
+    } else {
       return crc32_big(crc, buf, len);
+}
   }
 #endif
   crc = crc ^ 0xffffffffUL;
@@ -196,10 +199,11 @@ static unsigned long crc32_generic(unsigned long crc,
     DO8;
     len -= 8;
   }
-  if (len)
+  if (len) {
     do {
       DO1;
     } while (--len);
+}
   return crc ^ 0xffffffffUL;
 }
 
@@ -225,8 +229,8 @@ uLong crc32(uLong crc, const Bytef *buf, uInt len) {
 
 static unsigned long crc32_little(unsigned long crc,
                                   const unsigned char FAR *buf, unsigned len) {
-  z_crc_t c;
-  const z_crc_t FAR *buf4;
+  z_crc_t c = 0;
+  const z_crc_t FAR *buf4 = NULL;
 
   c = (z_crc_t)crc;
   c = ~c;
@@ -246,10 +250,11 @@ static unsigned long crc32_little(unsigned long crc,
   }
   buf = (const unsigned char FAR *)buf4;
 
-  if (len)
+  if (len) {
     do {
       c = crc_table[0][(c ^ *buf++) & 0xff] ^ (c >> 8);
     } while (--len);
+}
   c = ~c;
   return (unsigned long)c;
 }
@@ -270,8 +275,8 @@ static unsigned long crc32_little(unsigned long crc,
 
 static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
                                unsigned len) {
-  z_crc_t c;
-  const z_crc_t FAR *buf4;
+  z_crc_t c = 0;
+  const z_crc_t FAR *buf4 = NULL;
 
   c = ZSWAP32((z_crc_t)crc);
   c = ~c;
@@ -291,10 +296,11 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
   }
   buf = (const unsigned char FAR *)buf4;
 
-  if (len)
+  if (len) {
     do {
       c = crc_table[4][(c >> 24) ^ *buf++] ^ (c << 8);
     } while (--len);
+}
   c = ~c;
   return (unsigned long)(ZSWAP32(c));
 }
@@ -302,3 +308,4 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 #endif
 
 #endif
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

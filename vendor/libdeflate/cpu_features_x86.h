@@ -1,4 +1,4 @@
-﻿/*
+/*
  * x86/cpu_features.h - feature detection for x86 CPUs
  *
  * Copyright 2016 Eric Biggers
@@ -59,31 +59,8 @@ static inline u32 get_x86_cpu_features(void) {
 }
 
 #include <immintrin.h>
-#if defined(_MSC_VER) && defined(__clang__)
-#include <avx2intrin.h>
-#include <avx512bwintrin.h>
-#include <avx512fintrin.h>
-#include <avx512vlintrin.h>
-#include <avxintrin.h>
-#include <smmintrin.h>
-#include <tmmintrin.h>
-#include <wmmintrin.h>
-#if __has_include(<avx512vlbwintrin.h>)
-#include <avx512vlbwintrin.h>
-#endif
-#if __has_include(<vpclmulqdqintrin.h>)
-#include <vpclmulqdqintrin.h>
-#endif
-#if __has_include(<avx512vnniintrin.h>)
-#include <avx512vnniintrin.h>
-#endif
-#if __has_include(<avx512vlvnniintrin.h>)
-#include <avx512vlvnniintrin.h>
-#endif
-#if __has_include(<avxvnniintrin.h>)
-#include <avxvnniintrin.h>
-#endif
-#endif
+// Clang's <immintrin.h> already pulls AVX/AVX2/AVX-512/AES. Do not include
+// leaf headers like <avx2intrin.h> directly — they #error under modern Clang.
 #else
 static inline u32 get_x86_cpu_features(void) { return 0; }
 #endif

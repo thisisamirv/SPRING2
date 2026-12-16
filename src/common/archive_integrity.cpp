@@ -1,30 +1,42 @@
-// Builds and verifies per-member SHA-256 integrity manifests.
+// DNA/archive I/O / pipeline TUs Builds and verifies per-member SHA-256
+// integrity manifests.
 
 #include "archive_integrity.h"
+
+#include "fs_utils.h"
 #include "progress.h"
+#include "sha256.h"
+
 #include <algorithm>
+#include <cstddef>
+#include <exception>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace spring {
 namespace {
 
-std::string trim_ws(const std::string &input) {
+auto trim_ws(const std::string &input) -> std::string {
   size_t begin = 0;
   while (begin < input.size() &&
-         (input[begin] == ' ' || input[begin] == '\t' || input[begin] == '\r' ||
-          input[begin] == '\n')) {
+         (input.at(begin) == ' ' || input.at(begin) == '\t' ||
+          input.at(begin) == '\r' || input.at(begin) == '\n')) {
     ++begin;
   }
   size_t end = input.size();
-  while (end > begin && (input[end - 1] == ' ' || input[end - 1] == '\t' ||
-                         input[end - 1] == '\r' || input[end - 1] == '\n')) {
+  while (end > begin &&
+         (input.at(end - 1) == ' ' || input.at(end - 1) == '\t' ||
+          input.at(end - 1) == '\r' || input.at(end - 1) == '\n')) {
     --end;
   }
   return input.substr(begin, end - begin);
 }
 
-sha256_digest hash_tar_source(const tar_archive_source &source) {
+auto hash_tar_source(const tar_archive_source &source) -> sha256_digest {
   if (source.from_memory) {
     return sha256_bytes(source.contents);
   }
@@ -38,10 +50,12 @@ sha256_digest hash_tar_source(const tar_archive_source &source) {
 
 } // namespace
 
-sha256_digest compute_integrity_root(
-    const std::vector<archive_member_digest> &sorted_members) {
+constexpr std::size_t kCanonicalBytesPerMember = 96;
+
+auto compute_integrity_root(
+    const std::vector<archive_member_digest> &sorted_members) -> sha256_digest {
   std::string canonical;
-  canonical.reserve(sorted_members.size() * 96);
+  canonical.reserve(sorted_members.size() * kCanonicalBytesPerMember);
   for (const archive_member_digest &member : sorted_members) {
     canonical.append(member.path);
     canonical.push_back('\n');
@@ -51,8 +65,8 @@ sha256_digest compute_integrity_root(
   return sha256_bytes(canonical);
 }
 
-std::string
-serialize_integrity_manifest(const archive_integrity_manifest &manifest) {
+auto serialize_integrity_manifest(const archive_integrity_manifest &manifest)
+    -> std::string {
   std::ostringstream output;
   output << "version=" << manifest.version << "\n";
   output << "root=" << sha256_to_hex(manifest.root) << "\n";
@@ -63,8 +77,8 @@ serialize_integrity_manifest(const archive_integrity_manifest &manifest) {
   return output.str();
 }
 
-archive_integrity_manifest
-parse_integrity_manifest(const std::string &content) {
+auto parse_integrity_manifest(const std::string &content)
+    -> archive_integrity_manifest {
   archive_integrity_manifest manifest;
   bool saw_root = false;
   std::istringstream input(content);
@@ -119,14 +133,11 @@ parse_integrity_manifest(const std::string &content) {
     throw std::runtime_error("integrity.meta contains no member digests.");
   }
 
-  std::sort(manifest.members.begin(), manifest.members.end(),
-            [](const archive_member_digest &a, const archive_member_digest &b) {
-              return a.path < b.path;
-            });
+  std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
   for (size_t i = 1; i < manifest.members.size(); ++i) {
-    if (manifest.members[i].path == manifest.members[i - 1].path) {
+    if (manifest.members.at(i).path == manifest.members.at(i - 1).path) {
       throw std::runtime_error("integrity.meta lists duplicate member path: " +
-                               manifest.members[i].path);
+                               manifest.members.at(i).path);
     }
   }
 
@@ -138,8 +149,9 @@ parse_integrity_manifest(const std::string &content) {
   return manifest;
 }
 
-archive_integrity_manifest build_integrity_manifest_from_memory(
-    const std::unordered_map<std::string, std::string> &members) {
+auto build_integrity_manifest_from_memory(
+    const std::unordered_map<std::string, std::string> &members)
+    -> archive_integrity_manifest {
   archive_integrity_manifest manifest;
   manifest.members.reserve(members.size());
   for (const auto &[path, contents] : members) {
@@ -149,10 +161,7 @@ archive_integrity_manifest build_integrity_manifest_from_memory(
     manifest.members.push_back(
         {.path = path, .digest = sha256_bytes(contents)});
   }
-  std::sort(manifest.members.begin(), manifest.members.end(),
-            [](const archive_member_digest &a, const archive_member_digest &b) {
-              return a.path < b.path;
-            });
+  std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
   if (manifest.members.empty()) {
     throw std::runtime_error(
         "Cannot build integrity.meta: archive has no members.");
@@ -161,8 +170,9 @@ archive_integrity_manifest build_integrity_manifest_from_memory(
   return manifest;
 }
 
-archive_integrity_manifest build_integrity_manifest_from_disk(
-    const std::unordered_map<std::string, std::string> &member_disk_paths) {
+auto build_integrity_manifest_from_disk(
+    const std::unordered_map<std::string, std::string> &member_disk_paths)
+    -> archive_integrity_manifest {
   archive_integrity_manifest manifest;
   manifest.members.reserve(member_disk_paths.size());
   for (const auto &[path, disk_path] : member_disk_paths) {
@@ -172,10 +182,7 @@ archive_integrity_manifest build_integrity_manifest_from_disk(
     manifest.members.push_back(
         {.path = path, .digest = sha256_file(disk_path)});
   }
-  std::sort(manifest.members.begin(), manifest.members.end(),
-            [](const archive_member_digest &a, const archive_member_digest &b) {
-              return a.path < b.path;
-            });
+  std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
   if (manifest.members.empty()) {
     throw std::runtime_error(
         "Cannot build integrity.meta: archive has no members.");
@@ -186,12 +193,11 @@ archive_integrity_manifest build_integrity_manifest_from_disk(
 
 void append_integrity_manifest_to_sources(
     std::vector<tar_archive_source> &sources) {
-  sources.erase(std::remove_if(sources.begin(), sources.end(),
-                               [](const tar_archive_source &source) {
-                                 return source.archive_path ==
-                                        kIntegrityManifestName;
-                               }),
-                sources.end());
+  const auto stale = std::ranges::remove_if(
+      sources, [](const tar_archive_source &source) -> bool {
+        return source.archive_path == kIntegrityManifestName;
+      });
+  sources.erase(stale.begin(), stale.end());
 
   archive_integrity_manifest manifest;
   manifest.members.reserve(sources.size());
@@ -199,33 +205,33 @@ void append_integrity_manifest_to_sources(
     manifest.members.push_back(
         {.path = source.archive_path, .digest = hash_tar_source(source)});
   }
-  std::sort(manifest.members.begin(), manifest.members.end(),
-            [](const archive_member_digest &a, const archive_member_digest &b) {
-              return a.path < b.path;
-            });
+  std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
   if (manifest.members.empty()) {
     throw std::runtime_error(
         "Cannot append integrity.meta: no archive sources.");
   }
   for (size_t i = 1; i < manifest.members.size(); ++i) {
-    if (manifest.members[i].path == manifest.members[i - 1].path) {
+    if (manifest.members.at(i).path == manifest.members.at(i - 1).path) {
       throw std::runtime_error(
           "Duplicate archive member path when building integrity.meta: " +
-          manifest.members[i].path);
+          manifest.members.at(i).path);
     }
   }
   manifest.root = compute_integrity_root(manifest.members);
 
-  sources.push_back({.archive_path = kIntegrityManifestName,
-                     .disk_path = std::string(),
-                     .contents = serialize_integrity_manifest(manifest),
-                     .from_memory = true});
+  sources.push_back({
+      .archive_path = kIntegrityManifestName,
+      .disk_path = std::string(),
+      .contents = serialize_integrity_manifest(manifest),
+      .from_memory = true,
+  });
 }
 
-archive_integrity_result verify_archive_integrity(
-    const std::unordered_map<std::string, std::string> &files) {
+auto verify_archive_integrity(
+    const std::unordered_map<std::string, std::string> &files)
+    -> archive_integrity_result {
   archive_integrity_result result;
-  auto manifest_it = files.find(kIntegrityManifestName);
+  const auto manifest_it = files.find(kIntegrityManifestName);
   if (manifest_it == files.end()) {
     result.status = archive_integrity_status::skipped_absent;
     result.detail = "integrity.meta absent";
@@ -237,7 +243,7 @@ archive_integrity_result verify_archive_integrity(
         parse_integrity_manifest(manifest_it->second);
 
     for (const archive_member_digest &expected : manifest.members) {
-      auto file_it = files.find(expected.path);
+      const auto file_it = files.find(expected.path);
       if (file_it == files.end()) {
         result.status = archive_integrity_status::mismatch;
         result.detail =
@@ -260,11 +266,8 @@ archive_integrity_result verify_archive_integrity(
       if (path == kIntegrityManifestName) {
         continue;
       }
-      const auto found = std::lower_bound(
-          manifest.members.begin(), manifest.members.end(), path,
-          [](const archive_member_digest &entry, const std::string &name) {
-            return entry.path < name;
-          });
+      const auto found = std::ranges::lower_bound(manifest.members, path, {},
+                                                  &archive_member_digest::path);
       if (found == manifest.members.end() || found->path != path) {
         result.status = archive_integrity_status::mismatch;
         result.detail =

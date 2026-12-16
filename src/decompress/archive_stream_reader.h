@@ -110,8 +110,7 @@ public:
    * next(). Calling earlier throws. Prefer verify_digests() when the goal is
    * to compare against params().read_info.
    */
-  void get_digests(uint32_t seq_crc[2], uint32_t qual_crc[2],
-                   uint32_t id_crc[2]);
+  void get_digests(uint32_t *seq_crc, uint32_t *qual_crc, uint32_t *id_crc);
 
   /**
    * @brief Compare reconstructed digests to params().read_info CRCs.

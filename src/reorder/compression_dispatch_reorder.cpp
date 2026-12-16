@@ -1,17 +1,25 @@
-// Explicit reorder-template instantiations kept in a dedicated translation
-// unit so they do not force encoder code into the same compile.
+// DNA/archive I/O / pipeline TUs Explicit reorder-template instantiations kept
+// in a dedicated translation unit so they do not force encoder code into the
+// same compile.
 
 #include "params.h"
+#include "read_reordering.h"
 #include "read_reordering_impl.h"
 #include "workflow/compression_dispatch_internal.h"
+#include <array>
+#include <cstddef>
+#include <utility>
 
 namespace spring::dispatch_detail {
 
+namespace {
 template <size_t bitset_size>
-reorder_encoder_artifact call_reorder_main(reorder_input_artifact artifact,
-                                           const compression_params &params) {
+auto call_reorder_main(reorder_input_artifact artifact,
+                       const compression_params &params)
+    -> reorder_encoder_artifact {
   return reorder_main<bitset_size>(std::move(artifact), params);
 }
+} // namespace
 
 const std::array<reorder_template_main_fn, 16> reorder_dispatchers = {
     &call_reorder_main<64>,   &call_reorder_main<128>, &call_reorder_main<192>,

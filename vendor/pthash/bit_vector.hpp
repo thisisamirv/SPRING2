@@ -1,4 +1,4 @@
-﻿#ifndef PTHASH_EXTERNAL_BITS_BIT_VECTOR_HPP
+#ifndef PTHASH_EXTERNAL_BITS_BIT_VECTOR_HPP
 #define PTHASH_EXTERNAL_BITS_BIT_VECTOR_HPP
 
 /* SPRING2: builder-only bit vector for MPHF search (Minimal=false). */

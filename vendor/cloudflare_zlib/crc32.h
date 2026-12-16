@@ -1,4 +1,4 @@
-﻿#ifndef CRC32_H
+#ifndef CRC32_H
 #define CRC32_H
 
 #include "zconf.h"

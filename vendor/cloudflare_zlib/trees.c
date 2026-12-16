@@ -1,4 +1,5 @@
-﻿/* trees.c -- output deflated data using Huffman coding
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
+/* trees.c -- output deflated data using Huffman coding
  * Copyright (C) 1995-2021 Jean-loup Gailly
  * detect_data_type() function provided freely by Cosmin Truta, 2006
  * For conditions of distribution and use, see copyright notice in zlib.h
@@ -282,14 +283,17 @@ void ZLIB_INTERNAL _tr_init(deflate_state *s) {
 }
 
 static void init_block(deflate_state *s) {
-  int n;
+  int n = 0;
 
-  for (n = 0; n < L_CODES; n++)
+  for (n = 0; n < L_CODES; n++) {
     s->dyn_ltree[n].Freq = 0;
-  for (n = 0; n < D_CODES; n++)
+}
+  for (n = 0; n < D_CODES; n++) {
     s->dyn_dtree[n].Freq = 0;
-  for (n = 0; n < BL_CODES; n++)
+}
+  for (n = 0; n < BL_CODES; n++) {
     s->bl_tree[n].Freq = 0;
+}
 
   s->dyn_ltree[END_BLOCK].Freq = 1;
   s->opt_len = s->static_len = 0L;
@@ -319,8 +323,9 @@ static void pqdownheap(deflate_state *s, ct_data *tree, int k) {
       j++;
     }
 
-    if (smaller(tree, v, s->heap[j], s->depth))
+    if (smaller(tree, v, s->heap[j], s->depth)) {
       break;
+}
 
     s->heap[k] = s->heap[j];
     k = j;
@@ -337,46 +342,53 @@ static void gen_bitlen(deflate_state *s, tree_desc *desc) {
   const intf *extra = desc->stat_desc->extra_bits;
   int base = desc->stat_desc->extra_base;
   int max_length = desc->stat_desc->max_length;
-  int h;
-  int n, m;
-  int bits;
-  int xbits;
-  uint16_t f;
+  int h = 0;
+  int n = 0, m = 0;
+  int bits = 0;
+  int xbits = 0;
+  uint16_t f = 0;
   int overflow = 0;
 
-  for (bits = 0; bits <= MAX_BITS; bits++)
+  for (bits = 0; bits <= MAX_BITS; bits++) {
     s->bl_count[bits] = 0;
+}
 
   tree[s->heap[s->heap_max]].Len = 0;
 
   for (h = s->heap_max + 1; h < HEAP_SIZE; h++) {
     n = s->heap[h];
     bits = tree[tree[n].Dad].Len + 1;
-    if (bits > max_length)
+    if (bits > max_length) {
       bits = max_length, overflow++;
+}
     tree[n].Len = (uint16_t)bits;
 
-    if (n > max_code)
+    if (n > max_code) {
       continue;
+}
 
     s->bl_count[bits]++;
     xbits = 0;
-    if (n >= base)
+    if (n >= base) {
       xbits = extra[n - base];
+}
     f = tree[n].Freq;
     s->opt_len += (ulg)f * (bits + xbits);
-    if (stree)
+    if (stree) {
       s->static_len += (ulg)f * (stree[n].Len + xbits);
+}
   }
-  if (overflow == 0)
+  if (overflow == 0) {
     return;
+}
 
   Trace((stderr, "\nbit length overflow\n"));
 
   do {
     bits = max_length - 1;
-    while (s->bl_count[bits] == 0)
+    while (s->bl_count[bits] == 0) {
       bits--;
+}
     s->bl_count[bits]--;
     s->bl_count[bits + 1] += 2;
     s->bl_count[max_length]--;
@@ -388,8 +400,9 @@ static void gen_bitlen(deflate_state *s, tree_desc *desc) {
     n = s->bl_count[bits];
     while (n != 0) {
       m = s->heap[--h];
-      if (m > max_code)
+      if (m > max_code) {
         continue;
+}
       if ((unsigned)tree[m].Len != (unsigned)bits) {
         Trace((stderr, "code %d bits %d->%d\n", m, tree[m].Len, bits));
         s->opt_len += ((long)bits - (long)tree[m].Len) * (long)tree[m].Freq;
@@ -405,8 +418,8 @@ static void gen_codes(ct_data *tree, int max_code, uint16_t *bl_count)
 {
   uint16_t next_code[MAX_BITS + 1];
   uint16_t code = 0;
-  int bits;
-  int n;
+  int bits = 0;
+  int n = 0;
 
   for (bits = 1; bits <= MAX_BITS; bits++) {
     next_code[bits] = code = (code + bl_count[bits - 1]) << 1;
@@ -418,8 +431,9 @@ static void gen_codes(ct_data *tree, int max_code, uint16_t *bl_count)
 
   for (n = 0; n <= max_code; n++) {
     int len = tree[n].Len;
-    if (len == 0)
+    if (len == 0) {
       continue;
+}
 
     tree[n].Code = bi_reverse(next_code[len]++, len);
 
@@ -433,9 +447,9 @@ static void build_tree(deflate_state *s, tree_desc *desc) {
   ct_data *tree = desc->dyn_tree;
   const ct_data *stree = desc->stat_desc->static_tree;
   int elems = desc->stat_desc->elems;
-  int n, m;
+  int n = 0, m = 0;
   int max_code = -1;
-  int node;
+  int node = 0;
 
   s->heap_len = 0, s->heap_max = HEAP_SIZE;
 
@@ -453,13 +467,15 @@ static void build_tree(deflate_state *s, tree_desc *desc) {
     tree[node].Freq = 1;
     s->depth[node] = 0;
     s->opt_len--;
-    if (stree)
+    if (stree) {
       s->static_len -= stree[node].Len;
+}
   }
   desc->max_code = max_code;
 
-  for (n = s->heap_len / 2; n >= 1; n--)
+  for (n = s->heap_len / 2; n >= 1; n--) {
     pqdownheap(s, tree, n);
+}
 
   node = elems;
   do {
@@ -493,16 +509,17 @@ static void build_tree(deflate_state *s, tree_desc *desc) {
 }
 
 static void scan_tree(deflate_state *s, ct_data *tree, int max_code) {
-  int n;
+  int n = 0;
   int prevlen = -1;
-  int curlen;
+  int curlen = 0;
   int nextlen = tree[0].Len;
   int count = 0;
   int max_count = 7;
   int min_count = 4;
 
-  if (nextlen == 0)
+  if (nextlen == 0) {
     max_count = 138, min_count = 3;
+}
   tree[max_code + 1].Len = (uint16_t)0xffff;
 
   for (n = 0; n <= max_code; n++) {
@@ -513,8 +530,9 @@ static void scan_tree(deflate_state *s, ct_data *tree, int max_code) {
     } else if (count < min_count) {
       s->bl_tree[curlen].Freq += count;
     } else if (curlen != 0) {
-      if (curlen != prevlen)
+      if (curlen != prevlen) {
         s->bl_tree[curlen].Freq++;
+}
       s->bl_tree[REP_3_6].Freq++;
     } else if (count <= 10) {
       s->bl_tree[REPZ_3_10].Freq++;
@@ -534,16 +552,17 @@ static void scan_tree(deflate_state *s, ct_data *tree, int max_code) {
 }
 
 static void send_tree(deflate_state *s, ct_data *tree, int max_code) {
-  int n;
+  int n = 0;
   int prevlen = -1;
-  int curlen;
+  int curlen = 0;
   int nextlen = tree[0].Len;
   int count = 0;
   int max_count = 7;
   int min_count = 4;
 
-  if (nextlen == 0)
+  if (nextlen == 0) {
     max_count = 138, min_count = 3;
+}
 
   for (n = 0; n <= max_code; n++) {
     curlen = nextlen;
@@ -585,7 +604,7 @@ static void send_tree(deflate_state *s, ct_data *tree, int max_code) {
 }
 
 static int build_bl_tree(deflate_state *s) {
-  int max_blindex;
+  int max_blindex = 0;
 
   scan_tree(s, s->dyn_ltree, s->l_desc.max_code);
   scan_tree(s, s->dyn_dtree, s->d_desc.max_code);
@@ -593,8 +612,9 @@ static int build_bl_tree(deflate_state *s) {
   build_tree(s, &s->bl_desc);
 
   for (max_blindex = BL_CODES - 1; max_blindex >= 3; max_blindex--) {
-    if (s->bl_tree[bl_order[max_blindex]].Len != 0)
+    if (s->bl_tree[bl_order[max_blindex]].Len != 0) {
       break;
+}
   }
 
   s->opt_len += 3 * (max_blindex + 1) + 5 + 5 + 4;
@@ -606,7 +626,7 @@ static int build_bl_tree(deflate_state *s) {
 
 static void send_all_trees(deflate_state *s, int lcodes, int dcodes,
                            int blcodes) {
-  int rank;
+  int rank = 0;
 
   Assert(lcodes >= 257 && dcodes >= 1 && blcodes >= 4, "not enough codes");
   Assert(lcodes <= L_CODES && dcodes <= D_CODES && blcodes <= BL_CODES,
@@ -655,13 +675,14 @@ void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, uint8_t *buf,
                                    uint64_t stored_len, int last)
 
 {
-  uint64_t opt_lenb, static_lenb;
+  uint64_t opt_lenb = 0, static_lenb = 0;
   int max_blindex = 0;
 
   if (s->level > 0) {
 
-    if (s->strm->data_type == Z_UNKNOWN)
+    if (s->strm->data_type == Z_UNKNOWN) {
       s->strm->data_type = detect_data_type(s);
+}
 
     build_tree(s, &s->l_desc);
     Tracev((stderr, "\nlit data: dyn %" PRId64 ", stat %" PRId64, s->opt_len,
@@ -683,9 +704,10 @@ void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, uint8_t *buf,
             s->sym_next / 3));
 
 #ifndef FORCE_STATIC
-    if (static_lenb <= opt_lenb || s->strategy == Z_FIXED)
+    if (static_lenb <= opt_lenb || s->strategy == Z_FIXED) {
 #endif
       opt_lenb = static_lenb;
+}
 
   } else {
     Assert(buf != (uint8_t *)0, "lost buf");
@@ -757,19 +779,19 @@ int ZLIB_INTERNAL _tr_tally(deflate_state *s, unsigned dist, unsigned lc)
 
 static void compress_block(deflate_state *s, const ct_data *ltree,
                            const ct_data *dtree) {
-  unsigned dist;
-  int lc;
+  unsigned dist = 0;
+  int lc = 0;
   unsigned sx = 0;
-  unsigned code;
-  int extra;
+  unsigned code = 0;
+  int extra = 0;
 
   uint64_t bit_buf = s->bi_buf;
   int filled = s->bi_valid;
 
-  uint64_t val;
-  int len;
+  uint64_t val = 0;
+  int len = 0;
 
-  if (s->sym_next != 0)
+  if (s->sym_next != 0) {
     do {
       dist = s->sym_buf[sx++] & 0xff;
       dist += (unsigned)(s->sym_buf[sx++] & 0xff) << 8;
@@ -794,8 +816,8 @@ static void compress_block(deflate_state *s, const ct_data *ltree,
 
         Tracecv(isgraph(lc), (stderr, " '%c' ", lc));
       } else {
-        uint64_t val;
-        int len;
+        uint64_t val = 0;
+        int len = 0;
 
         code = _length_code[lc];
 
@@ -879,6 +901,7 @@ static void compress_block(deflate_state *s, const ct_data *ltree,
       Assert(s->pending < s->lit_bufsize + sx, "pendingBuf overflow");
 
     } while (sx < s->sym_next);
+}
 
   val = ltree[END_BLOCK].Code;
   len = ltree[END_BLOCK].Len;
@@ -905,18 +928,23 @@ static void compress_block(deflate_state *s, const ct_data *ltree,
 static int detect_data_type(deflate_state *s) {
 
   unsigned long block_mask = 0xf3ffc07fUL;
-  int n;
+  int n = 0;
 
-  for (n = 0; n <= 31; n++, block_mask >>= 1)
-    if ((block_mask & 1) && (s->dyn_ltree[n].Freq != 0))
+  for (n = 0; n <= 31; n++, block_mask >>= 1) {
+    if ((block_mask & 1) && (s->dyn_ltree[n].Freq != 0)) {
       return Z_BINARY;
+}
+}
 
   if (s->dyn_ltree[9].Freq != 0 || s->dyn_ltree[10].Freq != 0 ||
-      s->dyn_ltree[13].Freq != 0)
+      s->dyn_ltree[13].Freq != 0) {
     return Z_TEXT;
-  for (n = 32; n < LITERALS; n++)
-    if (s->dyn_ltree[n].Freq != 0)
+}
+  for (n = 32; n < LITERALS; n++) {
+    if (s->dyn_ltree[n].Freq != 0) {
       return Z_TEXT;
+}
+}
 
   return Z_BINARY;
 }
@@ -981,3 +1009,4 @@ static void copy_block(deflate_state *s, uint8_t *buf, unsigned len,
     put_byte(s, *buf++);
   }
 }
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

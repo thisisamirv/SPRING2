@@ -1,4 +1,6 @@
-﻿/*
+// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
+// vendor compression/C code — rewrite would break hot paths / ABI
+/*
  * x86/cpu_features.c - feature detection for x86 CPUs
  *
  * Copyright 2016 Eric Biggers
@@ -71,10 +73,12 @@ static inline bool os_supports_avx512(u64 xcr0) {
 
 static inline bool allow_512bit_vectors(const u32 manufacturer[3], u32 family,
                                         u32 model) {
-  if (memcmp(manufacturer, "GenuineIntel", 12) != 0)
+  if (memcmp(manufacturer, "GenuineIntel", 12) != 0) {
     return true;
-  if (family != 6)
+  }
+  if (family != 6) {
     return true;
+  }
   switch (model) {
   case 85:
   case 106:
@@ -88,63 +92,80 @@ static inline bool allow_512bit_vectors(const u32 manufacturer[3], u32 family,
 }
 
 void libdeflate_init_x86_cpu_features(void) {
-  u32 max_leaf;
+  u32 max_leaf = 0;
   u32 manufacturer[3];
-  u32 family, model;
-  u32 a, b, c, d;
+  u32 family = 0, model = 0;
+  u32 a = 0, b = 0, c = 0, d = 0;
   u64 xcr0 = 0;
   u32 features = 0;
 
   cpuid(0, 0, &max_leaf, &manufacturer[0], &manufacturer[2], &manufacturer[1]);
-  if (max_leaf < 1)
+  if (max_leaf < 1) {
     goto out;
+  }
 
   cpuid(1, 0, &a, &b, &c, &d);
   family = (a >> 8) & 0xf;
   model = (a >> 4) & 0xf;
-  if (family == 6 || family == 0xf)
+  if (family == 6 || family == 0xf) {
     model += (a >> 12) & 0xf0;
-  if (family == 0xf)
+  }
+  if (family == 0xf) {
     family += (a >> 20) & 0xff;
-  if (d & (1 << 26))
+  }
+  if (d & (1 << 26)) {
     features |= X86_CPU_FEATURE_SSE2;
+  }
 
-  if ((c & (1 << 1)) && (c & (1 << 19)))
+  if ((c & (1 << 1)) && (c & (1 << 19))) {
     features |= X86_CPU_FEATURE_PCLMULQDQ;
-  if (c & (1 << 27))
+  }
+  if (c & (1 << 27)) {
     xcr0 = read_xcr(0);
-  if ((c & (1 << 28)) && ((xcr0 & 0x6) == 0x6))
+  }
+  if ((c & (1 << 28)) && ((xcr0 & 0x6) == 0x6)) {
     features |= X86_CPU_FEATURE_AVX;
+  }
 
-  if (max_leaf < 7)
+  if (max_leaf < 7) {
     goto out;
+  }
 
   cpuid(7, 0, &a, &b, &c, &d);
-  if (b & (1 << 8))
+  if (b & (1 << 8)) {
     features |= X86_CPU_FEATURE_BMI2;
+  }
   if ((xcr0 & 0x6) == 0x6) {
-    if (b & (1 << 5))
+    if (b & (1 << 5)) {
       features |= X86_CPU_FEATURE_AVX2;
-    if (c & (1 << 10))
+    }
+    if (c & (1 << 10)) {
       features |= X86_CPU_FEATURE_VPCLMULQDQ;
+    }
   }
   if (os_supports_avx512(xcr0)) {
-    if (allow_512bit_vectors(manufacturer, family, model))
+    if (allow_512bit_vectors(manufacturer, family, model)) {
       features |= X86_CPU_FEATURE_ZMM;
-    if (b & (1 << 30))
+    }
+    if (b & (1 << 30)) {
       features |= X86_CPU_FEATURE_AVX512BW;
-    if (b & (1U << 31))
+    }
+    if (b & (1U << 31)) {
       features |= X86_CPU_FEATURE_AVX512VL;
-    if (c & (1 << 11))
+    }
+    if (c & (1 << 11)) {
       features |= X86_CPU_FEATURE_AVX512VNNI;
+    }
   }
 
   cpuid(7, 1, &a, &b, &c, &d);
-  if ((a & (1 << 4)) && ((xcr0 & 0x6) == 0x6))
+  if ((a & (1 << 4)) && ((xcr0 & 0x6) == 0x6)) {
     features |= X86_CPU_FEATURE_AVXVNNI;
+  }
 
 out:
   libdeflate_x86_cpu_features = features | X86_CPU_FEATURES_KNOWN;
 }
 
 #endif
+// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

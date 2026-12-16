@@ -1,15 +1,18 @@
-// Implements compression-parameter serialization and archive metadata
-// helpers used to persist runtime settings.
+// DNA/archive I/O / pipeline TUs Implements compression-parameter serialization
+// and archive metadata helpers used to persist runtime settings.
 
 #include "params.h"
 #include "core_utils.h"
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace spring {
 
@@ -17,9 +20,9 @@ namespace {
 
 // Metadata strings (paths, notes, assay labels, versions) should be small.
 // Cap before allocating so a corrupt length cannot OOM the process.
-constexpr uint32_t kMaxMetadataStringBytes = 16u * 1024u * 1024u;
+constexpr uint32_t kMaxMetadataStringBytes = 16U * 1024U * 1024U;
 
-std::optional<uint64_t> remaining_stream_bytes(std::istream &in) {
+auto remaining_stream_bytes(std::istream &in) -> std::optional<uint64_t> {
   const std::istream::pos_type current = in.tellg();
   if (current == std::istream::pos_type(-1)) {
     return std::nullopt;
@@ -43,21 +46,21 @@ void write_bool(std::ostream &out, bool value) {
   out.write(byte_ptr(&byte), sizeof(uint8_t));
 }
 
-bool read_bool(std::istream &in) {
+auto read_bool(std::istream &in) -> bool {
   uint8_t byte = 0;
   in.read(byte_ptr(&byte), sizeof(uint8_t));
   return byte != 0;
 }
 
-void write_string(std::ostream &out, const std::string &s) {
-  uint32_t len = static_cast<uint32_t>(s.length());
+void write_string(std::ostream &out, const std::string &value) {
+  auto len = static_cast<uint32_t>(value.length());
   out.write(byte_ptr(&len), sizeof(uint32_t));
   if (len > 0) {
-    out.write(s.data(), len);
+    out.write(value.data(), len);
   }
 }
 
-std::string read_string(std::istream &in) {
+auto read_string(std::istream &in) -> std::string {
   uint32_t len = 0;
   in.read(byte_ptr(&len), sizeof(uint32_t));
   if (!in) {
@@ -65,7 +68,7 @@ std::string read_string(std::istream &in) {
         "Corrupt archive: truncated string length in metadata.");
   }
   if (len == 0) {
-    return std::string();
+    return {};
   }
   if (len > kMaxMetadataStringBytes) {
     throw std::runtime_error(
@@ -81,18 +84,18 @@ std::string read_string(std::istream &in) {
     }
   }
 
-  std::string s(len, '\0');
-  in.read(s.data(), static_cast<std::streamsize>(len));
+  std::string payload(len, '\0');
+  in.read(payload.data(), static_cast<std::streamsize>(len));
   if (!in || in.gcount() != static_cast<std::streamsize>(len)) {
     throw std::runtime_error(
         "Corrupt archive: truncated string payload in metadata.");
   }
-  return s;
+  return payload;
 }
 
 namespace {
 
-constexpr char kRc1ArchiveVersion[] = "1.0.0-rc.1";
+constexpr std::string_view kRc1ArchiveVersion = "1.0.0-rc.1";
 
 void apply_legacy_stream_metadata(compression_params &cp) {
   cp.encoding.use_crlf_by_stream[0] = cp.encoding.use_crlf;
@@ -129,7 +132,7 @@ void write_archive_metadata_header(std::ostream &out, uint32_t version) {
   out.write(byte_ptr(&version), sizeof(uint32_t));
 }
 
-uint32_t read_archive_metadata_header(std::istream &in) {
+auto read_archive_metadata_header(std::istream &in) -> uint32_t {
   const std::istream::pos_type start_pos = in.tellg();
   uint32_t magic = 0;
   in.read(byte_ptr(&magic), sizeof(uint32_t));
@@ -159,7 +162,7 @@ uint32_t read_archive_metadata_header(std::istream &in) {
 }
 
 constexpr size_t kDigestBlockBytes = 6 * sizeof(uint32_t);
-constexpr uint32_t kMaxMetadataExtensionBytes = 16u * 1024u * 1024u;
+constexpr uint32_t kMaxMetadataExtensionBytes = 16U * 1024U * 1024U;
 
 void write_compression_params_core(std::ostream &out,
                                    const compression_params &cp) {
@@ -190,49 +193,58 @@ void write_compression_params_core(std::ostream &out,
   out.write(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
   out.write(byte_ptr(&cp.encoding.num_thr), sizeof(int));
   out.write(byte_ptr(&cp.encoding.compression_level), sizeof(int));
-  out.write(reinterpret_cast<const char *>(cp.read_info.file_len_seq_thr),
-            sizeof(uint64_t) *
-                compression_params::ReadMetadata::kFileLenThrSize);
-  out.write(reinterpret_cast<const char *>(cp.read_info.file_len_id_thr),
-            sizeof(uint64_t) *
-                compression_params::ReadMetadata::kFileLenThrSize);
+  out.write(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
+            sizeof(cp.read_info.file_len_seq_thr));
+  out.write(byte_ptr(&cp.read_info.file_len_id_thr[0]),
+            sizeof(cp.read_info.file_len_id_thr));
   write_bool(out, cp.encoding.use_crlf);
   write_string(out, cp.read_info.input_filename_1);
   write_string(out, cp.read_info.input_filename_2);
   write_string(out, cp.read_info.note);
   write_bool(out, cp.encoding.fasta_mode);
 
-  for (int i = 0; i < 2; ++i)
-    write_bool(out, cp.gzip.streams[i].was_gzipped);
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].flg), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].mtime), sizeof(uint32_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].xfl), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].os), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    write_string(out, cp.gzip.streams[i].name);
-  for (int i = 0; i < 2; ++i)
-    write_bool(out, cp.gzip.streams[i].is_bgzf);
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].bgzf_block_size), sizeof(uint16_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].uncompressed_size),
-              sizeof(uint64_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].compressed_size), sizeof(uint64_t));
-  for (int i = 0; i < 2; ++i)
-    out.write(byte_ptr(&cp.gzip.streams[i].member_count), sizeof(uint32_t));
+  for (const auto &stream : cp.gzip.streams) {
+    write_bool(out, stream.was_gzipped);
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.flg), sizeof(uint8_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.mtime), sizeof(uint32_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.xfl), sizeof(uint8_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.os), sizeof(uint8_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    write_string(out, stream.name);
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    write_bool(out, stream.is_bgzf);
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.bgzf_block_size), sizeof(uint16_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.uncompressed_size), sizeof(uint64_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.compressed_size), sizeof(uint64_t));
+  }
+  for (const auto &stream : cp.gzip.streams) {
+    out.write(byte_ptr(&stream.member_count), sizeof(uint32_t));
+  }
 }
 
 void write_digest_block(std::ostream &out, const compression_params &cp) {
-  for (int i = 0; i < 2; ++i) {
-    out.write(byte_ptr(&cp.read_info.sequence_crc[i]), sizeof(uint32_t));
-    out.write(byte_ptr(&cp.read_info.quality_crc[i]), sizeof(uint32_t));
-    out.write(byte_ptr(&cp.read_info.id_crc[i]), sizeof(uint32_t));
-  }
+  out.write(byte_ptr(&cp.read_info.sequence_crc[0]), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.quality_crc[0]), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.id_crc[0]), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.sequence_crc[1]), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.quality_crc[1]), sizeof(uint32_t));
+  out.write(byte_ptr(&cp.read_info.id_crc[1]), sizeof(uint32_t));
 }
 
 void write_extension_fields_after_digests(std::ostream &out,
@@ -250,10 +262,12 @@ void write_extension_fields_after_digests(std::ostream &out,
   write_bool(out, cp.read_info.quality_header_has_id);
   write_bool(out, cp.encoding.atac_adapter_stripped);
   write_bool(out, cp.encoding.index_id_suffix_reconstructed);
-  for (int i = 0; i < 2; ++i)
-    write_bool(out, cp.encoding.use_crlf_by_stream[i]);
-  for (int i = 0; i < 2; ++i)
-    write_bool(out, cp.read_info.quality_header_has_id_by_stream[i]);
+  for (const bool flag : cp.encoding.use_crlf_by_stream) {
+    write_bool(out, flag);
+  }
+  for (const bool flag : cp.read_info.quality_header_has_id_by_stream) {
+    write_bool(out, flag);
+  }
   write_bool(out, cp.read_info.digest_length_framed);
   // Appended after the v2 fixed fields so older readers that stop at
   // digest_length_framed still parse; mate defaults to stream 0 when absent.
@@ -283,7 +297,7 @@ void write_compression_params_body(std::ostream &out,
     throw std::runtime_error(
         "Archive metadata extension trailer exceeds maximum size.");
   }
-  const uint32_t trailer_len = static_cast<uint32_t>(trailer_bytes.size());
+  const auto trailer_len = static_cast<uint32_t>(trailer_bytes.size());
   out.write(byte_ptr(&trailer_len), sizeof(uint32_t));
   if (trailer_len > 0) {
     out.write(trailer_bytes.data(), static_cast<std::streamsize>(trailer_len));
@@ -291,22 +305,25 @@ void write_compression_params_body(std::ostream &out,
 }
 
 void read_digest_block(std::istream &in, compression_params &cp) {
-  char block[kDigestBlockBytes];
-  in.read(block, static_cast<std::streamsize>(kDigestBlockBytes));
-  if (!in || in.gcount() != static_cast<std::streamsize>(kDigestBlockBytes)) {
+  std::array<char, kDigestBlockBytes> block{};
+  in.read(block.data(), static_cast<std::streamsize>(block.size()));
+  if (!in || in.gcount() != static_cast<std::streamsize>(block.size())) {
     throw std::runtime_error(
         "Corrupt archive: truncated digest block in metadata.");
   }
+  const std::span<const char> bytes(block);
   size_t offset = 0;
-  auto take_u32 = [&](uint32_t &out_value) {
-    std::memcpy(&out_value, block + offset, sizeof(uint32_t));
+  auto const take_u32 = [&](uint32_t &out_value) -> void {
+    std::memcpy(&out_value, bytes.subspan(offset, sizeof(uint32_t)).data(),
+                sizeof(uint32_t));
     offset += sizeof(uint32_t);
   };
-  for (int i = 0; i < 2; ++i) {
-    take_u32(cp.read_info.sequence_crc[i]);
-    take_u32(cp.read_info.quality_crc[i]);
-    take_u32(cp.read_info.id_crc[i]);
-  }
+  take_u32(cp.read_info.sequence_crc[0]);
+  take_u32(cp.read_info.quality_crc[0]);
+  take_u32(cp.read_info.id_crc[0]);
+  take_u32(cp.read_info.sequence_crc[1]);
+  take_u32(cp.read_info.quality_crc[1]);
+  take_u32(cp.read_info.id_crc[1]);
 }
 
 void read_extension_fields_after_digests(
@@ -325,10 +342,12 @@ void read_extension_fields_after_digests(
   cp.read_info.quality_header_has_id = read_bool(in);
   cp.encoding.atac_adapter_stripped = read_bool(in);
   cp.encoding.index_id_suffix_reconstructed = read_bool(in);
-  for (int i = 0; i < 2; ++i)
-    cp.encoding.use_crlf_by_stream[i] = read_bool(in);
-  for (int i = 0; i < 2; ++i)
-    cp.read_info.quality_header_has_id_by_stream[i] = read_bool(in);
+  for (bool &flag : cp.encoding.use_crlf_by_stream) {
+    flag = read_bool(in);
+  }
+  for (bool &flag : cp.read_info.quality_header_has_id_by_stream) {
+    flag = read_bool(in);
+  }
   cp.read_info.digest_length_framed = read_bool(in);
   has_stream_specific_fastq_metadata = true;
   if (!in) {
@@ -405,52 +424,62 @@ void read_extension_trailer_legacy_peek(
   }
 
   cp.read_info.assay = read_string(in);
-  if (in.peek() != std::char_traits<char>::eof()) {
-    cp.read_info.assay_confidence = read_string(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
   }
-  if (in.peek() != std::char_traits<char>::eof()) {
-    cp.read_info.compressor_version = read_string(in);
+  cp.read_info.assay_confidence = read_string(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
   }
+  cp.read_info.compressor_version = read_string(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.barcode_sort = read_bool(in);
+  in.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.bisulfite_ternary = read_bool(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  in.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
+  cp.encoding.depleted_base_by_stream[1] =
+      cp.encoding.depleted_base_by_stream[0];
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.poly_at_stripped = read_bool(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.cb_prefix_stripped = read_bool(in);
+  in.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.read_info.quality_header_has_id = read_bool(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.atac_adapter_stripped = read_bool(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  cp.encoding.index_id_suffix_reconstructed = read_bool(in);
+  if (in.peek() == std::char_traits<char>::eof()) {
+    return;
+  }
+  for (bool &flag : cp.encoding.use_crlf_by_stream) {
+    flag = read_bool(in);
+  }
+  for (bool &flag : cp.read_info.quality_header_has_id_by_stream) {
+    flag = read_bool(in);
+  }
+  has_stream_specific_fastq_metadata = true;
   if (in.peek() != std::char_traits<char>::eof()) {
-    cp.encoding.barcode_sort = read_bool(in);
-    in.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
-    if (in.peek() != std::char_traits<char>::eof()) {
-      cp.encoding.bisulfite_ternary = read_bool(in);
-      if (in.peek() != std::char_traits<char>::eof()) {
-        in.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]),
-                sizeof(char));
-        cp.encoding.depleted_base_by_stream[1] =
-            cp.encoding.depleted_base_by_stream[0];
-        if (in.peek() != std::char_traits<char>::eof()) {
-          cp.encoding.poly_at_stripped = read_bool(in);
-          if (in.peek() != std::char_traits<char>::eof()) {
-            cp.encoding.cb_prefix_stripped = read_bool(in);
-            in.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
-            if (in.peek() != std::char_traits<char>::eof()) {
-              cp.read_info.quality_header_has_id = read_bool(in);
-              if (in.peek() != std::char_traits<char>::eof()) {
-                cp.encoding.atac_adapter_stripped = read_bool(in);
-                if (in.peek() != std::char_traits<char>::eof()) {
-                  cp.encoding.index_id_suffix_reconstructed = read_bool(in);
-                  if (in.peek() != std::char_traits<char>::eof()) {
-                    for (int i = 0; i < 2; ++i)
-                      cp.encoding.use_crlf_by_stream[i] = read_bool(in);
-                    for (int i = 0; i < 2; ++i) {
-                      cp.read_info.quality_header_has_id_by_stream[i] =
-                          read_bool(in);
-                    }
-                    has_stream_specific_fastq_metadata = true;
-                    if (in.peek() != std::char_traits<char>::eof()) {
-                      cp.read_info.digest_length_framed = read_bool(in);
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    cp.read_info.digest_length_framed = read_bool(in);
   }
 }
 
@@ -482,38 +511,49 @@ void read_compression_params_core(std::istream &in, compression_params &cp) {
   in.read(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
   in.read(byte_ptr(&cp.encoding.num_thr), sizeof(int));
   in.read(byte_ptr(&cp.encoding.compression_level), sizeof(int));
-  in.read(reinterpret_cast<char *>(cp.read_info.file_len_seq_thr),
-          sizeof(uint64_t) * compression_params::ReadMetadata::kFileLenThrSize);
-  in.read(reinterpret_cast<char *>(cp.read_info.file_len_id_thr),
-          sizeof(uint64_t) * compression_params::ReadMetadata::kFileLenThrSize);
+  in.read(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
+          sizeof(cp.read_info.file_len_seq_thr));
+  in.read(byte_ptr(&cp.read_info.file_len_id_thr[0]),
+          sizeof(cp.read_info.file_len_id_thr));
   cp.encoding.use_crlf = read_bool(in);
   cp.read_info.input_filename_1 = read_string(in);
   cp.read_info.input_filename_2 = read_string(in);
   cp.read_info.note = read_string(in);
   cp.encoding.fasta_mode = read_bool(in);
 
-  for (int i = 0; i < 2; ++i)
-    cp.gzip.streams[i].was_gzipped = read_bool(in);
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].flg), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].mtime), sizeof(uint32_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].xfl), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].os), sizeof(uint8_t));
-  for (int i = 0; i < 2; ++i)
-    cp.gzip.streams[i].name = read_string(in);
-  for (int i = 0; i < 2; ++i)
-    cp.gzip.streams[i].is_bgzf = read_bool(in);
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].bgzf_block_size), sizeof(uint16_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].uncompressed_size), sizeof(uint64_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].compressed_size), sizeof(uint64_t));
-  for (int i = 0; i < 2; ++i)
-    in.read(byte_ptr(&cp.gzip.streams[i].member_count), sizeof(uint32_t));
+  for (auto &stream : cp.gzip.streams) {
+    stream.was_gzipped = read_bool(in);
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.flg), sizeof(uint8_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.mtime), sizeof(uint32_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.xfl), sizeof(uint8_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.os), sizeof(uint8_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    stream.name = read_string(in);
+  }
+  for (auto &stream : cp.gzip.streams) {
+    stream.is_bgzf = read_bool(in);
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.bgzf_block_size), sizeof(uint16_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.uncompressed_size), sizeof(uint64_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.compressed_size), sizeof(uint64_t));
+  }
+  for (auto &stream : cp.gzip.streams) {
+    in.read(byte_ptr(&stream.member_count), sizeof(uint32_t));
+  }
 }
 
 void read_compression_params_body(std::istream &in, compression_params &cp,
@@ -522,11 +562,12 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
   cp.read_info.archive_format_version = archive_format_version;
   read_compression_params_core(in, cp);
 
-  for (int i = 0; i < 2; ++i) {
-    cp.read_info.sequence_crc[i] = 0;
-    cp.read_info.quality_crc[i] = 0;
-    cp.read_info.id_crc[i] = 0;
-  }
+  cp.read_info.sequence_crc[0] = 0;
+  cp.read_info.quality_crc[0] = 0;
+  cp.read_info.id_crc[0] = 0;
+  cp.read_info.sequence_crc[1] = 0;
+  cp.read_info.quality_crc[1] = 0;
+  cp.read_info.id_crc[1] = 0;
   cp.read_info.digests_present = false;
   initialize_optional_archive_metadata_defaults(cp);
 

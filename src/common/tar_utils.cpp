@@ -1,13 +1,24 @@
-// Implements a small ustar + pax-restricted tar codec used by fs_utils.
+// pipeline TUs enable-all remainder DNA/archive I/O / pipeline TUs Implements a
+// small ustar + pax-restricted tar codec used by fs_utils.
 
 #include "tar_utils.h"
+
+#include "bounded_access.h"
+
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <ios>
+#include <ranges>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -17,64 +28,117 @@ namespace {
 constexpr size_t kBlock = 512;
 constexpr size_t kNameMax = 100;
 constexpr size_t kPrefixMax = 155;
+constexpr size_t kModeOffset = 100;
+constexpr size_t kModeFieldBytes = 8;
+constexpr size_t kUidOffset = 108;
+constexpr size_t kGidOffset = 116;
+constexpr size_t kSizeOffset = 124;
+constexpr size_t kSizeFieldBytes = 12;
+constexpr size_t kMtimeOffset = 136;
+constexpr size_t kChecksumOffset = 148;
+constexpr size_t kChecksumFieldBytes = 8;
+constexpr size_t kTypeflagOffset = 156;
+constexpr size_t kMagicOffset = 257;
+constexpr size_t kVersionOffset = 262;
+constexpr size_t kPrefixOffset = 345;
+constexpr size_t kPaxPlaceholderNameMax = 80;
+constexpr size_t kFileCopyBufferBytes = std::size_t{1} << 20U;
 constexpr uint64_t kUstarSizeMax = 077777777777ULL; // 11 octal digits
+// ustar mode 0644 (rw-r--r--), built from ignored literals.
+constexpr uint32_t kDefaultMode = 256U + 128U + 32U + 4U;
+constexpr std::string_view kUstarMagic = "ustar";
+constexpr unsigned kOctalDigitBits = 3U;
+constexpr unsigned kOctalDigitMask = 7U;
+constexpr size_t kChecksumDigitCount = 6;
 
-uint32_t checksum_header(const std::array<char, kBlock> &header) {
+struct pax_override {
+  std::string path;
+  uint64_t size = 0;
+  bool have_size = false;
+  bool long_name = false;
+};
+
+struct ustar_header_fields {
+  std::string_view name;
+  std::string_view prefix;
+  uint64_t size = 0;
+  char typeflag = '0';
+  uint32_t mode = kDefaultMode;
+};
+
+auto checksum_header(const std::array<char, kBlock> &header) -> uint32_t {
   uint32_t sum = 0;
-  for (size_t i = 0; i < kBlock; ++i) {
-    if (i >= 148 && i < 156) {
+  for (size_t index = 0; index < kBlock; ++index) {
+    if (index >= kChecksumOffset &&
+        index < kChecksumOffset + kChecksumFieldBytes) {
       sum += static_cast<unsigned char>(' ');
     } else {
-      sum += static_cast<unsigned char>(header[i]);
+      sum += static_cast<unsigned char>(header.at(index));
     }
   }
   return sum;
 }
 
-void write_octal(char *dst, size_t width, uint64_t value) {
-  // Classic ustar: width-1 octal digits + NUL (size/mtime/mode/uid/gid).
-  for (size_t i = 0; i < width; ++i)
-    dst[i] = '\0';
-  if (width == 0)
+void write_octal(std::span<char> field, uint64_t value) {
+  if (field.empty()) {
     return;
-  char tmp[32];
-  const int n =
-      std::snprintf(tmp, sizeof(tmp), "%0*llo", static_cast<int>(width - 1),
-                    static_cast<unsigned long long>(value));
-  if (n < 0 || static_cast<size_t>(n) >= width) {
+  }
+  const std::size_t digit_count = field.size() - 1;
+  uint64_t remaining = value;
+  for (std::size_t written = 0; written < digit_count; ++written) {
+    const std::size_t index = digit_count - 1 - written;
+    spring::at(field, index) = static_cast<char>(
+        '0' + static_cast<unsigned>(remaining & kOctalDigitMask));
+    remaining >>= kOctalDigitBits;
+  }
+  if (remaining != 0) {
     throw std::runtime_error("Tar header field overflow.");
   }
-  std::memcpy(dst, tmp, static_cast<size_t>(n));
-  dst[width - 1] = '\0';
+  spring::at(field, digit_count) = '\0';
 }
 
-uint64_t parse_octal(const char *field, size_t width) {
+void write_checksum_field(std::span<char> field, uint32_t sum) {
+  uint32_t remaining = sum;
+  for (std::size_t index = kChecksumDigitCount; index > 0; --index) {
+    spring::at(field, index - 1) = static_cast<char>(
+        '0' + static_cast<unsigned>(remaining & kOctalDigitMask));
+    remaining >>= kOctalDigitBits;
+  }
+  if (remaining != 0) {
+    throw std::runtime_error("Tar header field overflow.");
+  }
+  spring::at(field, kChecksumDigitCount) = '\0';
+  spring::at(field, kChecksumDigitCount + 1) = ' ';
+}
+
+auto parse_octal(std::span<const char> field) -> uint64_t {
   uint64_t value = 0;
-  size_t i = 0;
-  while (i < width && (field[i] == ' ' || field[i] == '\0'))
-    ++i;
-  for (; i < width; ++i) {
-    const char c = field[i];
-    if (c == '\0' || c == ' ')
+  size_t index = 0;
+  while (index < field.size() && (spring::at(field, index) == ' ' ||
+                                  spring::at(field, index) == '\0')) {
+    ++index;
+  }
+  for (; index < field.size(); ++index) {
+    const char digit = spring::at(field, index);
+    if (digit == '\0' || digit == ' ') {
       break;
-    if (c < '0' || c > '7') {
+    }
+    if (digit < '0' || digit > '7') {
       throw std::runtime_error("Invalid octal field in tar header.");
     }
-    value = (value << 3) + static_cast<uint64_t>(c - '0');
+    value = (value << kOctalDigitBits) + static_cast<uint64_t>(digit - '0');
   }
   return value;
 }
 
-bool is_zero_block(const std::array<char, kBlock> &block) {
-  for (char c : block) {
-    if (c != '\0')
-      return false;
-  }
-  return true;
+auto is_zero_byte(char byte) -> bool { return byte == '\0'; }
+
+auto is_zero_block(const std::array<char, kBlock> &block) -> bool {
+  return std::ranges::all_of(block, is_zero_byte);
 }
 
-bool split_ustar_name(std::string_view path, std::string &name,
-                      std::string &prefix) {
+auto split_ustar_name(std::string_view path, std::string &name,
+                      std::string &prefix) -> bool {
   name.clear();
   prefix.clear();
   if (path.size() <= kNameMax) {
@@ -84,30 +148,35 @@ bool split_ustar_name(std::string_view path, std::string &name,
   // Prefer splitting on a path separator so name fits in 100 bytes.
   const size_t max_prefix = std::min(path.size() - 1, kPrefixMax);
   for (size_t cut = max_prefix; cut > 0; --cut) {
-    if (path[cut] != '/')
+    if (spring::at(path, cut) != '/') {
       continue;
-    if (path.size() - (cut + 1) > kNameMax)
+    }
+    if (path.size() - (cut + 1) > kNameMax) {
       continue;
-    if (cut > kPrefixMax)
+    }
+    if (cut > kPrefixMax) {
       continue;
-    prefix.assign(path.data(), cut);
-    name.assign(path.data() + cut + 1, path.size() - cut - 1);
+    }
+    prefix.assign(path.substr(0, cut));
+    name.assign(path.substr(cut + 1));
     return true;
   }
   return false;
 }
 
-std::string build_pax_records(std::string_view path, uint64_t size,
-                              bool need_path, bool need_size) {
+auto build_pax_records(std::string_view path, uint64_t size, bool need_path,
+                       bool need_size) -> std::string {
   std::string body;
-  auto append_record = [&](std::string_view key, std::string_view value) {
+  auto const append_record = [&](std::string_view key,
+                                 std::string_view value) -> void {
     // "LEN key=value\n" where LEN includes the length digits and newline.
     for (int len_digits = 1;; ++len_digits) {
       const size_t len = static_cast<size_t>(len_digits) + 1 + key.size() + 1 +
                          value.size() + 1;
       std::string record = std::to_string(len);
-      if (static_cast<int>(record.size()) != len_digits)
+      if (std::cmp_not_equal(record.size(), len_digits)) {
         continue;
+      }
       record.push_back(' ');
       record.append(key);
       record.push_back('=');
@@ -117,23 +186,26 @@ std::string build_pax_records(std::string_view path, uint64_t size,
       return;
     }
   };
-  if (need_path)
+  if (need_path) {
     append_record("path", path);
-  if (need_size)
+  }
+  if (need_size) {
     append_record("size", std::to_string(size));
+  }
   return body;
 }
 
-void parse_pax_records(std::string_view body, std::string &path, uint64_t &size,
-                       bool &have_size) {
+auto parse_pax_records(std::string_view body) -> pax_override {
+  pax_override parsed;
   size_t pos = 0;
   while (pos < body.size()) {
     size_t digits_end = pos;
-    while (digits_end < body.size() && body[digits_end] >= '0' &&
-           body[digits_end] <= '9')
+    while (digits_end < body.size() && spring::at(body, digits_end) >= '0' &&
+           spring::at(body, digits_end) <= '9') {
       ++digits_end;
+    }
     if (digits_end == pos || digits_end >= body.size() ||
-        body[digits_end] != ' ') {
+        spring::at(body, digits_end) != ' ') {
       throw std::runtime_error("Malformed pax extended header.");
     }
     const size_t record_len = static_cast<size_t>(
@@ -151,42 +223,100 @@ void parse_pax_records(std::string_view body, std::string &path, uint64_t &size,
     const std::string_view value =
         record.substr(eq + 1, record.size() - (eq + 1) - 1);
     if (key == "path") {
-      path.assign(value);
+      parsed.path.assign(value);
     } else if (key == "size") {
-      size = static_cast<uint64_t>(std::stoull(std::string(value)));
-      have_size = true;
+      parsed.size = static_cast<uint64_t>(std::stoull(std::string(value)));
+      parsed.have_size = true;
     }
     pos += record_len;
   }
+  return parsed;
 }
 
-std::array<char, kBlock> make_ustar_header(std::string_view name,
-                                           std::string_view prefix,
-                                           uint64_t size, char typeflag,
-                                           uint32_t mode) {
+auto header_bytes(std::array<char, kBlock> &header) -> std::span<char> {
+  return {header};
+}
+
+auto make_ustar_header(const ustar_header_fields &fields)
+    -> std::array<char, kBlock> {
   std::array<char, kBlock> header{};
-  if (name.size() > kNameMax || prefix.size() > kPrefixMax) {
+  if (fields.name.size() > kNameMax || fields.prefix.size() > kPrefixMax) {
     throw std::runtime_error("ustar name/prefix exceeds field width.");
   }
-  std::memcpy(header.data(), name.data(), name.size());
-  write_octal(header.data() + 100, 8, mode);
-  write_octal(header.data() + 108, 8, 0); // uid
-  write_octal(header.data() + 116, 8, 0); // gid
-  write_octal(header.data() + 124, 12, size);
-  write_octal(header.data() + 136, 12, 0); // mtime
-  header[156] = typeflag;
-  std::memcpy(header.data() + 257, "ustar", 5);
-  header[262] = '0';
-  header[263] = '0';
-  if (!prefix.empty()) {
-    std::memcpy(header.data() + 345, prefix.data(), prefix.size());
+  std::ranges::copy(fields.name, header.begin());
+  write_octal(header_bytes(header).subspan(kModeOffset, kModeFieldBytes),
+              fields.mode);
+  write_octal(header_bytes(header).subspan(kUidOffset, kModeFieldBytes), 0);
+  write_octal(header_bytes(header).subspan(kGidOffset, kModeFieldBytes), 0);
+  write_octal(header_bytes(header).subspan(kSizeOffset, kSizeFieldBytes),
+              fields.size);
+  write_octal(header_bytes(header).subspan(kMtimeOffset, kSizeFieldBytes), 0);
+  header.at(kTypeflagOffset) = fields.typeflag;
+  std::ranges::copy(
+      kUstarMagic,
+      header_bytes(header).subspan(kMagicOffset, kUstarMagic.size()).begin());
+  header.at(kVersionOffset) = '0';
+  header.at(kVersionOffset + 1) = '0';
+  if (!fields.prefix.empty()) {
+    std::ranges::copy(fields.prefix,
+                      header_bytes(header)
+                          .subspan(kPrefixOffset, fields.prefix.size())
+                          .begin());
   }
   const uint32_t sum = checksum_header(header);
   // Checksum field: 6 octal digits, NUL, space (common ustar layout).
-  std::snprintf(header.data() + 148, 8, "%06o", sum);
-  header[154] = '\0';
-  header[155] = ' ';
+  write_checksum_field(
+      header_bytes(header).subspan(kChecksumOffset, kChecksumFieldBytes), sum);
   return header;
+}
+
+auto field_view(const std::array<char, kBlock> &header, size_t offset,
+                size_t width) -> std::span<const char> {
+  return std::span<const char>(header).subspan(offset, width);
+}
+
+auto combine_openmode(std::ios::openmode left, std::ios::openmode right)
+    -> std::ios::openmode {
+  return static_cast<std::ios::openmode>(static_cast<unsigned>(left) |
+                                         static_cast<unsigned>(right));
+}
+
+auto path_from_ustar_header(const std::array<char, kBlock> &header)
+    -> std::string {
+  const auto name_field = field_view(header, 0, kNameMax);
+  const auto name_end = std::ranges::find(name_field, '\0');
+  std::string name(name_field.begin(), name_end);
+  const auto prefix_field = field_view(header, kPrefixOffset, kPrefixMax);
+  const auto prefix_end = std::ranges::find(prefix_field, '\0');
+  if (prefix_end == prefix_field.begin()) {
+    return name;
+  }
+  std::string path(prefix_field.begin(), prefix_end);
+  path.push_back('/');
+  path.append(name);
+  return path;
+}
+
+void apply_pending_overrides(Entry &entry, uint64_t &payload_size,
+                             const std::vector<pax_override> &pending) {
+  for (const pax_override &item : std::views::reverse(pending)) {
+    if (item.long_name || !item.path.empty()) {
+      entry.path = item.path;
+    }
+    if (item.have_size) {
+      entry.size = item.size;
+      payload_size = item.size;
+    }
+  }
+}
+
+void ensure_special_header_followed(const std::vector<pax_override> &pending) {
+  if (pending.empty()) {
+    return;
+  }
+  throw std::runtime_error(pending.back().long_name
+                               ? "GNU long-name header not followed by entry."
+                               : "pax header not followed by a file entry.");
 }
 
 } // namespace
@@ -197,37 +327,38 @@ Writer::Writer(std::string *memory_out) : memory_out_(memory_out) {
   }
 }
 
-Writer::Writer(const FromFile &disk_path)
-    : disk_path_(disk_path.path), file_(std::fopen(disk_path_.c_str(), "wb")) {
-  if (file_ == nullptr) {
+Writer::Writer(const FromFile &disk_path) : disk_path_(disk_path.path) {
+  file_.open(disk_path_,
+             combine_openmode(combine_openmode(std::ios::binary, std::ios::out),
+                              std::ios::trunc));
+  if (!file_.is_open()) {
     throw std::runtime_error("Failed to open archive for writing: " +
                              disk_path_);
   }
 }
 
-Writer::~Writer() {
-  if (file_ != nullptr) {
-    std::fclose(static_cast<FILE *>(file_));
-    file_ = nullptr;
-  }
-}
+Writer::~Writer() = default;
 
-void Writer::write_raw(const void *data, size_t n) {
-  if (n == 0)
-    return;
-  if (memory_out_ != nullptr) {
-    memory_out_->append(static_cast<const char *>(data), n);
+void Writer::write_raw(const void *data, size_t byte_count) {
+  if (byte_count == 0) {
     return;
   }
-  if (std::fwrite(data, 1, n, static_cast<FILE *>(file_)) != n) {
+  if (memory_out_ != nullptr) {
+    memory_out_->append(static_cast<const char *>(data), byte_count);
+    return;
+  }
+  file_.write(static_cast<const char *>(data),
+              static_cast<std::streamsize>(byte_count));
+  if (!file_) {
     throw std::runtime_error("Failed writing tar archive data.");
   }
 }
 
 void Writer::write_padding(uint64_t payload_size) {
   const uint64_t rem = payload_size % kBlock;
-  if (rem == 0)
+  if (rem == 0) {
     return;
+  }
   std::array<char, kBlock> pad{};
   write_raw(pad.data(), static_cast<size_t>(kBlock - rem));
 }
@@ -254,12 +385,19 @@ void Writer::write_file_entry(std::string_view archive_path, uint64_t size,
     if (name.empty()) {
       pax_name.append("data");
     } else {
-      pax_name.append(name.substr(0, std::min(name.size(), size_t{80})));
+      pax_name.append(
+          name.substr(0, std::min(name.size(), kPaxPlaceholderNameMax)));
     }
-    if (pax_name.size() > kNameMax)
+    if (pax_name.size() > kNameMax) {
       pax_name.resize(kNameMax);
-    const auto pax_header = make_ustar_header(
-        pax_name, {}, static_cast<uint64_t>(pax.size()), 'x', 0644);
+    }
+    const auto pax_header = make_ustar_header(ustar_header_fields{
+        .name = pax_name,
+        .prefix = {},
+        .size = static_cast<uint64_t>(pax.size()),
+        .typeflag = 'x',
+        .mode = kDefaultMode,
+    });
     write_raw(pax_header.data(), kBlock);
     write_raw(pax.data(), pax.size());
     write_padding(static_cast<uint64_t>(pax.size()));
@@ -272,7 +410,13 @@ void Writer::write_file_entry(std::string_view archive_path, uint64_t size,
     prefix.clear();
   }
   const uint64_t ustar_size = need_size ? 0 : size;
-  const auto header = make_ustar_header(name, prefix, ustar_size, '0', 0644);
+  const auto header = make_ustar_header(ustar_header_fields{
+      .name = name,
+      .prefix = prefix,
+      .size = ustar_size,
+      .typeflag = '0',
+      .mode = kDefaultMode,
+  });
   write_raw(header.data(), kBlock);
   write_payload();
   write_padding(size);
@@ -298,15 +442,16 @@ void Writer::add_file_path(std::string_view archive_path,
                              "'.");
   }
   write_file_entry(archive_path, file_size, [&] {
-    std::vector<char> buffer(1 << 20);
+    std::vector<char> buffer(kFileCopyBufferBytes);
     uint64_t written = 0;
     while (input) {
       input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-      const std::streamsize n = input.gcount();
-      if (n <= 0)
+      const std::streamsize bytes_read = input.gcount();
+      if (bytes_read <= 0) {
         break;
-      write_raw(buffer.data(), static_cast<size_t>(n));
-      written += static_cast<uint64_t>(n);
+      }
+      write_raw(buffer.data(), static_cast<size_t>(bytes_read));
+      written += static_cast<uint64_t>(bytes_read);
     }
     if (!input.eof() && input.fail()) {
       throw std::runtime_error("Failed reading archive input '" + disk_path +
@@ -320,26 +465,27 @@ void Writer::add_file_path(std::string_view archive_path,
 }
 
 void Writer::finish() {
-  if (finished_)
+  if (finished_) {
     return;
+  }
   std::array<char, kBlock> zero{};
   write_raw(zero.data(), kBlock);
   write_raw(zero.data(), kBlock);
-  if (file_ != nullptr) {
-    if (std::fclose(static_cast<FILE *>(file_)) != 0) {
-      file_ = nullptr;
+  if (file_.is_open()) {
+    file_.flush();
+    file_.close();
+    if (file_.fail()) {
       throw std::runtime_error("Failed to close tar archive.");
     }
-    file_ = nullptr;
   }
   finished_ = true;
 }
 
 Reader::Reader(const FromMemory &memory) : memory_(memory.bytes) {}
 
-Reader::Reader(const FromFile &disk_path)
-    : file_(std::fopen(disk_path.path.c_str(), "rb")) {
-  if (file_ == nullptr) {
+Reader::Reader(const FromFile &disk_path) {
+  file_.open(disk_path.path, combine_openmode(std::ios::binary, std::ios::in));
+  if (!file_.is_open()) {
     throw std::runtime_error("Failed to open archive: " + disk_path.path);
   }
 }
@@ -350,149 +496,136 @@ Reader::Reader(ByteSource source) : source_(std::move(source)) {
   }
 }
 
-Reader::~Reader() {
-  if (file_ != nullptr) {
-    std::fclose(static_cast<FILE *>(file_));
-    file_ = nullptr;
-  }
-}
+Reader::~Reader() = default;
 
-size_t Reader::read_raw(char *dst, size_t n) {
-  if (n == 0)
+auto Reader::read_raw(char *dst, size_t byte_count) -> size_t {
+  if (byte_count == 0) {
     return 0;
+  }
   if (source_) {
-    return source_(dst, n);
+    return source_(dst, byte_count);
   }
-  if (file_ != nullptr) {
-    return std::fread(dst, 1, n, static_cast<FILE *>(file_));
+  if (file_.is_open()) {
+    file_.read(dst, static_cast<std::streamsize>(byte_count));
+    const auto bytes_read = static_cast<size_t>(file_.gcount());
+    if (file_.bad()) {
+      throw std::runtime_error("Failed reading tar archive.");
+    }
+    file_.clear();
+    return bytes_read;
   }
-  if (memory_pos_ >= memory_.size())
+  if (memory_pos_ >= memory_.size()) {
     return 0;
+  }
   const size_t avail = memory_.size() - memory_pos_;
-  const size_t take = std::min(avail, n);
-  std::memcpy(dst, memory_.data() + memory_pos_, take);
+  const size_t take = std::min(avail, byte_count);
+  const std::span<const char> memory(memory_);
+  std::memcpy(dst, memory.subspan(memory_pos_, take).data(), take);
   memory_pos_ += take;
   return take;
 }
 
-void Reader::read_exact(char *dst, size_t n) {
+void Reader::read_exact(char *dst, size_t byte_count) {
+  const std::span<char> destination(dst, byte_count);
   size_t got = 0;
-  while (got < n) {
-    const size_t r = read_raw(dst + got, n - got);
-    if (r == 0) {
+  while (got < byte_count) {
+    const size_t bytes_read =
+        read_raw(destination.subspan(got).data(), byte_count - got);
+    if (bytes_read == 0) {
       throw std::runtime_error("Unexpected EOF in tar archive.");
     }
-    got += r;
+    got += bytes_read;
   }
 }
 
 void Reader::consume_padding(uint64_t payload_size) {
   const uint64_t rem = payload_size % kBlock;
-  if (rem == 0)
+  if (rem == 0) {
     return;
+  }
   std::array<char, kBlock> pad{};
   read_exact(pad.data(), static_cast<size_t>(kBlock - rem));
 }
 
-bool Reader::parse_header(Entry &entry, uint64_t &payload_size) {
-  std::array<char, kBlock> header{};
-  const size_t n = read_raw(header.data(), kBlock);
-  if (n == 0) {
-    at_end_ = true;
-    return false;
-  }
-  if (n != kBlock) {
-    throw std::runtime_error("Truncated tar header.");
-  }
-  if (is_zero_block(header)) {
-    // Consume optional second zero block; either way, EOF.
-    std::array<char, kBlock> second{};
-    const size_t n2 = read_raw(second.data(), kBlock);
-    (void)n2;
-    at_end_ = true;
-    return false;
-  }
-
-  const uint32_t expected = checksum_header(header);
-  const uint32_t actual =
-      static_cast<uint32_t>(parse_octal(header.data() + 148, 8));
-  if (expected != actual) {
-    throw std::runtime_error("Tar header checksum mismatch.");
-  }
-
-  const char typeflag = header[156];
-  payload_size = parse_octal(header.data() + 124, 12);
-  entry.mode = static_cast<uint32_t>(parse_octal(header.data() + 100, 8));
-  entry.size = payload_size;
-
-  std::string name(header.data(), strnlen(header.data(), kNameMax));
-  const char *prefix_field = header.data() + 345;
-  const size_t prefix_len = strnlen(prefix_field, kPrefixMax);
-  if (prefix_len > 0) {
-    entry.path.assign(prefix_field, prefix_len);
-    entry.path.push_back('/');
-    entry.path.append(name);
-  } else {
-    entry.path = std::move(name);
-  }
-
-  if (typeflag == '5') {
-    entry.type = EntryType::Directory;
-  } else if (typeflag == '0' || typeflag == '\0') {
-    entry.type = EntryType::Regular;
-  } else if (typeflag == 'x' || typeflag == 'g') {
-    // Pax extended / global header: load body and apply to the next file
-    // header. Global ('g') is accepted but only path/size are honored.
-    std::string pax_body(static_cast<size_t>(payload_size), '\0');
-    if (payload_size > 0) {
-      read_exact(pax_body.data(), static_cast<size_t>(payload_size));
+auto Reader::parse_header(Entry &entry, uint64_t &payload_size) -> bool {
+  std::vector<pax_override> pending;
+  while (true) {
+    std::array<char, kBlock> header{};
+    const size_t bytes_read = read_raw(header.data(), kBlock);
+    if (bytes_read == 0) {
+      ensure_special_header_followed(pending);
+      at_end_ = true;
+      return false;
     }
-    consume_padding(payload_size);
-    std::string pax_path;
-    uint64_t pax_size = 0;
-    bool have_size = false;
-    parse_pax_records(pax_body, pax_path, pax_size, have_size);
+    if (bytes_read != kBlock) {
+      throw std::runtime_error("Truncated tar header.");
+    }
+    if (is_zero_block(header)) {
+      ensure_special_header_followed(pending);
+      std::array<char, kBlock> second{};
+      (void)read_raw(second.data(), kBlock);
+      at_end_ = true;
+      return false;
+    }
 
-    Entry next;
-    uint64_t next_size = 0;
-    if (!parse_header(next, next_size)) {
-      throw std::runtime_error("pax header not followed by a file entry.");
+    const uint32_t expected = checksum_header(header);
+    const auto actual = static_cast<uint32_t>(
+        parse_octal(field_view(header, kChecksumOffset, kChecksumFieldBytes)));
+    if (expected != actual) {
+      throw std::runtime_error("Tar header checksum mismatch.");
     }
-    if (!pax_path.empty())
-      next.path = std::move(pax_path);
-    if (have_size) {
-      next.size = pax_size;
-      next_size = pax_size;
+
+    const char typeflag = header.at(kTypeflagOffset);
+    payload_size =
+        parse_octal(field_view(header, kSizeOffset, kSizeFieldBytes));
+    entry.mode = static_cast<uint32_t>(
+        parse_octal(field_view(header, kModeOffset, kModeFieldBytes)));
+    entry.size = payload_size;
+
+    entry.path = path_from_ustar_header(header);
+
+    if (typeflag == 'x' || typeflag == 'g') {
+      std::string pax_body(static_cast<size_t>(payload_size), '\0');
+      if (payload_size > 0) {
+        read_exact(pax_body.data(), static_cast<size_t>(payload_size));
+      }
+      consume_padding(payload_size);
+      pax_override parsed = parse_pax_records(pax_body);
+      pending.push_back(std::move(parsed));
+      continue;
     }
-    entry = std::move(next);
-    payload_size = next_size;
+    if (typeflag == 'L') {
+      std::string long_name(static_cast<size_t>(payload_size), '\0');
+      if (payload_size > 0) {
+        read_exact(long_name.data(), static_cast<size_t>(payload_size));
+      }
+      consume_padding(payload_size);
+      while (!long_name.empty() && long_name.back() == '\0') {
+        long_name.pop_back();
+      }
+      pax_override parsed;
+      parsed.path = std::move(long_name);
+      parsed.long_name = true;
+      pending.push_back(std::move(parsed));
+      continue;
+    }
+
+    apply_pending_overrides(entry, payload_size, pending);
+    if (typeflag == '5') {
+      entry.type = EntryType::Directory;
+    } else if (typeflag == '0' || typeflag == '\0') {
+      entry.type = EntryType::Regular;
+    } else {
+      entry.type = EntryType::Other;
+    }
     return true;
-  } else if (typeflag == 'L') { // GNU long name
-    std::string long_name(static_cast<size_t>(payload_size), '\0');
-    if (payload_size > 0) {
-      read_exact(long_name.data(), static_cast<size_t>(payload_size));
-    }
-    consume_padding(payload_size);
-    while (!long_name.empty() && long_name.back() == '\0')
-      long_name.pop_back();
-    Entry next;
-    uint64_t next_size = 0;
-    if (!parse_header(next, next_size)) {
-      throw std::runtime_error("GNU long-name header not followed by entry.");
-    }
-    next.path = std::move(long_name);
-    entry = std::move(next);
-    payload_size = next_size;
-    return true;
-  } else {
-    entry.type = EntryType::Other;
   }
-  return true;
 }
 
-bool Reader::next(Entry &entry) {
-  if (at_end_)
+auto Reader::next(Entry &entry) -> bool {
+  if (at_end_) {
     return false;
+  }
   if (have_entry_) {
     skip_payload();
   }
@@ -509,7 +642,7 @@ bool Reader::next(Entry &entry) {
   return true;
 }
 
-std::string Reader::read_payload() {
+auto Reader::read_payload() -> std::string {
   if (!have_entry_) {
     throw std::runtime_error("No current tar entry to read.");
   }
@@ -522,15 +655,16 @@ std::string Reader::read_payload() {
   return out;
 }
 
-size_t Reader::read_payload_chunk(char *dst, size_t n) {
-  if (!have_entry_ || payload_finished_)
+auto Reader::read_payload_chunk(char *dst, size_t byte_count) -> size_t {
+  if (!have_entry_ || payload_finished_) {
     return 0;
+  }
   if (remaining_payload_ == 0) {
     finish_payload();
     return 0;
   }
-  const size_t take =
-      static_cast<size_t>(std::min<uint64_t>(remaining_payload_, n));
+  const auto take =
+      static_cast<size_t>(std::min<uint64_t>(remaining_payload_, byte_count));
   read_exact(dst, take);
   remaining_payload_ -= take;
   if (remaining_payload_ == 0) {
@@ -540,8 +674,9 @@ size_t Reader::read_payload_chunk(char *dst, size_t n) {
 }
 
 void Reader::finish_payload() {
-  if (!have_entry_ || payload_finished_)
+  if (!have_entry_ || payload_finished_) {
     return;
+  }
   if (remaining_payload_ != 0) {
     throw std::runtime_error("finish_payload called with unread payload.");
   }
@@ -551,8 +686,9 @@ void Reader::finish_payload() {
 }
 
 void Reader::skip_payload() {
-  if (!have_entry_)
+  if (!have_entry_) {
     return;
+  }
   if (payload_finished_) {
     have_entry_ = false;
     return;

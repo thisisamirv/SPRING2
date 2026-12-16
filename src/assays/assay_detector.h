@@ -6,12 +6,18 @@
 
 #include "input_preparation.h"
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace spring {
+
+// Defined in generated/reference_data.cpp.
+extern const unsigned char kEmbeddedReference[];
+extern const std::size_t kEmbeddedReferenceCompressedSize;
+extern const std::size_t kEmbeddedReferenceUncompressedSize;
 
 struct AssayDetectionStats {
   // Fragments sampled (PE pair = 1).
@@ -133,7 +139,30 @@ private:
 
   void load_reference();
   DetectionResult evaluate_stages(const AssayDetectionStats &stats,
-                                  bool explicit_sc_layout);
+                                  bool explicit_sc_layout) const;
+
+  void note_kmer_hits(AssayDetectionStats &stats, const std::string &seq);
+
+  void record_startup_sequence(AssayDetectionStats &stats,
+                               input_detection_summary &summary,
+                               const std::string &header,
+                               const std::string &seq, std::uint8_t lane);
+
+  [[nodiscard]] bool sample_fastq_mates(const std::string &read1_path,
+                                        const std::string &read2_path,
+                                        bool paired_end,
+                                        AssayDetectionStats &stats,
+                                        StartupAnalysisResult &result);
+
+  [[nodiscard]] bool sample_fasta_mates(const std::string &read1_path,
+                                        const std::string &read2_path,
+                                        bool paired_end,
+                                        AssayDetectionStats &stats,
+                                        StartupAnalysisResult &result);
+
+  void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
+                         AssayDetectionStats &stats,
+                         StartupAnalysisResult &result);
 
   std::unordered_map<uint64_t, BlockID> kmer_index_;
   bool reference_loaded_ = false;

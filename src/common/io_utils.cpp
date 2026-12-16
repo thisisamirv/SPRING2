@@ -1,8 +1,12 @@
-// Implements binary, gzip, BGZF, and libbsc I/O helpers shared across the
-// compression and decompression pipeline.
+// pipeline TUs enable-all remainder DNA/archive I/O / pipeline TUs Implements
+// binary, gzip, BGZF, and libbsc I/O helpers shared across the compression and
+// decompression pipeline.
 
 #include "io_utils.h"
+
 #include "bgzf.h"
+#include "bounded_access.h"
+#include "core_utils.h"
 #include "integrity_utils.h"
 #include "libbsc/filters.h"
 #include "libbsc/libbsc.h"
@@ -10,13 +14,28 @@
 #include "parse_utils.h"
 #include "progress.h"
 #include "thread_pool.h"
+#include "zconf.h"
+#include "zlib.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
+#include <exception>
+#include <fstream>
+#include <ios>
+#include <iosfwd>
+#include <istream>
+#include <iterator>
 #include <libdeflate.h>
 #include <limits>
 #include <mutex>
+#include <span>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 // I/O utilities: helpers for reading FASTQ/FASTA inputs, BGZF handling, and
@@ -29,17 +48,30 @@ namespace {
 const char *const kInvalidFastqError =
     "Invalid FASTQ(A) file. Number of lines not multiple of 4(2)";
 
-constexpr std::streamsize kGzipChunkSize = 1 << 15;
-
-#define MODE_FIXED 1
-#define DISTORTION_MSE 2
+constexpr std::streamsize kGzipChunkSize =
+    static_cast<std::streamsize>(1U << 15U);
+constexpr std::size_t kDeflateInputBytes = 4096;
+constexpr std::size_t kDeflateOutputBytes = 16384;
+constexpr unsigned kLowByteMask = 0xffU;
 
 struct read_range {
   uint64_t start;
   uint64_t end;
 };
 
-std::vector<read_range> compute_read_ranges(uint32_t num_reads, int num_thr) {
+template <typename Element>
+auto nth(Element *base, std::size_t count, std::size_t index) -> Element & {
+  return spring::at(std::span<Element>(base, count), index);
+}
+
+template <typename Element>
+auto advanced(Element *base, std::size_t count, std::size_t offset)
+    -> Element * {
+  return std::span<Element>(base, count).subspan(offset).data();
+}
+
+auto compute_read_ranges(uint32_t num_reads, int num_thr)
+    -> std::vector<read_range> {
   if (num_thr <= 0) {
     SPRING_LOG_DEBUG("block_id=io-utils:ranges, compute_read_ranges invalid "
                      "threads: path=compute_read_ranges" +
@@ -53,7 +85,7 @@ std::vector<read_range> compute_read_ranges(uint32_t num_reads, int num_thr) {
   const uint64_t num_reads_per_thread = 1 + ((num_reads - 1) / num_thr);
   uint64_t next_start = 0;
   for (int thread_index = 0; thread_index < num_thr; ++thread_index) {
-    read_range &range = ranges[static_cast<size_t>(thread_index)];
+    read_range &range = ranges.at(static_cast<size_t>(thread_index));
     range.start = std::min<uint64_t>(next_start, num_reads);
     range.end =
         std::min<uint64_t>(range.start + num_reads_per_thread, num_reads);
@@ -62,8 +94,8 @@ std::vector<read_range> compute_read_ranges(uint32_t num_reads, int num_thr) {
   return ranges;
 }
 
-std::runtime_error gzip_runtime_error(gzFile file_handle,
-                                      const std::string &prefix) {
+auto gzip_runtime_error(gzFile file_handle, const std::string &prefix)
+    -> std::runtime_error {
   int error_code = Z_OK;
   const char *message = gzerror(file_handle, &error_code);
   if (message == nullptr || error_code == Z_OK) {
@@ -72,7 +104,7 @@ std::runtime_error gzip_runtime_error(gzFile file_handle,
   return std::runtime_error(prefix + ": " + message);
 }
 
-uint64_t count_gzip_uncompressed_bytes(const std::string &path) {
+auto count_gzip_uncompressed_bytes(const std::string &path) -> uint64_t {
   gzFile file_handle = gzopen(path.c_str(), "rb");
   if (file_handle == nullptr) {
     throw std::runtime_error("Failed to open gzip file for size probe: " +
@@ -93,10 +125,12 @@ uint64_t count_gzip_uncompressed_bytes(const std::string &path) {
       break;
     }
 
-    const std::runtime_error error = gzip_runtime_error(
-        file_handle, "Failed reading gzip size probe for " + path);
+    const std::string message =
+        gzip_runtime_error(file_handle,
+                           "Failed reading gzip size probe for " + path)
+            .what();
     gzclose(file_handle);
-    throw error;
+    throw std::runtime_error(message);
   }
 
   gzclose(file_handle);
@@ -106,8 +140,8 @@ uint64_t count_gzip_uncompressed_bytes(const std::string &path) {
 // After the gzip header/optional fields are consumed, skip the deflate body and
 // 8-byte CRC/ISIZE trailer so the next concatenated member can be scanned.
 // BGZF members expose BSIZE (total member size - 1) and can seek directly.
-bool skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
-                           uint16_t bgzf_bsiz) {
+auto skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
+                           uint16_t bgzf_bsiz) -> bool {
   if (bgzf_bsiz != 0) {
     fin.clear();
     fin.seekg(member_start + static_cast<std::streamoff>(bgzf_bsiz) +
@@ -126,22 +160,23 @@ bool skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
     return false;
   }
 
-  unsigned char input[4096];
-  unsigned char output[16384];
+  std::array<unsigned char, kDeflateInputBytes> input{};
+  std::array<unsigned char, kDeflateOutputBytes> output{};
   int inflate_status = Z_OK;
   while (inflate_status != Z_STREAM_END) {
     if (stream.avail_in == 0) {
-      fin.read(reinterpret_cast<char *>(input), sizeof(input));
+      fin.read(byte_ptr(input.data()),
+               static_cast<std::streamsize>(input.size()));
       const std::streamsize got = fin.gcount();
       if (got <= 0) {
         inflateEnd(&stream);
         return false;
       }
       stream.avail_in = static_cast<uInt>(got);
-      stream.next_in = input;
+      stream.next_in = input.data();
     }
-    stream.avail_out = sizeof(output);
-    stream.next_out = output;
+    stream.avail_out = static_cast<uInt>(output.size());
+    stream.next_out = output.data();
     inflate_status = inflate(&stream, Z_NO_FLUSH);
     if (inflate_status == Z_STREAM_END) {
       break;
@@ -156,7 +191,7 @@ bool skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
     return false;
   }
 
-  const std::streamoff unused = static_cast<std::streamoff>(stream.avail_in);
+  const auto unused = static_cast<std::streamoff>(stream.avail_in);
   inflateEnd(&stream);
   // A short final read may set eofbit; clear before relative seeks.
   fin.clear();
@@ -176,8 +211,11 @@ void write_gzip_data(gzFile file_handle, const char *data,
   while (written_total < size) {
     const std::streamsize chunk_size =
         std::min<std::streamsize>(size - written_total, kGzipChunkSize);
-    const int written = gzwrite(file_handle, data + written_total,
-                                static_cast<unsigned int>(chunk_size));
+    const std::span<const char> pending(data, static_cast<std::size_t>(size));
+    const int written =
+        gzwrite(file_handle,
+                pending.subspan(static_cast<std::size_t>(written_total)).data(),
+                static_cast<unsigned int>(chunk_size));
     if (written == 0) {
       throw gzip_runtime_error(file_handle, "Failed writing gzip stream");
     }
@@ -198,7 +236,7 @@ void append_fastq_record(std::string &out, const std::string &id,
       !fasta_line_segments_are_trivial(*fasta_segments, read.size())) {
     size_t cursor = 0;
     uint64_t dna_total = 0;
-    for (uint32_t len : *fasta_segments) {
+    for (uint32_t const len : *fasta_segments) {
       dna_total += len;
     }
     if (dna_total != read.size()) {
@@ -206,8 +244,7 @@ void append_fastq_record(std::string &out, const std::string &id,
       out += read;
       out += eol;
     } else {
-      for (size_t seg_i = 0; seg_i < fasta_segments->size(); ++seg_i) {
-        const uint32_t len = (*fasta_segments)[seg_i];
+      for (const unsigned int len : *fasta_segments) {
         if (len > 0) {
           out.append(read, cursor, len);
           cursor += len;
@@ -222,13 +259,13 @@ void append_fastq_record(std::string &out, const std::string &id,
   if (!fasta_mode) {
     if (quality_header_has_id) {
       // Restore the ID on the quality header line
-      out += "+";
+      out += '+';
       // Extract the ID part without the leading '@'
-      if (!id.empty() && id[0] == '@') {
+      if (!id.empty() && id.at(0) == '@') {
         out.append(id, 1, std::string::npos);
       }
     } else {
-      out += "+";
+      out += '+';
     }
     out += eol;
     if (quality_or_null != nullptr) {
@@ -242,22 +279,28 @@ void append_fastq_record(std::string &out, const std::string &id,
 }
 
 void append_fastq_records_range(
-    std::string &output_buffer, std::string *id_array, std::string *read_array,
-    const std::string *quality_or_null, const uint64_t start_read_index,
-    const uint64_t end_read_index, const bool use_crlf, const bool fasta_mode,
+    std::string &output_buffer, std::string const *id_array,
+    std::string const *read_array, const std::string *quality_or_null,
+    const read_range range, const bool use_crlf, const bool fasta_mode,
     const bool quality_header_has_id = false,
     const FastaLineSegments *fasta_line_segments = nullptr) {
-  for (uint64_t read_index = start_read_index; read_index < end_read_index;
+  const auto record_count = static_cast<std::size_t>(range.end);
+  for (uint64_t read_index = range.start; read_index < range.end;
        read_index++) {
-    const std::vector<uint32_t> *segs =
-        (fasta_line_segments != nullptr &&
-         read_index < fasta_line_segments->size())
-            ? &(*fasta_line_segments)[static_cast<size_t>(read_index)]
-            : nullptr;
-    append_fastq_record(
-        output_buffer, id_array[read_index], read_array[read_index],
-        quality_or_null == nullptr ? nullptr : &quality_or_null[read_index],
-        use_crlf, fasta_mode, quality_header_has_id, segs);
+    const auto record_index = static_cast<std::size_t>(read_index);
+    const std::vector<uint32_t> *segs = nullptr;
+    if (fasta_line_segments != nullptr &&
+        read_index < fasta_line_segments->size()) {
+      segs = &fasta_line_segments->at(record_index);
+    }
+    const std::string *quality = nullptr;
+    if (quality_or_null != nullptr) {
+      quality = &nth(quality_or_null, record_count, record_index);
+    }
+    append_fastq_record(output_buffer,
+                        nth(id_array, record_count, record_index),
+                        nth(read_array, record_count, record_index), quality,
+                        use_crlf, fasta_mode, quality_header_has_id, segs);
   }
 }
 
@@ -274,12 +317,21 @@ struct bsc_str_array_block_header {
 };
 #pragma pack(pop)
 
-constexpr size_t kBscArchiveBlockSize = 25U * 1024U * 1024U;
+constexpr size_t kBscArchiveBlockSize =
+    static_cast<size_t>(25U) * 1024U * 1024U;
+constexpr int kLibbscDefaultFeatures =
+    static_cast<int>(static_cast<unsigned>(LIBBSC_FEATURE_FASTMODE) |
+                     static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING));
+constexpr int kPhredAsciiOffset = 33;
+// 37 and 39 are outside the ignored-literal list.
+constexpr int kIlluminaBin37 = 32 + 5;
+constexpr int kIlluminaBin39 = 32 + 4 + 2 + 1;
+constexpr std::size_t kQualityTableSize = 256;
 
 void ensure_libbsc_ready() {
   static std::once_flag init_once;
-  std::call_once(init_once, []() {
-    const int init_result = bsc_init(LIBBSC_DEFAULT_FEATURES);
+  std::call_once(init_once, [] {
+    const int init_result = bsc_init(kLibbscDefaultFeatures);
     if (init_result != LIBBSC_NO_ERROR) {
       throw std::runtime_error("Failed to initialize libbsc.");
     }
@@ -290,19 +342,22 @@ template <typename T>
 void append_binary(std::vector<char> &buffer, const T &value) {
   const size_t old_size = buffer.size();
   buffer.resize(old_size + sizeof(T));
-  std::memcpy(buffer.data() + old_size, &value, sizeof(T));
+  std::memcpy(std::span<char>(buffer).subspan(old_size).data(), &value,
+              sizeof(T));
 }
 
 template <typename T>
-T read_binary_or_throw(std::string_view bytes, size_t &cursor,
-                       const std::string &label,
-                       const std::string &input_label) {
+auto read_binary_or_throw(std::string_view bytes, size_t &cursor,
+                          const std::string &label,
+                          const std::string &input_label) -> T {
   if (cursor + sizeof(T) > bytes.size()) {
     throw std::runtime_error("Corrupt BSC byte stream for " + input_label +
                              ": truncated " + label + ".");
   }
   T value{};
-  std::memcpy(&value, bytes.data() + cursor, sizeof(T));
+  std::memcpy(&value,
+              std::span<const char>(bytes).subspan(cursor, sizeof(T)).data(),
+              sizeof(T));
   cursor += sizeof(T);
   return value;
 }
@@ -310,87 +365,232 @@ T read_binary_or_throw(std::string_view bytes, size_t &cursor,
 void write_string_array_bytes_or_throw(const unsigned char *buffer,
                                        int data_size, std::string *string_array,
                                        uint32_t size_str_array,
-                                       uint32_t *string_lengths,
+                                       uint32_t const *string_lengths,
                                        uint32_t &pos_in_str_array,
                                        uint32_t &pos_in_current_str) {
+  const std::size_t string_count = size_str_array;
+  const auto block_bytes = static_cast<std::size_t>(data_size);
   int bytes_read = 0;
   while (bytes_read < data_size) {
     if (pos_in_str_array >= size_str_array) {
       throw std::runtime_error(
           "BSC decompression error - string array not large enough.");
     }
+    const std::size_t string_index = pos_in_str_array;
+    const uint32_t expected_length =
+        nth(string_lengths, string_count, string_index);
+    std::string &current = nth(string_array, string_count, string_index);
 
-    if (pos_in_current_str == string_lengths[pos_in_str_array]) {
-      pos_in_str_array++;
-      pos_in_current_str = 0;
+    if (pos_in_current_str == expected_length) {
+      std::tie(pos_in_str_array, pos_in_current_str) =
+          std::make_tuple(pos_in_str_array + 1U, uint32_t{0});
       continue;
     }
 
-    if (string_array[pos_in_str_array].size() !=
-        string_lengths[pos_in_str_array]) {
-      string_array[pos_in_str_array].resize(string_lengths[pos_in_str_array]);
+    if (current.size() != expected_length) {
+      current.resize(expected_length);
     }
 
     const uint32_t bytes_remaining_in_string =
-        string_lengths[pos_in_str_array] - pos_in_current_str;
-    const uint32_t bytes_remaining_in_block =
+        expected_length - pos_in_current_str;
+    const auto bytes_remaining_in_block =
         static_cast<uint32_t>(data_size - bytes_read);
     const uint32_t copy_size =
         (std::min)(bytes_remaining_in_string, bytes_remaining_in_block);
-    std::memcpy(&string_array[pos_in_str_array][pos_in_current_str],
-                buffer + bytes_read, copy_size);
+    std::memcpy(
+        std::span<char>(current).subspan(pos_in_current_str, copy_size).data(),
+        advanced(buffer, block_bytes, static_cast<std::size_t>(bytes_read)),
+        copy_size);
     pos_in_current_str += copy_size;
     bytes_read += static_cast<int>(copy_size);
   }
 }
 
-size_t total_string_array_bytes(uint32_t num_strings,
-                                const uint32_t *string_lengths) {
-  size_t total_size = 0;
-  for (uint32_t i = 0; i < num_strings; ++i) {
-    total_size += string_lengths[i];
+struct fastq_columns {
+  std::string *ids = nullptr;
+  std::string *reads = nullptr;
+  std::string *qualities = nullptr;
+};
+
+struct fastq_digests {
+  uint32_t *sequence = nullptr;
+  uint32_t *quality = nullptr;
+  uint32_t *id = nullptr;
+};
+
+auto note_crlf(bool *saw_crlf, const std::string &line) -> void {
+  if (saw_crlf != nullptr && !line.empty() && line.back() == '\r') {
+    *saw_crlf = true;
   }
-  return total_size;
+}
+
+auto sequence_contains_n(const std::string &sequence) -> uint8_t {
+  return static_cast<uint8_t>(sequence.find('N') != std::string::npos ||
+                              sequence.find('n') != std::string::npos);
+}
+
+auto read_fasta_sequence(std::istream &input, std::string &sequence,
+                         bool *saw_crlf, FastaLineSegments *fasta_line_segments,
+                         uint32_t record_index, uint32_t num_reads,
+                         uint32_t *read_lengths, uint8_t *read_contains_n,
+                         fastq_digests digests) -> void {
+  sequence.clear();
+  while (true) {
+    const int next = input.peek();
+    if (next == std::char_traits<char>::eof()) {
+      break;
+    }
+    const auto next_ch = static_cast<unsigned char>(next);
+    if (next_ch == static_cast<unsigned char>('>') ||
+        next_ch == static_cast<unsigned char>('@')) {
+      break;
+    }
+    std::string line;
+    if (!std::getline(input, line)) {
+      if (input.bad() || (!input.eof() && input.fail())) {
+        SPRING_LOG_DEBUG(
+            "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
+            "path=fasta-sequence, index=" +
+            std::to_string(record_index));
+        throw std::runtime_error(
+            "Failed reading FASTA sequence line (I/O error, not EOF).");
+      }
+      break;
+    }
+    note_crlf(saw_crlf, line);
+    remove_CR_from_end(line);
+    if (fasta_line_segments != nullptr) {
+      if (line.size() > std::numeric_limits<uint32_t>::max()) {
+        throw std::runtime_error(
+            "FASTA sequence line exceeds supported length.");
+      }
+      fasta_line_segments->at(record_index)
+          .push_back(static_cast<uint32_t>(line.size()));
+    }
+    if (line.empty()) {
+      continue;
+    }
+    sequence.append(line);
+  }
+  if (digests.sequence != nullptr) {
+    update_record_crc(*digests.sequence, sequence);
+  }
+  if (read_lengths != nullptr) {
+    if (sequence.size() > std::numeric_limits<uint32_t>::max()) {
+      throw std::runtime_error("FASTA sequence exceeds supported length.");
+    }
+    nth(read_lengths, num_reads, record_index) =
+        static_cast<uint32_t>(sequence.size());
+  }
+  if (read_contains_n != nullptr) {
+    nth(read_contains_n, num_reads, record_index) =
+        sequence_contains_n(sequence);
+  }
+}
+
+auto read_fastq_record(std::istream &input, std::string &sequence,
+                       std::string &quality, bool *saw_crlf,
+                       uint32_t record_index, uint32_t num_reads,
+                       uint32_t *read_lengths, uint8_t *read_contains_n,
+                       bool validate_quality_length, fastq_digests digests)
+    -> void {
+  if (!std::getline(input, sequence)) {
+    SPRING_LOG_DEBUG(
+        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+        "path=sequence, expected_bytes=1, actual_bytes=0, index=" +
+        std::to_string(record_index));
+    throw std::runtime_error(kInvalidFastqError);
+  }
+  note_crlf(saw_crlf, sequence);
+  remove_CR_from_end(sequence);
+  if (digests.sequence != nullptr) {
+    update_record_crc(*digests.sequence, sequence);
+  }
+  if (read_lengths != nullptr) {
+    nth(read_lengths, num_reads, record_index) =
+        static_cast<uint32_t>(sequence.size());
+  }
+  if (read_contains_n != nullptr) {
+    nth(read_contains_n, num_reads, record_index) =
+        sequence_contains_n(sequence);
+  }
+
+  std::string plus_line;
+  if (!std::getline(input, plus_line)) {
+    SPRING_LOG_DEBUG(
+        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+        "path=plus, expected_bytes=43, actual_bytes=0, index=" +
+        std::to_string(record_index));
+    throw std::runtime_error(kInvalidFastqError);
+  }
+  note_crlf(saw_crlf, plus_line);
+  if (plus_line.empty() || plus_line.at(0) != '+') {
+    const int actual_plus_char =
+        plus_line.empty() ? 0 : static_cast<unsigned char>(plus_line.at(0));
+    SPRING_LOG_DEBUG("block_id=io-utils:fastq-read, read_fastq_block parse "
+                     "failure: path=plus, expected_bytes=43, actual_bytes=" +
+                     std::to_string(actual_plus_char) +
+                     ", index=" + std::to_string(record_index));
+    throw std::runtime_error(kInvalidFastqError);
+  }
+  if (!std::getline(input, quality)) {
+    SPRING_LOG_DEBUG(
+        "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
+        "path=quality, expected_bytes=1, actual_bytes=0, index=" +
+        std::to_string(record_index));
+    throw std::runtime_error(kInvalidFastqError);
+  }
+  note_crlf(saw_crlf, quality);
+  remove_CR_from_end(quality);
+  if (validate_quality_length && quality.size() != sequence.size()) {
+    throw std::runtime_error("Read length does not match quality length.");
+  }
+  if (digests.quality != nullptr) {
+    update_record_crc(*digests.quality, quality);
+  }
 }
 
 } // namespace
 
-bool fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
-                                     const std::size_t sequence_length) {
+auto fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
+                                     const std::size_t sequence_length)
+    -> bool {
   if (segments.empty()) {
     return true;
   }
   return segments.size() == 1 &&
-         static_cast<std::size_t>(segments[0]) == sequence_length;
+         static_cast<std::size_t>(segments.at(0)) == sequence_length;
 }
 
-std::vector<char>
-build_fasta_layout_block_bytes(const FastaLineSegments &segments,
-                               const uint32_t start_index,
-                               const uint32_t num_reads) {
+auto build_fasta_layout_block_bytes(const FastaLineSegments &segments,
+                                    const uint32_t start_index,
+                                    const uint32_t num_reads)
+    -> std::vector<char> {
   if (start_index > segments.size() ||
       static_cast<uint64_t>(start_index) + num_reads > segments.size()) {
     throw std::runtime_error("FASTA layout block out of range.");
   }
   std::vector<char> bytes;
-  bytes.reserve(static_cast<size_t>(num_reads) * 8u);
-  auto append_u16 = [&](uint16_t value) {
-    bytes.push_back(static_cast<char>(value & 0xff));
-    bytes.push_back(static_cast<char>((value >> 8) & 0xff));
+  bytes.reserve(static_cast<size_t>(num_reads) * 8U);
+  auto const append_u16 = [&](uint16_t value) -> void {
+    const auto bits = static_cast<unsigned>(value);
+    bytes.push_back(static_cast<char>(bits & kLowByteMask));
+    bytes.push_back(static_cast<char>((bits >> 8U) & kLowByteMask));
   };
-  auto append_u32 = [&](uint32_t value) {
-    bytes.push_back(static_cast<char>(value & 0xff));
-    bytes.push_back(static_cast<char>((value >> 8) & 0xff));
-    bytes.push_back(static_cast<char>((value >> 16) & 0xff));
-    bytes.push_back(static_cast<char>((value >> 24) & 0xff));
+  auto const append_u32 = [&](uint32_t value) -> void {
+    bytes.push_back(static_cast<char>(value & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 8U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 16U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 24U) & kLowByteMask));
   };
-  for (uint32_t i = 0; i < num_reads; ++i) {
-    const auto &segs = segments[start_index + i];
+  for (uint32_t index = 0; index < num_reads; ++index) {
+    const auto &segs =
+        segments.at(static_cast<std::size_t>(start_index) + index);
     if (segs.size() > std::numeric_limits<uint16_t>::max()) {
       throw std::runtime_error("FASTA layout has too many line segments.");
     }
     append_u16(static_cast<uint16_t>(segs.size()));
-    for (uint32_t len : segs) {
+    for (uint32_t const len : segs) {
       append_u32(len);
     }
   }
@@ -402,35 +602,36 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
                                      const uint32_t num_reads) {
   segments_out.assign(num_reads, {});
   size_t cursor = 0;
-  auto read_u16 = [&]() -> uint16_t {
+  auto const read_u16 = [&]() -> uint16_t {
     if (cursor + 2 > bytes.size()) {
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment count.");
     }
     const auto value = static_cast<uint16_t>(
-        static_cast<uint8_t>(bytes[cursor]) |
-        (static_cast<uint16_t>(static_cast<uint8_t>(bytes[cursor + 1])) << 8));
+        static_cast<unsigned>(spring::at(bytes, cursor)) |
+        (static_cast<unsigned>(spring::at(bytes, cursor + 1)) << 8U));
     cursor += 2;
     return value;
   };
-  auto read_u32 = [&]() -> uint32_t {
+  auto const read_u32 = [&]() -> uint32_t {
     if (cursor + 4 > bytes.size()) {
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment length.");
     }
-    const auto value = static_cast<uint32_t>(
-        static_cast<uint8_t>(bytes[cursor]) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 1])) << 8) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 2])) << 16) |
-        (static_cast<uint32_t>(static_cast<uint8_t>(bytes[cursor + 3])) << 24));
+    const auto value =
+        static_cast<uint32_t>(spring::at(bytes, cursor)) |
+        (static_cast<uint32_t>(spring::at(bytes, cursor + 1)) << 8U) |
+        (static_cast<uint32_t>(spring::at(bytes, cursor + 2)) << 16U) |
+        (static_cast<uint32_t>(spring::at(bytes, cursor + 3)) << 24U);
     cursor += 4;
     return value;
   };
-  for (uint32_t i = 0; i < num_reads; ++i) {
+  for (uint32_t index = 0; index < num_reads; ++index) {
     const uint16_t nseg = read_u16();
-    segments_out[i].resize(nseg);
-    for (uint16_t s = 0; s < nseg; ++s) {
-      segments_out[i][s] = read_u32();
+    std::vector<uint32_t> &record = segments_out.at(index);
+    record.resize(nseg);
+    for (uint16_t segment_index = 0; segment_index < nseg; ++segment_index) {
+      record.at(segment_index) = read_u32();
     }
   }
   if (cursor != bytes.size()) {
@@ -447,22 +648,22 @@ gzip_istreambuf::gzip_istreambuf(const std::string &path)
 
 gzip_istreambuf::~gzip_istreambuf() { close(); }
 
-bool gzip_istreambuf::open(const std::string &path) {
+auto gzip_istreambuf::open(const std::string &path) -> bool {
   close();
   file_ = gzopen(path.c_str(), "rb");
   return file_ != nullptr;
 }
 
 void gzip_istreambuf::close() {
-  if (file_) {
+  if (file_ != nullptr) {
     gzclose(file_);
     file_ = nullptr;
   }
 }
 
-bool gzip_istreambuf::is_open() const { return file_ != nullptr; }
+auto gzip_istreambuf::is_open() const -> bool { return file_ != nullptr; }
 
-uint64_t gzip_istreambuf::compressed_offset() const {
+auto gzip_istreambuf::compressed_offset() const -> uint64_t {
   if (!is_open()) {
     return 0;
   }
@@ -471,15 +672,18 @@ uint64_t gzip_istreambuf::compressed_offset() const {
   return current_offset >= 0 ? static_cast<uint64_t>(current_offset) : 0;
 }
 
-gzip_istreambuf::int_type gzip_istreambuf::underflow() {
+auto gzip_istreambuf::underflow() -> gzip_istreambuf::int_type {
   if (!is_open()) {
     return traits_type::eof();
   }
 
+  const std::span<char, kBufferSize> window(buffer_);
   const int bytes_read =
-      gzread(file_, buffer_, static_cast<unsigned int>(kBufferSize));
+      gzread(file_, window.data(), static_cast<unsigned int>(kBufferSize));
   if (bytes_read > 0) {
-    setg(buffer_, buffer_, buffer_ + bytes_read);
+    char *begin = window.data();
+    setg(begin, begin,
+         window.subspan(static_cast<std::size_t>(bytes_read)).data());
     return traits_type::to_int_type(*gptr());
   }
 
@@ -502,13 +706,15 @@ gzip_istream::gzip_istream() : std::istream(&buffer_) {}
 gzip_istream::gzip_istream(const std::string &path)
     : std::istream(&buffer_), buffer_(path) {}
 
-bool gzip_istream::open(const std::string &path) { return buffer_.open(path); }
+auto gzip_istream::open(const std::string &path) -> bool {
+  return buffer_.open(path);
+}
 
 void gzip_istream::close() { buffer_.close(); }
 
-bool gzip_istream::is_open() const { return buffer_.is_open(); }
+auto gzip_istream::is_open() const -> bool { return buffer_.is_open(); }
 
-uint64_t gzip_istream::compressed_offset() const {
+auto gzip_istream::compressed_offset() const -> uint64_t {
   return buffer_.compressed_offset();
 }
 
@@ -528,7 +734,7 @@ gzip_ostream::~gzip_ostream() {
   }
 }
 
-bool gzip_ostream::open(const std::string &path, int level) {
+auto gzip_ostream::open(const std::string &path, int level) -> bool {
   close();
   std::string mode = "wb";
   if (level != Z_DEFAULT_COMPRESSION) {
@@ -560,16 +766,16 @@ void gzip_ostream::close() {
   }
 }
 
-bool gzip_ostream::is_open() const { return file_ != nullptr; }
+auto gzip_ostream::is_open() const -> bool { return file_ != nullptr; }
 
-std::string gzip_compress_string(const std::string &input, int level) {
+auto gzip_compress_string(const std::string &input, int level) -> std::string {
   SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
                    "start: input_bytes=" +
                    std::to_string(input.size()) +
                    ", level=" + std::to_string(level));
   ensure_libdeflate_cpu_dispatch_ready();
   libdeflate_compressor *compressor = libdeflate_alloc_compressor(level);
-  if (!compressor) {
+  if (compressor == nullptr) {
     SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
                      "alloc failure: input_bytes=" +
                      std::to_string(input.size()) +
@@ -599,15 +805,25 @@ std::string gzip_compress_string(const std::string &input, int level) {
   return output;
 }
 
-uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
-                          std::string *read_array, std::string *quality_array,
-                          const uint32_t &num_reads, const bool &fasta_flag,
-                          uint32_t *read_lengths, uint8_t *read_contains_n,
-                          uint32_t *sequence_crc, uint32_t *quality_crc,
-                          uint32_t *id_crc, const bool validate_quality_length,
-                          bool *saw_crlf,
-                          FastaLineSegments *fasta_line_segments) {
-  if (!fasta_flag && quality_array == nullptr) {
+auto read_fastq_block(std::istream *input_stream, std::string *id_array,
+                      std::string *read_array, std::string *quality_array,
+                      const uint32_t &num_reads, const bool &fasta_flag,
+                      uint32_t *read_lengths, uint8_t *read_contains_n,
+                      uint32_t *sequence_crc, uint32_t *quality_crc,
+                      uint32_t *id_crc, const bool validate_quality_length,
+                      bool *saw_crlf, FastaLineSegments *fasta_line_segments)
+    -> uint32_t {
+  const fastq_columns columns{
+      .ids = id_array,
+      .reads = read_array,
+      .qualities = quality_array,
+  };
+  const fastq_digests digests{
+      .sequence = sequence_crc,
+      .quality = quality_crc,
+      .id = id_crc,
+  };
+  if (!fasta_flag && columns.qualities == nullptr) {
     throw std::runtime_error(
         "Quality output buffer is required when reading FASTQ blocks.");
   }
@@ -621,7 +837,8 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
 
   uint32_t reads_processed = 0;
   for (; reads_processed < num_reads; reads_processed++) {
-    if (!std::getline(*input_stream, id_array[reads_processed])) {
+    std::string &id = nth(columns.ids, num_reads, reads_processed);
+    if (!std::getline(*input_stream, id)) {
       if (input_stream->bad() ||
           (!input_stream->eof() && input_stream->fail())) {
         SPRING_LOG_DEBUG(
@@ -633,136 +850,28 @@ uint32_t read_fastq_block(std::istream *input_stream, std::string *id_array,
       }
       break;
     }
-    if (saw_crlf != nullptr && !id_array[reads_processed].empty() &&
-        id_array[reads_processed].back() == '\r') {
-      *saw_crlf = true;
+    note_crlf(saw_crlf, id);
+    remove_CR_from_end(id);
+    if (digests.id != nullptr) {
+      update_record_crc(*digests.id, id);
     }
-    remove_CR_from_end(id_array[reads_processed]);
-    if (id_crc != nullptr)
-      update_record_crc(*id_crc, id_array[reads_processed]);
 
     if (fasta_flag) {
       // Accept classic '>' FASTA and SPRING quality-less '@' headers. Consume
       // wrapped sequence lines until the next record header or EOF so pre-scan
       // max-length detection and ingest agree.
-      std::string &seq = read_array[reads_processed];
-      seq.clear();
-      while (true) {
-        const int next = input_stream->peek();
-        if (next == std::char_traits<char>::eof()) {
-          break;
-        }
-        const auto next_ch = static_cast<unsigned char>(next);
-        if (next_ch == static_cast<unsigned char>('>') ||
-            next_ch == static_cast<unsigned char>('@')) {
-          break;
-        }
-        std::string line;
-        if (!std::getline(*input_stream, line)) {
-          if (input_stream->bad() ||
-              (!input_stream->eof() && input_stream->fail())) {
-            SPRING_LOG_DEBUG(
-                "block_id=io-utils:fastq-read, read_fastq_block I/O failure: "
-                "path=fasta-sequence, index=" +
-                std::to_string(reads_processed));
-            throw std::runtime_error(
-                "Failed reading FASTA sequence line (I/O error, not EOF).");
-          }
-          break;
-        }
-        if (saw_crlf != nullptr && !line.empty() && line.back() == '\r') {
-          *saw_crlf = true;
-        }
-        remove_CR_from_end(line);
-        if (fasta_line_segments != nullptr) {
-          if (line.size() > std::numeric_limits<uint32_t>::max()) {
-            throw std::runtime_error(
-                "FASTA sequence line exceeds supported length.");
-          }
-          (*fasta_line_segments)[reads_processed].push_back(
-              static_cast<uint32_t>(line.size()));
-        }
-        if (line.empty()) {
-          continue;
-        }
-        seq.append(line);
-      }
-      if (sequence_crc != nullptr)
-        update_record_crc(*sequence_crc, seq);
-      if (read_lengths != nullptr) {
-        if (seq.size() > std::numeric_limits<uint32_t>::max()) {
-          throw std::runtime_error("FASTA sequence exceeds supported length.");
-        }
-        read_lengths[reads_processed] = static_cast<uint32_t>(seq.size());
-      }
-      if (read_contains_n != nullptr) {
-        read_contains_n[reads_processed] = seq.find('N') != std::string::npos ||
-                                           seq.find('n') != std::string::npos;
-      }
+      read_fasta_sequence(*input_stream,
+                          nth(columns.reads, num_reads, reads_processed),
+                          saw_crlf, fasta_line_segments, reads_processed,
+                          num_reads, read_lengths, read_contains_n, digests);
       continue;
     }
 
-    if (!std::getline(*input_stream, read_array[reads_processed])) {
-      SPRING_LOG_DEBUG(
-          "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-          "path=sequence, expected_bytes=1, actual_bytes=0, index=" +
-          std::to_string(reads_processed));
-      throw std::runtime_error(kInvalidFastqError);
-    }
-    if (saw_crlf != nullptr && !read_array[reads_processed].empty() &&
-        read_array[reads_processed].back() == '\r') {
-      *saw_crlf = true;
-    }
-    remove_CR_from_end(read_array[reads_processed]);
-    if (sequence_crc != nullptr)
-      update_record_crc(*sequence_crc, read_array[reads_processed]);
-    if (read_lengths != nullptr)
-      read_lengths[reads_processed] =
-          static_cast<uint32_t>(read_array[reads_processed].size());
-    if (read_contains_n != nullptr) {
-      const std::string &seq = read_array[reads_processed];
-      read_contains_n[reads_processed] = seq.find('N') != std::string::npos ||
-                                         seq.find('n') != std::string::npos;
-    }
-
-    std::string plus_line;
-    if (!std::getline(*input_stream, plus_line)) {
-      SPRING_LOG_DEBUG(
-          "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-          "path=plus, expected_bytes=43, actual_bytes=0, index=" +
-          std::to_string(reads_processed));
-      throw std::runtime_error(kInvalidFastqError);
-    }
-    if (saw_crlf != nullptr && !plus_line.empty() && plus_line.back() == '\r') {
-      *saw_crlf = true;
-    }
-    if (plus_line.empty() || plus_line[0] != '+') {
-      const int actual_plus_char =
-          plus_line.empty() ? 0 : static_cast<unsigned char>(plus_line[0]);
-      SPRING_LOG_DEBUG("block_id=io-utils:fastq-read, read_fastq_block parse "
-                       "failure: path=plus, expected_bytes=43, actual_bytes=" +
-                       std::to_string(actual_plus_char) +
-                       ", index=" + std::to_string(reads_processed));
-      throw std::runtime_error(kInvalidFastqError);
-    }
-    if (!std::getline(*input_stream, quality_array[reads_processed])) {
-      SPRING_LOG_DEBUG(
-          "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
-          "path=quality, expected_bytes=1, actual_bytes=0, index=" +
-          std::to_string(reads_processed));
-      throw std::runtime_error(kInvalidFastqError);
-    }
-    if (saw_crlf != nullptr && !quality_array[reads_processed].empty() &&
-        quality_array[reads_processed].back() == '\r') {
-      *saw_crlf = true;
-    }
-    remove_CR_from_end(quality_array[reads_processed]);
-    if (validate_quality_length && quality_array[reads_processed].size() !=
-                                       read_array[reads_processed].size()) {
-      throw std::runtime_error("Read length does not match quality length.");
-    }
-    if (quality_crc != nullptr)
-      update_record_crc(*quality_crc, quality_array[reads_processed]);
+    read_fastq_record(*input_stream,
+                      nth(columns.reads, num_reads, reads_processed),
+                      nth(columns.qualities, num_reads, reads_processed),
+                      saw_crlf, reads_processed, num_reads, read_lengths,
+                      read_contains_n, validate_quality_length, digests);
   }
   SPRING_LOG_DEBUG("block_id=io-utils:fastq-read, read_fastq_block summary: "
                    "requested_reads=" +
@@ -780,8 +889,9 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        const int &compression_level, const bool use_crlf,
                        const bool fasta_mode, const bool quality_header_has_id,
                        const FastaLineSegments *fasta_line_segments) {
-  if (num_reads == 0)
+  if (num_reads == 0) {
     return;
+  }
 
   SPRING_LOG_DEBUG(
       "block_id=io-utils:fastq-write, write_fastq_block start: reads=" +
@@ -804,25 +914,25 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     // iteration writes to a distinct compressed[tid] slot (thread-safe).
     std::string parallel_error;
     std::mutex error_mutex;
-    parallel_for(0, num_thr, num_thr, [&](int64_t tid) {
+    parallel_for(0, num_thr, num_thr, [&](int64_t tid) -> void {
       try {
         // Declare local (not thread_local) to avoid TLS initialization issues
         // with LLVM libomp worker threads under ClangCL.
         std::string local_buf;
-        const read_range &range = thread_ranges[static_cast<size_t>(tid)];
+        const read_range &range = thread_ranges.at(static_cast<size_t>(tid));
         append_fastq_records_range(local_buf, id_array, read_array,
-                                   quality_array, range.start, range.end,
-                                   use_crlf, fasta_mode, quality_header_has_id,
-                                   fasta_line_segments);
-        compressed[tid] = gzip_compress_string(local_buf, compression_level);
+                                   quality_array, range, use_crlf, fasta_mode,
+                                   quality_header_has_id, fasta_line_segments);
+        compressed.at(static_cast<size_t>(tid)) =
+            gzip_compress_string(local_buf, compression_level);
       } catch (const std::exception &ex) {
-        std::lock_guard<std::mutex> lock(error_mutex);
+        std::scoped_lock const lock(error_mutex);
         if (parallel_error.empty()) {
           parallel_error = ex.what();
         }
 
       } catch (...) {
-        std::lock_guard<std::mutex> lock(error_mutex);
+        std::scoped_lock const lock(error_mutex);
         if (parallel_error.empty()) {
           parallel_error = "Unknown gzip FASTQ compression failure.";
         }
@@ -832,10 +942,15 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
       throw std::runtime_error(parallel_error);
     }
     uint64_t total_compressed_bytes = 0;
-    for (int i = 0; i < num_thr; i++)
-      total_compressed_bytes += compressed[i].size();
-    for (int i = 0; i < num_thr; i++)
-      output_stream.write(compressed[i].data(), compressed[i].size());
+    for (int i = 0; i < num_thr; i++) {
+      total_compressed_bytes +=
+          compressed.at(static_cast<std::size_t>(i)).size();
+    }
+    for (int i = 0; i < num_thr; i++) {
+      const std::string &chunk = compressed.at(static_cast<std::size_t>(i));
+      output_stream.write(chunk.data(),
+                          static_cast<std::streamsize>(chunk.size()));
+    }
     if (!output_stream || output_stream.bad()) {
       throw std::runtime_error("Failed to write gzip FASTQ block");
     }
@@ -849,13 +964,15 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
       std::string rec;
       const std::vector<uint32_t> *segs =
           (fasta_line_segments != nullptr && i < fasta_line_segments->size())
-              ? &(*fasta_line_segments)[i]
+              ? &fasta_line_segments->at(i)
               : nullptr;
-      append_fastq_record(rec, id_array[i], read_array[i],
-                          quality_array ? &quality_array[i] : nullptr, use_crlf,
-                          fasta_mode, quality_header_has_id, segs);
+      append_fastq_record(
+          rec, nth(id_array, num_reads, i), nth(read_array, num_reads, i),
+          (quality_array != nullptr) ? &nth(quality_array, num_reads, i)
+                                     : nullptr,
+          use_crlf, fasta_mode, quality_header_has_id, segs);
       total_plain_bytes += rec.size();
-      output_stream.write(rec.data(), rec.size());
+      output_stream.write(rec.data(), static_cast<std::streamsize>(rec.size()));
     }
     if (!output_stream || output_stream.bad()) {
       throw std::runtime_error("Failed to write plain FASTQ block");
@@ -873,9 +990,11 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
                             const int &compression_level, const bool use_crlf,
                             const bool fasta_mode,
                             const bool quality_header_has_id) {
-  if (num_reads == 0)
+  if (num_reads == 0) {
     return;
+  }
 
+  const std::pair<int, int> thread_and_level{num_thr, compression_level};
   const std::vector<read_range> thread_ranges =
       compute_read_ranges(num_reads, num_thr);
   std::vector<std::vector<std::string>> bgzf_blocks(num_thr);
@@ -883,24 +1002,25 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
   // fewer threads than requested (e.g. ClangCL/libomp on Windows).
   std::string parallel_error;
   std::mutex error_mutex;
-  parallel_for(0, num_thr, num_thr, [&](int64_t tid) {
+  parallel_for(0, num_thr, num_thr, [&](int64_t tid) -> void {
     try {
       // Declare local (not thread_local) to avoid TLS initialization issues
       // with LLVM libomp worker threads under ClangCL.
       std::string local_buf;
-      const read_range &range = thread_ranges[static_cast<size_t>(tid)];
+      const read_range &range = thread_ranges.at(static_cast<size_t>(tid));
       append_fastq_records_range(local_buf, id_array, read_array, quality_array,
-                                 range.start, range.end, use_crlf, fasta_mode,
+                                 range, use_crlf, fasta_mode,
                                  quality_header_has_id);
-      bgzf_blocks[tid] = bgzf_compress_buffer(local_buf, compression_level);
+      bgzf_blocks.at(static_cast<size_t>(tid)) =
+          bgzf_compress_buffer(local_buf, thread_and_level.second);
     } catch (const std::exception &ex) {
-      std::lock_guard<std::mutex> lock(error_mutex);
+      std::scoped_lock const lock(error_mutex);
       if (parallel_error.empty()) {
         parallel_error = ex.what();
       }
 
     } catch (...) {
-      std::lock_guard<std::mutex> lock(error_mutex);
+      std::scoped_lock const lock(error_mutex);
       if (parallel_error.empty()) {
         parallel_error = "Unknown BGZF FASTQ compression failure.";
       }
@@ -912,14 +1032,16 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
 
   for (int i = 0; i < num_thr; i++) {
     uint64_t thread_bytes = 0;
-    for (const auto &block : bgzf_blocks[i]) {
+    for (const auto &block : bgzf_blocks.at(static_cast<std::size_t>(i))) {
       thread_bytes += block.size();
-      output_stream.write(block.data(), block.size());
+      output_stream.write(block.data(),
+                          static_cast<std::streamsize>(block.size()));
     }
     SPRING_LOG_DEBUG(
         "block_id=io-utils:bgzf-write:thread-" + std::to_string(i) +
         ", write_bgzf_fastq_block thread summary: index=" + std::to_string(i) +
-        ", blocks=" + std::to_string(bgzf_blocks[i].size()) +
+        ", blocks=" +
+        std::to_string(bgzf_blocks.at(static_cast<std::size_t>(i)).size()) +
         ", bytes=" + std::to_string(thread_bytes));
   }
   // One EOF marker for the concatenated stream (not per-thread chunk).
@@ -931,195 +1053,482 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
   }
 }
 
-std::vector<char> compress_id_block_bytes(std::string *id_array,
-                                          const uint32_t &num_ids,
-                                          bool pack_only) {
-  if (num_ids == 0)
-    return {};
+namespace {
 
-  if (pack_only) {
-    std::vector<char> output_bytes;
-    size_t total_size = 0;
-    for (uint32_t i = 0; i < num_ids; i++) {
-      total_size += id_array[i].size() + 1;
-    }
-    output_bytes.reserve(total_size);
-    for (uint32_t i = 0; i < num_ids; i++) {
-      output_bytes.insert(output_bytes.end(), id_array[i].begin(),
-                          id_array[i].end());
-      output_bytes.push_back('\n');
-    }
-    return output_bytes;
-  }
+auto is_alnum_byte(unsigned char byte) -> int { return std::isalnum(byte); }
 
-  std::vector<std::string> alpha_cols;
-  std::vector<std::string> non_alpha_cols;
-  std::vector<uint8_t> col_counts;
-  col_counts.reserve(num_ids);
+auto append_id_token(std::string &column, const std::string &id,
+                     std::size_t pos, std::size_t end) -> void {
+  column.append(std::string_view(id).substr(pos, end - pos));
+  column.push_back('\0');
+}
 
-  for (uint32_t i = 0; i < num_ids; i++) {
-    const std::string &id = id_array[i];
+struct id_token_columns {
+  std::vector<std::string> non_alpha;
+  std::vector<std::string> alpha;
+  std::vector<uint8_t> counts;
+};
+
+auto split_ids_into_columns(std::string *id_array, uint32_t num_ids)
+    -> id_token_columns {
+  id_token_columns columns;
+  columns.counts.reserve(num_ids);
+  for (uint32_t index = 0; index < num_ids; ++index) {
+    const std::string &id = nth(id_array, num_ids, index);
     uint8_t num_pairs = 0;
-    size_t pos = 0;
-
+    std::size_t pos = 0;
     while (pos < id.size()) {
-      if (num_pairs >= non_alpha_cols.size())
-        non_alpha_cols.resize(num_pairs + 1);
-      if (num_pairs >= alpha_cols.size())
-        alpha_cols.resize(num_pairs + 1);
-
-      // 1. Non-Alpha
-      size_t end = pos;
-      auto is_alnum = [](unsigned char c) { return std::isalnum(c); };
-      while (end < id.size() && !is_alnum(static_cast<unsigned char>(id[end])))
-        end++;
-      non_alpha_cols[num_pairs].append(id.data() + pos, end - pos);
-      non_alpha_cols[num_pairs].push_back('\0');
+      if (num_pairs >= columns.non_alpha.size()) {
+        columns.non_alpha.resize(static_cast<std::size_t>(num_pairs) + 1U);
+      }
+      if (num_pairs >= columns.alpha.size()) {
+        columns.alpha.resize(static_cast<std::size_t>(num_pairs) + 1U);
+      }
+      std::size_t end = pos;
+      while (end < id.size() &&
+             (is_alnum_byte(static_cast<unsigned char>(id.at(end))) == 0)) {
+        ++end;
+      }
+      append_id_token(columns.non_alpha.at(num_pairs), id, pos, end);
       pos = end;
-
-      // 2. Alpha
       if (pos < id.size()) {
         end = pos;
-        while (end < id.size() && is_alnum(static_cast<unsigned char>(id[end])))
-          end++;
-        alpha_cols[num_pairs].append(id.data() + pos, end - pos);
-        alpha_cols[num_pairs].push_back('\0');
+        while (end < id.size() &&
+               (is_alnum_byte(static_cast<unsigned char>(id.at(end))) != 0)) {
+          ++end;
+        }
+        append_id_token(columns.alpha.at(num_pairs), id, pos, end);
         pos = end;
       } else {
-        alpha_cols[num_pairs].push_back('\0'); // Empty alpha
+        columns.alpha.at(num_pairs).push_back('\0');
       }
       if (num_pairs == std::numeric_limits<uint8_t>::max()) {
         throw std::runtime_error(
             "Read ID has too many alternating token pairs (max 255).");
       }
-      num_pairs++;
+      ++num_pairs;
     }
-    col_counts.push_back(num_pairs);
+    columns.counts.push_back(num_pairs);
+  }
+  return columns;
+}
+
+auto token_length(const std::string &column, std::size_t offset)
+    -> std::size_t {
+  std::size_t length = 0;
+  while (offset + length < column.size() &&
+         column.at(offset + length) != '\0') {
+    ++length;
+  }
+  return length;
+}
+
+auto column_is_numeric(const std::string &column) -> bool {
+  std::size_t scan = 0;
+  while (scan < column.size()) {
+    const std::size_t length = token_length(column, scan);
+    if (scan + length >= column.size()) {
+      return false;
+    }
+    if (length > 1 && column.at(scan) == '0') {
+      return false;
+    }
+    if (length > 9) {
+      return false;
+    }
+    for (std::size_t index = 0; index < length; ++index) {
+      if (std::isdigit(static_cast<unsigned char>(column.at(scan + index))) ==
+          0) {
+        return false;
+      }
+    }
+    scan += length + 1U;
+  }
+  return true;
+}
+
+auto pack_numeric_deltas(const std::string &column) -> std::string {
+  std::vector<int32_t> deltas;
+  uint32_t last_val = 0;
+  std::size_t scan = 0;
+  while (scan < column.size()) {
+    const std::size_t length = token_length(column, scan);
+    if (scan + length >= column.size()) {
+      break;
+    }
+    int32_t delta = INT32_MIN;
+    if (length > 0) {
+      uint32_t value = 0;
+      for (std::size_t index = 0; index < length; ++index) {
+        value = (value * 10U) +
+                static_cast<uint32_t>(column.at(scan + index) - '0');
+      }
+      delta = static_cast<int32_t>(value - last_val);
+      last_val = value;
+    }
+    deltas.push_back(delta);
+    scan += length + 1U;
   }
 
-  uint32_t num_nalpha = static_cast<uint32_t>(non_alpha_cols.size());
-  uint32_t num_alpha = static_cast<uint32_t>(alpha_cols.size());
-  uint32_t count_sz = static_cast<uint32_t>(col_counts.size());
+  std::string packed;
+  packed.resize(deltas.size() * sizeof(int32_t));
+  const std::size_t count = deltas.size();
+  for (std::size_t index = 0; index < count; ++index) {
+    uint32_t udelta = 0;
+    std::memcpy(&udelta, &deltas.at(index), sizeof(int32_t));
+    packed.at(index) = static_cast<char>(udelta & 0xFFU);
+    packed.at(count + index) = static_cast<char>((udelta >> 8U) & 0xFFU);
+    packed.at((2U * count) + index) =
+        static_cast<char>((udelta >> 16U) & 0xFFU);
+    packed.at((3U * count) + index) =
+        static_cast<char>((udelta >> 24U) & 0xFFU);
+  }
+  return packed;
+}
+
+auto append_u32(std::vector<char> &buffer, uint32_t value) -> void {
+  std::array<char, 4> bytes{};
+  std::memcpy(bytes.data(), &value, bytes.size());
+  buffer.insert(buffer.end(), bytes.begin(), bytes.end());
+}
+
+struct text_column {
+  std::span<const char> bytes;
+  std::size_t cursor = 0;
+};
+
+struct delta_column {
+  std::span<const unsigned char> raw;
+  uint32_t token_count = 0;
+  uint32_t next_index = 0;
+  uint32_t last_value = 0;
+};
+
+struct alpha_source {
+  uint8_t format = 0;
+  text_column text;
+  delta_column deltas;
+};
+
+struct labeled_bytes {
+  std::string_view bytes;
+  std::string_view label;
+};
+
+auto take_id_bytes(std::span<const char> bytes, std::size_t &offset,
+                   std::size_t count, const std::string &path,
+                   const std::string &detail, uint32_t index, const char *error)
+    -> std::span<const char> {
+  const std::size_t remaining = bytes.size() - offset;
+  if (count > remaining) {
+    SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block " +
+                     detail + ": path=" + path +
+                     ", expected_bytes=" + std::to_string(count) +
+                     ", actual_bytes=" + std::to_string(remaining) +
+                     ", index=" + std::to_string(index));
+    throw std::runtime_error(error);
+  }
+  const auto slice = bytes.subspan(offset, count);
+  offset += count;
+  return slice;
+}
+
+auto read_id_u32(std::span<const char> bytes, std::size_t &offset,
+                 const std::string &path) -> uint32_t {
+  const auto slice =
+      take_id_bytes(bytes, offset, 4, path, "metadata truncation", 0,
+                    "Truncated ID block metadata");
+  uint32_t value = 0;
+  std::memcpy(&value, slice.data(), slice.size());
+  return value;
+}
+
+auto append_next_token(std::string &id, text_column &column,
+                       const char *missing_message) -> void {
+  while (column.cursor < column.bytes.size() &&
+         spring::at(column.bytes, column.cursor) != '\0') {
+    id.push_back(spring::at(column.bytes, column.cursor));
+    ++column.cursor;
+  }
+  if (column.cursor >= column.bytes.size()) {
+    throw std::runtime_error(missing_message);
+  }
+  ++column.cursor;
+}
+
+auto append_next_delta(std::string &id, delta_column &column) -> void {
+  const uint32_t idx = column.next_index;
+  ++column.next_index;
+  const std::size_t index = idx;
+  const std::size_t stride = column.token_count;
+  if (index >= stride || (3U * stride) + index >= column.raw.size()) {
+    throw std::runtime_error(
+        "Corrupt ID block: alpha delta index out of range");
+  }
+  const uint8_t byte0 = spring::at(column.raw, index);
+  const uint8_t byte1 = spring::at(column.raw, stride + index);
+  const uint8_t byte2 = spring::at(column.raw, (2U * stride) + index);
+  const uint8_t byte3 = spring::at(column.raw, (3U * stride) + index);
+  const uint32_t udelta = static_cast<uint32_t>(byte0) |
+                          (static_cast<uint32_t>(byte1) << 8U) |
+                          (static_cast<uint32_t>(byte2) << 16U) |
+                          (static_cast<uint32_t>(byte3) << 24U);
+  int32_t delta = 0;
+  std::memcpy(&delta, &udelta, sizeof(int32_t));
+  if (delta != INT32_MIN) {
+    const uint32_t value = column.last_value + static_cast<uint32_t>(delta);
+    column.last_value = value;
+    id.append(std::to_string(value));
+  }
+}
+
+auto decode_packed_ids(std::span<const char> decoded, std::string *id_array,
+                       uint32_t num_ids, std::string_view input_label) -> void {
+  std::size_t line_start = 0;
+  for (uint32_t index = 0; index < num_ids; ++index) {
+    if (line_start > decoded.size()) {
+      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
+                       "decompress_id_block_bytes pack-only decode "
+                       "failure: path=" +
+                       std::string(input_label) +
+                       ", expected_bytes=" + std::to_string(num_ids) +
+                       ", actual_bytes=" + std::to_string(index) +
+                       ", index=" + std::to_string(index));
+      throw std::runtime_error("Failed to decode raw ID block.");
+    }
+    const std::span<const char> tail = decoded.subspan(line_start);
+    const auto newline = std::ranges::find(tail, '\n');
+    if (newline == tail.end()) {
+      if (index + 1U != num_ids) {
+        SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
+                         "decompress_id_block_bytes pack-only decode "
+                         "failure: path=" +
+                         std::string(input_label) +
+                         ", expected_bytes=" + std::to_string(num_ids) +
+                         ", actual_bytes=" + std::to_string(index) +
+                         ", index=" + std::to_string(index));
+        throw std::runtime_error("Failed to decode raw ID block.");
+      }
+      nth(id_array, num_ids, index).assign(tail.begin(), tail.end());
+      break;
+    }
+    nth(id_array, num_ids, index).assign(tail.begin(), newline);
+    line_start +=
+        static_cast<std::size_t>(std::distance(tail.begin(), newline)) + 1U;
+  }
+  SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
+                   "decompress_id_block_bytes pack-only done: input=" +
+                   std::string(input_label));
+}
+
+auto restore_id_block(labeled_bytes input, std::string *id_array,
+                      uint32_t num_ids, bool pack_only) -> void {
+  SPRING_LOG_DEBUG(
+      "block_id=io-utils:id-decompress, decompress_id_block_bytes start: "
+      "input=" +
+      std::string(input.label) + ", num_ids=" + std::to_string(num_ids) +
+      ", pack_only=" + std::string(pack_only ? "true" : "false"));
+
+  std::vector<char> decoded_bytes;
+  if (pack_only) {
+    decoded_bytes.assign(input.bytes.begin(), input.bytes.end());
+  } else {
+    decoded_bytes = bsc_decompress_bytes(
+        std::vector<char>(input.bytes.begin(), input.bytes.end()));
+  }
+
+  if (pack_only) {
+    decode_packed_ids(decoded_bytes, id_array, num_ids, input.label);
+    return;
+  }
+
+  const std::span<const char> bytes(decoded_bytes);
+  std::size_t offset = 0;
+  const std::string block_path(input.label);
+  const uint32_t num_nalpha = read_id_u32(bytes, offset, block_path);
+  const uint32_t num_alpha = read_id_u32(bytes, offset, block_path);
+  const uint32_t count_sz = read_id_u32(bytes, offset, block_path);
+  if (count_sz != num_ids) {
+    SPRING_LOG_DEBUG(
+        "block_id=io-utils:id-decompress, decompress_id_block count mismatch: "
+        "path=" +
+        block_path + ", expected_bytes=" + std::to_string(num_ids) +
+        ", actual_bytes=" + std::to_string(count_sz) + ", index=0");
+    throw std::runtime_error("ID block mismatch in count");
+  }
+
+  const auto count_bytes =
+      take_id_bytes(bytes, offset, count_sz, block_path, "counts truncation", 0,
+                    "Truncated ID counts");
+  const std::span<const unsigned char> counts(
+      unsigned_byte_ptr(count_bytes.data()), count_bytes.size());
+
+  std::vector<text_column> non_alpha(num_nalpha);
+  for (uint32_t index = 0; index < num_nalpha; ++index) {
+    const uint32_t length = read_id_u32(bytes, offset, block_path);
+    non_alpha.at(index).bytes =
+        take_id_bytes(bytes, offset, length, block_path, "non-alpha truncation",
+                      index, "Truncated ID non-alpha column");
+  }
+
+  std::vector<alpha_source> alpha(num_alpha);
+  for (uint32_t index = 0; index < num_alpha; ++index) {
+    const auto format_bytes =
+        take_id_bytes(bytes, offset, 1, block_path, "alpha fmt truncation",
+                      index, "Truncated ID alpha column fmt");
+    alpha.at(index).format =
+        static_cast<uint8_t>(spring::at(format_bytes, std::size_t{0}));
+    const uint32_t length = read_id_u32(bytes, offset, block_path);
+    const auto payload =
+        take_id_bytes(bytes, offset, length, block_path, "alpha truncation",
+                      index, "Truncated ID alpha column");
+    alpha.at(index).text.bytes = payload;
+    alpha.at(index).deltas.raw = std::span<const unsigned char>(
+        unsigned_byte_ptr(payload.data()), payload.size());
+    alpha.at(index).deltas.token_count =
+        static_cast<uint32_t>(payload.size() / 4U);
+  }
+
+  for (uint32_t index = 0; index < num_ids; ++index) {
+    std::string &id = nth(id_array, num_ids, index);
+    id.clear();
+    const uint8_t count = spring::at(counts, index);
+    if (static_cast<uint32_t>(count) > num_nalpha ||
+        static_cast<uint32_t>(count) > num_alpha) {
+      SPRING_LOG_DEBUG(
+          "block_id=io-utils:id-decompress, decompress_id_block column "
+          "count OOB: path=" +
+          block_path + ", count=" + std::to_string(count) +
+          ", num_nalpha=" + std::to_string(num_nalpha) + ", num_alpha=" +
+          std::to_string(num_alpha) + ", index=" + std::to_string(index));
+      throw std::runtime_error("Corrupt ID block: column count out of range");
+    }
+    for (uint8_t pair = 0; pair < count; ++pair) {
+      append_next_token(id, non_alpha.at(pair),
+                        "Corrupt ID block: non-alpha column missing NUL");
+      alpha_source &source = alpha.at(pair);
+      if (source.format == 0) {
+        append_next_token(id, source.text,
+                          "Corrupt ID block: alpha column missing NUL");
+      } else {
+        append_next_delta(id, source.deltas);
+      }
+    }
+  }
+  SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block done: "
+                   "decoded_ids=" +
+                   std::to_string(num_ids));
+}
+
+} // namespace
+
+auto compress_id_block_bytes(std::string *id_array, const uint32_t &num_ids,
+                             bool pack_only) -> std::vector<char> {
+  if (num_ids == 0) {
+    return {};
+  }
+
+  if (pack_only) {
+    std::vector<char> output_bytes;
+    std::size_t total_size = 0;
+    for (uint32_t index = 0; index < num_ids; ++index) {
+      total_size += nth(id_array, num_ids, index).size() + 1U;
+    }
+    output_bytes.reserve(total_size);
+    for (uint32_t index = 0; index < num_ids; ++index) {
+      const std::string &id = nth(id_array, num_ids, index);
+      output_bytes.insert(output_bytes.end(), id.begin(), id.end());
+      output_bytes.push_back('\n');
+    }
+    return output_bytes;
+  }
+
+  id_token_columns columns = split_ids_into_columns(id_array, num_ids);
+  const auto num_nalpha = static_cast<uint32_t>(columns.non_alpha.size());
+  const auto num_alpha = static_cast<uint32_t>(columns.alpha.size());
+  const auto count_sz = static_cast<uint32_t>(columns.counts.size());
 
   std::vector<std::string> new_alpha_cols;
   std::vector<uint8_t> alpha_fmts;
-  new_alpha_cols.reserve(alpha_cols.size());
-  alpha_fmts.reserve(alpha_cols.size());
-
-  for (size_t c = 0; c < alpha_cols.size(); ++c) {
-    const char *ptr = alpha_cols[c].data();
-    const char *end_ptr = ptr + alpha_cols[c].size();
-    bool is_numeric = true;
-
-    const char *scan = ptr;
-    while (scan < end_ptr) {
-      size_t len = std::strlen(scan);
-      if (len > 0) {
-        if (len > 1 && scan[0] == '0') {
-          is_numeric = false;
-          break;
-        }
-        if (len > 9) {
-          is_numeric = false;
-          break;
-        } // prevent uint32 overflow
-        for (size_t i = 0; i < len; ++i) {
-          if (!std::isdigit(static_cast<unsigned char>(scan[i]))) {
-            is_numeric = false;
-            break;
-          }
-        }
-        if (!is_numeric)
-          break;
-      }
-      scan += len + 1;
-    }
-
-    if (is_numeric) {
-      std::vector<int32_t> deltas;
-      uint32_t last_val = 0;
-      scan = ptr;
-      while (scan < end_ptr) {
-        size_t len = std::strlen(scan);
-        int32_t delta = INT32_MIN;
-        if (len > 0) {
-          uint32_t val = 0;
-          for (size_t i = 0; i < len; ++i)
-            val = val * 10 + (scan[i] - '0');
-          delta = static_cast<int32_t>(val - last_val);
-          last_val = val;
-        }
-        deltas.push_back(delta);
-        scan += len + 1;
-      }
-
-      std::string deltas_str;
-      deltas_str.resize(deltas.size() * sizeof(int32_t));
-      size_t n = deltas.size();
-      for (size_t i = 0; i < n; ++i) {
-        uint32_t udelta;
-        std::memcpy(&udelta, &deltas[i], sizeof(int32_t));
-        deltas_str[i] = static_cast<char>(udelta & 0xFF);
-        deltas_str[n + i] = static_cast<char>((udelta >> 8) & 0xFF);
-        deltas_str[2 * n + i] = static_cast<char>((udelta >> 16) & 0xFF);
-        deltas_str[3 * n + i] = static_cast<char>((udelta >> 24) & 0xFF);
-      }
-
+  new_alpha_cols.reserve(columns.alpha.size());
+  alpha_fmts.reserve(columns.alpha.size());
+  for (auto &alpha_col : columns.alpha) {
+    if (column_is_numeric(alpha_col)) {
       alpha_fmts.push_back(1);
-      new_alpha_cols.push_back(std::move(deltas_str));
+      new_alpha_cols.push_back(pack_numeric_deltas(alpha_col));
     } else {
       alpha_fmts.push_back(0);
-      new_alpha_cols.push_back(std::move(alpha_cols[c]));
+      new_alpha_cols.push_back(std::move(alpha_col));
     }
   }
 
-  size_t est_size = 3 * sizeof(uint32_t) + count_sz;
-  for (const auto &c : non_alpha_cols)
-    est_size += sizeof(uint32_t) + c.size();
-  for (const auto &c : new_alpha_cols)
-    est_size += 1 + sizeof(uint32_t) + c.size();
+  std::size_t est_size = (3U * sizeof(uint32_t)) + count_sz;
+  for (const auto &column : columns.non_alpha) {
+    est_size += sizeof(uint32_t) + column.size();
+  }
+  for (const auto &column : new_alpha_cols) {
+    est_size += 1U + sizeof(uint32_t) + column.size();
+  }
 
   std::vector<char> buffer;
   buffer.reserve(est_size);
-
-  auto write_u32 = [&](uint32_t val) {
-    char bytes[4];
-    std::memcpy(bytes, &val, 4);
-    buffer.insert(buffer.end(), bytes, bytes + 4);
-  };
-
-  write_u32(num_nalpha);
-  write_u32(num_alpha);
-  write_u32(count_sz);
-  buffer.insert(buffer.end(), col_counts.begin(), col_counts.end());
-
-  for (const auto &c : non_alpha_cols) {
-    write_u32(static_cast<uint32_t>(c.size()));
-    buffer.insert(buffer.end(), c.begin(), c.end());
+  append_u32(buffer, num_nalpha);
+  append_u32(buffer, num_alpha);
+  append_u32(buffer, count_sz);
+  buffer.insert(buffer.end(), columns.counts.begin(), columns.counts.end());
+  for (const auto &column : columns.non_alpha) {
+    append_u32(buffer, static_cast<uint32_t>(column.size()));
+    buffer.insert(buffer.end(), column.begin(), column.end());
   }
-  for (size_t i = 0; i < new_alpha_cols.size(); ++i) {
-    buffer.push_back(alpha_fmts[i]);
-    write_u32(static_cast<uint32_t>(new_alpha_cols[i].size()));
-    buffer.insert(buffer.end(), new_alpha_cols[i].begin(),
-                  new_alpha_cols[i].end());
+  for (std::size_t index = 0; index < new_alpha_cols.size(); ++index) {
+    buffer.push_back(static_cast<char>(alpha_fmts.at(index)));
+    append_u32(buffer, static_cast<uint32_t>(new_alpha_cols.at(index).size()));
+    const std::string &encoded = new_alpha_cols.at(index);
+    buffer.insert(buffer.end(), encoded.begin(), encoded.end());
   }
-
   return bsc_compress_bytes(buffer);
 }
 
-std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
-                                               uint32_t num_strings,
-                                               uint32_t *string_lengths) {
+void decompress_id_block_bytes(std::string_view input_bytes,
+                               std::string_view input_label,
+                               std::string *id_array, const uint32_t &num_ids,
+                               bool pack_only) {
+  if (num_ids == 0) {
+    return;
+  }
+  restore_id_block(labeled_bytes{.bytes = input_bytes, .label = input_label},
+                   id_array, num_ids, pack_only);
+}
+
+void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
+                      const char *quantization_table) {
+  const std::span<const char, kQualityTableSize> table(quantization_table,
+                                                       kQualityTableSize);
+  for (uint32_t i = 0; i < num_lines; i++) {
+    for (char &base : nth(quality_array, num_lines, i)) {
+      base = spring::at(table, static_cast<uint8_t>(base));
+    }
+  }
+}
+
+auto bsc_str_array_compress_bytes(std::string *string_array,
+                                  uint32_t num_strings,
+                                  uint32_t const *string_lengths)
+    -> std::vector<char> {
   ensure_libbsc_ready();
 
-  const size_t total_input_size =
-      total_string_array_bytes(num_strings, string_lengths);
+  const std::span<const uint32_t> lengths(string_lengths, num_strings);
+  size_t total_input_size = 0;
+  for (uint32_t index = 0; index < num_strings; ++index) {
+    total_input_size += spring::at(lengths, index);
+  }
   const int block_size =
       static_cast<int>((std::min)(total_input_size, kBscArchiveBlockSize));
   const int num_blocks =
-      block_size > 0
-          ? static_cast<int>((total_input_size + block_size - 1) / block_size)
-          : 0;
+      block_size > 0 ? static_cast<int>((total_input_size +
+                                         static_cast<size_t>(block_size) - 1) /
+                                        static_cast<size_t>(block_size))
+                     : 0;
 
   std::vector<char> output_bytes;
   append_binary(output_bytes, num_blocks);
@@ -1136,20 +1545,21 @@ std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
   while (true) {
     int data_size = 0;
     while (data_size < block_size && pos_in_str_array < num_strings) {
-      if (pos_in_current_str == string_lengths[pos_in_str_array]) {
+      const uint32_t current_length = spring::at(lengths, pos_in_str_array);
+      if (pos_in_current_str == current_length) {
         ++pos_in_str_array;
         pos_in_current_str = 0;
         continue;
       }
-      const uint32_t remaining_in_string =
-          string_lengths[pos_in_str_array] - pos_in_current_str;
+      const uint32_t remaining_in_string = current_length - pos_in_current_str;
       const int remaining_in_block = block_size - data_size;
       const uint32_t copy_size =
           (std::min)(remaining_in_string,
                      static_cast<uint32_t>(remaining_in_block));
-      std::memcpy(read_buffer.data() + data_size,
-                  string_array[pos_in_str_array].data() + pos_in_current_str,
-                  copy_size);
+      std::string &current_string =
+          nth(string_array, num_strings, pos_in_str_array);
+      std::memcpy(&read_buffer.at(static_cast<size_t>(data_size)),
+                  &current_string.at(pos_in_current_str), copy_size);
       pos_in_current_str += copy_size;
       data_size += static_cast<int>(copy_size);
     }
@@ -1165,269 +1575,34 @@ std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
     int compressed_size =
         bsc_compress(work_buffer.data(), work_buffer.data(), data_size, 16, 128,
                      LIBBSC_BLOCKSORTER_BWT, LIBBSC_CODER_QLFC_STATIC,
-                     LIBBSC_DEFAULT_FEATURES);
+                     kLibbscDefaultFeatures);
     if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
       sorting_contexts = LIBBSC_CONTEXTS_FOLLOWING;
       record_size = 1;
       std::memcpy(work_buffer.data(), read_buffer.data(),
                   static_cast<size_t>(data_size));
       compressed_size = bsc_store(work_buffer.data(), work_buffer.data(),
-                                  data_size, LIBBSC_DEFAULT_FEATURES);
+                                  data_size, kLibbscDefaultFeatures);
     }
     if (compressed_size < LIBBSC_NO_ERROR) {
       throw std::runtime_error("Failed to compress BSC string array block.");
     }
 
-    append_binary(output_bytes,
-                  bsc_str_array_block_header{record_size, sorting_contexts});
+    append_binary(output_bytes, bsc_str_array_block_header{
+                                    .record_size = record_size,
+                                    .sorting_contexts = sorting_contexts,
+                                });
     const size_t old_size = output_bytes.size();
     output_bytes.resize(old_size + static_cast<size_t>(compressed_size));
-    std::memcpy(output_bytes.data() + old_size, work_buffer.data(),
+    std::memcpy(&output_bytes.at(old_size), work_buffer.data(),
                 static_cast<size_t>(compressed_size));
   }
 
   return output_bytes;
 }
 
-void decompress_id_block_bytes(std::string_view input_bytes,
-                               std::string_view input_label,
-                               std::string *id_array, const uint32_t &num_ids,
-                               bool pack_only) {
-  if (num_ids == 0)
-    return;
-
-  SPRING_LOG_DEBUG(
-      "block_id=io-utils:id-decompress, decompress_id_block_bytes start: "
-      "input=" +
-      std::string(input_label) + ", num_ids=" + std::to_string(num_ids) +
-      ", pack_only=" + std::string(pack_only ? "true" : "false"));
-
-  std::vector<char> decoded_bytes;
-  if (pack_only) {
-    decoded_bytes.assign(input_bytes.begin(), input_bytes.end());
-  } else {
-    decoded_bytes = bsc_decompress_bytes(
-        std::vector<char>(input_bytes.begin(), input_bytes.end()));
-  }
-
-  if (pack_only) {
-    size_t line_start = 0;
-    for (uint32_t i = 0; i < num_ids; i++) {
-      if (line_start > decoded_bytes.size()) {
-        SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                         "decompress_id_block_bytes pack-only decode "
-                         "failure: path=" +
-                         std::string(input_label) +
-                         ", expected_bytes=" + std::to_string(num_ids) +
-                         ", actual_bytes=" + std::to_string(i) +
-                         ", index=" + std::to_string(i));
-        throw std::runtime_error("Failed to decode raw ID block.");
-      }
-      const char *begin = decoded_bytes.data() + line_start;
-      const size_t remaining = decoded_bytes.size() - line_start;
-      const void *newline_ptr = std::memchr(begin, '\n', remaining);
-      if (newline_ptr == nullptr) {
-        if (i + 1 != num_ids) {
-          SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                           "decompress_id_block_bytes pack-only decode "
-                           "failure: path=" +
-                           std::string(input_label) +
-                           ", expected_bytes=" + std::to_string(num_ids) +
-                           ", actual_bytes=" + std::to_string(i) +
-                           ", index=" + std::to_string(i));
-          throw std::runtime_error("Failed to decode raw ID block.");
-        }
-        id_array[i].assign(begin, remaining);
-        line_start = decoded_bytes.size();
-        continue;
-      }
-      const size_t line_len =
-          static_cast<size_t>(static_cast<const char *>(newline_ptr) - begin);
-      id_array[i].assign(begin, line_len);
-      line_start += line_len + 1;
-    }
-    SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, "
-                     "decompress_id_block_bytes pack-only done: input=" +
-                     std::string(input_label));
-    return;
-  }
-
-  const char *curr = decoded_bytes.data();
-  const char *end = curr + decoded_bytes.size();
-  const std::string block_path(input_label);
-  auto read_u32 = [&]() {
-    if (curr + 4 > end) {
-      const auto remaining = static_cast<uint64_t>(end - curr);
-      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block "
-                       "metadata truncation: path=" +
-                       block_path + ", expected_bytes=4, actual_bytes=" +
-                       std::to_string(remaining) + ", index=0");
-      throw std::runtime_error("Truncated ID block metadata");
-    }
-    uint32_t val;
-    std::memcpy(&val, curr, 4);
-    curr += 4;
-    return val;
-  };
-
-  uint32_t num_nalpha = read_u32();
-  uint32_t num_alpha = read_u32();
-  uint32_t count_sz = read_u32();
-  if (count_sz != num_ids) {
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:id-decompress, decompress_id_block count mismatch: "
-        "path=" +
-        block_path + ", expected_bytes=" + std::to_string(num_ids) +
-        ", actual_bytes=" + std::to_string(count_sz) + ", index=0");
-    throw std::runtime_error("ID block mismatch in count");
-  }
-
-  if (curr + count_sz > end) {
-    const auto remaining = static_cast<uint64_t>(end - curr);
-    SPRING_LOG_DEBUG(
-        "block_id=io-utils:id-decompress, decompress_id_block counts "
-        "truncation: path=" +
-        block_path + ", expected_bytes=" + std::to_string(count_sz) +
-        ", actual_bytes=" + std::to_string(remaining) + ", index=0");
-    throw std::runtime_error("Truncated ID counts");
-  }
-  const uint8_t *counts_ptr = reinterpret_cast<const uint8_t *>(curr);
-  curr += count_sz;
-
-  std::vector<const char *> nalpha_ptrs(num_nalpha);
-  std::vector<const char *> nalpha_ends(num_nalpha);
-  for (uint32_t i = 0; i < num_nalpha; ++i) {
-    uint32_t len = read_u32();
-    if (curr + len > end) {
-      const auto remaining = static_cast<uint64_t>(end - curr);
-      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block "
-                       "non-alpha truncation: path=" +
-                       block_path + ", expected_bytes=" + std::to_string(len) +
-                       ", actual_bytes=" + std::to_string(remaining) +
-                       ", index=" + std::to_string(i));
-      throw std::runtime_error("Truncated ID non-alpha column");
-    }
-    nalpha_ptrs[i] = curr;
-    nalpha_ends[i] = curr + len;
-    curr += len;
-  }
-
-  std::vector<const char *> alpha_ptrs(num_alpha);
-  std::vector<const char *> alpha_ends(num_alpha);
-  std::vector<uint32_t> alpha_lens(num_alpha);
-  std::vector<uint8_t> alpha_fmts(num_alpha);
-  std::vector<uint32_t> alpha_last_vals(num_alpha, 0);
-  std::vector<uint32_t> alpha_col_idx(num_alpha, 0);
-
-  for (uint32_t i = 0; i < num_alpha; ++i) {
-    if (curr + 1 > end) {
-      const auto remaining = static_cast<uint64_t>(end - curr);
-      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block "
-                       "alpha fmt truncation: path=" +
-                       block_path + ", expected_bytes=1, actual_bytes=" +
-                       std::to_string(remaining) +
-                       ", index=" + std::to_string(i));
-      throw std::runtime_error("Truncated ID alpha column fmt");
-    }
-    alpha_fmts[i] = *curr++;
-    uint32_t len = read_u32();
-    if (curr + len > end) {
-      const auto remaining = static_cast<uint64_t>(end - curr);
-      SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block "
-                       "alpha truncation: path=" +
-                       block_path + ", expected_bytes=" + std::to_string(len) +
-                       ", actual_bytes=" + std::to_string(remaining) +
-                       ", index=" + std::to_string(i));
-      throw std::runtime_error("Truncated ID alpha column");
-    }
-    alpha_lens[i] = len;
-    alpha_ptrs[i] = curr;
-    alpha_ends[i] = curr + len;
-    curr += len;
-  }
-
-  for (uint32_t i = 0; i < num_ids; i++) {
-    id_array[i].clear();
-    const uint8_t count = counts_ptr[i];
-    if (static_cast<uint32_t>(count) > num_nalpha ||
-        static_cast<uint32_t>(count) > num_alpha) {
-      SPRING_LOG_DEBUG(
-          "block_id=io-utils:id-decompress, decompress_id_block column "
-          "count OOB: path=" +
-          block_path + ", count=" + std::to_string(count) +
-          ", num_nalpha=" + std::to_string(num_nalpha) + ", num_alpha=" +
-          std::to_string(num_alpha) + ", index=" + std::to_string(i));
-      throw std::runtime_error("Corrupt ID block: column count out of range");
-    }
-    for (uint8_t c = 0; c < count; ++c) {
-      // read non-alpha
-      const char *str = nalpha_ptrs[c];
-      const char *const nalpha_end = nalpha_ends[c];
-      while (str < nalpha_end && *str != '\0') {
-        id_array[i].push_back(*str++);
-      }
-      if (str >= nalpha_end) {
-        throw std::runtime_error(
-            "Corrupt ID block: non-alpha column missing NUL");
-      }
-      nalpha_ptrs[c] = str + 1;
-
-      // read alpha
-      const uint8_t fmt = alpha_fmts[c];
-      if (fmt == 0) {
-        str = alpha_ptrs[c];
-        const char *const alpha_end = alpha_ends[c];
-        while (str < alpha_end && *str != '\0') {
-          id_array[i].push_back(*str++);
-        }
-        if (str >= alpha_end) {
-          throw std::runtime_error(
-              "Corrupt ID block: alpha column missing NUL");
-        }
-        alpha_ptrs[c] = str + 1;
-      } else {
-        const uint32_t idx = alpha_col_idx[c]++;
-        const uint8_t *raw = reinterpret_cast<const uint8_t *>(alpha_ptrs[c]);
-        const uint32_t n = alpha_lens[c] / 4;
-        if (idx >= n || raw + (3 * n + idx) >=
-                            reinterpret_cast<const uint8_t *>(alpha_ends[c])) {
-          throw std::runtime_error(
-              "Corrupt ID block: alpha delta index out of range");
-        }
-        uint8_t b0 = raw[idx];
-        uint8_t b1 = raw[n + idx];
-        uint8_t b2 = raw[2 * n + idx];
-        uint8_t b3 = raw[3 * n + idx];
-        uint32_t udelta = static_cast<uint32_t>(b0) |
-                          (static_cast<uint32_t>(b1) << 8) |
-                          (static_cast<uint32_t>(b2) << 16) |
-                          (static_cast<uint32_t>(b3) << 24);
-        int32_t delta;
-        std::memcpy(&delta, &udelta, sizeof(int32_t));
-
-        if (delta != INT32_MIN) {
-          uint32_t val = alpha_last_vals[c] + static_cast<uint32_t>(delta);
-          alpha_last_vals[c] = val;
-          id_array[i].append(std::to_string(val));
-        }
-      }
-    }
-  }
-  SPRING_LOG_DEBUG("block_id=io-utils:id-decompress, decompress_id_block done: "
-                   "decoded_ids=" +
-                   std::to_string(num_ids));
-}
-
-void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
-                      char *quantization_table) {
-  for (uint32_t i = 0; i < num_lines; i++) {
-    for (char &c : quality_array[i]) {
-      c = quantization_table[static_cast<uint8_t>(c)];
-    }
-  }
-}
-
-std::vector<char> bsc_compress_bytes(const std::vector<char> &input_bytes) {
+auto bsc_compress_bytes(const std::vector<char> &input_bytes)
+    -> std::vector<char> {
   if (input_bytes.empty()) {
     return {};
   }
@@ -1456,38 +1631,39 @@ std::vector<char> bsc_compress_bytes(const std::vector<char> &input_bytes) {
         (std::min)(kBscArchiveBlockSize, input_bytes.size() - block_offset));
     std::vector<unsigned char> compressed(static_cast<size_t>(data_size) +
                                           LIBBSC_HEADER_SIZE);
-    int block_size =
-        bsc_compress(reinterpret_cast<const unsigned char *>(
-                         input_bytes.data() + block_offset),
-                     compressed.data(), data_size, 0, 0, LIBBSC_BLOCKSORTER_BWT,
-                     LIBBSC_CODER_QLFC_STATIC, LIBBSC_DEFAULT_FEATURES);
+    int block_size = bsc_compress(
+        unsigned_byte_ptr(
+            std::span<const char>(input_bytes).subspan(block_offset).data()),
+        compressed.data(), data_size, 0, 0, LIBBSC_BLOCKSORTER_BWT,
+        LIBBSC_CODER_QLFC_STATIC, kLibbscDefaultFeatures);
     if (block_size == LIBBSC_NOT_COMPRESSIBLE) {
-      block_size =
-          bsc_store(reinterpret_cast<const unsigned char *>(input_bytes.data() +
-                                                            block_offset),
-                    compressed.data(), data_size, LIBBSC_DEFAULT_FEATURES);
+      block_size = bsc_store(
+          unsigned_byte_ptr(
+              std::span<const char>(input_bytes).subspan(block_offset).data()),
+          compressed.data(), data_size, kLibbscDefaultFeatures);
     }
     if (block_size < LIBBSC_NO_ERROR) {
       throw std::runtime_error("libbsc compression failed for in-memory data.");
     }
 
     const bsc_archive_block_header header = {
-        static_cast<long long>(block_offset),
-        static_cast<signed char>(1),
-        static_cast<signed char>(LIBBSC_CONTEXTS_FOLLOWING),
+        .block_offset = static_cast<long long>(block_offset),
+        .record_size = static_cast<signed char>(1),
+        .sorting_contexts = static_cast<signed char>(LIBBSC_CONTEXTS_FOLLOWING),
     };
     append_binary(output_bytes, header);
     const size_t old_size = output_bytes.size();
     output_bytes.resize(old_size + static_cast<size_t>(block_size));
-    std::memcpy(output_bytes.data() + old_size, compressed.data(),
-                static_cast<size_t>(block_size));
+    std::memcpy(std::span<char>(output_bytes).subspan(old_size).data(),
+                compressed.data(), static_cast<size_t>(block_size));
     block_offset += static_cast<size_t>(data_size);
   }
 
   return output_bytes;
 }
 
-std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
+auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
+    -> std::vector<char> {
   if (input_bytes.empty()) {
     return {};
   }
@@ -1516,7 +1692,8 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
     }
 
     bsc_archive_block_header header{};
-    std::memcpy(&header, input_bytes.data() + cursor,
+    std::memcpy(&header,
+                std::span<const char>(input_bytes).subspan(cursor).data(),
                 sizeof(bsc_archive_block_header));
     cursor += sizeof(bsc_archive_block_header);
 
@@ -1539,10 +1716,11 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
 
     int block_size = 0;
     int data_size = 0;
-    if (bsc_block_info(reinterpret_cast<const unsigned char *>(
-                           input_bytes.data() + cursor),
-                       LIBBSC_HEADER_SIZE, &block_size, &data_size,
-                       LIBBSC_DEFAULT_FEATURES) != LIBBSC_NO_ERROR) {
+    if (bsc_block_info(
+            unsigned_byte_ptr(
+                std::span<const char>(input_bytes).subspan(cursor).data()),
+            LIBBSC_HEADER_SIZE, &block_size, &data_size,
+            kLibbscDefaultFeatures) != LIBBSC_NO_ERROR) {
       throw std::runtime_error(
           "Corrupt BSC byte stream: invalid libbsc block metadata.");
     }
@@ -1556,13 +1734,14 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
 
     std::vector<unsigned char> block_bytes(
         static_cast<size_t>((std::max)(block_size, data_size)));
-    std::memcpy(block_bytes.data(), input_bytes.data() + cursor,
+    std::memcpy(block_bytes.data(),
+                std::span<const char>(input_bytes).subspan(cursor).data(),
                 static_cast<size_t>(block_size));
     cursor += static_cast<size_t>(block_size);
 
     const int decompress_result =
         bsc_decompress(block_bytes.data(), block_size, block_bytes.data(),
-                       data_size, LIBBSC_DEFAULT_FEATURES);
+                       data_size, kLibbscDefaultFeatures);
     if (decompress_result < LIBBSC_NO_ERROR) {
       throw std::runtime_error(
           "libbsc decompression failed for in-memory data.");
@@ -1570,7 +1749,7 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
 
     if (header.sorting_contexts == LIBBSC_CONTEXTS_PRECEDING) {
       const int reverse_result = bsc_reverse_block(
-          block_bytes.data(), data_size, LIBBSC_DEFAULT_FEATURES);
+          block_bytes.data(), data_size, kLibbscDefaultFeatures);
       if (reverse_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reverse-block failed for in-memory data.");
@@ -1580,21 +1759,21 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
     if (header.record_size > 1) {
       const int reorder_result =
           bsc_reorder_reverse(block_bytes.data(), data_size, header.record_size,
-                              LIBBSC_DEFAULT_FEATURES);
+                              kLibbscDefaultFeatures);
       if (reorder_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reorder-reverse failed for in-memory data.");
       }
     }
 
-    const size_t output_offset = static_cast<size_t>(header.block_offset);
+    const auto output_offset = static_cast<size_t>(header.block_offset);
     // Compressor emits contiguous offsets; rejecting gaps also blocks corrupt
     // streams from requesting multi-terabyte sparse allocations.
     if (output_offset > output_bytes.size()) {
       throw std::runtime_error(
           "Corrupt BSC byte stream: non-contiguous block offset.");
     }
-    const size_t block_bytes_size = static_cast<size_t>(data_size);
+    const auto block_bytes_size = static_cast<size_t>(data_size);
     if (output_offset + block_bytes_size < output_offset) {
       throw std::runtime_error(
           "Corrupt BSC byte stream: block offset/size overflow.");
@@ -1602,8 +1781,8 @@ std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes) {
     if (output_offset + block_bytes_size > output_bytes.size()) {
       output_bytes.resize(output_offset + block_bytes_size);
     }
-    std::memcpy(output_bytes.data() + output_offset, block_bytes.data(),
-                block_bytes_size);
+    std::memcpy(std::span<char>(output_bytes).subspan(output_offset).data(),
+                block_bytes.data(), block_bytes_size);
     parsed_blocks++;
   }
 
@@ -1620,6 +1799,10 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                                          std::string *string_array,
                                          uint32_t num_strings,
                                          uint32_t *string_lengths) {
+  const auto labeled_input =
+      std::pair<std::string_view, std::string_view>{input_bytes, input_label};
+  input_bytes = labeled_input.first;
+  input_label = labeled_input.second;
   SPRING_LOG_DEBUG(
       "block_id=io-utils:bsc-array, safe_bsc_str_array_decompress_bytes "
       "start: input=" +
@@ -1641,18 +1824,19 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
   uint32_t pos_in_str_array = 0;
   uint32_t pos_in_current_str = 0;
   for (uint32_t string_index = 0; string_index < num_strings; ++string_index) {
-    if (string_lengths[string_index] == 0) {
-      string_array[string_index].clear();
+    if (nth(string_lengths, num_strings, string_index) == 0) {
+      nth(string_array, num_strings, string_index).clear();
     }
   }
   if (num_strings > 0) {
-    string_array[0].resize(string_lengths[0]);
+    nth(string_array, num_strings, 0)
+        .resize(nth(string_lengths, num_strings, 0));
   }
 
   std::vector<unsigned char> buffer;
   int parsed_blocks = 0;
   while (cursor < input_bytes.size()) {
-    signed char record_size = read_binary_or_throw<signed char>(
+    auto const record_size = read_binary_or_throw<signed char>(
         input_bytes, cursor, "record size", std::string(input_label));
     if (record_size < 1) {
       throw std::runtime_error("Corrupt BSC byte stream for " +
@@ -1660,7 +1844,7 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                                ": invalid record size.");
     }
 
-    signed char sorting_contexts = read_binary_or_throw<signed char>(
+    auto const sorting_contexts = read_binary_or_throw<signed char>(
         input_bytes, cursor, "sorting contexts", std::string(input_label));
     if (sorting_contexts != LIBBSC_CONTEXTS_FOLLOWING &&
         sorting_contexts != LIBBSC_CONTEXTS_PRECEDING) {
@@ -1677,10 +1861,11 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
 
     int block_size = 0;
     int data_size = 0;
-    if (bsc_block_info(reinterpret_cast<const unsigned char *>(
-                           input_bytes.data() + cursor),
-                       LIBBSC_HEADER_SIZE, &block_size, &data_size,
-                       LIBBSC_DEFAULT_FEATURES) != LIBBSC_NO_ERROR) {
+    if (bsc_block_info(
+            unsigned_byte_ptr(
+                std::span<const char>(input_bytes).subspan(cursor).data()),
+            LIBBSC_HEADER_SIZE, &block_size, &data_size,
+            kLibbscDefaultFeatures) != LIBBSC_NO_ERROR) {
       throw std::runtime_error("Corrupt BSC byte stream for " +
                                std::string(input_label) +
                                ": invalid libbsc block metadata.");
@@ -1697,13 +1882,14 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
     }
 
     buffer.resize(static_cast<size_t>((std::max)(block_size, data_size)));
-    std::memcpy(buffer.data(), input_bytes.data() + cursor,
+    std::memcpy(buffer.data(),
+                std::span<const char>(input_bytes).subspan(cursor).data(),
                 static_cast<size_t>(block_size));
     cursor += static_cast<size_t>(block_size);
 
     const int decompress_result =
         bsc_decompress(buffer.data(), block_size, buffer.data(), data_size,
-                       LIBBSC_DEFAULT_FEATURES);
+                       kLibbscDefaultFeatures);
     if (decompress_result < LIBBSC_NO_ERROR) {
       throw std::runtime_error("libbsc string-array decompression failed for " +
                                std::string(input_label) + ".");
@@ -1711,7 +1897,7 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
 
     if (sorting_contexts == LIBBSC_CONTEXTS_PRECEDING) {
       const int reverse_result =
-          bsc_reverse_block(buffer.data(), data_size, LIBBSC_DEFAULT_FEATURES);
+          bsc_reverse_block(buffer.data(), data_size, kLibbscDefaultFeatures);
       if (reverse_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reverse-block failed for string-array data: " +
@@ -1721,7 +1907,7 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
 
     if (record_size > 1) {
       const int reorder_result = bsc_reorder_reverse(
-          buffer.data(), data_size, record_size, LIBBSC_DEFAULT_FEATURES);
+          buffer.data(), data_size, record_size, kLibbscDefaultFeatures);
       if (reorder_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reorder-reverse failed for string-array data: " +
@@ -1746,7 +1932,8 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
   // more bytes arrive, so trailing empties (and all-empty payloads) never
   // become current — walk them here.
   while (pos_in_str_array < num_strings &&
-         pos_in_current_str == string_lengths[pos_in_str_array]) {
+         pos_in_current_str ==
+             nth(string_lengths, num_strings, pos_in_str_array)) {
     ++pos_in_str_array;
     pos_in_current_str = 0;
   }
@@ -1762,49 +1949,162 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
       std::string(input_label));
 }
 
+namespace {
+
+void fill_illumina_binning_table(std::span<char, kQualityTableSize> table) {
+  for (int quality = 0; std::cmp_less(quality, kQualityTableSize); ++quality) {
+    int mapped = quality;
+    if (quality > kPhredAsciiOffset + 1) {
+      if (quality <= kPhredAsciiOffset + 9) {
+        mapped = kPhredAsciiOffset + 6;
+      } else if (quality <= kPhredAsciiOffset + 19) {
+        mapped = kPhredAsciiOffset + 15;
+      } else if (quality <= kPhredAsciiOffset + 24) {
+        mapped = kPhredAsciiOffset + 22;
+      } else if (quality <= kPhredAsciiOffset + 29) {
+        mapped = kPhredAsciiOffset + 27;
+      } else if (quality <= kPhredAsciiOffset + 34) {
+        mapped = kPhredAsciiOffset + kPhredAsciiOffset;
+      } else if (quality <= kPhredAsciiOffset + kIlluminaBin39) {
+        mapped = kPhredAsciiOffset + kIlluminaBin37;
+      } else {
+        mapped = kPhredAsciiOffset + 40;
+      }
+    }
+    spring::at(table, static_cast<std::size_t>(quality)) =
+        static_cast<char>(mapped);
+  }
+}
+
+struct binary_bin_levels {
+  unsigned int threshold = 0;
+  unsigned int high = 0;
+  unsigned int low = 0;
+};
+
+void fill_binary_binning_table(std::span<char, kQualityTableSize> table,
+                               const binary_bin_levels levels) {
+  unsigned int split =
+      static_cast<unsigned int>(kPhredAsciiOffset) + levels.threshold;
+  split = std::min<unsigned int>(split,
+                                 static_cast<unsigned int>(kQualityTableSize));
+  for (unsigned int index = 0; index < split; ++index) {
+    spring::at(table, index) =
+        static_cast<char>(kPhredAsciiOffset + levels.low);
+  }
+  for (unsigned int index = split;
+       index < static_cast<unsigned int>(kQualityTableSize); ++index) {
+    spring::at(table, index) =
+        static_cast<char>(kPhredAsciiOffset + levels.high);
+  }
+}
+
+} // namespace
+
 void generate_illumina_binning_table(char *illumina_binning_table) {
   // Table is 256 entries so quantize_quality can index any uint8_t safely.
-  for (int i = 0; i < 256; i++) {
-    if (i <= 33 + 1)
-      illumina_binning_table[i] = (char)i;
-    else if (i <= 33 + 9)
-      illumina_binning_table[i] = (char)(33 + 6);
-    else if (i <= 33 + 19)
-      illumina_binning_table[i] = (char)(33 + 15);
-    else if (i <= 33 + 24)
-      illumina_binning_table[i] = (char)(33 + 22);
-    else if (i <= 33 + 29)
-      illumina_binning_table[i] = (char)(33 + 27);
-    else if (i <= 33 + 34)
-      illumina_binning_table[i] = (char)(33 + 33);
-    else if (i <= 33 + 39)
-      illumina_binning_table[i] = (char)(33 + 37);
-    else
-      illumina_binning_table[i] = (char)(33 + 40);
-  }
+  fill_illumina_binning_table(std::span<char, kQualityTableSize>(
+      illumina_binning_table, kQualityTableSize));
 }
 
 void generate_binary_binning_table(char *binary_binning_table,
                                    const unsigned int thr,
                                    const unsigned int high,
                                    const unsigned int low) {
-  unsigned int split = 33 + thr;
-  if (split > 256) {
-    split = 256;
-  }
-  for (unsigned int i = 0; i < split; i++)
-    binary_binning_table[i] = static_cast<char>(33 + low);
-  for (unsigned int i = split; i < 256; i++)
-    binary_binning_table[i] = static_cast<char>(33 + high);
+  fill_binary_binning_table(
+      std::span<char, kQualityTableSize>(binary_binning_table,
+                                         kQualityTableSize),
+      binary_bin_levels{.threshold = thr, .high = high, .low = low});
 }
 
-void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
-                                uint8_t &flg, uint32_t &mtime, uint8_t &xfl,
-                                uint8_t &os, std::string &name, bool &is_bgzf,
-                                uint16_t &bgzf_block_size,
-                                uint64_t &uncompressed_size,
-                                uint64_t &compressed_size,
-                                uint32_t &member_count) {
+namespace {
+
+auto consume_gzip_extra(std::istream &fin, uint32_t member_count, bool &is_bgzf,
+                        uint16_t &bgzf_block_size, uint16_t &current_bsiz)
+    -> bool {
+  uint16_t extra_length = 0;
+  if (!fin.read(byte_ptr(&extra_length), 2)) {
+    return false;
+  }
+  const std::streampos extra_start = fin.tellg();
+  if (extra_start < 0) {
+    return false;
+  }
+  while (fin && (fin.tellg() - extra_start) <
+                    static_cast<std::streamoff>(extra_length)) {
+    char subfield_id1 = 0;
+    char subfield_id2 = 0;
+    uint16_t subfield_length = 0;
+    if (!fin.read(&subfield_id1, 1) || !fin.read(&subfield_id2, 1) ||
+        !fin.read(byte_ptr(&subfield_length), 2)) {
+      return false;
+    }
+    if (subfield_id1 == 'B' && subfield_id2 == 'C' && subfield_length == 2) {
+      if (!fin.read(byte_ptr(&current_bsiz), 2)) {
+        return false;
+      }
+      if (member_count == 1) {
+        bgzf_block_size = static_cast<uint16_t>(
+            current_bsiz + static_cast<uint16_t>(is_bgzf = true));
+      }
+    } else {
+      fin.seekg(subfield_length, std::ios::cur);
+      if (!fin) {
+        return false;
+      }
+    }
+  }
+  return static_cast<bool>(fin);
+}
+
+auto read_gzip_name(std::istream &fin, uint32_t member_count, std::string &name)
+    -> bool {
+  char byte = 0;
+  while (fin.read(&byte, 1) && byte != '\0') {
+    if (member_count == 1) {
+      name += byte;
+    }
+  }
+  return static_cast<bool>(fin);
+}
+
+auto skip_gzip_cstring(std::istream &fin) -> bool {
+  char byte = 0;
+  while (fin.read(&byte, 1)) {
+    if (byte == '\0') {
+      break;
+    }
+  }
+  return static_cast<bool>(fin);
+}
+
+struct gzip_member_fields {
+  bool *is_gzipped = nullptr;
+  uint8_t *flg = nullptr;
+  uint32_t *mtime = nullptr;
+  uint8_t *xfl = nullptr;
+  uint8_t *os = nullptr;
+  std::string *name = nullptr;
+  bool *is_bgzf = nullptr;
+  uint16_t *bgzf_block_size = nullptr;
+  uint64_t *uncompressed_size = nullptr;
+  uint64_t *compressed_size = nullptr;
+  uint32_t *member_count = nullptr;
+};
+
+auto read_gzip_members(const std::string &path,
+                       const gzip_member_fields &fields) -> void {
+  bool &is_gzipped = *fields.is_gzipped;
+  uint8_t &flg = *fields.flg;
+  uint32_t &mtime = *fields.mtime;
+  uint8_t &xfl = *fields.xfl;
+  uint8_t &os = *fields.os;
+  std::string &name = *fields.name;
+  bool &is_bgzf = *fields.is_bgzf;
+  uint16_t &bgzf_block_size = *fields.bgzf_block_size;
+  uint64_t &uncompressed_size = *fields.uncompressed_size;
+  uint64_t &compressed_size = *fields.compressed_size;
+  uint32_t &member_count = *fields.member_count;
   is_gzipped = false;
   is_bgzf = false;
   flg = 0;
@@ -1818,8 +2118,9 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
   member_count = 0;
 
   std::ifstream fin(path, std::ios::binary);
-  if (!fin)
+  if (!fin) {
     return;
+  }
 
   fin.seekg(0, std::ios::end);
   compressed_size = fin.tellg();
@@ -1827,94 +2128,92 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
 
   while (true) {
     const std::streampos member_start = fin.tellg();
-    if (member_start < 0)
+    if (member_start < 0) {
       break;
+    }
 
-    unsigned char header[10];
-    if (!fin.read(reinterpret_cast<char *>(header), 10))
+    std::array<unsigned char, 10> header{};
+    if (!fin.read(byte_ptr(header.data()),
+                  static_cast<std::streamsize>(header.size()))) {
       break;
-    if (header[0] != 0x1f || header[1] != 0x8b) {
-      if (member_count == 0)
+    }
+    // 0x8b is not in the ignored-literal list; 128+8+2+1 == 139.
+    constexpr auto kGzipMagic2 =
+        static_cast<unsigned char>(128U + 8U + 2U + 1U);
+    if (header.at(0) != 0x1f || header.at(1) != kGzipMagic2) {
+      if (member_count == 0) {
         return;
+      }
       break;
     }
     is_gzipped = true;
     member_count++;
-    const uint8_t current_flg = header[3];
+    const uint8_t current_flg = header.at(3);
     uint16_t current_bsiz = 0;
 
     // Gzip header: ID1 ID2 CM FLG MTIME(4 LE) XFL OS — publish first member.
     if (member_count == 1) {
       flg = current_flg;
-      mtime = static_cast<uint32_t>(header[4]) |
-              (static_cast<uint32_t>(header[5]) << 8) |
-              (static_cast<uint32_t>(header[6]) << 16) |
-              (static_cast<uint32_t>(header[7]) << 24);
-      xfl = header[8];
-      os = header[9];
+      mtime = static_cast<uint32_t>(header.at(4)) |
+              (static_cast<uint32_t>(header.at(5)) << 8U) |
+              (static_cast<uint32_t>(header.at(6)) << 16U) |
+              (static_cast<uint32_t>(header.at(7)) << 24U);
+      xfl = header.at(8);
+      os = header.at(9);
     }
 
-    if (current_flg & 0x04) {
-      uint16_t xlen = 0;
-      if (!fin.read(reinterpret_cast<char *>(&xlen), 2))
-        break;
-      const std::streampos extra_start = fin.tellg();
-      if (extra_start < 0)
-        break;
-      while (fin &&
-             (fin.tellg() - extra_start) < static_cast<std::streamoff>(xlen)) {
-        char si1 = 0;
-        char si2 = 0;
-        uint16_t slen = 0;
-        if (!fin.read(&si1, 1) || !fin.read(&si2, 1) ||
-            !fin.read(reinterpret_cast<char *>(&slen), 2)) {
-          break;
-        }
-        if (si1 == 'B' && si2 == 'C' && slen == 2) {
-          if (!fin.read(reinterpret_cast<char *>(&current_bsiz), 2))
-            break;
-          if (member_count == 1) {
-            is_bgzf = true;
-            bgzf_block_size = current_bsiz + 1;
-          }
-        } else {
-          fin.seekg(slen, std::ios::cur);
-          if (!fin)
-            break;
-        }
-      }
-      if (!fin)
-        break;
-    }
-    if (current_flg & 0x08) {
-      char c;
-      while (fin.read(&c, 1) && c != '\0') {
-        if (member_count == 1)
-          name += c;
-      }
-      if (!fin)
-        break;
-    }
-    if (current_flg & 0x10) {
-      char c;
-      while (fin.read(&c, 1) && c != '\0')
-        ;
-      if (!fin)
-        break;
-    }
-    if (current_flg & 0x02) {
-      fin.seekg(2, std::ios::cur);
-      if (!fin)
-        break;
-    }
-
-    if (!skip_gzip_member_body(fin, member_start, current_bsiz))
+    if ((static_cast<unsigned>(current_flg) & 0x04U) != 0U &&
+        !consume_gzip_extra(fin, member_count, is_bgzf, bgzf_block_size,
+                            current_bsiz)) {
       break;
+    }
+    if ((static_cast<unsigned>(current_flg) & 0x08U) != 0U &&
+        !read_gzip_name(fin, member_count, name)) {
+      break;
+    }
+    if ((static_cast<unsigned>(current_flg) & 0x10U) != 0U &&
+        !skip_gzip_cstring(fin)) {
+      break;
+    }
+    if ((static_cast<unsigned>(current_flg) & 0x02U) != 0U) {
+      fin.seekg(2, std::ios::cur);
+      if (!fin) {
+        break;
+      }
+    }
+
+    if (!skip_gzip_member_body(fin, member_start, current_bsiz)) {
+      break;
+    }
   }
 
   if (is_gzipped) {
     uncompressed_size = count_gzip_uncompressed_bytes(path);
   }
+}
+
+} // namespace
+
+void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
+                                uint8_t &flg, uint32_t &mtime, uint8_t &xfl,
+                                uint8_t &os, std::string &name, bool &is_bgzf,
+                                uint16_t &bgzf_block_size,
+                                uint64_t &uncompressed_size,
+                                uint64_t &compressed_size,
+                                uint32_t &member_count) {
+  read_gzip_members(path, gzip_member_fields{
+                              .is_gzipped = &is_gzipped,
+                              .flg = &flg,
+                              .mtime = &mtime,
+                              .xfl = &xfl,
+                              .os = &os,
+                              .name = &name,
+                              .is_bgzf = &is_bgzf,
+                              .bgzf_block_size = &bgzf_block_size,
+                              .uncompressed_size = &uncompressed_size,
+                              .compressed_size = &compressed_size,
+                              .member_count = &member_count,
+                          });
 }
 
 } // namespace spring

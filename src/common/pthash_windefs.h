@@ -21,6 +21,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Leaf headers like psapi.h need windows.h first (BOOL, HANDLE, …).
 #include <windows.h>
 #include <psapi.h>
 #include <sys/stat.h>

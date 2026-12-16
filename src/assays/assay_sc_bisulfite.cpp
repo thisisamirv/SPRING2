@@ -2,17 +2,20 @@
 // handling is tracked in its own assay file.
 
 #include "assay_sc_bisulfite.h"
+
 #include "assay_bisulfite.h"
+#include "assay_detector.h"
+#include "params.h"
 
 namespace spring {
 
-bool is_sc_bisulfite_assay(const compression_params &cp) {
+auto is_sc_bisulfite_assay(const compression_params &cp) -> bool {
   return cp.read_info.assay == "sc-bisulfite";
 }
 
-void apply_sc_bisulfite_auto_config(
+auto apply_sc_bisulfite_auto_config(
     compression_params &cp,
-    const AssayDetector::DetectionResult &detection_result) {
+    const AssayDetector::DetectionResult &detection_result) -> void {
   if (detection_result.assay != "sc-bisulfite") {
     return;
   }

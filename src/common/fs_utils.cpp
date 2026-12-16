@@ -1,24 +1,36 @@
-// Implements filesystem and tar-archive helpers used for archive assembly,
-// extraction, and in-memory member loading.
+// pipeline TUs enable-all remainder DNA/archive I/O / pipeline TUs Implements
+// filesystem and tar-archive helpers used for archive assembly, extraction, and
+// in-memory member loading.
 
 #include "fs_utils.h"
+#include "bounded_access.h"
 #include "io_utils.h"
 #include "progress.h"
 #include "tar_utils.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #elif defined(__APPLE__)
@@ -53,14 +65,14 @@ void validate_archive_entry_name(const std::string &entry_name) {
   }
 }
 
-std::string create_tar_archive_from_sources_impl(
+auto create_tar_archive_from_sources_impl(
     const std::vector<tar_archive_source> &sources, const bool to_memory,
-    const std::string *archive_path) {
+    const std::string *archive_path) -> std::string {
   uint64_t archived_file_count = 0;
   uint64_t archived_total_bytes = 0;
   std::string archive_bytes;
 
-  auto write_all = [&](tar::Writer &writer) {
+  auto const write_all = [&](tar::Writer &writer) -> void {
     for (const tar_archive_source &source : sources) {
       validate_archive_entry_name(source.archive_path);
       if (source.from_memory) {
@@ -119,8 +131,8 @@ std::string create_tar_archive_from_sources_impl(
   return archive_bytes;
 }
 
-bool path_is_within_directory(const std::filesystem::path &root,
-                              const std::filesystem::path &candidate) {
+auto path_is_within_directory(const std::filesystem::path &root,
+                              const std::filesystem::path &candidate) -> bool {
   auto root_it = root.begin();
   auto candidate_it = candidate.begin();
   while (root_it != root.end() && candidate_it != candidate.end()) {
@@ -133,10 +145,10 @@ bool path_is_within_directory(const std::filesystem::path &root,
   return root_it == root.end();
 }
 
-std::filesystem::path
-validated_archive_entry_destination(const std::filesystem::path &target_root,
-                                    const char *entry_name) {
-  if (entry_name == nullptr || entry_name[0] == '\0') {
+auto validated_archive_entry_destination(
+    const std::filesystem::path &target_root, const char *entry_name)
+    -> std::filesystem::path {
+  if (entry_name == nullptr || std::string_view(entry_name).empty()) {
     throw std::runtime_error("Archive contains an entry with an empty path.");
   }
 
@@ -158,41 +170,57 @@ validated_archive_entry_destination(const std::filesystem::path &target_root,
   return destination;
 }
 
-std::string normalize_archive_entry_name(std::string entry_name) {
+auto normalize_archive_entry_name(std::string entry_name) -> std::string {
   while (entry_name.starts_with("./")) {
     entry_name.erase(0, 2);
   }
   return entry_name;
 }
 
+constexpr unsigned char kGzipId2 = 0x8B;
+constexpr unsigned char kZstdMagic1 = 0xB5;
+constexpr unsigned char kZstdMagic2 = 0x2F;
+constexpr unsigned char kZstdMagic3 = 0xFD;
+constexpr unsigned char kXzMagic0 = 0xFD;
+constexpr unsigned char kXzMagic1 = 0x37;
+constexpr unsigned char kXzMagic2 = 0x7A;
+constexpr unsigned char kXzMagic3 = 0x58;
+constexpr unsigned char kXzMagic4 = 0x5A;
+constexpr std::size_t kGzipMagicBytes = 2;
+constexpr std::size_t kZstdMagicBytes = 4;
+constexpr std::size_t kXzMagicBytes = 6;
+
 void reject_compressed_outer_tar(std::string_view probe) {
-  if (probe.size() >= 2 && static_cast<unsigned char>(probe[0]) == 0x1f &&
-      static_cast<unsigned char>(probe[1]) == 0x8b) {
+  if (probe.size() >= kGzipMagicBytes &&
+      static_cast<unsigned char>(spring::at(probe, 0)) == 0x1F &&
+      static_cast<unsigned char>(spring::at(probe, 1)) == kGzipId2) {
     throw std::runtime_error(
         "Gzip-wrapped tar archives are not supported; expected plain ustar.");
   }
-  if (probe.size() >= 4 && static_cast<unsigned char>(probe[0]) == 0x28 &&
-      static_cast<unsigned char>(probe[1]) == 0xb5 &&
-      static_cast<unsigned char>(probe[2]) == 0x2f &&
-      static_cast<unsigned char>(probe[3]) == 0xfd) {
+  if (probe.size() >= kZstdMagicBytes &&
+      static_cast<unsigned char>(spring::at(probe, 0)) == 0x28 &&
+      static_cast<unsigned char>(spring::at(probe, 1)) == kZstdMagic1 &&
+      static_cast<unsigned char>(spring::at(probe, 2)) == kZstdMagic2 &&
+      static_cast<unsigned char>(spring::at(probe, 3)) == kZstdMagic3) {
     throw std::runtime_error(
         "Zstd-wrapped tar archives are not supported; expected plain ustar.");
   }
   // xz: FD 37 7A 58 5A 00
-  if (probe.size() >= 6 && static_cast<unsigned char>(probe[0]) == 0xfd &&
-      static_cast<unsigned char>(probe[1]) == 0x37 &&
-      static_cast<unsigned char>(probe[2]) == 0x7a &&
-      static_cast<unsigned char>(probe[3]) == 0x58 &&
-      static_cast<unsigned char>(probe[4]) == 0x5a &&
-      static_cast<unsigned char>(probe[5]) == 0x00) {
+  if (probe.size() >= kXzMagicBytes &&
+      static_cast<unsigned char>(spring::at(probe, 0)) == kXzMagic0 &&
+      static_cast<unsigned char>(spring::at(probe, 1)) == kXzMagic1 &&
+      static_cast<unsigned char>(spring::at(probe, 2)) == kXzMagic2 &&
+      static_cast<unsigned char>(spring::at(probe, 3)) == kXzMagic3 &&
+      static_cast<unsigned char>(spring::at(probe, 4)) == kXzMagic4 &&
+      static_cast<unsigned char>(spring::at(probe, 5)) == 0x00) {
     throw std::runtime_error(
         "XZ-wrapped tar archives are not supported; expected plain ustar.");
   }
 }
 
-std::unordered_map<std::string, std::string>
-read_files_from_tar_reader(tar::Reader &reader,
-                           const std::vector<std::string> *target_filenames) {
+auto read_files_from_tar_reader(
+    tar::Reader &reader, const std::vector<std::string> *target_filenames)
+    -> std::unordered_map<std::string, std::string> {
   std::unordered_map<std::string, std::string> results;
   std::unordered_set<std::string> targets;
   const bool read_all = target_filenames == nullptr;
@@ -230,41 +258,11 @@ read_files_from_tar_reader(tar::Reader &reader,
 
 } // namespace
 
-std::string shell_quote(const std::string &value) {
-#ifdef _WIN32
-  std::string quoted = "\"";
-  for (const char character : value) {
-    if (character == '"') {
-      quoted += "\\\"";
-    } else {
-      quoted += character;
-    }
-  }
-  quoted += '"';
-  return quoted;
-#else
-  std::string quoted = "'";
-  for (const char character : value) {
-    if (character == '\'') {
-      quoted += "'\"'\"'";
-    } else {
-      quoted += character;
-    }
-  }
-  quoted += "'";
-  return quoted;
-#endif
-}
-
-std::string shell_path(const std::string &value) {
-  return std::filesystem::path(value).generic_string();
-}
-
-uint64_t detect_available_memory_bytes() noexcept {
+auto detect_available_memory_bytes() noexcept -> uint64_t {
 #ifdef _WIN32
   MEMORYSTATUSEX memory_status{};
   memory_status.dwLength = sizeof(memory_status);
-  if (GlobalMemoryStatusEx(&memory_status)) {
+  if (GlobalMemoryStatusEx(&memory_status) != 0) {
     return static_cast<uint64_t>(memory_status.ullAvailPhys);
   }
   return 0;
@@ -317,17 +315,18 @@ uint64_t detect_available_memory_bytes() noexcept {
 #endif
 }
 
-bool path_has_gzip_suffix(const std::string &path) {
+auto path_has_gzip_suffix(const std::string &path) -> bool {
   if (path.size() < 3) {
     return false;
   }
-  const unsigned char dot = static_cast<unsigned char>(path[path.size() - 3]);
-  const unsigned char g = static_cast<unsigned char>(path[path.size() - 2]);
-  const unsigned char z = static_cast<unsigned char>(path[path.size() - 1]);
-  return dot == '.' && std::tolower(g) == 'g' && std::tolower(z) == 'z';
+  const auto dot = static_cast<unsigned char>(path.at(path.size() - 3));
+  const auto gzip_g = static_cast<unsigned char>(path.at(path.size() - 2));
+  const auto gzip_z = static_cast<unsigned char>(path.at(path.size() - 1));
+  return dot == '.' && std::tolower(gzip_g) == 'g' &&
+         std::tolower(gzip_z) == 'z';
 }
 
-uint64_t estimate_input_file_size_bytes(const std::string &input_path) {
+auto estimate_input_file_size_bytes(const std::string &input_path) -> uint64_t {
   std::error_code file_ec;
   const uint64_t disk_size = std::filesystem::file_size(input_path, file_ec);
   if (file_ec) {
@@ -361,8 +360,8 @@ uint64_t estimate_input_file_size_bytes(const std::string &input_path) {
   return disk_size;
 }
 
-uint64_t
-estimate_total_input_size_bytes(const std::vector<std::string> &input_paths) {
+auto estimate_total_input_size_bytes(
+    const std::vector<std::string> &input_paths) -> uint64_t {
   uint64_t total_size = 0;
   for (const std::string &input_path : input_paths) {
     total_size += estimate_input_file_size_bytes(input_path);
@@ -370,25 +369,26 @@ estimate_total_input_size_bytes(const std::vector<std::string> &input_paths) {
   return total_size;
 }
 
-std::string resolve_archive_entry_disk_path(const std::string &root_dir,
-                                            const std::string &entry_name) {
-  const std::filesystem::path root_path(root_dir);
+auto resolve_archive_entry_disk_path(const std::filesystem::path &root_dir,
+                                     const std::string &entry_name)
+    -> std::string {
   std::error_code create_ec;
-  std::filesystem::create_directories(root_path, create_ec);
+  std::filesystem::create_directories(root_dir, create_ec);
   if (create_ec) {
     throw std::runtime_error("Failed to create archive work directory '" +
-                             root_dir + "': " + create_ec.message());
+                             root_dir.generic_string() +
+                             "': " + create_ec.message());
   }
 
   const std::filesystem::path canonical_root =
-      std::filesystem::weakly_canonical(root_path);
+      std::filesystem::weakly_canonical(root_dir);
   return validated_archive_entry_destination(canonical_root, entry_name.c_str())
       .string();
 }
 
-void write_archive_member_file(const std::string &root_dir,
+void write_archive_member_file(const std::filesystem::path &root_dir,
                                const std::string &entry_name,
-                               const std::string &contents) {
+                               std::string_view contents) {
   const std::filesystem::path output_path =
       resolve_archive_entry_disk_path(root_dir, entry_name);
   std::error_code create_ec;
@@ -399,7 +399,10 @@ void write_archive_member_file(const std::string &root_dir,
                              "': " + create_ec.message());
   }
 
-  std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+  const auto binary_trunc = static_cast<std::ios_base::openmode>(
+      static_cast<unsigned>(std::ios_base::binary) |
+      static_cast<unsigned>(std::ios_base::trunc));
+  std::ofstream output(output_path, binary_trunc);
   if (!output.is_open()) {
     throw std::runtime_error("Failed to open archive work file '" +
                              output_path.string() + "'.");
@@ -421,8 +424,8 @@ void create_tar_archive_from_sources(
   create_tar_archive_from_sources_impl(sources, false, &archive_path);
 }
 
-std::string create_tar_archive_from_sources_bytes(
-    const std::vector<tar_archive_source> &sources) {
+auto create_tar_archive_from_sources_bytes(
+    const std::vector<tar_archive_source> &sources) -> std::string {
   return create_tar_archive_from_sources_impl(sources, true, nullptr);
 }
 
@@ -433,10 +436,10 @@ void extract_tar_archive(const std::string &archive_path,
 
   {
     std::ifstream probe_in(archive_path, std::ios::binary);
-    char magic[6]{};
-    probe_in.read(magic, 6);
+    std::array<char, 6> magic{};
+    probe_in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
     reject_compressed_outer_tar(std::string_view(
-        magic,
+        magic.data(),
         static_cast<size_t>(std::max<std::streamsize>(0, probe_in.gcount()))));
   }
 
@@ -469,7 +472,10 @@ void extract_tar_archive(const std::string &archive_path,
 
     std::filesystem::create_directories(dest_path.parent_path());
     const std::string payload = reader.read_payload();
-    std::ofstream out(dest_path, std::ios::binary | std::ios::trunc);
+    const auto binary_trunc = static_cast<std::ios_base::openmode>(
+        static_cast<unsigned>(std::ios_base::binary) |
+        static_cast<unsigned>(std::ios_base::trunc));
+    std::ofstream out(dest_path, binary_trunc);
     if (!out.is_open()) {
       throw std::runtime_error("Failed to open extraction target '" +
                                dest_path.string() + "'.");
@@ -490,18 +496,19 @@ void extract_tar_archive(const std::string &archive_path,
                    ", extracted_bytes=" + std::to_string(extracted_data_bytes));
 }
 
-std::unordered_map<std::string, std::string>
-read_files_from_tar_bytes(const std::string &archive_contents,
-                          const std::vector<std::string> &target_filenames) {
+auto read_files_from_tar_bytes(const std::string &archive_contents,
+                               const std::vector<std::string> &target_filenames)
+    -> std::unordered_map<std::string, std::string> {
   reject_compressed_outer_tar(archive_contents);
   tar::Reader reader{tar::FromMemory{archive_contents}};
   return read_files_from_tar_reader(reader, &target_filenames);
 }
 
-std::unordered_map<std::string, std::string>
-read_files_from_tar_memory(const std::string &archive_path,
-                           const std::vector<std::string> &target_filenames) {
-  std::ifstream archive_input(archive_path, std::ios::binary);
+auto read_files_from_tar_memory(
+    const std::string &archive_path,
+    const std::vector<std::string> &target_filenames)
+    -> std::unordered_map<std::string, std::string> {
+  std::ifstream const archive_input(archive_path, std::ios::binary);
   if (!archive_input.is_open()) {
     throw std::runtime_error("Failed to open archive: " + archive_path);
   }
@@ -515,16 +522,16 @@ read_files_from_tar_memory(const std::string &archive_path,
   return read_files_from_tar_bytes(contents.str(), target_filenames);
 }
 
-std::unordered_map<std::string, std::string>
-read_all_files_from_tar_bytes(const std::string &archive_contents) {
+auto read_all_files_from_tar_bytes(const std::string &archive_contents)
+    -> std::unordered_map<std::string, std::string> {
   reject_compressed_outer_tar(archive_contents);
   tar::Reader reader{tar::FromMemory{archive_contents}};
   return read_files_from_tar_reader(reader, nullptr);
 }
 
-std::unordered_map<std::string, std::string>
-read_all_files_from_tar_memory(const std::string &archive_path) {
-  std::ifstream archive_input(archive_path, std::ios::binary);
+auto read_all_files_from_tar_memory(const std::string &archive_path)
+    -> std::unordered_map<std::string, std::string> {
+  std::ifstream const archive_input(archive_path, std::ios::binary);
   if (!archive_input.is_open()) {
     throw std::runtime_error("Failed to open archive: " + archive_path);
   }
@@ -538,17 +545,17 @@ read_all_files_from_tar_memory(const std::string &archive_path) {
   return read_all_files_from_tar_bytes(contents.str());
 }
 
-std::unordered_map<std::string, std::string> read_files_from_nested_tars(
+auto read_files_from_nested_tars(
     const std::string &archive_path,
     const std::vector<std::string> &outer_direct_targets,
     const std::unordered_map<std::string, std::vector<std::string>>
-        &nested_targets) {
+        &nested_targets) -> std::unordered_map<std::string, std::string> {
   {
     std::ifstream probe_in(archive_path, std::ios::binary);
-    char magic[6]{};
-    probe_in.read(magic, 6);
+    std::array<char, 6> magic{};
+    probe_in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
     reject_compressed_outer_tar(std::string_view(
-        magic,
+        magic.data(),
         static_cast<size_t>(std::max<std::streamsize>(0, probe_in.gcount()))));
   }
 
@@ -575,14 +582,15 @@ std::unordered_map<std::string, std::string> read_files_from_nested_tars(
     }
     validate_archive_entry_name(entry_name);
 
-    if (direct_set.count(entry_name)) {
+    if (direct_set.contains(entry_name)) {
       results.emplace(entry_name, outer.read_payload());
-      if (++found == total_needed)
+      if (++found == total_needed) {
         break;
+      }
       continue;
     }
 
-    auto nested_it = nested_targets.find(entry_name);
+    auto const nested_it = nested_targets.find(entry_name);
     if (nested_it == nested_targets.end()) {
       outer.skip_payload();
       continue;
@@ -590,19 +598,23 @@ std::unordered_map<std::string, std::string> read_files_from_nested_tars(
 
     // Stream the outer entry into an inner tar reader without buffering the
     // whole member. Outer padding is consumed by finish_payload inside chunks.
-    tar::Reader nested_reader([&](char *dst, size_t n) -> size_t {
-      return outer.read_payload_chunk(dst, n);
+    tar::Reader nested_reader([&](char *dst, size_t byte_count) -> size_t {
+      return outer.read_payload_chunk(dst, byte_count);
     });
     auto inner_results =
         read_files_from_tar_reader(nested_reader, &nested_it->second);
     for (auto &[inner_name, inner_content] : inner_results) {
-      results.emplace(entry_name + "/" + inner_name, std::move(inner_content));
+      std::string result_key = entry_name;
+      result_key.push_back('/');
+      result_key.append(inner_name);
+      results.emplace(std::move(result_key), std::move(inner_content));
     }
     // Inner reader may stop before outer entry EOF; drain remainder + padding.
     outer.skip_payload();
 
-    if (++found == total_needed)
+    if (++found == total_needed) {
       break;
+    }
   }
 
   return results;

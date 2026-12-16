@@ -6,6 +6,7 @@
 
 #include "integrity_utils.h"
 #include "io_utils.h"
+#include <array>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -53,9 +54,11 @@ public:
    * @brief Called when a batch of records for a specific stream has been
    * reconstructed.
    */
-  virtual void consume_step(std::string *id_buffer, std::string *read_buffer,
-                            const std::string *quality_buffer, uint32_t count,
-                            int stream_index) = 0;
+  // Pointer parameters are separated by integer parameters so adjacent
+  // arguments are not implicitly convertible to each other.
+  virtual void consume_step(std::string *id_buffer, int stream_index,
+                            std::string *read_buffer, uint32_t count,
+                            const std::string *quality_buffer) = 0;
 
   // Optional FASTA blank/wrap layout for the next consume_step. Default:
   // ignore.
@@ -104,15 +107,15 @@ public:
   FileDecompressionSink(const std::string &outfile_1,
                         const std::string &outfile_2,
                         const compression_params &cp, int decoding_thread_count,
-                        const int (&compression_levels)[2],
-                        const bool (&should_gzip)[2],
-                        const bool (&should_bgzf)[2],
-                        const bool (&write_enabled)[2]);
+                        const std::array<int, 2> &compression_levels,
+                        const std::array<bool, 2> &should_gzip,
+                        const std::array<bool, 2> &should_bgzf,
+                        const std::array<bool, 2> &write_enabled);
   ~FileDecompressionSink() override;
 
-  void consume_step(std::string *id_buffer, std::string *read_buffer,
-                    const std::string *quality_buffer, uint32_t count,
-                    int stream_index) override;
+  void consume_step(std::string *id_buffer, int stream_index,
+                    std::string *read_buffer, uint32_t count,
+                    const std::string *quality_buffer) override;
 
   // Optional per-read FASTA line-segment layout for the next consume_step.
   // Cleared after consume. DNA stays clean; layout restores blank/wrap lines.
@@ -123,15 +126,15 @@ public:
 
 private:
   std::ofstream output_streams[2];
-  bool should_gzip[2];
-  bool should_bgzf[2];
-  bool use_crlf_[2];
-  bool write_enabled_[2];
-  bool fasta_mode;
-  bool quality_header_has_id_[2];
-  int compression_level_[2];
-  int num_thr;
-  bool paired_end;
+  bool should_gzip[2] = {};
+  bool should_bgzf[2] = {};
+  bool use_crlf_[2] = {};
+  bool write_enabled_[2] = {};
+  bool fasta_mode = false;
+  bool quality_header_has_id_[2] = {};
+  int compression_level_[2] = {};
+  int num_thr = 0;
+  bool paired_end = false;
   const FastaLineSegments *pending_fasta_layout_ = nullptr;
 };
 
@@ -141,9 +144,9 @@ private:
  */
 class NullDecompressionSink : public DecompressionSink {
 public:
-  void consume_step(std::string *id_buffer, std::string *read_buffer,
-                    const std::string *quality_buffer, uint32_t count,
-                    int stream_index) override {
+  void consume_step(std::string *id_buffer, int stream_index,
+                    std::string *read_buffer, uint32_t count,
+                    const std::string *quality_buffer) override {
     for (uint32_t i = 0; i < count; ++i) {
       update_stream_digests(stream_index, read_buffer[i],
                             quality_buffer ? &quality_buffer[i] : nullptr,
@@ -154,13 +157,13 @@ public:
 
 // Short-read archives reconstruct aligned and unaligned records separately.
 void decompress_short(const decompression_archive_artifact &artifact,
-                      DecompressionSink &sink, compression_params &cp,
+                      DecompressionSink &sink, const compression_params &cp,
                       int decoding_thread_count);
 
 // Long-read archives store read streams directly, without reference-based
 // reconstruction.
 void decompress_long(const decompression_archive_artifact &artifact,
-                     DecompressionSink &sink, compression_params &cp,
+                     DecompressionSink &sink, const compression_params &cp,
                      int decoding_thread_count);
 
 // Packed reference chunks are decoded once, then concatenated by callers.
