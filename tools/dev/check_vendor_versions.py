@@ -46,9 +46,6 @@ class Check:
 #   tip_info     – report tip commit only; VERSION.txt is an API string that
 #                  rarely moves (e.g. cloudflare/zlib stays on zlib 1.2.8)
 CHECKS: tuple[Check, ...] = (
-    # Use VERSION.txt (not VERSION): on Windows case-insensitive FS, a bare
-    # VERSION next to -I vendor/zstd shadows the C++20 <version> header.
-    Check("vendor/zstd/VERSION.txt", "facebook/zstd", "release_tag", "zstd"),
     Check(
         "vendor/libdeflate/VERSION.txt",
         "ebiggers/libdeflate",

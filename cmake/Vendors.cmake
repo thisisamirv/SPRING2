@@ -50,7 +50,6 @@ endmacro()
 
 set(PTHASH_DIR "${build_vendor_dir}/pthash")
 set(CLOUDFLARE_ZLIB_DIR ${build_vendor_dir}/cloudflare_zlib)
-set(ZSTD_DIR ${build_vendor_dir}/zstd)
 set(INDEXED_BZIP2_DIR ${build_vendor_dir}/indexed_bzip2)
 set(LIBBSC_DIR ${build_vendor_dir}/libbsc)
 set(LIBDEFLATE_DIR ${build_vendor_dir}/libdeflate)
@@ -163,14 +162,6 @@ add_vendor_subdirectory_no_install("${PTHASH_DIR}" "${CMAKE_BINARY_DIR}/pthash-b
 # Vendor subdirectories
 # =============================================================================
 
-# Zstd build configuration
-set(ZSTD_BUILD_DICTBUILDER OFF CACHE BOOL "" FORCE)
-set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
-set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
-add_compile_definitions(ZSTD_NO_TRACE)
-add_vendor_subdirectory_no_install("${ZSTD_DIR}" "${CMAKE_BINARY_DIR}/zstd-build")
 add_vendor_subdirectory_no_install("${LIBBSC_DIR}" "${CMAKE_BINARY_DIR}/libbsc-build")
 if(TARGET libbsc AND SPRING_OPENMP_INCLUDE_DIRS)
     target_include_directories(

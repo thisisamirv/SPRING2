@@ -29,7 +29,6 @@ option(
 
 set(spring_libs
     libdeflate::libdeflate_static
-    libzstd_static
     ZLIB::ZLIB
     libbsc
     pthash

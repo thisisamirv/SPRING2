@@ -38,7 +38,6 @@ IS_MACOS = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt" or IS_MSYS_WINDOWS
 
 LINT_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "include"
-ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
@@ -55,7 +54,6 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "src" / "reorder",
     ROOT_DIR / "src" / "workflow",
     ROOT_DIR / "vendor",
-    ZSTD_INCLUDE_DIR,
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,

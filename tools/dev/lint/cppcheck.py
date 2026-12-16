@@ -14,7 +14,6 @@ ROOT_DIR = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_TARGETS = (ROOT_DIR / "src", ROOT_DIR / "vendor", ROOT_DIR / "tests")
 CHECKING_LINE_PREFIX = "Checking "
 
-ZSTD_INCLUDE_DIR = ROOT_DIR / "vendor" / "zstd"
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
@@ -26,7 +25,6 @@ PTHASH_EXTERNAL_DIR = ROOT_DIR / "vendor" / "pthash" / "external"
 INCLUDE_DIRS = (
     ROOT_DIR / "src",
     ROOT_DIR / "vendor",
-    ZSTD_INCLUDE_DIR,
     LIBBSC_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
@@ -63,12 +61,8 @@ SUPPRESSIONS = (
     "arrayIndexOutOfBoundsCond:*vendor/libdeflate/*",
     "objectIndex:*vendor/libdeflate/*",
     "unknownMacro:*vendor/pthash/*",
-    "invalidPrintfArgType_sint:*vendor/zstd/*",
-    "invalidPrintfArgType_uint:*vendor/zstd/*",
-    "nullPointerRedundantCheck:*vendor/zstd/*",
     "uninitvar:*vendor/cloudflare_zlib/deflate.c",
     "simplecppPortabilityNoEofNewline:*vendor/cloudflare_zlib/*",
-    "preprocessorErrorDirective:*vendor/zstd/*",
 )
 
 
