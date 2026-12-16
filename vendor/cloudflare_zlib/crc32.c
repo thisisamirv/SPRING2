@@ -7,13 +7,6 @@
  * Kadatch and Jenkins (2010). See doc/crc-doc.1.0.pdf in this distribution.
  */
 
-#ifdef HAS_PCLMUL
-#include "crc32_simd.h"
-#ifndef _MSC_VER
-#include <cpuid.h>
-#endif
-#endif
-
 #ifdef __aarch64__
 
 #include <arm_acle.h>
@@ -70,10 +63,6 @@ local unsigned long crc32_big(unsigned long, const unsigned char FAR *,
 #else
 #define TBLS 1
 #endif
-
-local unsigned long gf2_matrix_times(unsigned long *mat, unsigned long vec);
-local void gf2_matrix_square(unsigned long *square, unsigned long *mat);
-local uLong crc32_combine_(uLong crc1, uLong crc2, z_off64_t len2);
 
 #ifdef DYNAMIC_CRC_TABLE
 
@@ -170,14 +159,6 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 #include "crc32.h"
 #endif
 
-const z_crc_t FAR *ZEXPORT get_crc_table() {
-#ifdef DYNAMIC_CRC_TABLE
-  if (crc_table_empty)
-    make_crc_table();
-#endif
-  return (const z_crc_t FAR *)crc_table;
-}
-
 #define DO1 crc = crc_table[0][((int)crc ^ (*buf++)) & 0xff] ^ (crc >> 8)
 #define DO8                                                                    \
   DO1;                                                                         \
@@ -222,85 +203,9 @@ static unsigned long crc32_generic(unsigned long crc,
   return crc ^ 0xffffffffUL;
 }
 
-#ifdef HAS_PCLMUL
-
-#define PCLMUL_MIN_LEN 64
-#define PCLMUL_ALIGN 16
-#define PCLMUL_ALIGN_MASK 15
-
-#if defined(__GNUC__)
-#if __GNUC__ < 5
-int cpu_has_pclmul = -1;
-
-#else
-_Atomic int cpu_has_pclmul = -1;
-#endif
-#else
-#ifdef _MSC_VER
-int cpu_has_pclmul = -1;
-
-#else
-_Atomic int cpu_has_pclmul = -1;
-#endif
-#endif
-
-int has_pclmul(void) {
-  if (cpu_has_pclmul >= 0)
-    return cpu_has_pclmul;
-  cpu_has_pclmul = 0;
-  int leaf = 1;
-  uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
-
-#define crc_bit_PCLMUL (1 << 1)
-#ifdef _MSC_VER
-  uint32_t regs[4];
-  __cpuid(regs, leaf);
-  if (leaf == 1) {
-    ecx = regs[2];
-#else
-  if (__get_cpuid(leaf, &eax, &ebx, &ecx, &edx)) {
-#endif
-    if ((ecx & crc_bit_PCLMUL) != 0)
-      cpu_has_pclmul = 1;
-  }
-  return cpu_has_pclmul;
-}
-
-uLong crc32(uLong crc, const Bytef *buf, uInt len) {
-  if (len < PCLMUL_MIN_LEN + PCLMUL_ALIGN - 1)
-    return crc32_generic(crc, buf, len);
-#ifndef SKIP_CPUID_CHECK
-  if (!has_pclmul())
-    return crc32_generic(crc, buf, len);
-#endif
-
-  uInt misalign = PCLMUL_ALIGN_MASK & ((unsigned long)buf);
-  uInt sz = (PCLMUL_ALIGN - misalign) % PCLMUL_ALIGN;
-  if (sz) {
-    crc = crc32_generic(crc, buf, sz);
-    buf += sz;
-    len -= sz;
-  }
-
-  crc = crc32_sse42_simd_(buf, (len & ~PCLMUL_ALIGN_MASK), crc ^ 0xffffffffUL);
-  crc = crc ^ 0xffffffffUL;
-
-  sz = len & PCLMUL_ALIGN_MASK;
-  if (sz) {
-    crc = crc32_generic(crc, buf + len - sz, sz);
-  }
-
-  return crc;
-}
-#undef PCLMUL_MIN_LEN
-#undef PCLMUL_ALIGN
-#undef PCLMUL_ALIGN_MASK
-
-#else
 uLong crc32(uLong crc, const Bytef *buf, uInt len) {
   return crc32_generic(crc, buf, len);
 }
-#endif
 
 #ifdef BYFOUR
 
@@ -395,76 +300,5 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 }
 
 #endif
-
-#define GF2_DIM 32
-
-static unsigned long gf2_matrix_times(unsigned long *mat, unsigned long vec) {
-  unsigned long sum;
-
-  sum = 0;
-  while (vec) {
-    if (vec & 1)
-      sum ^= *mat;
-    vec >>= 1;
-    mat++;
-  }
-  return sum;
-}
-
-static void gf2_matrix_square(unsigned long *square, unsigned long *mat) {
-  int n;
-
-  for (n = 0; n < GF2_DIM; n++)
-    square[n] = gf2_matrix_times(mat, mat[n]);
-}
-
-static uLong crc32_combine_(uLong crc1, uLong crc2, z_off64_t len2) {
-  int n;
-  unsigned long row;
-  unsigned long even[GF2_DIM];
-  unsigned long odd[GF2_DIM];
-
-  if (len2 <= 0)
-    return crc1;
-
-  odd[0] = 0xedb88320UL;
-  row = 1;
-  for (n = 1; n < GF2_DIM; n++) {
-    odd[n] = row;
-    row <<= 1;
-  }
-
-  gf2_matrix_square(even, odd);
-
-  gf2_matrix_square(odd, even);
-
-  do {
-
-    gf2_matrix_square(even, odd);
-    if (len2 & 1)
-      crc1 = gf2_matrix_times(even, crc1);
-    len2 >>= 1;
-
-    if (len2 == 0)
-      break;
-
-    gf2_matrix_square(odd, even);
-    if (len2 & 1)
-      crc1 = gf2_matrix_times(odd, crc1);
-    len2 >>= 1;
-
-  } while (len2 != 0);
-
-  crc1 ^= crc2;
-  return crc1;
-}
-
-uLong ZEXPORT crc32_combine(uLong crc1, uLong crc2, z_off_t len2) {
-  return crc32_combine_(crc1, crc2, len2);
-}
-
-uLong ZEXPORT crc32_combine64(uLong crc1, uLong crc2, z_off64_t len2) {
-  return crc32_combine_(crc1, crc2, len2);
-}
 
 #endif

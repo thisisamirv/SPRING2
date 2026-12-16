@@ -60,19 +60,9 @@
 #define MOD63(a) a %= BASE
 #endif
 
-#if defined(ADLER32_SIMD_NEON) || defined(ADLER32_SIMD_SSSE3)
-#include "adler32_simd.h"
-#include "zutil.h"
-#endif
-
-uLong ZEXPORT adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
+static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
   unsigned long sum2;
   unsigned n;
-
-#if defined(ADLER32_SIMD_NEON) || defined(ADLER32_SIMD_SSSE3)
-  if (buf && len >= 64)
-    return adler32_simd_(adler, buf, len);
-#endif
 
   sum2 = (adler >> 16) & 0xffff;
   adler &= 0xffff;
@@ -131,38 +121,4 @@ uLong ZEXPORT adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
 
 uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len) {
   return adler32_z(adler, buf, len);
-}
-
-local uLong adler32_combine_(uLong adler1, uLong adler2, z_off64_t len2) {
-  unsigned long sum1;
-  unsigned long sum2;
-  unsigned rem;
-
-  if (len2 < 0)
-    return 0xffffffffUL;
-
-  MOD63(len2);
-  rem = (unsigned)len2;
-  sum1 = adler1 & 0xffff;
-  sum2 = rem * sum1;
-  MOD(sum2);
-  sum1 += (adler2 & 0xffff) + BASE - 1;
-  sum2 += ((adler1 >> 16) & 0xffff) + ((adler2 >> 16) & 0xffff) + BASE - rem;
-  if (sum1 >= BASE)
-    sum1 -= BASE;
-  if (sum1 >= BASE)
-    sum1 -= BASE;
-  if (sum2 >= ((unsigned long)BASE << 1))
-    sum2 -= ((unsigned long)BASE << 1);
-  if (sum2 >= BASE)
-    sum2 -= BASE;
-  return sum1 | (sum2 << 16);
-}
-
-uLong ZEXPORT adler32_combine(uLong adler1, uLong adler2, z_off_t len2) {
-  return adler32_combine_(adler1, adler2, len2);
-}
-
-uLong ZEXPORT adler32_combine64(uLong adler1, uLong adler2, z_off64_t len2) {
-  return adler32_combine_(adler1, adler2, len2);
 }

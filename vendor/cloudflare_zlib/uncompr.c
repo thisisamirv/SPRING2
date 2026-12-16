@@ -6,8 +6,8 @@
 #define ZLIB_INTERNAL
 #include "zlib.h"
 
-int ZEXPORT uncompress2(Bytef *dest, uLongf *destLen, const Bytef *source,
-                        uLong *sourceLen) {
+static int uncompress2(Bytef *dest, uLongf *destLen, const Bytef *source,
+                       uLong *sourceLen) {
   z_stream stream;
   int err;
   const uInt max = (uInt)-1;

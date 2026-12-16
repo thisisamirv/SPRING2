@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.15)
 project(spring_cloudflare_zlib C)
+# Pruned for SPRING2: gzip I/O (gz*), inflate, uncompress, crc32, and deflate
+# for gzwrite. Dropped compress.c and unused Cloudflare SIMD/chunk sources.
 add_library(
     spring_cloudflare_zlib
     STATIC
     adler32.c
-    compress.c
     crc32.c
     deflate.c
     gzclose.c

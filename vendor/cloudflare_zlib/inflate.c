@@ -7,14 +7,7 @@
 #include "inftrees.h"
 #include "zutil.h"
 
-#if defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2) ||    \
-    defined(INFLATE_CHUNK_GENERIC)
-#include "chunkcopy.h"
 #include "inffast.h"
-#include "inffast_chunk.h"
-#else
-#include "inffast.h"
-#endif
 
 #ifdef MAKEFIXED
 #ifndef BUILDFIXED
@@ -29,9 +22,6 @@ local int updatewindow(z_streamp strm, const unsigned char FAR *end,
 #ifdef BUILDFIXED
 void makefixed(void);
 #endif
-local unsigned syncsearch(unsigned FAR *have, const unsigned char FAR *buf,
-                          unsigned len);
-
 static int inflateStateCheck(z_streamp strm) {
   struct inflate_state FAR *state;
   if (strm == Z_NULL || strm->zalloc == (alloc_func)0 ||
@@ -160,28 +150,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 int ZEXPORT inflateInit_(z_streamp strm, const char *version, int stream_size) {
   return inflateInit2_(strm, DEF_WBITS, version, stream_size);
 }
-
-int ZEXPORT inflatePrime(z_streamp strm, int bits, int value) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  if (bits == 0)
-    return Z_OK;
-  state = (struct inflate_state FAR *)strm->state;
-  if (bits < 0) {
-    state->hold = 0;
-    state->bits = 0;
-    return Z_OK;
-  }
-  if (bits > 16 || state->bits + bits > 32)
-    return Z_STREAM_ERROR;
-  value &= (1L << bits) - 1;
-  state->hold += (unsigned)value << state->bits;
-  state->bits += bits;
-  return Z_OK;
-}
-
 static void fixedtables(struct inflate_state FAR *state) {
 #ifdef BUILDFIXED
   static int virgin = 1;
@@ -277,23 +245,10 @@ static int updatewindow(z_streamp strm, const Bytef *end, unsigned copy) {
   state = (struct inflate_state FAR *)strm->state;
 
   if (state->window == Z_NULL) {
-#if defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2) ||    \
-    defined(INFLATE_CHUNK_GENERIC)
-    unsigned wsize = 1U << state->wbits;
-    state->window = (unsigned char FAR *)ZALLOC(
-        strm, wsize + CHUNKCOPY_CHUNK_SIZE, sizeof(unsigned char));
-    if (state->window == Z_NULL)
-      return 1;
-#ifdef INFLATE_CLEAR_UNUSED_UNDEFINED
-
-    zmemzero(state->window + wsize, CHUNKCOPY_CHUNK_SIZE);
-#endif
-#else
     state->window = (unsigned char FAR *)ZALLOC(strm, 1U << state->wbits,
                                                 sizeof(unsigned char));
     if (state->window == Z_NULL)
       return 1;
-#endif
   }
 
   if (state->wsize == 0) {
@@ -847,12 +802,7 @@ int ZEXPORT inflate(z_streamp strm, int flush) {
     case LEN:
       if (have >= INFLATE_FAST_MIN_INPUT && left >= INFLATE_FAST_MIN_OUTPUT) {
         RESTORE();
-#if defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2) ||    \
-    defined(INFLATE_CHUNK_GENERIC)
-        inflate_fast_chunk_(strm, out);
-#else
         inflate_fast(strm, out);
-#endif
         LOAD();
         if (state->mode == TYPE)
           state->back = -1;
@@ -997,20 +947,6 @@ int ZEXPORT inflate(z_streamp strm, int flush) {
           from = state->window + (state->wnext - copy);
         if (copy > state->length)
           copy = state->length;
-#if defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2) ||    \
-    defined(INFLATE_CHUNK_GENERIC)
-        if (copy > left)
-          copy = left;
-        put = chunkcopy_safe(put, from, copy, put + left);
-      } else {
-        copy = state->length;
-        if (copy > left)
-          copy = left;
-        put = chunkcopy_lapped_safe(put, state->offset, copy, put + left);
-      }
-      left -= copy;
-      state->length -= copy;
-#else
       } else {
         from = put - state->offset;
         copy = state->length;
@@ -1022,7 +958,6 @@ int ZEXPORT inflate(z_streamp strm, int flush) {
       do {
         *put++ = *from++;
       } while (--copy);
-#endif
       if (state->length == 0)
         state->mode = LEN;
       break;
@@ -1087,15 +1022,6 @@ int ZEXPORT inflate(z_streamp strm, int flush) {
     }
 
 inf_leave:
-#if defined(ZLIB_DEBUG) &&                                                     \
-    (defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2) ||   \
-     defined(INFLATE_CHUNK_GENERIC))
-
-  if (left >= CHUNKCOPY_CHUNK_SIZE)
-    memset(put, 0x55, CHUNKCOPY_CHUNK_SIZE);
-  else
-    memset(put, 0x55, left);
-#endif
   RESTORE();
   if (state->wsize || (out != strm->avail_out && state->mode < BAD &&
                        (state->mode < CHECK || flush != Z_FINISH)))
@@ -1130,229 +1056,4 @@ int ZEXPORT inflateEnd(z_streamp strm) {
   strm->state = Z_NULL;
   Tracev((stderr, "inflate: end\n"));
   return Z_OK;
-}
-
-int ZEXPORT inflateGetDictionary(z_streamp strm, Bytef *dictionary,
-                                 uInt *dictLength) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-
-  if (state->whave && dictionary != Z_NULL) {
-    zmemcpy(dictionary, state->window + state->wnext,
-            state->whave - state->wnext);
-    zmemcpy(dictionary + state->whave - state->wnext, state->window,
-            state->wnext);
-  }
-  if (dictLength != Z_NULL)
-    *dictLength = state->whave;
-  return Z_OK;
-}
-
-int ZEXPORT inflateSetDictionary(z_streamp strm, const Bytef *dictionary,
-                                 uInt dictLength) {
-  struct inflate_state FAR *state;
-  unsigned long dictid;
-  int ret;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-  if (state->wrap != 0 && state->mode != DICT)
-    return Z_STREAM_ERROR;
-
-  if (state->mode == DICT) {
-    dictid = adler32(0L, Z_NULL, 0);
-    dictid = adler32(dictid, dictionary, dictLength);
-    if (dictid != state->check)
-      return Z_DATA_ERROR;
-  }
-
-  ret = updatewindow(strm, dictionary + dictLength, dictLength);
-  if (ret) {
-    state->mode = MEM;
-    return Z_MEM_ERROR;
-  }
-  state->havedict = 1;
-  Tracev((stderr, "inflate:   dictionary set\n"));
-  return Z_OK;
-}
-
-int ZEXPORT inflateGetHeader(z_streamp strm, gz_headerp head) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-  if ((state->wrap & 2) == 0)
-    return Z_STREAM_ERROR;
-
-  state->head = head;
-  head->done = 0;
-  return Z_OK;
-}
-
-static unsigned syncsearch(unsigned FAR *have, const unsigned char FAR *buf,
-                           unsigned len) {
-  unsigned got;
-  unsigned next;
-
-  got = *have;
-  next = 0;
-  while (next < len && got < 4) {
-    if ((int)(buf[next]) == (got < 2 ? 0 : 0xff))
-      got++;
-    else if (buf[next])
-      got = 0;
-    else
-      got = 4 - got;
-    next++;
-  }
-  *have = got;
-  return next;
-}
-
-int ZEXPORT inflateSync(z_streamp strm) {
-  unsigned len;
-  int flags;
-  unsigned long in, out;
-  unsigned char buf[4] = {0};
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-  if (strm->avail_in == 0 && state->bits < 8)
-    return Z_BUF_ERROR;
-
-  if (state->mode != SYNC) {
-    state->mode = SYNC;
-    state->hold <<= state->bits & 7;
-    state->bits -= state->bits & 7;
-    len = 0;
-    while (state->bits >= 8) {
-      buf[len++] = (unsigned char)(state->hold);
-      state->hold >>= 8;
-      state->bits -= 8;
-    }
-    state->have = 0;
-    syncsearch(&(state->have), buf, len);
-  }
-
-  len = syncsearch(&(state->have), strm->next_in, strm->avail_in);
-  strm->avail_in -= len;
-  strm->next_in += len;
-  strm->total_in += len;
-
-  if (state->have != 4)
-    return Z_DATA_ERROR;
-  if (state->flags == -1)
-    state->wrap = 0;
-  else
-    state->wrap &= ~4;
-  flags = state->flags;
-  in = strm->total_in;
-  out = strm->total_out;
-  inflateReset(strm);
-  strm->total_in = in;
-  strm->total_out = out;
-  state->flags = flags;
-  state->mode = TYPE;
-  return Z_OK;
-}
-
-int ZEXPORT inflateSyncPoint(z_streamp strm) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-  return state->mode == STORED && state->bits == 0;
-}
-
-int ZEXPORT inflateCopy(z_streamp dest, z_streamp source) {
-  struct inflate_state FAR *state;
-  struct inflate_state FAR *copy;
-  unsigned char FAR *window;
-
-  if (inflateStateCheck(source) || dest == Z_NULL)
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)source->state;
-
-  copy = (struct inflate_state FAR *)ZALLOC(source, 1,
-                                            sizeof(struct inflate_state));
-  if (copy == Z_NULL)
-    return Z_MEM_ERROR;
-  zmemzero(copy, sizeof(struct inflate_state));
-  window = Z_NULL;
-  if (state->window != Z_NULL) {
-    unsigned wsize_padded = 1U << state->wbits;
-#if defined(INFLATE_CHUNK_SIMD_NEON) || defined(INFLATE_CHUNK_SIMD_SSE2)
-    wsize_padded += CHUNKCOPY_CHUNK_SIZE;
-#endif
-    window = (unsigned char FAR *)ZALLOC(source, wsize_padded,
-                                         sizeof(unsigned char));
-    if (window == Z_NULL) {
-      ZFREE(source, copy);
-      return Z_MEM_ERROR;
-    }
-  }
-
-  zmemcpy((voidpf)dest, (voidpf)source, sizeof(z_stream));
-  zmemcpy((voidpf)copy, (voidpf)state, sizeof(struct inflate_state));
-  copy->strm = dest;
-  if (state->lencode >= state->codes &&
-      state->lencode <= state->codes + ENOUGH - 1) {
-    copy->lencode = copy->codes + (state->lencode - state->codes);
-    copy->distcode = copy->codes + (state->distcode - state->codes);
-  }
-  copy->next = copy->codes + (state->next - state->codes);
-  if (window != Z_NULL)
-    zmemcpy(window, state->window, state->whave);
-  copy->window = window;
-  dest->state = (struct internal_state FAR *)copy;
-  return Z_OK;
-}
-
-int ZEXPORT inflateUndermine(z_streamp strm, int subvert) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
-  state->sane = !subvert;
-  return Z_OK;
-#else
-  (void)subvert;
-  state->sane = 1;
-  return Z_DATA_ERROR;
-#endif
-}
-
-int ZEXPORT inflateValidate(z_streamp strm, int check) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  state = (struct inflate_state FAR *)strm->state;
-  if (check && state->wrap)
-    state->wrap |= 4;
-  else
-    state->wrap &= ~4;
-  return Z_OK;
-}
-
-long ZEXPORT inflateMark(z_streamp strm) {
-  struct inflate_state FAR *state;
-
-  if (inflateStateCheck(strm))
-    return (long)(((unsigned long)0 - 1) << 16);
-  state = (struct inflate_state FAR *)strm->state;
-  return (long)(((unsigned long)((long)state->back)) << 16) +
-         (state->mode == COPY
-              ? state->length
-              : (state->mode == MATCH ? state->was - state->length : 0));
 }

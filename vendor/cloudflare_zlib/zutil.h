@@ -141,12 +141,6 @@ void *_Cdecl farmalloc(unsigned long nbytes);
 #pragma warn - 8066
 #endif
 
-#if !defined(_WIN32) &&                                                        \
-    (!defined(_LARGEFILE64_SOURCE) || _LFS64_LARGEFILE - 0 == 0)
-ZEXTERN uLong ZEXPORT adler32_combine64(uLong, uLong, z_off_t);
-ZEXTERN uLong ZEXPORT crc32_combine64(uLong, uLong, z_off_t);
-#endif
-
 #ifndef OS_CODE
 #define OS_CODE 3
 #endif

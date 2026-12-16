@@ -6,9 +6,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <libdeflate.h>
 #include <limits>
 #include <string>
-#include <zlib.h>
 
 namespace spring {
 
@@ -20,7 +20,7 @@ namespace spring {
  * vs A|ATT) cannot collide. When false, only the raw payload is hashed for
  * compatibility with older archives.
  *
- * Payloads larger than zlib's uInt are fed in chunks.
+ * Uses libdeflate's CRC-32 (same IEEE polynomial as zlib).
  */
 inline void update_record_crc(uint32_t &crc, const std::string &data,
                               const bool length_framed = true) {
@@ -34,18 +34,11 @@ inline void update_record_crc(uint32_t &crc, const std::string &data,
         static_cast<uint8_t>(len >> 16),
         static_cast<uint8_t>(len >> 24),
     };
-    crc = static_cast<uint32_t>(
-        crc32(static_cast<uLong>(crc), len_bytes, sizeof(len_bytes)));
+    crc = libdeflate_crc32(crc, len_bytes, sizeof(len_bytes));
   }
 
-  const Bytef *ptr = reinterpret_cast<const Bytef *>(data.data());
-  size_t remaining = data.size();
-  while (remaining > 0) {
-    const uInt chunk = static_cast<uInt>(std::min(
-        remaining, static_cast<size_t>(std::numeric_limits<uInt>::max())));
-    crc = static_cast<uint32_t>(crc32(static_cast<uLong>(crc), ptr, chunk));
-    ptr += chunk;
-    remaining -= chunk;
+  if (!data.empty()) {
+    crc = libdeflate_crc32(crc, data.data(), data.size());
   }
 }
 

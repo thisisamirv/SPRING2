@@ -133,8 +133,6 @@ extern void free(voidpf ptr);
 
 #if !defined(_LARGEFILE64_SOURCE) || _LFS64_LARGEFILE - 0 == 0
 ZEXTERN gzFile ZEXPORT gzopen64(const char *, const char *);
-ZEXTERN z_off64_t ZEXPORT gzseek64(gzFile, z_off64_t, int);
-ZEXTERN z_off64_t ZEXPORT gztell64(gzFile);
 ZEXTERN z_off64_t ZEXPORT gzoffset64(gzFile);
 #endif
 

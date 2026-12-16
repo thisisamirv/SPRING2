@@ -19,7 +19,7 @@
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
 - Replaced vendored libarchive with a purpose-built C++20 ustar/pax tar codec (`tar_utils`) for `.sp` pack/unpack, nested selective reads, and extract path guards.
-- Remove the now unused vendored zstd.
+- Dropped unused vendored zstd (no remaining callers) and pruned vendored compression deps to SPRING2’s call surface: libdeflate keeps gzip/deflate compress + CRC32 for levels 1–9 (x86/ARM); cloudflare_zlib keeps gzip file I/O, inflate/deflate core, and `uncompress`. Archive integrity CRCs now use libdeflate instead of zlib `crc32`.
 
 ### Fixed
 

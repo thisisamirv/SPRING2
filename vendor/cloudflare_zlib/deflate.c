@@ -143,12 +143,6 @@ static void bulk_insert_str(deflate_state *s, Pos startpos, uint32_t count) {
 #define CLEAR_HASH(s)                                                          \
   zmemzero((uint8_t *)s->head, (unsigned)(s->hash_size) * sizeof(*s->head));
 
-int ZEXPORT deflateInit_(z_streamp strm, int level, const char *version,
-                         int stream_size) {
-  return deflateInit2_(strm, level, Z_DEFLATED, MAX_WBITS, DEF_MEM_LEVEL,
-                       Z_DEFAULT_STRATEGY, version, stream_size);
-}
-
 int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
                           int memLevel, int strategy, const char *version,
                           int stream_size) {
@@ -257,62 +251,6 @@ static int deflateStateCheck(z_streamp strm) {
     return 1;
   return 0;
 }
-
-int ZEXPORT deflateSetDictionary(z_streamp strm, const uint8_t *dictionary,
-                                 uint32_t dictLength) {
-  deflate_state *s;
-  uint32_t str, n;
-  int wrap;
-  uint32_t avail;
-  z_const uint8_t *next;
-
-  if (deflateStateCheck(strm) || dictionary == Z_NULL)
-    return Z_STREAM_ERROR;
-  s = strm->state;
-  wrap = s->wrap;
-  if (wrap == 2 || (wrap == 1 && s->status != INIT_STATE) || s->lookahead)
-    return Z_STREAM_ERROR;
-
-  if (wrap == 1)
-    strm->adler = adler32(strm->adler, dictionary, dictLength);
-  s->wrap = 0;
-
-  if (dictLength >= s->w_size) {
-    if (wrap == 0) {
-      CLEAR_HASH(s);
-      s->strstart = 0;
-      s->block_start = 0L;
-      s->insert = 0;
-    }
-    dictionary += dictLength - s->w_size;
-    dictLength = s->w_size;
-  }
-
-  avail = strm->avail_in;
-  next = strm->next_in;
-  strm->avail_in = dictLength;
-  strm->next_in = (z_const uint8_t *)dictionary;
-  fill_window(s);
-  while (s->lookahead >= ACTUAL_MIN_MATCH) {
-    str = s->strstart;
-    n = s->lookahead - (ACTUAL_MIN_MATCH - 1);
-    bulk_insert_str(s, str, n);
-    s->strstart = str + n;
-    s->lookahead = ACTUAL_MIN_MATCH - 1;
-    fill_window(s);
-  }
-  s->strstart += s->lookahead;
-  s->block_start = (long)s->strstart;
-  s->insert = s->lookahead;
-  s->lookahead = 0;
-  s->match_length = s->prev_length = ACTUAL_MIN_MATCH - 1;
-  s->match_available = 0;
-  strm->next_in = next;
-  strm->avail_in = avail;
-  s->wrap = wrap;
-  return Z_OK;
-}
-
 int ZEXPORT deflateResetKeep(z_streamp strm) {
   deflate_state *s;
 
@@ -348,145 +286,6 @@ int ZEXPORT deflateReset(z_streamp strm) {
     lm_init(strm->state);
   return ret;
 }
-
-int ZEXPORT deflateSetHeader(z_streamp strm, gz_headerp head) {
-  if (deflateStateCheck(strm) || strm->state->wrap != 2)
-    return Z_STREAM_ERROR;
-  strm->state->gzhead = head;
-  return Z_OK;
-}
-
-int ZEXPORT deflatePending(z_streamp strm, unsigned *pending, int *bits) {
-  if (deflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  if (pending != Z_NULL)
-    *pending = strm->state->pending;
-  if (bits != Z_NULL)
-    *bits = strm->state->bi_valid;
-  return Z_OK;
-}
-
-int ZEXPORT deflatePrime(z_streamp strm, int bits, int value) {
-  deflate_state *s;
-  int put;
-
-  if (deflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  s = strm->state;
-  if (bits < 0 || bits > 16)
-    return Z_BUF_ERROR;
-  if ((uint8_t *)(s->sym_buf) < s->pending_out + ((Buf_size + 7) >> 3))
-    return Z_BUF_ERROR;
-  do {
-    put = Buf_size - s->bi_valid;
-    if (put > bits)
-      put = bits;
-    s->bi_buf |= (uint16_t)((value & ((1 << put) - 1)) << s->bi_valid);
-    s->bi_valid += put;
-    _tr_flush_bits(s);
-    value >>= put;
-    bits -= put;
-  } while (bits);
-  return Z_OK;
-}
-
-int ZEXPORT deflateParams(z_streamp strm, int level, int strategy) {
-  deflate_state *s;
-  compress_func func;
-
-  if (deflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  s = strm->state;
-
-  if (level == Z_DEFAULT_COMPRESSION)
-    level = 6;
-  if (level < 0 || level > 9 || strategy < 0 || strategy > Z_FIXED) {
-    return Z_STREAM_ERROR;
-  }
-  func = configuration_table[s->level].func;
-
-  if ((strategy != s->strategy || func != configuration_table[level].func) &&
-      s->last_flush != -2) {
-
-    int err = deflate(strm, Z_BLOCK);
-    if (err == Z_STREAM_ERROR)
-      return err;
-    if (strm->avail_in || (s->strstart - s->block_start) + s->lookahead)
-      return Z_BUF_ERROR;
-  }
-  if (s->level != level) {
-    s->level = level;
-    s->max_lazy_match = configuration_table[level].max_lazy;
-    s->good_match = configuration_table[level].good_length;
-    s->nice_match = configuration_table[level].nice_length;
-    s->max_chain_length = configuration_table[level].max_chain;
-  }
-  s->strategy = strategy;
-  return Z_OK;
-}
-
-int ZEXPORT deflateTune(z_streamp strm, int good_length, int max_lazy,
-                        int nice_length, int max_chain) {
-  deflate_state *s;
-
-  if (deflateStateCheck(strm))
-    return Z_STREAM_ERROR;
-  s = strm->state;
-  s->good_match = good_length;
-  s->max_lazy_match = max_lazy;
-  s->nice_match = nice_length;
-  s->max_chain_length = max_chain;
-  return Z_OK;
-}
-
-uint64_t ZEXPORT deflateBound(z_streamp strm, uint64_t sourceLen) {
-  deflate_state *s;
-  uint64_t complen, wraplen;
-  uint8_t *str;
-
-  complen = sourceLen + ((sourceLen + 7) >> 3) + ((sourceLen + 63) >> 6) + 5;
-
-  if (deflateStateCheck(strm))
-    return complen + 6;
-
-  s = strm->state;
-  switch (s->wrap) {
-  case 0:
-    wraplen = 0;
-    break;
-  case 1:
-    wraplen = 6 + (s->strstart ? 4 : 0);
-    break;
-  case 2:
-    wraplen = 18;
-    if (s->gzhead != Z_NULL) {
-      if (s->gzhead->extra != Z_NULL)
-        wraplen += 2 + s->gzhead->extra_len;
-      str = s->gzhead->name;
-      if (str != Z_NULL)
-        do {
-          wraplen++;
-        } while (*str++);
-      str = s->gzhead->comment;
-      if (str != Z_NULL)
-        do {
-          wraplen++;
-        } while (*str++);
-      if (s->gzhead->hcrc)
-        wraplen += 2;
-    }
-    break;
-  default:
-    wraplen = 6;
-  }
-
-  if (s->w_bits != 15 || s->hash_bits != 8 + 7)
-    return complen + wraplen;
-
-  return sourceLen + (sourceLen >> 12) + (sourceLen >> 14) + (sourceLen >> 25) +
-         13 - 6 + wraplen;
-}
-
 static void putShortMSB(deflate_state *s, uint32_t b) {
   put_byte(s, (uint8_t)(b >> 8));
   put_byte(s, (uint8_t)(b & 0xff));
@@ -805,53 +604,6 @@ int ZEXPORT deflateEnd(z_streamp strm) {
 
   return status == BUSY_STATE ? Z_DATA_ERROR : Z_OK;
 }
-
-int ZEXPORT deflateCopy(z_streamp dest, z_streamp source) {
-  deflate_state *ds;
-  deflate_state *ss;
-
-  if (deflateStateCheck(source) || dest == Z_NULL) {
-    return Z_STREAM_ERROR;
-  }
-
-  ss = source->state;
-
-  zmemcpy((voidpf)dest, (voidpf)source, sizeof(z_stream));
-
-  ds = (deflate_state *)ZALLOC(dest, 1, sizeof(deflate_state));
-  if (ds == Z_NULL)
-    return Z_MEM_ERROR;
-  dest->state = (struct internal_state *)ds;
-  zmemcpy((voidpf)ds, (voidpf)ss, sizeof(deflate_state));
-  ds->strm = dest;
-
-  ds->window = (uint8_t *)ZALLOC(dest, ds->w_size, 2 * sizeof(uint8_t));
-  ds->prev = (Pos *)ZALLOC(dest, ds->w_size, sizeof(Pos));
-  ds->head = (Pos *)ZALLOC(dest, ds->hash_size, sizeof(Pos));
-  ds->pending_buf =
-      (uint8_t *)ZALLOC(dest, ds->lit_bufsize, sizeof(uint16_t) + 2);
-
-  if (ds->window == Z_NULL || ds->prev == Z_NULL || ds->head == Z_NULL ||
-      ds->pending_buf == Z_NULL) {
-    deflateEnd(dest);
-    return Z_MEM_ERROR;
-  }
-
-  zmemcpy(ds->window, ss->window, ds->w_size * 2 * sizeof(uint8_t));
-  zmemcpy((voidpf)ds->prev, (voidpf)ss->prev, ds->w_size * sizeof(Pos));
-  zmemcpy((voidpf)ds->head, (voidpf)ss->head, ds->hash_size * sizeof(Pos));
-  zmemcpy(ds->pending_buf, ss->pending_buf, (uint32_t)ds->pending_buf_size);
-
-  ds->pending_out = ds->pending_buf + (ss->pending_out - ss->pending_buf);
-  ds->sym_buf = ds->pending_buf + ds->lit_bufsize;
-
-  ds->l_desc.dyn_tree = ds->dyn_ltree;
-  ds->d_desc.dyn_tree = ds->dyn_dtree;
-  ds->bl_desc.dyn_tree = ds->bl_tree;
-
-  return Z_OK;
-}
-
 static int read_buf(z_streamp strm, uint8_t *buf, uint32_t size) {
   uint32_t len = strm->avail_in;
 

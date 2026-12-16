@@ -13,40 +13,6 @@
 local void gz_reset(gz_statep);
 local gzFile gz_open(const void *, int, const char *);
 
-#if defined UNDER_CE
-
-char ZLIB_INTERNAL *gz_strwinerror(DWORD error) {
-  static char buf[1024];
-
-  wchar_t *msgbuf;
-  DWORD lasterr = GetLastError();
-  DWORD chars =
-      FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_ALLOCATE_BUFFER,
-                    NULL, error, 0, (LPVOID)&msgbuf, 0, NULL);
-  if (chars != 0) {
-
-    if (chars >= 2 && msgbuf[chars - 2] == '\r' && msgbuf[chars - 1] == '\n') {
-      chars -= 2;
-      msgbuf[chars] = 0;
-    }
-
-    if (chars > sizeof(buf) - 1) {
-      chars = sizeof(buf) - 1;
-      msgbuf[chars] = 0;
-    }
-
-    wcstombs(buf, msgbuf, chars + 1);
-    LocalFree(msgbuf);
-  } else {
-    sprintf(buf, "unknown win32 error (%ld)", error);
-  }
-
-  SetLastError(lasterr);
-  return buf;
-}
-
-#endif
-
 static void gz_reset(gz_statep state) {
   state->x.have = 0;
   if (state->mode == GZ_READ) {
@@ -150,29 +116,14 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
     state->direct = 1;
   }
 
-#ifdef _WIN32
-  if (fd == -2) {
-    len = wcstombs(NULL, (const wchar_t *)path, 0);
-    if (len == (z_size_t)-1)
-      len = 0;
-  } else
-#endif
-    len = strlen((const char *)path);
+  len = strlen((const char *)path);
   state->path = (char *)malloc(len + 1);
   if (state->path == NULL) {
     free(state);
     return NULL;
   }
-#ifdef _WIN32
-  if (fd == -2)
-    if (len)
-      wcstombs(state->path, (const wchar_t *)path, len + 1);
-    else
-      *(state->path) = 0;
-  else
-#endif
 #if !defined(NO_snprintf) && !defined(NO_vsnprintf)
-    (void)snprintf(state->path, len + 1, "%s", (const char *)path);
+  (void)snprintf(state->path, len + 1, "%s", (const char *)path);
 #else
   strcpy(state->path, path);
 #endif
@@ -195,13 +146,7 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
 #endif
               (state->mode == GZ_WRITE ? O_TRUNC : O_APPEND)));
 
-  state->fd = fd > -1
-                  ? fd
-                  : (
-#ifdef _WIN32
-                        fd == -2 ? _wopen((const wchar_t *)path, oflag, 0666) :
-#endif
-                                 open((const char *)path, oflag, 0666));
+  state->fd = fd > -1 ? fd : open((const char *)path, oflag, 0666);
   if (state->fd == -1) {
     free(state->path);
     free(state);
@@ -231,156 +176,6 @@ gzFile ZEXPORT gzopen64(const char *path, const char *mode) {
   return gz_open(path, -1, mode);
 }
 
-gzFile ZEXPORT gzdopen(int fd, const char *mode) {
-  char *path;
-  gzFile gz;
-
-  if (fd == -1 || (path = (char *)malloc(7 + 3 * sizeof(int))) == NULL)
-    return NULL;
-#if !defined(NO_snprintf) && !defined(NO_vsnprintf)
-  (void)snprintf(path, 7 + 3 * sizeof(int), "<fd:%d>", fd);
-#else
-  sprintf(path, "<fd:%d>", fd);
-#endif
-  gz = gz_open(path, fd, mode);
-  free(path);
-  return gz;
-}
-
-#ifdef _WIN32
-gzFile ZEXPORT gzopen_w(const wchar_t *path, const char *mode) {
-  return gz_open(path, -2, mode);
-}
-#endif
-
-int ZEXPORT gzbuffer(gzFile file, unsigned size) {
-  gz_statep state;
-
-  if (file == NULL)
-    return -1;
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ && state->mode != GZ_WRITE)
-    return -1;
-
-  if (state->size != 0)
-    return -1;
-
-  if ((size << 1) < size)
-    return -1;
-  if (size < 8)
-    size = 8;
-  state->want = size;
-  return 0;
-}
-
-int ZEXPORT gzrewind(gzFile file) {
-  gz_statep state;
-
-  if (file == NULL)
-    return -1;
-  state = (gz_statep)file;
-
-  if (state->mode != GZ_READ ||
-      (state->err != Z_OK && state->err != Z_BUF_ERROR))
-    return -1;
-
-  if (LSEEK(state->fd, state->start, SEEK_SET) == -1)
-    return -1;
-  gz_reset(state);
-  return 0;
-}
-
-z_off64_t ZEXPORT gzseek64(gzFile file, z_off64_t offset, int whence) {
-  unsigned n;
-  z_off64_t ret;
-  gz_statep state;
-
-  if (file == NULL)
-    return -1;
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ && state->mode != GZ_WRITE)
-    return -1;
-
-  if (state->err != Z_OK && state->err != Z_BUF_ERROR)
-    return -1;
-
-  if (whence != SEEK_SET && whence != SEEK_CUR)
-    return -1;
-
-  if (whence == SEEK_SET)
-    offset -= state->x.pos;
-  else if (state->seek)
-    offset += state->skip;
-  state->seek = 0;
-
-  if (state->mode == GZ_READ && state->how == COPY &&
-      state->x.pos + offset >= 0) {
-    ret = LSEEK(state->fd, offset - (z_off64_t)state->x.have, SEEK_CUR);
-    if (ret == -1)
-      return -1;
-    state->x.have = 0;
-    state->eof = 0;
-    state->past = 0;
-    state->seek = 0;
-    gz_error(state, Z_OK, NULL);
-    state->strm.avail_in = 0;
-    state->x.pos += offset;
-    return state->x.pos;
-  }
-
-  if (offset < 0) {
-    if (state->mode != GZ_READ)
-      return -1;
-    offset += state->x.pos;
-    if (offset < 0)
-      return -1;
-    if (gzrewind(file) == -1)
-      return -1;
-  }
-
-  if (state->mode == GZ_READ) {
-    n = GT_OFF(state->x.have) || (z_off64_t)state->x.have > offset
-            ? (unsigned)offset
-            : state->x.have;
-    state->x.have -= n;
-    state->x.next += n;
-    state->x.pos += n;
-    offset -= n;
-  }
-
-  if (offset) {
-    state->seek = 1;
-    state->skip = offset;
-  }
-  return state->x.pos + offset;
-}
-
-z_off_t ZEXPORT gzseek(gzFile file, z_off_t offset, int whence) {
-  z_off64_t ret;
-
-  ret = gzseek64(file, (z_off64_t)offset, whence);
-  return ret == (z_off_t)ret ? (z_off_t)ret : -1;
-}
-
-z_off64_t ZEXPORT gztell64(gzFile file) {
-  gz_statep state;
-
-  if (file == NULL)
-    return -1;
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ && state->mode != GZ_WRITE)
-    return -1;
-
-  return state->x.pos + (state->seek ? state->skip : 0);
-}
-
-z_off_t ZEXPORT gztell(gzFile file) {
-  z_off64_t ret;
-
-  ret = gztell64(file);
-  return ret == (z_off_t)ret ? (z_off_t)ret : -1;
-}
-
 z_off64_t ZEXPORT gzoffset64(gzFile file) {
   z_off64_t offset;
   gz_statep state;
@@ -406,18 +201,6 @@ z_off_t ZEXPORT gzoffset(gzFile file) {
   return ret == (z_off_t)ret ? (z_off_t)ret : -1;
 }
 
-int ZEXPORT gzeof(gzFile file) {
-  gz_statep state;
-
-  if (file == NULL)
-    return 0;
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ && state->mode != GZ_WRITE)
-    return 0;
-
-  return state->mode == GZ_READ ? state->past : 0;
-}
-
 const char *ZEXPORT gzerror(gzFile file, int *errnum) {
   gz_statep state;
 
@@ -432,23 +215,6 @@ const char *ZEXPORT gzerror(gzFile file, int *errnum) {
   return state->err == Z_MEM_ERROR ? "out of memory"
                                    : (state->msg == NULL ? "" : state->msg);
 }
-
-void ZEXPORT gzclearerr(gzFile file) {
-  gz_statep state;
-
-  if (file == NULL)
-    return;
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ && state->mode != GZ_WRITE)
-    return;
-
-  if (state->mode == GZ_READ) {
-    state->eof = 0;
-    state->past = 0;
-  }
-  gz_error(state, Z_OK, NULL);
-}
-
 void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
 
   if (state->msg != NULL) {
