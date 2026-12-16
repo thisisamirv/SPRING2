@@ -6,6 +6,10 @@
 #include "logger.hpp"
 #include "mm_file.hpp"
 #include "search.hpp"
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <vector>
 
 namespace pthash {
 
@@ -31,9 +35,6 @@ struct external_memory_builder_single_phf {
     if (m_pilots_filename != "")
       std::remove(m_pilots_filename.c_str());
     m_pilots_filename = "";
-    if (m_free_slots_filename != "")
-      std::remove(m_free_slots_filename.c_str());
-    m_free_slots_filename = "";
   }
 
   template <typename Iterator>
@@ -176,19 +177,6 @@ struct external_memory_builder_single_phf {
         tfm.remove_all_merge_files();
       }
 
-      if (config.minimal and num_keys < table_size) {
-
-        buffered_file_t<uint64_t> writer(tfm.get_free_slots_filename(),
-                                         ram - bitmap_taken_bytes);
-        bits::bit_vector taken;
-        taken_bvb.build(taken);
-        fill_free_slots(taken, num_keys, writer, table_size);
-        writer.close();
-        if (m_free_slots_filename != "")
-          std::remove(m_free_slots_filename.c_str());
-        m_free_slots_filename = tfm.get_free_slots_filename();
-      }
-
       auto stop = clock_type::now();
       time.searching_microseconds = to_microseconds(stop - start);
       if (config.verbose) {
@@ -220,10 +208,6 @@ struct external_memory_builder_single_phf {
     return mm::file_source<uint64_t>(m_pilots_filename);
   }
 
-  [[nodiscard]] mm::file_source<uint64_t> free_slots() const {
-    return mm::file_source<uint64_t>(m_free_slots_filename);
-  }
-
 private:
   uint64_t m_seed = 0;
   uint64_t m_num_keys = 0;
@@ -233,7 +217,6 @@ private:
   Bucketer m_bucketer;
 
   std::string m_pilots_filename;
-  std::string m_free_slots_filename;
 
   template <typename T> struct buffer_t {
     buffer_t(uint64_t ram) : m_buffer_capacity(ram / sizeof(T)) {
@@ -680,14 +663,6 @@ private:
       std::stringstream filename;
       filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
                << ".pilots"
-               << ".bin";
-      return filename.str();
-    }
-
-    [[nodiscard]] std::string get_free_slots_filename() const {
-      std::stringstream filename;
-      filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
-               << ".free_slots"
                << ".bin";
       return filename.str();
     }

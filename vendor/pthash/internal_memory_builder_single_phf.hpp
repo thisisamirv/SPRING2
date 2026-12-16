@@ -116,13 +116,6 @@ struct internal_memory_builder_single_phf {
       pilots_wrapper_t pilots_wrapper(m_pilots);
       search(m_num_keys, m_num_buckets, num_non_empty_buckets, config,
              buckets_iterator, taken_bvb, pilots_wrapper);
-      taken_bvb.build(m_taken);
-      if (config.minimal) {
-        m_free_slots.clear();
-        assert(m_taken.num_bits() >= num_keys);
-        m_free_slots.reserve(m_taken.num_bits() - num_keys);
-        fill_free_slots(m_taken, num_keys, m_free_slots, table_size);
-      }
     }
     time.searching_microseconds = to_microseconds(clock_type::now() - start);
     if (config.verbose) {
@@ -149,62 +142,7 @@ struct internal_memory_builder_single_phf {
 
   [[nodiscard]] std::vector<uint64_t> const &pilots() const { return m_pilots; }
 
-  [[nodiscard]] bits::bit_vector const &taken() const { return m_taken; }
-
-  [[nodiscard]] std::vector<uint64_t> const &free_slots() const {
-    return m_free_slots;
-  }
-
-  void swap(internal_memory_builder_single_phf &other) noexcept {
-    std::swap(m_seed, other.m_seed);
-    std::swap(m_num_keys, other.m_num_keys);
-    std::swap(m_num_buckets, other.m_num_buckets);
-    std::swap(m_table_size, other.m_table_size);
-    m_bucketer.swap(other.m_bucketer);
-    m_pilots.swap(other.m_pilots);
-    m_free_slots.swap(other.m_free_slots);
-  }
-
-  template <typename Visitor> void visit(Visitor &visitor) const {
-    visit_impl(visitor, *this);
-  }
-
-  template <typename Visitor> void visit(Visitor &visitor) {
-    visit_impl(visitor, *this);
-  }
-
-  static uint64_t
-  estimate_num_bytes_for_construction(const uint64_t num_keys,
-                                      build_configuration const &config) {
-    uint64_t table_size = static_cast<double>(num_keys) / config.alpha;
-    const uint64_t num_buckets =
-        (config.num_buckets == constants::invalid_num_buckets)
-            ? compute_num_buckets(num_keys, config.lambda)
-            : config.num_buckets;
-
-    uint64_t num_bytes_for_map = num_keys * sizeof(bucket_payload_pair) +
-                                 (num_keys + num_buckets) * sizeof(uint64_t);
-
-    uint64_t num_bytes_for_search =
-        num_buckets * sizeof(uint64_t) + num_buckets * sizeof(uint64_t) +
-        (config.minimal ? (table_size - num_keys) * sizeof(uint64_t) : 0) +
-        num_keys * sizeof(uint64_t) + table_size / 8;
-
-    return std::max<uint64_t>(num_bytes_for_map, num_bytes_for_search);
-  }
-
 private:
-  template <typename Visitor, typename T>
-  static void visit_impl(Visitor &visitor, T &&t) {
-    visitor.visit(std::forward<T>(t).m_seed);
-    visitor.visit(std::forward<T>(t).m_num_keys);
-    visitor.visit(std::forward<T>(t).m_num_buckets);
-    visitor.visit(std::forward<T>(t).m_table_size);
-    visitor.visit(std::forward<T>(t).m_bucketer);
-    visitor.visit(std::forward<T>(t).m_pilots);
-    visitor.visit(std::forward<T>(t).m_free_slots);
-  }
-
   uint64_t m_seed = constants::invalid_seed;
   uint64_t m_num_keys = 0;
   uint64_t m_num_buckets = 0;
@@ -212,9 +150,7 @@ private:
 
   Bucketer m_bucketer;
 
-  bits::bit_vector m_taken;
   std::vector<uint64_t> m_pilots;
-  std::vector<uint64_t> m_free_slots;
 
   template <typename RandomAccessIterator> struct hash_generator {
     hash_generator(RandomAccessIterator keys, uint64_t seed)

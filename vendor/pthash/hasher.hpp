@@ -1,9 +1,13 @@
 ﻿#ifndef PTHASH_UTILS_HASHER_HPP
 #define PTHASH_UTILS_HASHER_HPP
 
+/* SPRING2: only xxhash_64 over uint64_t keys is used. */
+
+#include <cstdint>
 #include <stdexcept>
-#include <string>
-#include <xxh3.h>
+
+#define XXH_INLINE_ALL
+#include "xxhash.h"
 
 namespace pthash {
 
@@ -42,51 +46,11 @@ private:
   uint64_t m_hash;
 };
 
-struct hash128 {
-  hash128() = default;
-  hash128(XXH128_hash_t xxhash)
-      : m_first(xxhash.high64), m_second(xxhash.low64) {}
-  hash128(uint64_t first, uint64_t second) : m_first(first), m_second(second) {}
-
-  [[nodiscard]] uint64_t first() const { return m_first; }
-
-  [[nodiscard]] uint64_t second() const { return m_second; }
-
-  [[nodiscard]] uint64_t mix() const { return m_first ^ m_second; }
-
-private:
-  uint64_t m_first, m_second;
-};
-
 struct xxhash_64 {
   typedef hash64 hash_type;
 
-  static hash64 hash(uint8_t const *begin, uint8_t const *end, uint64_t seed) {
-    return XXH64(begin, end - begin, seed);
-  }
-
-  static hash64 hash(std::string const &val, uint64_t seed) {
-    return XXH64(val.data(), val.size(), seed);
-  }
-
   static hash64 hash(uint64_t const &val, uint64_t seed) {
     return XXH64(&val, sizeof(val), seed);
-  }
-};
-
-struct xxhash_128 {
-  typedef hash128 hash_type;
-
-  static hash128 hash(uint8_t const *begin, uint8_t const *end, uint64_t seed) {
-    return XXH128(begin, end - begin, seed);
-  }
-
-  static hash128 hash(std::string const &val, uint64_t seed) {
-    return XXH128(val.data(), val.size(), seed);
-  }
-
-  static hash128 hash(uint64_t const &val, uint64_t seed) {
-    return XXH128(&val, sizeof(val), seed);
   }
 };
 

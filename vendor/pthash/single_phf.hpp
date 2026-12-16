@@ -1,9 +1,10 @@
 ﻿#ifndef PTHASH_SINGLE_PHF_HPP
 #define PTHASH_SINGLE_PHF_HPP
 
+/* SPRING2: single_phf with Minimal=false (no free-slot / elias-fano mapper). */
+
 #include "builders_util.hpp"
-#include "dense_encoders.hpp"
-#include "elias_fano.hpp"
+#include "encoders.hpp"
 #include "external_memory_builder_single_phf.hpp"
 #include "internal_memory_builder_single_phf.hpp"
 
@@ -11,9 +12,8 @@ namespace pthash {
 
 template <typename Hasher, typename Bucketer, typename Encoder, bool Minimal>
 struct single_phf {
-  static_assert(!std::is_base_of_v<dense_encoder, Encoder>,
-                "Dense encoders are only valid for dense_partitioned_phf. "
-                "Select another encoder.");
+  static_assert(!Minimal, "SPRING2 pthash carve keeps Minimal=false only "
+                          "(free-slot elias-fano mapper removed).");
   typedef Encoder encoder_type;
   static constexpr bool minimal = Minimal;
 
@@ -51,11 +51,6 @@ struct single_phf {
     m_table_size = builder.table_size();
     m_bucketer = builder.bucketer();
     m_pilots.encode(builder.pilots().data(), m_bucketer.num_buckets());
-    if (Minimal and m_num_keys < m_table_size) {
-      assert(builder.free_slots().size() == m_table_size - m_num_keys);
-      m_free_slots.encode(builder.free_slots().begin(),
-                          m_table_size - m_num_keys);
-    }
     auto stop = clock_type::now();
 
     return to_microseconds(stop - start);
@@ -70,53 +65,12 @@ struct single_phf {
     const uint64_t bucket = m_bucketer.bucket(hash.first());
     const uint64_t pilot = m_pilots.access(bucket);
     const uint64_t hashed_pilot = mix(pilot);
-    uint64_t p = remap128(mix(hash.second() ^ hashed_pilot), m_table_size);
-    if constexpr (Minimal) {
-      if (PTHASH_LIKELY(p < num_keys()))
-        return p;
-      return m_free_slots.access(p - num_keys());
-    }
-    return p;
+    return remap128(mix(hash.second() ^ hashed_pilot), m_table_size);
   }
-
-  [[nodiscard]] uint64_t num_bits_for_pilots() const {
-    return 8 * (sizeof(m_seed) + sizeof(m_num_keys) + sizeof(m_table_size)) +
-           m_pilots.num_bits();
-  }
-
-  [[nodiscard]] uint64_t num_bits_for_mapper() const {
-    return m_bucketer.num_bits() + m_free_slots.num_bytes() * 8;
-  }
-
-  [[nodiscard]] uint64_t num_bits() const {
-    return num_bits_for_pilots() + num_bits_for_mapper();
-  }
-
-  [[nodiscard]] uint64_t num_keys() const { return m_num_keys; }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
-  [[nodiscard]] uint64_t seed() const { return m_seed; }
-
-  template <typename Visitor> void visit(Visitor &visitor) const {
-    visit_impl(visitor, *this);
-  }
-
-  template <typename Visitor> void visit(Visitor &visitor) {
-    visit_impl(visitor, *this);
-  }
-
 private:
-  template <typename Visitor, typename T>
-  static void visit_impl(Visitor &visitor, T &&t) {
-    visitor.visit(std::forward<T>(t).m_seed);
-    visitor.visit(std::forward<T>(t).m_num_keys);
-    visitor.visit(std::forward<T>(t).m_table_size);
-    visitor.visit(std::forward<T>(t).m_bucketer);
-    visitor.visit(std::forward<T>(t).m_pilots);
-    visitor.visit(std::forward<T>(t).m_free_slots);
-  }
-
   static build_configuration
   set_build_configuration(build_configuration const &config) {
     build_configuration build_config = config;
@@ -135,7 +89,6 @@ private:
   uint64_t m_table_size;
   Bucketer m_bucketer;
   Encoder m_pilots;
-  bits::elias_fano<false, false> m_free_slots;
 };
 
 } // namespace pthash

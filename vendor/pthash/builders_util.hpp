@@ -1,13 +1,17 @@
 ﻿#ifndef PTHASH_BUILDERS_UTIL_HPP
 #define PTHASH_BUILDERS_UTIL_HPP
 
-#include <cmath>
-#include <iostream>
-#include <numeric>
-#include <unordered_map>
+/* SPRING2: builder helpers for single_phf (Minimal=false). */
 
 #include "logger.hpp"
 #include "pthash_util.hpp"
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace pthash {
 
@@ -21,11 +25,6 @@ typedef uint8_t bucket_size_type;
 
 constexpr bucket_size_type MAX_BUCKET_SIZE =
     (1ULL << 8 * sizeof(bucket_size_type)) - 1;
-
-static inline std::string get_tmp_builder_filename(std::string const &dir_name,
-                                                   uint64_t id) {
-  return dir_name + "/pthash.temp." + std::to_string(id) + ".builder";
-}
 
 struct build_timings {
   uint64_t partitioning_microseconds = 0;
@@ -50,65 +49,10 @@ struct build_configuration {
   bool verbose = true;
 };
 
-static inline uint64_t
-compute_avg_partition_size(const uint64_t num_keys,
-                           build_configuration const &config) {
-  uint64_t avg_partition_size = config.avg_partition_size;
-  if (config.dense_partitioning)
-    return avg_partition_size;
-  if (avg_partition_size < constants::min_partition_size) {
-    if (config.verbose) {
-      std::cout << "Warning: avg_partition_size too small; defaulting to "
-                << constants::min_partition_size << std::endl;
-    }
-    avg_partition_size = constants::min_partition_size;
-  }
-  if (num_keys < avg_partition_size) {
-    if (config.verbose) {
-      std::cout << "Warning: avg_partition_size too large for " << num_keys
-                << " keys; defaulting to " << num_keys << std::endl;
-    }
-    avg_partition_size = num_keys;
-  }
-  return avg_partition_size;
-}
-
 static inline uint64_t compute_num_buckets(const uint64_t num_keys,
                                            const double avg_bucket_size) {
   assert(avg_bucket_size != 0.0);
   return std::ceil(static_cast<double>(num_keys) / avg_bucket_size);
-}
-
-static inline uint64_t compute_num_partitions(const uint64_t num_keys,
-                                              const double avg_partition_size) {
-  assert(avg_partition_size > 0);
-  return std::ceil(static_cast<double>(num_keys) / avg_partition_size);
-}
-
-static uint64_t max_partition_size_estimate(const uint64_t avg_partition_size,
-                                            const uint64_t num_partitions) {
-  assert(avg_partition_size > 0);
-  return avg_partition_size +
-         sqrt(2.0 * avg_partition_size * log(num_partitions));
-}
-
-static inline uint64_t find_avg_partition_size(const uint64_t n) {
-  const uint64_t c = constants::table_size_per_partition;
-  if (n < c)
-    throw std::runtime_error(
-        "n is too small for --dense; does not use this option");
-  static_assert(c > 500);
-  const uint64_t a_initial_guess = c - 500;
-  const double eps = 0.5;
-  uint64_t a_sol = 0;
-  for (uint64_t a = a_initial_guess; a != c; ++a) {
-    if (max_partition_size_estimate(a, compute_num_partitions(n, a)) + eps >=
-        c) {
-      a_sol = a;
-      break;
-    }
-  }
-  return a_sol;
 }
 
 struct seed_runtime_error : public std::runtime_error {
@@ -277,88 +221,6 @@ void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger,
   } else {
     merge_multiple_blocks(pairs_blocks, merger, verbose);
   }
-}
-
-template <typename Taken, typename FreeSlots>
-void fill_free_slots(Taken const &taken, const uint64_t num_keys,
-                     FreeSlots &free_slots, const uint64_t table_size) {
-  if (table_size <= num_keys)
-    return;
-
-  uint64_t next_used_slot = num_keys;
-  uint64_t last_free_slot = 0, last_valid_free_slot = 0;
-
-  auto last_free_slot_iter = taken.get_iterator_at(last_free_slot);
-  auto next_used_slot_iter = taken.get_iterator_at(next_used_slot);
-
-  while (true) {
-
-    while (last_free_slot < num_keys && *last_free_slot_iter) {
-      ++last_free_slot;
-      ++last_free_slot_iter;
-    }
-
-    if (last_free_slot == num_keys)
-      break;
-
-    assert(next_used_slot < table_size);
-    while (!*next_used_slot_iter) {
-      free_slots.emplace_back(last_free_slot);
-      ++next_used_slot;
-      ++next_used_slot_iter;
-    }
-    assert(next_used_slot < table_size);
-
-    free_slots.emplace_back(last_free_slot);
-    last_valid_free_slot = last_free_slot;
-    ++next_used_slot;
-    ++last_free_slot;
-    ++last_free_slot_iter;
-    ++next_used_slot_iter;
-  }
-
-  while (next_used_slot != table_size) {
-    free_slots.emplace_back(last_valid_free_slot);
-    ++next_used_slot;
-  }
-  assert(next_used_slot == table_size);
-}
-
-template <typename RandomAccessIterator, typename Hasher>
-struct hash_generator {
-  hash_generator(RandomAccessIterator keys, uint64_t seed)
-      : m_iterator(keys), m_seed(seed) {}
-
-  auto operator*() { return Hasher::hash(*m_iterator, m_seed); }
-
-  void operator++() { ++m_iterator; }
-
-  hash_generator operator+(uint64_t offset) const {
-    return hash_generator(m_iterator + offset, m_seed);
-  }
-
-private:
-  RandomAccessIterator m_iterator;
-  uint64_t m_seed;
-};
-
-inline double compute_empirical_entropy(std::vector<uint64_t> const &values) {
-  if (values.empty())
-    return 0.0;
-  std::unordered_map<uint64_t, uint64_t> frequency_map;
-
-  for (auto v : values) {
-
-    frequency_map[v]++;
-  }
-
-  double entropy = 0.0;
-  const uint64_t total_count = values.size();
-  for (auto p : frequency_map) {
-    double probability = static_cast<double>(p.second) / total_count;
-    entropy -= probability * log2(probability);
-  }
-  return entropy;
 }
 
 } // namespace pthash

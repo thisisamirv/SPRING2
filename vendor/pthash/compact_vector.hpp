@@ -1,103 +1,31 @@
 ﻿#ifndef PTHASH_EXTERNAL_BITS_COMPACT_VECTOR_HPP
 #define PTHASH_EXTERNAL_BITS_COMPACT_VECTOR_HPP
 
-#include <cmath>
-#include <cstring>
-#include <iterator>
-#include <vector>
+/* SPRING2: compact_vector slimmed to pilot encode/access. */
 
 #include "essentials.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace bits {
 
 struct compact_vector {
-  template <typename Vec> struct enumerator {
-    using iterator_category = std::random_access_iterator_tag;
-
-    enumerator()
-        : m_i(0), m_cur_val(0), m_cur_block(0), m_cur_shift(0), m_vec(nullptr) {
-    }
-
-    enumerator(Vec const *vec, uint64_t i)
-        : m_i(i), m_cur_val(0), m_cur_block((i * vec->m_width) >> 6),
-          m_cur_shift((i * vec->m_width) & 63), m_vec(vec) {
-      if (i >= m_vec->size())
-        return;
-      read();
-    }
-
-    uint64_t operator*() const { return m_cur_val; }
-
-    enumerator &operator++() {
-      ++m_i;
-      read();
-      return *this;
-    }
-
-    enumerator &operator--() {
-      --m_i;
-      enumerator copy(m_vec, m_i);
-      *this = copy;
-      return *this;
-    }
-
-    enumerator operator+(uint64_t jump) {
-      enumerator copy(m_vec, m_i + jump);
-      return copy;
-    }
-
-    enumerator operator-(uint64_t jump) {
-      assert(m_i >= jump);
-      enumerator copy(m_vec, m_i - jump);
-      return copy;
-    }
-
-    bool operator==(enumerator const &other) const { return m_i == other.m_i; }
-    bool operator!=(enumerator const &other) const { return !(*this == other); }
-
-  private:
-    uint64_t m_i;
-    uint64_t m_cur_val;
-    uint64_t m_cur_block;
-    int64_t m_cur_shift;
-    Vec const *m_vec;
-
-    void read() {
-      if (m_cur_shift + m_vec->m_width <= 64) {
-        m_cur_val = m_vec->m_data[m_cur_block] >> m_cur_shift & m_vec->m_mask;
-      } else {
-        uint64_t res_shift = 64 - m_cur_shift;
-        m_cur_val =
-            (m_vec->m_data[m_cur_block] >> m_cur_shift) |
-            (m_vec->m_data[m_cur_block + 1] << res_shift & m_vec->m_mask);
-        ++m_cur_block;
-        m_cur_shift = -res_shift;
-      }
-
-      m_cur_shift += m_vec->m_width;
-
-      if (m_cur_shift == 64) {
-        m_cur_shift = 0;
-        ++m_cur_block;
-      }
-    }
-  };
-
   struct builder {
     builder() = default;
 
-    builder(uint64_t n, uint64_t w) : builder() { resize(n, w); }
+    builder(uint64_t n, uint64_t w) { resize(n, w); }
 
     void resize(uint64_t n, uint64_t w) {
       m_size = n;
       m_width = w;
       m_mask = -(w == 64) | ((uint64_t(1) << w) - 1);
-      m_back = 0;
-      m_cur_block = 0;
-      m_cur_shift = 0;
-      m_data.resize(
-
-          essentials::words_for(m_size * m_width) + 1, 0);
+      m_data.resize(essentials::words_for(m_size * m_width) + 1, 0);
     }
 
     template <typename Iterator>
@@ -116,8 +44,6 @@ struct compact_vector {
     void set(uint64_t i, uint64_t v) {
       assert(m_width != 0);
       assert(i < m_size);
-      if (i == m_size - 1)
-        m_back = v;
 
       uint64_t pos = i * m_width;
       uint64_t block = pos >> 6;
@@ -133,60 +59,6 @@ struct compact_vector {
       }
     }
 
-    void push_back(uint64_t v) {
-      assert(m_width != 0);
-      m_back = v;
-      m_data[m_cur_block] &= ~(m_mask << m_cur_shift);
-      m_data[m_cur_block] |= v << m_cur_shift;
-
-      uint64_t res_shift = 64 - m_cur_shift;
-      if (res_shift < m_width) {
-        ++m_cur_block;
-        m_data[m_cur_block] &= ~(m_mask >> res_shift);
-        m_data[m_cur_block] |= v >> res_shift;
-        m_cur_shift = -res_shift;
-      }
-
-      m_cur_shift += m_width;
-
-      if (m_cur_shift == 64) {
-        m_cur_shift = 0;
-        ++m_cur_block;
-      }
-    }
-
-    void reduce_width_by(uint64_t n) {
-      assert(m_width > n);
-
-      const uint64_t old_width = m_width;
-      const uint64_t old_mask = m_mask;
-      m_width -= n;
-      m_mask = -(m_width == 64) | ((uint64_t(1) << m_width) - 1);
-
-      for (uint64_t i = 0, pos = 0; i < m_size; ++i, pos += old_width) {
-
-        uint64_t block = pos >> 6;
-        uint64_t shift = pos & 63;
-        uint64_t old_elem =
-            shift + old_width <= 64
-                ? m_data[block] >> shift & old_mask
-                : (m_data[block] >> shift) |
-                      (m_data[block + 1] << (64 - shift) & old_mask);
-        uint64_t new_elem = old_elem & m_mask;
-        set(i, new_elem);
-      }
-
-      m_data.resize(essentials::words_for(m_size * m_width) + 1, 0);
-    }
-
-    friend struct enumerator<builder>;
-
-    typedef enumerator<builder> iterator;
-    [[nodiscard]] iterator get_iterator_at(uint64_t pos) const {
-      return iterator(this, pos);
-    }
-    [[nodiscard]] iterator begin() const { return get_iterator_at(0); }
-
     void build(compact_vector &cv) {
       cv.m_size = m_size;
       cv.m_width = m_width;
@@ -199,24 +71,13 @@ struct compact_vector {
       std::swap(m_size, other.m_size);
       std::swap(m_width, other.m_width);
       std::swap(m_mask, other.m_mask);
-      std::swap(m_back, other.m_back);
-      std::swap(m_cur_block, other.m_cur_block);
-      std::swap(m_cur_shift, other.m_cur_shift);
       m_data.swap(other.m_data);
     }
-
-    [[nodiscard]] uint64_t back() const { return m_back; }
-    [[nodiscard]] uint64_t size() const { return m_size; }
-    [[nodiscard]] uint64_t width() const { return m_width; }
-    [[nodiscard]] std::vector<uint64_t> const &data() const { return m_data; }
 
   private:
     uint64_t m_size = 0;
     uint64_t m_width = 0;
     uint64_t m_mask = 0;
-    uint64_t m_back = 0;
-    uint64_t m_cur_block = 0;
-    int64_t m_cur_shift = 0;
     std::vector<uint64_t> m_data;
   };
 
@@ -235,17 +96,6 @@ struct compact_vector {
     builder.build(*this);
   }
 
-  [[nodiscard]] uint64_t operator[](uint64_t i) const {
-    assert(i < size());
-    uint64_t pos = i * m_width;
-    uint64_t block = pos >> 6;
-    uint64_t shift = pos & 63;
-    return shift + m_width <= 64
-               ? m_data[block] >> shift & m_mask
-               : (m_data[block] >> shift) |
-                     (m_data[block + 1] << (64 - shift) & m_mask);
-  }
-
   [[nodiscard]] uint64_t access(uint64_t i) const {
     assert(i < size());
     uint64_t pos = i * m_width;
@@ -255,52 +105,18 @@ struct compact_vector {
     return (word >> (pos & 7)) & m_mask;
   }
 
-  [[nodiscard]] uint64_t back() const { return operator[](size() - 1); }
   [[nodiscard]] uint64_t size() const { return m_size; }
-  [[nodiscard]] uint64_t width() const { return m_width; }
-  [[nodiscard]] essentials::owning_span<uint64_t> const &data() const {
-    return m_data;
-  }
-
-  typedef enumerator<compact_vector> iterator;
-  [[nodiscard]] iterator get_iterator_at(uint64_t pos) const {
-    return iterator(this, pos);
-  }
-  [[nodiscard]] iterator begin() const { return get_iterator_at(0); }
 
   [[nodiscard]] uint64_t num_bytes() const {
     return sizeof(m_size) + sizeof(m_width) + sizeof(m_mask) +
            essentials::vec_bytes(m_data);
   }
 
-  void swap(compact_vector &other) noexcept {
-    std::swap(m_size, other.m_size);
-    std::swap(m_width, other.m_width);
-    std::swap(m_mask, other.m_mask);
-    m_data.swap(other.m_data);
-  }
-
-  template <typename Visitor> void visit(Visitor &visitor) const {
-    visit_impl(visitor, *this);
-  }
-
-  template <typename Visitor> void visit(Visitor &visitor) {
-    visit_impl(visitor, *this);
-  }
-
 private:
   uint64_t m_size = 0;
   uint64_t m_width = 0;
   uint64_t m_mask = 0;
-  essentials::owning_span<uint64_t> m_data;
-
-  template <typename Visitor, typename T>
-  static void visit_impl(Visitor &visitor, T &&t) {
-    visitor.visit(std::forward<T>(t).m_size);
-    visitor.visit(std::forward<T>(t).m_width);
-    visitor.visit(std::forward<T>(t).m_mask);
-    visitor.visit(std::forward<T>(t).m_data);
-  }
+  std::vector<uint64_t> m_data;
 };
 
 } // namespace bits

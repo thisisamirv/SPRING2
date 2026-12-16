@@ -17,8 +17,7 @@ CHECKING_LINE_PREFIX = "Checking "
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
-PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash" / "include"
-PTHASH_EXTERNAL_DIR = ROOT_DIR / "vendor" / "pthash" / "external"
+PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash"
 
 INCLUDE_DIRS = (
     ROOT_DIR / "src",
@@ -27,10 +26,6 @@ INCLUDE_DIRS = (
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
-    PTHASH_EXTERNAL_DIR / "xxHash",
-    PTHASH_EXTERNAL_DIR / "bits" / "include",
-    PTHASH_EXTERNAL_DIR / "bits" / "external" / "essentials" / "include",
-    PTHASH_EXTERNAL_DIR / "mm_file" / "include",
 )
 
 SUPPRESSIONS = (

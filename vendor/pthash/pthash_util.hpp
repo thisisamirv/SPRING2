@@ -12,6 +12,9 @@
 #include <unistd.h>
 #endif
 
+#ifndef __builtin_expect
+#define __builtin_expect(x, y) (x)
+#endif
 #define PTHASH_LIKELY(expr) __builtin_expect((bool)(expr), true)
 
 namespace pthash {
