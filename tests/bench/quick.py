@@ -10,7 +10,6 @@ import shutil
 
 from helpers import (
     ROOT_DIR,
-    default_preview_binary,
     default_spring_binary,
     detect_max_read_length,
     ensure_directory,
@@ -51,9 +50,16 @@ def spring_bin() -> pathlib.Path:
 
 
 def preview_bin() -> pathlib.Path:
-    """Return the preview executable path for archive inspection."""
+    """Return the preview executable path for archive inspection.
 
-    return env_or_default_path("SPRING_PREVIEW_BIN", default_preview_binary())
+    Preview is `spring2 -p`. Prefer SPRING_PREVIEW_BIN when set; otherwise reuse
+    SPRING_BIN / the same binary used for compress (installed out/bin or build).
+    """
+
+    raw = os.environ.get("SPRING_PREVIEW_BIN", "")
+    if raw:
+        return pathlib.Path(raw)
+    return spring_bin()
 
 
 def run_single_file_benchmark(input_path: pathlib.Path) -> None:
