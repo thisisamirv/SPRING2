@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
 
 
 /*--
@@ -34,9 +33,9 @@ See also the bsc and libbsc web site:
 #include "coder.h"
 #include "lzp.h"
 #include "platform.h"
-#include <memory.h>
 #include <cstdlib>
 #include <cstring>
+#include <memory.h>
 
 static inline void bsc_store32(unsigned char *p, int v) {
   memcpy(p, &v, sizeof(v));
@@ -61,18 +60,20 @@ int bsc_init_full(int features, void *(*malloc)(size_t size),
 
   if (result == LIBBSC_NO_ERROR) {
     result = bsc_platform_init(features, malloc, zero_malloc, free);
-}
+  }
   if (result == LIBBSC_NO_ERROR) {
     result = bsc_coder_init(features);
-}
+  }
   if (result == LIBBSC_NO_ERROR) {
     result = bsc_bwt_init(features);
-}
+  }
 
   return result;
 }
 
-int bsc_init(int features) { return bsc_init_full(features, nullptr, nullptr, nullptr); }
+int bsc_init(int features) {
+  return bsc_init_full(features, nullptr, nullptr, nullptr);
+}
 
 int bsc_store(const unsigned char *input, unsigned char *output, int n,
               int features) {
@@ -118,16 +119,16 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
   if (lzpMinLen != 0 || lzpHashSize != 0) {
     if (lzpMinLen < 4 || lzpMinLen > 255) {
       return LIBBSC_BAD_PARAMETER;
-}
+    }
     if (lzpHashSize < 10 || lzpHashSize > 28) {
       return LIBBSC_BAD_PARAMETER;
-}
+    }
     mode += (lzpMinLen << 8);
     mode += (lzpHashSize << 16);
   }
   if (n < 0 || n > 2146435072) {
     return LIBBSC_BAD_PARAMETER;
-}
+  }
   if (n <= LIBBSC_HEADER_SIZE) {
     return bsc_store(data, data, n, features);
   }
@@ -139,7 +140,7 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
     auto *buffer = (unsigned char *)bsc_malloc(n);
     if (buffer == nullptr) {
       return LIBBSC_NOT_ENOUGH_MEMORY;
-}
+    }
 
     lzSize =
         bsc_lzp_compress(data, buffer, n, lzpHashSize, lzpMinLen, features);
@@ -171,7 +172,7 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
 
   if (n < 64 * 1024) {
     num_indexes = 0;
-}
+  }
 
   if (index < LIBBSC_NO_ERROR) {
     return index;
@@ -181,17 +182,17 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
     int result = bsc_coder_compress(data, buffer, lzSize, coder, features);
     if (result >= LIBBSC_NO_ERROR) {
       memcpy(data + LIBBSC_HEADER_SIZE, buffer, result);
-}
+    }
     bsc_free(buffer);
-    if ((result < LIBBSC_NO_ERROR) || (result + 1 + 4 * num_indexes >= n)) {
+    if ((result < LIBBSC_NO_ERROR) || (result + 1 + (4 * num_indexes) >= n)) {
       return LIBBSC_NOT_COMPRESSIBLE;
     }
     {
       if (num_indexes > 0) {
         memcpy(data + LIBBSC_HEADER_SIZE + result, indexes, 4 * num_indexes);
       }
-      data[LIBBSC_HEADER_SIZE + result + 4 * num_indexes] = num_indexes;
-      result += 1 + 4 * num_indexes;
+      data[LIBBSC_HEADER_SIZE + result + (4 * num_indexes)] = num_indexes;
+      result += 1 + (4 * num_indexes);
     }
     bsc_store32(data + 0, result + LIBBSC_HEADER_SIZE);
     bsc_store32(data + 4, n);
@@ -241,16 +242,16 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
   if (lzpMinLen != 0 || lzpHashSize != 0) {
     if (lzpMinLen < 4 || lzpMinLen > 255) {
       return LIBBSC_BAD_PARAMETER;
-}
+    }
     if (lzpHashSize < 10 || lzpHashSize > 28) {
       return LIBBSC_BAD_PARAMETER;
-}
+    }
     mode += (lzpMinLen << 8);
     mode += (lzpHashSize << 16);
   }
   if (n < 0 || n > 1073741824) {
     return LIBBSC_BAD_PARAMETER;
-}
+  }
   if (n <= LIBBSC_HEADER_SIZE) {
     return bsc_store(input, output, n, features);
   }
@@ -285,7 +286,7 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
 
   if (n < 64 * 1024) {
     num_indexes = 0;
-}
+  }
 
   if (index < LIBBSC_NO_ERROR) {
     return index;
@@ -293,21 +294,20 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
 
   if (auto *buffer = (unsigned char *)bsc_malloc(lzSize + 4096)) {
     // LZP payload currently resides in `output`; encode it into `buffer`.
-    // NOLINTNEXTLINE(readability-suspicious-call-argument)
     int result = bsc_coder_compress(output, buffer, lzSize, coder, features);
     if (result >= LIBBSC_NO_ERROR) {
       memcpy(output + LIBBSC_HEADER_SIZE, buffer, result);
-}
+    }
     bsc_free(buffer);
-    if ((result < LIBBSC_NO_ERROR) || (result + 1 + 4 * num_indexes >= n)) {
+    if ((result < LIBBSC_NO_ERROR) || (result + 1 + (4 * num_indexes) >= n)) {
       return bsc_store(input, output, n, features);
     }
     {
       if (num_indexes > 0) {
         memcpy(output + LIBBSC_HEADER_SIZE + result, indexes, 4 * num_indexes);
       }
-      output[LIBBSC_HEADER_SIZE + result + 4 * num_indexes] = num_indexes;
-      result += 1 + 4 * num_indexes;
+      output[LIBBSC_HEADER_SIZE + result + (4 * num_indexes)] = num_indexes;
+      result += 1 + (4 * num_indexes);
     }
     bsc_store32(output + 0, result + LIBBSC_HEADER_SIZE);
     bsc_store32(output + 4, n);
@@ -354,7 +354,7 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
   default:
     if (blockSorter > 0) {
       return LIBBSC_DATA_CORRUPT;
-}
+    }
   }
 
   switch (coder) {
@@ -365,16 +365,16 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
   default:
     if (coder > 0) {
       return LIBBSC_DATA_CORRUPT;
-}
+    }
   }
 
   if (lzpMinLen != 0 || lzpHashSize != 0) {
     if (lzpMinLen < 4 || lzpMinLen > 255) {
       return LIBBSC_DATA_CORRUPT;
-}
+    }
     if (lzpHashSize < 10 || lzpHashSize > 28) {
       return LIBBSC_DATA_CORRUPT;
-}
+    }
     test_mode += (lzpMinLen << 8);
     test_mode += (lzpHashSize << 16);
   }
@@ -394,10 +394,10 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
 
   if (pBlockSize != nullptr) {
     *pBlockSize = blockSize;
-}
+  }
   if (pDataSize != nullptr) {
     *pDataSize = dataSize;
-}
+  }
 
   return LIBBSC_NO_ERROR;
 }
@@ -435,7 +435,7 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
 
   num_indexes = data[blockSize - 1];
   if (num_indexes > 0) {
-    memcpy(indexes, data + blockSize - 1 - 4 * num_indexes, 4 * num_indexes);
+    memcpy(indexes, data + blockSize - 1 - (4 * num_indexes), 4 * num_indexes);
   }
 
   int lzpHashSize = (mode >> 16) & 0xff;
@@ -448,7 +448,7 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
     auto *buffer = (unsigned char *)bsc_malloc(blockSize);
     if (buffer == nullptr) {
       return LIBBSC_NOT_ENOUGH_MEMORY;
-}
+    }
 
     memcpy(buffer, data, blockSize);
 
@@ -537,7 +537,7 @@ int bsc_decompress(const unsigned char *input, int inputSize,
 
   num_indexes = input[blockSize - 1];
   if (num_indexes > 0) {
-    memcpy(indexes, input + blockSize - 1 - 4 * num_indexes, 4 * num_indexes);
+    memcpy(indexes, input + blockSize - 1 - (4 * num_indexes), 4 * num_indexes);
   }
 
   int lzpHashSize = (mode >> 16) & 0xff;
@@ -589,4 +589,3 @@ int bsc_decompress(const unsigned char *input, int inputSize,
                     : LIBBSC_DATA_CORRUPT)
              : LIBBSC_DATA_CORRUPT;
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

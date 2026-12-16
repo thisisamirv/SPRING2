@@ -18,7 +18,7 @@
 
 #define BL_CODES 19
 
-#define HEAP_SIZE (2 * L_CODES + 1)
+#define HEAP_SIZE ((2 * L_CODES) + 1)
 
 #define MAX_BITS 15
 
@@ -53,7 +53,7 @@ typedef struct static_tree_desc_s static_tree_desc;
 typedef struct tree_desc_s {
   ct_data *dyn_tree;
   int max_code;
-  static_tree_desc *stat_desc;
+  const static_tree_desc *stat_desc;
 } tree_desc;
 
 typedef uint16_t Pos;
@@ -183,7 +183,7 @@ void ZLIB_INTERNAL _tr_stored_block(deflate_state *s, uint8_t *buf,
                                     uint64_t stored_len, int last);
 
 #define d_code(dist)                                                           \
-  ((dist) < 256 ? _dist_code[dist] : _dist_code[256 + ((dist) >> 7)])
+  ((dist) < 256 ? _dist_code[dist] : _dist_code[256 + ((unsigned)(dist) >> 7U)])
 
 extern const uint8_t ZLIB_INTERNAL _length_code[];
 extern const uint8_t ZLIB_INTERNAL _dist_code[];
@@ -202,7 +202,7 @@ extern const uint8_t ZLIB_INTERNAL _dist_code[];
     uch len = (uch)(length);                                                   \
     ush dist = (ush)(distance);                                                \
     s->sym_buf[s->sym_next++] = dist;                                          \
-    s->sym_buf[s->sym_next++] = dist >> 8;                                     \
+    s->sym_buf[s->sym_next++] = (unsigned)dist >> 8U;                          \
     s->sym_buf[s->sym_next++] = len;                                           \
     dist--;                                                                    \
     s->dyn_ltree[_length_code[len] + LITERALS + 1].Freq++;                     \

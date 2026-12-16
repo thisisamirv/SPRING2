@@ -1,9 +1,11 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
-#include "zutil.h"
+#include "zconf.h"
+#include "zlib.h"
 
-#define BASE 65521U
-#define NMAX 5552
+enum {
+  BASE = 65521U,
+  NMAX = 5552,
+};
 
 #define DO1(buf, i)                                                            \
   {                                                                            \
@@ -12,13 +14,13 @@
   }
 #define DO2(buf, i)                                                            \
   DO1(buf, i);                                                                 \
-  DO1(buf, i + 1);
+  DO1(buf, (i) + 1);
 #define DO4(buf, i)                                                            \
   DO2(buf, i);                                                                 \
-  DO2(buf, i + 2);
+  DO2(buf, (i) + 2);
 #define DO8(buf, i)                                                            \
   DO4(buf, i);                                                                 \
-  DO4(buf, i + 4);
+  DO4(buf, (i) + 4);
 #define DO16(buf)                                                              \
   DO8(buf, 0);                                                                 \
   DO8(buf, 8);
@@ -27,9 +29,9 @@
 
 #define CHOP(a)                                                                \
   do {                                                                         \
-    unsigned long tmp = a >> 16;                                               \
+    unsigned long tmp = a >> 16U;                                              \
     a &= 0xffffUL;                                                             \
-    a += (tmp << 4) - tmp;                                                     \
+    a += (tmp << 4U) - tmp;                                                    \
   } while (0)
 #define MOD28(a)                                                               \
   do {                                                                         \
@@ -44,15 +46,15 @@
   } while (0)
 #define MOD63(a)                                                               \
   do {                                                                         \
-    z_off64_t tmp = a >> 32;                                                   \
-    a &= 0xffffffffL;                                                          \
-    a += (tmp << 8) - (tmp << 5) + tmp;                                        \
-    tmp = a >> 16;                                                             \
-    a &= 0xffffL;                                                              \
-    a += (tmp << 4) - tmp;                                                     \
-    tmp = a >> 16;                                                             \
-    a &= 0xffffL;                                                              \
-    a += (tmp << 4) - tmp;                                                     \
+    z_off64_t tmp = a >> 32U;                                                  \
+    a &= 0xffffffffLU;                                                         \
+    a += (tmp << 8U) - (tmp << 5U) + tmp;                                      \
+    tmp = a >> 16U;                                                            \
+    a &= 0xffffLU;                                                             \
+    a += (tmp << 4U) - tmp;                                                    \
+    tmp = a >> 16U;                                                            \
+    a &= 0xffffLU;                                                             \
+    a += (tmp << 4U) - tmp;                                                    \
     if (a >= BASE)                                                             \
       a -= BASE;                                                               \
   } while (0)
@@ -64,10 +66,10 @@
 
 static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
   unsigned long sum2 = 0;
-  unsigned n = 0;
+  unsigned block_count = 0;
 
-  sum2 = (adler >> 16) & 0xffff;
-  adler &= 0xffff;
+  sum2 = (adler >> 16U) & 0xffffU;
+  adler &= 0xffffU;
 
   if (len == 1) {
     adler += buf[0];
@@ -78,7 +80,7 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
     if (sum2 >= BASE) {
       sum2 -= BASE;
     }
-    return adler | (sum2 << 16);
+    return adler | (sum2 << 16U);
   }
 
   if (buf == Z_NULL) {
@@ -94,16 +96,16 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
       adler -= BASE;
     }
     MOD28(sum2);
-    return adler | (sum2 << 16);
+    return adler | (sum2 << 16U);
   }
 
   while (len >= NMAX) {
     len -= NMAX;
-    n = NMAX / 16;
+    block_count = NMAX / 16;
     do {
       DO16(buf);
       buf += 16;
-    } while (--n);
+    } while (--block_count);
     MOD(adler);
     MOD(sum2);
   }
@@ -122,10 +124,9 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
     MOD(sum2);
   }
 
-  return adler | (sum2 << 16);
+  return adler | (sum2 << 16U);
 }
 
 uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len) {
   return adler32_z(adler, buf, len);
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

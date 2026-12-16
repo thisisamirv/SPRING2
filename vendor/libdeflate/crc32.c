@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
 /*
  * crc32.c - CRC-32 checksum algorithm for the gzip format
  *
@@ -28,46 +27,56 @@
 
 #include "lib_common.h"
 
+#include "common_defs.h"
 #include "crc32_tables.h"
 #include "libdeflate.h"
 
-static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *p, size_t len) {
-  const u8 *const end = p + len;
-  const u8 *end64 = NULL;
+#include <stddef.h>
+#include <stdint.h>
 
-  for (; ((uintptr_t)p & 7) && p != end; p++) {
-    crc = (crc >> 8) ^ crc32_slice8_table[(u8)crc ^ *p];
-}
+static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
+  enum {
+    SLICE8_TABLE_3 = 0x300,
+    SLICE8_TABLE_5 = 0x500,
+    SLICE8_TABLE_6 = 0x600,
+    SLICE8_TABLE_7 = 0x700,
+  };
+  const u8 *const end = data + len;
+  const u8 *end64 = data;
 
-  end64 = p + ((end - p) & ~7);
-  for (; p != end64; p += 8) {
-    u32 v1 = le32_bswap(*(const u32 *)(p + 0));
-    u32 v2 = le32_bswap(*(const u32 *)(p + 4));
-
-    crc = crc32_slice8_table[0x700 + (u8)((crc ^ v1) >> 0)] ^
-          crc32_slice8_table[0x600 + (u8)((crc ^ v1) >> 8)] ^
-          crc32_slice8_table[0x500 + (u8)((crc ^ v1) >> 16)] ^
-          crc32_slice8_table[0x400 + (u8)((crc ^ v1) >> 24)] ^
-          crc32_slice8_table[0x300 + (u8)(v2 >> 0)] ^
-          crc32_slice8_table[0x200 + (u8)(v2 >> 8)] ^
-          crc32_slice8_table[0x100 + (u8)(v2 >> 16)] ^
-          crc32_slice8_table[0x000 + (u8)(v2 >> 24)];
+  for (; ((uintptr_t)data & 7U) && data != end; data++) {
+    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
   }
 
-  for (; p != end; p++) {
-    crc = (crc >> 8) ^ crc32_slice8_table[(u8)crc ^ *p];
-}
+  end64 = data + ((size_t)(end - data) & ~(size_t)7);
+  for (; data != end64; data += 8) {
+    u32 v1 = le32_bswap(*(const u32 *)(data + 0));
+    u32 v2 = le32_bswap(*(const u32 *)(data + 4));
+
+    crc = crc32_slice8_table[SLICE8_TABLE_7 + (u8)((crc ^ v1) >> 0U)] ^
+          crc32_slice8_table[SLICE8_TABLE_6 + (u8)((crc ^ v1) >> 8U)] ^
+          crc32_slice8_table[SLICE8_TABLE_5 + (u8)((crc ^ v1) >> 16U)] ^
+          crc32_slice8_table[0x400 + (u8)((crc ^ v1) >> 24U)] ^
+          crc32_slice8_table[SLICE8_TABLE_3 + (u8)(v2 >> 0U)] ^
+          crc32_slice8_table[0x200 + (u8)(v2 >> 8U)] ^
+          crc32_slice8_table[0x100 + (u8)(v2 >> 16U)] ^
+          crc32_slice8_table[0x000 + (u8)(v2 >> 24U)];
+  }
+
+  for (; data != end; data++) {
+    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
+  }
 
   return crc;
 }
 
-static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *p,
+static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *data,
                                                  size_t len) {
-  size_t i = 0;
+  size_t index = 0;
 
-  for (i = 0; i < len; i++) {
-    crc = (crc >> 8) ^ crc32_slice1_table[(u8)crc ^ p[i]];
-}
+  for (index = 0; index < len; index++) {
+    crc = (crc >> 8U) ^ crc32_slice1_table[(u32)(u8)crc ^ (u32)data[index]];
+  }
   return crc;
 }
 
@@ -75,7 +84,7 @@ static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *p,
 #undef arch_select_crc32_func
 #ifndef CRC32_FUNC_T_DEFINED
 #define CRC32_FUNC_T_DEFINED
-typedef u32 (*crc32_func_t)(u32 crc, const u8 *p, size_t len);
+typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 #endif
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
 #include "crc32_impl_arm.h"
@@ -88,29 +97,32 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *p, size_t len);
 #endif
 
 #ifdef arch_select_crc32_func
-static u32 dispatch_crc32(u32 crc, const u8 *p, size_t len);
+static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len);
 
-static volatile crc32_func_t crc32_impl = dispatch_crc32;
-
-static u32 dispatch_crc32(u32 crc, const u8 *p, size_t len) {
-  crc32_func_t f = arch_select_crc32_func();
-
-  if (f == NULL) {
-    f = DEFAULT_IMPL;
+static inline volatile crc32_func_t *crc32_impl_ptr(void) {
+  static volatile crc32_func_t implementation = dispatch_crc32;
+  return &implementation;
 }
 
-  crc32_impl = f;
-  return f(crc, p, len);
-}
-#else
+static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
+  crc32_func_t implementation = arch_select_crc32_func();
 
-#define crc32_impl DEFAULT_IMPL
+  if (implementation == 0) {
+    implementation = DEFAULT_IMPL;
+  }
+
+  *crc32_impl_ptr() = implementation;
+  return implementation(crc, data, len);
+}
 #endif
 
 LIBDEFLATEAPI u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
-  if (buffer == NULL) {
+  if (buffer == 0) {
     return 0;
   }
-  return ~crc32_impl(~crc, buffer, len);
+#ifdef arch_select_crc32_func
+  return ~(*crc32_impl_ptr())(~crc, buffer, len);
+#else
+  return ~DEFAULT_IMPL(~crc, buffer, len);
+#endif
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

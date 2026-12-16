@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
 
 /*--
@@ -1332,7 +1331,7 @@ int bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
 
   int nBlocks = bsc_lzp_num_blocks(n);
   int chunkSize = n / nBlocks;
-  int outputPtr = 1 + 8 * nBlocks;
+  int outputPtr = 1 + (8 * nBlocks);
 
   output[0] = nBlocks;
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
@@ -1354,8 +1353,8 @@ int bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
       memcpy(output + outputPtr, input + inputStart, inputSize);
     }
 
-    memcpy(output + 1 + 8 * blockId + 0, &inputSize, sizeof(int));
-    memcpy(output + 1 + 8 * blockId + 4, &result, sizeof(int));
+    memcpy(output + 1 + (8 * blockId) + 0, &inputSize, sizeof(int));
+    memcpy(output + 1 + (8 * blockId) + 4, &result, sizeof(int));
 
     outputPtr += result;
   }
@@ -1509,18 +1508,18 @@ int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
       int outputPtr = 0;
       int outputSize = 0;
 
-      inputPtr += 1 + 8 * nBlocks;
+      inputPtr += 1 + (8 * nBlocks);
 
       for (int p = 0; p < blockId; ++p) {
-        memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
-        memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
+        memcpy(&inputSize, input + 1 + (8 * p) + 4, sizeof(int));
+        memcpy(&outputSize, input + 1 + (8 * p) + 0, sizeof(int));
 
         inputPtr += inputSize;
         outputPtr += outputSize;
       }
 
-      memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
-      memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
+      memcpy(&inputSize, input + 1 + (8 * blockId) + 4, sizeof(int));
+      memcpy(&outputSize, input + 1 + (8 * blockId) + 0, sizeof(int));
 
       if (inputSize != outputSize) {
         decompressionResult[blockId] =
@@ -1543,4 +1542,3 @@ int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

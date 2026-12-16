@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
 /* inffast.c -- fast decoding
  * Copyright (C) 1995-2017 Mark Adler
@@ -8,36 +7,38 @@
 #include "inffast.h"
 #include "inflate.h"
 #include "inftrees.h"
+#include "zconf.h"
+#include "zlib.h"
 #include "zutil.h"
 
 #ifndef ASMINF
 
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
-  struct inflate_state FAR *state = NULL;
-  z_const unsigned char FAR *in = NULL;
-  z_const unsigned char FAR *last = NULL;
-  unsigned char FAR *out = NULL;
-  unsigned char FAR *beg = NULL;
-  unsigned char FAR *end = NULL;
+  struct inflate_state FAR *state = 0;
+  z_const unsigned char FAR *in = 0;
+  z_const unsigned char FAR *last = 0;
+  unsigned char FAR *out = 0;
+  unsigned char FAR *beg = 0;
+  unsigned char FAR *end = 0;
 #ifdef INFLATE_STRICT
   unsigned dmax;
 #endif
   unsigned wsize = 0;
   unsigned whave = 0;
   unsigned wnext = 0;
-  unsigned char FAR *window = NULL;
+  unsigned char FAR *window = 0;
   unsigned long hold = 0;
   unsigned bits = 0;
-  code const FAR *lcode = NULL;
-  code const FAR *dcode = NULL;
+  code const FAR *lcode = 0;
+  code const FAR *dcode = 0;
   unsigned lmask = 0;
   unsigned dmask = 0;
-  code const *here = NULL;
+  code const *here = 0;
   unsigned op = 0;
 
   unsigned len = 0;
   unsigned dist = 0;
-  unsigned char FAR *from = NULL;
+  unsigned char FAR *from = 0;
 
   state = (struct inflate_state FAR *)strm->state;
   in = strm->next_in;
@@ -68,20 +69,20 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     }
     here = lcode + (hold & lmask);
   dolen:
-    op = (unsigned)(here->bits);
+    op = (unsigned)here->bits;
     hold >>= op;
     bits -= op;
-    op = (unsigned)(here->op);
+    op = (unsigned)here->op;
     if (op == 0) {
       Tracevv((stderr,
                here->val >= 0x20 && here->val < 0x7f
                    ? "inflate:         literal '%c'\n"
                    : "inflate:         literal 0x%02x\n",
                here->val));
-      *out++ = (unsigned char)(here->val);
-    } else if (op & 16) {
-      len = (unsigned)(here->val);
-      op &= 15;
+      *out++ = (unsigned char)here->val;
+    } else if (op & 16U) {
+      len = (unsigned)here->val;
+      op &= 15U;
       if (op) {
         if (bits < op) {
           hold += (unsigned long)(*in++) << bits;
@@ -100,13 +101,13 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
       }
       here = dcode + (hold & dmask);
     dodist:
-      op = (unsigned)(here->bits);
+      op = (unsigned)here->bits;
       hold >>= op;
       bits -= op;
-      op = (unsigned)(here->op);
-      if (op & 16) {
-        dist = (unsigned)(here->val);
-        op &= 15;
+      op = (unsigned)here->op;
+      if (op & 16U) {
+        dist = (unsigned)here->val;
+        op &= 15U;
         if (bits < op) {
           hold += (unsigned long)(*in++) << bits;
           bits += 8;
@@ -220,7 +221,7 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
             }
           }
         }
-      } else if ((op & 64) == 0) {
+      } else if ((op & 64U) == 0U) {
         here = dcode + here->val + (hold & ((1U << op) - 1));
         goto dodist;
       } else {
@@ -228,10 +229,10 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         state->mode = BAD;
         break;
       }
-    } else if ((op & 64) == 0) {
+    } else if ((op & 64U) == 0U) {
       here = lcode + here->val + (hold & ((1U << op) - 1));
       goto dolen;
-    } else if (op & 32) {
+    } else if (op & 32U) {
       Tracevv((stderr, "inflate:         end of block\n"));
       state->mode = TYPE;
       break;
@@ -242,9 +243,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
     }
   } while (in < last && out < end);
 
-  len = bits >> 3;
+  len = bits >> 3U;
   in -= len;
-  bits -= len << 3;
+  bits -= len << 3U;
   hold &= (1U << bits) - 1;
 
   strm->next_in = in;
@@ -260,4 +261,3 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
 }
 
 #endif
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

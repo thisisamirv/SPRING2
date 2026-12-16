@@ -35,7 +35,7 @@
 #include <immintrin.h>
 
 #ifndef crc32_slice1
-extern u32 crc32_slice1(u32 crc, const u8 *p, size_t len);
+extern u32 crc32_slice1(u32 crc, const u8 *data, size_t len);
 #endif
 #ifndef CRC32_FUNC_T_DEFINED
 #define CRC32_FUNC_T_DEFINED

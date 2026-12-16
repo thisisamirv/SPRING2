@@ -1,8 +1,23 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
 #include "gzguts.h"
+#include "zconf.h"
+#include "zlib.h"
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#ifndef open
+#define open _open
+#endif
+#else
+#include <unistd.h>
+#endif
 
-#if defined(_WIN32) && !defined(__BORLANDC__)
+enum { GZ_FILE_MODE = 0666 };
+
+#if defined(_MSC_VER) && !defined(__BORLANDC__)
 #define LSEEK _lseeki64
 #else
 #if defined(_LARGEFILE64_SOURCE) && _LFS64_LARGEFILE - 0
@@ -12,8 +27,8 @@
 #endif
 #endif
 
-local void gz_reset(gz_statep);
-local gzFile gz_open(const void *, int, const char *);
+local void gz_reset(gz_statep /*state*/);
+local gzFile gz_open(const void * /*path*/, int /*fd*/, const char * /*mode*/);
 
 static void gz_reset(gz_statep state) {
   state->x.have = 0;
@@ -25,15 +40,15 @@ static void gz_reset(gz_statep state) {
     state->reset = 0;
   }
   state->seek = 0;
-  gz_error(state, Z_OK, NULL);
+  gz_error(state, Z_OK, 0);
   state->x.pos = 0;
   state->strm.avail_in = 0;
 }
 
 static gzFile gz_open(const void *path, int fd, const char *mode) {
-  gz_statep state = NULL;
+  gz_statep state = 0;
   z_size_t len = 0;
-  int oflag = 0;
+  unsigned oflag = 0;
 #ifdef O_CLOEXEC
   int cloexec = 0;
 #endif
@@ -41,17 +56,17 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
   int exclusive = 0;
 #endif
 
-  if (path == NULL || mode == NULL) {
-    return NULL;
+  if (path == 0 || mode == 0) {
+    return 0;
   }
 
   state = (gz_statep)malloc(sizeof(gz_state));
-  if (state == NULL) {
-    return NULL;
+  if (state == 0) {
+    return 0;
   }
   state->size = 0;
   state->want = GZBUFSIZE;
-  state->msg = NULL;
+  state->msg = 0;
 
   state->mode = GZ_NONE;
   state->level = Z_DEFAULT_COMPRESSION;
@@ -75,7 +90,7 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
 #endif
       case '+':
         free(state);
-        return NULL;
+        return 0;
       case 'b':
         break;
 #ifdef O_CLOEXEC
@@ -111,22 +126,22 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
 
   if (state->mode == GZ_NONE) {
     free(state);
-    return NULL;
+    return 0;
   }
 
   if (state->mode == GZ_READ) {
     if (state->direct) {
       free(state);
-      return NULL;
+      return 0;
     }
     state->direct = 1;
   }
 
   len = strlen((const char *)path);
   state->path = (char *)malloc(len + 1);
-  if (state->path == NULL) {
+  if (state->path == 0) {
     free(state);
-    return NULL;
+    return 0;
   }
 #if !defined(NO_snprintf) && !defined(NO_vsnprintf)
   (void)snprintf(state->path, len + 1, "%s", (const char *)path);
@@ -136,27 +151,28 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
 
   oflag =
 #ifdef O_LARGEFILE
-      O_LARGEFILE |
+      (unsigned)O_LARGEFILE |
 #endif
 #ifdef O_BINARY
-      O_BINARY |
+      (unsigned)O_BINARY |
 #endif
 #ifdef O_CLOEXEC
-      (cloexec ? O_CLOEXEC : 0) |
+      (cloexec ? (unsigned)O_CLOEXEC : 0U) |
 #endif
       (state->mode == GZ_READ
-           ? O_RDONLY
-           : (O_WRONLY | O_CREAT |
+           ? (unsigned)O_RDONLY
+           : ((unsigned)O_WRONLY | (unsigned)O_CREAT |
 #ifdef O_EXCL
-              (exclusive ? O_EXCL : 0) |
+              (exclusive ? (unsigned)O_EXCL : 0U) |
 #endif
-              (state->mode == GZ_WRITE ? O_TRUNC : O_APPEND)));
+              (state->mode == GZ_WRITE ? (unsigned)O_TRUNC
+                                       : (unsigned)O_APPEND)));
 
-  state->fd = fd > -1 ? fd : open((const char *)path, oflag, 0666);
+  state->fd = fd > -1 ? fd : open((const char *)path, (int)oflag, GZ_FILE_MODE);
   if (state->fd == -1) {
     free(state->path);
     free(state);
-    return NULL;
+    return 0;
   }
   if (state->mode == GZ_APPEND) {
     LSEEK(state->fd, 0, SEEK_END);
@@ -185,9 +201,9 @@ gzFile ZEXPORT gzopen64(const char *path, const char *mode) {
 
 z_off64_t ZEXPORT gzoffset64(gzFile file) {
   z_off64_t offset = 0;
-  gz_statep state = NULL;
+  gz_statep state = 0;
 
-  if (file == NULL) {
+  if (file == 0) {
     return -1;
   }
   state = (gz_statep)file;
@@ -213,29 +229,31 @@ z_off_t ZEXPORT gzoffset(gzFile file) {
 }
 
 const char *ZEXPORT gzerror(gzFile file, int *errnum) {
-  gz_statep state = NULL;
+  gz_statep state = 0;
 
-  if (file == NULL) {
-    return NULL;
+  if (file == 0) {
+    return 0;
   }
   state = (gz_statep)file;
   if (state->mode != GZ_READ && state->mode != GZ_WRITE) {
-    return NULL;
+    return 0;
   }
 
-  if (errnum != NULL) {
+  if (errnum != 0) {
     *errnum = state->err;
   }
-  return state->err == Z_MEM_ERROR ? "out of memory"
-                                   : (state->msg == NULL ? "" : state->msg);
+  if (state->err == Z_MEM_ERROR) {
+    return "out of memory";
+  }
+  return state->msg == 0 ? "" : state->msg;
 }
 void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
 
-  if (state->msg != NULL) {
+  if (state->msg != 0) {
     if (state->err != Z_MEM_ERROR) {
       free(state->msg);
     }
-    state->msg = NULL;
+    state->msg = 0;
   }
 
   if (err != Z_OK && err != Z_BUF_ERROR) {
@@ -243,7 +261,7 @@ void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
   }
 
   state->err = err;
-  if (msg == NULL) {
+  if (msg == 0) {
     return;
   }
 
@@ -251,8 +269,8 @@ void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
     return;
   }
 
-  if ((state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3)) ==
-      NULL) {
+  state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3);
+  if (state->msg == 0) {
     state->err = Z_MEM_ERROR;
     return;
   }
@@ -274,10 +292,9 @@ unsigned ZLIB_INTERNAL gz_intmax(void) {
   p = 1;
   do {
     q = p;
-    p <<= 1;
+    p <<= 1U;
     p++;
   } while (p > q);
-  return q >> 1;
+  return q >> 1U;
 }
 #endif
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

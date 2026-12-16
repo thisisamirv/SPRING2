@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
 
 /*--
@@ -44,7 +43,7 @@ See also the bsc and libbsc web site:
 #define QLFC_STATIC_ENCODE_FUNCTION_NAME bsc_qlfc_static_encode
 #define QLFC_STATIC_DECODE_FUNCTION_NAME bsc_qlfc_static_decode
 
-#if defined(QLFC_TRANSFORM_FUNCTION_NAME)
+#ifdef QLFC_TRANSFORM_FUNCTION_NAME
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2 ||                           \
     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
@@ -190,77 +189,77 @@ unsigned char *QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
     __m128i r1 = _mm_set1_epi8(rank1), r2 = _mm_set1_epi8(rank2), x, y;
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 0));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 1));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 0)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 1)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 0), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 1), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 0)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 1)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 2));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 3));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 2)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 3)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 2), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 3), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 2)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 3)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 4));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 5));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 4)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 5)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 4), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 5), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 4)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 5)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 6));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 7));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 6)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 7)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 6), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 7), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 6)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 7)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 8));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 9));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 8)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 9)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 8), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 9), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 8)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 9)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 10));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 11));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 10)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 11)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 10), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 11), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 10)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 11)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 12));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 13));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 12)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 13)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 12), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 13), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 12)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 13)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 14));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 15));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 14)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 15)));
     x = _mm_sub_epi8(_mm_sub_epi8(x, _mm_cmpgt_epi8(r1, x)),
                      _mm_cmpgt_epi8(r2, x));
     y = _mm_sub_epi8(_mm_sub_epi8(y, _mm_cmpgt_epi8(r1, y)),
                      _mm_cmpgt_epi8(r2, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 14), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 15), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 14)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 15)), y);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     int8x16_t r1 = vdupq_n_s8(rank1), r2 = vdupq_n_s8(rank2), x, y;
 
@@ -405,61 +404,61 @@ unsigned char *QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
     __m128i r = _mm_set1_epi8(rank), x, y;
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 0));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 1));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 0)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 1)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 0), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 1), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 0)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 1)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 2));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 3));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 2)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 3)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 2), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 3), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 2)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 3)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 4));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 5));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 4)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 5)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 4), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 5), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 4)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 5)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 6));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 7));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 6)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 7)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 6), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 7), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 6)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 7)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 8));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 9));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 8)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 9)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 8), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 9), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 8)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 9)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 10));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 11));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 10)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 11)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 10), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 11), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 10)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 11)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 12));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 13));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 12)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 13)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 12), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 13), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 12)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 13)), y);
 
-    x = _mm_load_si128((__m128i *)(ranks + 16 * 14));
-    y = _mm_load_si128((__m128i *)(ranks + 16 * 15));
+    x = _mm_load_si128((__m128i *)(ranks + (16 * 14)));
+    y = _mm_load_si128((__m128i *)(ranks + (16 * 15)));
     x = _mm_sub_epi8(x, _mm_cmpgt_epi8(r, x));
     y = _mm_sub_epi8(y, _mm_cmpgt_epi8(r, y));
-    _mm_store_si128((__m128i *)(ranks + 16 * 14), x);
-    _mm_store_si128((__m128i *)(ranks + 16 * 15), y);
+    _mm_store_si128((__m128i *)(ranks + (16 * 14)), x);
+    _mm_store_si128((__m128i *)(ranks + (16 * 15)), y);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     int8x16_t r = vdupq_n_s8(rank), x, y;
 
@@ -625,7 +624,7 @@ unsigned char *QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
 #endif
 
-#if defined(QLFC_STATIC_ENCODE_FUNCTION_NAME)
+#ifdef QLFC_STATIC_ENCODE_FUNCTION_NAME
 
 int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
                                      unsigned char *output,
@@ -764,9 +763,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       if (rank == 1) {
         rankHistory[currentChar] = 0;
 
-        int probability = ((*charPredictor) * F_RANK_TM_LR0 +
-                           (*statePredictor) * F_RANK_TM_LR1 +
-                           (*staticPredictor) * F_RANK_TM_LR2) >>
+        int probability = (((*charPredictor) * F_RANK_TM_LR0) +
+                           ((*statePredictor) * F_RANK_TM_LR1) +
+                           ((*staticPredictor) * F_RANK_TM_LR2)) >>
                           5;
 
         ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_TS_TH0,
@@ -779,9 +778,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
         coder.EncodeBit0(probability);
       } else {
         {
-          int probability = ((*charPredictor) * F_RANK_TM_LR0 +
-                             (*statePredictor) * F_RANK_TM_LR1 +
-                             (*staticPredictor) * F_RANK_TM_LR2) >>
+          int probability = (((*charPredictor) * F_RANK_TM_LR0) +
+                             ((*statePredictor) * F_RANK_TM_LR1) +
+                             ((*staticPredictor) * F_RANK_TM_LR2)) >>
                             5;
 
           ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
@@ -803,9 +802,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
         for (int bit = 1; bit < bitRankSize;
              ++bit, ++statePredictor, ++charPredictor, ++staticPredictor) {
-          int probability = ((*charPredictor) * F_RANK_EM_LR0 +
-                             (*statePredictor) * F_RANK_EM_LR1 +
-                             (*staticPredictor) * F_RANK_EM_LR2) >>
+          int probability = (((*charPredictor) * F_RANK_EM_LR0) +
+                             ((*statePredictor) * F_RANK_EM_LR1) +
+                             ((*staticPredictor) * F_RANK_EM_LR2)) >>
                             5;
 
           ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
@@ -818,9 +817,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
           coder.EncodeBit1(probability);
         }
         if (bitRankSize < maxRank) {
-          int probability = ((*charPredictor) * F_RANK_EM_LR0 +
-                             (*statePredictor) * F_RANK_EM_LR1 +
-                             (*staticPredictor) * F_RANK_EM_LR2) >>
+          int probability = (((*charPredictor) * F_RANK_EM_LR0) +
+                             ((*statePredictor) * F_RANK_EM_LR1) +
+                             ((*staticPredictor) * F_RANK_EM_LR2)) >>
                             5;
 
           ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_ES_TH0,
@@ -840,9 +839,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
         staticPredictor = &model->Rank.Mantissa[bitRankSize].StaticModel[0];
 
         for (int context = 1, bit = bitRankSize - 1; bit >= 0; --bit) {
-          int probability = (charPredictor[context] * F_RANK_MM_LR0 +
-                             statePredictor[context] * F_RANK_MM_LR1 +
-                             staticPredictor[context] * F_RANK_MM_LR2) >>
+          int probability = ((charPredictor[context] * F_RANK_MM_LR0) +
+                             (statePredictor[context] * F_RANK_MM_LR1) +
+                             (staticPredictor[context] * F_RANK_MM_LR2)) >>
                             5;
 
           unsigned int b = (rank >> bit) & 1;
@@ -868,9 +867,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       staticPredictor = &model->Rank.Escape.StaticModel[0];
 
       for (int context = 1, bit = maxRank; bit >= 0; --bit) {
-        int probability = (charPredictor[context] * F_RANK_PM_LR0 +
-                           statePredictor[context] * F_RANK_PM_LR1 +
-                           staticPredictor[context] * F_RANK_PM_LR2) >>
+        int probability = ((charPredictor[context] * F_RANK_PM_LR0) +
+                           (statePredictor[context] * F_RANK_PM_LR1) +
+                           (staticPredictor[context] * F_RANK_PM_LR2)) >>
                           5;
 
         unsigned int b = (rank >> bit) & 1;
@@ -889,7 +888,7 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       }
     }
 
-    avgRank = (avgRank * 124 + rank * 4) >> 7;
+    avgRank = ((avgRank * 124) + (rank * 4)) >> 7;
     rank = rank - 1;
     history = runHistory[currentChar];
     state = model_run_state(contextRank0, contextRun, rank, history);
@@ -900,10 +899,10 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
     if (runSize == 1) {
       runHistory[currentChar] = (runHistory[currentChar] + 2) >> 2;
 
-      int probability =
-          ((*charPredictor) * F_RUN_TM_LR0 + (*statePredictor) * F_RUN_TM_LR1 +
-           (*staticPredictor) * F_RUN_TM_LR2) >>
-          5;
+      int probability = (((*charPredictor) * F_RUN_TM_LR0) +
+                         ((*statePredictor) * F_RUN_TM_LR1) +
+                         ((*staticPredictor) * F_RUN_TM_LR2)) >>
+                        5;
 
       ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0,
                                      F_RUN_TS_AR0);
@@ -915,9 +914,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       coder.EncodeBit0(probability);
     } else {
       {
-        int probability = ((*charPredictor) * F_RUN_TM_LR0 +
-                           (*statePredictor) * F_RUN_TM_LR1 +
-                           (*staticPredictor) * F_RUN_TM_LR2) >>
+        int probability = (((*charPredictor) * F_RUN_TM_LR0) +
+                           ((*statePredictor) * F_RUN_TM_LR1) +
+                           ((*staticPredictor) * F_RUN_TM_LR2)) >>
                           5;
 
         ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1,
@@ -932,7 +931,7 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
       int bitRunSize = bsc_bit_scan_reverse(runSize);
       runHistory[currentChar] =
-          (runHistory[currentChar] + 3 * bitRunSize + 3) >> 2;
+          (runHistory[currentChar] + (3 * bitRunSize) + 3) >> 2;
 
       statePredictor = &model->Run.Exponent.StateModel[state][0];
       charPredictor = &model->Run.Exponent.CharModel[currentChar][0];
@@ -940,9 +939,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
       for (int bit = 1; bit < bitRunSize;
            ++bit, ++statePredictor, ++charPredictor, ++staticPredictor) {
-        int probability = ((*charPredictor) * F_RUN_EM_LR0 +
-                           (*statePredictor) * F_RUN_EM_LR1 +
-                           (*staticPredictor) * F_RUN_EM_LR2) >>
+        int probability = (((*charPredictor) * F_RUN_EM_LR0) +
+                           ((*statePredictor) * F_RUN_EM_LR1) +
+                           ((*staticPredictor) * F_RUN_EM_LR2)) >>
                           5;
 
         ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
@@ -955,9 +954,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
         coder.EncodeBit1(probability);
       }
       {
-        int probability = ((*charPredictor) * F_RUN_EM_LR0 +
-                           (*statePredictor) * F_RUN_EM_LR1 +
-                           (*staticPredictor) * F_RUN_EM_LR2) >>
+        int probability = (((*charPredictor) * F_RUN_EM_LR0) +
+                           ((*statePredictor) * F_RUN_EM_LR1) +
+                           ((*staticPredictor) * F_RUN_EM_LR2)) >>
                           5;
 
         ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_ES_TH0,
@@ -976,9 +975,9 @@ int QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
       staticPredictor = &model->Run.Mantissa[bitRunSize].StaticModel[0];
 
       for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
-        int probability = (charPredictor[context] * F_RUN_MM_LR0 +
-                           statePredictor[context] * F_RUN_MM_LR1 +
-                           staticPredictor[context] * F_RUN_MM_LR2) >>
+        int probability = ((charPredictor[context] * F_RUN_MM_LR0) +
+                           (statePredictor[context] * F_RUN_MM_LR1) +
+                           (staticPredictor[context] * F_RUN_MM_LR2)) >>
                           5;
 
         unsigned int b = (runSize >> bit) & 1;
@@ -1033,7 +1032,7 @@ static const unsigned char ALIGNED(64) rank16_shuffle[16][16] = {
 
 #endif
 
-#if defined(QLFC_STATIC_DECODE_FUNCTION_NAME)
+#ifdef QLFC_STATIC_DECODE_FUNCTION_NAME
 
 int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
                                      unsigned char *output,
@@ -1119,9 +1118,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
     int rank = 1;
     if (avgRank < 32) {
-      if (coder.DecodeBit((*charPredictor * F_RANK_TM_LR0 +
-                           *statePredictor * F_RANK_TM_LR1 +
-                           *staticPredictor * F_RANK_TM_LR2) >>
+      if (coder.DecodeBit(((*charPredictor * F_RANK_TM_LR0) +
+                           (*statePredictor * F_RANK_TM_LR1) +
+                           (*staticPredictor * F_RANK_TM_LR2)) >>
                           5)) {
         ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
                                        F_RANK_TS_AR1);
@@ -1139,9 +1138,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
           if (bitRankSize == maxRank) {
             break;
           }
-          if (coder.DecodeBit((*charPredictor * F_RANK_EM_LR0 +
-                               *statePredictor * F_RANK_EM_LR1 +
-                               *staticPredictor * F_RANK_EM_LR2) >>
+          if (coder.DecodeBit(((*charPredictor * F_RANK_EM_LR0) +
+                               (*statePredictor * F_RANK_EM_LR1) +
+                               (*staticPredictor * F_RANK_EM_LR2)) >>
                               5)) {
             ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
                                            F_RANK_ES_AR1);
@@ -1174,9 +1173,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
         for (int bit = bitRankSize - 1; bit >= 0; --bit) {
           auto b = (unsigned int)coder.DecodeBit(
-              (charPredictor[rank] * F_RANK_MM_LR0 +
-               statePredictor[rank] * F_RANK_MM_LR1 +
-               staticPredictor[rank] * F_RANK_MM_LR2) >>
+              ((charPredictor[rank] * F_RANK_MM_LR0) +
+               (statePredictor[rank] * F_RANK_MM_LR1) +
+               (staticPredictor[rank] * F_RANK_MM_LR2)) >>
               5);
 
           ProbabilityCounter::UpdateBit(b, statePredictor[rank], F_RANK_MS_TH0,
@@ -1208,9 +1207,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       rank = 0;
       for (int context = 1, bit = maxRank; bit >= 0; --bit) {
         auto b = (unsigned int)coder.DecodeBit(
-            (charPredictor[context] * F_RANK_PM_LR0 +
-             statePredictor[context] * F_RANK_PM_LR1 +
-             staticPredictor[context] * F_RANK_PM_LR2) >>
+            ((charPredictor[context] * F_RANK_PM_LR0) +
+             (statePredictor[context] * F_RANK_PM_LR1) +
+             (staticPredictor[context] * F_RANK_PM_LR2)) >>
             5);
 
         ProbabilityCounter::UpdateBit(b, statePredictor[context], F_RANK_PS_TH0,
@@ -1267,7 +1266,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 #endif
     }
 
-    avgRank = (avgRank * 124 + rank * 4) >> 7;
+    avgRank = ((avgRank * 124) + (rank * 4)) >> 7;
     rank = rank - 1;
     history = runHistory[currentChar];
     state = model_run_state(contextRank0, contextRun, rank, history);
@@ -1275,9 +1274,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
     charPredictor = &model->Run.CharModel[currentChar];
     staticPredictor = &model->Run.StaticModel;
 
-    if (coder.DecodeBit((*charPredictor * F_RUN_TM_LR0 +
-                         *statePredictor * F_RUN_TM_LR1 +
-                         *staticPredictor * F_RUN_TM_LR2) >>
+    if (coder.DecodeBit(((*charPredictor * F_RUN_TM_LR0) +
+                         (*statePredictor * F_RUN_TM_LR1) +
+                         (*staticPredictor * F_RUN_TM_LR2)) >>
                         5)) {
       ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1,
                                      F_RUN_TS_AR1);
@@ -1292,9 +1291,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
       int runSize = 1, bitRunSize = 1;
       while (true) {
-        if (coder.DecodeBit((*charPredictor * F_RUN_EM_LR0 +
-                             *statePredictor * F_RUN_EM_LR1 +
-                             *staticPredictor * F_RUN_EM_LR2) >>
+        if (coder.DecodeBit(((*charPredictor * F_RUN_EM_LR0) +
+                             (*statePredictor * F_RUN_EM_LR1) +
+                             (*staticPredictor * F_RUN_EM_LR2)) >>
                             5)) {
           ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
                                          F_RUN_ES_AR1);
@@ -1318,7 +1317,7 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
       }
 
       runHistory[currentChar] =
-          (runHistory[currentChar] + 3 * bitRunSize + 3) >> 2;
+          (runHistory[currentChar] + (3 * bitRunSize) + 3) >> 2;
 
       statePredictor = &model->Run.Mantissa[bitRunSize].StateModel[state][0];
       charPredictor =
@@ -1327,9 +1326,9 @@ int QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
       for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
         auto b = (unsigned int)coder.DecodeBit(
-            (charPredictor[context] * F_RUN_MM_LR0 +
-             statePredictor[context] * F_RUN_MM_LR1 +
-             staticPredictor[context] * F_RUN_MM_LR2) >>
+            ((charPredictor[context] * F_RUN_MM_LR0) +
+             (statePredictor[context] * F_RUN_MM_LR1) +
+             (staticPredictor[context] * F_RUN_MM_LR2)) >>
             5);
 
         ProbabilityCounter::UpdateBit(b, statePredictor[context], F_RUN_MS_TH0,
@@ -1413,4 +1412,3 @@ int bsc_qlfc_static_decode_block(const unsigned char *input,
   };
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

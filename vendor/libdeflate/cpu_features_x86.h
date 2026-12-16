@@ -32,22 +32,22 @@
     defined(_M_IX86)
 #include "common_defs.h"
 
-#define X86_CPU_FEATURE_SSE2 (1 << 0)
-#define X86_CPU_FEATURE_PCLMULQDQ (1 << 1)
-#define X86_CPU_FEATURE_AVX (1 << 2)
-#define X86_CPU_FEATURE_AVX2 (1 << 3)
-#define X86_CPU_FEATURE_BMI2 (1 << 4)
+#define X86_CPU_FEATURE_SSE2 (1U << 0U)
+#define X86_CPU_FEATURE_PCLMULQDQ (1U << 1U)
+#define X86_CPU_FEATURE_AVX (1U << 2U)
+#define X86_CPU_FEATURE_AVX2 (1U << 3U)
+#define X86_CPU_FEATURE_BMI2 (1U << 4U)
 
-#define X86_CPU_FEATURE_ZMM (1 << 5)
-#define X86_CPU_FEATURE_AVX512BW (1 << 6)
-#define X86_CPU_FEATURE_AVX512VL (1 << 7)
-#define X86_CPU_FEATURE_VPCLMULQDQ (1 << 8)
-#define X86_CPU_FEATURE_AVX512VNNI (1 << 9)
-#define X86_CPU_FEATURE_AVXVNNI (1 << 10)
+#define X86_CPU_FEATURE_ZMM (1U << 5U)
+#define X86_CPU_FEATURE_AVX512BW (1U << 6U)
+#define X86_CPU_FEATURE_AVX512VL (1U << 7U)
+#define X86_CPU_FEATURE_VPCLMULQDQ (1U << 8U)
+#define X86_CPU_FEATURE_AVX512VNNI (1U << 9U)
+#define X86_CPU_FEATURE_AVXVNNI (1U << 10U)
 
 #if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
 
-#define X86_CPU_FEATURES_KNOWN (1U << 31)
+#define X86_CPU_FEATURES_KNOWN (1U << 31U)
 extern volatile u32 libdeflate_x86_cpu_features;
 
 void libdeflate_init_x86_cpu_features(void);

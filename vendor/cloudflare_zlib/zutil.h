@@ -233,7 +233,7 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr);
   }
 
 #define ZSWAP32(q)                                                             \
-  ((((q) >> 24) & 0xff) + (((q) >> 8) & 0xff00) + (((q) & 0xff00) << 8) +      \
-   (((q) & 0xff) << 24))
+  ((((q) >> 24U) & 0xffU) + (((q) >> 8U) & 0xff00U) +                          \
+   (((q) & 0xff00U) << 8U) + (((q) & 0xffU) << 24U))
 
 #endif

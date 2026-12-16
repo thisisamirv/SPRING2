@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
 
 
 /*--
@@ -32,14 +31,14 @@ See also the bsc and libbsc web site:
 #include "libbsc.h"
 #include "platform.h"
 #include "qlfc.h"
-#include <memory.h>
+#include <cstring>
 
 int bsc_coder_init(int features) {
   int result = LIBBSC_NO_ERROR;
 
   if (result == LIBBSC_NO_ERROR) {
     result = bsc_qlfc_init(features);
-}
+  }
 
   return result;
 }
@@ -70,7 +69,7 @@ int bsc_coder_encode_block(const unsigned char *input, unsigned char *output,
                            int inputSize, int outputSize, int coder) {
   if (coder == LIBBSC_CODER_QLFC_STATIC) {
     return bsc_qlfc_static_encode_block(input, output, inputSize, outputSize);
-}
+  }
 
   return LIBBSC_BAD_PARAMETER;
 }
@@ -81,7 +80,7 @@ void bsc_coder_split_blocks(const unsigned char *input, int n, int nBlocks,
   for (int i = 1; i < n; i += 32) {
     if (input[i] != input[i - 1]) {
       rankSize++;
-}
+    }
   }
 
   if (rankSize > nBlocks) {
@@ -101,7 +100,7 @@ void bsc_coder_split_blocks(const unsigned char *input, int n, int nBlocks,
 
           if (id == nBlocks - 1) {
             break;
-}
+          }
         }
       }
     }
@@ -109,8 +108,8 @@ void bsc_coder_split_blocks(const unsigned char *input, int n, int nBlocks,
   } else {
     for (int p = 0; p < nBlocks; ++p) {
       blockStart[p] = (n / nBlocks) * p;
-      blockSize[p] =
-          (p != nBlocks - 1) ? n / nBlocks : n - (n / nBlocks) * (nBlocks - 1);
+      blockSize[p] = (p != nBlocks - 1) ? n / nBlocks
+                                        : n - ((n / nBlocks) * (nBlocks - 1));
     }
   }
 }
@@ -121,7 +120,7 @@ int bsc_coder_compress_serial(const unsigned char *input, unsigned char *output,
     int result = bsc_coder_encode_block(input, output + 1, n, n - 1, coder);
     if (result >= LIBBSC_NO_ERROR) {
       result = (output[0] = 1, result + 1);
-}
+    }
 
     return result;
   }
@@ -130,7 +129,7 @@ int bsc_coder_compress_serial(const unsigned char *input, unsigned char *output,
   int compressedSize[ALPHABET_SIZE];
 
   int nBlocks = bsc_coder_num_blocks(n);
-  int outputPtr = 1 + 8 * nBlocks;
+  int outputPtr = 1 + (8 * nBlocks);
 
   bsc_coder_split_blocks(input, n, nBlocks, compressedStart, compressedSize);
 
@@ -141,20 +140,20 @@ int bsc_coder_compress_serial(const unsigned char *input, unsigned char *output,
     int outputSize = inputSize;
     if (outputSize > n - outputPtr) {
       outputSize = n - outputPtr;
-}
+    }
 
     int result = bsc_coder_encode_block(input + inputStart, output + outputPtr,
                                         inputSize, outputSize, coder);
     if (result < LIBBSC_NO_ERROR) {
       if (outputPtr + inputSize >= n) {
         return LIBBSC_NOT_COMPRESSIBLE;
-}
+      }
       result = inputSize;
-      memcpy(output + outputPtr, input + inputStart, inputSize);
+      std::memcpy(output + outputPtr, input + inputStart, inputSize);
     }
 
-    memcpy(output + 1 + 8 * blockId + 0, &inputSize, sizeof(int));
-    memcpy(output + 1 + 8 * blockId + 4, &result, sizeof(int));
+    std::memcpy(output + 1 + (8 * blockId) + 0, &inputSize, sizeof(int));
+    std::memcpy(output + 1 + (8 * blockId) + 4, &result, sizeof(int));
 
     outputPtr += result;
   }
@@ -203,9 +202,9 @@ int bsc_coder_compress_parallel(const unsigned char *input,
           if (compressionResult[blockId] < LIBBSC_NO_ERROR)
             compressionResult[blockId] = blockSize;
 
-          memcpy(output + 1 + 8 * blockId + 0, &blockSize, sizeof(int));
-          memcpy(output + 1 + 8 * blockId + 4, &compressionResult[blockId],
-                 sizeof(int));
+          std::memcpy(output + 1 + 8 * blockId + 0, &blockSize, sizeof(int));
+          std::memcpy(output + 1 + 8 * blockId + 4, &compressionResult[blockId],
+                      sizeof(int));
 
 #pragma omp ordered
           {
@@ -216,11 +215,11 @@ int bsc_coder_compress_parallel(const unsigned char *input,
 
           if (outputPtr + compressionResult[blockId] < n) {
             if (compressionResult[blockId] != blockSize) {
-              memcpy(output + outputPtr, buffer + blockStart,
-                     compressionResult[blockId]);
+              std::memcpy(output + outputPtr, buffer + blockStart,
+                          compressionResult[blockId]);
             } else {
-              memcpy(output + outputPtr, input + blockStart,
-                     compressionResult[blockId]);
+              std::memcpy(output + outputPtr, input + blockStart,
+                          compressionResult[blockId]);
             }
           }
 
@@ -264,7 +263,7 @@ int bsc_coder_decode_block(const unsigned char *input, unsigned char *output,
                            int coder) {
   if (coder == LIBBSC_CODER_QLFC_STATIC) {
     return bsc_qlfc_static_decode_block(input, output);
-}
+  }
 
   return LIBBSC_BAD_PARAMETER;
 }
@@ -299,22 +298,22 @@ int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
       inputPtr += 1 + 8 * nBlocks;
 
       for (int p = 0; p < blockId; ++p) {
-        memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
-        memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
+        std::memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
+        std::memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
 
         inputPtr += inputSize;
         outputPtr += outputSize;
       }
 
-      memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
-      memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
+      std::memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
+      std::memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
 
       if (inputSize != outputSize) {
         decompressionResult[blockId] =
             bsc_coder_decode_block(input + inputPtr, output + outputPtr, coder);
       } else {
         decompressionResult[blockId] = inputSize;
-        memcpy(output + outputPtr, input + inputPtr, inputSize);
+        std::memcpy(output + outputPtr, input + inputPtr, inputSize);
       }
     }
   } else
@@ -328,25 +327,25 @@ int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
       int outputPtr = 0;
       int outputSize = 0;
 
-      inputPtr += 1 + 8 * nBlocks;
+      inputPtr += 1 + (8 * nBlocks);
 
       for (int p = 0; p < blockId; ++p) {
-        memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
-        memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
+        std::memcpy(&inputSize, input + 1 + (8 * p) + 4, sizeof(int));
+        std::memcpy(&outputSize, input + 1 + (8 * p) + 0, sizeof(int));
 
         inputPtr += inputSize;
         outputPtr += outputSize;
       }
 
-      memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
-      memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
+      std::memcpy(&inputSize, input + 1 + (8 * blockId) + 4, sizeof(int));
+      std::memcpy(&outputSize, input + 1 + (8 * blockId) + 0, sizeof(int));
 
       if (inputSize != outputSize) {
         decompressionResult[blockId] =
             bsc_coder_decode_block(input + inputPtr, output + outputPtr, coder);
       } else {
         decompressionResult[blockId] = inputSize;
-        memcpy(output + outputPtr, input + inputPtr, inputSize);
+        std::memcpy(output + outputPtr, input + inputPtr, inputSize);
       }
     }
   }
@@ -355,10 +354,9 @@ int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
     if (decompressionResult[blockId] < LIBBSC_NO_ERROR) {
       result = decompressionResult[blockId];
-}
+    }
     dataSize += decompressionResult[blockId];
   }
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

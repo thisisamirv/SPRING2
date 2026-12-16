@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error):
 // vendor compression/C code — rewrite would break hot paths / ABI
 /* inftrees.c -- generate Huffman trees for efficient decoding
  * Copyright (C) 1995-2023 Mark Adler
@@ -6,19 +5,25 @@
  */
 
 #include "inftrees.h"
+#include "zconf.h"
 #include "zutil.h"
 
-#define MAXBITS 15
+enum {
+  MAXBITS = 15,
+};
 
-const char inflate_copyright[] =
+enum { MAX_LITERAL_CODES = 256 + 1 };
+
+static const char inflate_copyright[] =
     " inflate 1.2.8 Copyright 1995-2013 Mark Adler ";
 
-int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
+int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
                                 unsigned codes, code FAR * FAR * table,
                                 unsigned FAR *bits, unsigned short FAR *work) {
   unsigned len = 0;
   unsigned sym = 0;
-  unsigned min = 0, max = 0;
+  unsigned min = 0;
+  unsigned max = 0;
   unsigned root = 0;
   unsigned curr = 0;
   unsigned drop = 0;
@@ -30,29 +35,33 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
   unsigned low = 0;
   unsigned mask = 0;
   code here;
-  code FAR *next = NULL;
-  const unsigned short FAR *base = NULL;
-  const unsigned short FAR *extra = NULL;
+  code FAR *next = 0;
+  const unsigned short FAR *base = 0;
+  const unsigned short FAR *extra = 0;
   unsigned match = 0;
   unsigned short count[MAXBITS + 1];
   unsigned short offs[MAXBITS + 1];
   static const unsigned short lbase[31] = {
 
       3,  4,  5,  6,  7,  8,  9,  10,  11,  13,  15,  17,  19,  23, 27, 31,
-      35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0,  0};
+      35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0,  0,
+  };
   static const unsigned short lext[31] = {
 
       16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 18, 18, 18, 18,
-      19, 19, 19, 19, 20, 20, 20, 20, 21, 21, 21, 21, 16, 72, 78};
+      19, 19, 19, 19, 20, 20, 20, 20, 21, 21, 21, 21, 16, 72, 78,
+  };
   static const unsigned short dbase[32] = {
 
       1,    2,    3,    4,    5,    7,     9,     13,    17,  25,   33,
       49,   65,   97,   129,  193,  257,   385,   513,   769, 1025, 1537,
-      2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 0,   0};
+      2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 0,   0,
+  };
   static const unsigned short dext[32] = {
 
       16, 16, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22,
-      23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 64, 64};
+      23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 64, 64,
+  };
 
   for (len = 0; len <= MAXBITS; len++) {
     count[len] = 0;
@@ -90,7 +99,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
 
   left = 1;
   for (len = 1; len <= MAXBITS; len++) {
-    left <<= 1;
+    left *= 2;
     left -= count[len];
     if (left < 0) {
       return -1;
@@ -119,7 +128,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
   case LENS:
     base = lbase;
     extra = lext;
-    match = 257;
+    match = MAX_LITERAL_CODES;
     break;
   case DISTS:
     base = dbase;
@@ -149,7 +158,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
       here.op = (unsigned char)0;
       here.val = work[sym];
     } else if (work[sym] >= match) {
-      here.op = (unsigned char)(extra[work[sym] - match]);
+      here.op = (unsigned char)extra[work[sym] - match];
       here.val = base[work[sym] - match];
     } else {
       here.op = (unsigned char)(32 + 64);
@@ -166,7 +175,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
 
     incr = 1U << (len - 1);
     while (huff & incr) {
-      incr >>= 1;
+      incr >>= 1U;
     }
     if (incr != 0) {
       huff &= incr - 1;
@@ -176,7 +185,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
     }
 
     sym++;
-    if (--(count[len]) == 0) {
+    if (--count[len] == 0) {
       if (len == max) {
         break;
       }
@@ -192,14 +201,14 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
       next += min;
 
       curr = len - drop;
-      left = (int)(1 << curr);
+      left = (int)(1U << curr);
       while (curr + drop < max) {
         left -= count[curr + drop];
         if (left <= 0) {
           break;
         }
         curr++;
-        left <<= 1;
+        left *= 2;
       }
 
       used += 1U << curr;
@@ -226,4 +235,3 @@ int ZLIB_INTERNAL inflate_table(codetype type, unsigned short FAR *lens,
   *bits = root;
   return 0;
 }
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

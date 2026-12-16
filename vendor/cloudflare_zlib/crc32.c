@@ -1,4 +1,3 @@
-// NOLINTBEGIN(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error): vendor compression/C code — rewrite would break hot paths / ABI
 /* crc32.c -- compute the CRC-32 of a data stream
  * Copyright (C) 1995-2022 Mark Adler
  * For conditions of distribution and use, see copyright notice in zlib.h
@@ -8,6 +7,9 @@
  * Kadatch and Jenkins (2010). See doc/crc-doc.1.0.pdf in this distribution.
  */
 
+#include "zconf.h"
+#include "zlib.h"
+#include <stdint.h>
 #ifdef __aarch64__
 
 #include <arm_acle.h>
@@ -24,15 +26,15 @@ uint32_t crc32(uint32_t crc, uint8_t *buf, size_t len) {
     buf += 8;
   }
 
-  if (len & 4) {
+  if (len & 4U) {
     crc = __crc32w(crc, *(uint32_t *)buf);
     buf += 4;
   }
-  if (len & 2) {
+  if (len & 2U) {
     crc = __crc32h(crc, *(uint16_t *)buf);
     buf += 2;
   }
-  if (len & 1) {
+  if (len & 1U) {
     crc = __crc32b(crc, *buf);
   }
 
@@ -56,10 +58,12 @@ uint32_t crc32(uint32_t crc, uint8_t *buf, size_t len) {
 #define BYFOUR
 #endif
 #ifdef BYFOUR
-local unsigned long crc32_little(unsigned long, const unsigned char FAR *,
-                                 unsigned);
-local unsigned long crc32_big(unsigned long, const unsigned char FAR *,
-                              unsigned);
+local unsigned long crc32_little(unsigned long /*crc*/,
+                                 const unsigned char FAR * /*buf*/,
+                                 unsigned /*len*/);
+local unsigned long crc32_big(unsigned long /*crc*/,
+                              const unsigned char FAR * /*buf*/,
+                              unsigned /*len*/);
 #define TBLS 8
 #else
 #define TBLS 1
@@ -75,7 +79,7 @@ local void write_table(FILE *, const z_crc_t FAR *);
 #endif
 
 local void make_crc_table() {
-  z_crc_t c;
+  z_crc_t crc_value;
   int n, k;
   z_crc_t poly;
 
@@ -88,24 +92,24 @@ local void make_crc_table() {
 
     poly = 0;
     for (n = 0; n < (int)(sizeof(p) / sizeof(unsigned char)); n++)
-      poly |= (z_crc_t)1 << (31 - p[n]);
+      poly |= (z_crc_t)1U << (31U - p[n]);
 
     for (n = 0; n < 256; n++) {
-      c = (z_crc_t)n;
+      crc_value = (z_crc_t)n;
       for (k = 0; k < 8; k++)
-        c = c & 1 ? poly ^ (c >> 1) : c >> 1;
-      crc_table[0][n] = c;
+        crc_value = crc_value & 1U ? poly ^ (crc_value >> 1U) : crc_value >> 1U;
+      crc_table[0][n] = crc_value;
     }
 
 #ifdef BYFOUR
 
     for (n = 0; n < 256; n++) {
-      c = crc_table[0][n];
-      crc_table[4][n] = ZSWAP32(c);
+      crc_value = crc_table[0][n];
+      crc_table[4][n] = ZSWAP32(crc_value);
       for (k = 1; k < 4; k++) {
-        c = crc_table[0][c & 0xff] ^ (c >> 8);
-        crc_table[k][n] = c;
-        crc_table[k + 4][n] = ZSWAP32(c);
+        crc_value = crc_table[0U][crc_value & 0xffU] ^ (crc_value >> 8U);
+        crc_table[k][n] = crc_value;
+        crc_table[k + 4][n] = ZSWAP32(crc_value);
       }
     }
 #endif
@@ -123,7 +127,7 @@ local void make_crc_table() {
     FILE *out;
 
     out = fopen("crc32.h", "w");
-    if (out == NULL)
+    if (out == 0)
       return;
     fprintf(out, "/* crc32.h -- tables for rapid CRC calculation\n");
     fprintf(out, " * Generated automatically by crc32.c\n */\n\n");
@@ -160,7 +164,8 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 #include "crc32.h"
 #endif
 
-#define DO1 crc = crc_table[0][((int)crc ^ (*buf++)) & 0xff] ^ (crc >> 8)
+#define DO1                                                                    \
+  crc = crc_table[0U][((unsigned)crc ^ (*buf++)) & 0xffU] ^ (crc >> 8U)
 #define DO8                                                                    \
   DO1;                                                                         \
   DO1;                                                                         \
@@ -175,7 +180,7 @@ static unsigned long crc32_generic(unsigned long crc,
                                    const unsigned char FAR *buf, uInt len) {
   if (buf == Z_NULL) {
     return 0UL;
-}
+  }
 
 #ifdef DYNAMIC_CRC_TABLE
   if (crc_table_empty)
@@ -189,12 +194,11 @@ static unsigned long crc32_generic(unsigned long crc,
     endian = 1;
     if (*((unsigned char *)(&endian))) {
       return crc32_little(crc, buf, len);
-    } else {
-      return crc32_big(crc, buf, len);
-}
+    }
+    return crc32_big(crc, buf, len);
   }
 #endif
-  crc = crc ^ 0xffffffffUL;
+  crc = crc ^ UINT32_MAX;
   while (len >= 8) {
     DO8;
     len -= 8;
@@ -203,8 +207,8 @@ static unsigned long crc32_generic(unsigned long crc,
     do {
       DO1;
     } while (--len);
-}
-  return crc ^ 0xffffffffUL;
+  }
+  return crc ^ UINT32_MAX;
 }
 
 uLong crc32(uLong crc, const Bytef *buf, uInt len) {
@@ -214,9 +218,11 @@ uLong crc32(uLong crc, const Bytef *buf, uInt len) {
 #ifdef BYFOUR
 
 #define DOLIT4                                                                 \
-  c ^= *buf4++;                                                                \
-  c = crc_table[3][c & 0xff] ^ crc_table[2][(c >> 8) & 0xff] ^                 \
-      crc_table[1][(c >> 16) & 0xff] ^ crc_table[0][c >> 24]
+  crc_value ^= *buf4++;                                                        \
+  crc_value = crc_table[3U][crc_value & 0xffU] ^                               \
+              crc_table[2U][(crc_value >> 8U) & 0xffU] ^                       \
+              crc_table[1U][(crc_value >> 16U) & 0xffU] ^                      \
+              crc_table[0U][crc_value >> 24U]
 #define DOLIT32                                                                \
   DOLIT4;                                                                      \
   DOLIT4;                                                                      \
@@ -229,13 +235,13 @@ uLong crc32(uLong crc, const Bytef *buf, uInt len) {
 
 static unsigned long crc32_little(unsigned long crc,
                                   const unsigned char FAR *buf, unsigned len) {
-  z_crc_t c = 0;
-  const z_crc_t FAR *buf4 = NULL;
+  z_crc_t crc_value = 0;
+  const z_crc_t FAR *buf4 = 0;
 
-  c = (z_crc_t)crc;
-  c = ~c;
-  while (len && ((z_size_t)buf & 3)) {
-    c = crc_table[0][(c ^ *buf++) & 0xff] ^ (c >> 8);
+  crc_value = (z_crc_t)crc;
+  crc_value = ~crc_value;
+  while (len && ((z_size_t)buf & 3U)) {
+    crc_value = crc_table[0U][(crc_value ^ *buf++) & 0xffU] ^ (crc_value >> 8U);
     len--;
   }
 
@@ -252,17 +258,20 @@ static unsigned long crc32_little(unsigned long crc,
 
   if (len) {
     do {
-      c = crc_table[0][(c ^ *buf++) & 0xff] ^ (c >> 8);
+      crc_value =
+          crc_table[0U][(crc_value ^ *buf++) & 0xffU] ^ (crc_value >> 8U);
     } while (--len);
-}
-  c = ~c;
-  return (unsigned long)c;
+  }
+  crc_value = ~crc_value;
+  return (unsigned long)crc_value;
 }
 
 #define DOBIG4                                                                 \
-  c ^= *buf4++;                                                                \
-  c = crc_table[4][c & 0xff] ^ crc_table[5][(c >> 8) & 0xff] ^                 \
-      crc_table[6][(c >> 16) & 0xff] ^ crc_table[7][c >> 24]
+  crc_value ^= *buf4++;                                                        \
+  crc_value = crc_table[4U][crc_value & 0xffU] ^                               \
+              crc_table[5U][(crc_value >> 8U) & 0xffU] ^                       \
+              crc_table[6U][(crc_value >> 16U) & 0xffU] ^                      \
+              crc_table[7U][crc_value >> 24U]
 #define DOBIG32                                                                \
   DOBIG4;                                                                      \
   DOBIG4;                                                                      \
@@ -275,13 +284,13 @@ static unsigned long crc32_little(unsigned long crc,
 
 static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
                                unsigned len) {
-  z_crc_t c = 0;
-  const z_crc_t FAR *buf4 = NULL;
+  z_crc_t crc_value = 0;
+  const z_crc_t FAR *buf4 = 0;
 
-  c = ZSWAP32((z_crc_t)crc);
-  c = ~c;
-  while (len && ((z_size_t)buf & 3)) {
-    c = crc_table[4][(c >> 24) ^ *buf++] ^ (c << 8);
+  crc_value = ZSWAP32((z_crc_t)crc);
+  crc_value = ~crc_value;
+  while (len && ((z_size_t)buf & 3U)) {
+    crc_value = crc_table[4U][(crc_value >> 24U) ^ *buf++] ^ (crc_value << 8U);
     len--;
   }
 
@@ -298,14 +307,14 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 
   if (len) {
     do {
-      c = crc_table[4][(c >> 24) ^ *buf++] ^ (c << 8);
+      crc_value =
+          crc_table[4U][(crc_value >> 24U) ^ *buf++] ^ (crc_value << 8U);
     } while (--len);
-}
-  c = ~c;
-  return (unsigned long)(ZSWAP32(c));
+  }
+  crc_value = ~crc_value;
+  return (unsigned long)(ZSWAP32(crc_value));
 }
 
 #endif
 
 #endif
-// NOLINTEND(bugprone-signed-bitwise,bugprone-easily-swappable-parameters,bugprone-implicit-widening-of-multiplication-result,bugprone-narrowing-conversions,bugprone-macro-parentheses,clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,cppcoreguidelines-avoid-goto,cppcoreguidelines-avoid-magic-numbers,cppcoreguidelines-macro-to-enum,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,cppcoreguidelines-pro-type-cstyle-cast,cppcoreguidelines-pro-type-vararg,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,modernize-avoid-c-style-cast,readability-identifier-length,readability-isolate-declaration,readability-math-missing-parentheses,readability-redundant-parentheses,readability-use-concise-preprocessor-directives,misc-const-correctness,misc-include-cleaner,readability-magic-numbers,cppcoreguidelines-narrowing-conversions,modernize-use-trailing-return-type,readability-non-const-parameter,misc-use-internal-linkage,modernize-use-designated-initializers,cppcoreguidelines-avoid-non-const-global-variables,modernize-macro-to-enum,readability-function-cognitive-complexity,readability-trailing-comma,readability-redundant-casting,misc-use-anonymous-namespace,bugprone-inc-dec-in-conditions,readability-implicit-bool-conversion,cppcoreguidelines-macro-usage,readability-else-after-return,readability-avoid-nested-conditional-operator,misc-unused-parameters,readability-named-parameter,clang-analyzer-security.ArrayBound,bugprone-assignment-in-if-condition,readability-use-std-min-max,performance-no-int-to-ptr,clang-analyzer-core.BitwiseShift,modernize-loop-convert,cppcoreguidelines-owning-memory,bugprone-switch-missing-default-case,modernize-use-integer-sign-comparison,concurrency-mt-unsafe,clang-analyzer-deadcode.DeadStores,cppcoreguidelines-pro-type-member-init,readability-uppercase-literal-suffix,misc-redundant-expression,modernize-concat-nested-namespaces,cppcoreguidelines-special-member-functions,misc-non-private-member-variables-in-classes,readability-function-size,clang-analyzer-security.insecureAPI.strcpy,clang-analyzer-security.insecureAPI.UncheckedReturn,bugprone-reserved-identifier,cppcoreguidelines-init-variables,clang-analyzer-core.NullPointerArithm,readability-suspicious-call-argument,misc-confusable-identifiers,misc-no-recursion,modernize-use-using,readability-avoid-return-with-void-value,cppcoreguidelines-avoid-do-while,readability-inconsistent-declaration-parameter-name,clang-diagnostic-error)

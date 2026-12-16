@@ -25,10 +25,10 @@ typedef __m512i __m512i_u;
 
 extern const u8 shift_tab[48];
 #ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *p, size_t len) {
+static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 
   (void)crc;
-  (void)p;
+  (void)data;
   (void)len;
   return 0;
 }
