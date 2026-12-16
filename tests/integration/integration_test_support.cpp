@@ -1,6 +1,6 @@
 #include "integration_test_support.h"
 #include "common/io_utils.h"
-#include "common/spring_tar.h"
+#include "common/tar_utils.h"
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>

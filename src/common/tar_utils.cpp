@@ -1,6 +1,6 @@
 // Implements a small ustar + pax-restricted tar codec used by fs_utils.
 
-#include "spring_tar.h"
+#include "tar_utils.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -197,8 +197,9 @@ Writer::Writer(std::string *memory_out) : memory_out_(memory_out) {
   }
 }
 
-Writer::Writer(FromFile disk_path) : disk_path_(std::move(disk_path.path)) {
-  file_ = std::fopen(disk_path_.c_str(), "wb");
+Writer::Writer(FromFile disk_path)
+    : disk_path_(std::move(disk_path.path)),
+      file_(std::fopen(disk_path_.c_str(), "wb")) {
   if (file_ == nullptr) {
     throw std::runtime_error("Failed to open archive for writing: " +
                              disk_path_);
@@ -337,8 +338,8 @@ void Writer::finish() {
 
 Reader::Reader(FromMemory memory) : memory_(memory.bytes) {}
 
-Reader::Reader(FromFile disk_path) {
-  file_ = std::fopen(disk_path.path.c_str(), "rb");
+Reader::Reader(FromFile disk_path)
+    : file_(std::fopen(disk_path.path.c_str(), "rb")) {
   if (file_ == nullptr) {
     throw std::runtime_error("Failed to open archive: " + disk_path.path);
   }

@@ -18,7 +18,7 @@
 - Portable x86 builds now target SSE4.2 + POPCNT; reorder/encode Hamming uses limb XOR + hardware popcount (`hamming_bitset.h`, AVX2 limb XOR when built with AVX2) with early-accept scoring.
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
-- Replaced vendored libarchive with a purpose-built C++20 ustar/pax tar codec (`spring_tar`) for `.sp` pack/unpack, nested selective reads, and extract path guards.
+- Replaced vendored libarchive with a purpose-built C++20 ustar/pax tar codec (`tar_utils`) for `.sp` pack/unpack, nested selective reads, and extract path guards.
 
 ### Fixed
 

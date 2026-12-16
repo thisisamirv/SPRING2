@@ -1,8 +1,8 @@
 // Purpose-built ustar / pax-restricted tar reader and writer for SPRING2
 // .sp archives. Regular files and directories only; no compression filters.
 
-#ifndef SPRING_SPRING_TAR_H_
-#define SPRING_SPRING_TAR_H_
+#ifndef SPRING_TAR_UTILS_H_
+#define SPRING_TAR_UTILS_H_
 
 #include <cstdint>
 #include <functional>
@@ -103,4 +103,4 @@ private:
 
 } // namespace spring::tar
 
-#endif // SPRING_SPRING_TAR_H_
+#endif // SPRING_TAR_UTILS_H_
