@@ -130,7 +130,7 @@ project's regression suites when implementing an upstream port.
 ## Recorded baseline: 2026-12-17
 
 The retained [baseline JSON](results/baseline.json) contains **125 cases and 625
-timed samples**, measured sequentially in **138.36 seconds**, excluding the
+timed samples**, measured sequentially in **138.80 seconds**, excluding the
 build. Settings: 1 MiB inputs, five samples per case, and at least 0.2 seconds
 per sample. Environment: Windows 11 x64, GCC 14.3.0, Release, portable
 SSE4.2/POPCNT flags, and production vendor hardware dispatch/workarounds.
@@ -138,35 +138,34 @@ SSE4.2/POPCNT flags, and production vendor hardware dispatch/workarounds.
 Selected medians below summarize the run; the JSON retains all cases, exact
 commands, fingerprints, and sample variation.
 
-This baseline predates the directory rename. Historical `vendor/update` paths
-inside its recorded metadata are preserved as provenance, not current commands.
+This baseline reflects the current retained implementations and benchmark
+sources, with current paths and source fingerprints recorded in the JSON.
 
 | Library | Selected measured operation | Median |
 | --- | --- | --- |
-| libbsc | DNA compression / decompression, LZP disabled | 20.65 / 31.08 MiB/s |
-| libsais | DNA BWT / sampled BWT | 51.36 / 52.40 MiB/s |
-| libsais | DNA inverse / sampled inverse | 105.59 / 224.64 MiB/s |
-| libdeflate | DNA gzip compression, levels 1 / 6 / 9 | 296.83 / 26.69 / 4.99 MiB/s |
-| Cloudflare zlib | DNA raw / gzip inflate, including allocation/init/end | 334.48 / 278.04 MiB/s |
-| Cloudflare zlib | Two-member gzip file read, cached I/O likely | 227.77 MiB/s |
-| pthash | Internal / external construction | 4.51 / 1.47 million keys/s |
-| pthash | Internal / external lookup | 200.09 / 197.38 million keys/s |
-| bits | Width-12 compact build / contiguous access | 581.17 / 1991.53 million values/s |
-| xxHash | Independent random keys / dependent chain | 797.94 / 177.78 million hashes/s |
+| libbsc | DNA compression / decompression, LZP disabled | 17.57 / 28.84 MiB/s |
+| libsais | DNA BWT / sampled BWT | 48.63 / 44.45 MiB/s |
+| libsais | DNA inverse / sampled inverse | 99.90 / 215.61 MiB/s |
+| libdeflate | DNA gzip compression, levels 1 / 6 / 9 | 269.24 / 26.00 / 5.19 MiB/s |
+| Cloudflare zlib | DNA raw / gzip inflate, including allocation/init/end | 341.80 / 285.20 MiB/s |
+| Cloudflare zlib | Two-member gzip file read, cached I/O likely | 185.24 MiB/s |
+| pthash | Internal / external construction | 4.16 / 0.97 million keys/s |
+| pthash | Internal / external lookup | 177.91 / 178.95 million keys/s |
+| bits | Width-12 compact build / contiguous access | 551.88 / 1968.48 million values/s |
+| xxHash | Independent random keys / dependent chain | 719.40 / 171.48 million hashes/s |
 
 The default key input holds 131,072 uint64 values. The pthash external case
 uses a 384 KiB RAM budget and four mapping runs. Bit-builder cases use
 8,388,608 bits; compact inputs contain 131,072 values.
 
 This is a **quick baseline, not a statistically controlled speedup claim**.
-The widest within-case min/max spread was about 59% of its median; workloads
-such as independent-key hashing were steadier. Repeat on a quiet machine with
-longer samples before using small differences to accept an optimization.
+The widest within-case min/max spread was about 75% of its median, in external
+pthash construction. Repeat on a quiet machine with longer samples before
+using small differences to accept an optimization.
 
-Validation completed: all seven native executables built; odd-sized 8193-byte
-smoke preflights passed; all 625 baseline samples passed duration/rate checks;
-three runner tests passed; Python lint and Pylance checks passed. The zlib
-fixture const-correctness issue and runner type diagnostics were fixed.
+Validation completed: all seven native executables rebuilt; correctness
+preflights and all 625 baseline sample duration/rate checks passed; recorded
+source fingerprints were verified; three runner tests passed.
 
 Run the runner tests with:
 
