@@ -714,7 +714,7 @@ auto gzip_compress_string(const std::string &input, int level) -> std::string {
   }
 
   std::string output;
-  output.resize(libdeflate_gzip_compress_bound(compressor, input.size()));
+  output.resize(libdeflate_gzip_compress_bound(input.size()));
   const size_t compressed_size = libdeflate_gzip_compress(
       compressor, input.data(), input.size(), output.data(), output.size());
 

@@ -89,18 +89,8 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
-typedef int8_t s8;
 typedef int16_t s16;
 typedef int32_t s32;
-typedef int64_t s64;
-
-#ifdef _MSC_VER
-#ifdef _WIN64
-typedef long long ssize_t;
-#else
-typedef long ssize_t;
-#endif
-#endif
 
 typedef size_t machine_word_t;
 
@@ -244,7 +234,6 @@ typedef size_t machine_word_t;
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
 #define ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
-#define ROUND_UP(n, d) ((d) * DIV_ROUND_UP((n), (d)))
 
 #if defined(__BYTE_ORDER__)
 #define CPU_IS_LITTLE_ENDIAN() (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
@@ -333,7 +322,6 @@ DEFINE_UNALIGNED_TYPE(machine_word_t)
 #undef MEMCOPY
 
 #define load_word_unaligned load_machine_word_t_unaligned
-#define store_word_unaligned store_machine_word_t_unaligned
 
 static forceinline u16 get_unaligned_le16(const u8 *p) {
   if (UNALIGNED_ACCESS_IS_FAST)
@@ -515,39 +503,22 @@ static forceinline u32 rbit32(u32 v) {
 #error "lib_common.h must always be included before libdeflate.h"
 #endif
 
-#if defined(LIBDEFLATE_DLL) && (defined(_WIN32) || defined(__CYGWIN__))
-#define LIBDEFLATE_EXPORT_SYM __declspec(dllexport)
-#elif defined(__GNUC__)
-#define LIBDEFLATE_EXPORT_SYM __attribute__((visibility("default")))
-#else
-#define LIBDEFLATE_EXPORT_SYM
-#endif
-
-#if defined(__GNUC__) && defined(__i386__)
-#define LIBDEFLATE_ALIGN_STACK __attribute__((force_align_arg_pointer))
-#else
-#define LIBDEFLATE_ALIGN_STACK
-#endif
-
-#define LIBDEFLATEAPI LIBDEFLATE_EXPORT_SYM LIBDEFLATE_ALIGN_STACK
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-typedef u8 libdeflate_byte_t;
 
-void *libdeflate_aligned_malloc(size_t alignment, size_t size);
-void libdeflate_aligned_free(void *ptr);
+static void *libdeflate_aligned_malloc(size_t alignment, size_t size);
+static void libdeflate_aligned_free(void *ptr);
 
 #ifdef __clang_analyzer__
 #define LIBDEFLATE_ENABLE_ASSERTIONS
 #endif
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
-NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
-                                          int line);
+static NORETURN void
+libdeflate_assertion_failed(const char *expr, const char *file, int line);
 #define ASSERT(expr)                                                           \
   {                                                                            \
     if (unlikely(!(expr)))                                                     \
@@ -583,86 +554,17 @@ NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
 #define CRC32_X543_MODG 0x8f352d95
 #define CRC32_X479_MODG 0x1d9513d7
 
-#define CRC32_X671_MODG 0x1c279815
-#define CRC32_X607_MODG 0xae0b5394
-
 #define CRC32_X799_MODG 0xdf068dc2
 #define CRC32_X735_MODG 0x57c54819
-
-#define CRC32_X927_MODG 0x31f8303f
-#define CRC32_X863_MODG 0x0cbec0ed
 
 #define CRC32_X1055_MODG 0x33fff533
 #define CRC32_X991_MODG 0x910eeec1
 
-#define CRC32_X1183_MODG 0x26b70c3d
-#define CRC32_X1119_MODG 0x3f41287a
-
-#define CRC32_X1311_MODG 0xe3543be0
-#define CRC32_X1247_MODG 0x9026d5b1
-
-#define CRC32_X1439_MODG 0x5a1bb05d
-#define CRC32_X1375_MODG 0xd1df2327
-
 #define CRC32_X1567_MODG 0x596c8d81
 #define CRC32_X1503_MODG 0xf5e48c85
 
-#define CRC32_X1695_MODG 0x682bdd4f
-#define CRC32_X1631_MODG 0x3c656ced
-
-#define CRC32_X1823_MODG 0x4a28bd43
-#define CRC32_X1759_MODG 0xfe807bbd
-
-#define CRC32_X1951_MODG 0x0077f00d
-#define CRC32_X1887_MODG 0x1f0c2cdd
-
 #define CRC32_X2079_MODG 0xce3371cb
 #define CRC32_X2015_MODG 0xe95c1271
-
-#define CRC32_X2207_MODG 0xa749e894
-#define CRC32_X2143_MODG 0xb918a347
-
-#define CRC32_X2335_MODG 0x2c538639
-#define CRC32_X2271_MODG 0x71d54a59
-
-#define CRC32_X2463_MODG 0x32b0733c
-#define CRC32_X2399_MODG 0xff6f2fc2
-
-#define CRC32_X2591_MODG 0x0e9bd5cc
-#define CRC32_X2527_MODG 0xcec97417
-
-#define CRC32_X2719_MODG 0x76278617
-#define CRC32_X2655_MODG 0x1c63267b
-
-#define CRC32_X2847_MODG 0xc51b93e3
-#define CRC32_X2783_MODG 0xf183c71b
-
-#define CRC32_X2975_MODG 0x7eaed122
-#define CRC32_X2911_MODG 0x9b9bdbd0
-
-#define CRC32_X3103_MODG 0x2ce423f1
-#define CRC32_X3039_MODG 0xd31343ea
-
-#define CRC32_X3231_MODG 0x8b8d8645
-#define CRC32_X3167_MODG 0x4470ac44
-
-#define CRC32_X3359_MODG 0x4b700aa8
-#define CRC32_X3295_MODG 0xeea395c4
-
-#define CRC32_X3487_MODG 0xeff5e99d
-#define CRC32_X3423_MODG 0xf9d9c7ee
-
-#define CRC32_X3615_MODG 0xad0d2bb2
-#define CRC32_X3551_MODG 0xcd669a40
-
-#define CRC32_X3743_MODG 0x9fb66bd3
-#define CRC32_X3679_MODG 0x6d40f445
-
-#define CRC32_X3871_MODG 0xc2dcc467
-#define CRC32_X3807_MODG 0x9ee62949
-
-#define CRC32_X3999_MODG 0x398e2ff2
-#define CRC32_X3935_MODG 0x145575d5
 
 #define CRC32_X4127_MODG 0x1072db28
 #define CRC32_X4063_MODG 0x0c30f51d
@@ -751,22 +653,20 @@ NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
 
 #if defined(__arm__) || defined(__aarch64__)
 
-#define ARM_CPU_FEATURE_NEON (1 << 0)
 #define ARM_CPU_FEATURE_PMULL (1 << 1)
 
 #define ARM_CPU_FEATURE_PREFER_PMULL (1 << 2)
 #define ARM_CPU_FEATURE_CRC32 (1 << 3)
 #define ARM_CPU_FEATURE_SHA3 (1 << 4)
-#define ARM_CPU_FEATURE_DOTPROD (1 << 5)
 
-#if (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
-    (defined(__linux__) || (defined(__APPLE__) && defined(ARCH_ARM64)) ||      \
-     (defined(_WIN32) && defined(ARCH_ARM64)))
+#if defined(ARCH_ARM64) &&                                                    \
+    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&         \
+    (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
 
 #define ARM_CPU_FEATURES_KNOWN (1U << 31)
-extern volatile u32 libdeflate_arm_cpu_features;
+static volatile u32 libdeflate_arm_cpu_features;
 
-void libdeflate_init_arm_cpu_features(void);
+static void libdeflate_init_arm_cpu_features(void);
 
 static inline u32 get_arm_cpu_features(void) {
   if (libdeflate_arm_cpu_features == 0)
@@ -778,10 +678,8 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #endif
 
 #if defined(__ARM_NEON) || (defined(_MSC_VER) && defined(ARCH_ARM64))
-#define HAVE_NEON(features) 1
 #define HAVE_NEON_NATIVE 1
 #else
-#define HAVE_NEON(features) ((features) & ARM_CPU_FEATURE_NEON)
 #define HAVE_NEON_NATIVE 0
 #endif
 
@@ -886,30 +784,6 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #define HAVE_SHA3_INTRIN 0
 #endif
 
-#ifdef __ARM_FEATURE_DOTPROD
-#define HAVE_DOTPROD(features) 1
-#else
-#define HAVE_DOTPROD(features) ((features) & ARM_CPU_FEATURE_DOTPROD)
-#endif
-#if defined(ARCH_ARM64) && HAVE_NEON_INTRIN &&                                 \
-    (GCC_PREREQ(8, 1) || CLANG_PREREQ(7, 0, 10010000) || defined(_MSC_VER))
-#define HAVE_DOTPROD_INTRIN 1
-
-#if defined(__clang__) && !CLANG_PREREQ(16, 0, 16000000) &&                    \
-    !defined(__ARM_FEATURE_DOTPROD)
-#undef vdotq_u32
-#define vdotq_u32(a, b, c)                                                     \
-  ({                                                                           \
-    uint32x4_t res = (a);                                                      \
-    __asm__("udot %0.4s, %1.16b, %2.16b" : "+w"(res) : "w"(b), "w"(c));        \
-    res;                                                                       \
-  })
-#pragma clang diagnostic ignored "-Wgnu-statement-expression"
-#endif
-#else
-#define HAVE_DOTPROD_INTRIN 0
-#endif
-
 #endif
 
 #endif
@@ -926,9 +800,8 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #include <unistd.h>
 
 #define AT_HWCAP 16
-#define AT_HWCAP2 26
 
-static void scan_auxv(unsigned long *hwcap, unsigned long *hwcap2) {
+static void scan_auxv(unsigned long *hwcap) {
   int fd;
   unsigned long auxbuf[32];
   int filled = 0;
@@ -956,8 +829,6 @@ static void scan_auxv(unsigned long *hwcap, unsigned long *hwcap2) {
 
       if (type == AT_HWCAP)
         *hwcap = value;
-      else if (type == AT_HWCAP2)
-        *hwcap2 = value;
       i += 2;
       filled -= 2 * sizeof(long);
     } while (filled >= 2 * sizeof(long));
@@ -971,27 +842,16 @@ out:
 static u32 query_arm_cpu_features(void) {
   u32 features = 0;
   unsigned long hwcap = 0;
-  unsigned long hwcap2 = 0;
 
-  scan_auxv(&hwcap, &hwcap2);
+  scan_auxv(&hwcap);
 
-#ifdef ARCH_ARM32
-  STATIC_ASSERT(sizeof(long) == 4);
-  if (hwcap & (1 << 12))
-    features |= ARM_CPU_FEATURE_NEON;
-#else
   STATIC_ASSERT(sizeof(long) == 8);
-  if (hwcap & (1 << 1))
-    features |= ARM_CPU_FEATURE_NEON;
   if (hwcap & (1 << 4))
     features |= ARM_CPU_FEATURE_PMULL;
   if (hwcap & (1 << 7))
     features |= ARM_CPU_FEATURE_CRC32;
   if (hwcap & (1 << 17))
     features |= ARM_CPU_FEATURE_SHA3;
-  if (hwcap & (1 << 20))
-    features |= ARM_CPU_FEATURE_DOTPROD;
-#endif
   return features;
 }
 
@@ -1005,13 +865,10 @@ static const struct {
   const char *name;
   u32 feature;
 } feature_sysctls[] = {
-    {"hw.optional.neon", ARM_CPU_FEATURE_NEON},
-    {"hw.optional.AdvSIMD", ARM_CPU_FEATURE_NEON},
     {"hw.optional.arm.FEAT_PMULL", ARM_CPU_FEATURE_PMULL},
     {"hw.optional.armv8_crc32", ARM_CPU_FEATURE_CRC32},
     {"hw.optional.armv8_2_sha3", ARM_CPU_FEATURE_SHA3},
     {"hw.optional.arm.FEAT_SHA3", ARM_CPU_FEATURE_SHA3},
-    {"hw.optional.arm.FEAT_DotProd", ARM_CPU_FEATURE_DOTPROD},
 };
 
 static u32 query_arm_cpu_features(void) {
@@ -1033,19 +890,13 @@ static u32 query_arm_cpu_features(void) {
 
 #include <windows.h>
 
-#ifndef PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
-#define PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE 43
-#endif
-
 static u32 query_arm_cpu_features(void) {
-  u32 features = ARM_CPU_FEATURE_NEON;
+  u32 features = 0;
 
   if (IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE))
     features |= ARM_CPU_FEATURE_PMULL;
   if (IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE))
     features |= ARM_CPU_FEATURE_CRC32;
-  if (IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE))
-    features |= ARM_CPU_FEATURE_DOTPROD;
 
   return features;
 }
@@ -1053,9 +904,8 @@ static u32 query_arm_cpu_features(void) {
 #error "unhandled case"
 #endif
 
-volatile u32 libdeflate_arm_cpu_features = 0;
 
-void libdeflate_init_arm_cpu_features(void) {
+static void libdeflate_init_arm_cpu_features(void) {
   u32 features = query_arm_cpu_features();
 
 #if defined(__APPLE__) && TARGET_OS_OSX
@@ -1068,7 +918,6 @@ void libdeflate_init_arm_cpu_features(void) {
 #endif
 #endif
 
-typedef int libdeflate_arm_cpu_features_dummy;
 
 /* End cpu_features_arm.c */
 
@@ -1135,24 +984,20 @@ typedef int libdeflate_arm_cpu_features_dummy;
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
 
-#define X86_CPU_FEATURE_SSE2 (1U << 0U)
 #define X86_CPU_FEATURE_PCLMULQDQ (1U << 1U)
 #define X86_CPU_FEATURE_AVX (1U << 2U)
 #define X86_CPU_FEATURE_AVX2 (1U << 3U)
-#define X86_CPU_FEATURE_BMI2 (1U << 4U)
 
 #define X86_CPU_FEATURE_ZMM (1U << 5U)
 #define X86_CPU_FEATURE_AVX512BW (1U << 6U)
 #define X86_CPU_FEATURE_AVX512VL (1U << 7U)
 #define X86_CPU_FEATURE_VPCLMULQDQ (1U << 8U)
-#define X86_CPU_FEATURE_AVX512VNNI (1U << 9U)
-#define X86_CPU_FEATURE_AVXVNNI (1U << 10U)
 
 #if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
 
 #define X86_CPU_FEATURES_KNOWN (1U << 31U)
-u32 libdeflate_get_x86_cpu_features(void);
-void libdeflate_init_x86_cpu_features(void);
+static u32 libdeflate_get_x86_cpu_features(void);
+static void libdeflate_init_x86_cpu_features(void);
 
 static inline u32 get_x86_cpu_features(void) {
   return libdeflate_get_x86_cpu_features();
@@ -1168,10 +1013,8 @@ static inline u32 get_x86_cpu_features(void) { return 0; }
 #if defined(__SSE2__) ||                                                       \
     (defined(_MSC_VER) &&                                                      \
      (defined(ARCH_X86_64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)))
-#define HAVE_SSE2(features) 1
 #define HAVE_SSE2_NATIVE 1
 #else
-#define HAVE_SSE2(features) ((features) & X86_CPU_FEATURE_SSE2)
 #define HAVE_SSE2_NATIVE 0
 #endif
 
@@ -1194,14 +1037,6 @@ static inline u32 get_x86_cpu_features(void) { return 0; }
 #define HAVE_AVX2(features) ((features) & X86_CPU_FEATURE_AVX2)
 #endif
 
-#if defined(__BMI2__) || (defined(_MSC_VER) && defined(__AVX2__))
-#define HAVE_BMI2(features) 1
-#define HAVE_BMI2_NATIVE 1
-#else
-#define HAVE_BMI2(features) ((features) & X86_CPU_FEATURE_BMI2)
-#define HAVE_BMI2_NATIVE 0
-#endif
-
 #ifdef __AVX512BW__
 #define HAVE_AVX512BW(features) 1
 #else
@@ -1218,18 +1053,6 @@ static inline u32 get_x86_cpu_features(void) { return 0; }
 #define HAVE_VPCLMULQDQ(features) 1
 #else
 #define HAVE_VPCLMULQDQ(features) ((features) & X86_CPU_FEATURE_VPCLMULQDQ)
-#endif
-
-#ifdef __AVX512VNNI__
-#define HAVE_AVX512VNNI(features) 1
-#else
-#define HAVE_AVX512VNNI(features) ((features) & X86_CPU_FEATURE_AVX512VNNI)
-#endif
-
-#ifdef __AVXVNNI__
-#define HAVE_AVXVNNI(features) 1
-#else
-#define HAVE_AVXVNNI(features) ((features) & X86_CPU_FEATURE_AVXVNNI)
 #endif
 
 #endif
@@ -1291,7 +1114,7 @@ static volatile u32 *x86_cpu_features_storage(void) {
   return &features;
 }
 
-u32 libdeflate_get_x86_cpu_features(void) {
+static u32 libdeflate_get_x86_cpu_features(void) {
   volatile u32 *features = x86_cpu_features_storage();
   if (*features == 0) {
     libdeflate_init_x86_cpu_features();
@@ -1343,7 +1166,7 @@ static inline bool allow_512bit_vectors(const u32 manufacturer[3],
   }
 }
 
-void libdeflate_init_x86_cpu_features(void) {
+static void libdeflate_init_x86_cpu_features(void) {
   u32 max_leaf = 0;
   u32 manufacturer[3];
   u32 family = 0;
@@ -1370,10 +1193,6 @@ void libdeflate_init_x86_cpu_features(void) {
   if (family == 0xf) {
     family += (regs.eax >> 20U) & 0xffU;
   }
-  if (regs.edx & (1U << 26U)) {
-    features |= X86_CPU_FEATURE_SSE2;
-  }
-
   if ((regs.ecx & (1U << 1U)) && (regs.ecx & (1U << 19U))) {
     features |= X86_CPU_FEATURE_PCLMULQDQ;
   }
@@ -1389,9 +1208,6 @@ void libdeflate_init_x86_cpu_features(void) {
   }
 
   cpuid(7, 0, &regs);
-  if (regs.ebx & (1U << 8U)) {
-    features |= X86_CPU_FEATURE_BMI2;
-  }
   if ((xcr0 & 0x6U) == 0x6U) {
     if (regs.ebx & (1U << 5U)) {
       features |= X86_CPU_FEATURE_AVX2;
@@ -1413,14 +1229,6 @@ void libdeflate_init_x86_cpu_features(void) {
     if (regs.ebx & (1U << 31U)) {
       features |= X86_CPU_FEATURE_AVX512VL;
     }
-    if (regs.ecx & (1U << 11U)) {
-      features |= X86_CPU_FEATURE_AVX512VNNI;
-    }
-  }
-
-  cpuid(7, 1, &regs);
-  if ((regs.eax & (1U << 4U)) && ((xcr0 & 0x6U) == 0x6U)) {
-    features |= X86_CPU_FEATURE_AVXVNNI;
   }
 
 out:
@@ -1463,7 +1271,7 @@ out:
 #include <stdint.h>
 #include <stdlib.h>
 
-void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
+static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
   void *ptr = malloc(sizeof(void *) + alignment - 1 + size);
 
   if (ptr) {
@@ -1477,12 +1285,12 @@ void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
   return ptr;
 }
 
-void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
+static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 #include <stdio.h>
-NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
-                                          int line) {
+static NORETURN void
+libdeflate_assertion_failed(const char *expr, const char *file, int line) {
   fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
   abort();
 }
@@ -1519,22 +1327,7 @@ NORETURN void libdeflate_assertion_failed(const char *expr, const char *file,
  */
 
 
-/* Begin deflate_compress.h */
-#ifndef LIB_DEFLATE_COMPRESS_H
-#define LIB_DEFLATE_COMPRESS_H
-
 #include "libdeflate.h"
-
-struct libdeflate_compressor;
-
-unsigned int libdeflate_get_compression_level(struct libdeflate_compressor *c);
-
-size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
-                                         size_t in_nbytes);
-
-#endif
-
-/* End deflate_compress.h */
 
 
 /* Begin deflate_constants.h */
@@ -1550,7 +1343,6 @@ size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
 #define DEFLATE_MIN_MATCH_LEN 3
 #define DEFLATE_MAX_MATCH_LEN 258
 
-#define DEFLATE_MAX_MATCH_OFFSET 32768
 
 #define DEFLATE_WINDOW_ORDER 15
 
@@ -1570,7 +1362,6 @@ size_t libdeflate_deflate_compress_bound(struct libdeflate_compressor *c,
 
 #define DEFLATE_MAX_CODEWORD_LEN 15
 
-#define DEFLATE_MAX_LENS_OVERRUN 137
 
 #define DEFLATE_MAX_EXTRA_LENGTH_BITS 5
 #define DEFLATE_MAX_EXTRA_OFFSET_BITS 13
@@ -2631,32 +2422,6 @@ struct deflate_output_bitstream {
   bool overflow;
 };
 
-#define ADD_BITS(bits, n)                                                      \
-  do {                                                                         \
-    bitbuf |= (bitbuf_t)(bits) << bitcount;                                    \
-    bitcount += (n);                                                           \
-    ASSERT(bitcount <= BITBUF_NBITS);                                          \
-  } while (0)
-
-#define FLUSH_BITS()                                                           \
-  do {                                                                         \
-    if (UNALIGNED_ACCESS_IS_FAST && likely(out_next < out_fast_end)) {         \
-                                                                               \
-      put_unaligned_leword(bitbuf, out_next);                                  \
-      bitbuf >>= bitcount & ~7U;                                               \
-      out_next += bitcount >> 3U;                                              \
-      bitcount &= 7U;                                                          \
-    } else {                                                                   \
-                                                                               \
-      while (bitcount >= 8) {                                                  \
-        ASSERT(out_next < os->end);                                            \
-        *out_next++ = bitbuf;                                                  \
-        bitcount -= 8;                                                         \
-        bitbuf >>= 8U;                                                         \
-      }                                                                        \
-    }                                                                          \
-  } while (0)
-
 struct heapify_subtree_args {
   unsigned length;
   unsigned subtree_idx;
@@ -3125,33 +2890,6 @@ deflate_compute_full_len_codewords(struct libdeflate_compressor *compressor,
   }
 }
 
-#define WRITE_MATCH(c_, codes_, length_, offset_, offset_slot_)                \
-  do {                                                                         \
-    const struct libdeflate_compressor *c__ = (c_);                            \
-    const struct deflate_codes *codes__ = (codes_);                            \
-    u32 length__ = (length_);                                                  \
-    u32 offset__ = (offset_);                                                  \
-    unsigned offset_slot__ = (offset_slot_);                                   \
-                                                                               \
-    STATIC_ASSERT(                                                             \
-        CAN_BUFFER(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS));  \
-    ADD_BITS(c__->o.length.codewords[length__], c__->o.length.lens[length__]); \
-                                                                               \
-    if (!CAN_BUFFER(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS +  \
-                    MAX_OFFSET_CODEWORD_LEN + DEFLATE_MAX_EXTRA_OFFSET_BITS))  \
-      FLUSH_BITS();                                                            \
-                                                                               \
-    ADD_BITS(codes__->codewords.offset[offset_slot__],                         \
-             codes__->lens.offset[offset_slot__]);                             \
-                                                                               \
-    if (!CAN_BUFFER(MAX_OFFSET_CODEWORD_LEN + DEFLATE_MAX_EXTRA_OFFSET_BITS))  \
-      FLUSH_BITS();                                                            \
-                                                                               \
-    ADD_BITS(offset__ - deflate_offset_slot_base[offset_slot__],               \
-             deflate_extra_offset_bits[offset_slot__]);                        \
-                                                                               \
-    FLUSH_BITS();                                                              \
-  } while (0)
 
 struct deflate_flush_state {
   bitbuf_t bitbuf;
@@ -4300,7 +4038,7 @@ deflate_compress_lazy2(struct libdeflate_compressor *restrict compressor,
   deflate_compress_lazy_generic(compressor, in, in_nbytes, os, true);
 }
 
-LIBDEFLATEAPI struct libdeflate_compressor *
+struct libdeflate_compressor *
 libdeflate_alloc_compressor(int compression_level) {
   enum {
     PASSTHROUGH_SIZE_BASE = 55,
@@ -4390,7 +4128,7 @@ libdeflate_alloc_compressor(int compression_level) {
   return compressor;
 }
 
-LIBDEFLATEAPI size_t libdeflate_deflate_compress(
+size_t libdeflate_deflate_compress(
     struct libdeflate_compressor *compressor, const void *in, size_t in_nbytes,
     void *out, size_t out_nbytes_avail) {
   struct deflate_output_bitstream os;
@@ -4420,28 +4158,11 @@ LIBDEFLATEAPI size_t libdeflate_deflate_compress(
   return os.next - (u8 *)out;
 }
 
-LIBDEFLATEAPI void
+void
 libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
   if (compressor) {
     libdeflate_aligned_free(compressor);
   }
-}
-
-unsigned int
-libdeflate_get_compression_level(struct libdeflate_compressor *compressor) {
-  return compressor->compression_level;
-}
-
-size_t
-libdeflate_deflate_compress_bound(struct libdeflate_compressor *compressor,
-                                  size_t in_nbytes) {
-  size_t max_blocks = 0;
-
-  (void)compressor;
-  STATIC_ASSERT(2 * MIN_BLOCK_LENGTH <= UINT16_MAX);
-  max_blocks = MAX(DIV_ROUND_UP(in_nbytes, MIN_BLOCK_LENGTH), 1);
-
-  return (5 * max_blocks) + in_nbytes;
 }
 
 /* End deflate_compress.c */
@@ -7079,7 +6800,7 @@ static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
 }
 #endif
 
-LIBDEFLATEAPI u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
+u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
   if (buffer == 0) {
     return 0;
   }
@@ -7154,7 +6875,7 @@ LIBDEFLATEAPI u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
 
 #include <stddef.h>
 
-LIBDEFLATEAPI size_t libdeflate_gzip_compress(
+size_t libdeflate_gzip_compress(
     struct libdeflate_compressor *compressor, const void *in, size_t in_nbytes,
     void *out, size_t out_nbytes_avail) {
   u8 *out_next = out;
@@ -7178,7 +6899,7 @@ LIBDEFLATEAPI size_t libdeflate_gzip_compress(
   out_next += 4;
 
   xfl = 0;
-  compression_level = libdeflate_get_compression_level(compressor);
+  compression_level = compressor->compression_level;
   if (compression_level < 2) {
     xfl = GZIP_XFL_FASTEST_COMPRESSION;
   } else if (compression_level >= 8) {
@@ -7205,10 +6926,13 @@ LIBDEFLATEAPI size_t libdeflate_gzip_compress(
   return out_next - (u8 *)out;
 }
 
-LIBDEFLATEAPI size_t libdeflate_gzip_compress_bound(
-    struct libdeflate_compressor *compressor, size_t in_nbytes) {
-  return GZIP_MIN_OVERHEAD +
-         libdeflate_deflate_compress_bound(compressor, in_nbytes);
+size_t libdeflate_gzip_compress_bound(size_t in_nbytes) {
+  size_t max_blocks = 0;
+
+  STATIC_ASSERT(2 * MIN_BLOCK_LENGTH <= UINT16_MAX);
+  max_blocks = MAX(DIV_ROUND_UP(in_nbytes, MIN_BLOCK_LENGTH), 1);
+
+  return GZIP_MIN_OVERHEAD + (5 * max_blocks) + in_nbytes;
 }
 
 /* End gzip_compress.c */
