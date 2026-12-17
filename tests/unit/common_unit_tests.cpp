@@ -58,6 +58,50 @@ TEST_CASE("zlib CRC handles null and unaligned buffers") {
   }
 }
 
+TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
+  std::string input(140000, '\0');
+  uint32_t state = 0x12345678;
+  for (std::size_t i = 0; i < input.size() / 2; ++i) {
+    state = state * 1664525U + 1013904223U;
+    input.at(i) = static_cast<char>(state >> 24);
+  }
+  for (std::size_t i = input.size() / 2; i < input.size(); ++i) {
+    input.at(i) = "ACGT"[i % 4];
+  }
+
+  const auto decompress = [&](std::string &compressed) {
+    z_stream stream{};
+    REQUIRE(inflateInit2(&stream, 31) == Z_OK);
+    std::string output(input.size() + 1, '\0');
+    stream.next_in = reinterpret_cast<Bytef *>(compressed.data());
+    stream.avail_in = static_cast<uInt>(compressed.size());
+    stream.next_out = reinterpret_cast<Bytef *>(output.data());
+    stream.avail_out = static_cast<uInt>(output.size());
+    CHECK(inflate(&stream, Z_FINISH) == Z_STREAM_END);
+    CHECK(stream.avail_in == 0);
+    output.resize(static_cast<std::size_t>(stream.total_out));
+    CHECK(inflateEnd(&stream) == Z_OK);
+    return output;
+  };
+
+  for (int level = 1; level <= 9; ++level) {
+    INFO("compression level ", level);
+    std::string gzip = gzip_compress_string(input, level);
+    CHECK(decompress(gzip) == input);
+    std::string empty_gzip = gzip_compress_string("", level);
+    CHECK(decompress(empty_gzip).empty());
+
+    auto blocks = bgzf_compress_buffer(input, level);
+    REQUIRE(blocks.size() > 1);
+    std::string decoded;
+    for (auto &block : blocks) {
+      CHECK(block.size() <= 65536);
+      decoded += decompress(block);
+    }
+    CHECK(decoded == input);
+  }
+}
+
 TEST_CASE("zlib gzip input handles concatenated members and plain files") {
   const auto dir = make_test_directory("gzip-input");
   std::filesystem::create_directories(dir);
