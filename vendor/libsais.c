@@ -33,8 +33,7 @@ Please see the file LICENSE for full copyright information.
 #include <vcruntime.h>
 #endif
 
-/* SPRING2: public API limited to BWT/unbwt (SA/GSA/int/ctx wrappers removed).
- */
+/* SPRING2: serial BWT/unbwt only; SA/GSA/int/ctx and OpenMP paths removed. */
 #include "libsais.h"
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
@@ -44,27 +43,12 @@ Please see the file LICENSE for full copyright information.
 #undef RESTRICT
 #undef ALPHABET_SIZE
 
-#ifdef LIBSAIS_OPENMP
-#include <omp.h>
-#if defined(_OPENMP) && (_OPENMP >= 202011)
-#define LIBSAIS_OMP_MASTER _Pragma("omp masked")
-#else
-#define LIBSAIS_OMP_MASTER _Pragma("omp master")
-#endif
-#else
-#define LIBSAIS_OMP_MASTER
 #define UNUSED(_x) (void)(_x)
-#endif
 
 typedef int32_t sa_sint_t;
 typedef uint32_t sa_uint_t;
 typedef ptrdiff_t fast_sint_t;
 typedef size_t fast_uint_t;
-
-typedef struct {
-  sa_sint_t span_length;
-  sa_sint_t threads;
-} LIBSAIS_PARALLEL_SPAN;
 
 typedef struct {
   sa_sint_t length;
@@ -90,11 +74,6 @@ typedef struct {
   sa_sint_t alphabet_size;
   sa_sint_t suffix_count;
 } LIBSAIS_SUFFIX_ALPHABET;
-
-typedef struct {
-  sa_sint_t flags;
-  sa_sint_t sample_rate;
-} LIBSAIS_BWT_SAMPLING;
 
 typedef struct {
   sa_sint_t *text;
@@ -130,11 +109,6 @@ typedef struct {
   fast_sint_t length;
   sa_sint_t alphabet_size;
 } LIBSAIS_FAST_TEXT_GEOMETRY;
-
-typedef struct {
-  sa_sint_t suffix_count;
-  sa_sint_t flags;
-} LIBSAIS_SUFFIX_OPTIONS;
 
 typedef struct {
   sa_sint_t suffix_count;
@@ -219,13 +193,8 @@ enum {
   SAINT_BIT = 32,
   UNBWT_FASTBITS = 17,
   LIBSAIS_LOCAL_BUFFER_SIZE = 2000,
-  LIBSAIS_PER_THREAD_CACHE_SIZE = 24576,
   LIBSAIS_RECURSION_BUCKET_FACTOR = 8192,
   LIBSAIS_CACHE_LINE_SIZE = 64,
-  LIBSAIS_PARALLEL_UNBWT_THRESHOLD = 262144,
-  LIBSAIS_FLAGS_NONE = 0,
-  LIBSAIS_FLAGS_BWT = 1,
-  LIBSAIS_FLAGS_GSA = 2,
 };
 
 #define SUFFIX_GROUP_BIT (SAINT_BIT - 1)
@@ -237,25 +206,7 @@ enum {
 #define BUCKETS_INDEX4(_c, _s)                                                 \
   ((fast_sint_t)(((fast_uint_t)(_c) << 2U) + (fast_uint_t)(_s)))
 
-typedef struct LIBSAIS_THREAD_CACHE {
-  sa_sint_t symbol;
-  sa_sint_t index;
-} LIBSAIS_THREAD_CACHE;
-
-typedef union LIBSAIS_THREAD_STATE {
-  struct {
-    fast_sint_t position;
-    fast_sint_t count;
-
-    fast_sint_t m;
-    fast_sint_t last_lms_suffix;
-
-    sa_sint_t *buckets;
-    LIBSAIS_THREAD_CACHE *cache;
-  } state;
-
-  uint8_t padding[64];
-} LIBSAIS_THREAD_STATE;
+typedef struct LIBSAIS_THREAD_STATE LIBSAIS_THREAD_STATE;
 
 #if defined(__GNUC__) || defined(__clang__)
 #define RESTRICT __restrict__
@@ -386,322 +337,6 @@ static void libsais_free_aligned(void *aligned_address) {
   }
 }
 
-static LIBSAIS_THREAD_STATE *libsais_alloc_thread_state(sa_sint_t threads) {
-  LIBSAIS_THREAD_STATE *RESTRICT thread_state =
-      (LIBSAIS_THREAD_STATE *)libsais_alloc_aligned(
-          (size_t)threads * sizeof(LIBSAIS_THREAD_STATE), 4096);
-  sa_sint_t *RESTRICT thread_buckets = (sa_sint_t *)libsais_alloc_aligned(
-      (size_t)threads * 4 * ALPHABET_SIZE * sizeof(sa_sint_t), 4096);
-  LIBSAIS_THREAD_CACHE *RESTRICT thread_cache =
-      (LIBSAIS_THREAD_CACHE *)libsais_alloc_aligned(
-          (size_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE *
-              sizeof(LIBSAIS_THREAD_CACHE),
-          4096);
-
-  if (thread_state != NULL && thread_buckets != NULL && thread_cache != NULL) {
-    fast_sint_t thread_index = 0;
-    for (thread_index = 0; thread_index < threads; ++thread_index) {
-      thread_state[thread_index].state.buckets = thread_buckets;
-      thread_buckets += (size_t)4 * ALPHABET_SIZE;
-      thread_state[thread_index].state.cache = thread_cache;
-      thread_cache += LIBSAIS_PER_THREAD_CACHE_SIZE;
-    }
-
-    return thread_state;
-  }
-
-  libsais_free_aligned(thread_cache);
-  libsais_free_aligned(thread_buckets);
-  libsais_free_aligned(thread_state);
-  return NULL;
-}
-
-static void libsais_free_thread_state(LIBSAIS_THREAD_STATE *thread_state) {
-  if (thread_state != NULL) {
-    libsais_free_aligned(thread_state[0].state.cache);
-    libsais_free_aligned(thread_state[0].state.buckets);
-    libsais_free_aligned(thread_state);
-  }
-}
-
-#ifdef LIBSAIS_OPENMP
-
-static sa_sint_t
-libsais_count_negative_marked_suffixes(sa_sint_t *RESTRICT SA,
-                                       fast_sint_t omp_block_start,
-                                       fast_sint_t omp_block_size) {
-  sa_sint_t count = 0;
-
-  fast_sint_t i;
-  for (i = omp_block_start; i < omp_block_start + omp_block_size; ++i) {
-    count += (SA[i] < 0);
-  }
-
-  return count;
-}
-
-static sa_sint_t
-libsais_count_zero_marked_suffixes(sa_sint_t *RESTRICT SA,
-                                   fast_sint_t omp_block_start,
-                                   fast_sint_t omp_block_size) {
-  sa_sint_t count = 0;
-
-  fast_sint_t i;
-  for (i = omp_block_start; i < omp_block_start + omp_block_size; ++i) {
-    count += (SA[i] == 0);
-  }
-
-  return count;
-}
-
-static void libsais_place_cached_suffixes(sa_sint_t *RESTRICT SA,
-                                          LIBSAIS_THREAD_CACHE *RESTRICT cache,
-                                          fast_sint_t omp_block_start,
-                                          fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 3;
-       i < j; i += 4) {
-    libsais_prefetchr(&cache[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchw(&SA[cache[i + prefetch_distance + 0].symbol]);
-    libsais_prefetchw(&SA[cache[i + prefetch_distance + 1].symbol]);
-    libsais_prefetchw(&SA[cache[i + prefetch_distance + 2].symbol]);
-    libsais_prefetchw(&SA[cache[i + prefetch_distance + 3].symbol]);
-
-    SA[cache[i + 0].symbol] = cache[i + 0].index;
-    SA[cache[i + 1].symbol] = cache[i + 1].index;
-    SA[cache[i + 2].symbol] = cache[i + 2].index;
-    SA[cache[i + 3].symbol] = cache[i + 3].index;
-  }
-
-  for (j += prefetch_distance + 3; i < j; i += 1) {
-    SA[cache[i].symbol] = cache[i].index;
-  }
-}
-
-static void libsais_compact_and_place_cached_suffixes(
-    sa_sint_t *RESTRICT SA, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j, l;
-  for (i = omp_block_start, j = omp_block_start + omp_block_size - 3,
-      l = omp_block_start;
-       i < j; i += 4) {
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    cache[l] = cache[i + 0];
-    l += cache[l].symbol >= 0;
-    cache[l] = cache[i + 1];
-    l += cache[l].symbol >= 0;
-    cache[l] = cache[i + 2];
-    l += cache[l].symbol >= 0;
-    cache[l] = cache[i + 3];
-    l += cache[l].symbol >= 0;
-  }
-
-  for (j += 3; i < j; i += 1) {
-    cache[l] = cache[i];
-    l += cache[l].symbol >= 0;
-  }
-
-  libsais_place_cached_suffixes(SA, cache, omp_block_start,
-                                l - omp_block_start);
-}
-
-static void libsais_accumulate_counts_s32_2(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_3(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_4(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_5(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  sa_sint_t *RESTRICT bucket04 = bucket03 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] =
-        bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s] + bucket04[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_6(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  sa_sint_t *RESTRICT bucket04 = bucket03 - bucket_stride;
-  sa_sint_t *RESTRICT bucket05 = bucket04 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s] +
-                  bucket04[s] + bucket05[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_7(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  sa_sint_t *RESTRICT bucket04 = bucket03 - bucket_stride;
-  sa_sint_t *RESTRICT bucket05 = bucket04 - bucket_stride;
-  sa_sint_t *RESTRICT bucket06 = bucket05 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s] +
-                  bucket04[s] + bucket05[s] + bucket06[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_8(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  sa_sint_t *RESTRICT bucket04 = bucket03 - bucket_stride;
-  sa_sint_t *RESTRICT bucket05 = bucket04 - bucket_stride;
-  sa_sint_t *RESTRICT bucket06 = bucket05 - bucket_stride;
-  sa_sint_t *RESTRICT bucket07 = bucket06 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s] +
-                  bucket04[s] + bucket05[s] + bucket06[s] + bucket07[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32_9(sa_sint_t *RESTRICT bucket00,
-                                            fast_sint_t bucket_size,
-                                            fast_sint_t bucket_stride) {
-  sa_sint_t *RESTRICT bucket01 = bucket00 - bucket_stride;
-  sa_sint_t *RESTRICT bucket02 = bucket01 - bucket_stride;
-  sa_sint_t *RESTRICT bucket03 = bucket02 - bucket_stride;
-  sa_sint_t *RESTRICT bucket04 = bucket03 - bucket_stride;
-  sa_sint_t *RESTRICT bucket05 = bucket04 - bucket_stride;
-  sa_sint_t *RESTRICT bucket06 = bucket05 - bucket_stride;
-  sa_sint_t *RESTRICT bucket07 = bucket06 - bucket_stride;
-  sa_sint_t *RESTRICT bucket08 = bucket07 - bucket_stride;
-  fast_sint_t s;
-  for (s = 0; s < bucket_size; s += 1) {
-    bucket00[s] = bucket00[s] + bucket01[s] + bucket02[s] + bucket03[s] +
-                  bucket04[s] + bucket05[s] + bucket06[s] + bucket07[s] +
-                  bucket08[s];
-  }
-}
-
-static void libsais_accumulate_counts_s32(sa_sint_t *RESTRICT buckets,
-                                          fast_sint_t bucket_size,
-                                          fast_sint_t bucket_stride,
-                                          fast_sint_t num_buckets) {
-  while (num_buckets >= 9) {
-    libsais_accumulate_counts_s32_9(buckets - (num_buckets - 9) * bucket_stride,
-                                    bucket_size, bucket_stride);
-    num_buckets -= 8;
-  }
-
-  switch (num_buckets) {
-  case 1:
-    break;
-  case 2:
-    libsais_accumulate_counts_s32_2(buckets, bucket_size, bucket_stride);
-    break;
-  case 3:
-    libsais_accumulate_counts_s32_3(buckets, bucket_size, bucket_stride);
-    break;
-  case 4:
-    libsais_accumulate_counts_s32_4(buckets, bucket_size, bucket_stride);
-    break;
-  case 5:
-    libsais_accumulate_counts_s32_5(buckets, bucket_size, bucket_stride);
-    break;
-  case 6:
-    libsais_accumulate_counts_s32_6(buckets, bucket_size, bucket_stride);
-    break;
-  case 7:
-    libsais_accumulate_counts_s32_7(buckets, bucket_size, bucket_stride);
-    break;
-  case 8:
-    libsais_accumulate_counts_s32_8(buckets, bucket_size, bucket_stride);
-    break;
-  default:
-    break;
-  }
-}
-
-#endif
-
-static void libsais_flip_suffix_markers_omp(sa_sint_t *RESTRICT SA,
-                                            LIBSAIS_PARALLEL_SPAN span) {
-  sa_sint_t span_length = span.span_length;
-  sa_sint_t threads = span.threads;
-
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  span_length >= 65536)
-#endif
-  {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride =
-        (fast_sint_t)((fast_uint_t)(span_length / omp_num_threads) &
-                      ~(fast_uint_t)15U);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : span_length - omp_block_start;
-
-    fast_sint_t index = 0;
-    for (index = omp_block_start; index < omp_block_start + omp_block_size;
-         ++index) {
-      SA[index] = (sa_sint_t)((sa_uint_t)SA[index] ^ (sa_uint_t)SAINT_MIN);
-    }
-  }
-}
-
 static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
                                            sa_sint_t *RESTRICT SA,
                                            LIBSAIS_GATHER_RANGE gather,
@@ -770,21 +405,12 @@ static void libsais_gather_lms_suffixes_8u_omp(
   sa_sint_t length = parallel_range.length;
   sa_sint_t threads = parallel_range.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && length >= 65536 && omp_get_dynamic() == 0)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         (fast_sint_t)((fast_uint_t)(length / omp_num_threads) &
                       ~(fast_uint_t)15U);
@@ -805,32 +431,6 @@ static void libsais_gather_lms_suffixes_8u_omp(
               .size = omp_block_size,
           });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      fast_sint_t t, m = 0;
-      for (t = omp_num_threads - 1; t > omp_thread_num; --t) {
-        m += thread_state[t].state.m;
-      }
-
-      libsais_gather_lms_suffixes_8u(
-          text, SA,
-          (LIBSAIS_GATHER_RANGE){
-              .length = length,
-              .suffix_cursor = (fast_sint_t)length - 1 - m,
-          },
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-
-#pragma omp barrier
-
-      if (thread_state[omp_thread_num].state.m > 0) {
-        SA[(fast_sint_t)length - 1 - m] =
-            (sa_sint_t)thread_state[omp_thread_num].state.last_lms_suffix;
-      }
-    }
-#endif
   }
 }
 
@@ -923,63 +523,6 @@ static sa_sint_t libsais_gather_compacted_lms_suffixes_32s(
   return length - 1 - suffix_position;
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_count_lms_suffixes_32s_4k(const sa_sint_t *RESTRICT T,
-                                              sa_sint_t n, sa_sint_t k,
-                                              sa_sint_t *RESTRICT buckets) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, 4 * (size_t)k * sizeof(sa_sint_t));
-
-  sa_sint_t i = n - 2;
-  fast_uint_t f0 = 1;
-  fast_uint_t f1 = 0;
-  fast_sint_t c0 = T[n - 1];
-  fast_sint_t c1 = 0;
-
-  for (; i >= prefetch_distance + 3; i -= 4) {
-    libsais_prefetchr(&T[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchw(
-        &buckets[BUCKETS_INDEX4(T[i - prefetch_distance - 0], 0)]);
-    libsais_prefetchw(
-        &buckets[BUCKETS_INDEX4(T[i - prefetch_distance - 1], 0)]);
-    libsais_prefetchw(
-        &buckets[BUCKETS_INDEX4(T[i - prefetch_distance - 2], 0)]);
-    libsais_prefetchw(
-        &buckets[BUCKETS_INDEX4(T[i - prefetch_distance - 3], 0)]);
-
-    c1 = T[i - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)(f0)));
-    buckets[BUCKETS_INDEX4((fast_uint_t)c0, f0 + f0 + f1)]++;
-
-    c0 = T[i - 1];
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    buckets[BUCKETS_INDEX4((fast_uint_t)c1, f1 + f1 + f0)]++;
-
-    c1 = T[i - 2];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)(f0)));
-    buckets[BUCKETS_INDEX4((fast_uint_t)c0, f0 + f0 + f1)]++;
-
-    c0 = T[i - 3];
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    buckets[BUCKETS_INDEX4((fast_uint_t)c1, f1 + f1 + f0)]++;
-  }
-
-  for (; i >= 0; i -= 1) {
-    c1 = c0;
-    c0 = T[i];
-    f1 = f0;
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    buckets[BUCKETS_INDEX4((fast_uint_t)c1, f1 + f1 + f0)]++;
-  }
-
-  buckets[BUCKETS_INDEX4((fast_uint_t)c0, f0 + f0)]++;
-}
-
-#endif
-
 static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
                                               LIBSAIS_TEXT_GEOMETRY geometry,
                                               sa_sint_t *RESTRICT buckets) {
@@ -1035,70 +578,6 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
 
   buckets[BUCKETS_INDEX2((fast_uint_t)c0, 0)]++;
 }
-
-#ifdef LIBSAIS_OPENMP
-
-static void
-libsais_count_compacted_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT T,
-                                            sa_sint_t n, sa_sint_t k,
-                                            sa_sint_t *RESTRICT buckets) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, 2 * (size_t)k * sizeof(sa_sint_t));
-
-  sa_sint_t i = n - 2;
-  fast_uint_t f0 = 1;
-  fast_uint_t f1 = 0;
-  fast_sint_t c0 = T[n - 1];
-  fast_sint_t c1 = 0;
-
-  for (; i >= prefetch_distance + 3; i -= 4) {
-    libsais_prefetchr(&T[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchw(&buckets[BUCKETS_INDEX2(
-        libsais_sa_and(T[i - prefetch_distance - 0], SAINT_MAX), 0)]);
-    libsais_prefetchw(&buckets[BUCKETS_INDEX2(
-        libsais_sa_and(T[i - prefetch_distance - 1], SAINT_MAX), 0)]);
-    libsais_prefetchw(&buckets[BUCKETS_INDEX2(
-        libsais_sa_and(T[i - prefetch_distance - 2], SAINT_MAX), 0)]);
-    libsais_prefetchw(&buckets[BUCKETS_INDEX2(
-        libsais_sa_and(T[i - prefetch_distance - 3], SAINT_MAX), 0)]);
-
-    c1 = T[i - 0];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)(f0)));
-    c0 = libsais_sa_and(c0, SAINT_MAX);
-    buckets[BUCKETS_INDEX2((fast_uint_t)c0, (f1 & ~f0))]++;
-
-    c0 = T[i - 1];
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    c1 = libsais_sa_and(c1, SAINT_MAX);
-    buckets[BUCKETS_INDEX2((fast_uint_t)c1, (f0 & ~f1))]++;
-
-    c1 = T[i - 2];
-    f1 = (fast_uint_t)(c1 > (c0 - (fast_sint_t)(f0)));
-    c0 = libsais_sa_and(c0, SAINT_MAX);
-    buckets[BUCKETS_INDEX2((fast_uint_t)c0, (f1 & ~f0))]++;
-
-    c0 = T[i - 3];
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    c1 = libsais_sa_and(c1, SAINT_MAX);
-    buckets[BUCKETS_INDEX2((fast_uint_t)c1, (f0 & ~f1))]++;
-  }
-
-  for (; i >= 0; i -= 1) {
-    c1 = c0;
-    c0 = T[i];
-    f1 = f0;
-    f0 = (fast_uint_t)(c0 > (c1 - (fast_sint_t)(f1)));
-    c1 = libsais_sa_and(c1, SAINT_MAX);
-    buckets[BUCKETS_INDEX2((fast_uint_t)c1, (f0 & ~f1))]++;
-  }
-
-  c0 = libsais_sa_and(c0, SAINT_MAX);
-  buckets[BUCKETS_INDEX2((fast_uint_t)c0, 0)]++;
-}
-
-#endif
 
 static sa_sint_t libsais_count_and_gather_lms_suffixes_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
@@ -1178,21 +657,12 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_omp(
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && length >= 65536 && omp_get_dynamic() == 0)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         (fast_sint_t)((fast_uint_t)(length / omp_num_threads) &
                       ~(fast_uint_t)15U);
@@ -1205,51 +675,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_omp(
       suffix_count = libsais_count_and_gather_lms_suffixes_8u(
           text, SA, length, buckets, omp_block_start, omp_block_size);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.position =
-            omp_block_start + omp_block_size;
-        thread_state[omp_thread_num].state.m =
-            libsais_count_and_gather_lms_suffixes_8u(
-                text, SA, length, thread_state[omp_thread_num].state.buckets,
-                omp_block_start, omp_block_size);
-
-        if (thread_state[omp_thread_num].state.m > 0) {
-          thread_state[omp_thread_num].state.last_lms_suffix =
-              SA[thread_state[omp_thread_num].state.position - 1];
-        }
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        memset(buckets, 0, (size_t)4 * ALPHABET_SIZE * sizeof(sa_sint_t));
-
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          suffix_count += (sa_sint_t)thread_state[t].state.m;
-
-          if (t != omp_num_threads - 1 && thread_state[t].state.m > 0) {
-            memcpy(
-                &SA[length - suffix_count],
-                &SA[thread_state[t].state.position - thread_state[t].state.m],
-                (size_t)thread_state[t].state.m * sizeof(sa_sint_t));
-          }
-
-          {
-            sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-            fast_sint_t s;
-            for (s = 0; s < 4 * ALPHABET_SIZE; s += 1) {
-              sa_sint_t A = buckets[s], B = temp_bucket[s];
-              buckets[s] = A + B;
-              temp_bucket[s] = A;
-            }
-          }
-        }
-      }
-    }
-#endif
   }
 
   return suffix_count;
@@ -1519,314 +944,15 @@ static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
   return (sa_sint_t)(omp_block_start + omp_block_size - 1 - suffix_position);
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static fast_sint_t libsais_get_bucket_stride(fast_sint_t free_space,
-                                             fast_sint_t bucket_size,
-                                             fast_sint_t num_buckets) {
-  fast_sint_t bucket_size_1024 = (bucket_size + 1023) & (-1024);
-  if (free_space / (num_buckets - 1) >= bucket_size_1024) {
-    return bucket_size_1024;
-  }
-  fast_sint_t bucket_size_16 = (bucket_size + 15) & (-16);
-  if (free_space / (num_buckets - 1) >= bucket_size_16) {
-    return bucket_size_16;
-  }
-
-  return bucket_size;
-}
-
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_fs_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t n,
-    sa_sint_t k, sa_sint_t *RESTRICT buckets, sa_sint_t local_buckets,
-    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t m = 0;
-
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 && n >= 65536)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(local_buckets);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride =
-        (fast_sint_t)((fast_uint_t)(n / omp_num_threads) & ~(fast_uint_t)15U);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : n - omp_block_start;
-
-    if (omp_num_threads == 1) {
-      m = libsais_count_and_gather_lms_suffixes_32s_4k(T, SA,
-                                                       (LIBSAIS_TEXT_GEOMETRY){
-                                                           .length = n,
-                                                           .alphabet_size = k,
-                                                       },
-                                                       buckets, omp_block_start,
-                                                       omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      fast_sint_t bucket_size = 4 * (fast_sint_t)k;
-      fast_sint_t free_space =
-          local_buckets ? LIBSAIS_LOCAL_BUFFER_SIZE : (buckets - &SA[n]);
-      fast_sint_t bucket_stride =
-          libsais_get_bucket_stride(free_space, bucket_size, omp_num_threads);
-
-      {
-        thread_state[omp_thread_num].state.position =
-            omp_block_start + omp_block_size;
-        thread_state[omp_thread_num].state.count =
-            libsais_count_and_gather_lms_suffixes_32s_4k(
-                T, SA,
-                (LIBSAIS_TEXT_GEOMETRY){
-                    .length = n,
-                    .alphabet_size = k,
-                },
-                buckets - (omp_thread_num * bucket_stride), omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      if (omp_thread_num == omp_num_threads - 1) {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          m += (sa_sint_t)thread_state[t].state.count;
-
-          if (t != omp_num_threads - 1 && thread_state[t].state.count > 0) {
-            memcpy(&SA[n - m],
-                   &SA[thread_state[t].state.position -
-                       thread_state[t].state.count],
-                   (size_t)thread_state[t].state.count * sizeof(sa_sint_t));
-          }
-        }
-      } else {
-        omp_num_threads = omp_num_threads - 1;
-        omp_block_stride = (bucket_size / omp_num_threads) & (-16);
-        omp_block_start = omp_thread_num * omp_block_stride;
-        omp_block_size = omp_thread_num < omp_num_threads - 1
-                             ? omp_block_stride
-                             : bucket_size - omp_block_start;
-
-        libsais_accumulate_counts_s32(buckets + omp_block_start, omp_block_size,
-                                      bucket_stride, omp_num_threads + 1);
-      }
-    }
-#endif
-  }
-
-  return m;
-}
-
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_fs_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t n,
-    sa_sint_t k, sa_sint_t *RESTRICT buckets, sa_sint_t local_buckets,
-    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t m = 0;
-
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 && n >= 65536)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(local_buckets);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride =
-        (fast_sint_t)((fast_uint_t)(n / omp_num_threads) & ~(fast_uint_t)15U);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : n - omp_block_start;
-
-    if (omp_num_threads == 1) {
-      m = libsais_count_and_gather_lms_suffixes_32s_2k(T, SA,
-                                                       (LIBSAIS_TEXT_GEOMETRY){
-                                                           .length = n,
-                                                           .alphabet_size = k,
-                                                       },
-                                                       buckets, omp_block_start,
-                                                       omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      fast_sint_t bucket_size = 2 * (fast_sint_t)k;
-      fast_sint_t free_space =
-          local_buckets ? LIBSAIS_LOCAL_BUFFER_SIZE : (buckets - &SA[n]);
-      fast_sint_t bucket_stride =
-          libsais_get_bucket_stride(free_space, bucket_size, omp_num_threads);
-
-      {
-        thread_state[omp_thread_num].state.position =
-            omp_block_start + omp_block_size;
-        thread_state[omp_thread_num].state.count =
-            libsais_count_and_gather_lms_suffixes_32s_2k(
-                T, SA,
-                (LIBSAIS_TEXT_GEOMETRY){
-                    .length = n,
-                    .alphabet_size = k,
-                },
-                buckets - (omp_thread_num * bucket_stride), omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      if (omp_thread_num == omp_num_threads - 1) {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          m += (sa_sint_t)thread_state[t].state.count;
-
-          if (t != omp_num_threads - 1 && thread_state[t].state.count > 0) {
-            memcpy(&SA[n - m],
-                   &SA[thread_state[t].state.position -
-                       thread_state[t].state.count],
-                   (size_t)thread_state[t].state.count * sizeof(sa_sint_t));
-          }
-        }
-      } else {
-        omp_num_threads = omp_num_threads - 1;
-        omp_block_stride = (bucket_size / omp_num_threads) & (-16);
-        omp_block_start = omp_thread_num * omp_block_stride;
-        omp_block_size = omp_thread_num < omp_num_threads - 1
-                             ? omp_block_stride
-                             : bucket_size - omp_block_start;
-
-        libsais_accumulate_counts_s32(buckets + omp_block_start, omp_block_size,
-                                      bucket_stride, omp_num_threads + 1);
-      }
-    }
-#endif
-  }
-
-  return m;
-}
-
-static void libsais_count_and_gather_compacted_lms_suffixes_32s_2k_fs_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t n,
-    sa_sint_t k, sa_sint_t *RESTRICT buckets, sa_sint_t local_buckets,
-    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 && n >= 65536)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(local_buckets);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride =
-        (fast_sint_t)((fast_uint_t)(n / omp_num_threads) & ~(fast_uint_t)15U);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : n - omp_block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
-          T, SA,
-          (LIBSAIS_TEXT_GEOMETRY){
-              .length = n,
-              .alphabet_size = k,
-          },
-          buckets, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      fast_sint_t bucket_size = 2 * (fast_sint_t)k;
-      fast_sint_t free_space =
-          local_buckets ? LIBSAIS_LOCAL_BUFFER_SIZE
-                        : (buckets - &SA[(fast_sint_t)n + (fast_sint_t)n]);
-      fast_sint_t bucket_stride =
-          libsais_get_bucket_stride(free_space, bucket_size, omp_num_threads);
-
-      {
-        thread_state[omp_thread_num].state.position =
-            omp_block_start + omp_block_size;
-        thread_state[omp_thread_num].state.count =
-            libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
-                T, SA + n,
-                (LIBSAIS_TEXT_GEOMETRY){
-                    .length = n,
-                    .alphabet_size = k,
-                },
-                buckets - (omp_thread_num * bucket_stride), omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, m = 0;
-        for (t = omp_num_threads - 1; t >= omp_thread_num; --t) {
-          m += (sa_sint_t)thread_state[t].state.count;
-        }
-
-        if (thread_state[omp_thread_num].state.count > 0) {
-          memcpy(&SA[n - m],
-                 &SA[n + thread_state[omp_thread_num].state.position -
-                     thread_state[omp_thread_num].state.count],
-                 (size_t)thread_state[omp_thread_num].state.count *
-                     sizeof(sa_sint_t));
-        }
-      }
-
-      {
-        omp_block_stride = (bucket_size / omp_num_threads) & (-16);
-        omp_block_start = omp_thread_num * omp_block_stride;
-        omp_block_size = omp_thread_num < omp_num_threads - 1
-                             ? omp_block_stride
-                             : bucket_size - omp_block_start;
-
-        libsais_accumulate_counts_s32(buckets + omp_block_start, omp_block_size,
-                                      bucket_stride, omp_num_threads);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(2) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
 
     fast_sint_t omp_num_threads = 1;
-#endif
     if (omp_num_threads == 1) {
       suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k(
           text, SA,
@@ -1836,13 +962,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
           },
           buckets, 0, length);
     }
-#ifdef LIBSAIS_OPENMP
-    else if (omp_thread_num == 0) {
-      libsais_count_lms_suffixes_32s_4k(text, length, alphabet_size, buckets);
-    } else {
-      suffix_count = libsais_gather_lms_suffixes_32s(text, SA, length);
-    }
-#endif
   }
 
   return suffix_count;
@@ -1853,18 +972,10 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(2) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
 
     fast_sint_t omp_num_threads = 1;
-#endif
     if (omp_num_threads == 1) {
       suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k(
           text, SA,
@@ -1874,18 +985,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
           },
           buckets, 0, length);
     }
-#ifdef LIBSAIS_OPENMP
-    else if (omp_thread_num == 0) {
-      libsais_count_lms_suffixes_32s_2k(text,
-                                        (LIBSAIS_TEXT_GEOMETRY){
-                                            .length = length,
-                                            .alphabet_size = alphabet_size,
-                                        },
-                                        buckets);
-    } else {
-      suffix_count = libsais_gather_lms_suffixes_32s(text, SA, length);
-    }
-#endif
   }
 
   return suffix_count;
@@ -1897,18 +996,10 @@ libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(2) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
 
     fast_sint_t omp_num_threads = 1;
-#endif
     if (omp_num_threads == 1) {
       suffix_count = libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
           text, SA,
@@ -1918,15 +1009,6 @@ libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
           },
           buckets, 0, length);
     }
-#ifdef LIBSAIS_OPENMP
-    else if (omp_thread_num == 0) {
-      libsais_count_compacted_lms_suffixes_32s_2k(text, length, alphabet_size,
-                                                  buckets);
-    } else {
-      suffix_count =
-          libsais_gather_compacted_lms_suffixes_32s(text, SA, length);
-    }
-#endif
   }
 
   return suffix_count;
@@ -1942,27 +1024,8 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_omp(
 
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-  fast_sint_t free_space =
-      local_buckets ? LIBSAIS_LOCAL_BUFFER_SIZE : (buckets - &SA[length]);
-  sa_sint_t max_threads =
-      (sa_sint_t)(free_space / ((4 * (fast_sint_t)alphabet_size + 15) & (-16)));
-  if (max_threads > threads) {
-    max_threads = threads;
-  }
-
-  if (max_threads > 1 && length >= 65536 && length / alphabet_size >= 2) {
-    if (max_threads > length / 16 / alphabet_size) {
-      max_threads = length / 16 / alphabet_size;
-    }
-    suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_fs_omp(
-        text, SA, length, alphabet_size, buckets, local_buckets,
-        max_threads > 2 ? max_threads : 2, thread_state);
-  } else
-#else
   UNUSED(local_buckets);
   UNUSED(thread_state);
-#endif
   {
     suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
         text, SA, length, alphabet_size, buckets, threads);
@@ -1981,27 +1044,8 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_omp(
 
   sa_sint_t suffix_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-  fast_sint_t free_space =
-      local_buckets ? LIBSAIS_LOCAL_BUFFER_SIZE : (buckets - &SA[length]);
-  sa_sint_t max_threads =
-      (sa_sint_t)(free_space / ((2 * (fast_sint_t)alphabet_size + 15) & (-16)));
-  if (max_threads > threads) {
-    max_threads = threads;
-  }
-
-  if (max_threads > 1 && length >= 65536 && length / alphabet_size >= 2) {
-    if (max_threads > length / 8 / alphabet_size) {
-      max_threads = length / 8 / alphabet_size;
-    }
-    suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_fs_omp(
-        text, SA, length, alphabet_size, buckets, local_buckets,
-        max_threads > 2 ? max_threads : 2, thread_state);
-  } else
-#else
   UNUSED(local_buckets);
   UNUSED(thread_state);
-#endif
   {
     suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
         text, SA, length, alphabet_size, buckets, threads);
@@ -2018,30 +1062,8 @@ static void libsais_count_and_gather_compacted_lms_suffixes_32s_2k_omp(
   sa_sint_t local_buckets = parallel_buckets.local_buckets;
   sa_sint_t threads = parallel_buckets.threads;
 
-#ifdef LIBSAIS_OPENMP
-  fast_sint_t free_space =
-      local_buckets
-          ? LIBSAIS_LOCAL_BUFFER_SIZE
-          : (buckets - &SA[(fast_sint_t)length + (fast_sint_t)length]);
-  sa_sint_t max_threads =
-      (sa_sint_t)(free_space / ((2 * (fast_sint_t)alphabet_size + 15) & (-16)));
-  if (max_threads > threads) {
-    max_threads = threads;
-  }
-
-  if (!local_buckets && max_threads > 1 && length >= 65536 &&
-      length / alphabet_size >= 2) {
-    if (max_threads > length / 8 / alphabet_size) {
-      max_threads = length / 8 / alphabet_size;
-    }
-    libsais_count_and_gather_compacted_lms_suffixes_32s_2k_fs_omp(
-        text, SA, length, alphabet_size, buckets, local_buckets,
-        max_threads > 2 ? max_threads : 2, thread_state);
-  } else
-#else
   UNUSED(local_buckets);
   UNUSED(thread_state);
-#endif
   {
     libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
         text, SA, length, alphabet_size, buckets, threads);
@@ -2382,69 +1404,19 @@ static void libsais_radix_sort_lms_suffixes_8u(
 
 static void libsais_radix_sort_lms_suffixes_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
-    LIBSAIS_SUFFIX_OPTIONS suffix_options, sa_sint_t *RESTRICT buckets,
-    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t suffix_count = suffix_options.suffix_count;
-  sa_sint_t flags = suffix_options.flags;
-
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-    buckets[(size_t)4 * ALPHABET_SIZE]--;
-  }
-
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && length >= 65536 &&                         \
-                         suffix_count >= 65536 && omp_get_dynamic() == 0)
-#endif
+    sa_sint_t suffix_count, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
+    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_num_threads = 1;
-#endif
     if (omp_num_threads == 1) {
       libsais_radix_sort_lms_suffixes_8u(
           text, SA, &buckets[(size_t)4 * ALPHABET_SIZE],
           (fast_sint_t)length - (fast_sint_t)suffix_count + 1,
           (fast_sint_t)suffix_count - 1);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        sa_sint_t *RESTRICT src_bucket = &buckets[4 * ALPHABET_SIZE];
-        sa_sint_t *RESTRICT dst_bucket =
-            thread_state[omp_thread_num].state.buckets;
-
-        fast_sint_t i, j;
-        for (i = BUCKETS_INDEX2(0, 0), j = BUCKETS_INDEX4(0, 1);
-             i <= BUCKETS_INDEX2(ALPHABET_SIZE - 1, 0);
-             i += BUCKETS_INDEX2(1, 0), j += BUCKETS_INDEX4(1, 0)) {
-          dst_bucket[i] = src_bucket[i] - dst_bucket[j];
-        }
-      }
-
-      {
-        fast_sint_t t, omp_block_start = 0,
-                       omp_block_size = thread_state[omp_thread_num].state.m;
-        for (t = omp_num_threads - 1; t >= omp_thread_num; --t)
-          omp_block_start += thread_state[t].state.m;
-
-        if (omp_block_start == (fast_sint_t)suffix_count &&
-            omp_block_size > 0) {
-          omp_block_start -= 1;
-          omp_block_size -= 1;
-        }
-
-        libsais_radix_sort_lms_suffixes_8u(
-            text, SA, thread_state[omp_thread_num].state.buckets,
-            (fast_sint_t)length - omp_block_start, omp_block_size);
-      }
-    }
-#endif
   }
 }
 
@@ -2537,218 +1509,6 @@ static void libsais_radix_sort_lms_suffixes_32s_2k(
   }
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_radix_sort_lms_suffixes_32s_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 3;
-       i < j; i += 4) {
-    libsais_prefetchr(&SA[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchr(&T[SA[i + prefetch_distance + 0]]);
-    libsais_prefetchr(&T[SA[i + prefetch_distance + 1]]);
-    libsais_prefetchr(&T[SA[i + prefetch_distance + 2]]);
-    libsais_prefetchr(&T[SA[i + prefetch_distance + 3]]);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    cache[i + 0].symbol = T[cache[i + 0].index = SA[i + 0]];
-    cache[i + 1].symbol = T[cache[i + 1].index = SA[i + 1]];
-    cache[i + 2].symbol = T[cache[i + 2].index = SA[i + 2]];
-    cache[i + 3].symbol = T[cache[i + 3].index = SA[i + 3]];
-  }
-
-  for (j += prefetch_distance + 3; i < j; i += 1) {
-    cache[i].symbol = T[cache[i].index = SA[i]];
-  }
-}
-
-static void libsais_radix_sort_lms_suffixes_32s_6k_block_sort(
-    sa_sint_t *RESTRICT induction_bucket, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 3;
-       i >= j; i -= 4) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchw(
-        &induction_bucket[cache[i - prefetch_distance - 0].symbol]);
-    libsais_prefetchw(
-        &induction_bucket[cache[i - prefetch_distance - 1].symbol]);
-    libsais_prefetchw(
-        &induction_bucket[cache[i - prefetch_distance - 2].symbol]);
-    libsais_prefetchw(
-        &induction_bucket[cache[i - prefetch_distance - 3].symbol]);
-
-    cache[i - 0].symbol = --induction_bucket[cache[i - 0].symbol];
-    cache[i - 1].symbol = --induction_bucket[cache[i - 1].symbol];
-    cache[i - 2].symbol = --induction_bucket[cache[i - 2].symbol];
-    cache[i - 3].symbol = --induction_bucket[cache[i - 3].symbol];
-  }
-
-  for (j -= prefetch_distance + 3; i >= j; i -= 1) {
-    cache[i].symbol = --induction_bucket[cache[i].symbol];
-  }
-}
-
-static void libsais_radix_sort_lms_suffixes_32s_2k_block_sort(
-    sa_sint_t *RESTRICT induction_bucket, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 3;
-       i >= j; i -= 4) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchw(&induction_bucket[BUCKETS_INDEX2(
-        cache[i - prefetch_distance - 0].symbol, 0)]);
-    libsais_prefetchw(&induction_bucket[BUCKETS_INDEX2(
-        cache[i - prefetch_distance - 1].symbol, 0)]);
-    libsais_prefetchw(&induction_bucket[BUCKETS_INDEX2(
-        cache[i - prefetch_distance - 2].symbol, 0)]);
-    libsais_prefetchw(&induction_bucket[BUCKETS_INDEX2(
-        cache[i - prefetch_distance - 3].symbol, 0)]);
-
-    cache[i - 0].symbol =
-        --induction_bucket[BUCKETS_INDEX2(cache[i - 0].symbol, 0)];
-    cache[i - 1].symbol =
-        --induction_bucket[BUCKETS_INDEX2(cache[i - 1].symbol, 0)];
-    cache[i - 2].symbol =
-        --induction_bucket[BUCKETS_INDEX2(cache[i - 2].symbol, 0)];
-    cache[i - 3].symbol =
-        --induction_bucket[BUCKETS_INDEX2(cache[i - 3].symbol, 0)];
-  }
-
-  for (j -= prefetch_distance + 3; i >= j; i -= 1) {
-    cache[i].symbol = --induction_bucket[BUCKETS_INDEX2(cache[i].symbol, 0)];
-  }
-}
-
-static void libsais_radix_sort_lms_suffixes_32s_6k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_radix_sort_lms_suffixes_32s_6k(T, SA, induction_bucket,
-                                             omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_radix_sort_lms_suffixes_32s_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_radix_sort_lms_suffixes_32s_6k_block_sort(
-            induction_bucket, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_place_cached_suffixes(SA, cache - block_start, omp_block_start,
-                                      omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_radix_sort_lms_suffixes_32s_2k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_radix_sort_lms_suffixes_32s_2k(T, SA, induction_bucket,
-                                             omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_radix_sort_lms_suffixes_32s_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_radix_sort_lms_suffixes_32s_2k_block_sort(
-            induction_bucket, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_place_cached_suffixes(SA, cache - block_start, omp_block_start,
-                                      omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static void libsais_radix_sort_lms_suffixes_32s_6k_omp(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t *RESTRICT induction_bucket,
@@ -2759,25 +1519,7 @@ static void libsais_radix_sort_lms_suffixes_32s_6k_omp(
                                                (fast_sint_t)suffix_count + 1,
                                            (fast_sint_t)suffix_count - 1);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < (fast_sint_t)suffix_count - 1;
-         block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end >= suffix_count) {
-        block_end = (fast_sint_t)suffix_count - 1;
-      }
-
-      libsais_radix_sort_lms_suffixes_32s_6k_block_omp(
-          text, SA, induction_bucket, thread_state[0].state.cache,
-          (fast_sint_t)length - block_end, block_end - block_start, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 }
 
 static void libsais_radix_sort_lms_suffixes_32s_2k_omp(
@@ -2790,25 +1532,7 @@ static void libsais_radix_sort_lms_suffixes_32s_2k_omp(
                                                (fast_sint_t)suffix_count + 1,
                                            (fast_sint_t)suffix_count - 1);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < (fast_sint_t)suffix_count - 1;
-         block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end >= suffix_count) {
-        block_end = (fast_sint_t)suffix_count - 1;
-      }
-
-      libsais_radix_sort_lms_suffixes_32s_2k_block_omp(
-          text, SA, induction_bucket, thread_state[0].state.cache,
-          (fast_sint_t)length - block_end, block_end - block_start, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 }
 
 static sa_sint_t
@@ -2958,27 +1682,11 @@ static void libsais_radix_sort_set_markers_32s_4k(
 static void libsais_radix_sort_set_markers_32s_6k_omp(
     sa_sint_t *RESTRICT SA, sa_sint_t alphabet_size,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads) {
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  alphabet_size >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride =
-        (((fast_sint_t)alphabet_size - 1) / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size =
-        omp_thread_num < omp_num_threads - 1
-            ? omp_block_stride
-            : (fast_sint_t)alphabet_size - 1 - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = (fast_sint_t)alphabet_size - 1;
-#endif
 
     libsais_radix_sort_set_markers_32s_6k(SA, induction_bucket, omp_block_start,
                                           omp_block_size);
@@ -2988,27 +1696,11 @@ static void libsais_radix_sort_set_markers_32s_6k_omp(
 static void libsais_radix_sort_set_markers_32s_4k_omp(
     sa_sint_t *RESTRICT SA, sa_sint_t alphabet_size,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads) {
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  alphabet_size >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride =
-        (((fast_sint_t)alphabet_size - 1) / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size =
-        omp_thread_num < omp_num_threads - 1
-            ? omp_block_stride
-            : (fast_sint_t)alphabet_size - 1 - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = (fast_sint_t)alphabet_size - 1;
-#endif
 
     libsais_radix_sort_set_markers_32s_4k(SA, induction_bucket, omp_block_start,
                                           omp_block_size);
@@ -3169,209 +1861,6 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u(
   return group_number;
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_partial_sorting_scan_left_to_right_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size,
-    LIBSAIS_THREAD_STATE *RESTRICT state) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-  memset(induction_bucket, 0, (size_t)2 * (size_t)k * sizeof(sa_sint_t));
-  memset(distinct_names, 0, (size_t)2 * (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  sa_sint_t d = 1;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchr(&SA[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 2);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 2);
-
-    sa_sint_t p0 = cache[count].index = SA[i + 0];
-    d += (p0 < 0);
-    p0 = libsais_sa_and(p0, SAINT_MAX);
-    sa_sint_t v0 = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p0 - 1], T[p0 - 2] >= T[p0 - 1]);
-    induction_bucket[v0]++;
-    distinct_names[v0] = d;
-    sa_sint_t p1 = cache[count].index = SA[i + 1];
-    d += (p1 < 0);
-    p1 = libsais_sa_and(p1, SAINT_MAX);
-    sa_sint_t v1 = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p1 - 1], T[p1 - 2] >= T[p1 - 1]);
-    induction_bucket[v1]++;
-    distinct_names[v1] = d;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t p = cache[count].index = SA[i];
-    d += (p < 0);
-    p = libsais_sa_and(p, SAINT_MAX);
-    sa_sint_t v = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p - 1], T[p - 2] >= T[p - 1]);
-    induction_bucket[v]++;
-    distinct_names[v] = d;
-  }
-
-  state[0].state.position = (fast_sint_t)d - 1;
-  state[0].state.count = count;
-}
-
-static void libsais_partial_sorting_scan_left_to_right_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count, sa_sint_t d) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 1; i < j; i += 2) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    sa_sint_t p0 = cache[i + 0].index;
-    d += (p0 < 0);
-    sa_sint_t v0 = cache[i + 0].symbol;
-    SA[induction_bucket[v0]++] =
-        libsais_sa_or(p0 - 1, libsais_sa_marker(distinct_names[v0] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v0] = d;
-
-    sa_sint_t p1 = cache[i + 1].index;
-    d += (p1 < 0);
-    sa_sint_t v1 = cache[i + 1].symbol;
-    SA[induction_bucket[v1]++] =
-        libsais_sa_or(p1 - 1, libsais_sa_marker(distinct_names[v1] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v1] = d;
-  }
-
-  for (j += 1; i < j; i += 1) {
-    sa_sint_t p = cache[i].index;
-    d += (p < 0);
-    sa_sint_t v = cache[i].symbol;
-    SA[induction_bucket[v]++] =
-        libsais_sa_or(p - 1, libsais_sa_marker(distinct_names[v] != d,
-                                               (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v] = d;
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_left_to_right_8u(
-          T,
-          (LIBSAIS_SORT_BUFFERS){
-              .SA = SA,
-              .buckets = buckets,
-          },
-          d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_left_to_right_8u_block_prepare(
-            T, SA, k, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache, omp_block_start,
-            omp_block_size, &thread_state[omp_thread_num]);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        sa_sint_t *RESTRICT induction_bucket = &buckets[4 * ALPHABET_SIZE];
-        sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-        fast_sint_t t;
-        for (t = 0; t < omp_num_threads; ++t) {
-          sa_sint_t *RESTRICT temp_induction_bucket =
-              &thread_state[t].state.buckets[0 * ALPHABET_SIZE];
-          sa_sint_t *RESTRICT temp_distinct_names =
-              &thread_state[t].state.buckets[2 * ALPHABET_SIZE];
-
-          fast_sint_t c;
-          for (c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_induction_bucket[c];
-            induction_bucket[c] = A + B;
-            temp_induction_bucket[c] = A;
-          }
-
-          for (d -= 1, c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = distinct_names[c], B = temp_distinct_names[c],
-                      D = B + d;
-            distinct_names[c] = B > 0 ? D : A;
-            temp_distinct_names[c] = A;
-          }
-          d += 1 + (sa_sint_t)thread_state[t].state.position;
-          thread_state[t].state.position =
-              (fast_sint_t)d - thread_state[t].state.position;
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_partial_sorting_scan_left_to_right_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count,
-            (sa_sint_t)thread_state[omp_thread_num].state.position);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-#endif
-
 static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
@@ -3405,52 +1894,8 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_omp(
             .size = left_suffixes_count,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = 0; block_start < left_suffixes_count;) {
-      if (SA[block_start] == 0) {
-        block_start++;
-      } else {
-        fast_sint_t block_max_end =
-            block_start +
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end > left_suffixes_count) {
-          block_max_end = left_suffixes_count;
-        }
-        fast_sint_t block_end = block_start + 1;
-        while (block_end < block_max_end && SA[block_end] != 0) {
-          block_end++;
-        }
-        fast_sint_t block_size = block_end - block_start;
-
-        if (block_size < 32) {
-          for (; block_start < block_end; block_start += 1) {
-            sa_sint_t p = SA[block_start];
-            group_number += (p < 0);
-            p = libsais_sa_and(p, SAINT_MAX);
-            sa_sint_t v =
-                BUCKETS_INDEX2(text[p - 1], text[p - 2] >= text[p - 1]);
-            SA[induction_bucket[v]++] = libsais_sa_or(
-                p - 1, libsais_sa_marker(distinct_names[v] != group_number,
-                                         (unsigned)(SAINT_BIT - 1)));
-            distinct_names[v] = group_number;
-          }
-        } else {
-          group_number =
-              libsais_partial_sorting_scan_left_to_right_8u_block_omp(
-                  text, SA, alphabet_size, buckets, group_number, block_start,
-                  block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
 
   return group_number;
 }
@@ -3697,587 +2142,6 @@ static void libsais_partial_sorting_scan_left_to_right_32s_1k(
   }
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_partial_sorting_scan_left_to_right_32s_6k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchr(&SA[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 2);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t p0 = cache[i + 0].index = SA[i + 0];
-    sa_sint_t symbol0 = 0;
-    p0 = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 != 0) {
-      symbol0 = BUCKETS_INDEX4(T[p0 - 1], T[p0 - 2] >= T[p0 - 1]);
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t p1 = cache[i + 1].index = SA[i + 1];
-    sa_sint_t symbol1 = 0;
-    p1 = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 != 0) {
-      symbol1 = BUCKETS_INDEX4(T[p1 - 1], T[p1 - 2] >= T[p1 - 1]);
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t p = cache[i].index = SA[i];
-    sa_sint_t symbol = 0;
-    p = libsais_sa_and(p, SAINT_MAX);
-    if (p != 0) {
-      symbol = BUCKETS_INDEX4(T[p - 1], T[p - 2] >= T[p - 1]);
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static void libsais_partial_sorting_scan_left_to_right_32s_4k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 =
-        &T[s0 > 0 ? libsais_sa_and(s0, libsais_sa_not(SUFFIX_GROUP_MARKER))
-                  : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 =
-        &T[s1 > 0 ? libsais_sa_and(s1, libsais_sa_not(SUFFIX_GROUP_MARKER))
-                  : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    if (p0 > 0) {
-      cache[i + 0].index = p0;
-      p0 = libsais_sa_and(p0, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol0 = BUCKETS_INDEX2(T[p0 - 1], T[p0 - 2] < T[p0 - 1]);
-      p0 = 0;
-    }
-    cache[i + 0].symbol = symbol0;
-    SA[i + 0] = libsais_sa_and(p0, SAINT_MAX);
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    if (p1 > 0) {
-      cache[i + 1].index = p1;
-      p1 = libsais_sa_and(p1, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol1 = BUCKETS_INDEX2(T[p1 - 1], T[p1 - 2] < T[p1 - 1]);
-      p1 = 0;
-    }
-    cache[i + 1].symbol = symbol1;
-    SA[i + 1] = libsais_sa_and(p1, SAINT_MAX);
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    if (p > 0) {
-      cache[i].index = p;
-      p = libsais_sa_and(p, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol = BUCKETS_INDEX2(T[p - 1], T[p - 2] < T[p - 1]);
-      p = 0;
-    }
-    cache[i].symbol = symbol;
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-  }
-}
-
-static void libsais_partial_sorting_scan_left_to_right_32s_1k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    if (p0 > 0) {
-      cache[i + 0].index =
-          libsais_sa_or(p0 - 1, libsais_sa_marker(T[p0 - 2] < T[p0 - 1],
-                                                  (unsigned)(SAINT_BIT - 1)));
-      symbol0 = T[p0 - 1];
-      p0 = 0;
-    }
-    cache[i + 0].symbol = symbol0;
-    SA[i + 0] = libsais_sa_and(p0, SAINT_MAX);
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    if (p1 > 0) {
-      cache[i + 1].index =
-          libsais_sa_or(p1 - 1, libsais_sa_marker(T[p1 - 2] < T[p1 - 1],
-                                                  (unsigned)(SAINT_BIT - 1)));
-      symbol1 = T[p1 - 1];
-      p1 = 0;
-    }
-    cache[i + 1].symbol = symbol1;
-    SA[i + 1] = libsais_sa_and(p1, SAINT_MAX);
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    if (p > 0) {
-      cache[i].index =
-          libsais_sa_or(p - 1, libsais_sa_marker(T[p - 2] < T[p - 1],
-                                                 (unsigned)(SAINT_BIT - 1)));
-      symbol = T[p - 1];
-      p = 0;
-    }
-    cache[i].symbol = symbol;
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j, omp_block_end = omp_block_start + omp_block_size;
-  for (i = omp_block_start, j = omp_block_end - prefetch_distance - 1; i < j;
-       i += 2) {
-    libsais_prefetchw(&cache[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchw(&buckets[cache[i + prefetch_distance + 0].symbol]);
-    libsais_prefetchw(&buckets[cache[i + prefetch_distance + 1].symbol]);
-
-    sa_sint_t v0 = cache[i + 0].symbol, p0 = cache[i + 0].index;
-    d += (p0 < 0);
-    cache[i + 0].symbol = buckets[v0]++;
-    cache[i + 0].index =
-        libsais_sa_or(p0 - 1, libsais_sa_marker(buckets[2 + v0] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v0] = d;
-    if (cache[i + 0].symbol < omp_block_end) {
-      sa_sint_t s = cache[i + 0].symbol,
-                q = (cache[s].index = cache[i + 0].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] >= T[q - 1]);
-    }
-
-    sa_sint_t v1 = cache[i + 1].symbol, p1 = cache[i + 1].index;
-    d += (p1 < 0);
-    cache[i + 1].symbol = buckets[v1]++;
-    cache[i + 1].index =
-        libsais_sa_or(p1 - 1, libsais_sa_marker(buckets[2 + v1] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v1] = d;
-    if (cache[i + 1].symbol < omp_block_end) {
-      sa_sint_t s = cache[i + 1].symbol,
-                q = (cache[s].index = cache[i + 1].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] >= T[q - 1]);
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t v = cache[i].symbol, p = cache[i].index;
-    d += (p < 0);
-    cache[i].symbol = buckets[v]++;
-    cache[i].index =
-        libsais_sa_or(p - 1, libsais_sa_marker(buckets[2 + v] != d,
-                                               (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v] = d;
-    if (cache[i].symbol < omp_block_end) {
-      sa_sint_t s = cache[i].symbol,
-                q = (cache[s].index = cache[i].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] >= T[q - 1]);
-    }
-  }
-
-  return d;
-}
-
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t k, sa_sint_t *RESTRICT buckets,
-    sa_sint_t d, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[2 * (fast_sint_t)k];
-  sa_sint_t *RESTRICT distinct_names = &buckets[0 * (fast_sint_t)k];
-
-  fast_sint_t i, j, omp_block_end = omp_block_start + omp_block_size;
-  for (i = omp_block_start, j = omp_block_end - prefetch_distance - 1; i < j;
-       i += 2) {
-    libsais_prefetchw(&cache[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i + prefetch_distance + 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 >> 1 : 0];
-    libsais_prefetchw(Is0);
-    const sa_sint_t *Ds0 = &distinct_names[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Ds0);
-    sa_sint_t s1 = cache[i + prefetch_distance + 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 >> 1 : 0];
-    libsais_prefetchw(Is1);
-    const sa_sint_t *Ds1 = &distinct_names[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Ds1);
-
-    sa_sint_t v0 = cache[i + 0].symbol;
-    if (v0 >= 0) {
-      sa_sint_t p0 = cache[i + 0].index;
-      d += (sa_sint_t)((sa_uint_t)p0 >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i + 0].symbol = induction_bucket[v0 >> 1U]++;
-      cache[i + 0].index =
-          (p0 - 1) | (sa_sint_t)((sa_uint_t)v0 << (unsigned)(SAINT_BIT - 1)) |
-          libsais_sa_marker(distinct_names[v0] != d,
-                            (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v0] = d;
-      if (cache[i + 0].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 0].symbol, np = cache[i + 0].index;
-        if (np > 0) {
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] < T[np - 1]);
-          np = 0;
-        }
-        cache[i + 0].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-
-    sa_sint_t v1 = cache[i + 1].symbol;
-    if (v1 >= 0) {
-      sa_sint_t p1 = cache[i + 1].index;
-      d += (sa_sint_t)((sa_uint_t)p1 >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i + 1].symbol = induction_bucket[v1 >> 1U]++;
-      cache[i + 1].index =
-          (p1 - 1) | (sa_sint_t)((sa_uint_t)v1 << (unsigned)(SAINT_BIT - 1)) |
-          libsais_sa_marker(distinct_names[v1] != d,
-                            (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v1] = d;
-      if (cache[i + 1].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 1].symbol, np = cache[i + 1].index;
-        if (np > 0) {
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] < T[np - 1]);
-          np = 0;
-        }
-        cache[i + 1].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      sa_sint_t p = cache[i].index;
-      d += (sa_sint_t)((sa_uint_t)p >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i].symbol = induction_bucket[v >> 1U]++;
-      cache[i].index = (p - 1) |
-                       (sa_sint_t)((sa_uint_t)v << (unsigned)(SAINT_BIT - 1)) |
-                       libsais_sa_marker(distinct_names[v] != d,
-                                         (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v] = d;
-      if (cache[i].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        if (np > 0) {
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] < T[np - 1]);
-          np = 0;
-        }
-        cache[i].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-  }
-
-  return d;
-}
-
-static void libsais_partial_sorting_scan_left_to_right_32s_1k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT induction_bucket,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j, omp_block_end = omp_block_start + omp_block_size;
-  for (i = omp_block_start, j = omp_block_end - prefetch_distance - 1; i < j;
-       i += 2) {
-    libsais_prefetchw(&cache[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i + prefetch_distance + 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Is0);
-    sa_sint_t s1 = cache[i + prefetch_distance + 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Is1);
-
-    sa_sint_t v0 = cache[i + 0].symbol;
-    if (v0 >= 0) {
-      cache[i + 0].symbol = induction_bucket[v0]++;
-      if (cache[i + 0].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 0].symbol, np = cache[i + 0].index;
-        if (np > 0) {
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] < T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-          np = 0;
-        }
-        cache[i + 0].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-
-    sa_sint_t v1 = cache[i + 1].symbol;
-    if (v1 >= 0) {
-      cache[i + 1].symbol = induction_bucket[v1]++;
-      if (cache[i + 1].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 1].symbol, np = cache[i + 1].index;
-        if (np > 0) {
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] < T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-          np = 0;
-        }
-        cache[i + 1].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      cache[i].symbol = induction_bucket[v]++;
-      if (cache[i].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        if (np > 0) {
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] < T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-          np = 0;
-        }
-        cache[i].index = libsais_sa_and(np, SAINT_MAX);
-      }
-    }
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_left_to_right_32s_6k(
-          T, SA, buckets, d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_left_to_right_32s_6k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        d = libsais_partial_sorting_scan_left_to_right_32s_6k_block_sort(
-            T, buckets, d, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_place_cached_suffixes(SA, cache - block_start, omp_block_start,
-                                      omp_block_size);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_left_to_right_32s_4k(
-          T, SA, k, buckets, d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_left_to_right_32s_4k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        d = libsais_partial_sorting_scan_left_to_right_32s_4k_block_sort(
-            T, k, buckets, d, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-static void libsais_partial_sorting_scan_left_to_right_32s_1k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_partial_sorting_scan_left_to_right_32s_1k(
-          T, SA, buckets, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_left_to_right_32s_1k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_partial_sorting_scan_left_to_right_32s_1k_block_sort(
-            T, buckets, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_omp(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, sa_sint_t left_suffixes_count,
@@ -4301,26 +2165,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_omp(
             .size = left_suffixes_count,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < left_suffixes_count;
-         block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end > left_suffixes_count) {
-        block_end = left_suffixes_count;
-      }
-
-      group_number =
-          libsais_partial_sorting_scan_left_to_right_32s_6k_block_omp(
-              text, SA, buckets, group_number, thread_state[0].state.cache,
-              block_start, block_end - block_start, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 
   return group_number;
 }
@@ -4353,26 +2198,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_omp(
             .size = length,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < length; block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end > length) {
-        block_end = length;
-      }
-
-      group_number =
-          libsais_partial_sorting_scan_left_to_right_32s_4k_block_omp(
-              text, SA, alphabet_size, buckets, group_number,
-              thread_state[0].state.cache, block_start, block_end - block_start,
-              threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 
   return group_number;
 }
@@ -4389,24 +2215,7 @@ static void libsais_partial_sorting_scan_left_to_right_32s_1k_omp(
     libsais_partial_sorting_scan_left_to_right_32s_1k(text, SA, buckets, 0,
                                                       length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < length; block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end > length) {
-        block_end = length;
-      }
-
-      libsais_partial_sorting_scan_left_to_right_32s_1k_block_omp(
-          text, SA, buckets, thread_state[0].state.cache, block_start,
-          block_end - block_start, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 }
 
 static void libsais_partial_sorting_shift_markers_8u_omp(
@@ -4418,13 +2227,8 @@ static void libsais_partial_sorting_shift_markers_8u_omp(
 
   fast_sint_t symbol = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel for schedule(static, 1)                                   \
-    num_threads(threads) if (threads > 1 && length >= 65536)
-#else
   UNUSED(threads);
   UNUSED(length);
-#endif
   for (symbol = BUCKETS_INDEX2(ALPHABET_SIZE - 1, 0);
        symbol >= BUCKETS_INDEX2(1, 0); symbol -= BUCKETS_INDEX2(1, 0)) {
     fast_sint_t index = 0;
@@ -4477,12 +2281,7 @@ static void libsais_partial_sorting_shift_markers_32s_6k_omp(
 
   fast_sint_t symbol = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel for schedule(static, 1)                                   \
-    num_threads(threads) if (threads > 1 && alphabet_size >= 65536)
-#else
   UNUSED(threads);
-#endif
   for (symbol = (fast_sint_t)alphabet_size - 1; symbol >= 1; symbol -= 1) {
     fast_sint_t index = 0;
     fast_sint_t other_index = 0;
@@ -4658,431 +2457,6 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u(
   return group_number;
 }
 
-static sa_sint_t libsais_partial_gsa_scan_right_to_left_8u(
-    const uint8_t *RESTRICT text, LIBSAIS_SORT_BUFFERS sort_buffers,
-    sa_sint_t group_number, LIBSAIS_BLOCK_RANGE block) {
-  sa_sint_t *RESTRICT SA = sort_buffers.SA;
-  sa_sint_t *RESTRICT buckets = sort_buffers.buckets;
-
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
-
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[(size_t)0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[(size_t)2 * ALPHABET_SIZE];
-
-  fast_sint_t index = 0;
-  fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
-       index >= other_index; index -= 2) {
-    libsais_prefetchr(&SA[index - (2 * prefetch_distance)]);
-
-    libsais_prefetchr(
-        &text[libsais_sa_and(SA[index - prefetch_distance - 0], SAINT_MAX)] -
-        1);
-    libsais_prefetchr(
-        &text[libsais_sa_and(SA[index - prefetch_distance - 0], SAINT_MAX)] -
-        2);
-    libsais_prefetchr(
-        &text[libsais_sa_and(SA[index - prefetch_distance - 1], SAINT_MAX)] -
-        1);
-    libsais_prefetchr(
-        &text[libsais_sa_and(SA[index - prefetch_distance - 1], SAINT_MAX)] -
-        2);
-
-    sa_sint_t p0 = SA[index - 0];
-    group_number += (p0 < 0);
-    p0 = libsais_sa_and(p0, SAINT_MAX);
-    sa_sint_t v0 = BUCKETS_INDEX2(text[p0 - 1], text[p0 - 2] > text[p0 - 1]);
-    if (v0 != 1) {
-      SA[--induction_bucket[v0]] = libsais_sa_or(
-          p0 - 1, libsais_sa_marker(distinct_names[v0] != group_number,
-                                    (unsigned)(SAINT_BIT - 1)));
-      distinct_names[v0] = group_number;
-    }
-
-    sa_sint_t p1 = SA[index - 1];
-    group_number += (p1 < 0);
-    p1 = libsais_sa_and(p1, SAINT_MAX);
-    sa_sint_t v1 = BUCKETS_INDEX2(text[p1 - 1], text[p1 - 2] > text[p1 - 1]);
-    if (v1 != 1) {
-      SA[--induction_bucket[v1]] = libsais_sa_or(
-          p1 - 1, libsais_sa_marker(distinct_names[v1] != group_number,
-                                    (unsigned)(SAINT_BIT - 1)));
-      distinct_names[v1] = group_number;
-    }
-  }
-
-  for (other_index -= prefetch_distance + 1; index >= other_index; index -= 1) {
-    sa_sint_t suffix_position = SA[index];
-    group_number += (suffix_position < 0);
-    suffix_position = libsais_sa_and(suffix_position, SAINT_MAX);
-    sa_sint_t bucket_index =
-        BUCKETS_INDEX2(text[suffix_position - 1],
-                       text[suffix_position - 2] > text[suffix_position - 1]);
-    if (bucket_index != 1) {
-      SA[--induction_bucket[bucket_index]] = libsais_sa_or(
-          suffix_position - 1,
-          libsais_sa_marker(distinct_names[bucket_index] != group_number,
-                            (unsigned)(SAINT_BIT - 1)));
-      distinct_names[bucket_index] = group_number;
-    }
-  }
-
-  return group_number;
-}
-
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_partial_sorting_scan_right_to_left_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size,
-    LIBSAIS_THREAD_STATE *RESTRICT state) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-  memset(induction_bucket, 0, (size_t)2 * (size_t)k * sizeof(sa_sint_t));
-  memset(distinct_names, 0, (size_t)2 * (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  sa_sint_t d = 1;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchr(&SA[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i - prefetch_distance - 0], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i - prefetch_distance - 0], SAINT_MAX)] - 2);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i - prefetch_distance - 1], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i - prefetch_distance - 1], SAINT_MAX)] - 2);
-
-    sa_sint_t p0 = cache[count].index = SA[i - 0];
-    d += (p0 < 0);
-    p0 = libsais_sa_and(p0, SAINT_MAX);
-    sa_sint_t v0 = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p0 - 1], T[p0 - 2] > T[p0 - 1]);
-    induction_bucket[v0]++;
-    distinct_names[v0] = d;
-    sa_sint_t p1 = cache[count].index = SA[i - 1];
-    d += (p1 < 0);
-    p1 = libsais_sa_and(p1, SAINT_MAX);
-    sa_sint_t v1 = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p1 - 1], T[p1 - 2] > T[p1 - 1]);
-    induction_bucket[v1]++;
-    distinct_names[v1] = d;
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t p = cache[count].index = SA[i];
-    d += (p < 0);
-    p = libsais_sa_and(p, SAINT_MAX);
-    sa_sint_t v = cache[count++].symbol =
-        BUCKETS_INDEX2(T[p - 1], T[p - 2] > T[p - 1]);
-    induction_bucket[v]++;
-    distinct_names[v] = d;
-  }
-
-  state[0].state.position = (fast_sint_t)d - 1;
-  state[0].state.count = count;
-}
-
-static void libsais_partial_sorting_scan_right_to_left_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count, sa_sint_t d) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 1; i < j; i += 2) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    sa_sint_t p0 = cache[i + 0].index;
-    d += (p0 < 0);
-    sa_sint_t v0 = cache[i + 0].symbol;
-    SA[--induction_bucket[v0]] =
-        libsais_sa_or(p0 - 1, libsais_sa_marker(distinct_names[v0] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v0] = d;
-
-    sa_sint_t p1 = cache[i + 1].index;
-    d += (p1 < 0);
-    sa_sint_t v1 = cache[i + 1].symbol;
-    SA[--induction_bucket[v1]] =
-        libsais_sa_or(p1 - 1, libsais_sa_marker(distinct_names[v1] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v1] = d;
-  }
-
-  for (j += 1; i < j; i += 1) {
-    sa_sint_t p = cache[i].index;
-    d += (p < 0);
-    sa_sint_t v = cache[i].symbol;
-    SA[--induction_bucket[v]] =
-        libsais_sa_or(p - 1, libsais_sa_marker(distinct_names[v] != d,
-                                               (unsigned)(SAINT_BIT - 1)));
-    distinct_names[v] = d;
-  }
-}
-
-static void libsais_partial_gsa_scan_right_to_left_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count, sa_sint_t d) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-  sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 1; i < j; i += 2) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    sa_sint_t p0 = cache[i + 0].index;
-    d += (p0 < 0);
-    sa_sint_t v0 = cache[i + 0].symbol;
-    if (v0 != 1) {
-      SA[--induction_bucket[v0]] =
-          libsais_sa_or(p0 - 1, libsais_sa_marker(distinct_names[v0] != d,
-                                                  (unsigned)(SAINT_BIT - 1)));
-      distinct_names[v0] = d;
-    }
-
-    sa_sint_t p1 = cache[i + 1].index;
-    d += (p1 < 0);
-    sa_sint_t v1 = cache[i + 1].symbol;
-    if (v1 != 1) {
-      SA[--induction_bucket[v1]] =
-          libsais_sa_or(p1 - 1, libsais_sa_marker(distinct_names[v1] != d,
-                                                  (unsigned)(SAINT_BIT - 1)));
-      distinct_names[v1] = d;
-    }
-  }
-
-  for (j += 1; i < j; i += 1) {
-    sa_sint_t p = cache[i].index;
-    d += (p < 0);
-    sa_sint_t v = cache[i].symbol;
-    if (v != 1) {
-      SA[--induction_bucket[v]] =
-          libsais_sa_or(p - 1, libsais_sa_marker(distinct_names[v] != d,
-                                                 (unsigned)(SAINT_BIT - 1)));
-      distinct_names[v] = d;
-    }
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_right_to_left_8u(
-          T,
-          (LIBSAIS_SORT_BUFFERS){
-              .SA = SA,
-              .buckets = buckets,
-          },
-          d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_right_to_left_8u_block_prepare(
-            T, SA, k, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache, omp_block_start,
-            omp_block_size, &thread_state[omp_thread_num]);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-        sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_induction_bucket =
-              &thread_state[t].state.buckets[0 * ALPHABET_SIZE];
-          sa_sint_t *RESTRICT temp_distinct_names =
-              &thread_state[t].state.buckets[2 * ALPHABET_SIZE];
-
-          fast_sint_t c;
-          for (c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_induction_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_induction_bucket[c] = A;
-          }
-
-          for (d -= 1, c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = distinct_names[c], B = temp_distinct_names[c],
-                      D = B + d;
-            distinct_names[c] = B > 0 ? D : A;
-            temp_distinct_names[c] = A;
-          }
-          d += 1 + (sa_sint_t)thread_state[t].state.position;
-          thread_state[t].state.position =
-              (fast_sint_t)d - thread_state[t].state.position;
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_partial_sorting_scan_right_to_left_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count,
-            (sa_sint_t)thread_state[omp_thread_num].state.position);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-static sa_sint_t libsais_partial_gsa_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_gsa_scan_right_to_left_8u(
-          T,
-          (LIBSAIS_SORT_BUFFERS){
-              .SA = SA,
-              .buckets = buckets,
-          },
-          d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_right_to_left_8u_block_prepare(
-            T, SA, k, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache, omp_block_start,
-            omp_block_size, &thread_state[omp_thread_num]);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-        sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_induction_bucket =
-              &thread_state[t].state.buckets[0 * ALPHABET_SIZE];
-          sa_sint_t *RESTRICT temp_distinct_names =
-              &thread_state[t].state.buckets[2 * ALPHABET_SIZE];
-
-          fast_sint_t c;
-          for (c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_induction_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_induction_bucket[c] = A;
-          }
-
-          for (d -= 1, c = 0; c < 2 * k; c += 1) {
-            sa_sint_t A = distinct_names[c], B = temp_distinct_names[c],
-                      D = B + d;
-            distinct_names[c] = B > 0 ? D : A;
-            temp_distinct_names[c] = A;
-          }
-          d += 1 + (sa_sint_t)thread_state[t].state.position;
-          thread_state[t].state.position =
-              (fast_sint_t)d - thread_state[t].state.position;
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_partial_gsa_scan_right_to_left_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count,
-            (sa_sint_t)thread_state[omp_thread_num].state.position);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-#endif
-
 static void libsais_partial_sorting_scan_right_to_left_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
@@ -5113,136 +2487,8 @@ static void libsais_partial_sorting_scan_right_to_left_8u_omp(
             .size = scan_end - scan_start,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-    sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-    fast_sint_t block_start;
-    for (block_start = scan_end - 1; block_start >= scan_start;) {
-      if (SA[block_start] == 0) {
-        block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end < scan_start) {
-          block_max_end = scan_start - 1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            group_number += (p < 0);
-            p = libsais_sa_and(p, SAINT_MAX);
-            sa_sint_t v =
-                BUCKETS_INDEX2(text[p - 1], text[p - 2] > text[p - 1]);
-            SA[--induction_bucket[v]] = libsais_sa_or(
-                p - 1, libsais_sa_marker(distinct_names[v] != group_number,
-                                         (unsigned)(SAINT_BIT - 1)));
-            distinct_names[v] = group_number;
-          }
-        } else {
-          group_number =
-              libsais_partial_sorting_scan_right_to_left_8u_block_omp(
-                  text, SA, alphabet_size, buckets, group_number, block_end + 1,
-                  block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
-}
-
-static void libsais_partial_gsa_scan_right_to_left_8u_omp(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_LMS_PARTITION partition, LIBSAIS_PARALLEL_GROUP parallel_group,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t group_number = parallel_group.group_number;
-  sa_sint_t threads = parallel_group.threads;
-
-  sa_sint_t first_lms_suffix = partition.first_lms_suffix;
-  sa_sint_t left_suffixes_count = partition.left_suffixes_count;
-
-  sa_sint_t length = geometry.length;
-  sa_sint_t alphabet_size = geometry.alphabet_size;
-
-  fast_sint_t scan_start = (fast_sint_t)left_suffixes_count + 1;
-  fast_sint_t scan_end = (fast_sint_t)length - (fast_sint_t)first_lms_suffix;
-
-  if (threads == 1 || (scan_end - scan_start) < 65536) {
-    libsais_partial_gsa_scan_right_to_left_8u(text,
-                                              (LIBSAIS_SORT_BUFFERS){
-                                                  .SA = SA,
-                                                  .buckets = buckets,
-                                              },
-                                              group_number,
-                                              (LIBSAIS_BLOCK_RANGE){
-                                                  .start = scan_start,
-                                                  .size = scan_end - scan_start,
-                                              });
-  }
-#ifdef LIBSAIS_OPENMP
-  else {
-    sa_sint_t *RESTRICT induction_bucket = &buckets[0 * ALPHABET_SIZE];
-    sa_sint_t *RESTRICT distinct_names = &buckets[2 * ALPHABET_SIZE];
-
-    fast_sint_t block_start;
-    for (block_start = scan_end - 1; block_start >= scan_start;) {
-      if (SA[block_start] == 0) {
-        block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end < scan_start) {
-          block_max_end = scan_start - 1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            group_number += (p < 0);
-            p = libsais_sa_and(p, SAINT_MAX);
-            sa_sint_t v =
-                BUCKETS_INDEX2(text[p - 1], text[p - 2] > text[p - 1]);
-            if (v != 1) {
-              SA[--induction_bucket[v]] = libsais_sa_or(
-                  p - 1, libsais_sa_marker(distinct_names[v] != group_number,
-                                           (unsigned)(SAINT_BIT - 1)));
-              distinct_names[v] = group_number;
-            }
-          }
-        } else {
-          group_number = libsais_partial_gsa_scan_right_to_left_8u_block_omp(
-              text, SA, alphabet_size, buckets, group_number, block_end + 1,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
-  UNUSED(alphabet_size);
-  UNUSED(thread_state);
-#endif
 }
 
 static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k(
@@ -5481,578 +2727,6 @@ static void libsais_partial_sorting_scan_right_to_left_32s_1k(
   }
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_partial_sorting_scan_right_to_left_32s_6k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchr(&SA[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 0], SAINT_MAX)] - 2);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 1);
-    libsais_prefetchr(
-        &T[libsais_sa_and(SA[i + prefetch_distance + 1], SAINT_MAX)] - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t p0 = cache[i + 0].index = SA[i + 0];
-    sa_sint_t symbol0 = 0;
-    p0 = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 != 0) {
-      symbol0 = BUCKETS_INDEX4(T[p0 - 1], T[p0 - 2] > T[p0 - 1]);
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t p1 = cache[i + 1].index = SA[i + 1];
-    sa_sint_t symbol1 = 0;
-    p1 = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 != 0) {
-      symbol1 = BUCKETS_INDEX4(T[p1 - 1], T[p1 - 2] > T[p1 - 1]);
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t p = cache[i].index = SA[i];
-    sa_sint_t symbol = 0;
-    p = libsais_sa_and(p, SAINT_MAX);
-    if (p != 0) {
-      symbol = BUCKETS_INDEX4(T[p - 1], T[p - 2] > T[p - 1]);
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static void libsais_partial_sorting_scan_right_to_left_32s_4k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 =
-        &T[s0 > 0 ? libsais_sa_and(s0, libsais_sa_not(SUFFIX_GROUP_MARKER))
-                  : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 =
-        &T[s1 > 0 ? libsais_sa_and(s1, libsais_sa_not(SUFFIX_GROUP_MARKER))
-                  : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    if (p0 > 0) {
-      SA[i + 0] = 0;
-      cache[i + 0].index = p0;
-      p0 = libsais_sa_and(p0, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol0 = BUCKETS_INDEX2(T[p0 - 1], T[p0 - 2] > T[p0 - 1]);
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    if (p1 > 0) {
-      SA[i + 1] = 0;
-      cache[i + 1].index = p1;
-      p1 = libsais_sa_and(p1, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol1 = BUCKETS_INDEX2(T[p1 - 1], T[p1 - 2] > T[p1 - 1]);
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    if (p > 0) {
-      SA[i] = 0;
-      cache[i].index = p;
-      p = libsais_sa_and(p, libsais_sa_not(SUFFIX_GROUP_MARKER));
-      symbol = BUCKETS_INDEX2(T[p - 1], T[p - 2] > T[p - 1]);
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static void libsais_partial_sorting_scan_right_to_left_32s_1k_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    if (p0 > 0) {
-      SA[i + 0] = 0;
-      cache[i + 0].index =
-          libsais_sa_or(p0 - 1, libsais_sa_marker(T[p0 - 2] > T[p0 - 1],
-                                                  (unsigned)(SAINT_BIT - 1)));
-      symbol0 = T[p0 - 1];
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    if (p1 > 0) {
-      SA[i + 1] = 0;
-      cache[i + 1].index =
-          libsais_sa_or(p1 - 1, libsais_sa_marker(T[p1 - 2] > T[p1 - 1],
-                                                  (unsigned)(SAINT_BIT - 1)));
-      symbol1 = T[p1 - 1];
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    if (p > 0) {
-      SA[i] = 0;
-      cache[i].index =
-          libsais_sa_or(p - 1, libsais_sa_marker(T[p - 2] > T[p - 1],
-                                                 (unsigned)(SAINT_BIT - 1)));
-      symbol = T[p - 1];
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    libsais_prefetchw(&buckets[cache[i - prefetch_distance - 0].symbol]);
-    libsais_prefetchw(&buckets[cache[i - prefetch_distance - 1].symbol]);
-
-    sa_sint_t v0 = cache[i - 0].symbol, p0 = cache[i - 0].index;
-    d += (p0 < 0);
-    cache[i - 0].symbol = --buckets[v0];
-    cache[i - 0].index =
-        libsais_sa_or(p0 - 1, libsais_sa_marker(buckets[2 + v0] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v0] = d;
-    if (cache[i - 0].symbol >= omp_block_start) {
-      sa_sint_t s = cache[i - 0].symbol,
-                q = (cache[s].index = cache[i - 0].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] > T[q - 1]);
-    }
-
-    sa_sint_t v1 = cache[i - 1].symbol, p1 = cache[i - 1].index;
-    d += (p1 < 0);
-    cache[i - 1].symbol = --buckets[v1];
-    cache[i - 1].index =
-        libsais_sa_or(p1 - 1, libsais_sa_marker(buckets[2 + v1] != d,
-                                                (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v1] = d;
-    if (cache[i - 1].symbol >= omp_block_start) {
-      sa_sint_t s = cache[i - 1].symbol,
-                q = (cache[s].index = cache[i - 1].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] > T[q - 1]);
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t v = cache[i].symbol, p = cache[i].index;
-    d += (p < 0);
-    cache[i].symbol = --buckets[v];
-    cache[i].index =
-        libsais_sa_or(p - 1, libsais_sa_marker(buckets[2 + v] != d,
-                                               (unsigned)(SAINT_BIT - 1)));
-    buckets[2 + v] = d;
-    if (cache[i].symbol >= omp_block_start) {
-      sa_sint_t s = cache[i].symbol,
-                q = (cache[s].index = cache[i].index) & SAINT_MAX;
-      cache[s].symbol = BUCKETS_INDEX4(T[q - 1], T[q - 2] > T[q - 1]);
-    }
-  }
-
-  return d;
-}
-
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t k, sa_sint_t *RESTRICT buckets,
-    sa_sint_t d, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT induction_bucket = &buckets[3 * (fast_sint_t)k];
-  sa_sint_t *RESTRICT distinct_names = &buckets[0 * (fast_sint_t)k];
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i - prefetch_distance - 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 >> 1 : 0];
-    libsais_prefetchw(Is0);
-    const sa_sint_t *Ds0 = &distinct_names[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Ds0);
-    sa_sint_t s1 = cache[i - prefetch_distance - 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 >> 1 : 0];
-    libsais_prefetchw(Is1);
-    const sa_sint_t *Ds1 = &distinct_names[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Ds1);
-
-    sa_sint_t v0 = cache[i - 0].symbol;
-    if (v0 >= 0) {
-      sa_sint_t p0 = cache[i - 0].index;
-      d += (sa_sint_t)((sa_uint_t)p0 >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i - 0].symbol = --induction_bucket[v0 >> 1U];
-      cache[i - 0].index =
-          (p0 - 1) | (sa_sint_t)((sa_uint_t)v0 << (unsigned)(SAINT_BIT - 1)) |
-          libsais_sa_marker(distinct_names[v0] != d,
-                            (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v0] = d;
-      if (cache[i - 0].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 0].symbol, np = cache[i - 0].index;
-        if (np > 0) {
-          cache[i - 0].index = 0;
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] > T[np - 1]);
-        }
-      }
-    }
-
-    sa_sint_t v1 = cache[i - 1].symbol;
-    if (v1 >= 0) {
-      sa_sint_t p1 = cache[i - 1].index;
-      d += (sa_sint_t)((sa_uint_t)p1 >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i - 1].symbol = --induction_bucket[v1 >> 1U];
-      cache[i - 1].index =
-          (p1 - 1) | (sa_sint_t)((sa_uint_t)v1 << (unsigned)(SAINT_BIT - 1)) |
-          libsais_sa_marker(distinct_names[v1] != d,
-                            (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v1] = d;
-      if (cache[i - 1].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 1].symbol, np = cache[i - 1].index;
-        if (np > 0) {
-          cache[i - 1].index = 0;
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] > T[np - 1]);
-        }
-      }
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      sa_sint_t p = cache[i].index;
-      d += (sa_sint_t)((sa_uint_t)p >> (unsigned)(SUFFIX_GROUP_BIT - 1));
-      cache[i].symbol = --induction_bucket[v >> 1U];
-      cache[i].index = (p - 1) |
-                       (sa_sint_t)((sa_uint_t)v << (unsigned)(SAINT_BIT - 1)) |
-                       libsais_sa_marker(distinct_names[v] != d,
-                                         (unsigned)(SUFFIX_GROUP_BIT - 1));
-      distinct_names[v] = d;
-      if (cache[i].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        if (np > 0) {
-          cache[i].index = 0;
-          cache[ni].index = np;
-          np = libsais_sa_and(np, libsais_sa_not(SUFFIX_GROUP_MARKER));
-          cache[ni].symbol = BUCKETS_INDEX2(T[np - 1], T[np - 2] > T[np - 1]);
-        }
-      }
-    }
-  }
-
-  return d;
-}
-
-static void libsais_partial_sorting_scan_right_to_left_32s_1k_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT induction_bucket,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i - prefetch_distance - 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Is0);
-    sa_sint_t s1 = cache[i - prefetch_distance - 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Is1);
-
-    sa_sint_t v0 = cache[i - 0].symbol;
-    if (v0 >= 0) {
-      cache[i - 0].symbol = --induction_bucket[v0];
-      if (cache[i - 0].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 0].symbol, np = cache[i - 0].index;
-        if (np > 0) {
-          cache[i - 0].index = 0;
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] > T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-        }
-      }
-    }
-
-    sa_sint_t v1 = cache[i - 1].symbol;
-    if (v1 >= 0) {
-      cache[i - 1].symbol = --induction_bucket[v1];
-      if (cache[i - 1].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 1].symbol, np = cache[i - 1].index;
-        if (np > 0) {
-          cache[i - 1].index = 0;
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] > T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-        }
-      }
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      cache[i].symbol = --induction_bucket[v];
-      if (cache[i].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        if (np > 0) {
-          cache[i].index = 0;
-          cache[ni].index =
-              (np - 1) | (sa_sint_t)((sa_uint_t)(T[np - 2] > T[np - 1])
-                                     << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np - 1];
-        }
-      }
-    }
-  }
-}
-
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_right_to_left_32s_6k(
-          T, SA, buckets, d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_right_to_left_32s_6k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        d = libsais_partial_sorting_scan_right_to_left_32s_6k_block_sort(
-            T, buckets, d, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_place_cached_suffixes(SA, cache - block_start, omp_block_start,
-                                      omp_block_size);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, sa_sint_t d,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      d = libsais_partial_sorting_scan_right_to_left_32s_4k(
-          T, SA, k, buckets, d,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = omp_block_start,
-              .size = omp_block_size,
-          });
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_right_to_left_32s_4k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        d = libsais_partial_sorting_scan_right_to_left_32s_4k_block_sort(
-            T, k, buckets, d, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-
-  return d;
-}
-
-static void libsais_partial_sorting_scan_right_to_left_32s_1k_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_partial_sorting_scan_right_to_left_32s_1k(
-          T, SA, buckets, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_partial_sorting_scan_right_to_left_32s_1k_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_partial_sorting_scan_right_to_left_32s_1k_block_sort(
-            T, buckets, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_omp(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, LIBSAIS_LMS_PARTITION partition,
@@ -6075,26 +2749,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_omp(
             .size = scan_end - scan_start,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = scan_end - 1; block_start >= scan_start;
-         block_start = block_end) {
-      block_end =
-          block_start - (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end < scan_start) {
-        block_end = scan_start - 1;
-      }
-
-      group_number =
-          libsais_partial_sorting_scan_right_to_left_32s_6k_block_omp(
-              text, SA, buckets, group_number, thread_state[0].state.cache,
-              block_end + 1, block_start - block_end, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 
   return group_number;
 }
@@ -6115,27 +2770,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_omp(
             .size = length,
         });
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = (fast_sint_t)length - 1; block_start >= 0;
-         block_start = block_end) {
-      block_end =
-          block_start - (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end < 0) {
-        block_end = -1;
-      }
-
-      group_number =
-          libsais_partial_sorting_scan_right_to_left_32s_4k_block_omp(
-              text, SA, alphabet_size, buckets, group_number,
-              thread_state[0].state.cache, block_end + 1,
-              block_start - block_end, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 
   return group_number;
 }
@@ -6148,25 +2783,7 @@ static void libsais_partial_sorting_scan_right_to_left_32s_1k_omp(
     libsais_partial_sorting_scan_right_to_left_32s_1k(text, SA, buckets, 0,
                                                       length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = (fast_sint_t)length - 1; block_start >= 0;
-         block_start = block_end) {
-      block_end =
-          block_start - (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end < 0) {
-        block_end = -1;
-      }
-
-      libsais_partial_sorting_scan_right_to_left_32s_1k_block_omp(
-          text, SA, buckets, thread_state[0].state.cache, block_end + 1,
-          block_start - block_end, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 }
 
 static fast_sint_t
@@ -6257,20 +2874,12 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
   sa_sint_t length = parallel_range.length;
   sa_sint_t threads = parallel_range.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         (fast_sint_t)((fast_uint_t)(length / omp_num_threads) &
                       ~(fast_uint_t)15U);
@@ -6283,31 +2892,6 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
       libsais_partial_sorting_gather_lms_suffixes_32s_4k(SA, omp_block_start,
                                                          omp_block_size);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.position = omp_block_start;
-        thread_state[omp_thread_num].state.count =
-            libsais_partial_sorting_gather_lms_suffixes_32s_4k(
-                SA, omp_block_start, omp_block_size) -
-            omp_block_start;
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t, position = 0;
-        for (t = 0; t < omp_num_threads; ++t) {
-          if (t > 0 && thread_state[t].state.count > 0) {
-            memmove(&SA[position], &SA[thread_state[t].state.position],
-                    (size_t)thread_state[t].state.count * sizeof(sa_sint_t));
-          }
-
-          position += thread_state[t].state.count;
-        }
-      }
-    }
-#endif
   }
 }
 
@@ -6317,20 +2901,12 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
   sa_sint_t length = parallel_range.length;
   sa_sint_t threads = parallel_range.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         (fast_sint_t)((fast_uint_t)(length / omp_num_threads) &
                       ~(fast_uint_t)15U);
@@ -6343,56 +2919,19 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
       libsais_partial_sorting_gather_lms_suffixes_32s_1k(SA, omp_block_start,
                                                          omp_block_size);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.position = omp_block_start;
-        thread_state[omp_thread_num].state.count =
-            libsais_partial_sorting_gather_lms_suffixes_32s_1k(
-                SA, omp_block_start, omp_block_size) -
-            omp_block_start;
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t, position = 0;
-        for (t = 0; t < omp_num_threads; ++t) {
-          if (t > 0 && thread_state[t].state.count > 0) {
-            memmove(&SA[position], &SA[thread_state[t].state.position],
-                    (size_t)thread_state[t].state.count * sizeof(sa_sint_t));
-          }
-
-          position += thread_state[t].state.count;
-        }
-      }
-    }
-#endif
   }
 }
 
 static void libsais_induce_partial_order_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t flags,
-    sa_sint_t *RESTRICT buckets, sa_sint_t first_lms_suffix,
-    sa_sint_t left_suffixes_count, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
+    LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
+    sa_sint_t first_lms_suffix, sa_sint_t left_suffixes_count,
+    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   memset(&buckets[(size_t)2 * ALPHABET_SIZE], 0,
          (size_t)2 * ALPHABET_SIZE * sizeof(sa_sint_t));
-
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-    buckets[((size_t)4 * ALPHABET_SIZE) + BUCKETS_INDEX2(0, 1)] =
-        buckets[((size_t)4 * ALPHABET_SIZE) + BUCKETS_INDEX2(1, 1)] - 1;
-    libsais_flip_suffix_markers_omp(
-        SA, (LIBSAIS_PARALLEL_SPAN){
-                .span_length =
-                    buckets[((size_t)4 * ALPHABET_SIZE) + BUCKETS_INDEX2(0, 1)],
-                .threads = threads,
-            });
-  }
 
   sa_sint_t group_number = libsais_partial_sorting_scan_left_to_right_8u_omp(
       text, SA,
@@ -6408,49 +2947,22 @@ static void libsais_induce_partial_order_8u_omp(
       thread_state);
   libsais_partial_sorting_shift_markers_8u_omp(SA, length, buckets, threads);
 
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-    libsais_partial_gsa_scan_right_to_left_8u_omp(
-        text, SA,
-        (LIBSAIS_TEXT_GEOMETRY){
-            .length = length,
-            .alphabet_size = alphabet_size,
-        },
-        buckets,
-        (LIBSAIS_LMS_PARTITION){
-            .first_lms_suffix = first_lms_suffix,
-            .left_suffixes_count = left_suffixes_count,
-        },
-        (LIBSAIS_PARALLEL_GROUP){
-            .group_number = group_number,
-            .threads = threads,
-        },
-        thread_state);
-
-    if (text[first_lms_suffix] == 0) {
-      memmove(&SA[1], &SA[0],
-              (size_t)(buckets[BUCKETS_INDEX2(1, 1)] - 1) * sizeof(sa_sint_t));
-      SA[0] = libsais_sa_or(first_lms_suffix, SAINT_MIN);
-    }
-
-    buckets[BUCKETS_INDEX2(0, 1)] = 0;
-  } else {
-    libsais_partial_sorting_scan_right_to_left_8u_omp(
-        text, SA,
-        (LIBSAIS_TEXT_GEOMETRY){
-            .length = length,
-            .alphabet_size = alphabet_size,
-        },
-        buckets,
-        (LIBSAIS_LMS_PARTITION){
-            .first_lms_suffix = first_lms_suffix,
-            .left_suffixes_count = left_suffixes_count,
-        },
-        (LIBSAIS_PARALLEL_GROUP){
-            .group_number = group_number,
-            .threads = threads,
-        },
-        thread_state);
-  }
+  libsais_partial_sorting_scan_right_to_left_8u_omp(
+      text, SA,
+      (LIBSAIS_TEXT_GEOMETRY){
+          .length = length,
+          .alphabet_size = alphabet_size,
+      },
+      buckets,
+      (LIBSAIS_LMS_PARTITION){
+          .first_lms_suffix = first_lms_suffix,
+          .left_suffixes_count = left_suffixes_count,
+      },
+      (LIBSAIS_PARALLEL_GROUP){
+          .group_number = group_number,
+          .threads = threads,
+      },
+      thread_state);
 }
 
 static void libsais_induce_partial_order_32s_6k_omp(
@@ -6679,21 +3191,12 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u_omp(
 
   sa_sint_t name = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  suffix_count >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         libsais_fast_round_down_16(suffix_count / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -6712,38 +3215,6 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u_omp(
                                                   .size = omp_block_size,
                                               });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_count_negative_marked_suffixes(SA, omp_block_start,
-                                                   omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, count = 0;
-        for (t = 0; t < omp_thread_num; ++t) {
-          count += thread_state[t].state.count;
-        }
-
-        if (omp_thread_num == omp_num_threads - 1) {
-          name = (sa_sint_t)(count + thread_state[omp_thread_num].state.count);
-        }
-
-        libsais_renumber_lms_suffixes_8u(SA,
-                                         (LIBSAIS_NAMING_STATE){
-                                             .suffix_count = suffix_count,
-                                             .name = (sa_sint_t)count,
-                                         },
-                                         (LIBSAIS_BLOCK_RANGE){
-                                             .start = omp_block_start,
-                                             .size = omp_block_size,
-                                         });
-      }
-    }
-#endif
   }
 
   return name;
@@ -6756,20 +3227,12 @@ static void libsais_gather_marked_lms_suffixes_omp(
   sa_sint_t fs = parallel_workspace.fs;
   sa_sint_t threads = parallel_workspace.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 131072)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride = libsais_fast_round_down_16(
         (fast_sint_t)((fast_uint_t)length >> 1U) / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -6787,52 +3250,6 @@ static void libsais_gather_marked_lms_suffixes_omp(
           },
           omp_block_start, omp_block_size);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        if (omp_thread_num < omp_num_threads - 1) {
-          thread_state[omp_thread_num].state.position =
-              libsais_gather_marked_lms_suffixes(
-                  SA,
-                  (LIBSAIS_MARKED_RANGE){
-                      .suffix_count = suffix_count,
-                      .span_length = (fast_sint_t)suffix_count +
-                                     omp_block_start + omp_block_size,
-                  },
-                  omp_block_start, omp_block_size);
-          thread_state[omp_thread_num].state.count =
-              (fast_sint_t)suffix_count + omp_block_start + omp_block_size -
-              thread_state[omp_thread_num].state.position;
-        } else {
-          thread_state[omp_thread_num].state.position =
-              libsais_gather_marked_lms_suffixes(
-                  SA,
-                  (LIBSAIS_MARKED_RANGE){
-                      .suffix_count = suffix_count,
-                      .span_length = (fast_sint_t)length + (fast_sint_t)fs,
-                  },
-                  omp_block_start, omp_block_size);
-          thread_state[omp_thread_num].state.count =
-              (fast_sint_t)length + (fast_sint_t)fs -
-              thread_state[omp_thread_num].state.position;
-        }
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t, position = (fast_sint_t)length + (fast_sint_t)fs;
-
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          position -= thread_state[t].state.count;
-          if (t != omp_num_threads - 1 && thread_state[t].state.count > 0) {
-            memmove(&SA[position], &SA[thread_state[t].state.position],
-                    (size_t)thread_state[t].state.count * sizeof(sa_sint_t));
-          }
-        }
-      }
-    }
-#endif
   }
 }
 
@@ -7013,21 +3430,12 @@ static sa_sint_t libsais_renumber_distinct_lms_suffixes_32s_4k_omp(
 
   sa_sint_t name = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  suffix_count >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         libsais_fast_round_down_16(suffix_count / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -7047,39 +3455,6 @@ static sa_sint_t libsais_renumber_distinct_lms_suffixes_32s_4k_omp(
               .size = omp_block_size,
           });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_count_negative_marked_suffixes(SA, omp_block_start,
-                                                   omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, count = 1;
-        for (t = 0; t < omp_thread_num; ++t) {
-          count += thread_state[t].state.count;
-        }
-
-        if (omp_thread_num == omp_num_threads - 1) {
-          name = (sa_sint_t)(count + thread_state[omp_thread_num].state.count);
-        }
-
-        libsais_renumber_distinct_lms_suffixes_32s_4k(
-            SA,
-            (LIBSAIS_NAMING_STATE){
-                .suffix_count = suffix_count,
-                .name = (sa_sint_t)count,
-            },
-            (LIBSAIS_BLOCK_RANGE){
-                .start = omp_block_start,
-                .size = omp_block_size,
-            });
-      }
-    }
-#endif
   }
 
   return name - 1;
@@ -7091,26 +3466,11 @@ static void libsais_mark_distinct_lms_suffixes_32s_omp(
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
   sa_sint_t threads = parallel_suffixes.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 131072)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride = libsais_fast_round_down_16(
-        (fast_sint_t)((fast_uint_t)length >> 1U) / omp_num_threads);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size =
-        omp_thread_num < omp_num_threads - 1
-            ? omp_block_stride
-            : ((fast_sint_t)((fast_uint_t)length >> 1U)) - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
-#endif
     libsais_mark_distinct_lms_suffixes_32s(SA, suffix_count, omp_block_start,
                                            omp_block_size);
   }
@@ -7122,26 +3482,11 @@ static void libsais_clamp_lms_suffixes_length_32s_omp(
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
   sa_sint_t threads = parallel_suffixes.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 131072)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride = libsais_fast_round_down_16(
-        (fast_sint_t)((fast_uint_t)length >> 1U) / omp_num_threads);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size =
-        omp_thread_num < omp_num_threads - 1
-            ? omp_block_stride
-            : ((fast_sint_t)((fast_uint_t)length >> 1U)) - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
-#endif
     libsais_clamp_lms_suffixes_length_32s(SA, suffix_count,
                                           (LIBSAIS_BLOCK_RANGE){
                                               .start = omp_block_start,
@@ -7363,26 +3708,11 @@ static void libsais_reconstruct_lms_suffixes_omp(
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
   sa_sint_t threads = parallel_suffixes.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  suffix_count >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride =
-        libsais_fast_round_down_16(suffix_count / omp_num_threads);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : suffix_count - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = suffix_count;
-#endif
 
     libsais_reconstruct_lms_suffixes(SA, length, suffix_count,
                                      (LIBSAIS_BLOCK_RANGE){
@@ -7394,15 +3724,8 @@ static void libsais_reconstruct_lms_suffixes_omp(
 
 static void
 libsais_place_lms_suffixes_interval_8u(sa_sint_t *RESTRICT SA, sa_sint_t length,
-                                       LIBSAIS_SUFFIX_OPTIONS suffix_options,
+                                       sa_sint_t suffix_count,
                                        sa_sint_t *RESTRICT buckets) {
-  sa_sint_t suffix_count = suffix_options.suffix_count;
-  sa_sint_t flags = suffix_options.flags;
-
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-    buckets[(size_t)7 * ALPHABET_SIZE]--;
-  }
-
   {
     const sa_sint_t *RESTRICT bucket_end = &buckets[(size_t)7 * ALPHABET_SIZE];
 
@@ -7427,10 +3750,6 @@ libsais_place_lms_suffixes_interval_8u(sa_sint_t *RESTRICT SA, sa_sint_t length,
     }
 
     memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
-  }
-
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-    buckets[(size_t)7 * ALPHABET_SIZE]++;
   }
 }
 
@@ -7779,60 +4098,6 @@ static void libsais_final_bwt_aux_scan_left_to_right_8u(
   }
 }
 
-static void libsais_final_sorting_scan_left_to_right_8u(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t index = 0;
-  fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 1;
-       index < other_index; index += 2) {
-    libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[index + prefetch_distance + 0];
-    const uint8_t *Ts0 = &text[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[index + prefetch_distance + 1];
-    const uint8_t *Ts1 = &text[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[index + 0];
-    SA[index + 0] = libsais_sa_xor(p0, SAINT_MIN);
-    if (p0 > 0) {
-      p0--;
-      SA[induction_bucket[text[p0]]++] =
-          libsais_sa_or(p0, libsais_sa_marker(text[p0 - (p0 > 0)] < text[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[index + 1];
-    SA[index + 1] = libsais_sa_xor(p1, SAINT_MIN);
-    if (p1 > 0) {
-      p1--;
-      SA[induction_bucket[text[p1]]++] =
-          libsais_sa_or(p1, libsais_sa_marker(text[p1 - (p1 > 0)] < text[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (other_index += prefetch_distance + 1; index < other_index; index += 1) {
-    sa_sint_t suffix_position = SA[index];
-    SA[index] = libsais_sa_xor(suffix_position, SAINT_MIN);
-    if (suffix_position > 0) {
-      suffix_position--;
-      SA[induction_bucket[text[suffix_position]]++] = libsais_sa_or(
-          suffix_position,
-          libsais_sa_marker(text[suffix_position - (suffix_position > 0)] <
-                                text[suffix_position],
-                            (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-}
-
 static void libsais_final_sorting_scan_left_to_right_32s(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
@@ -7896,587 +4161,6 @@ static void libsais_final_sorting_scan_left_to_right_32s(
   }
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static fast_sint_t libsais_final_bwt_scan_left_to_right_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const uint8_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const uint8_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[i + 0];
-    SA[i + 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      SA[i + 0] = libsais_sa_or((sa_sint_t)T[p0], SAINT_MIN);
-      buckets[cache[count].symbol = T[p0]]++;
-      cache[count++].index =
-          libsais_sa_or(p0, libsais_sa_marker(T[p0 - (p0 > 0)] < T[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[i + 1];
-    SA[i + 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      SA[i + 1] = libsais_sa_or((sa_sint_t)T[p1], SAINT_MIN);
-      buckets[cache[count].symbol = T[p1]]++;
-      cache[count++].index =
-          libsais_sa_or(p1, libsais_sa_marker(T[p1 - (p1 > 0)] < T[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t p = SA[i];
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-    if (p > 0) {
-      p--;
-      SA[i] = libsais_sa_or((sa_sint_t)T[p], SAINT_MIN);
-      buckets[cache[count].symbol = T[p]]++;
-      cache[count++].index = p | (sa_sint_t)((sa_uint_t)(T[p - (p > 0)] < T[p])
-                                             << (unsigned)(SAINT_BIT - 1));
-    }
-  }
-
-  return count;
-}
-
-static fast_sint_t libsais_final_sorting_scan_left_to_right_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const uint8_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const uint8_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[i + 0];
-    SA[i + 0] = libsais_sa_xor(p0, SAINT_MIN);
-    if (p0 > 0) {
-      p0--;
-      buckets[cache[count].symbol = T[p0]]++;
-      cache[count++].index =
-          libsais_sa_or(p0, libsais_sa_marker(T[p0 - (p0 > 0)] < T[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[i + 1];
-    SA[i + 1] = libsais_sa_xor(p1, SAINT_MIN);
-    if (p1 > 0) {
-      p1--;
-      buckets[cache[count].symbol = T[p1]]++;
-      cache[count++].index =
-          libsais_sa_or(p1, libsais_sa_marker(T[p1 - (p1 > 0)] < T[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t p = SA[i];
-    SA[i] = libsais_sa_xor(p, SAINT_MIN);
-    if (p > 0) {
-      p--;
-      buckets[cache[count].symbol = T[p]]++;
-      cache[count++].index = p | (sa_sint_t)((sa_uint_t)(T[p - (p > 0)] < T[p])
-                                             << (unsigned)(SAINT_BIT - 1));
-    }
-  }
-
-  return count;
-}
-
-static void libsais_final_order_scan_left_to_right_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 3; i < j; i += 4) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    SA[buckets[cache[i + 0].symbol]++] = cache[i + 0].index;
-    SA[buckets[cache[i + 1].symbol]++] = cache[i + 1].index;
-    SA[buckets[cache[i + 2].symbol]++] = cache[i + 2].index;
-    SA[buckets[cache[i + 3].symbol]++] = cache[i + 3].index;
-  }
-
-  for (j += 3; i < j; i += 1) {
-    SA[buckets[cache[i].symbol]++] = cache[i].index;
-  }
-}
-
-static void libsais_final_bwt_aux_scan_left_to_right_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t rm, sa_sint_t *RESTRICT I,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t count) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 3; i < j; i += 4) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    SA[buckets[cache[i + 0].symbol]++] = cache[i + 0].index;
-    if ((cache[i + 0].index & rm) == 0) {
-      I[(cache[i + 0].index & SAINT_MAX) / (rm + 1)] =
-          buckets[cache[i + 0].symbol];
-    }
-    SA[buckets[cache[i + 1].symbol]++] = cache[i + 1].index;
-    if ((cache[i + 1].index & rm) == 0) {
-      I[(cache[i + 1].index & SAINT_MAX) / (rm + 1)] =
-          buckets[cache[i + 1].symbol];
-    }
-    SA[buckets[cache[i + 2].symbol]++] = cache[i + 2].index;
-    if ((cache[i + 2].index & rm) == 0) {
-      I[(cache[i + 2].index & SAINT_MAX) / (rm + 1)] =
-          buckets[cache[i + 2].symbol];
-    }
-    SA[buckets[cache[i + 3].symbol]++] = cache[i + 3].index;
-    if ((cache[i + 3].index & rm) == 0) {
-      I[(cache[i + 3].index & SAINT_MAX) / (rm + 1)] =
-          buckets[cache[i + 3].symbol];
-    }
-  }
-
-  for (j += 3; i < j; i += 1) {
-    SA[buckets[cache[i].symbol]++] = cache[i].index;
-    if ((cache[i].index & rm) == 0) {
-      I[(cache[i].index & SAINT_MAX) / (rm + 1)] = buckets[cache[i].symbol];
-    }
-  }
-}
-
-static void libsais_final_sorting_scan_left_to_right_32s_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    SA[i + 0] = libsais_sa_xor(p0, SAINT_MIN);
-    if (p0 > 0) {
-      p0--;
-      cache[i + 0].index =
-          libsais_sa_or(p0, libsais_sa_marker(T[p0 - (p0 > 0)] < T[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-      symbol0 = T[p0];
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    SA[i + 1] = libsais_sa_xor(p1, SAINT_MIN);
-    if (p1 > 0) {
-      p1--;
-      cache[i + 1].index =
-          libsais_sa_or(p1, libsais_sa_marker(T[p1 - (p1 > 0)] < T[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-      symbol1 = T[p1];
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    SA[i] = libsais_sa_xor(p, SAINT_MIN);
-    if (p > 0) {
-      p--;
-      cache[i].index = p | (sa_sint_t)((sa_uint_t)(T[p - (p > 0)] < T[p])
-                                       << (unsigned)(SAINT_BIT - 1));
-      symbol = T[p];
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static void libsais_final_sorting_scan_left_to_right_32s_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT induction_bucket,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j, omp_block_end = omp_block_start + omp_block_size;
-  for (i = omp_block_start, j = omp_block_end - prefetch_distance - 1; i < j;
-       i += 2) {
-    libsais_prefetchw(&cache[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i + prefetch_distance + 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Is0);
-    sa_sint_t s1 = cache[i + prefetch_distance + 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Is1);
-
-    sa_sint_t v0 = cache[i + 0].symbol;
-    if (v0 >= 0) {
-      cache[i + 0].symbol = induction_bucket[v0]++;
-      if (cache[i + 0].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 0].symbol, np = cache[i + 0].index;
-        cache[i + 0].index = libsais_sa_xor(np, SAINT_MIN);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] < T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-
-    sa_sint_t v1 = cache[i + 1].symbol;
-    if (v1 >= 0) {
-      cache[i + 1].symbol = induction_bucket[v1]++;
-      if (cache[i + 1].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i + 1].symbol, np = cache[i + 1].index;
-        cache[i + 1].index = libsais_sa_xor(np, SAINT_MIN);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] < T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      cache[i].symbol = induction_bucket[v]++;
-      if (cache[i].symbol < omp_block_end) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        cache[i].index = libsais_sa_xor(np, SAINT_MIN);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] < T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-  }
-}
-
-static void libsais_final_bwt_scan_left_to_right_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_bwt_scan_left_to_right_8u(T, SA, induction_bucket,
-                                              omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_bwt_scan_left_to_right_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = 0; t < omp_num_threads; ++t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A + B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_order_scan_left_to_right_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_bwt_aux_scan_left_to_right_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t rm, sa_sint_t *RESTRICT I, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_bwt_aux_scan_left_to_right_8u(
-          T, SA, rm, I, induction_bucket, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_bwt_scan_left_to_right_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = 0; t < omp_num_threads; ++t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A + B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_bwt_aux_scan_left_to_right_8u_block_place(
-            SA, rm, I, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_sorting_scan_left_to_right_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_sorting_scan_left_to_right_8u(
-          T, SA, induction_bucket, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_sorting_scan_left_to_right_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = 0; t < omp_num_threads; ++t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A + B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_order_scan_left_to_right_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_sorting_scan_left_to_right_32s_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_sorting_scan_left_to_right_32s(
-          T, SA, buckets, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_final_sorting_scan_left_to_right_32s_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_final_sorting_scan_left_to_right_32s_block_sort(
-            T, buckets, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static void libsais_final_bwt_scan_left_to_right_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_FAST_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT induction_bucket,
@@ -8493,51 +4177,8 @@ static void libsais_final_bwt_scan_left_to_right_8u_omp(
     libsais_final_bwt_scan_left_to_right_8u(text, SA, induction_bucket, 0,
                                             length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = 0; block_start < length;) {
-      if (SA[block_start] == 0) {
-        block_start++;
-      } else {
-        fast_sint_t block_max_end =
-            block_start +
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end > length) {
-          block_max_end = length;
-        }
-        fast_sint_t block_end = block_start + 1;
-        while (block_end < block_max_end && SA[block_end] != 0) {
-          block_end++;
-        }
-        fast_sint_t block_size = block_end - block_start;
-
-        if (block_size < 32) {
-          for (; block_start < block_end; block_start += 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0) {
-              p--;
-              SA[block_start] = libsais_sa_or((sa_sint_t)text[p], SAINT_MIN);
-              SA[induction_bucket[text[p]]++] =
-                  p | (sa_sint_t)((sa_uint_t)(text[p - (p > 0)] < text[p])
-                                  << (unsigned)(SAINT_BIT - 1));
-            }
-          }
-        } else {
-          libsais_final_bwt_scan_left_to_right_8u_block_omp(
-              text, SA, alphabet_size, induction_bucket, block_start,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
 }
 
 static void libsais_final_bwt_aux_scan_left_to_right_8u_omp(
@@ -8562,116 +4203,8 @@ static void libsais_final_bwt_aux_scan_left_to_right_8u_omp(
     libsais_final_bwt_aux_scan_left_to_right_8u(text, SA, rm, sample_indices,
                                                 induction_bucket, 0, length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = 0; block_start < length;) {
-      if (SA[block_start] == 0) {
-        block_start++;
-      } else {
-        fast_sint_t block_max_end =
-            block_start +
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end > length) {
-          block_max_end = length;
-        }
-        fast_sint_t block_end = block_start + 1;
-        while (block_end < block_max_end && SA[block_end] != 0) {
-          block_end++;
-        }
-        fast_sint_t block_size = block_end - block_start;
-
-        if (block_size < 32) {
-          for (; block_start < block_end; block_start += 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0) {
-              p--;
-              SA[block_start] = libsais_sa_or((sa_sint_t)text[p], SAINT_MIN);
-              SA[induction_bucket[text[p]]++] =
-                  p | (sa_sint_t)((sa_uint_t)(text[p - (p > 0)] < text[p])
-                                  << (unsigned)(SAINT_BIT - 1));
-              if (libsais_sa_and(p, rm) == 0) {
-                sample_indices[p / (rm + 1)] = induction_bucket[text[p]];
-              }
-            }
-          }
-        } else {
-          libsais_final_bwt_aux_scan_left_to_right_8u_block_omp(
-              text, SA, alphabet_size, rm, sample_indices, induction_bucket,
-              block_start, block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
-}
-
-static void libsais_final_sorting_scan_left_to_right_8u_omp(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_FAST_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT induction_bucket,
-    sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  fast_sint_t length = geometry.length;
-  sa_sint_t alphabet_size = geometry.alphabet_size;
-
-  SA[induction_bucket[text[(sa_sint_t)length - 1]]++] = libsais_sa_or(
-      (sa_sint_t)length - 1, libsais_sa_marker(text[(sa_sint_t)length - 2] <
-                                                   text[(sa_sint_t)length - 1],
-                                               (unsigned)(SAINT_BIT - 1)));
-
-  if (threads == 1 || length < 65536) {
-    libsais_final_sorting_scan_left_to_right_8u(text, SA, induction_bucket, 0,
-                                                length);
-  }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = 0; block_start < length;) {
-      if (SA[block_start] == 0) {
-        block_start++;
-      } else {
-        fast_sint_t block_max_end =
-            block_start +
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end > length) {
-          block_max_end = length;
-        }
-        fast_sint_t block_end = block_start + 1;
-        while (block_end < block_max_end && SA[block_end] != 0) {
-          block_end++;
-        }
-        fast_sint_t block_size = block_end - block_start;
-
-        if (block_size < 32) {
-          for (; block_start < block_end; block_start += 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_xor(p, SAINT_MIN);
-            if (p > 0) {
-              p--;
-              SA[induction_bucket[text[p]]++] =
-                  p | (sa_sint_t)((sa_uint_t)(text[p - (p > 0)] < text[p])
-                                  << (unsigned)(SAINT_BIT - 1));
-            }
-          }
-        } else {
-          libsais_final_sorting_scan_left_to_right_8u_block_omp(
-              text, SA, alphabet_size, induction_bucket, block_start,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
-  UNUSED(alphabet_size);
-  UNUSED(thread_state);
-#endif
 }
 
 static void libsais_final_sorting_scan_left_to_right_32s_omp(
@@ -8686,24 +4219,7 @@ static void libsais_final_sorting_scan_left_to_right_32s_omp(
     libsais_final_sorting_scan_left_to_right_32s(text, SA, induction_bucket, 0,
                                                  length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = 0; block_start < length; block_start = block_end) {
-      block_end =
-          block_start + (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end > length) {
-        block_end = length;
-      }
-
-      libsais_final_sorting_scan_left_to_right_32s_block_omp(
-          text, SA, induction_bucket, thread_state[0].state.cache, block_start,
-          block_end - block_start, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
 }
 
 static sa_sint_t libsais_final_bwt_scan_right_to_left_8u(
@@ -8841,114 +4357,6 @@ static void libsais_final_bwt_aux_scan_right_to_left_8u(
   }
 }
 
-static void libsais_final_sorting_scan_right_to_left_8u(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t index = 0;
-  fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
-       index >= other_index; index -= 2) {
-    libsais_prefetchw(&SA[index - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[index - prefetch_distance - 0];
-    const uint8_t *Ts0 = &text[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[index - prefetch_distance - 1];
-    const uint8_t *Ts1 = &text[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[index - 0];
-    SA[index - 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      SA[--induction_bucket[text[p0]]] =
-          libsais_sa_or(p0, libsais_sa_marker(text[p0 - (p0 > 0)] > text[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[index - 1];
-    SA[index - 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      SA[--induction_bucket[text[p1]]] =
-          libsais_sa_or(p1, libsais_sa_marker(text[p1 - (p1 > 0)] > text[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (other_index -= prefetch_distance + 1; index >= other_index; index -= 1) {
-    sa_sint_t suffix_position = SA[index];
-    SA[index] = libsais_sa_and(suffix_position, SAINT_MAX);
-    if (suffix_position > 0) {
-      suffix_position--;
-      SA[--induction_bucket[text[suffix_position]]] = libsais_sa_or(
-          suffix_position,
-          libsais_sa_marker(text[suffix_position - (suffix_position > 0)] >
-                                text[suffix_position],
-                            (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-}
-
-static void libsais_final_gsa_scan_right_to_left_8u(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t index = 0;
-  fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
-       index >= other_index; index -= 2) {
-    libsais_prefetchw(&SA[index - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[index - prefetch_distance - 0];
-    const uint8_t *Ts0 = &text[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[index - prefetch_distance - 1];
-    const uint8_t *Ts1 = &text[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[index - 0];
-    SA[index - 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0 && text[p0 - 1] > 0) {
-      p0--;
-      SA[--induction_bucket[text[p0]]] =
-          libsais_sa_or(p0, libsais_sa_marker(text[p0 - (p0 > 0)] > text[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[index - 1];
-    SA[index - 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0 && text[p1 - 1] > 0) {
-      p1--;
-      SA[--induction_bucket[text[p1]]] =
-          libsais_sa_or(p1, libsais_sa_marker(text[p1 - (p1 > 0)] > text[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (other_index -= prefetch_distance + 1; index >= other_index; index -= 1) {
-    sa_sint_t suffix_position = SA[index];
-    SA[index] = libsais_sa_and(suffix_position, SAINT_MAX);
-    if (suffix_position > 0 && text[suffix_position - 1] > 0) {
-      suffix_position--;
-      SA[--induction_bucket[text[suffix_position]]] = libsais_sa_or(
-          suffix_position,
-          libsais_sa_marker(text[suffix_position - (suffix_position > 0)] >
-                                text[suffix_position],
-                            (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-}
-
 static void libsais_final_sorting_scan_right_to_left_32s(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
@@ -9012,755 +4420,6 @@ static void libsais_final_sorting_scan_right_to_left_32s(
   }
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static fast_sint_t libsais_final_bwt_scan_right_to_left_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&SA[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i - prefetch_distance - 0];
-    const uint8_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i - prefetch_distance - 1];
-    const uint8_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[i - 0];
-    SA[i - 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      uint8_t c0 = T[p0 - (p0 > 0)], c1 = T[p0];
-      SA[i - 0] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count++].index = (c0 <= c1) ? p0 : t;
-    }
-    sa_sint_t p1 = SA[i - 1];
-    SA[i - 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      uint8_t c0 = T[p1 - (p1 > 0)], c1 = T[p1];
-      SA[i - 1] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count++].index = (c0 <= c1) ? p1 : t;
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t p = SA[i];
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-    if (p > 0) {
-      p--;
-      uint8_t c0 = T[p - (p > 0)], c1 = T[p];
-      SA[i] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count++].index = (c0 <= c1) ? p : t;
-    }
-  }
-
-  return count;
-}
-
-static fast_sint_t libsais_final_bwt_aux_scan_right_to_left_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&SA[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i - prefetch_distance - 0];
-    const uint8_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i - prefetch_distance - 1];
-    const uint8_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[i - 0];
-    SA[i - 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      uint8_t c0 = T[p0 - (p0 > 0)], c1 = T[p0];
-      SA[i - 0] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count].index = (c0 <= c1) ? p0 : t;
-      cache[count + 1].index = p0;
-      count += 2;
-    }
-    sa_sint_t p1 = SA[i - 1];
-    SA[i - 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      uint8_t c0 = T[p1 - (p1 > 0)], c1 = T[p1];
-      SA[i - 1] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count].index = (c0 <= c1) ? p1 : t;
-      cache[count + 1].index = p1;
-      count += 2;
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t p = SA[i];
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-    if (p > 0) {
-      p--;
-      uint8_t c0 = T[p - (p > 0)], c1 = T[p];
-      SA[i] = c1;
-      sa_sint_t t = c0 | SAINT_MIN;
-      buckets[cache[count].symbol = c1]++;
-      cache[count].index = (c0 <= c1) ? p : t;
-      cache[count + 1].index = p;
-      count += 2;
-    }
-  }
-
-  return count;
-}
-
-static fast_sint_t libsais_final_sorting_scan_right_to_left_8u_block_prepare(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  memset(buckets, 0, (size_t)k * sizeof(sa_sint_t));
-
-  fast_sint_t i, j, count = 0;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&SA[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i - prefetch_distance - 0];
-    const uint8_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i - prefetch_distance - 1];
-    const uint8_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    sa_sint_t p0 = SA[i - 0];
-    SA[i - 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      buckets[cache[count].symbol = T[p0]]++;
-      cache[count++].index =
-          libsais_sa_or(p0, libsais_sa_marker(T[p0 - (p0 > 0)] > T[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-    sa_sint_t p1 = SA[i - 1];
-    SA[i - 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      buckets[cache[count].symbol = T[p1]]++;
-      cache[count++].index =
-          libsais_sa_or(p1, libsais_sa_marker(T[p1 - (p1 > 0)] > T[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t p = SA[i];
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-    if (p > 0) {
-      p--;
-      buckets[cache[count].symbol = T[p]]++;
-      cache[count++].index = p | (sa_sint_t)((sa_uint_t)(T[p - (p > 0)] > T[p])
-                                             << (unsigned)(SAINT_BIT - 1));
-    }
-  }
-
-  return count;
-}
-
-static void libsais_final_order_scan_right_to_left_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 3; i < j; i += 4) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    SA[--buckets[cache[i + 0].symbol]] = cache[i + 0].index;
-    SA[--buckets[cache[i + 1].symbol]] = cache[i + 1].index;
-    SA[--buckets[cache[i + 2].symbol]] = cache[i + 2].index;
-    SA[--buckets[cache[i + 3].symbol]] = cache[i + 3].index;
-  }
-
-  for (j += 3; i < j; i += 1) {
-    SA[--buckets[cache[i].symbol]] = cache[i].index;
-  }
-}
-
-static void libsais_final_gsa_scan_right_to_left_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT buckets,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t count) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 3; i < j; i += 4) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    if (cache[i + 0].symbol > 0) {
-      SA[--buckets[cache[i + 0].symbol]] = cache[i + 0].index;
-    }
-    if (cache[i + 1].symbol > 0) {
-      SA[--buckets[cache[i + 1].symbol]] = cache[i + 1].index;
-    }
-    if (cache[i + 2].symbol > 0) {
-      SA[--buckets[cache[i + 2].symbol]] = cache[i + 2].index;
-    }
-    if (cache[i + 3].symbol > 0) {
-      SA[--buckets[cache[i + 3].symbol]] = cache[i + 3].index;
-    }
-  }
-
-  for (j += 3; i < j; i += 1) {
-    if (cache[i].symbol > 0) {
-      SA[--buckets[cache[i].symbol]] = cache[i].index;
-    }
-  }
-}
-
-static void libsais_final_bwt_aux_scan_right_to_left_8u_block_place(
-    sa_sint_t *RESTRICT SA, sa_sint_t rm, sa_sint_t *RESTRICT I,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t count) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = 0, j = count - 6; i < j; i += 8) {
-    libsais_prefetchr(&cache[i + prefetch_distance]);
-
-    SA[--buckets[cache[i + 0].symbol]] = cache[i + 0].index;
-    if ((cache[i + 1].index & rm) == 0) {
-      I[cache[i + 1].index / (rm + 1)] = buckets[cache[i + 0].symbol] + 1;
-    }
-    SA[--buckets[cache[i + 2].symbol]] = cache[i + 2].index;
-    if ((cache[i + 3].index & rm) == 0) {
-      I[cache[i + 3].index / (rm + 1)] = buckets[cache[i + 2].symbol] + 1;
-    }
-    SA[--buckets[cache[i + 4].symbol]] = cache[i + 4].index;
-    if ((cache[i + 5].index & rm) == 0) {
-      I[cache[i + 5].index / (rm + 1)] = buckets[cache[i + 4].symbol] + 1;
-    }
-    SA[--buckets[cache[i + 6].symbol]] = cache[i + 6].index;
-    if ((cache[i + 7].index & rm) == 0) {
-      I[cache[i + 7].index / (rm + 1)] = buckets[cache[i + 6].symbol] + 1;
-    }
-  }
-
-  for (j += 6; i < j; i += 2) {
-    SA[--buckets[cache[i].symbol]] = cache[i].index;
-    if ((cache[i + 1].index & rm) == 0) {
-      I[(cache[i + 1].index & SAINT_MAX) / (rm + 1)] =
-          buckets[cache[i].symbol] + 1;
-    }
-  }
-}
-
-static void libsais_final_sorting_scan_right_to_left_32s_block_gather(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 1;
-       i < j; i += 2) {
-    libsais_prefetchw(&SA[i + (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = SA[i + prefetch_distance + 0];
-    const sa_sint_t *Ts0 = &T[s0 > 0 ? s0 : 2];
-    libsais_prefetchr(Ts0 - 1);
-    libsais_prefetchr(Ts0 - 2);
-    sa_sint_t s1 = SA[i + prefetch_distance + 1];
-    const sa_sint_t *Ts1 = &T[s1 > 0 ? s1 : 2];
-    libsais_prefetchr(Ts1 - 1);
-    libsais_prefetchr(Ts1 - 2);
-
-    libsais_prefetchw(&cache[i + prefetch_distance]);
-
-    sa_sint_t symbol0 = SAINT_MIN, p0 = SA[i + 0];
-    SA[i + 0] = libsais_sa_and(p0, SAINT_MAX);
-    if (p0 > 0) {
-      p0--;
-      cache[i + 0].index =
-          libsais_sa_or(p0, libsais_sa_marker(T[p0 - (p0 > 0)] > T[p0],
-                                              (unsigned)(SAINT_BIT - 1)));
-      symbol0 = T[p0];
-    }
-    cache[i + 0].symbol = symbol0;
-    sa_sint_t symbol1 = SAINT_MIN, p1 = SA[i + 1];
-    SA[i + 1] = libsais_sa_and(p1, SAINT_MAX);
-    if (p1 > 0) {
-      p1--;
-      cache[i + 1].index =
-          libsais_sa_or(p1, libsais_sa_marker(T[p1 - (p1 > 0)] > T[p1],
-                                              (unsigned)(SAINT_BIT - 1)));
-      symbol1 = T[p1];
-    }
-    cache[i + 1].symbol = symbol1;
-  }
-
-  for (j += prefetch_distance + 1; i < j; i += 1) {
-    sa_sint_t symbol = SAINT_MIN, p = SA[i];
-    SA[i] = libsais_sa_and(p, SAINT_MAX);
-    if (p > 0) {
-      p--;
-      cache[i].index = p | (sa_sint_t)((sa_uint_t)(T[p - (p > 0)] > T[p])
-                                       << (unsigned)(SAINT_BIT - 1));
-      symbol = T[p];
-    }
-    cache[i].symbol = symbol;
-  }
-}
-
-static void libsais_final_sorting_scan_right_to_left_32s_block_sort(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT induction_bucket,
-    LIBSAIS_THREAD_CACHE *RESTRICT cache, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  fast_sint_t i, j;
-  for (i = omp_block_start + omp_block_size - 1,
-      j = omp_block_start + prefetch_distance + 1;
-       i >= j; i -= 2) {
-    libsais_prefetchw(&cache[i - (2 * prefetch_distance)]);
-
-    sa_sint_t s0 = cache[i - prefetch_distance - 0].symbol;
-    const sa_sint_t *Is0 = &induction_bucket[s0 > 0 ? s0 : 0];
-    libsais_prefetchw(Is0);
-    sa_sint_t s1 = cache[i - prefetch_distance - 1].symbol;
-    const sa_sint_t *Is1 = &induction_bucket[s1 > 0 ? s1 : 0];
-    libsais_prefetchw(Is1);
-
-    sa_sint_t v0 = cache[i - 0].symbol;
-    if (v0 >= 0) {
-      cache[i - 0].symbol = --induction_bucket[v0];
-      if (cache[i - 0].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 0].symbol, np = cache[i - 0].index;
-        cache[i - 0].index = libsais_sa_and(np, SAINT_MAX);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] > T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-
-    sa_sint_t v1 = cache[i - 1].symbol;
-    if (v1 >= 0) {
-      cache[i - 1].symbol = --induction_bucket[v1];
-      if (cache[i - 1].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i - 1].symbol, np = cache[i - 1].index;
-        cache[i - 1].index = libsais_sa_and(np, SAINT_MAX);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] > T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-  }
-
-  for (j -= prefetch_distance + 1; i >= j; i -= 1) {
-    sa_sint_t v = cache[i].symbol;
-    if (v >= 0) {
-      cache[i].symbol = --induction_bucket[v];
-      if (cache[i].symbol >= omp_block_start) {
-        sa_sint_t ni = cache[i].symbol, np = cache[i].index;
-        cache[i].index = libsais_sa_and(np, SAINT_MAX);
-        if (np > 0) {
-          np--;
-          cache[ni].index =
-              np | (sa_sint_t)((sa_uint_t)(T[np - (np > 0)] > T[np])
-                               << (unsigned)(SAINT_BIT - 1));
-          cache[ni].symbol = T[np];
-        }
-      }
-    }
-  }
-}
-
-static void libsais_final_bwt_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_bwt_scan_right_to_left_8u(T, SA, induction_bucket,
-                                              omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_bwt_scan_right_to_left_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_order_scan_right_to_left_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_bwt_aux_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t rm, sa_sint_t *RESTRICT I, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_bwt_aux_scan_right_to_left_8u(
-          T, SA, rm, I, induction_bucket, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_bwt_aux_scan_right_to_left_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_bwt_aux_scan_right_to_left_8u_block_place(
-            SA, rm, I, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_sorting_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_sorting_scan_right_to_left_8u(
-          T, SA, induction_bucket, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_sorting_scan_right_to_left_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_order_scan_right_to_left_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_gsa_scan_right_to_left_8u_block_omp(
-    const uint8_t *RESTRICT T, sa_sint_t *RESTRICT SA, sa_sint_t k,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t block_start,
-    fast_sint_t block_size, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && block_size >= 64 * (k > 256 ? k : 256) &&  \
-                         omp_get_dynamic() == 0)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(k);
-    UNUSED(threads);
-    UNUSED(thread_state);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_gsa_scan_right_to_left_8u(T, SA, induction_bucket,
-                                              omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_final_sorting_scan_right_to_left_8u_block_prepare(
-                T, SA, k, thread_state[omp_thread_num].state.buckets,
-                thread_state[omp_thread_num].state.cache, omp_block_start,
-                omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t;
-        for (t = omp_num_threads - 1; t >= 0; --t) {
-          sa_sint_t *RESTRICT temp_bucket = thread_state[t].state.buckets;
-          fast_sint_t c;
-          for (c = 0; c < k; c += 1) {
-            sa_sint_t A = induction_bucket[c], B = temp_bucket[c];
-            induction_bucket[c] = A - B;
-            temp_bucket[c] = A;
-          }
-        }
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_final_gsa_scan_right_to_left_8u_block_place(
-            SA, thread_state[omp_thread_num].state.buckets,
-            thread_state[omp_thread_num].state.cache,
-            thread_state[omp_thread_num].state.count);
-      }
-    }
-#endif
-  }
-}
-
-static void libsais_final_sorting_scan_right_to_left_32s_block_omp(
-    const sa_sint_t *RESTRICT T, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT buckets, LIBSAIS_THREAD_CACHE *RESTRICT cache,
-    fast_sint_t block_start, fast_sint_t block_size, sa_sint_t threads) {
-#if defined(LIBSAIS_OPENMP)
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  block_size >= 16384)
-#endif
-  {
-#if defined(LIBSAIS_OPENMP)
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
-    UNUSED(threads);
-    UNUSED(cache);
-
-    fast_sint_t omp_thread_num = 0;
-    fast_sint_t omp_num_threads = 1;
-#endif
-    fast_sint_t omp_block_stride = (block_size / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : block_size - omp_block_start;
-
-    omp_block_start += block_start;
-
-    if (omp_num_threads == 1) {
-      libsais_final_sorting_scan_right_to_left_32s(
-          T, SA, buckets, omp_block_start, omp_block_size);
-    }
-#if defined(LIBSAIS_OPENMP)
-    else {
-      {
-        libsais_final_sorting_scan_right_to_left_32s_block_gather(
-            T, SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        libsais_final_sorting_scan_right_to_left_32s_block_sort(
-            T, buckets, cache - block_start, block_start, block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        libsais_compact_and_place_cached_suffixes(
-            SA, cache - block_start, omp_block_start, omp_block_size);
-      }
-    }
-#endif
-  }
-}
-
-#endif
-
 static sa_sint_t libsais_final_bwt_scan_right_to_left_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT induction_bucket,
@@ -9774,51 +4433,8 @@ static sa_sint_t libsais_final_bwt_scan_right_to_left_8u_omp(
     index = libsais_final_bwt_scan_right_to_left_8u(text, SA, induction_bucket,
                                                     0, length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = (fast_sint_t)length - 1; block_start >= 0;) {
-      if (SA[block_start] == 0) {
-        index = (sa_sint_t)block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end < 0) {
-          block_max_end = -1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0) {
-              p--;
-              uint8_t c0 = text[p - (p > 0)], c1 = text[p];
-              SA[block_start] = c1;
-              sa_sint_t t = c0 | SAINT_MIN;
-              SA[--induction_bucket[c1]] = (c0 <= c1) ? p : t;
-            }
-          }
-        } else {
-          libsais_final_bwt_scan_right_to_left_8u_block_omp(
-              text, SA, alphabet_size, induction_bucket, block_end + 1,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
 
   return index;
 }
@@ -9835,173 +4451,8 @@ static void libsais_final_bwt_aux_scan_right_to_left_8u_omp(
     libsais_final_bwt_aux_scan_right_to_left_8u(text, SA, rm, sample_indices,
                                                 induction_bucket, 0, length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = (fast_sint_t)length - 1; block_start >= 0;) {
-      if (SA[block_start] == 0) {
-        block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                ((LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads) /
-                 2);
-        if (block_max_end < 0) {
-          block_max_end = -1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0) {
-              p--;
-              uint8_t c0 = text[p - (p > 0)], c1 = text[p];
-              SA[block_start] = c1;
-              sa_sint_t t = c0 | SAINT_MIN;
-              SA[--induction_bucket[c1]] = (c0 <= c1) ? p : t;
-              if (libsais_sa_and(p, rm) == 0) {
-                sample_indices[p / (rm + 1)] = induction_bucket[text[p]] + 1;
-              }
-            }
-          }
-        } else {
-          libsais_final_bwt_aux_scan_right_to_left_8u_block_omp(
-              text, SA, alphabet_size, rm, sample_indices, induction_bucket,
-              block_end + 1, block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
   UNUSED(alphabet_size);
   UNUSED(thread_state);
-#endif
-}
-
-static void libsais_final_sorting_scan_right_to_left_8u_omp(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_BLOCK_RANGE block, sa_sint_t alphabet_size,
-    sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
-
-  if (threads == 1 || omp_block_size < 65536) {
-    libsais_final_sorting_scan_right_to_left_8u(
-        text, SA, induction_bucket, omp_block_start, omp_block_size);
-  }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = omp_block_start + omp_block_size - 1;
-         block_start >= omp_block_start;) {
-      if (SA[block_start] == 0) {
-        block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end < omp_block_start) {
-          block_max_end = omp_block_start - 1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0) {
-              p--;
-              SA[--induction_bucket[text[p]]] =
-                  p | (sa_sint_t)((sa_uint_t)(text[p - (p > 0)] > text[p])
-                                  << (unsigned)(SAINT_BIT - 1));
-            }
-          }
-        } else {
-          libsais_final_sorting_scan_right_to_left_8u_block_omp(
-              text, SA, alphabet_size, induction_bucket, block_end + 1,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
-  UNUSED(alphabet_size);
-  UNUSED(thread_state);
-#endif
-}
-
-static void libsais_final_gsa_scan_right_to_left_8u_omp(
-    const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_BLOCK_RANGE block, sa_sint_t alphabet_size,
-    sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads,
-    LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
-
-  if (threads == 1 || omp_block_size < 65536) {
-    libsais_final_gsa_scan_right_to_left_8u(text, SA, induction_bucket,
-                                            omp_block_start, omp_block_size);
-  }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start;
-    for (block_start = omp_block_start + omp_block_size - 1;
-         block_start >= omp_block_start;) {
-      if (SA[block_start] == 0) {
-        block_start--;
-      } else {
-        fast_sint_t block_max_end =
-            block_start -
-            ((fast_sint_t)threads) *
-                (LIBSAIS_PER_THREAD_CACHE_SIZE - 16 * (fast_sint_t)threads);
-        if (block_max_end < omp_block_start) {
-          block_max_end = omp_block_start - 1;
-        }
-        fast_sint_t block_end = block_start - 1;
-        while (block_end > block_max_end && SA[block_end] != 0) {
-          block_end--;
-        }
-        fast_sint_t block_size = block_start - block_end;
-
-        if (block_size < 32) {
-          for (; block_start > block_end; block_start -= 1) {
-            sa_sint_t p = SA[block_start];
-            SA[block_start] = libsais_sa_and(p, SAINT_MAX);
-            if (p > 0 && text[p - 1] > 0) {
-              p--;
-              SA[--induction_bucket[text[p]]] =
-                  p | (sa_sint_t)((sa_uint_t)(text[p - (p > 0)] > text[p])
-                                  << (unsigned)(SAINT_BIT - 1));
-            }
-          }
-        } else {
-          libsais_final_gsa_scan_right_to_left_8u_block_omp(
-              text, SA, alphabet_size, induction_bucket, block_end + 1,
-              block_size, threads, thread_state);
-          block_start = block_end;
-        }
-      }
-    }
-  }
-#else
-  UNUSED(alphabet_size);
-  UNUSED(thread_state);
-#endif
 }
 
 static void libsais_final_sorting_scan_right_to_left_32s_omp(
@@ -10012,114 +4463,17 @@ static void libsais_final_sorting_scan_right_to_left_32s_omp(
     libsais_final_sorting_scan_right_to_left_32s(text, SA, induction_bucket, 0,
                                                  length);
   }
-#ifdef LIBSAIS_OPENMP
-  else {
-    fast_sint_t block_start, block_end;
-    for (block_start = (fast_sint_t)length - 1; block_start >= 0;
-         block_start = block_end) {
-      block_end =
-          block_start - (fast_sint_t)threads * LIBSAIS_PER_THREAD_CACHE_SIZE;
-      if (block_end < 0) {
-        block_end = -1;
-      }
-
-      libsais_final_sorting_scan_right_to_left_32s_block_omp(
-          text, SA, induction_bucket, thread_state[0].state.cache,
-          block_end + 1, block_start - block_end, threads);
-    }
-  }
-#else
   UNUSED(thread_state);
-#endif
-}
-
-static void libsais_clear_lms_suffixes_omp(
-    sa_sint_t *RESTRICT SA, LIBSAIS_TEXT_GEOMETRY geometry,
-    const sa_sint_t *RESTRICT bucket_start,
-    const sa_sint_t *RESTRICT bucket_end, sa_sint_t threads) {
-  sa_sint_t length = geometry.length;
-  sa_sint_t alphabet_size = geometry.alphabet_size;
-
-  fast_sint_t symbol = 0;
-
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel for schedule(static, 1)                                   \
-    num_threads(threads) if (threads > 1 && length >= 65536)
-#else
-  UNUSED(threads);
-  UNUSED(length);
-#endif
-  for (symbol = 0; symbol < alphabet_size; ++symbol) {
-    if (bucket_end[symbol] > bucket_start[symbol]) {
-      memset(&SA[bucket_start[symbol]], 0,
-             ((size_t)bucket_end[symbol] - (size_t)bucket_start[symbol]) *
-                 sizeof(sa_sint_t));
-    }
-  }
 }
 
 static sa_sint_t libsais_induce_final_order_8u_omp(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    LIBSAIS_TEXT_GEOMETRY geometry, LIBSAIS_BWT_SAMPLING sampling,
+    LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t sample_rate,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT buckets,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t flags = sampling.flags;
-  sa_sint_t sample_rate = sampling.sample_rate;
-
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_BWT) == 0U) {
-    if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-      buckets[(size_t)6 * ALPHABET_SIZE] =
-          buckets[(size_t)7 * ALPHABET_SIZE] - 1;
-    }
-
-    libsais_final_sorting_scan_left_to_right_8u_omp(
-        text, SA,
-        (LIBSAIS_FAST_TEXT_GEOMETRY){
-            .length = length,
-            .alphabet_size = alphabet_size,
-        },
-        &buckets[(size_t)6 * ALPHABET_SIZE], threads, thread_state);
-    if (threads > 1 && length >= 65536) {
-      libsais_clear_lms_suffixes_omp(SA,
-                                     (LIBSAIS_TEXT_GEOMETRY){
-                                         .length = length,
-                                         .alphabet_size = ALPHABET_SIZE,
-                                     },
-                                     &buckets[(size_t)6 * ALPHABET_SIZE],
-                                     &buckets[(size_t)7 * ALPHABET_SIZE],
-                                     threads);
-    }
-
-    if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U) {
-      libsais_flip_suffix_markers_omp(
-          SA, (LIBSAIS_PARALLEL_SPAN){
-                  .span_length = buckets[(size_t)7 * ALPHABET_SIZE],
-                  .threads = threads,
-              });
-      libsais_final_gsa_scan_right_to_left_8u_omp(
-          text, SA,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = buckets[(size_t)7 * ALPHABET_SIZE],
-              .size = (fast_sint_t)length - buckets[(size_t)7 * ALPHABET_SIZE],
-          },
-          alphabet_size, &buckets[(size_t)7 * ALPHABET_SIZE], threads,
-          thread_state);
-    } else {
-      libsais_final_sorting_scan_right_to_left_8u_omp(
-          text, SA,
-          (LIBSAIS_BLOCK_RANGE){
-              .start = 0,
-              .size = length,
-          },
-          alphabet_size, &buckets[(size_t)7 * ALPHABET_SIZE], threads,
-          thread_state);
-    }
-
-    return 0;
-  }
   if (sample_indices != NULL) {
     libsais_final_bwt_aux_scan_left_to_right_8u_omp(
         text, SA,
@@ -10129,16 +4483,6 @@ static sa_sint_t libsais_induce_final_order_8u_omp(
         },
         sample_rate - 1, sample_indices, &buckets[(size_t)6 * ALPHABET_SIZE],
         threads, thread_state);
-    if (threads > 1 && length >= 65536) {
-      libsais_clear_lms_suffixes_omp(SA,
-                                     (LIBSAIS_TEXT_GEOMETRY){
-                                         .length = length,
-                                         .alphabet_size = ALPHABET_SIZE,
-                                     },
-                                     &buckets[(size_t)6 * ALPHABET_SIZE],
-                                     &buckets[(size_t)7 * ALPHABET_SIZE],
-                                     threads);
-    }
     libsais_final_bwt_aux_scan_right_to_left_8u_omp(
         text, SA,
         (LIBSAIS_TEXT_GEOMETRY){
@@ -10156,16 +4500,6 @@ static sa_sint_t libsais_induce_final_order_8u_omp(
           .alphabet_size = alphabet_size,
       },
       &buckets[(size_t)6 * ALPHABET_SIZE], threads, thread_state);
-  if (threads > 1 && length >= 65536) {
-    libsais_clear_lms_suffixes_omp(SA,
-                                   (LIBSAIS_TEXT_GEOMETRY){
-                                       .length = length,
-                                       .alphabet_size = ALPHABET_SIZE,
-                                   },
-                                   &buckets[(size_t)6 * ALPHABET_SIZE],
-                                   &buckets[(size_t)7 * ALPHABET_SIZE],
-                                   threads);
-  }
   return libsais_final_bwt_scan_right_to_left_8u_omp(
       text, SA,
       (LIBSAIS_TEXT_GEOMETRY){
@@ -10387,43 +4721,6 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s(
   *right_boundary = right_pos + 1;
 }
 
-#ifdef LIBSAIS_OPENMP
-
-static sa_sint_t libsais_count_unique_suffixes(sa_sint_t *RESTRICT SA,
-                                               sa_sint_t m,
-                                               fast_sint_t omp_block_start,
-                                               fast_sint_t omp_block_size) {
-  const fast_sint_t prefetch_distance = 64;
-
-  sa_sint_t *RESTRICT SAm = &SA[m];
-
-  fast_sint_t i, j;
-  sa_sint_t f0 = 0, f1 = 0, f2 = 0, f3 = 0;
-  for (i = omp_block_start,
-      j = omp_block_start + omp_block_size - prefetch_distance - 3;
-       i < j; i += 4) {
-    libsais_prefetchr(&SA[i + (2 * prefetch_distance)]);
-
-    libsais_prefetchr(&SAm[((sa_uint_t)SA[i + prefetch_distance + 0] >> 1U)]);
-    libsais_prefetchr(&SAm[((sa_uint_t)SA[i + prefetch_distance + 1] >> 1U)]);
-    libsais_prefetchr(&SAm[((sa_uint_t)SA[i + prefetch_distance + 2] >> 1U)]);
-    libsais_prefetchr(&SAm[((sa_uint_t)SA[i + prefetch_distance + 3] >> 1U)]);
-
-    f0 += SAm[((sa_uint_t)SA[i + 0] >> 1U)] < 0;
-    f1 += SAm[((sa_uint_t)SA[i + 1] >> 1U)] < 0;
-    f2 += SAm[((sa_uint_t)SA[i + 2] >> 1U)] < 0;
-    f3 += SAm[((sa_uint_t)SA[i + 3] >> 1U)] < 0;
-  }
-
-  for (j += prefetch_distance + 3; i < j; i += 1) {
-    f0 += SAm[((sa_uint_t)SA[i] >> 1U)] < 0;
-  }
-
-  return f0 + f1 + f2 + f3;
-}
-
-#endif
-
 static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes,
@@ -10433,21 +4730,12 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
 
   sa_sint_t unique_count = 0;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  suffix_count >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         libsais_fast_round_down_16(suffix_count / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -10470,43 +4758,6 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
               .size = omp_block_size,
           });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_count_unique_suffixes(SA, suffix_count, omp_block_start,
-                                          omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, count = 0;
-        for (t = 0; t < omp_thread_num; ++t) {
-          count += thread_state[t].state.count;
-        }
-
-        if (omp_thread_num == omp_num_threads - 1) {
-          unique_count =
-              (sa_sint_t)(count + thread_state[omp_thread_num].state.count);
-        }
-
-        libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
-            (LIBSAIS_TEXT_SUFFIX_BUFFERS){
-                .text = text,
-                .SA = SA,
-            },
-            (LIBSAIS_SUFFIX_COUNTS){
-                .suffix_count = suffix_count,
-                .unique_count = (sa_sint_t)count,
-            },
-            (LIBSAIS_BLOCK_RANGE){
-                .start = omp_block_start,
-                .size = omp_block_size,
-            });
-      }
-    }
-#endif
   }
 
   return unique_count;
@@ -10519,21 +4770,12 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
   sa_sint_t unique_count = parallel_unique.unique_count;
   sa_sint_t threads = parallel_unique.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(                                              \
-        threads) if (threads > 1 && length >= 131072 && suffix_count < fs)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride = libsais_fast_round_down_16(
         (fast_sint_t)((fast_uint_t)length >> 1U) / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -10553,65 +4795,6 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
           },
           omp_block_start, omp_block_size);
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.position =
-            (fast_sint_t)suffix_count +
-            ((fast_sint_t)((fast_uint_t)length >> 1U)) + omp_block_start +
-            omp_block_size;
-        thread_state[omp_thread_num].state.count =
-            (fast_sint_t)suffix_count + omp_block_start + omp_block_size;
-
-        libsais_compact_unique_and_nonunique_lms_suffixes_32s(
-            SA, suffix_count,
-            (LIBSAIS_BOUNDARY_POINTERS){
-                .left_boundary = &thread_state[omp_thread_num].state.position,
-                .right_boundary = &thread_state[omp_thread_num].state.count,
-            },
-            omp_block_start, omp_block_size);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER {
-        fast_sint_t t, position;
-
-        for (position = suffix_count, t = omp_num_threads - 1; t >= 0; --t) {
-          fast_sint_t omp_block_end =
-              t < omp_num_threads - 1
-                  ? omp_block_stride * (t + 1)
-                  : ((fast_sint_t)((fast_uint_t)length >> 1U));
-          fast_sint_t count = ((fast_sint_t)suffix_count +
-                               ((fast_sint_t)((fast_uint_t)length >> 1U)) +
-                               omp_block_end - thread_state[t].state.position);
-
-          if (count > 0) {
-            position -= count;
-            memcpy(&SA[position], &SA[thread_state[t].state.position],
-                   (size_t)count * sizeof(sa_sint_t));
-          }
-        }
-
-        for (position = (fast_sint_t)length + (fast_sint_t)fs,
-            t = omp_num_threads - 1;
-             t >= 0; --t) {
-          fast_sint_t omp_block_end =
-              t < omp_num_threads - 1
-                  ? omp_block_stride * (t + 1)
-                  : ((fast_sint_t)((fast_uint_t)length >> 1U));
-          fast_sint_t count = ((fast_sint_t)suffix_count + omp_block_end -
-                               thread_state[t].state.count);
-
-          if (count > 0) {
-            position -= count;
-            memcpy(&SA[position], &SA[thread_state[t].state.count],
-                   (size_t)count * sizeof(sa_sint_t));
-          }
-        }
-      }
-    }
-#endif
   }
 
   memcpy(&SA[(fast_sint_t)length + (fast_sint_t)fs - (fast_sint_t)suffix_count],
@@ -10759,20 +4942,12 @@ static void libsais_merge_unique_lms_suffixes_32s_omp(
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
   sa_sint_t threads = parallel_suffixes.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         (fast_sint_t)((fast_uint_t)(length / omp_num_threads) &
                       ~(fast_uint_t)15U);
@@ -10793,35 +4968,6 @@ static void libsais_merge_unique_lms_suffixes_32s_omp(
               .size = omp_block_size,
           });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_count_negative_marked_suffixes(text, omp_block_start,
-                                                   omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, count = 0;
-        for (t = 0; t < omp_thread_num; ++t) {
-          count += thread_state[t].state.count;
-        }
-
-        libsais_merge_unique_lms_suffixes_32s(
-            (LIBSAIS_TEXT_SUFFIX_BUFFERS){
-                .text = text,
-                .SA = SA,
-            },
-            length, suffix_count, count,
-            (LIBSAIS_BLOCK_RANGE){
-                .start = omp_block_start,
-                .size = omp_block_size,
-            });
-      }
-    }
-#endif
   }
 }
 
@@ -10832,21 +4978,12 @@ static void libsais_merge_nonunique_lms_suffixes_32s_omp(
   sa_sint_t unique_count = parallel_unique.unique_count;
   sa_sint_t threads = parallel_unique.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 &&                   \
-                                                  suffix_count >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
     UNUSED(thread_state);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
     fast_sint_t omp_block_stride =
         libsais_fast_round_down_16(suffix_count / omp_num_threads);
     fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
@@ -10862,31 +4999,6 @@ static void libsais_merge_nonunique_lms_suffixes_32s_omp(
                                                    .size = omp_block_size,
                                                });
     }
-#ifdef LIBSAIS_OPENMP
-    else {
-      {
-        thread_state[omp_thread_num].state.count =
-            libsais_count_zero_marked_suffixes(SA, omp_block_start,
-                                               omp_block_size);
-      }
-
-#pragma omp barrier
-
-      {
-        fast_sint_t t, count = unique_count;
-        for (t = 0; t < omp_thread_num; ++t) {
-          count += thread_state[t].state.count;
-        }
-
-        libsais_merge_nonunique_lms_suffixes_32s(SA, length, suffix_count,
-                                                 count,
-                                                 (LIBSAIS_BLOCK_RANGE){
-                                                     .start = omp_block_start,
-                                                     .size = omp_block_size,
-                                                 });
-      }
-    }
-#endif
   }
 }
 
@@ -11059,10 +5171,6 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
     if ((length / LIBSAIS_RECURSION_BUCKET_FACTOR) < alphabet_size) {
       libsais_radix_sort_set_markers_32s_6k_omp(
           SA, alphabet_size, &buckets[4 * (fast_sint_t)alphabet_size], threads);
-    }
-    if (threads > 1 && length >= 65536) {
-      memset(&SA[(fast_sint_t)length - (fast_sint_t)suffix_count], 0,
-             (size_t)suffix_count * sizeof(sa_sint_t));
     }
 
     libsais_initialize_buckets_for_partial_sorting_32s_6k(
@@ -11547,7 +5655,7 @@ libsais_main_32s_entry(sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
 
 static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
                                  sa_sint_t length, sa_sint_t *RESTRICT buckets,
-                                 sa_sint_t flags, sa_sint_t sample_rate,
+                                 sa_sint_t sample_rate,
                                  sa_sint_t *RESTRICT sample_indices,
                                  sa_sint_t fs, sa_sint_t *freq,
                                  sa_sint_t threads,
@@ -11562,31 +5670,14 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
           .freq = freq,
       });
 
-  if (((unsigned)flags & (unsigned)LIBSAIS_FLAGS_GSA) != 0U &&
-      (buckets[0] != 0 || buckets[2] != 0 || buckets[3] != 1)) {
-    return -1;
-  }
-
   if (suffix_count > 0) {
     sa_sint_t first_lms_suffix = SA[length - suffix_count];
     sa_sint_t left_suffixes_count =
         libsais_initialize_buckets_for_lms_suffixes_radix_sort_8u(
             text, buckets, first_lms_suffix);
 
-    if (threads > 1 && length >= 65536) {
-      memset(SA, 0,
-             ((size_t)length - (size_t)suffix_count) * sizeof(sa_sint_t));
-    }
-    libsais_radix_sort_lms_suffixes_8u_omp(text, SA, length,
-                                           (LIBSAIS_SUFFIX_OPTIONS){
-                                               .suffix_count = suffix_count,
-                                               .flags = flags,
-                                           },
+    libsais_radix_sort_lms_suffixes_8u_omp(text, SA, length, suffix_count,
                                            buckets, threads, thread_state);
-    if (threads > 1 && length >= 65536) {
-      memset(&SA[(fast_sint_t)length - (fast_sint_t)suffix_count], 0,
-             (size_t)suffix_count * sizeof(sa_sint_t));
-    }
 
     libsais_initialize_buckets_for_partial_sorting_8u(
         text, buckets,
@@ -11594,14 +5685,13 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
             .first_lms_suffix = first_lms_suffix,
             .left_suffixes_count = left_suffixes_count,
         });
-    libsais_induce_partial_order_8u_omp(text, SA,
-                                        (LIBSAIS_TEXT_GEOMETRY){
-                                            .length = length,
-                                            .alphabet_size = alphabet_size,
-                                        },
-                                        flags, buckets, first_lms_suffix,
-                                        left_suffixes_count, threads,
-                                        thread_state);
+    libsais_induce_partial_order_8u_omp(
+        text, SA,
+        (LIBSAIS_TEXT_GEOMETRY){
+            .length = length,
+            .alphabet_size = alphabet_size,
+        },
+        buckets, first_lms_suffix, left_suffixes_count, threads, thread_state);
 
     sa_sint_t names = libsais_renumber_and_gather_lms_suffixes_omp(
         SA, length, suffix_count, fs, threads, thread_state);
@@ -11629,12 +5719,7 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
                                            });
     }
 
-    libsais_place_lms_suffixes_interval_8u(SA, length,
-                                           (LIBSAIS_SUFFIX_OPTIONS){
-                                               .suffix_count = suffix_count,
-                                               .flags = flags,
-                                           },
-                                           buckets);
+    libsais_place_lms_suffixes_interval_8u(SA, length, suffix_count, buckets);
   } else {
     memset(SA, 0, (size_t)length * sizeof(sa_sint_t));
   }
@@ -11644,32 +5729,23 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
                                                .length = length,
                                                .alphabet_size = alphabet_size,
                                            },
-                                           (LIBSAIS_BWT_SAMPLING){
-                                               .flags = flags,
-                                               .sample_rate = sample_rate,
-                                           },
-                                           sample_indices, buckets, threads,
-                                           thread_state);
+                                           sample_rate, sample_indices, buckets,
+                                           threads, thread_state);
 }
 
 static sa_sint_t libsais_main(const uint8_t *text, sa_sint_t *SA,
-                              sa_sint_t length, sa_sint_t flags,
-                              sa_sint_t sample_rate, sa_sint_t *sample_indices,
-                              sa_sint_t fs, sa_sint_t *freq,
-                              sa_sint_t threads) {
-  LIBSAIS_THREAD_STATE *RESTRICT thread_state =
-      threads > 1 ? libsais_alloc_thread_state(threads) : NULL;
+                              sa_sint_t length, sa_sint_t sample_rate,
+                              sa_sint_t *sample_indices, sa_sint_t fs,
+                              sa_sint_t *freq) {
   sa_sint_t *RESTRICT buckets = (sa_sint_t *)libsais_alloc_aligned(
       (size_t)8 * ALPHABET_SIZE * sizeof(sa_sint_t), 4096);
 
   sa_sint_t index =
-      buckets != NULL && (thread_state != NULL || threads == 1)
-          ? libsais_main_8u(text, SA, length, buckets, flags, sample_rate,
-                            sample_indices, fs, freq, threads, thread_state)
-          : -2;
+      buckets != NULL ? libsais_main_8u(text, SA, length, buckets, sample_rate,
+                                        sample_indices, fs, freq, 1, NULL)
+                      : -2;
 
   libsais_free_aligned(buckets);
-  libsais_free_thread_state(thread_state);
 
   return index;
 }
@@ -11706,25 +5782,11 @@ static void libsais_bwt_copy_8u_omp(uint8_t *RESTRICT output,
   sa_sint_t length = parallel_range.length;
   sa_sint_t threads = parallel_range.threads;
 
-#ifdef LIBSAIS_OPENMP
-#pragma omp parallel num_threads(threads) if (threads > 1 && length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-    fast_sint_t omp_block_stride =
-        ((fast_sint_t)length / omp_num_threads) & (-16);
-    fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-    fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                     ? omp_block_stride
-                                     : (fast_sint_t)length - omp_block_start;
-#else
     UNUSED(threads);
 
     fast_sint_t omp_block_start = 0;
     fast_sint_t omp_block_size = (fast_sint_t)length;
-#endif
 
     libsais_bwt_copy_8u(output + omp_block_start, workspace + omp_block_start,
                         (sa_sint_t)omp_block_size);
@@ -11750,8 +5812,7 @@ int32_t libsais_bwt(const uint8_t *text, uint8_t *output, int32_t *workspace,
     return length;
   }
 
-  sa_sint_t index = libsais_main(text, workspace, length, LIBSAIS_FLAGS_BWT, 0,
-                                 NULL, fs, freq, 1);
+  sa_sint_t index = libsais_main(text, workspace, length, 0, NULL, fs, freq);
   if (index >= 0) {
     index++;
 
@@ -11795,8 +5856,8 @@ int32_t libsais_bwt_aux(const uint8_t *text, uint8_t *output,
     return 0;
   }
 
-  sa_sint_t index = libsais_main(text, workspace, length, LIBSAIS_FLAGS_BWT,
-                                 sample_rate, sample_indices, fs, freq, 1);
+  sa_sint_t index = libsais_main(text, workspace, length, sample_rate,
+                                 sample_indices, fs, freq);
   if (index == 0) {
     output[0] = text[length - 1];
     libsais_bwt_copy_8u_omp(output + 1, workspace,
@@ -11814,102 +5875,6 @@ int32_t libsais_bwt_aux(const uint8_t *text, uint8_t *output,
 
   return index;
 }
-
-#ifdef LIBSAIS_OPENMP
-
-int32_t libsais_bwt_omp(const uint8_t *text, uint8_t *output,
-                        int32_t *workspace, int32_t length, int32_t fs,
-                        int32_t *freq, int32_t threads) {
-  if ((text == NULL) || (output == NULL) || (workspace == NULL) ||
-      (length < 0) || (fs < 0) || (threads < 0)) {
-    return -1;
-  } else if (length <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (length == 1) {
-      output[0] = text[0];
-      if (freq != NULL) {
-        freq[text[0]]++;
-      }
-    }
-    return length;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  sa_sint_t index = libsais_main(text, workspace, length, LIBSAIS_FLAGS_BWT, 0,
-                                 NULL, fs, freq, threads);
-  if (index >= 0) {
-    index++;
-
-    output[0] = text[length - 1];
-    libsais_bwt_copy_8u_omp(output + 1, workspace,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = index - 1,
-                                .threads = threads,
-                            });
-    libsais_bwt_copy_8u_omp(output + index, workspace + index,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = length - index,
-                                .threads = threads,
-                            });
-  }
-
-  return index;
-}
-
-int32_t libsais_bwt_aux_omp(const uint8_t *text, uint8_t *output,
-                            int32_t *workspace, int32_t length, int32_t fs,
-                            int32_t *freq, int32_t sample_rate,
-                            int32_t *sample_indices, int32_t threads) {
-  if ((text == NULL) || (output == NULL) || (workspace == NULL) ||
-      (length < 0) || (fs < 0) || (sample_rate < 2) ||
-      (((sa_uint_t)sample_rate & ((sa_uint_t)sample_rate - 1U)) != 0) ||
-      (sample_indices == NULL) || (threads < 0)) {
-    return -1;
-  } else if (length <= 1) {
-    if (freq != NULL) {
-      memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t));
-    }
-    if (length == 1) {
-      output[0] = text[0];
-      if (freq != NULL) {
-        freq[text[0]]++;
-      }
-    }
-    sample_indices[0] = length;
-    return 0;
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  sa_sint_t index =
-      libsais_main(text, workspace, length, LIBSAIS_FLAGS_BWT, sample_rate,
-                   sample_indices, fs, freq, threads);
-  if (index == 0) {
-    output[0] = text[length - 1];
-    libsais_bwt_copy_8u_omp(output + 1, workspace,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = sample_indices[0] - 1,
-                                .threads = threads,
-                            });
-    libsais_bwt_copy_8u_omp(output + sample_indices[0],
-                            workspace + sample_indices[0],
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = length - sample_indices[0],
-                                .threads = threads,
-                            });
-  }
-
-  return index;
-}
-
-#endif
 
 static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
                                             fast_sint_t length,
@@ -12348,200 +6313,6 @@ static void libsais_unbwt_init_single(const uint8_t *RESTRICT text,
                                     .end = length,
                                 });
 }
-
-#ifdef LIBSAIS_OPENMP
-
-static void libsais_unbwt_compute_bigram_histogram_parallel(
-    const uint8_t *RESTRICT T, fast_uint_t index, sa_uint_t *RESTRICT bucket1,
-    sa_uint_t *RESTRICT bucket2, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
-  fast_sint_t i;
-  for (i = omp_block_start; i < omp_block_start + omp_block_size; ++i) {
-    fast_uint_t c = T[i];
-    fast_uint_t p = bucket1[c]++;
-    fast_sint_t t = (fast_sint_t)(index - p);
-
-    if (t != 0) {
-      fast_uint_t w =
-          (((fast_uint_t)T[p + ((fast_uint_t)0 - (fast_uint_t)(t < 0))])
-           << 8U) +
-          c;
-      bucket2[w]++;
-    }
-  }
-}
-
-static void libsais_unbwt_init_parallel(
-    const uint8_t *RESTRICT T, sa_uint_t *RESTRICT P, sa_sint_t n,
-    const sa_sint_t *freq, const sa_uint_t *RESTRICT I,
-    sa_uint_t *RESTRICT bucket2, uint16_t *RESTRICT fastbits,
-    sa_uint_t *RESTRICT buckets, sa_sint_t threads) {
-  sa_uint_t bucket1[ALPHABET_SIZE];
-
-  fast_uint_t index = I[0];
-  fast_uint_t lastc = T[0];
-  fast_uint_t shift = 0;
-  while (((sa_uint_t)n >> shift) >
-         ((sa_uint_t)1U << (unsigned)UNBWT_FASTBITS)) {
-    shift++;
-  }
-
-  memset(bucket1, 0, ALPHABET_SIZE * sizeof(sa_uint_t));
-  memset(bucket2, 0, ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
-
-#pragma omp parallel num_threads(threads) if (threads > 1 && n >= 65536)
-  {
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-
-    if (omp_num_threads == 1) {
-      libsais_unbwt_init_single(T, P, n, freq, I, bucket2, fastbits);
-    } else {
-      sa_uint_t *RESTRICT bucket1_local =
-          buckets +
-          omp_thread_num * (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
-      sa_uint_t *RESTRICT bucket2_local = bucket1_local + ALPHABET_SIZE;
-
-      fast_sint_t omp_block_stride =
-          (fast_sint_t)((fast_uint_t)(n / omp_num_threads) & ~(fast_uint_t)15U);
-      fast_sint_t omp_block_start = omp_thread_num * omp_block_stride;
-      fast_sint_t omp_block_size = omp_thread_num < omp_num_threads - 1
-                                       ? omp_block_stride
-                                       : n - omp_block_start;
-
-      {
-        memset(bucket1_local, 0, ALPHABET_SIZE * sizeof(sa_uint_t));
-        libsais_unbwt_compute_histogram(T + omp_block_start, omp_block_size,
-                                        bucket1_local);
-      }
-
-#pragma omp barrier
-
-      LIBSAIS_OMP_MASTER{{sa_uint_t *RESTRICT bucket1_temp = buckets;
-
-      fast_sint_t t;
-      for (t = 0; t < omp_num_threads; ++t,
-          bucket1_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
-        fast_sint_t c;
-        for (c = 0; c < ALPHABET_SIZE; c += 1) {
-          sa_uint_t A = bucket1[c], B = bucket1_temp[c];
-          bucket1[c] = A + B;
-          bucket1_temp[c] = A;
-        }
-      }
-    }
-
-    {
-      fast_uint_t sum, c;
-      for (sum = 1, c = 0; c < ALPHABET_SIZE; ++c) {
-        fast_uint_t prev = sum;
-        sum += bucket1[c];
-        bucket1[c] = (sa_uint_t)prev;
-      }
-    }
-  }
-
-#pragma omp barrier
-
-  {
-    fast_sint_t c;
-    for (c = 0; c < ALPHABET_SIZE; c += 1) {
-      sa_uint_t A = bucket1[c], B = bucket1_local[c];
-      bucket1_local[c] = A + B;
-    }
-
-    memset(bucket2_local, 0, ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
-    libsais_unbwt_compute_bigram_histogram_parallel(
-        T, index, bucket1_local, bucket2_local, omp_block_start,
-        omp_block_size);
-  }
-
-#pragma omp barrier
-
-  {
-    fast_sint_t omp_bucket2_stride =
-        ((ALPHABET_SIZE * ALPHABET_SIZE) / omp_num_threads) & (-16);
-    fast_sint_t omp_bucket2_start = omp_thread_num * omp_bucket2_stride;
-    fast_sint_t omp_bucket2_size =
-        omp_thread_num < omp_num_threads - 1
-            ? omp_bucket2_stride
-            : (ALPHABET_SIZE * ALPHABET_SIZE) - omp_bucket2_start;
-
-    sa_uint_t *RESTRICT bucket2_temp = buckets + ALPHABET_SIZE;
-
-    fast_sint_t t;
-    for (t = 0; t < omp_num_threads;
-         ++t, bucket2_temp += ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) {
-      fast_sint_t c;
-      for (c = omp_bucket2_start; c < omp_bucket2_start + omp_bucket2_size;
-           c += 1) {
-        sa_uint_t A = bucket2[c], B = bucket2_temp[c];
-        bucket2[c] = A + B;
-        bucket2_temp[c] = A;
-      }
-    }
-  }
-
-#pragma omp barrier
-
-  LIBSAIS_OMP_MASTER {
-
-    libsais_unbwt_calculate_fastbits(bucket2, fastbits,
-                                     (LIBSAIS_FASTBIT_PARAMETERS){
-                                         .lastc = lastc,
-                                         .shift = shift,
-                                     });
-
-    {
-      fast_sint_t t;
-      for (t = omp_num_threads - 1; t >= 1; --t) {
-        sa_uint_t *RESTRICT dst_bucket1 =
-            buckets + t * (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
-        sa_uint_t *RESTRICT src_bucket1 =
-            dst_bucket1 - (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE));
-
-        memcpy(dst_bucket1, src_bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
-      }
-
-      memcpy(buckets, bucket1, ALPHABET_SIZE * sizeof(sa_uint_t));
-    }
-  }
-
-#pragma omp barrier
-
-  {
-    fast_sint_t c;
-    for (c = 0; c < ALPHABET_SIZE * ALPHABET_SIZE; c += 1) {
-      sa_uint_t A = bucket2[c], B = bucket2_local[c];
-      bucket2_local[c] = A + B;
-    }
-
-    libsais_unbwt_calculate_biPSI(T, P,
-                                  (LIBSAIS_UNBWT_BUCKETS){
-                                      .bucket1 = bucket1_local,
-                                      .bucket2 = bucket2_local,
-                                  },
-                                  index,
-                                  (LIBSAIS_BLOCK_BOUNDS){
-                                      .start = omp_block_start,
-                                      .end = omp_block_start + omp_block_size,
-                                  });
-  }
-
-#pragma omp barrier
-
-  LIBSAIS_OMP_MASTER {
-    memcpy(bucket2,
-           buckets + ALPHABET_SIZE +
-               (omp_num_threads - 1) *
-                   (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)),
-           ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
-  }
-}
-}
-}
-
-#endif
 
 typedef struct {
   const sa_uint_t *permutation;
@@ -13254,21 +7025,11 @@ static void libsais_unbwt_decode_omp(const uint8_t *RESTRICT text,
   fast_uint_t remainder = (fast_uint_t)length - ((fast_uint_t)sample_rate *
                                                  ((fast_uint_t)blocks - 1));
 
-#ifdef LIBSAIS_OPENMP
-  fast_sint_t max_threads = blocks < threads ? blocks : threads;
-#pragma omp parallel num_threads(max_threads) if (max_threads > 1 &&           \
-                                                      length >= 65536)
-#endif
   {
-#ifdef LIBSAIS_OPENMP
-    fast_sint_t omp_thread_num = omp_get_thread_num();
-    fast_sint_t omp_num_threads = omp_get_num_threads();
-#else
     UNUSED(threads);
 
     fast_sint_t omp_thread_num = 0;
     fast_sint_t omp_num_threads = 1;
-#endif
 
     fast_sint_t omp_block_stride = blocks / omp_num_threads;
     fast_sint_t omp_block_remainder = blocks % omp_num_threads;
@@ -13302,28 +7063,14 @@ libsais_unbwt_core(const uint8_t *RESTRICT text, uint8_t *RESTRICT output,
                    sa_uint_t *RESTRICT permutation, sa_sint_t length,
                    const sa_sint_t *freq, sa_sint_t sample_rate,
                    const sa_uint_t *RESTRICT samples,
-                   sa_uint_t *RESTRICT bucket2, uint16_t *RESTRICT fastbits,
-#ifdef LIBSAIS_OPENMP
-                   sa_uint_t *RESTRICT buckets,
-#else
-                   const sa_uint_t *RESTRICT buckets,
-#endif
-                   sa_sint_t threads) {
-#ifdef LIBSAIS_OPENMP
-  if (threads > 1 && length >= LIBSAIS_PARALLEL_UNBWT_THRESHOLD) {
-    libsais_unbwt_init_parallel(text, permutation, length, freq, samples,
-                                bucket2, fastbits, buckets, threads);
-  } else
-#else
-  UNUSED(buckets);
-#endif
+                   sa_uint_t *RESTRICT bucket2, uint16_t *RESTRICT fastbits) {
   {
     libsais_unbwt_init_single(text, permutation, length, freq, samples, bucket2,
                               fastbits);
   }
 
   libsais_unbwt_decode_omp(text, output, permutation, length, sample_rate,
-                           samples, bucket2, fastbits, threads);
+                           samples, bucket2, fastbits, 1);
   return 0;
 }
 
@@ -13331,8 +7078,7 @@ static sa_sint_t libsais_unbwt_main(const uint8_t *text, uint8_t *output,
                                     sa_uint_t *permutation, sa_sint_t length,
                                     const sa_sint_t *freq,
                                     sa_sint_t sample_rate,
-                                    const sa_uint_t *samples,
-                                    sa_sint_t threads) {
+                                    const sa_uint_t *samples) {
   fast_uint_t shift = 0;
   while (((sa_uint_t)length >> shift) >
          ((sa_uint_t)1U << (unsigned)UNBWT_FASTBITS)) {
@@ -13344,25 +7090,12 @@ static sa_sint_t libsais_unbwt_main(const uint8_t *text, uint8_t *output,
   uint16_t *RESTRICT fastbits = (uint16_t *)libsais_alloc_aligned(
       ((size_t)1 + (size_t)((sa_uint_t)length >> shift)) * sizeof(uint16_t),
       4096);
-  sa_uint_t *RESTRICT buckets =
-      threads > 1 && length >= LIBSAIS_PARALLEL_UNBWT_THRESHOLD
-          ? (sa_uint_t *)libsais_alloc_aligned(
-                (size_t)threads *
-                    (ALPHABET_SIZE + (ALPHABET_SIZE * ALPHABET_SIZE)) *
-                    sizeof(sa_uint_t),
-                4096)
-          : NULL;
-
   sa_sint_t index =
-      bucket2 != NULL && fastbits != NULL &&
-              (buckets != NULL || threads == 1 ||
-               length < LIBSAIS_PARALLEL_UNBWT_THRESHOLD)
+      bucket2 != NULL && fastbits != NULL
           ? libsais_unbwt_core(text, output, permutation, length, freq,
-                               sample_rate, samples, bucket2, fastbits, buckets,
-                               threads)
+                               sample_rate, samples, bucket2, fastbits)
           : -2;
 
-  libsais_free_aligned(buckets);
   libsais_free_aligned(fastbits);
   libsais_free_aligned(bucket2);
 
@@ -13411,59 +7144,5 @@ int32_t libsais_unbwt_aux(const uint8_t *text, uint8_t *output,
   }
 
   return libsais_unbwt_main(text, output, (sa_uint_t *)workspace, length, freq,
-                            sample_rate, (const sa_uint_t *)sample_indices, 1);
+                            sample_rate, (const sa_uint_t *)sample_indices);
 }
-
-#ifdef LIBSAIS_OPENMP
-
-int32_t libsais_unbwt_omp(const uint8_t *text, uint8_t *output,
-                          int32_t *workspace, int32_t length,
-                          const int32_t *freq, int32_t index, int32_t threads) {
-  return libsais_unbwt_aux_omp(text, output, workspace, length, freq, length,
-                               &index, threads);
-}
-
-int32_t libsais_unbwt_aux_omp(const uint8_t *text, uint8_t *output,
-                              int32_t *workspace, int32_t length,
-                              const int32_t *freq, int32_t sample_rate,
-                              const int32_t *sample_indices, int32_t threads) {
-  if ((text == NULL) || (output == NULL) || (workspace == NULL) ||
-      (length < 0) ||
-      ((sample_rate != length) &&
-       ((sample_rate < 2) ||
-        (((sa_uint_t)sample_rate & ((sa_uint_t)sample_rate - 1U)) != 0))) ||
-      (sample_indices == NULL) || (threads < 0)) {
-    return -1;
-  } else if (length <= 1) {
-    if (sample_indices[0] != length) {
-      return -1;
-    }
-    if (length == 1) {
-      output[0] = text[0];
-    }
-    return 0;
-  }
-
-  if (sample_rate >= length) {
-    if (sample_indices[0] <= 0 || sample_indices[0] > length) {
-      return -1;
-    }
-  } else {
-    for (fast_sint_t offset = 0; offset <= (length - 1) / sample_rate;
-         ++offset) {
-      if (sample_indices[offset] <= 0 || sample_indices[offset] > length) {
-        return -1;
-      }
-    }
-  }
-
-  threads =
-      threads > 0 ? threads : (omp_get_max_threads() / omp_get_num_threads());
-  threads = threads > 0 ? threads : 1;
-
-  return libsais_unbwt_main(text, output, (sa_uint_t *)workspace, length, freq,
-                            sample_rate, (const sa_uint_t *)sample_indices,
-                            threads);
-}
-
-#endif

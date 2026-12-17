@@ -6,10 +6,6 @@ target_include_directories(
     PUBLIC . ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/common
 )
 set_target_properties(libbsc PROPERTIES POSITION_INDEPENDENT_CODE ON)
-if(TARGET OpenMP::OpenMP_CXX)
-    target_link_libraries(libbsc PUBLIC OpenMP::OpenMP_CXX)
-endif()
-
 set(SPRING_LIBBSC_FLAG_TEXT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}")
 foreach(
     flag_var
@@ -53,7 +49,7 @@ if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 # Workaround for MSVC ARM64 internal compiler error in libsais.c
-# Use /Od to avoid compiler bug (libbsc OpenMP defs are suppressed on this host)
+# Use /Od to avoid the compiler bug.
 if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
     foreach(
         flag_var

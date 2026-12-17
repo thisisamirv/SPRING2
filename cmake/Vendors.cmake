@@ -12,7 +12,7 @@ if(WIN32)
 endif()
 option(
     SPRING_STATIC_RUNTIMES
-    "Statically link libgcc/libstdc++/libgomp on supported toolchains"
+    "Statically link libgcc/libstdc++ on supported toolchains"
     ${_spring_static_runtimes_default}
 )
 unset(_spring_static_runtimes_default)
@@ -160,19 +160,6 @@ add_vendor_subdirectory_no_install(pthash "${CMAKE_BINARY_DIR}/pthash-build")
 # =============================================================================
 
 add_vendor_subdirectory_no_install(libbsc "${CMAKE_BINARY_DIR}/libbsc-build")
-if(TARGET libbsc AND SPRING_OPENMP_INCLUDE_DIRS)
-    target_include_directories(
-        libbsc
-        SYSTEM
-        PRIVATE ${SPRING_OPENMP_INCLUDE_DIRS}
-    )
-endif()
-if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
-    target_compile_definitions(
-        libbsc
-        PRIVATE ${SPRING_LIBBSC_OPENMP_DEFINITIONS}
-    )
-endif()
 # SPRING2 uses libdeflate for gzip/deflate compress (levels 1-9) + CRC32 only.
 add_vendor_subdirectory_no_install(libdeflate "${CMAKE_BINARY_DIR}/libdeflate-build")
 

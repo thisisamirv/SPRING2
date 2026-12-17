@@ -90,7 +90,7 @@ jobs:
             dnf install -y --setopt=install_weak_deps=False epel-release dnf-plugins-core && \
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
-            dnf install -y --setopt=install_weak_deps=False gcc-toolset-12-gcc-c++ libomp-devel \
+            dnf install -y --setopt=install_weak_deps=False gcc-toolset-12-gcc-c++ \
               patchelf python39 python39-pip wget appstream \
               fuse-libs file && \
             source /opt/rh/gcc-toolset-12/enable && \
@@ -173,8 +173,6 @@ jobs:
             fi
           done
           brew update 2>/dev/null || true
-          brew install libomp
-          echo "MACOS_LIBOMP_PREFIX=$(brew --prefix libomp)" >> "$GITHUB_ENV"
           CMAKE_VENV="$RUNNER_TEMP/cmake-venv"
           python3 -m venv "$CMAKE_VENV"
           "$CMAKE_VENV/bin/python" -m pip install --no-cache-dir --upgrade pip
@@ -193,7 +191,7 @@ jobs:
             "--disable-interactivity"
           )
 
-          # Match CI's POSIX runtime for std::thread/OpenMP TLS compatibility.
+          # Match CI's POSIX runtime for std::thread TLS compatibility.
           # winget exits 0x8A15002B when already installed at latest; treat only
           # that as success (same as CI Invoke-Winget).
           function Invoke-Winget {
@@ -335,7 +333,6 @@ jobs:
         run: |
           cmake -S . -B out/build -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/mac/ninja" \
-            -DOpenMP_ROOT="$MACOS_LIBOMP_PREFIX" \
             -DSPRING_ENABLE_COMPILER_CACHE=OFF
 
       - name: Build and Strip (macOS)

@@ -50,14 +50,6 @@ function(spring_apply_common_target_settings target_name)
         target_compile_options(${target_name} PRIVATE -Wall -Wextra -Werror)
     endif()
 
-    if(SPRING_OPENMP_INCLUDE_DIRS)
-        target_include_directories(
-            ${target_name}
-            SYSTEM
-            PRIVATE ${SPRING_OPENMP_INCLUDE_DIRS}
-        )
-    endif()
-
     # On Windows with MSVC-frontend compilers (MSVC and ClangCL), the default
     # thread stack is 1 MB. libsais recursion under /Od can exceed that and
     # fault as 0xC0000005. Raise committed stack to 8 MB for every Spring

@@ -114,7 +114,6 @@ jobs:
             ccache \
             clang-tidy \
             cppcheck \
-            libomp-dev \
             lld \
             mold \
             python3 \
@@ -140,9 +139,8 @@ jobs:
           brew untap aws/tap aws/tap-nightly hashicorp/tap 2>/dev/null || true
           brew update 2>/dev/null || true
 
-          brew install ccache libomp lld llvm cppcheck python
+          brew install ccache lld llvm cppcheck python
           echo "HOMEBREW_LLVM_BIN=$(brew --prefix llvm)/bin" >> "$GITHUB_ENV"
-          echo "MACOS_LIBOMP_PREFIX=$(brew --prefix libomp)" >> "$GITHUB_ENV"
 
       - name: Install CMake on Linux and macOS (non-Docker)
         if: runner.os != 'Windows' && matrix.use_docker != true
@@ -184,7 +182,7 @@ jobs:
             throw "winget install failed with exit code $LASTEXITCODE"
           }
 
-          # MCF threads destroy TLS before winpthreads runs OpenMP destructors.
+          # Use POSIX threads for reliable worker-thread TLS teardown.
           Invoke-Winget --id BrechtSanders.WinLibs.POSIX.UCRT @wingetFlags
           Invoke-Winget --id Mozilla.sccache @wingetFlags
           Invoke-Winget --id Git.Git @wingetFlags
@@ -224,7 +222,7 @@ jobs:
 
           # Persist for later PATH repair: MSYS2 UCRT64 tools are added after
           # this step for cppcheck/clang-tidy and would otherwise shadow
-          # WinLibs gcc/g++ (MSYS2 gcc ships without libgomp by default).
+          # WinLibs gcc/g++.
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINLIBS_BIN=$($gcc.DirectoryName)"
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
           Write-Host "WinLibs GCC directory: $($gcc.DirectoryName)"
@@ -243,7 +241,7 @@ jobs:
           install: >-
             ${{
               matrix.windows_toolchain == 'msys2-clang' &&
-              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-llvm-openmp mingw-w64-clang-x86_64-cppcheck' ||
+              'mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-clang-tools-extra mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-cppcheck' ||
               matrix.windows_toolchain == 'mingw' &&
               'mingw-w64-ucrt-x86_64-clang-tools-extra mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-cppcheck' ||
               'mingw-w64-ucrt-x86_64-cppcheck'
@@ -279,7 +277,7 @@ jobs:
             Write-Host "MSYS2 root: $msys2Root"
           }
           # Re-prepend WinLibs last so GITHUB_PATH gives it highest precedence
-          # over MSYS2 ucrt64\bin (needed for OpenMP/libgomp).
+          # over MSYS2 ucrt64\bin.
           if ($env:SPRING_WINLIBS_BIN -and (Test-Path $env:SPRING_WINLIBS_BIN)) {
             Add-Content -Path $env:GITHUB_PATH -Value $env:SPRING_WINLIBS_BIN
             Write-Host "Re-prepending WinLibs GCC ahead of MSYS2: $env:SPRING_WINLIBS_BIN"
@@ -422,7 +420,7 @@ jobs:
             dnf install -y --setopt=install_weak_deps=False epel-release dnf-plugins-core && \
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
-            dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts gcc-toolset-12-gcc-c++ libomp-devel \
+            dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts gcc-toolset-12-gcc-c++ \
               python39 python39-pip cppcheck && \
             source /opt/rh/gcc-toolset-12/enable && \
             python3.9 -m venv .cmake-venv && \
@@ -460,7 +458,6 @@ jobs:
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
-            -DOpenMP_ROOT="$MACOS_LIBOMP_PREFIX" \
             -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on Windows with MinGW
@@ -468,7 +465,7 @@ jobs:
         shell: powershell
         run: |
           # Prefer absolute WinLibs compilers so MSYS2 ucrt64\bin cannot steal
-          # bare gcc/g++ and break FindOpenMP (no libgomp on that package).
+          # bare gcc/g++.
           if ($env:SPRING_WINLIBS_BIN -and (Test-Path $env:SPRING_WINLIBS_BIN)) {
             $env:CC = Join-Path $env:SPRING_WINLIBS_BIN 'gcc.exe'
             $env:CXX = Join-Path $env:SPRING_WINLIBS_BIN 'g++.exe'
@@ -630,7 +627,7 @@ jobs:
         shell: powershell
         # Per-test TIMEOUT comes from cmake/Tests.cmake; --timeout is a
         # belt-and-suspenders cap so a hung unit_tests.exe cannot burn the
-        # full job budget (seen on windows-11-arm with LLVM libomp+/MT).
+        # full job budget.
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
@@ -891,7 +888,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure*
           sudo apt-get update
-          sudo apt-get install -y build-essential libomp-dev python3 python3-pip python3-venv
+          sudo apt-get install -y build-essential python3 python3-pip python3-venv
 
       - name: Install CMake (pip v4.2.0)
         run: |

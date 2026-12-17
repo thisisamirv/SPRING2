@@ -1020,11 +1020,6 @@ int bsc_bwt_decode(unsigned char *data, int length, int primary_index,
 #include <memory>
 #include <utility>
 
-#if defined(LIBBSC_OPENMP) && !defined(LIBSAIS_OPENMP)
-#error                                                                         \
-    "LIBBSC_OPENMP requires LIBSAIS_OPENMP to be defined. Please define LIBSAIS_OPENMP and enable OpenMP support for libsais."
-#endif
-
 namespace {
 
 auto sampling_stride(int length) -> int {
@@ -1036,26 +1031,6 @@ auto sampling_stride(int length) -> int {
   bits |= bits >> 16U;
   return static_cast<int>((bits >> 1U) + 1U);
 }
-
-#ifdef LIBBSC_OPENMP
-auto thread_count(int features) -> int {
-  if ((static_cast<unsigned int>(features) &
-       static_cast<unsigned int>(LIBBSC_FEATURE_MULTITHREADING)) == 0U) {
-    return 1;
-  }
-  const int threads = omp_get_max_threads() / omp_get_num_threads();
-  return threads < 1 ? 1 : (threads > 8 ? 8 : threads);
-}
-
-auto decode_thread_count(int features) -> int {
-  if ((static_cast<unsigned int>(features) &
-       static_cast<unsigned int>(LIBBSC_FEATURE_MULTITHREADING)) == 0U) {
-    return 1;
-  }
-  const int threads = omp_get_max_threads() / omp_get_num_threads();
-  return threads > 1 ? threads : 1;
-}
-#endif
 
 } // namespace
 
@@ -1081,15 +1056,9 @@ auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
       std::array<int, 256> indexes{};
       const int stride = sampling_stride(length);
 
-#ifdef LIBBSC_OPENMP
-      index =
-          libsais_bwt_aux_omp(data, data, workspace.get(), length, 0, nullptr,
-                              stride, indexes.data(), thread_count(features));
-#else
       (void)features;
       index = libsais_bwt_aux(data, data, workspace.get(), length, 0, nullptr,
                               stride, indexes.data());
-#endif
 
       if (index == 0) {
         *index_count = static_cast<unsigned char>((length - 1) / stride);
@@ -1100,13 +1069,8 @@ auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
         }
       }
     } else {
-#ifdef LIBBSC_OPENMP
-      index = libsais_bwt_omp(data, data, workspace.get(), length, 0, nullptr,
-                              thread_count(features));
-#else
       (void)features;
       index = libsais_bwt(data, data, workspace.get(), length, 0, nullptr);
-#endif
     }
 
     switch (index) {
@@ -1149,25 +1113,13 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
             *std::next(sample_indexes, sample) + 1;
       }
 
-#ifdef LIBBSC_OPENMP
-      primary_index = libsais_unbwt_aux_omp(data, data, workspace.get(), length,
-                                            nullptr, stride, indexes.data(),
-                                            decode_thread_count(features));
-#else
       (void)features;
       primary_index = libsais_unbwt_aux(data, data, workspace.get(), length,
                                         nullptr, stride, indexes.data());
-#endif
     } else {
-#ifdef LIBBSC_OPENMP
-      primary_index =
-          libsais_unbwt_omp(data, data, workspace.get(), length, nullptr,
-                            primary_index, decode_thread_count(features));
-#else
       (void)features;
       primary_index = libsais_unbwt(data, data, workspace.get(), length,
                                     nullptr, primary_index);
-#endif
     }
 
     switch (primary_index) {
@@ -1485,101 +1437,6 @@ auto bsc_coder_compress_serial(const unsigned char *input,
   return outputPtr;
 }
 
-#ifdef LIBBSC_OPENMP
-
-int bsc_coder_compress_parallel(const unsigned char *input,
-                                unsigned char *output, int n, int coder) {
-  if (unsigned char *buffer = static_cast<unsigned char *>(
-          bsc_malloc(static_cast<std::size_t>(n) * sizeof(unsigned char)))) {
-    std::array<int, ALPHABET_SIZE> compressionResult{};
-    std::array<int, ALPHABET_SIZE> compressedStart{};
-    std::array<int, ALPHABET_SIZE> compressedSize{};
-
-    int nBlocks = bsc_coder_num_blocks(n);
-    int result = LIBBSC_NO_ERROR;
-
-    int numThreads = omp_get_max_threads() / omp_get_num_threads();
-    if (numThreads > nBlocks)
-      numThreads = nBlocks;
-
-    *output = static_cast<unsigned char>(nBlocks);
-#pragma omp parallel num_threads(numThreads) if (numThreads > 1)
-    {
-      if (omp_get_num_threads() == 1) {
-        result = bsc_coder_compress_serial(input, output, n, coder);
-      } else {
-#pragma omp single
-        {
-          bsc_coder_split_blocks(input, n, nBlocks, compressedStart.data(),
-                                 compressedSize.data());
-        }
-
-#pragma omp for ordered schedule(dynamic, 1)
-        for (int blockId = 0; blockId < nBlocks; ++blockId) {
-          int blockStart =
-              compressedStart.at(static_cast<std::size_t>(blockId));
-          int blockSize = compressedSize.at(static_cast<std::size_t>(blockId));
-          int outputPtr = 1 + 8 * nBlocks;
-
-          compressionResult.at(static_cast<std::size_t>(blockId)) =
-              bsc_coder_encode_block(
-                  std::next(input, blockStart), std::next(buffer, blockStart),
-                  BlockSizes{.input_size = blockSize, .output_size = blockSize},
-                  coder);
-          if (compressionResult.at(static_cast<std::size_t>(blockId)) <
-              LIBBSC_NO_ERROR) {
-            compressionResult.at(static_cast<std::size_t>(blockId)) = blockSize;
-          }
-
-          const std::size_t table_offset =
-              1U + 8U * static_cast<std::size_t>(blockId);
-          std::memcpy(
-              std::next(output, static_cast<std::ptrdiff_t>(table_offset)),
-              &blockSize, sizeof(int));
-          std::memcpy(
-              std::next(output, static_cast<std::ptrdiff_t>(table_offset + 4U)),
-              &compressionResult.at(static_cast<std::size_t>(blockId)),
-              sizeof(int));
-
-#pragma omp ordered
-          {
-            for (int p = 0; p < blockId; ++p) {
-              outputPtr += compressionResult.at(static_cast<std::size_t>(p));
-            }
-          }
-
-          const int compressed_size =
-              compressionResult.at(static_cast<std::size_t>(blockId));
-          if (outputPtr + compressed_size < n) {
-            if (compressed_size != blockSize) {
-              std::memcpy(std::next(output, outputPtr),
-                          std::next(buffer, blockStart),
-                          static_cast<std::size_t>(compressed_size));
-            } else {
-              std::memcpy(std::next(output, outputPtr),
-                          std::next(input, blockStart),
-                          static_cast<std::size_t>(compressed_size));
-            }
-          }
-
-          if (blockId == nBlocks - 1) {
-            result = outputPtr + compressed_size;
-            if (result >= n)
-              result = LIBBSC_NOT_COMPRESSIBLE;
-          }
-        }
-      }
-    }
-
-    bsc_free(buffer);
-
-    return result;
-  }
-  return LIBBSC_NOT_ENOUGH_MEMORY;
-}
-
-#endif
-
 } // namespace
 
 auto bsc_coder_compress(const unsigned char *input, unsigned char *output,
@@ -1588,17 +1445,7 @@ auto bsc_coder_compress(const unsigned char *input, unsigned char *output,
     return LIBBSC_BAD_PARAMETER;
   }
 
-#ifdef LIBBSC_OPENMP
-
-  if ((bsc_coder_num_blocks(length) != 1) &&
-      (features & LIBBSC_FEATURE_MULTITHREADING)) {
-    return bsc_coder_compress_parallel(input, output, length, coder);
-  }
-
-#endif
-#ifndef LIBBSC_OPENMP
   (void)features;
-#endif
 
   return bsc_coder_compress_serial(input, output, length, coder);
 }
@@ -1629,65 +1476,7 @@ auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
 
   std::array<int, ALPHABET_SIZE> decompressionResult{};
 
-#ifdef LIBBSC_OPENMP
-
-  int numThreads = omp_get_max_threads() / omp_get_num_threads();
-  if (numThreads > nBlocks)
-    numThreads = nBlocks;
-
-  if ((numThreads > 1) && (features & LIBBSC_FEATURE_MULTITHREADING)) {
-#pragma omp parallel for schedule(dynamic, 1) num_threads(numThreads)
-    for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      std::size_t inputPtr = 0;
-      int inputSize;
-      std::size_t outputPtr = 0;
-      int outputSize;
-
-      inputPtr += 1U + 8U * static_cast<std::size_t>(nBlocks);
-
-      for (int p = 0; p < blockId; ++p) {
-        const std::size_t table_offset = 1U + 8U * static_cast<std::size_t>(p);
-        std::memcpy(
-            &inputSize,
-            std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
-            sizeof(int));
-        std::memcpy(&outputSize,
-                    std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
-                    sizeof(int));
-
-        inputPtr += static_cast<std::size_t>(inputSize);
-        outputPtr += static_cast<std::size_t>(outputSize);
-      }
-
-      const std::size_t table_offset =
-          1U + 8U * static_cast<std::size_t>(blockId);
-      std::memcpy(
-          &inputSize,
-          std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
-          sizeof(int));
-      std::memcpy(&outputSize,
-                  std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
-                  sizeof(int));
-
-      if (inputSize != outputSize) {
-        decompressionResult.at(static_cast<std::size_t>(blockId)) =
-            bsc_coder_decode_block(
-                std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
-                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
-                coder);
-      } else {
-        decompressionResult.at(static_cast<std::size_t>(blockId)) = inputSize;
-        std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
-                    std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
-                    static_cast<std::size_t>(inputSize));
-      }
-    }
-  } else
-
-#endif
-#ifndef LIBBSC_OPENMP
-    (void)features;
-#endif
+  (void)features;
 
   {
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
@@ -4010,89 +3799,12 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
   return outputPtr;
 }
 
-#ifdef LIBBSC_OPENMP
-
-int bsc_lzp_compress_parallel(const unsigned char *input, unsigned char *output,
-                              int n, int hashSize, int minLen) {
-  if (unsigned char *buffer =
-          static_cast<unsigned char *>(bsc_malloc(n * sizeof(unsigned char)))) {
-    int compressionResult[ALPHABET_SIZE];
-
-    int nBlocks = bsc_lzp_num_blocks(n);
-    int result = LIBBSC_NO_ERROR;
-    int chunkSize = n / nBlocks;
-
-    int numThreads = omp_get_max_threads() / omp_get_num_threads();
-    if (numThreads > nBlocks)
-      numThreads = nBlocks;
-
-    output[0] = nBlocks;
-#pragma omp parallel num_threads(numThreads) if (numThreads > 1)
-    {
-      if (omp_get_num_threads() == 1) {
-        result = bsc_lzp_compress_serial(
-            input, output, n, {.hashSize = hashSize, .minLen = minLen});
-      } else {
-#pragma omp for ordered schedule(dynamic, 1)
-        for (int blockId = 0; blockId < nBlocks; ++blockId) {
-          int blockStart = blockId * chunkSize;
-          int blockSize = blockId != nBlocks - 1 ? chunkSize : n - blockStart;
-          int outputPtr = 1 + 8 * nBlocks;
-
-          compressionResult[blockId] = bsc_lzp_encode_block(
-              input + blockStart, input + blockStart + blockSize,
-              buffer + blockStart, buffer + blockStart + blockSize, hashSize,
-              minLen);
-          if (compressionResult[blockId] < LIBBSC_NO_ERROR)
-            compressionResult[blockId] = blockSize;
-
-          memcpy(output + 1 + 8 * blockId + 0, &blockSize, sizeof(int));
-          memcpy(output + 1 + 8 * blockId + 4, &compressionResult[blockId],
-                 sizeof(int));
-
-#pragma omp ordered
-          {
-            for (int p = 0; p < blockId; ++p) {
-              outputPtr += compressionResult[p];
-            }
-          }
-
-          if (outputPtr + compressionResult[blockId] < n) {
-            if (compressionResult[blockId] != blockSize) {
-              memcpy(output + outputPtr, buffer + blockStart,
-                     compressionResult[blockId]);
-            } else {
-              memcpy(output + outputPtr, input + blockStart,
-                     compressionResult[blockId]);
-            }
-          }
-
-          if (blockId == nBlocks - 1) {
-            result = outputPtr + compressionResult[blockId];
-            if (result >= n)
-              result = LIBBSC_NOT_COMPRESSIBLE;
-          }
-        }
-      }
-    }
-
-    bsc_free(buffer);
-
-    return result;
-  }
-  return LIBBSC_NOT_ENOUGH_MEMORY;
-}
-
-#endif
-
 auto bsc_lzp_decompress_internal(const unsigned char *input,
                                  unsigned char *output, int length,
                                  LzpParameters parameters, int features)
     -> int {
   const auto [hashSize, minLen] = parameters;
-#ifndef LIBBSC_OPENMP
   static_cast<void>(features);
-#endif
   const std::span<const unsigned char> inputBytes(input,
                                                   static_cast<size_t>(length));
   int const nBlocks = inputBytes.front();
@@ -4104,46 +3816,6 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
   }
 
   std::array<int, ALPHABET_SIZE> decompressionResult{};
-
-#ifdef LIBBSC_OPENMP
-
-  int numThreads = omp_get_max_threads() / omp_get_num_threads();
-  if (numThreads > nBlocks)
-    numThreads = nBlocks;
-
-  if ((numThreads > 1) && (features & LIBBSC_FEATURE_MULTITHREADING)) {
-#pragma omp parallel for schedule(dynamic, 1) num_threads(numThreads)
-    for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      int inputPtr = 0;
-      int inputSize;
-      int outputPtr = 0;
-      int outputSize;
-
-      inputPtr += 1 + 8 * nBlocks;
-
-      for (int p = 0; p < blockId; ++p) {
-        memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
-        memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
-
-        inputPtr += inputSize;
-        outputPtr += outputSize;
-      }
-
-      memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
-      memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
-
-      if (inputSize != outputSize) {
-        decompressionResult.at(static_cast<size_t>(blockId)) =
-            bsc_lzp_decode_block(input + inputPtr, input + inputPtr + inputSize,
-                                 hashSize, output + outputPtr, minLen);
-      } else {
-        decompressionResult.at(static_cast<size_t>(blockId)) = inputSize;
-        memcpy(output + outputPtr, input + inputPtr, inputSize);
-      }
-    }
-  } else
-
-#endif
 
   {
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
@@ -4200,18 +3872,7 @@ auto bsc_lzp_compress_internal(const unsigned char *input,
                                unsigned char *output, int length,
                                LzpParameters parameters, int features) -> int {
   const auto [hashSize, minLen] = parameters;
-#ifndef LIBBSC_OPENMP
   static_cast<void>(features);
-#endif
-
-#ifdef LIBBSC_OPENMP
-
-  if ((bsc_lzp_num_blocks(length) != 1) &&
-      (features & LIBBSC_FEATURE_MULTITHREADING)) {
-    return bsc_lzp_compress_parallel(input, output, length, hashSize, minLen);
-  }
-
-#endif
 
   return bsc_lzp_compress_serial(input, output, length,
                                  {.hashSize = hashSize, .minLen = minLen});
@@ -4529,13 +4190,6 @@ auto span_element(std::span<T> values, std::size_t index) -> T & {
   return *std::next(values.begin(), static_cast<std::ptrdiff_t>(index));
 }
 
-#ifdef LIBBSC_OPENMP
-auto use_multithreading(int features) -> bool {
-  return (static_cast<unsigned>(features) &
-          static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING)) != 0U;
-}
-#endif
-
 } // namespace
 
 auto bsc_reverse_block(unsigned char *data_buffer, int length,
@@ -4546,20 +4200,7 @@ auto bsc_reverse_block(unsigned char *data_buffer, int length,
   const std::span<unsigned char> bytes(data_buffer,
                                        static_cast<std::size_t>(length));
 
-#ifdef LIBBSC_OPENMP
-
-  if (use_multithreading(features)) {
-#pragma omp parallel for
-    for (int i = 0; i < length / 2; ++i) {
-      const auto left = std::next(bytes.begin(), i);
-      const auto right = std::next(bytes.begin(), length - 1 - i);
-      std::ranges::iter_swap(left, right);
-    }
-  } else
-
-#else
   (void)features;
-#endif
 
   {
     for (int left = 0, right = length - 1; left < right; ++left, --right) {
@@ -4606,18 +4247,7 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
       }
     };
 
-#ifdef LIBBSC_OPENMP
-
-    if (use_multithreading(features)) {
-#pragma omp parallel for
-      for (int row = 0; row < chunk; ++row) {
-        reorder_record(row);
-      }
-    } else
-
-#else
     (void)features;
-#endif
 
     {
       for (int row = 0; row < chunk; ++row) {

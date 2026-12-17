@@ -198,11 +198,6 @@ See also the bsc and libbsc web site:
 #endif
 #endif
 
-#if defined(_OPENMP) && defined(LIBBSC_OPENMP_SUPPORT)
-#include <omp.h>
-#define LIBBSC_OPENMP
-#endif
-
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
 #if defined(_MSC_VER)
 #include <intrin.h>

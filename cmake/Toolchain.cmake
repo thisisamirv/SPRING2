@@ -27,14 +27,14 @@ if(MSVC)
         # Multi-config generators (Visual Studio): must use a genex so Debug
         # configs actually get MultiThreadedDLLDebug.
         if(CMAKE_CONFIGURATION_TYPES)
-            set(_spring_llvm_omp_crt "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
+            set(_spring_dynamic_crt "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
         elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_spring_llvm_omp_crt "MultiThreadedDLLDebug")
+            set(_spring_dynamic_crt "MultiThreadedDLLDebug")
         else()
-            set(_spring_llvm_omp_crt "MultiThreadedDLL")
+            set(_spring_dynamic_crt "MultiThreadedDLL")
         endif()
         set(CMAKE_MSVC_RUNTIME_LIBRARY
-            "${_spring_llvm_omp_crt}"
+            "${_spring_dynamic_crt}"
             CACHE STRING
             "MSVC runtime library"
             FORCE

@@ -198,7 +198,7 @@ def run_assay_suite() -> None:
         assay_mode = (
             sample["expected"] if sample["expected"] == "sc-bisulfite" else "auto"
         )
-        # Size comparison must be single-threaded: multi-thread OpenMP
+        # Size comparison must be single-threaded: multi-thread
         # reorder/encode is nondeterministic and can swing archive size by
         # ~0.5% independent of assay mode (false domain gain/loss).
         compare_threads = "1"
