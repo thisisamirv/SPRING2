@@ -30,14 +30,6 @@ See also the bsc and libbsc web site:
 #ifndef _LIBBSC_LIBBSC_H
 #define _LIBBSC_LIBBSC_H
 
-/* SPRING2: Sort Transform removed; keep in-header for clangd/build parity. */
-#ifndef LIBBSC_NO_SORT_TRANSFORM
-#define LIBBSC_NO_SORT_TRANSFORM
-#endif
-
-#define LIBBSC_VERSION_MAJOR 3
-#define LIBBSC_VERSION_MINOR 3
-#define LIBBSC_VERSION_PATCH 12
 #define LIBBSC_VERSION_STRING "3.3.12"
 
 #include <stddef.h>
@@ -46,68 +38,38 @@ See also the bsc and libbsc web site:
 #define LIBBSC_BAD_PARAMETER -1
 #define LIBBSC_NOT_ENOUGH_MEMORY -2
 #define LIBBSC_NOT_COMPRESSIBLE -3
-#define LIBBSC_NOT_SUPPORTED -4
 #define LIBBSC_UNEXPECTED_EOB -5
 #define LIBBSC_DATA_CORRUPT -6
 
-#define LIBBSC_BLOCKSORTER_NONE 0
 #define LIBBSC_BLOCKSORTER_BWT 1
 
-#define LIBBSC_CODER_NONE 0
 #define LIBBSC_CODER_QLFC_STATIC 1
 
-#define LIBBSC_FEATURE_NONE 0
 #define LIBBSC_FEATURE_FASTMODE 1
 #define LIBBSC_FEATURE_MULTITHREADING 2
 
-#define LIBBSC_DEFAULT_LZPHASHSIZE 15
-#define LIBBSC_DEFAULT_LZPMINLEN 72
-#define LIBBSC_DEFAULT_BLOCKSORTER LIBBSC_BLOCKSORTER_BWT
-#define LIBBSC_DEFAULT_CODER LIBBSC_CODER_QLFC_STATIC
-#define LIBBSC_DEFAULT_FEATURES                                                \
-  LIBBSC_FEATURE_FASTMODE | LIBBSC_FEATURE_MULTITHREADING
-
 #define LIBBSC_HEADER_SIZE 28
-
-#ifndef LIBBSC_API
-#ifdef _WIN32
-#ifdef LIBBSC_SHARED
-#ifdef LIBBSC_EXPORTS
-#define LIBBSC_API __declspec(dllexport)
-#else
-#define LIBBSC_API __declspec(dllimport)
-#endif
-#else
-#define LIBBSC_API
-#endif
-#else
-#define LIBBSC_API
-#endif
-#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-LIBBSC_API int bsc_init(int features);
+int bsc_init(int features);
 
-LIBBSC_API int bsc_init_full(int features, void *(*malloc)(size_t size),
-                             void *(*zero_malloc)(size_t size),
-                             void (*free)(void *address));
+/* Compression supports LZP disabled (0, 0) or hash size 16/minimum length 128.
+   Decompression retains support for legacy LZP parameters. */
+int bsc_compress(const unsigned char *input, unsigned char *output, int length,
+                 int lzpHashSize, int lzpMinLen, int blockSorter, int coder,
+                 int features);
 
-LIBBSC_API int bsc_compress(const unsigned char *input, unsigned char *output,
-                            int length, int lzpHashSize, int lzpMinLen,
-                            int blockSorter, int coder, int features);
+int bsc_store(const unsigned char *input, unsigned char *output, int length,
+              int features);
 
-LIBBSC_API int bsc_store(const unsigned char *input, unsigned char *output,
-                         int length, int features);
+int bsc_block_info(const unsigned char *blockHeader, int headerSize,
+                   int *pBlockSize, int *pDataSize, int features);
 
-LIBBSC_API int bsc_block_info(const unsigned char *blockHeader, int headerSize,
-                              int *pBlockSize, int *pDataSize, int features);
-
-LIBBSC_API int bsc_decompress(const unsigned char *input, int inputSize,
-                              unsigned char *output, int outputSize,
-                              int features);
+int bsc_decompress(const unsigned char *input, int inputSize,
+                   unsigned char *output, int outputSize, int features);
 
 #ifdef __cplusplus
 }
@@ -228,12 +190,6 @@ See also the bsc and libbsc web site:
 #define NOINLINE
 #endif
 
-#if defined(_MSC_VER)
-#define ALIGNED(x) __declspec(align(x))
-#elif defined(__GNUC__)
-#define ALIGNED(x) __attribute__((aligned(x)))
-#endif
-
 #if defined(__GNUC__) || defined(__clang__) || defined(__CUDACC__)
 #define RESTRICT __restrict__
 #elif defined(_MSC_VER) || defined(__INTEL_COMPILER)
@@ -287,37 +243,15 @@ bsc_bit_scan_forward64(unsigned long long x) {
 #endif
 #endif
 
-#ifndef LIBBSC_API
-#ifdef _WIN32
-#ifdef LIBBSC_SHARED
-#ifdef LIBBSC_EXPORTS
-#define LIBBSC_API __declspec(dllexport)
-#else
-#define LIBBSC_API __declspec(dllimport)
-#endif
-#else
-#define LIBBSC_API
-#endif
-#else
-#define LIBBSC_API
-#endif
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-int bsc_platform_init(int features, void *(*malloc)(size_t size),
-                      void *(*zero_malloc)(size_t size),
-                      void (*free)(void *address));
+void *bsc_malloc(size_t size);
 
-LIBBSC_API void *bsc_malloc(size_t size);
+void *bsc_zero_malloc(size_t size);
 
-LIBBSC_API void *bsc_zero_malloc(size_t size);
-
-LIBBSC_API void bsc_free(void *address);
-
-LIBBSC_API int bsc_get_cpu_features(void);
+void bsc_free(void *address);
 
 #ifdef __cplusplus
 }
@@ -360,31 +294,14 @@ See also the bsc and libbsc web site:
 #define LIBBSC_CONTEXTS_FOLLOWING 1
 #define LIBBSC_CONTEXTS_PRECEDING 2
 
-#ifndef LIBBSC_API
-#ifdef _WIN32
-#ifdef LIBBSC_SHARED
-#ifdef LIBBSC_EXPORTS
-#define LIBBSC_API __declspec(dllexport)
-#else
-#define LIBBSC_API __declspec(dllimport)
-#endif
-#else
-#define LIBBSC_API
-#endif
-#else
-#define LIBBSC_API
-#endif
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-LIBBSC_API int bsc_reverse_block(unsigned char *data_buffer, int length,
-                                 int features);
+int bsc_reverse_block(unsigned char *data_buffer, int length, int features);
 
-LIBBSC_API int bsc_reorder_reverse(unsigned char *data_buffer, int length,
-                                   int record_size, int features);
+int bsc_reorder_reverse(unsigned char *data_buffer, int length, int record_size,
+                        int features);
 
 #ifdef __cplusplus
 }

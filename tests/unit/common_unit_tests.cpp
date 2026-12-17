@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <libbsc.h>
 #include <libdeflate.h>
 #include <libsais.h>
 #include <sstream>
@@ -238,6 +239,24 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   REQUIRE_FALSE(compressed.empty());
   const std::vector<char> restored = bsc_decompress_bytes(compressed);
   CHECK(restored == input);
+}
+
+TEST_CASE("libbsc rejects unused LZP compression settings") {
+  const std::array<std::array<int, 2>, 5> settings{
+      {{15, 72}, {16, 4}, {16, 16}, {17, 128}, {0, 128}}};
+  std::array<unsigned char, 256> input{};
+  std::array<unsigned char, 256 + LIBBSC_HEADER_SIZE> output{};
+  for (const auto &setting : settings) {
+    for (const bool inplace : {false, true}) {
+      INFO("hash size ", setting.at(0), ", minimum length ", setting.at(1),
+           ", in-place ", inplace);
+      CHECK(::bsc_compress(input.data(), inplace ? input.data() : output.data(),
+                           static_cast<int>(input.size()), setting.at(0),
+                           setting.at(1), LIBBSC_BLOCKSORTER_BWT,
+                           LIBBSC_CODER_QLFC_STATIC,
+                           LIBBSC_FEATURE_FASTMODE) == LIBBSC_BAD_PARAMETER);
+    }
+  }
 }
 
 TEST_CASE("libsais BWT variants preserve binary data and frequencies") {

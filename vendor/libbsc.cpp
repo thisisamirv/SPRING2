@@ -100,44 +100,6 @@ unsigned int bsc_adler32(const unsigned char *input, int length, int features);
 constexpr unsigned long BASE = 65521UL;
 constexpr int NMAX = 5504;
 
-#ifdef LIBBSC_DYNAMIC_CPU_DISPATCH
-unsigned int bsc_adler32(const unsigned char *T, int n, int features);
-unsigned int bsc_adler32_avx2(const unsigned char *T, int n, int features);
-unsigned int bsc_adler32_avx(const unsigned char *T, int n, int features);
-unsigned int bsc_adler32_ssse3(const unsigned char *T, int n, int features);
-unsigned int bsc_adler32_sse2(const unsigned char *T, int n, int features);
-
-#if LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_SSE2
-unsigned int bsc_adler32(const unsigned char *T, int n, int features) {
-  if (bsc_get_cpu_features() >= LIBBSC_CPU_FEATURE_AVX2) {
-    return bsc_adler32_avx2(T, n, features);
-  }
-  if (bsc_get_cpu_features() >= LIBBSC_CPU_FEATURE_AVX) {
-    return bsc_adler32_avx(T, n, features);
-  }
-  if (bsc_get_cpu_features() >= LIBBSC_CPU_FEATURE_SSSE3) {
-    return bsc_adler32_ssse3(T, n, features);
-  }
-
-  return bsc_adler32_sse2(T, n, features);
-}
-#endif
-
-#if LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_AVX2
-#define ADLER32_FUNCTION_NAME bsc_adler32_avx2
-#elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_AVX
-#define ADLER32_FUNCTION_NAME bsc_adler32_avx
-#elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_SSSE3
-#define ADLER32_FUNCTION_NAME bsc_adler32_ssse3
-#elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_SSE2
-#define ADLER32_FUNCTION_NAME bsc_adler32_sse2
-#endif
-#else
-#define ADLER32_FUNCTION_NAME bsc_adler32
-#endif
-
-#ifdef ADLER32_FUNCTION_NAME
-
 namespace {
 
 inline void adler32_update(std::span<const unsigned char> bytes,
@@ -169,8 +131,8 @@ inline auto make_uint16x4(std::uint16_t w0, std::uint16_t w1, std::uint16_t w2,
 
 } // namespace
 
-auto ADLER32_FUNCTION_NAME(const unsigned char *input, int length,
-                           int /*features*/) -> unsigned int {
+auto bsc_adler32(const unsigned char *input, int length, int /*features*/)
+    -> unsigned int {
   unsigned int sum1 = 1;
   unsigned int sum2 = 0;
 
@@ -352,8 +314,6 @@ auto ADLER32_FUNCTION_NAME(const unsigned char *input, int length,
 
   return sum1 | (sum2 << 16U);
 }
-
-#endif
 
 /* End adler32.cpp */
 
@@ -994,8 +954,6 @@ See also the bsc and libbsc web site:
 extern "C" {
 #endif
 
-int bsc_bwt_init(int features);
-
 int bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
                    int *sample_indexes, int features);
 
@@ -1033,11 +991,6 @@ auto sampling_stride(int length) -> int {
 }
 
 } // namespace
-
-auto bsc_bwt_init(int features) -> int {
-  (void)features;
-  return LIBBSC_NO_ERROR;
-}
 
 auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
                     int *sample_indexes, int features) -> int {
@@ -1571,9 +1524,6 @@ See also the bsc and libbsc web site:
 
 --*/
 
-
-
-
 /* Begin lzp.h */
 
 /*--
@@ -1667,27 +1617,7 @@ auto verify_data_checksum(const unsigned char *data, int size,
 
 } // namespace
 
-auto bsc_init_full(int features, void *(*malloc)(size_t size),
-                   void *(*zero_malloc)(size_t size),
-                   void (*free)(void *address)) -> int {
-  int result = LIBBSC_NO_ERROR;
-
-  if (result == LIBBSC_NO_ERROR) {
-    result = bsc_platform_init(features, malloc, zero_malloc, free);
-  }
-  if (result == LIBBSC_NO_ERROR) {
-    result = bsc_coder_init(features);
-  }
-  if (result == LIBBSC_NO_ERROR) {
-    result = bsc_bwt_init(features);
-  }
-
-  return result;
-}
-
-auto bsc_init(int features) -> int {
-  return bsc_init_full(features, nullptr, nullptr, nullptr);
-}
+auto bsc_init(int features) -> int { return bsc_coder_init(features); }
 
 auto bsc_store(const unsigned char *input, unsigned char *output, int length,
                int features) -> int {
@@ -1749,10 +1679,7 @@ auto bsc_compress_inplace(unsigned char *data,
   }
 
   if (lzp_min_length != 0 || lzp_hash_size != 0) {
-    if (lzp_min_length < 4 || lzp_min_length > 255) {
-      return LIBBSC_BAD_PARAMETER;
-    }
-    if (lzp_hash_size < 10 || lzp_hash_size > 28) {
+    if (lzp_min_length != 128 || lzp_hash_size != 16) {
       return LIBBSC_BAD_PARAMETER;
     }
     mode += static_cast<int>(static_cast<unsigned int>(lzp_min_length) << 8U);
@@ -1891,10 +1818,7 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
   }
 
   if (lzpMinLen != 0 || lzpHashSize != 0) {
-    if (lzpMinLen < 4 || lzpMinLen > 255) {
-      return LIBBSC_BAD_PARAMETER;
-    }
-    if (lzpHashSize < 10 || lzpHashSize > 28) {
+    if (lzpMinLen != 128 || lzpHashSize != 16) {
       return LIBBSC_BAD_PARAMETER;
     }
     mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen) << 8U);
@@ -2314,7 +2238,6 @@ See also the bsc and libbsc web site:
 
 --*/
 
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -2488,548 +2411,11 @@ INLINE auto bsc_lzp_num_blocks(int length) -> int {
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
 
 template <class T>
-auto bsc_lzp_encode_small(const unsigned char *RESTRICT inputPtr,
-                          const unsigned char *inputEndPtr,
-                          unsigned char *RESTRICT outputPtr,
-                          unsigned char *outputEndPtr, std::span<int> lookup,
-                          unsigned int mask) -> int {
-  const std::span<const unsigned char> inputBytes(
-      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
-  const std::span<unsigned char> outputBytes(
-      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
-  auto input = inputBytes.begin();
-  const auto inputStart = input;
-  const auto inputEnd = inputBytes.end();
-  auto output = outputBytes.begin();
-  const auto outputStart = output;
-  const auto outputEnd = outputBytes.end();
-  const auto inputMinLenEnd = inputEnd - sizeof(T) - 32;
-
-  const auto outputEOB = outputEnd - 8;
-
-  for (int i = 0; i < 4; ++i) {
-    *output++ = *input++;
-  }
-
-  {
-    while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
-      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
-      next8 = bsc_byteswap_uint64(next8);
-
-      int value = 0;
-      int matchOffset = 0;
-      MatchKind matchKind = MatchKind::none;
-      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-      for (unsigned int probe = 0; probe < 4; ++probe) {
-        const auto probeOffset = static_cast<int>(probe);
-        const auto index =
-            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
-        value = lookup_entry(lookup, index);
-        lookup_entry(lookup, index) =
-            static_cast<int>(input - inputStart + probeOffset);
-        if (value > 0 && (load_input<T>(inputBytes, input, probeOffset) ==
-                          load_input<T>(inputBytes, inputStart, value))) {
-          matchOffset = probeOffset;
-          matchKind = MatchKind::good;
-          break;
-        }
-        if (value > 0 &&
-            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                LIBBSC_LZP_MATCH_FLAG) {
-          matchOffset = probeOffset + 1;
-          matchKind = MatchKind::bad;
-          break;
-        }
-      }
-
-      if (matchKind == MatchKind::none) {
-        input += 4;
-        output += 4;
-        continue;
-      }
-      input += matchOffset;
-      output += matchOffset;
-      if (matchKind == MatchKind::bad) {
-        *output++ = 255;
-        continue;
-      }
-
-      {
-        const auto reference = inputStart + value;
-
-        long long len = sizeof(T);
-
-        for (; input + len < inputMinLenEnd;
-             len += sizeof(unsigned long long)) {
-          const auto difference =
-              load_input<unsigned long long>(inputBytes, input, len) ^
-              load_input<unsigned long long>(inputBytes, reference, len);
-          if (difference != 0) {
-            len += bsc_bit_scan_forward64(difference) / 8;
-            break;
-          }
-        }
-
-        input += len;
-        len -= sizeof(T);
-
-        *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= kLengthChunk) {
-          len -= kLengthChunk;
-          *output++ = kLengthChunk;
-          if (output >= outputEOB) {
-            break;
-          }
-        }
-        *output++ = static_cast<unsigned char>(len);
-
-        continue;
-      }
-    }
-  }
-
-  {
-    unsigned int context = context_before(input);
-
-    while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
-      int const value = lookup_entry(lookup, index);
-      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
-
-      unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
-      if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
-      }
-    }
-  }
-
-  return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : static_cast<int>(output - outputStart);
-}
-
-template <class T>
-auto bsc_lzp_encode_small2x(const unsigned char *RESTRICT inputPtr,
-                            const unsigned char *inputEndPtr,
-                            unsigned char *RESTRICT outputPtr,
-                            unsigned char *outputEndPtr, std::span<int> lookup,
-                            unsigned int mask) -> int {
-  const std::span<const unsigned char> inputBytes(
-      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
-  const std::span<unsigned char> outputBytes(
-      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
-  auto input = inputBytes.begin();
-  const auto inputStart = input;
-  const auto inputEnd = inputBytes.end();
-  auto output = outputBytes.begin();
-  const auto outputStart = output;
-  const auto outputEnd = outputBytes.end();
-  const auto guardSize = std::min(inputBytes.size(), (2 * sizeof(T)) + 32);
-  const auto inputMinLenEnd = inputEnd - static_cast<std::ptrdiff_t>(guardSize);
-
-  const auto outputEOB = outputEnd - 8;
-
-  for (int i = 0; i < 4; ++i) {
-    *output++ = *input++;
-  }
-
-  {
-    while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
-      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
-      next8 = bsc_byteswap_uint64(next8);
-
-      int value = 0;
-      int matchOffset = 0;
-      MatchKind matchKind = MatchKind::none;
-      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-      for (unsigned int probe = 0; probe < 4; ++probe) {
-        const auto probeOffset = static_cast<int>(probe);
-        const auto index =
-            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
-        value = lookup_entry(lookup, index);
-        lookup_entry(lookup, index) =
-            static_cast<int>(input - inputStart + probeOffset);
-        if (value > 0 && (load_input<T>(inputBytes, input,
-                                        static_cast<std::ptrdiff_t>(sizeof(T)) +
-                                            probeOffset) ==
-                              load_input<T>(inputBytes, inputStart,
-                                            value + static_cast<std::ptrdiff_t>(
-                                                        sizeof(T))) &&
-                          load_input<T>(inputBytes, input, probeOffset) ==
-                              load_input<T>(inputBytes, inputStart, value))) {
-          matchOffset = probeOffset;
-          matchKind = MatchKind::good;
-          break;
-        }
-        if (value > 0 &&
-            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                LIBBSC_LZP_MATCH_FLAG) {
-          matchOffset = probeOffset + 1;
-          matchKind = MatchKind::bad;
-          break;
-        }
-      }
-
-      if (matchKind == MatchKind::none) {
-        input += 4;
-        output += 4;
-        continue;
-      }
-      input += matchOffset;
-      output += matchOffset;
-      if (matchKind == MatchKind::bad) {
-        *output++ = 255;
-        continue;
-      }
-
-      {
-        const auto reference = inputStart + value;
-
-        long long len = sizeof(T) + sizeof(T);
-
-        for (; input + len < inputMinLenEnd;
-             len += sizeof(unsigned long long)) {
-          const auto difference =
-              load_input<unsigned long long>(inputBytes, input, len) ^
-              load_input<unsigned long long>(inputBytes, reference, len);
-          if (difference != 0) {
-            len += bsc_bit_scan_forward64(difference) / 8;
-            break;
-          }
-        }
-
-        input += len;
-        len -= sizeof(T) + sizeof(T);
-
-        *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= kLengthChunk) {
-          len -= kLengthChunk;
-          *output++ = kLengthChunk;
-          if (output >= outputEOB) {
-            break;
-          }
-        }
-        *output++ = static_cast<unsigned char>(len);
-
-        continue;
-      }
-    }
-  }
-
-  {
-    unsigned int context = context_before(input);
-
-    while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
-      int const value = lookup_entry(lookup, index);
-      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
-
-      unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
-      if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
-      }
-    }
-  }
-
-  return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : static_cast<int>(output - outputStart);
-}
-
-template <class T>
-auto bsc_lzp_encode_medium(const unsigned char *RESTRICT inputPtr,
-                           const unsigned char *inputEndPtr,
-                           unsigned char *RESTRICT outputPtr,
-                           unsigned char *outputEndPtr, unsigned int mask,
-                           std::span<int> lookup, int minLen) -> int {
-  const std::span<const unsigned char> inputBytes(
-      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
-  const std::span<unsigned char> outputBytes(
-      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
-  auto input = inputBytes.begin();
-  const auto inputStart = input;
-  const auto inputEnd = inputBytes.end();
-  auto output = outputBytes.begin();
-  const auto outputStart = output;
-  const auto outputEnd = outputBytes.end();
-  const auto guardSize = std::min(inputBytes.size(), (2 * sizeof(T)) + 32);
-  const auto inputMinLenEnd = inputEnd - static_cast<std::ptrdiff_t>(guardSize);
-
-  const auto outputEOB = outputEnd - 8;
-
-  for (int i = 0; i < 4; ++i) {
-    *output++ = *input++;
-  }
-
-  {
-    while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
-      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
-      next8 = bsc_byteswap_uint64(next8);
-
-      int value = 0;
-      int matchOffset = 0;
-      MatchKind matchKind = MatchKind::none;
-      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-      for (unsigned int probe = 0; probe < 4; ++probe) {
-        const auto probeOffset = static_cast<int>(probe);
-        const auto index =
-            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
-        value = lookup_entry(lookup, index);
-        lookup_entry(lookup, index) =
-            static_cast<int>(input - inputStart + probeOffset);
-        if (value > 0 &&
-            (load_input<T>(inputBytes, input,
-                           minLen - static_cast<std::ptrdiff_t>(sizeof(T)) +
-                               probeOffset) ==
-                 load_input<T>(inputBytes, inputStart,
-                               value + minLen -
-                                   static_cast<std::ptrdiff_t>(sizeof(T))) &&
-             load_input<T>(inputBytes, input, probeOffset) ==
-                 load_input<T>(inputBytes, inputStart, value))) {
-          matchOffset = probeOffset;
-          matchKind = MatchKind::good;
-          break;
-        }
-        if (value > 0 &&
-            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                LIBBSC_LZP_MATCH_FLAG) {
-          matchOffset = probeOffset + 1;
-          matchKind = MatchKind::bad;
-          break;
-        }
-      }
-
-      if (matchKind == MatchKind::none) {
-        input += 4;
-        output += 4;
-        continue;
-      }
-      input += matchOffset;
-      output += matchOffset;
-      if (matchKind == MatchKind::bad) {
-        *output++ = 255;
-        continue;
-      }
-
-      {
-        const auto reference = inputStart + value;
-
-        long long len = minLen;
-
-        for (; input + len < inputMinLenEnd;
-             len += sizeof(unsigned long long)) {
-          const auto difference =
-              load_input<unsigned long long>(inputBytes, input, len) ^
-              load_input<unsigned long long>(inputBytes, reference, len);
-          if (difference != 0) {
-            len += bsc_bit_scan_forward64(difference) / 8;
-            break;
-          }
-        }
-
-        input += len;
-        len -= minLen;
-
-        *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= kLengthChunk) {
-          len -= kLengthChunk;
-          *output++ = kLengthChunk;
-          if (output >= outputEOB) {
-            break;
-          }
-        }
-        *output++ = static_cast<unsigned char>(len);
-
-        continue;
-      }
-    }
-  }
-
-  {
-    unsigned int context = context_before(input);
-
-    while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
-      int const value = lookup_entry(lookup, index);
-      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
-
-      unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
-      if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
-      }
-    }
-  }
-
-  return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : static_cast<int>(output - outputStart);
-}
-
-template <class T>
 auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
                           const unsigned char *inputEndPtr,
                           unsigned char *RESTRICT outputPtr,
                           unsigned char *outputEndPtr, unsigned int mask,
                           std::span<int> lookup, int minLen) -> int {
-  const std::span<const unsigned char> inputBytes(
-      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
-  const std::span<unsigned char> outputBytes(
-      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
-  auto input = inputBytes.begin();
-  const auto inputStart = input;
-  const auto inputEnd = inputBytes.end();
-  auto output = outputBytes.begin();
-  const auto outputStart = output;
-  const auto outputEnd = outputBytes.end();
-  const auto outputEOB = outputEnd - 8;
-  const auto inputMinLenEnd = inputEnd - minLen - 32;
-
-  auto heuristic = input;
-  unsigned long long heuristic_v =
-      (input < inputMinLenEnd) ? load_unaligned<unsigned long long>(heuristic)
-                               : 0;
-
-  for (int i = 0; i < 4; ++i) {
-    *output++ = *input++;
-  }
-
-  {
-    while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
-      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
-      next8 = bsc_byteswap_uint64(next8);
-
-      int value = 0;
-      int matchOffset = 0;
-      MatchKind matchKind = MatchKind::none;
-      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-      for (unsigned int probe = 0; probe < 4; ++probe) {
-        const auto probeOffset = static_cast<int>(probe);
-        const auto index =
-            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
-        value = lookup_entry(lookup, index);
-        lookup_entry(lookup, index) =
-            static_cast<int>(input - inputStart + probeOffset);
-        if (value > 0 &&
-            (load_input<T>(inputBytes, input,
-                           minLen - static_cast<std::ptrdiff_t>(sizeof(T)) +
-                               probeOffset) ==
-                 load_input<T>(inputBytes, inputStart,
-                               value + minLen -
-                                   static_cast<std::ptrdiff_t>(sizeof(T))) &&
-             load_input<T>(inputBytes, input, probeOffset) ==
-                 load_input<T>(inputBytes, inputStart, value))) {
-          matchOffset = probeOffset;
-          matchKind = MatchKind::good;
-          break;
-        }
-        if (value > 0 &&
-            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                LIBBSC_LZP_MATCH_FLAG) {
-          matchOffset = probeOffset + 1;
-          matchKind = MatchKind::bad;
-          break;
-        }
-      }
-
-      if (matchKind == MatchKind::none) {
-        input += 4;
-        output += 4;
-        continue;
-      }
-      input += matchOffset;
-      output += matchOffset;
-      if (matchKind == MatchKind::bad) {
-        *output++ = 255;
-        continue;
-      }
-
-      {
-        const auto reference = inputStart + value;
-
-        if (((heuristic - input) > 0) &&
-            (heuristic_v != load_unaligned<unsigned long long>(
-                                reference + (heuristic - input)))) {
-          emit_unmatched(input, output);
-          continue;
-        }
-
-        long long len = sizeof(T);
-
-        for (; input + len < inputMinLenEnd;
-             len += sizeof(unsigned long long)) {
-          const auto difference =
-              load_input<unsigned long long>(inputBytes, input, len) ^
-              load_input<unsigned long long>(inputBytes, reference, len);
-          if (difference != 0) {
-            len += bsc_bit_scan_forward64(difference) / 8;
-            break;
-          }
-        }
-
-        if (len < minLen) {
-          heuristic = input + len;
-          heuristic_v = load_unaligned<unsigned long long>(heuristic);
-          emit_unmatched(input, output);
-          continue;
-        }
-
-        input += len;
-        len -= minLen;
-
-        *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= kLengthChunk) {
-          len -= kLengthChunk;
-          *output++ = kLengthChunk;
-          if (output >= outputEOB) {
-            break;
-          }
-        }
-        *output++ = static_cast<unsigned char>(len);
-
-        continue;
-      }
-    }
-  }
-
-  {
-    unsigned int context = context_before(input);
-
-    while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
-      int const value = lookup_entry(lookup, index);
-      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
-
-      unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
-      if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
-      }
-    }
-  }
-
-  return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : static_cast<int>(output - outputStart);
-}
-
-auto bsc_lzp_encode_large_fast_path(const unsigned char *RESTRICT inputPtr,
-                                    const unsigned char *inputEndPtr,
-                                    unsigned char *RESTRICT outputPtr,
-                                    unsigned char const *outputEndPtr,
-                                    std::span<int> lookup) -> int {
-  using T = unsigned long long;
-
-  const unsigned int mask =
-      (1U << static_cast<unsigned int>(LIBBSC_DEFAULT_LZPHASHSIZE)) - 1U;
-  const int minLen = LIBBSC_DEFAULT_LZPMINLEN;
-
   const std::span<const unsigned char> inputBytes(
       inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
   const std::span<unsigned char> outputBytes(
@@ -3373,51 +2759,9 @@ auto bsc_lzp_encode_block(const unsigned char *input,
         lookupStorage, size_t{1} << static_cast<unsigned int>(hashSize));
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
-    if (hashSize <= 17) {
-      result = (minLen == 1 * static_cast<int>(sizeof(unsigned int)) &&
-                result == LIBBSC_NOT_ENOUGH_MEMORY)
-                   ? bsc_lzp_encode_small<unsigned int>(
-                         input, inputEnd, output, outputEnd, lookup,
-                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
-                   : result;
-      result = (minLen == 1 * static_cast<int>(sizeof(unsigned long long)) &&
-                result == LIBBSC_NOT_ENOUGH_MEMORY)
-                   ? bsc_lzp_encode_small<unsigned long long>(
-                         input, inputEnd, output, outputEnd, lookup,
-                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
-                   : result;
-      result = (minLen == 2 * static_cast<int>(sizeof(unsigned long long)) &&
-                result == LIBBSC_NOT_ENOUGH_MEMORY)
-                   ? bsc_lzp_encode_small2x<unsigned long long>(
-                         input, inputEnd, output, outputEnd, lookup,
-                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
-                   : result;
-      result = (minLen <= 2 * static_cast<int>(sizeof(unsigned int)) &&
-                result == LIBBSC_NOT_ENOUGH_MEMORY)
-                   ? bsc_lzp_encode_medium<unsigned int>(
-                         input, inputEnd, output, outputEnd,
-                         (1U << static_cast<unsigned int>(hashSize)) - 1U,
-                         lookup, minLen)
-                   : result;
-      result = (minLen <= 2 * static_cast<int>(sizeof(unsigned long long)) &&
-                result == LIBBSC_NOT_ENOUGH_MEMORY)
-                   ? bsc_lzp_encode_medium<unsigned long long>(
-                         input, inputEnd, output, outputEnd,
-                         (1U << static_cast<unsigned int>(hashSize)) - 1U,
-                         lookup, minLen)
-                   : result;
-
-      if (result == LIBBSC_NOT_ENOUGH_MEMORY) {
-        result = hashSize == LIBBSC_DEFAULT_LZPHASHSIZE &&
-                         minLen == LIBBSC_DEFAULT_LZPMINLEN
-                     ? bsc_lzp_encode_large_fast_path(input, inputEnd, output,
-                                                      outputEnd, lookup)
-                     : bsc_lzp_encode_large<unsigned long long>(
-                           input, inputEnd, output, outputEnd,
-                           (1U << static_cast<unsigned int>(hashSize)) - 1U,
-                           lookup, minLen);
-      }
-    }
+    result = bsc_lzp_encode_large<unsigned long long>(
+        input, inputEnd, output, outputEnd,
+        (1U << static_cast<unsigned int>(hashSize)) - 1U, lookup, minLen);
 #endif
 
     result = result == LIBBSC_NOT_ENOUGH_MEMORY
@@ -3743,54 +3087,7 @@ See also the bsc and libbsc web site:
 #include <windows.h>
 #endif
 
-namespace {
-
-#if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2)
-
-#ifdef _MSC_VER
-#include <intrin.h>
-#endif
-
-struct CpuRegisters {
-  unsigned int eax = 0;
-  unsigned int ebx = 0;
-  unsigned int ecx = 0;
-  unsigned int edx = 0;
-};
-
-void bsc_cpuid(CpuRegisters &regs, unsigned int level) {
-#ifdef _MSC_VER
-  std::array<int, 4> registers{};
-  __cpuid(registers.data(), static_cast<int>(level));
-  auto value = registers.begin();
-  regs.eax = static_cast<unsigned int>(*value++);
-  regs.ebx = static_cast<unsigned int>(*value++);
-  regs.ecx = static_cast<unsigned int>(*value++);
-  regs.edx = static_cast<unsigned int>(*value);
-#else
-  __asm__ __volatile__("xchg %%ebx, %%edi\n\t"
-                       "cpuid\n\t"
-                       "xchg %%ebx, %%edi"
-                       : "=a"(regs.eax), "=D"(regs.ebx), "=c"(regs.ecx),
-                         "=d"(regs.edx)
-                       : "a"(level), "c"(0));
-#endif
-}
-
-auto bsc_xgetbv() -> unsigned long long {
-#ifdef _MSC_VER
-  return _xgetbv(0);
-#else
-  unsigned int eax = 0;
-  unsigned int edx = 0;
-  __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
-  return (static_cast<unsigned long long>(edx) << 32U) | eax;
-#endif
-}
-
-#endif
-
-auto bsc_default_malloc(size_t size) -> void * {
+auto bsc_malloc(size_t size) -> void * {
 #ifdef _WIN32
   return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
 #else
@@ -3798,7 +3095,7 @@ auto bsc_default_malloc(size_t size) -> void * {
 #endif
 }
 
-auto bsc_default_zero_malloc(size_t size) -> void * {
+auto bsc_zero_malloc(size_t size) -> void * {
 #ifdef _WIN32
   return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
 #else
@@ -3806,143 +3103,12 @@ auto bsc_default_zero_malloc(size_t size) -> void * {
 #endif
 }
 
-auto bsc_wrap_zero_malloc(size_t size) -> void * {
-  void *address = bsc_malloc(size);
-  if (address != nullptr) {
-    memset(address, 0, size);
-  }
-  return address;
-}
-
-void bsc_default_free(void *address) {
+void bsc_free(void *address) {
 #ifdef _WIN32
   VirtualFree(address, 0, MEM_RELEASE);
 #else
   free(address);
 #endif
-}
-
-struct AllocatorFunctions {
-  void *(*malloc_function)(size_t) = bsc_default_malloc;
-  void *(*zero_malloc_function)(size_t) = bsc_default_zero_malloc;
-  void (*free_function)(void *) = bsc_default_free;
-};
-
-auto allocator_functions() -> AllocatorFunctions & {
-  static AllocatorFunctions functions;
-  return functions;
-}
-
-} // namespace
-
-auto bsc_get_cpu_features(void) -> int {
-#if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2)
-  static int cpu_features = -1;
-  if (cpu_features >= 0) {
-    return cpu_features;
-  }
-
-  CpuRegisters regs;
-  bsc_cpuid(regs, 0);
-  if (regs.eax < 1U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_NONE;
-  }
-
-  bsc_cpuid(regs, 1);
-  if ((regs.edx & (1U << 26U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_NONE;
-  }
-  if ((regs.ecx & (1U << 0U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE2;
-  }
-  if ((regs.ecx & (1U << 9U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE3;
-  }
-  if ((regs.ecx & (1U << 19U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSSE3;
-  }
-  if ((regs.ecx & (1U << 23U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE41;
-  }
-  if ((regs.ecx & (1U << 20U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE41;
-  }
-  if ((regs.ecx & (1U << 28U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE42;
-  }
-  if ((regs.ecx & (1U << 27U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE42;
-  }
-  constexpr unsigned long long avx_state_mask = 0x6ULL;
-  if ((bsc_xgetbv() & avx_state_mask) != avx_state_mask) {
-    return cpu_features = LIBBSC_CPU_FEATURE_SSE42;
-  }
-
-  bsc_cpuid(regs, 0);
-  if (regs.eax < 7U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX;
-  }
-
-  bsc_cpuid(regs, 7);
-  if ((regs.ebx & (1U << 5U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX;
-  }
-  if ((regs.ebx & (1U << 16U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX2;
-  }
-  if ((regs.ebx & (1U << 28U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX2;
-  }
-  constexpr unsigned long long avx512_state_mask = 0xE0ULL;
-  if ((bsc_xgetbv() & avx512_state_mask) != avx512_state_mask) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX2;
-  }
-  if ((regs.ebx & (1U << 17U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX512CD;
-  }
-  if ((regs.ebx & (1U << 31U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX512CD;
-  }
-  if ((regs.ebx & (1U << 30U)) == 0U) {
-    return cpu_features = LIBBSC_CPU_FEATURE_AVX512CD;
-  }
-
-  return cpu_features = LIBBSC_CPU_FEATURE_AVX512BW;
-#else
-  return LIBBSC_CPU_FEATURE;
-#endif
-}
-
-auto bsc_malloc(size_t size) -> void * {
-  return allocator_functions().malloc_function(size);
-}
-
-auto bsc_zero_malloc(size_t size) -> void * {
-  return allocator_functions().zero_malloc_function(size);
-}
-
-void bsc_free(void *address) { allocator_functions().free_function(address); }
-
-auto bsc_platform_init(int features, void *(*malloc)(size_t size),
-                       void *(*zero_malloc)(size_t size),
-                       void (*free)(void *address)) -> int {
-
-  if (zero_malloc != nullptr) {
-    allocator_functions().zero_malloc_function = zero_malloc;
-  } else if (malloc != nullptr) {
-    allocator_functions().zero_malloc_function = bsc_wrap_zero_malloc;
-  }
-
-  if (malloc != nullptr) {
-    allocator_functions().malloc_function = malloc;
-  }
-
-  if (free != nullptr) {
-    allocator_functions().free_function = free;
-  }
-
-  (void)features;
-  return LIBBSC_NO_ERROR;
 }
 
 /* End platform.cpp */
@@ -4095,7 +3261,6 @@ See also the bsc and libbsc web site:
   http://libbsc.com/ for more information.
 
 --*/
-
 
 /* Begin coder_tables.h */
 
@@ -4588,15 +3753,6 @@ public:
     ari_code = (ari_code << 16) | InputShort();
   };
 
-  template <int P = 12> INLINE int PeakBit(int probability) {
-    if (ari_range < 0x10000) {
-      ari_range <<= 16;
-      ari_code = (ari_code << 16) | InputShort();
-    }
-
-    return ari_code >= (ari_range >> P) * probability;
-  }
-
   template <int P = 12> INLINE int DecodeBit(int probability) {
     if (ari_range < 0x10000) {
       ari_range <<= 16;
@@ -4610,16 +3766,6 @@ public:
     ari_code = bit ? ari_code - range : ari_code;
 
     return bit;
-  }
-
-  template <int P = 12> INLINE void DecodeBit0(int probability) {
-    ari_range = (ari_range >> P) * probability;
-  }
-
-  template <int P = 12> INLINE void DecodeBit1(int probability) {
-    unsigned int range = (ari_range >> P) * probability;
-    ari_code -= range;
-    ari_range -= range;
   }
 
   INLINE unsigned int DecodeBit() { return DecodeBit(2048); }
@@ -4713,21 +3859,14 @@ constexpr int kAverageRankDivisor = 128;
 } // namespace
 
 /* SPRING2: QLFC-static only (no dynamic CPU dispatch / adaptive / fast). */
-#define QLFC_TRANSFORM_FUNCTION_NAME bsc_qlfc_transform
-#define QLFC_TRANSFORM_SCAN_FUNCTION_NAME bsc_qlfc_transform_scan
-#define QLFC_STATIC_ENCODE_FUNCTION_NAME bsc_qlfc_static_encode
-#define QLFC_STATIC_DECODE_FUNCTION_NAME bsc_qlfc_static_decode
 
 namespace {
-
-#ifdef QLFC_TRANSFORM_FUNCTION_NAME
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2 ||                           \
     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
 
-INLINE auto
-QLFC_TRANSFORM_SCAN_FUNCTION_NAME(std::span<const unsigned char> input,
-                                  ptrdiff_t index, unsigned char currentChar)
+INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
+                                    ptrdiff_t index, unsigned char currentChar)
     -> ptrdiff_t {
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
   __m128i const value = _mm_set1_epi8(static_cast<char>(currentChar));
@@ -4769,10 +3908,9 @@ QLFC_TRANSFORM_SCAN_FUNCTION_NAME(std::span<const unsigned char> input,
   return -1;
 }
 
-auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
-                                  unsigned char *RESTRICT buffer,
-                                  int input_size,
-                                  unsigned char *RESTRICT MTFTable)
+auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
+                        unsigned char *RESTRICT buffer, int input_size,
+                        unsigned char *RESTRICT MTFTable)
     -> std::span<unsigned char> {
   std::span<const unsigned char> const inputSpan{
       input, static_cast<std::size_t>(input_size)};
@@ -4798,16 +3936,14 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
   for (; position >= 0;) {
     unsigned char const currentChar1 =
         inputSpan.subspan(static_cast<std::size_t>(position)).front();
-    position =
-        QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar1);
+    position = bsc_qlfc_transform_scan(inputSpan, position, currentChar1);
     if (position < 0) {
       position = 0;
       break;
     }
     unsigned char const currentChar2 =
         inputSpan.subspan(static_cast<std::size_t>(position)).front();
-    position =
-        QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar2);
+    position = bsc_qlfc_transform_scan(inputSpan, position, currentChar2);
 
     signed char const rank1 = ranks.at(currentChar1);
     signed char rank2 = ranks.at(currentChar2);
@@ -5402,10 +4538,10 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
 #else
 
-std::span<unsigned char>
-QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
-                             unsigned char *RESTRICT buffer, int n,
-                             unsigned char *RESTRICT MTFTable) {
+std::span<unsigned char> bsc_qlfc_transform(const unsigned char *RESTRICT input,
+                                            unsigned char *RESTRICT buffer,
+                                            int n,
+                                            unsigned char *RESTRICT MTFTable) {
   std::span<const unsigned char> const inputSpan{input,
                                                  static_cast<std::size_t>(n)};
   std::span<unsigned char> const bufferSpan{buffer,
@@ -5496,10 +4632,6 @@ QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 }
 
 #endif
-
-#endif
-
-#ifdef QLFC_STATIC_ENCODE_FUNCTION_NAME
 
 struct QlfcAdaptiveState {
   int contextRank0;
@@ -5903,10 +5035,10 @@ auto encode_mtf_header(RangeCoder &coder,
   return maxRank;
 }
 
-auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input, int inputSize,
-                                      unsigned char *output, int outputSize,
-                                      unsigned char *buffer,
-                                      QlfcStatisticalModel1 *model) -> int {
+auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
+                            unsigned char *output, int outputSize,
+                            unsigned char *buffer, QlfcStatisticalModel1 *model)
+    -> int {
   std::array<unsigned char, ALPHABET_SIZE> MTFTable{};
 
   bsc_qlfc_init_model(model);
@@ -6025,10 +5157,7 @@ auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input, int inputSize,
   return coder.FinishEncoder();
 }
 
-#endif
-
-#if defined(QLFC_STATIC_DECODE_FUNCTION_NAME) &&                               \
-    (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
+#if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
 alignas(
@@ -6050,8 +5179,6 @@ alignas(
     }();
 
 #endif
-
-#ifdef QLFC_STATIC_DECODE_FUNCTION_NAME
 
 auto decode_mtf_header(RangeCoder &coder,
                        std::array<unsigned char, ALPHABET_SIZE> &MTFTable)
@@ -6481,9 +5608,8 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   }
 }
 
-auto QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
-                                      unsigned char *output,
-                                      QlfcStatisticalModel1 *model) -> int {
+auto bsc_qlfc_static_decode(const unsigned char *input, unsigned char *output,
+                            QlfcStatisticalModel1 *model) -> int {
   RangeCoder coder{};
 
   alignas(64) std::array<unsigned char, ALPHABET_SIZE> MTFTable{};
@@ -6526,8 +5652,6 @@ auto QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
 
   return decoded_size;
 }
-
-#endif
 
 } // namespace
 
@@ -6599,7 +5723,6 @@ See also the bsc and libbsc web site:
   http://libbsc.com/ for more information.
 
 --*/
-
 
 #include <algorithm>
 #include <cstddef>
