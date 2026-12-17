@@ -5,7 +5,7 @@
 #include "stream_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
-#include "libbsc/libbsc.h"
+#include "libbsc.h"
 #include "params.h"
 #include "progress.h"
 #include "thread_pool.h"

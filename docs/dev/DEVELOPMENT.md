@@ -21,10 +21,13 @@ Windows GCC builds should use POSIX-threaded WinLibs UCRT (`winget install --id 
 
 SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, host tools, vendors, targets, install, tests). Application parallelism uses a shared `std::jthread` work queue (`src/common/thread_pool.*`): `parallel_for` submits shards to `ThreadPool::shared()`, compress/decompress set `ScopedParallelThreadBudget` from `-t`, and the 2-arg overload applies a grain-size serial fallback. Vendored libbsc/libsais OpenMP stays off by default. Archive I/O uses an in-tree ustar/pax codec (`src/common/tar_utils.*`) rather than libarchive. Vendor dependencies live in `vendor/`:
 
-- Dependencies are extracted on-the-fly during CMake configuration.
-- Each major dependency (e.g., `libbsc`, `cloudflare_zlib`) has its own internal `CMakeLists.txt` managing its build logic.
-- `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses.
-- `pthash` uses headers from the separately stored `bits` and `xxhash` dependencies.
+- Vendored dependencies are stored in `vendor/` and built with the project.
+- Each major dependency has its own CMake file in `vendor/` managing its build logic.
+- `libbsc` is consolidated in `vendor/libbsc.cpp` and `vendor/libbsc.h`; `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses.
+- `pthash` is consolidated in `vendor/pthash.hpp` and uses the separately stored `vendor/bits.hpp` and `vendor/xxhash.h` dependencies.
+- `libdeflate` is consolidated in `vendor/libdeflate.c` and `vendor/libdeflate.h`.
+- Cloudflare zlib is consolidated in `vendor/zlib.c` and `vendor/zlib.h`.
+- Third-party license files are in `vendor/` as `LICENSE_<library>`; Cloudflare zlib uses `LICENSE_zlib`.
 - All internal libraries are built with `POSITION_INDEPENDENT_CODE ON` to ensure compatibility with enterprise Linux (PIE) requirements.
 
 ## Quality Control
@@ -49,7 +52,7 @@ For Linux-only leak checking, the valgrind smoke entrypoint is:
 python tools/dev/smoke/valgrind_smoke.py
 ```
 
-To compare vendored library, `tools/host`, and `tests/support` (doctest) `VERSION.txt` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
+To compare `tools/host` and `tests/support` (doctest) `VERSION.txt` files against upstream GitHub releases/tags (also run monthly by `.github/workflows/vendor-updates.yml`):
 
 ```bash
 python tools/dev/check_vendor_versions.py

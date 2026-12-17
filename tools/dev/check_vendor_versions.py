@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compare vendored library / host-tool / test-support VERSION.txt files to upstream.
+"""Compare host-tool and test-support VERSION.txt files to upstream.
 
-Reads each tracked VERSION.txt file, queries GitHub for the latest release tag
-(or tip commit), and reports whether an update appears available.
+Reads each tracked VERSION.txt file, queries GitHub for the latest release
+or stable tag, and reports whether an update appears available.
 
 Examples:
   python tools/dev/check_vendor_versions.py
@@ -34,53 +34,27 @@ GITHUB_API = "https://api.github.com"
 class Check:
     path: str
     github: str
-    kind: str  # release_tag | tag | commit | tip_info
+    kind: str  # release_tag | tag
     name: str = ""
-    note: str = ""
 
 
 # Kind meanings:
 #   release_tag  – GitHub "latest" release tag_name
 #   tag          – newest non-prerelease-looking tag (for repos without Releases)
-#   commit       – compare VERSION.txt (short SHA) to tip of ref (default master)
-#   tip_info     – report tip commit only; VERSION.txt is an API string that
-#                  rarely moves (e.g. cloudflare/zlib stays on zlib 1.2.8)
 CHECKS: tuple[Check, ...] = (
-    Check(
-        "vendor/libdeflate/VERSION.txt",
-        "ebiggers/libdeflate",
-        "release_tag",
-        "libdeflate",
-    ),
-    Check("vendor/libbsc/VERSION.txt", "IlyaGrebnov/libbsc", "release_tag", "libbsc"),
-    Check(
-        "vendor/cloudflare_zlib/VERSION.txt",
-        "cloudflare/zlib",
-        "tip_info",
-        "cloudflare_zlib",
-        note="VERSION.txt is the zlib API string; Cloudflare rarely bumps it.",
-    ),
-    Check(
-        "vendor/pthash/VERSION.txt",
-        "jermp/pthash",
-        "commit",
-        "pthash",
-        note="Post-v2.0.0 lambda/PHOBIC line; compare short SHA to master tip.",
-    ),
     Check("tools/host/ninja/VERSION.txt", "ninja-build/ninja", "release_tag", "ninja"),
+    # NASM uses tags; its Releases API is empty.
     Check(
         "tools/host/nasm/VERSION.txt",
         "netwide-assembler/nasm",
         "tag",
         "nasm",
-        note="Uses git tags (nasm-X.Y); Releases API is empty.",
     ),
     Check(
         "tests/support/VERSION.txt",
         "doctest/doctest",
         "release_tag",
         "doctest",
-        note="Single-header copy at tests/support/doctest.h.",
     ),
 )
 
@@ -177,16 +151,6 @@ def version_is_newer(upstream: str, local: str) -> bool:
         return normalize_tag(upstream) != normalize_tag(local)
 
 
-def commit_is_current(local: str, tip_sha: str) -> bool:
-    local = local.lower().strip()
-    tip = tip_sha.lower().strip()
-    # Require a real short SHA prefix so "abc" cannot false-match tip "abcdef...".
-    if len(local) < 7 or not tip:
-        return False
-    n = min(len(local), len(tip))
-    return tip[:n] == local[:n]
-
-
 def latest_release_tag(repo: str) -> tuple[str, str]:
     data = github_get(f"/repos/{repo}/releases/latest")
     tag = data.get("tag_name") or ""
@@ -217,27 +181,6 @@ def latest_stable_tag(repo: str) -> tuple[str, str]:
         raise RuntimeError(f"no stable version-like tags for {repo}")
     best = max(candidates, key=lambda t: version_sort_key(t))
     return best, f"https://github.com/{repo}/releases/tag/{best}"
-
-
-def default_branch(repo: str) -> str:
-    data = github_get(f"/repos/{repo}")
-    branch = data.get("default_branch") or "master"
-    return str(branch)
-
-
-def tip_commit(repo: str, ref: str | None = None) -> tuple[str, str, str]:
-    branch = ref or default_branch(repo)
-    data = github_get(f"/repos/{repo}/commits/{branch}")
-    sha = data.get("sha") or ""
-    date = (
-        ((data.get("commit") or {}).get("committer") or {}).get("date")
-        or ((data.get("commit") or {}).get("author") or {}).get("date")
-        or ""
-    )
-    html = data.get("html_url") or f"https://github.com/{repo}/commit/{sha}"
-    if not sha:
-        raise RuntimeError(f"no tip commit for {repo}@{branch}")
-    return sha, date, html
 
 
 def run_check(check: Check) -> Result:
@@ -277,26 +220,6 @@ def run_check(check: Check) -> Result:
                     )
             return Result(name, check.path, local, upstream, status, detail, url)
 
-        if check.kind == "commit":
-            sha, date, url = tip_commit(check.github)
-            upstream = sha[:12]
-            tip_label = f"default-branch tip {upstream} ({date})"
-            if commit_is_current(local, sha):
-                status, detail = "current", tip_label
-            else:
-                status, detail = "update", tip_label
-            if check.note:
-                detail = f"{detail}. {check.note}"
-            return Result(name, check.path, local, upstream, status, detail, url)
-
-        if check.kind == "tip_info":
-            sha, date, url = tip_commit(check.github)
-            upstream = sha[:12]
-            detail = f"upstream tip {upstream} ({date})"
-            if check.note:
-                detail = f"{detail}. {check.note}"
-            return Result(name, check.path, local, upstream, "info", detail, url)
-
         return Result(
             name, check.path, local, "", "error", f"unknown kind {check.kind}", url
         )
@@ -306,7 +229,7 @@ def run_check(check: Check) -> Result:
 
 def render_markdown(results: list[Result]) -> str:
     lines = [
-        "# Vendor / host tool version check",
+        "# Host tool / test support version check",
         "",
         "| Component | Local | Upstream | Status | Detail |",
         "| :--- | :--- | :--- | :--- | :--- |",

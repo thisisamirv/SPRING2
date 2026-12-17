@@ -26,7 +26,6 @@
 #include <tuple>
 #include <utility>
 #include <vector>
-#include <zconf.h>
 #include <zlib.h>
 
 namespace spring {

@@ -21,7 +21,7 @@ unset(_spring_static_runtimes_default)
 # Vendor subdirectory helper
 # =============================================================================
 
-macro(add_vendor_subdirectory_no_install source_dir binary_dir)
+macro(add_vendor_subdirectory_no_install component binary_dir)
     set(_spring_prev_suppress_vendor_install
         "${SPRING_SUPPRESS_VENDOR_INSTALL}"
     )
@@ -32,7 +32,9 @@ macro(add_vendor_subdirectory_no_install source_dir binary_dir)
         "Suppress install rules for vendored dependencies"
         FORCE
     )
-    add_subdirectory("${source_dir}" "${binary_dir}" ${ARGN})
+    set(SPRING_VENDOR_COMPONENT "${component}")
+    add_subdirectory("${build_vendor_dir}" "${binary_dir}" ${ARGN})
+    unset(SPRING_VENDOR_COMPONENT)
     set(SPRING_SUPPRESS_VENDOR_INSTALL
         "${_spring_prev_suppress_vendor_install}"
     )
@@ -45,13 +47,9 @@ macro(add_vendor_subdirectory_no_install source_dir binary_dir)
 endmacro()
 
 # =============================================================================
-# Vendor directories
+# Vendor include directory
 # =============================================================================
 
-set(PTHASH_DIR "${build_vendor_dir}/pthash")
-set(CLOUDFLARE_ZLIB_DIR ${build_vendor_dir}/cloudflare_zlib)
-set(LIBBSC_DIR ${build_vendor_dir}/libbsc)
-set(LIBDEFLATE_DIR ${build_vendor_dir}/libdeflate)
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
 
 # =============================================================================
@@ -155,13 +153,13 @@ if(
     )
 endif()
 
-add_vendor_subdirectory_no_install("${PTHASH_DIR}" "${CMAKE_BINARY_DIR}/pthash-build")
+add_vendor_subdirectory_no_install(pthash "${CMAKE_BINARY_DIR}/pthash-build")
 
 # =============================================================================
 # Vendor subdirectories
 # =============================================================================
 
-add_vendor_subdirectory_no_install("${LIBBSC_DIR}" "${CMAKE_BINARY_DIR}/libbsc-build")
+add_vendor_subdirectory_no_install(libbsc "${CMAKE_BINARY_DIR}/libbsc-build")
 if(TARGET libbsc AND SPRING_OPENMP_INCLUDE_DIRS)
     target_include_directories(
         libbsc
@@ -176,6 +174,6 @@ if(TARGET libbsc AND SPRING_LIBBSC_OPENMP_DEFINITIONS)
     )
 endif()
 # SPRING2 uses libdeflate for gzip/deflate compress (levels 1-9) + CRC32 only.
-add_vendor_subdirectory_no_install("${LIBDEFLATE_DIR}" "${CMAKE_BINARY_DIR}/libdeflate-build")
+add_vendor_subdirectory_no_install(libdeflate "${CMAKE_BINARY_DIR}/libdeflate-build")
 
-add_vendor_subdirectory_no_install("${CLOUDFLARE_ZLIB_DIR}" "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")
+add_vendor_subdirectory_no_install(cloudflare_zlib "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")

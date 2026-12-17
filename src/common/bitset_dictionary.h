@@ -4,13 +4,10 @@
 #ifndef SPRING_BITSET_DICTIONARY_H_
 #define SPRING_BITSET_DICTIONARY_H_
 
-#include "bucketers.hpp"
 #include "dna_utils.h"
-#include "encoders.hpp"
-#include "hasher.hpp"
 #include "parse_utils.h"
 #include "progress.h"
-#include "single_phf.hpp"
+#include "pthash.hpp"
 #include "thread_pool.h"
 #include <algorithm>
 #include <atomic>

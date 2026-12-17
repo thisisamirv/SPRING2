@@ -6,7 +6,7 @@
 #include "bounded_access.h"
 #include "io_utils.h"
 #include "legacy_id_codec.h"
-#include "libbsc/bsc.h"
+#include "libbsc.h"
 #include "params.h"
 #include "progress.h"
 #include "thread_pool.h"

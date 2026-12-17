@@ -22,7 +22,6 @@
 #include <thread>
 #include <utility>
 #include <vector>
-#include <zconf.h>
 #include <zlib.h>
 
 #ifdef _WIN32

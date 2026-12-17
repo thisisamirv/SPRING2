@@ -8,13 +8,11 @@
 #include "bounded_access.h"
 #include "core_utils.h"
 #include "integrity_utils.h"
-#include "libbsc/filters.h"
-#include "libbsc/libbsc.h"
+#include "libbsc.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
 #include "thread_pool.h"
-#include "zconf.h"
 #include "zlib.h"
 #include <algorithm>
 #include <array>

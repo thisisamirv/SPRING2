@@ -112,10 +112,8 @@ endif()
 # =============================================================================
 
 if(APPLE)
-    # Several vendored libs (e.g. libdeflate) unconditionally compile both their
-    # arm/ and x86/ CPU-feature-detection sources and rely on #ifdef guards to
-    # make the non-matching one an empty translation unit. Apple's ranlib warns
-    # "has no symbols" for those empty .o files; this is harmless, so silence it.
+    # Apple's ranlib warns "has no symbols" for empty object files. This is
+    # harmless, so silence it.
     set(CMAKE_C_ARCHIVE_FINISH
         "<CMAKE_RANLIB> -no_warning_for_no_symbols <TARGET>"
     )

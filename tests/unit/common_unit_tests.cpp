@@ -18,12 +18,14 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <libdeflate.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
+#include <zlib.h>
 
 // --- from common_io_hardening_unit_tests.cpp ---
 
@@ -45,6 +47,16 @@ auto make_test_directory(const char *tag) -> std::filesystem::path {
 }
 
 } // namespace
+
+TEST_CASE("zlib CRC handles null and unaligned buffers") {
+  alignas(8) const std::array<Bytef, 10> data{0,   '1', '2', '3', '4',
+                                              '5', '6', '7', '8', '9'};
+  CHECK(crc32(123, nullptr, 0) == 0);
+  for (uInt length = 0; length <= 9; ++length) {
+    CHECK(crc32(0x12345678, data.data() + 1, length) ==
+          libdeflate_crc32(0x12345678, data.data() + 1, length));
+  }
+}
 
 TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   const std::vector<char> input = {

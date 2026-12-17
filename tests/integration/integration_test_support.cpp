@@ -17,7 +17,6 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
-#include <zconf.h>
 #include <zlib.h>
 
 #ifdef _WIN32
