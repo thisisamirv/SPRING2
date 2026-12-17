@@ -258,7 +258,8 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         Tracevv((stderr, "inflate:         distance %u\n", dist));
         {
           inflate_fast_copy copy_state = {
-              state, out, beg, window, len, dist, 0, wsize, whave, wnext,};
+              state, out, beg, window, len, dist, 0, wsize, whave, wnext,
+          };
           int copy_result = inflate_fast_copy_match(&copy_state);
           out = copy_state.out;
           if (copy_result == 0) {

@@ -368,13 +368,12 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       put_byte(stream_state, 0);
       put_byte(stream_state, 0);
       put_byte(stream_state, 0);
-      put_byte(stream_state,
-               stream_state->level == 9
-                   ? 2
-                   : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-                              stream_state->level < 2
-                          ? 4
-                          : 0));
+      put_byte(stream_state, stream_state->level == 9
+                                 ? 2
+                                 : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
+                                            stream_state->level < 2
+                                        ? 4
+                                        : 0));
       put_byte(stream_state, OS_CODE);
       stream_state->status = BUSY_STATE;
     } else {
@@ -391,18 +390,16 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
                (uint8_t)((stream_state->gzhead->time >> 16U) & 0xffU));
       put_byte(stream_state,
                (uint8_t)((stream_state->gzhead->time >> 24U) & 0xffU));
-      put_byte(stream_state,
-               stream_state->level == 9
-                   ? 2
-                   : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-                              stream_state->level < 2
-                          ? 4
-                          : 0));
+      put_byte(stream_state, stream_state->level == 9
+                                 ? 2
+                                 : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
+                                            stream_state->level < 2
+                                        ? 4
+                                        : 0));
       put_byte(stream_state, (unsigned)stream_state->gzhead->os & 0xffU);
       if (stream_state->gzhead->extra != Z_NULL) {
         put_byte(stream_state, stream_state->gzhead->extra_len & 0xffU);
-        put_byte(stream_state,
-                 (stream_state->gzhead->extra_len >> 8U) & 0xffU);
+        put_byte(stream_state, (stream_state->gzhead->extra_len >> 8U) & 0xffU);
       }
       if (stream_state->gzhead->hcrc) {
         strm->adler = crc32(strm->adler, stream_state->pending_buf,
@@ -415,12 +412,10 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
 
   static void deflate_init_zlib_header(z_streamp strm) {
     deflate_state *stream_state = strm->state;
-    uint32_t header =
-        (Z_DEFLATED + ((stream_state->w_bits - 8) << 4U)) << 8U;
+    uint32_t header = (Z_DEFLATED + ((stream_state->w_bits - 8) << 4U)) << 8U;
     uint32_t level_flags = 0;
 
-    if (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-        stream_state->level < 2) {
+    if (stream_state->strategy >= Z_HUFFMAN_ONLY || stream_state->level < 2) {
       level_flags = 0;
     } else if (stream_state->level < 6) {
       level_flags = 1;
@@ -542,7 +537,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
     }
   }
 
-  static int deflate_process_block(deflate_state *stream_state, int flush) {
+  static int deflate_process_block(deflate_state * stream_state, int flush) {
     z_streamp strm = stream_state->strm;
     if (strm->avail_in != 0 || stream_state->lookahead != 0 ||
         (flush != Z_NO_FLUSH && stream_state->status != FINISH_STATE)) {
@@ -1042,26 +1037,26 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       return (last) ? finish_started : need_more;                              \
   }
 
-typedef struct {
-  int flush;
-  uint32_t insert;
-  int check_symbols;
-} finish_block_args;
+  typedef struct {
+    int flush;
+    uint32_t insert;
+    int check_symbols;
+  } finish_block_args;
 
-static block_state finish_block(deflate_state *stream_state,
-                                finish_block_args args) {
-  stream_state->insert = args.insert;
-  if (args.flush == Z_FINISH) {
-    FLUSH_BLOCK(stream_state, 1);
-    return finish_done;
+  static block_state finish_block(deflate_state * stream_state,
+                                  finish_block_args args) {
+    stream_state->insert = args.insert;
+    if (args.flush == Z_FINISH) {
+      FLUSH_BLOCK(stream_state, 1);
+      return finish_done;
+    }
+    if (args.check_symbols
+            ? stream_state->sym_next != 0
+            : (int64_t)stream_state->strstart > stream_state->block_start) {
+      FLUSH_BLOCK(stream_state, 0);
+    }
+    return block_done;
   }
-  if (args.check_symbols ? stream_state->sym_next != 0
-                         : (int64_t)stream_state->strstart >
-                               stream_state->block_start) {
-    FLUSH_BLOCK(stream_state, 0);
-  }
-  return block_done;
-}
 
   static block_state deflate_stored(deflate_state * stream_state, int flush) {
 
@@ -1173,14 +1168,14 @@ static block_state finish_block(deflate_state *stream_state,
       if (bflush)
         FLUSH_BLOCK(stream_state, 0);
     }
-    return finish_block(
-        stream_state,
-        (finish_block_args){
-            flush,
-            stream_state->strstart < ACTUAL_MIN_MATCH - 1
-                ? stream_state->strstart
-                : ACTUAL_MIN_MATCH - 1,
-            1,});
+    return finish_block(stream_state,
+                        (finish_block_args){
+                            flush,
+                            stream_state->strstart < ACTUAL_MIN_MATCH - 1
+                                ? stream_state->strstart
+                                : ACTUAL_MIN_MATCH - 1,
+                            1,
+                        });
   }
 
   typedef struct {
@@ -1204,9 +1199,8 @@ static block_state finish_block(deflate_state *stream_state,
     if (unlikely(insert_cnt > max_insert - stream_state->strstart)) {
       insert_cnt = max_insert - stream_state->strstart;
     }
-    bulk_insert_str(
-        stream_state,
-        (bulk_insert_args){stream_state->strstart + 1, insert_cnt});
+    bulk_insert_str(stream_state,
+                    (bulk_insert_args){stream_state->strstart + 1, insert_cnt});
     stream_state->prev_length = ACTUAL_MIN_MATCH - 1;
     stream_state->match_available = 0;
     stream_state->match_length = ACTUAL_MIN_MATCH - 1;
@@ -1221,7 +1215,8 @@ static block_state finish_block(deflate_state *stream_state,
   static int deflate_slow_emit_literal(slow_literal_args args) {
     deflate_state *stream_state = args.stream_state;
     Tracevv((stderr, "%c", stream_state->window[stream_state->strstart - 1]));
-    _tr_tally_lit(stream_state, stream_state->window[stream_state->strstart - 1],
+    _tr_tally_lit(stream_state,
+                  stream_state->window[stream_state->strstart - 1],
                   *args.bflush);
     if (*args.bflush) {
       FLUSH_BLOCK_ONLY(stream_state, 0);
@@ -1271,8 +1266,7 @@ static block_state finish_block(deflate_state *stream_state,
 
       if (stream_state->prev_length >= ACTUAL_MIN_MATCH &&
           stream_state->match_length <= stream_state->prev_length) {
-        deflate_slow_emit_match(
-            (slow_match_args){stream_state, &bflush});
+        deflate_slow_emit_match((slow_match_args){stream_state, &bflush});
 
         if (bflush)
           FLUSH_BLOCK(stream_state, 0);
@@ -1296,14 +1290,14 @@ static block_state finish_block(deflate_state *stream_state,
                     stream_state->window[stream_state->strstart - 1], bflush);
       stream_state->match_available = 0;
     }
-    return finish_block(
-        stream_state,
-        (finish_block_args){
-            flush,
-            stream_state->strstart < ACTUAL_MIN_MATCH - 1
-                ? stream_state->strstart
-                : ACTUAL_MIN_MATCH - 1,
-            1,});
+    return finish_block(stream_state,
+                        (finish_block_args){
+                            flush,
+                            stream_state->strstart < ACTUAL_MIN_MATCH - 1
+                                ? stream_state->strstart
+                                : ACTUAL_MIN_MATCH - 1,
+                            1,
+                        });
   }
 
   static inline int next_run_matches(uint32_t value, uint8_t **scan,

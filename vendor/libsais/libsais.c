@@ -11603,13 +11603,13 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
     sa_sint_t names = libsais_renumber_and_gather_lms_suffixes_omp(
         SA, length, suffix_count, fs, threads, thread_state);
     if (names < suffix_count) {
-      if (libsais_main_32s_entry(
-              SA + length + fs - suffix_count, SA, suffix_count, names,
-              (LIBSAIS_PARALLEL_WORKSPACE){
-                  .fs = fs + length - (2 * suffix_count),
-                  .threads = threads,
-              },
-              thread_state) != 0) {
+      if (libsais_main_32s_entry(SA + length + fs - suffix_count, SA,
+                                 suffix_count, names,
+                                 (LIBSAIS_PARALLEL_WORKSPACE){
+                                     .fs = fs + length - (2 * suffix_count),
+                                     .threads = threads,
+                                 },
+                                 thread_state) != 0) {
         return -2;
       }
 

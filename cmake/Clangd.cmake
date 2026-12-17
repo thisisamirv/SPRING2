@@ -16,7 +16,10 @@ set(SPRING_CLANGD_FLAGS
     "\"-I${include_dir}\", \"-I${source_dir}/assays\", \"-I${source_dir}/common\", \"-I${source_dir}/decompress\", \"-I${source_dir}/encode\", \"-I${source_dir}/preprocess\", \"-I${source_dir}/reorder\", \"-I${source_dir}/workflow\", \"-I${vendor_dir}\", \"-I${build_vendor_dir}/cloudflare_zlib\""
 )
 string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/pthash\"")
+string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/bits\"")
+string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/xxhash\"")
 string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/libbsc\"")
+string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/libsais\"")
 string(APPEND SPRING_CLANGD_FLAGS ", \"-I${build_vendor_dir}/libdeflate\"")
 
 set(CLANGD_CONTENT

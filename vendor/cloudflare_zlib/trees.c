@@ -816,8 +816,11 @@ if (stored_len + 4 <= opt_lenb && buf != 0) {
   } else {
     send_bits(stream_state, ((unsigned)DYN_TREES << 1U) + (unsigned)last, 3U);
     {
-      tree_counts counts = {stream_state->l_desc.max_code + 1,
-                            stream_state->d_desc.max_code + 1, max_blindex + 1,};
+      tree_counts counts = {
+          stream_state->l_desc.max_code + 1,
+          stream_state->d_desc.max_code + 1,
+          max_blindex + 1,
+      };
       send_all_trees(stream_state, counts);
     }
     compress_block(stream_state, (const ct_data *)stream_state->dyn_ltree,

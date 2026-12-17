@@ -88,9 +88,9 @@ INLINE auto checked_pointer_index(Element *values, std::size_t extent,
 INLINE auto weighted_probability(int char_value, int state_value,
                                  int static_value, int char_weight,
                                  int state_weight, int static_weight) -> int {
-  int const weighted =
-      (char_value * char_weight) + (state_value * state_weight) +
-      (static_value * static_weight);
+  int const weighted = (char_value * char_weight) +
+                       (state_value * state_weight) +
+                       (static_value * static_weight);
   return weighted >= 0 ? weighted / 32 : -1 - ((-1 - weighted) / 32);
 }
 
@@ -98,8 +98,8 @@ INLINE auto highest_set_bit(unsigned int value) -> int {
   return value == 0 ? 0 : static_cast<int>(std::bit_width(value) - 1U);
 }
 
-INLINE auto advance_context(int context, int factor, int value,
-                           int modulus) -> int {
+INLINE auto advance_context(int context, int factor, int value, int modulus)
+    -> int {
   return ((context * factor) + value) % modulus;
 }
 
@@ -133,8 +133,8 @@ QLFC_TRANSFORM_SCAN_FUNCTION_NAME(std::span<const unsigned char> input,
     index -= 16;
     auto const inputBlock = input.subspan(static_cast<std::size_t>(index), 16);
     unsigned int const mask =
-        static_cast<unsigned int>(_mm_movemask_epi8(_mm_cmpeq_epi8(
-            load_simd<__m128i>(inputBlock), value))) ^
+        static_cast<unsigned int>(_mm_movemask_epi8(
+            _mm_cmpeq_epi8(load_simd<__m128i>(inputBlock), value))) ^
         0xffffU;
     if (mask != 0) {
       return index + static_cast<ptrdiff_t>(highest_set_bit(mask));
@@ -167,13 +167,14 @@ QLFC_TRANSFORM_SCAN_FUNCTION_NAME(std::span<const unsigned char> input,
 }
 
 auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
-                                  unsigned char *RESTRICT buffer, int input_size,
+                                  unsigned char *RESTRICT buffer,
+                                  int input_size,
                                   unsigned char *RESTRICT MTFTable)
     -> std::span<unsigned char> {
-  std::span<const unsigned char> const inputSpan{input,
-                                                 static_cast<std::size_t>(input_size)};
-  std::span<unsigned char> const bufferSpan{buffer,
-                                            static_cast<std::size_t>(input_size)};
+  std::span<const unsigned char> const inputSpan{
+      input, static_cast<std::size_t>(input_size)};
+  std::span<unsigned char> const bufferSpan{
+      buffer, static_cast<std::size_t>(input_size)};
   std::span<unsigned char, ALPHABET_SIZE> const tableSpan{MTFTable,
                                                           ALPHABET_SIZE};
   alignas(64) std::array<signed char, ALPHABET_SIZE> ranks{};
@@ -194,28 +195,34 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
   for (; position >= 0;) {
     unsigned char const currentChar1 =
         inputSpan.subspan(static_cast<std::size_t>(position)).front();
-    position = QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar1);
+    position =
+        QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar1);
     if (position < 0) {
       position = 0;
       break;
     }
     unsigned char const currentChar2 =
         inputSpan.subspan(static_cast<std::size_t>(position)).front();
-    position = QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar2);
+    position =
+        QLFC_TRANSFORM_SCAN_FUNCTION_NAME(inputSpan, position, currentChar2);
 
     signed char const rank1 = ranks.at(currentChar1);
     signed char rank2 = ranks.at(currentChar2);
     rank2 += (rank1 > rank2) ? 1 : 0;
 
-    bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() = rank1 + 128;
+    bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() =
+        rank1 + 128;
     if (flags.at(currentChar1) == 0) {
       flags.at(currentChar1) = 1;
-      bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() = nSymbols++;
+      bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
+          nSymbols++;
     }
-    bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() = rank2 + 128;
+    bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() =
+        rank2 + 128;
     if (flags.at(currentChar2) == 0) {
       flags.at(currentChar2) = 1;
-      bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() = nSymbols++;
+      bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
+          nSymbols++;
     }
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX512BW
@@ -227,10 +234,12 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
     first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 0>());
     second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 1>());
     first_vector = _mm512_sub_epi8(
-        _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank1_vector, first_vector))),
+        _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
+                                          rank1_vector, first_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, first_vector)));
     second_vector = _mm512_sub_epi8(
-        _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank1_vector, second_vector))),
+        _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
+                                           rank1_vector, second_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<64 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<64 * 1>(), second_vector);
@@ -238,10 +247,12 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
     first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 2>());
     second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 3>());
     first_vector = _mm512_sub_epi8(
-        _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank1_vector, first_vector))),
+        _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
+                                          rank1_vector, first_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, first_vector)));
     second_vector = _mm512_sub_epi8(
-        _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank1_vector, second_vector))),
+        _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
+                                           rank1_vector, second_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<64 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<64 * 3>(), second_vector);
@@ -253,37 +264,53 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 0>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 1>());
-    first_vector = _mm256_sub_epi8(_mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank1_vector, first_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm256_sub_epi8(_mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank1_vector, second_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(first_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(second_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, second_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 1>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 2>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 3>());
-    first_vector = _mm256_sub_epi8(_mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank1_vector, first_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm256_sub_epi8(_mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank1_vector, second_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(first_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(second_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, second_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 3>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 4>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 5>());
-    first_vector = _mm256_sub_epi8(_mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank1_vector, first_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm256_sub_epi8(_mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank1_vector, second_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(first_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(second_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, second_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 5>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 6>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 7>());
-    first_vector = _mm256_sub_epi8(_mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank1_vector, first_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm256_sub_epi8(_mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank1_vector, second_vector)),
-                        _mm256_cmpgt_epi8(rank2_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(first_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        _mm256_sub_epi8(second_vector,
+                        _mm256_cmpgt_epi8(rank1_vector, second_vector)),
+        _mm256_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 7>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
@@ -294,147 +321,204 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 1>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 2>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 3>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 4>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 5>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 6>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 7>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 8>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 9>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 10>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 11>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 12>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 13>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 14>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 15>());
-    first_vector = _mm_sub_epi8(_mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
-                     _mm_cmpgt_epi8(rank2_vector, first_vector));
-    second_vector = _mm_sub_epi8(_mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank1_vector, second_vector)),
+    first_vector = _mm_sub_epi8(
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
+        _mm_cmpgt_epi8(rank2_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(_mm_sub_epi8(second_vector,
+                                  _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-    int8x16_t rank1_vector = vdupq_n_s8(rank1), rank2_vector = vdupq_n_s8(rank2), first_vector, second_vector;
+    int8x16_t rank1_vector = vdupq_n_s8(rank1),
+              rank2_vector = vdupq_n_s8(rank2), first_vector, second_vector;
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 2>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 3>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 4>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 5>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 6>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 7>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 8>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 9>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 10>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 11>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 12>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 13>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 14>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 15>());
-    first_vector = vsubq_s8(vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
-    second_vector = vsubq_s8(vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
-                 vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
+    first_vector = vsubq_s8(
+        vsubq_s8(first_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, first_vector)));
+    second_vector = vsubq_s8(
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
+        vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #else
@@ -468,15 +552,23 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 0>());
     second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 1>());
-    first_vector = _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
-    second_vector = _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
+    first_vector = _mm512_sub_epi8(
+        first_vector,
+        _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
+    second_vector = _mm512_sub_epi8(
+        second_vector,
+        _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<64 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<64 * 1>(), second_vector);
 
     first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 2>());
     second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 3>());
-    first_vector = _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
-    second_vector = _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
+    first_vector = _mm512_sub_epi8(
+        first_vector,
+        _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
+    second_vector = _mm512_sub_epi8(
+        second_vector,
+        _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<64 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<64 * 3>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
@@ -486,29 +578,37 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 0>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 1>());
-    first_vector = _mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 1>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 2>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 3>());
-    first_vector = _mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 3>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 4>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 5>());
-    first_vector = _mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 5>(), second_vector);
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 6>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 7>());
-    first_vector = _mm256_sub_epi8(first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm256_sub_epi8(second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
+    first_vector = _mm256_sub_epi8(
+        first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
+    second_vector = _mm256_sub_epi8(
+        second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<32 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<32 * 7>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
@@ -518,57 +618,73 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 1>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 2>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 3>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 4>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 5>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 6>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 7>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 8>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 9>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 10>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 11>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 12>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 13>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
 
     first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 14>());
     second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 15>());
-    first_vector = _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
-    second_vector = _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
+    first_vector =
+        _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
+    second_vector =
+        _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
@@ -576,57 +692,81 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 2>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 3>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 4>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 5>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 6>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 7>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 8>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 9>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 10>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 11>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 12>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 13>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 14>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 15>());
-    first_vector = vsubq_s8(first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
-    second_vector = vsubq_s8(second_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
+    first_vector = vsubq_s8(
+        first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
+    second_vector =
+        vsubq_s8(second_vector,
+                 vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #else
@@ -641,11 +781,13 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
   bufferSpan.back() = 1;
 
   for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
-    checked_index(tableSpan, static_cast<std::size_t>(ranks.at(position) + 128)) =
+    checked_index(tableSpan,
+                  static_cast<std::size_t>(ranks.at(position) + 128)) =
         static_cast<unsigned char>(position);
   }
   for (ptrdiff_t position = 1; position < ALPHABET_SIZE; ++position) {
-    if (flags.at(checked_index(tableSpan, static_cast<std::size_t>(position))) == 0) {
+    if (flags.at(checked_index(tableSpan,
+                               static_cast<std::size_t>(position))) == 0) {
       checked_index(tableSpan, static_cast<std::size_t>(position)) =
           checked_index(tableSpan, static_cast<std::size_t>(position - 1));
       break;
@@ -775,277 +917,97 @@ struct QlfcRunSymbol {
   int runSize;
 };
 
-auto encode_rank_code(
-    RangeCoder &coder, QlfcStatisticalModel1 *model, QlfcRankSymbol symbol,
-    const QlfcAdaptiveState &encoderState,
-    std::array<unsigned char, ALPHABET_SIZE> &rankHistory) -> void {
-    int const currentChar = symbol.currentChar;
-    int const rank = symbol.rank;
-    int const avgRank = encoderState.avgRank;
-    int const maxRank = encoderState.maxRank;
-    int const contextRank4 = encoderState.contextRank4;
-    int const contextRun = encoderState.contextRun;
-    int const history = rankHistory.at(currentChar);
-    int const state = model_rank_state(contextRank4, contextRun, history);
+auto encode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
+                      QlfcRankSymbol symbol,
+                      const QlfcAdaptiveState &encoderState,
+                      std::array<unsigned char, ALPHABET_SIZE> &rankHistory)
+    -> void {
+  int const currentChar = symbol.currentChar;
+  int const rank = symbol.rank;
+  int const avgRank = encoderState.avgRank;
+  int const maxRank = encoderState.maxRank;
+  int const contextRank4 = encoderState.contextRank4;
+  int const contextRun = encoderState.contextRun;
+  int const history = rankHistory.at(currentChar);
+  int const state = model_rank_state(contextRank4, contextRun, history);
 
-    short *RESTRICT statePredictor =
-        &checked_index(model->Rank.StateModel, state);
-    short *RESTRICT charPredictor =
-        &checked_index(model->Rank.CharModel, currentChar);
-    short *RESTRICT staticPredictor = &model->Rank.StaticModel;
+  short *RESTRICT statePredictor =
+      &checked_index(model->Rank.StateModel, state);
+  short *RESTRICT charPredictor =
+      &checked_index(model->Rank.CharModel, currentChar);
+  short *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
-    if (avgRank < 32) {
-      if (rank == 1) {
-        rankHistory.at(currentChar) = 0;
-
-        int const probability = weighted_probability(
-            *charPredictor, *statePredictor, *staticPredictor,
-            F_RANK_TM_LR0, F_RANK_TM_LR1, F_RANK_TM_LR2);
-
-        ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_TS_TH0,
-                                       F_RANK_TS_AR0);
-        ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_TC_TH0,
-                                       F_RANK_TC_AR0);
-        ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_TP_TH0,
-                                       F_RANK_TP_AR0);
-
-        coder.EncodeBit0(probability);
-      } else {
-        {
-          int const probability = weighted_probability(
-              *charPredictor, *statePredictor, *staticPredictor,
-              F_RANK_TM_LR0, F_RANK_TM_LR1, F_RANK_TM_LR2);
-
-          ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
-                                         F_RANK_TS_AR1);
-          ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_TC_TH1,
-                                         F_RANK_TC_AR1);
-          ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_TP_TH1,
-                                         F_RANK_TP_AR1);
-
-          coder.EncodeBit1(probability);
-        }
-
-        int const bitRankSize = highest_set_bit(static_cast<unsigned int>(rank));
-        rankHistory.at(currentChar) = bitRankSize;
-
-        statePredictor =
-            std::span{checked_index(model->Rank.Exponent.StateModel, state)}
-                .data();
-        charPredictor = std::span{checked_index(model->Rank.Exponent.CharModel,
-                                                currentChar)}
-                            .data();
-        staticPredictor = &checked_index(model->Rank.Exponent.StaticModel, 0);
-
-        for (int bit = 1; bit < bitRankSize; ++bit,
-                 statePredictor = std::next(statePredictor),
-                 charPredictor = std::next(charPredictor),
-                 staticPredictor = std::next(staticPredictor)) {
-          int const probability = weighted_probability(
-              *charPredictor, *statePredictor, *staticPredictor,
-              F_RANK_EM_LR0, F_RANK_EM_LR1, F_RANK_EM_LR2);
-
-          ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
-                                         F_RANK_ES_AR1);
-          ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_EC_TH1,
-                                         F_RANK_EC_AR1);
-          ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_EP_TH1,
-                                         F_RANK_EP_AR1);
-
-          coder.EncodeBit1(probability);
-        }
-        if (bitRankSize < maxRank) {
-          int const probability = weighted_probability(
-              *charPredictor, *statePredictor, *staticPredictor,
-              F_RANK_EM_LR0, F_RANK_EM_LR1, F_RANK_EM_LR2);
-
-          ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_ES_TH0,
-                                         F_RANK_ES_AR0);
-          ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_EC_TH0,
-                                         F_RANK_EC_AR0);
-          ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_EP_TH0,
-                                         F_RANK_EP_AR0);
-
-          coder.EncodeBit0(probability);
-        }
-
-        statePredictor =
-            std::span{
-                checked_index(
-                    checked_index(model->Rank.Mantissa, bitRankSize).StateModel,
-                    state)}
-                .data();
-        charPredictor =
-            std::span{
-                checked_index(
-                    checked_index(model->Rank.Mantissa, bitRankSize).CharModel,
-                    currentChar)}
-                .data();
-        staticPredictor =
-            std::span{
-                checked_index(model->Rank.Mantissa, bitRankSize).StaticModel}
-                .data();
-
-        for (int context = 1, bit = bitRankSize - 1; bit >= 0; --bit) {
-          int const probability = weighted_probability(
-              checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-              checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-              checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-              F_RANK_MM_LR0, F_RANK_MM_LR1, F_RANK_MM_LR2);
-
-          unsigned int const bit_value =
-              (static_cast<unsigned int>(rank) >>
-               static_cast<unsigned int>(bit)) &
-              1U;
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-              F_RANK_MS_TH0, F_RANK_MS_AR0, F_RANK_MS_TH1, F_RANK_MS_AR1);
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-              F_RANK_MC_TH0, F_RANK_MC_AR0, F_RANK_MC_TH1, F_RANK_MC_AR1);
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-              F_RANK_MP_TH0, F_RANK_MP_AR0, F_RANK_MP_TH1, F_RANK_MP_AR1);
-
-          context += context + static_cast<int>(bit_value);
-          coder.EncodeBit(bit_value, probability);
-        }
-      }
-    } else {
-      rankHistory.at(currentChar) = static_cast<unsigned char>(
-          highest_set_bit(static_cast<unsigned int>(rank)));
-
-      statePredictor =
-          std::span{checked_index(model->Rank.Escape.StateModel, state)}.data();
-      charPredictor =
-          std::span{checked_index(model->Rank.Escape.CharModel, currentChar)}
-              .data();
-      staticPredictor = &model->Rank.Escape.StaticModel[0];
-
-      for (int context = 1, bit = maxRank; bit >= 0; --bit) {
-        int const probability = weighted_probability(
-            checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-            checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-            checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RANK_PM_LR0, F_RANK_PM_LR1, F_RANK_PM_LR2);
-
-        unsigned int const bit_value =
-            (static_cast<unsigned int>(rank) >> static_cast<unsigned int>(bit)) &
-            1U;
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-            F_RANK_PS_TH0, F_RANK_PS_AR0, F_RANK_PS_TH1, F_RANK_PS_AR1);
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-            F_RANK_PC_TH0, F_RANK_PC_AR0, F_RANK_PC_TH1, F_RANK_PC_AR1);
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RANK_PP_TH0, F_RANK_PP_AR0, F_RANK_PP_TH1, F_RANK_PP_AR1);
-
-        context += context + static_cast<int>(bit_value);
-        coder.EncodeBit(bit_value, probability);
-      }
-    }
-
-}
-
-auto encode_run_code(
-    RangeCoder &coder, QlfcStatisticalModel1 *model, QlfcRunSymbol symbol,
-    QlfcAdaptiveState &encoderState,
-    std::array<unsigned char, ALPHABET_SIZE> &runHistory) -> void {
-    int const currentChar = symbol.currentChar;
-    int rank = symbol.rank;
-    int const runSize = symbol.runSize;
-    int &avgRank = encoderState.avgRank;
-    int &contextRank0 = encoderState.contextRank0;
-    int &contextRank4 = encoderState.contextRank4;
-    int &contextRun = encoderState.contextRun;
-    avgRank =
-        ((avgRank * kAverageRankMultiplier) +
-         (rank * kAverageRankContribution)) /
-        kAverageRankDivisor;
-    rank = rank - 1;
-    int const history = runHistory.at(currentChar);
-    int const state = model_run_state(contextRank0, contextRun, rank, history);
-    short *RESTRICT statePredictor = nullptr;
-    short *RESTRICT charPredictor = nullptr;
-    short *RESTRICT staticPredictor = nullptr;
-    statePredictor = &checked_index(model->Run.StateModel, state);
-    charPredictor = &checked_index(model->Run.CharModel, currentChar);
-    staticPredictor = &model->Run.StaticModel;
-
-    if (runSize == 1) {
-      runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
+  if (avgRank < 32) {
+    if (rank == 1) {
+      rankHistory.at(currentChar) = 0;
 
       int const probability = weighted_probability(
-          *charPredictor, *statePredictor, *staticPredictor, F_RUN_TM_LR0,
-          F_RUN_TM_LR1, F_RUN_TM_LR2);
+          *charPredictor, *statePredictor, *staticPredictor, F_RANK_TM_LR0,
+          F_RANK_TM_LR1, F_RANK_TM_LR2);
 
-      ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0,
-                                     F_RUN_TS_AR0);
-      ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_TC_TH0,
-                                     F_RUN_TC_AR0);
-      ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_TP_TH0,
-                                     F_RUN_TP_AR0);
+      ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_TS_TH0,
+                                     F_RANK_TS_AR0);
+      ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_TC_TH0,
+                                     F_RANK_TC_AR0);
+      ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_TP_TH0,
+                                     F_RANK_TP_AR0);
 
       coder.EncodeBit0(probability);
     } else {
       {
         int const probability = weighted_probability(
-            *charPredictor, *statePredictor, *staticPredictor, F_RUN_TM_LR0,
-            F_RUN_TM_LR1, F_RUN_TM_LR2);
+            *charPredictor, *statePredictor, *staticPredictor, F_RANK_TM_LR0,
+            F_RANK_TM_LR1, F_RANK_TM_LR2);
 
-        ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1,
-                                       F_RUN_TS_AR1);
-        ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_TC_TH1,
-                                       F_RUN_TC_AR1);
-        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_TP_TH1,
-                                       F_RUN_TP_AR1);
+        ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
+                                       F_RANK_TS_AR1);
+        ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_TC_TH1,
+                                       F_RANK_TC_AR1);
+        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_TP_TH1,
+                                       F_RANK_TP_AR1);
 
         coder.EncodeBit1(probability);
       }
 
-      int const bitRunSize =
-          highest_set_bit(static_cast<unsigned int>(runSize));
-      runHistory.at(currentChar) =
-          (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
+      int const bitRankSize = highest_set_bit(static_cast<unsigned int>(rank));
+      rankHistory.at(currentChar) = bitRankSize;
 
       statePredictor =
-          std::span{checked_index(model->Run.Exponent.StateModel, state)}
+          std::span{checked_index(model->Rank.Exponent.StateModel, state)}
               .data();
       charPredictor =
-          std::span{checked_index(model->Run.Exponent.CharModel, currentChar)}
+          std::span{checked_index(model->Rank.Exponent.CharModel, currentChar)}
               .data();
-      staticPredictor = &checked_index(model->Run.Exponent.StaticModel, 0);
+      staticPredictor = &checked_index(model->Rank.Exponent.StaticModel, 0);
 
-      for (int bit = 1; bit < bitRunSize; ++bit,
+      for (int bit = 1; bit < bitRankSize; ++bit,
                statePredictor = std::next(statePredictor),
                charPredictor = std::next(charPredictor),
                staticPredictor = std::next(staticPredictor)) {
         int const probability = weighted_probability(
-            *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
-            F_RUN_EM_LR1, F_RUN_EM_LR2);
+            *charPredictor, *statePredictor, *staticPredictor, F_RANK_EM_LR0,
+            F_RANK_EM_LR1, F_RANK_EM_LR2);
 
-        ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
-                                       F_RUN_ES_AR1);
-        ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_EC_TH1,
-                                       F_RUN_EC_AR1);
-        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_EP_TH1,
-                                       F_RUN_EP_AR1);
+        ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
+                                       F_RANK_ES_AR1);
+        ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_EC_TH1,
+                                       F_RANK_EC_AR1);
+        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_EP_TH1,
+                                       F_RANK_EP_AR1);
 
         coder.EncodeBit1(probability);
       }
-      {
+      if (bitRankSize < maxRank) {
         int const probability = weighted_probability(
-            *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
-            F_RUN_EM_LR1, F_RUN_EM_LR2);
+            *charPredictor, *statePredictor, *staticPredictor, F_RANK_EM_LR0,
+            F_RANK_EM_LR1, F_RANK_EM_LR2);
 
-        ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_ES_TH0,
-                                       F_RUN_ES_AR0);
-        ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_EC_TH0,
-                                       F_RUN_EC_AR0);
-        ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_EP_TH0,
-                                       F_RUN_EP_AR0);
+        ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_ES_TH0,
+                                       F_RANK_ES_AR0);
+        ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_EC_TH0,
+                                       F_RANK_EC_AR0);
+        ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_EP_TH0,
+                                       F_RANK_EP_AR0);
 
         coder.EncodeBit0(probability);
       }
@@ -1053,58 +1015,238 @@ auto encode_run_code(
       statePredictor =
           std::span{
               checked_index(
-                  checked_index(model->Run.Mantissa, bitRunSize).StateModel,
+                  checked_index(model->Rank.Mantissa, bitRankSize).StateModel,
                   state)}
               .data();
       charPredictor =
           std::span{
               checked_index(
-                  checked_index(model->Run.Mantissa, bitRunSize).CharModel,
+                  checked_index(model->Rank.Mantissa, bitRankSize).CharModel,
                   currentChar)}
               .data();
       staticPredictor =
-          std::span{checked_index(model->Run.Mantissa, bitRunSize).StaticModel}
+          std::span{
+              checked_index(model->Rank.Mantissa, bitRankSize).StaticModel}
               .data();
 
-      for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
+      for (int context = 1, bit = bitRankSize - 1; bit >= 0; --bit) {
         int const probability = weighted_probability(
             checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
             checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
             checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RUN_MM_LR0, F_RUN_MM_LR1, F_RUN_MM_LR2);
+            F_RANK_MM_LR0, F_RANK_MM_LR1, F_RANK_MM_LR2);
 
-        unsigned int const bit_value =
-            (static_cast<unsigned int>(runSize) >>
-             static_cast<unsigned int>(bit)) &
-            1U;
+        unsigned int const bit_value = (static_cast<unsigned int>(rank) >>
+                                        static_cast<unsigned int>(bit)) &
+                                       1U;
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-            F_RUN_MS_TH0, F_RUN_MS_AR0, F_RUN_MS_TH1, F_RUN_MS_AR1);
+            bit_value,
+            checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+            F_RANK_MS_TH0, F_RANK_MS_AR0, F_RANK_MS_TH1, F_RANK_MS_AR1);
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-            F_RUN_MC_TH0, F_RUN_MC_AR0, F_RUN_MC_TH1, F_RUN_MC_AR1);
+            bit_value,
+            checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+            F_RANK_MC_TH0, F_RANK_MC_AR0, F_RANK_MC_TH1, F_RANK_MC_AR1);
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RUN_MP_TH0, F_RUN_MP_AR0, F_RUN_MP_TH1, F_RUN_MP_AR1);
+            bit_value,
+            checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+            F_RANK_MP_TH0, F_RANK_MP_AR0, F_RANK_MP_TH1, F_RANK_MP_AR1);
 
-        int const next_context_value = context + context + static_cast<int>(bit_value);
-        context++;
-        if (bitRunSize <= 5) {
-          context = next_context_value;
-        }
+        context += context + static_cast<int>(bit_value);
         coder.EncodeBit(bit_value, probability);
       }
     }
+  } else {
+    rankHistory.at(currentChar) = static_cast<unsigned char>(
+        highest_set_bit(static_cast<unsigned int>(rank)));
 
-    contextRank0 =
-        advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-    contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
+    statePredictor =
+        std::span{checked_index(model->Rank.Escape.StateModel, state)}.data();
+    charPredictor =
+        std::span{checked_index(model->Rank.Escape.CharModel, currentChar)}
+            .data();
+    staticPredictor = &model->Rank.Escape.StaticModel[0];
+
+    for (int context = 1, bit = maxRank; bit >= 0; --bit) {
+      int const probability = weighted_probability(
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RANK_PM_LR0, F_RANK_PM_LR1, F_RANK_PM_LR2);
+
+      unsigned int const bit_value =
+          (static_cast<unsigned int>(rank) >> static_cast<unsigned int>(bit)) &
+          1U;
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          F_RANK_PS_TH0, F_RANK_PS_AR0, F_RANK_PS_TH1, F_RANK_PS_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          F_RANK_PC_TH0, F_RANK_PC_AR0, F_RANK_PC_TH1, F_RANK_PC_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RANK_PP_TH0, F_RANK_PP_AR0, F_RANK_PP_TH1, F_RANK_PP_AR1);
+
+      context += context + static_cast<int>(bit_value);
+      coder.EncodeBit(bit_value, probability);
+    }
+  }
 }
 
-auto encode_mtf_header(
-    RangeCoder &coder,
-    const std::array<unsigned char, ALPHABET_SIZE> &MTFTable) -> int {
+auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
+                     QlfcRunSymbol symbol, QlfcAdaptiveState &encoderState,
+                     std::array<unsigned char, ALPHABET_SIZE> &runHistory)
+    -> void {
+  int const currentChar = symbol.currentChar;
+  int rank = symbol.rank;
+  int const runSize = symbol.runSize;
+  int &avgRank = encoderState.avgRank;
+  int &contextRank0 = encoderState.contextRank0;
+  int &contextRank4 = encoderState.contextRank4;
+  int &contextRun = encoderState.contextRun;
+  avgRank =
+      ((avgRank * kAverageRankMultiplier) + (rank * kAverageRankContribution)) /
+      kAverageRankDivisor;
+  rank = rank - 1;
+  int const history = runHistory.at(currentChar);
+  int const state = model_run_state(contextRank0, contextRun, rank, history);
+  short *RESTRICT statePredictor = nullptr;
+  short *RESTRICT charPredictor = nullptr;
+  short *RESTRICT staticPredictor = nullptr;
+  statePredictor = &checked_index(model->Run.StateModel, state);
+  charPredictor = &checked_index(model->Run.CharModel, currentChar);
+  staticPredictor = &model->Run.StaticModel;
+
+  if (runSize == 1) {
+    runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
+
+    int const probability =
+        weighted_probability(*charPredictor, *statePredictor, *staticPredictor,
+                             F_RUN_TM_LR0, F_RUN_TM_LR1, F_RUN_TM_LR2);
+
+    ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0, F_RUN_TS_AR0);
+    ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_TC_TH0, F_RUN_TC_AR0);
+    ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_TP_TH0,
+                                   F_RUN_TP_AR0);
+
+    coder.EncodeBit0(probability);
+  } else {
+    {
+      int const probability = weighted_probability(
+          *charPredictor, *statePredictor, *staticPredictor, F_RUN_TM_LR0,
+          F_RUN_TM_LR1, F_RUN_TM_LR2);
+
+      ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1,
+                                     F_RUN_TS_AR1);
+      ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_TC_TH1,
+                                     F_RUN_TC_AR1);
+      ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_TP_TH1,
+                                     F_RUN_TP_AR1);
+
+      coder.EncodeBit1(probability);
+    }
+
+    int const bitRunSize = highest_set_bit(static_cast<unsigned int>(runSize));
+    runHistory.at(currentChar) =
+        (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
+
+    statePredictor =
+        std::span{checked_index(model->Run.Exponent.StateModel, state)}.data();
+    charPredictor =
+        std::span{checked_index(model->Run.Exponent.CharModel, currentChar)}
+            .data();
+    staticPredictor = &checked_index(model->Run.Exponent.StaticModel, 0);
+
+    for (int bit = 1; bit < bitRunSize; ++bit,
+             statePredictor = std::next(statePredictor),
+             charPredictor = std::next(charPredictor),
+             staticPredictor = std::next(staticPredictor)) {
+      int const probability = weighted_probability(
+          *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
+          F_RUN_EM_LR1, F_RUN_EM_LR2);
+
+      ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
+                                     F_RUN_ES_AR1);
+      ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_EC_TH1,
+                                     F_RUN_EC_AR1);
+      ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_EP_TH1,
+                                     F_RUN_EP_AR1);
+
+      coder.EncodeBit1(probability);
+    }
+    {
+      int const probability = weighted_probability(
+          *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
+          F_RUN_EM_LR1, F_RUN_EM_LR2);
+
+      ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_ES_TH0,
+                                     F_RUN_ES_AR0);
+      ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_EC_TH0,
+                                     F_RUN_EC_AR0);
+      ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_EP_TH0,
+                                     F_RUN_EP_AR0);
+
+      coder.EncodeBit0(probability);
+    }
+
+    statePredictor =
+        std::span{checked_index(
+                      checked_index(model->Run.Mantissa, bitRunSize).StateModel,
+                      state)}
+            .data();
+    charPredictor =
+        std::span{checked_index(
+                      checked_index(model->Run.Mantissa, bitRunSize).CharModel,
+                      currentChar)}
+            .data();
+    staticPredictor =
+        std::span{checked_index(model->Run.Mantissa, bitRunSize).StaticModel}
+            .data();
+
+    for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
+      int const probability = weighted_probability(
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RUN_MM_LR0, F_RUN_MM_LR1, F_RUN_MM_LR2);
+
+      unsigned int const bit_value = (static_cast<unsigned int>(runSize) >>
+                                      static_cast<unsigned int>(bit)) &
+                                     1U;
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          F_RUN_MS_TH0, F_RUN_MS_AR0, F_RUN_MS_TH1, F_RUN_MS_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          F_RUN_MC_TH0, F_RUN_MC_AR0, F_RUN_MC_TH1, F_RUN_MC_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RUN_MP_TH0, F_RUN_MP_AR0, F_RUN_MP_TH1, F_RUN_MP_AR1);
+
+      int const next_context_value =
+          context + context + static_cast<int>(bit_value);
+      context++;
+      if (bitRunSize <= 5) {
+        context = next_context_value;
+      }
+      coder.EncodeBit(bit_value, probability);
+    }
+  }
+
+  contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
+  contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
+  contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
+}
+
+auto encode_mtf_header(RangeCoder &coder,
+                       const std::array<unsigned char, ALPHABET_SIZE> &MTFTable)
+    -> int {
   int maxRank = 7;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
   for (unsigned char &used_char : usedChar) {
@@ -1158,9 +1300,9 @@ auto encode_mtf_header(
   return maxRank;
 }
 
-auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
-                                      int inputSize, unsigned char *output,
-                                      int outputSize, unsigned char *buffer,
+auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input, int inputSize,
+                                      unsigned char *output, int outputSize,
+                                      unsigned char *buffer,
                                       QlfcStatisticalModel1 *model) -> int {
   std::array<unsigned char, ALPHABET_SIZE> MTFTable{};
 
@@ -1204,19 +1346,17 @@ auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
 
       if (rankArray.size() - rankOffset > 16) {
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
-        __m128i const value =
-            _mm_set1_epi8(static_cast<char>(static_cast<unsigned char>(
-                currentChar)));
+        __m128i const value = _mm_set1_epi8(
+            static_cast<char>(static_cast<unsigned char>(currentChar)));
 
         while (true) {
           auto const inputBlock = inputSpan.subspan(inputOffset, 16);
           unsigned int const mask =
-              static_cast<unsigned int>(_mm_movemask_epi8(_mm_cmpeq_epi8(
-                  load_simd<__m128i>(inputBlock), value))) ^
+              static_cast<unsigned int>(_mm_movemask_epi8(
+                  _mm_cmpeq_epi8(load_simd<__m128i>(inputBlock), value))) ^
               0xffffU;
           if (mask != 0) {
-            inputOffset +=
-                bsc_bit_scan_forward(mask);
+            inputOffset += bsc_bit_scan_forward(mask);
             break;
           }
 
@@ -1263,13 +1403,15 @@ auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
         .maxRank = maxRank,
         .avgRank = avgRank,
     };
-    encode_rank_code(
-        coder, model, {.currentChar = currentChar, .rank = rank},
-        encoder_state, rankHistory);
+    encode_rank_code(coder, model, {.currentChar = currentChar, .rank = rank},
+                     encoder_state, rankHistory);
 
     encode_run_code(coder, model,
-                    {.currentChar = currentChar, .rank = rank,
-                     .runSize = runSize,},
+                    {
+                        .currentChar = currentChar,
+                        .rank = rank,
+                        .runSize = runSize,
+                    },
                     encoder_state, runHistory);
     avgRank = encoder_state.avgRank;
     contextRank0 = encoder_state.contextRank0;
@@ -1286,8 +1428,9 @@ auto QLFC_STATIC_ENCODE_FUNCTION_NAME(const unsigned char *input,
     (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
-alignas(64) constexpr std::array<std::array<unsigned char, 16>, 16>
-    rank16_shuffle = []() constexpr {
+alignas(
+    64) constexpr std::array<std::array<unsigned char, 16>, 16> rank16_shuffle =
+    []() constexpr {
       std::array<std::array<unsigned char, 16>, 16> rows{};
       for (std::size_t shift = 0; shift < rows.size(); ++shift) {
         for (std::size_t index = 0; index < rows.at(shift).size(); ++index) {
@@ -1307,9 +1450,9 @@ alignas(64) constexpr std::array<std::array<unsigned char, 16>, 16>
 
 #ifdef QLFC_STATIC_DECODE_FUNCTION_NAME
 
-auto decode_mtf_header(
-    RangeCoder &coder,
-    std::array<unsigned char, ALPHABET_SIZE> &MTFTable) -> int {
+auto decode_mtf_header(RangeCoder &coder,
+                       std::array<unsigned char, ALPHABET_SIZE> &MTFTable)
+    -> int {
   int maxRank = 7;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
   for (unsigned char &used_char : usedChar) {
@@ -1369,156 +1512,162 @@ auto decode_mtf_header(
   return maxRank;
 }
 
-auto decode_rank_code(
-    RangeCoder &coder, QlfcStatisticalModel1 *model, int currentChar,
-    const QlfcAdaptiveState &decoderState,
-    std::array<unsigned char, ALPHABET_SIZE> &rankHistory) -> int {
-    int const contextRank4 = decoderState.contextRank4;
-    int const contextRun = decoderState.contextRun;
-    int const avgRank = decoderState.avgRank;
-    int const maxRank = decoderState.maxRank;
-    int const history = rankHistory.at(currentChar);
-    int const state = model_rank_state(contextRank4, contextRun, history);
+auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
+                      int currentChar, const QlfcAdaptiveState &decoderState,
+                      std::array<unsigned char, ALPHABET_SIZE> &rankHistory)
+    -> int {
+  int const contextRank4 = decoderState.contextRank4;
+  int const contextRun = decoderState.contextRun;
+  int const avgRank = decoderState.avgRank;
+  int const maxRank = decoderState.maxRank;
+  int const history = rankHistory.at(currentChar);
+  int const state = model_rank_state(contextRank4, contextRun, history);
 
-    short *RESTRICT statePredictor =
-        &checked_index(model->Rank.StateModel, state);
-    short *RESTRICT charPredictor =
-        &checked_index(model->Rank.CharModel, currentChar);
-    short *RESTRICT staticPredictor = &model->Rank.StaticModel;
+  short *RESTRICT statePredictor =
+      &checked_index(model->Rank.StateModel, state);
+  short *RESTRICT charPredictor =
+      &checked_index(model->Rank.CharModel, currentChar);
+  short *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
-    int rank = 1;
-    if (avgRank < 32) {
-      if (coder.DecodeBit(weighted_probability(
-              *charPredictor, *statePredictor, *staticPredictor,
-              F_RANK_TM_LR0, F_RANK_TM_LR1, F_RANK_TM_LR2)) != 0) {
-        ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
-                                       F_RANK_TS_AR1);
-        ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_TC_TH1,
-                                       F_RANK_TC_AR1);
-        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_TP_TH1,
-                                       F_RANK_TP_AR1);
+  int rank = 1;
+  if (avgRank < 32) {
+    if (coder.DecodeBit(weighted_probability(
+            *charPredictor, *statePredictor, *staticPredictor, F_RANK_TM_LR0,
+            F_RANK_TM_LR1, F_RANK_TM_LR2)) != 0) {
+      ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_TS_TH1,
+                                     F_RANK_TS_AR1);
+      ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_TC_TH1,
+                                     F_RANK_TC_AR1);
+      ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_TP_TH1,
+                                     F_RANK_TP_AR1);
 
-        statePredictor =
-            std::span{checked_index(model->Rank.Exponent.StateModel, state)}
-                .data();
-        charPredictor = std::span{checked_index(model->Rank.Exponent.CharModel,
-                                                currentChar)}
-                            .data();
-        staticPredictor = &checked_index(model->Rank.Exponent.StaticModel, 0);
-
-        int bitRankSize = 1;
-        while (true) {
-          if (bitRankSize == maxRank) {
-            break;
-          }
-          if (coder.DecodeBit(weighted_probability(
-                  *charPredictor, *statePredictor, *staticPredictor,
-                  F_RANK_EM_LR0, F_RANK_EM_LR1, F_RANK_EM_LR2)) != 0) {
-            ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
-                                           F_RANK_ES_AR1);
-            statePredictor = std::next(statePredictor);
-            ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_EC_TH1,
-                                           F_RANK_EC_AR1);
-            charPredictor = std::next(charPredictor);
-            ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_EP_TH1,
-                                           F_RANK_EP_AR1);
-            staticPredictor = std::next(staticPredictor);
-            bitRankSize++;
-          } else {
-            ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_ES_TH0,
-                                           F_RANK_ES_AR0);
-            ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_EC_TH0,
-                                           F_RANK_EC_AR0);
-            ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_EP_TH0,
-                                           F_RANK_EP_AR0);
-            break;
-          }
-        }
-
-        rankHistory.at(currentChar) = bitRankSize;
-
-        statePredictor =
-            std::span{
-                checked_index(
-                    checked_index(model->Rank.Mantissa, bitRankSize).StateModel,
-                    state)}
-                .data();
-        charPredictor =
-            std::span{
-                checked_index(
-                    checked_index(model->Rank.Mantissa, bitRankSize).CharModel,
-                    currentChar)}
-                .data();
-        staticPredictor =
-            std::span{
-                checked_index(model->Rank.Mantissa, bitRankSize).StaticModel}
-                .data();
-
-        for (int bit = bitRankSize - 1; bit >= 0; --bit) {
-          auto const bit_value = static_cast<unsigned int>(coder.DecodeBit(
-              weighted_probability(
-                  checked_pointer_index(charPredictor, ALPHABET_SIZE, rank),
-                  checked_pointer_index(statePredictor, ALPHABET_SIZE, rank),
-                  checked_pointer_index(staticPredictor, ALPHABET_SIZE, rank),
-                  F_RANK_MM_LR0, F_RANK_MM_LR1, F_RANK_MM_LR2)));
-
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, rank),
-              F_RANK_MS_TH0, F_RANK_MS_AR0, F_RANK_MS_TH1, F_RANK_MS_AR1);
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, rank),
-              F_RANK_MC_TH0, F_RANK_MC_AR0, F_RANK_MC_TH1, F_RANK_MC_AR1);
-          ProbabilityCounter::UpdateBit(
-              bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, rank),
-              F_RANK_MP_TH0, F_RANK_MP_AR0, F_RANK_MP_TH1, F_RANK_MP_AR1);
-
-          rank += rank + static_cast<int>(bit_value);
-        }
-      } else {
-        rankHistory.at(currentChar) = 0;
-        ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_TS_TH0,
-                                       F_RANK_TS_AR0);
-        ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_TC_TH0,
-                                       F_RANK_TC_AR0);
-        ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_TP_TH0,
-                                       F_RANK_TP_AR0);
-      }
-    } else {
       statePredictor =
-          std::span{checked_index(model->Rank.Escape.StateModel, state)}.data();
-      charPredictor =
-          std::span{checked_index(model->Rank.Escape.CharModel, currentChar)}
+          std::span{checked_index(model->Rank.Exponent.StateModel, state)}
               .data();
-      staticPredictor = &checked_index(model->Rank.Escape.StaticModel, 0);
+      charPredictor =
+          std::span{checked_index(model->Rank.Exponent.CharModel, currentChar)}
+              .data();
+      staticPredictor = &checked_index(model->Rank.Exponent.StaticModel, 0);
 
-      rank = 0;
-      for (int context = 1, bit = maxRank; bit >= 0; --bit) {
-        auto const bit_value = static_cast<unsigned int>(coder.DecodeBit(
-            weighted_probability(
-                checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-                checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-                checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-                F_RANK_PM_LR0, F_RANK_PM_LR1, F_RANK_PM_LR2)));
+      int bitRankSize = 1;
+      while (true) {
+        if (bitRankSize == maxRank) {
+          break;
+        }
+        if (coder.DecodeBit(weighted_probability(
+                *charPredictor, *statePredictor, *staticPredictor,
+                F_RANK_EM_LR0, F_RANK_EM_LR1, F_RANK_EM_LR2)) != 0) {
+          ProbabilityCounter::UpdateBit1(*statePredictor, F_RANK_ES_TH1,
+                                         F_RANK_ES_AR1);
+          statePredictor = std::next(statePredictor);
+          ProbabilityCounter::UpdateBit1(*charPredictor, F_RANK_EC_TH1,
+                                         F_RANK_EC_AR1);
+          charPredictor = std::next(charPredictor);
+          ProbabilityCounter::UpdateBit1(*staticPredictor, F_RANK_EP_TH1,
+                                         F_RANK_EP_AR1);
+          staticPredictor = std::next(staticPredictor);
+          bitRankSize++;
+        } else {
+          ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_ES_TH0,
+                                         F_RANK_ES_AR0);
+          ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_EC_TH0,
+                                         F_RANK_EC_AR0);
+          ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_EP_TH0,
+                                         F_RANK_EP_AR0);
+          break;
+        }
+      }
+
+      rankHistory.at(currentChar) = bitRankSize;
+
+      statePredictor =
+          std::span{
+              checked_index(
+                  checked_index(model->Rank.Mantissa, bitRankSize).StateModel,
+                  state)}
+              .data();
+      charPredictor =
+          std::span{
+              checked_index(
+                  checked_index(model->Rank.Mantissa, bitRankSize).CharModel,
+                  currentChar)}
+              .data();
+      staticPredictor =
+          std::span{
+              checked_index(model->Rank.Mantissa, bitRankSize).StaticModel}
+              .data();
+
+      for (int bit = bitRankSize - 1; bit >= 0; --bit) {
+        auto const bit_value =
+            static_cast<unsigned int>(coder.DecodeBit(weighted_probability(
+                checked_pointer_index(charPredictor, ALPHABET_SIZE, rank),
+                checked_pointer_index(statePredictor, ALPHABET_SIZE, rank),
+                checked_pointer_index(staticPredictor, ALPHABET_SIZE, rank),
+                F_RANK_MM_LR0, F_RANK_MM_LR1, F_RANK_MM_LR2)));
 
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-            F_RANK_PS_TH0, F_RANK_PS_AR0, F_RANK_PS_TH1, F_RANK_PS_AR1);
+            bit_value,
+            checked_pointer_index(statePredictor, ALPHABET_SIZE, rank),
+            F_RANK_MS_TH0, F_RANK_MS_AR0, F_RANK_MS_TH1, F_RANK_MS_AR1);
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-            F_RANK_PC_TH0, F_RANK_PC_AR0, F_RANK_PC_TH1, F_RANK_PC_AR1);
+            bit_value,
+            checked_pointer_index(charPredictor, ALPHABET_SIZE, rank),
+            F_RANK_MC_TH0, F_RANK_MC_AR0, F_RANK_MC_TH1, F_RANK_MC_AR1);
         ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RANK_PP_TH0, F_RANK_PP_AR0, F_RANK_PP_TH1, F_RANK_PP_AR1);
+            bit_value,
+            checked_pointer_index(staticPredictor, ALPHABET_SIZE, rank),
+            F_RANK_MP_TH0, F_RANK_MP_AR0, F_RANK_MP_TH1, F_RANK_MP_AR1);
 
-        context += context + static_cast<int>(bit_value);
         rank += rank + static_cast<int>(bit_value);
       }
+    } else {
+      rankHistory.at(currentChar) = 0;
+      ProbabilityCounter::UpdateBit0(*statePredictor, F_RANK_TS_TH0,
+                                     F_RANK_TS_AR0);
+      ProbabilityCounter::UpdateBit0(*charPredictor, F_RANK_TC_TH0,
+                                     F_RANK_TC_AR0);
+      ProbabilityCounter::UpdateBit0(*staticPredictor, F_RANK_TP_TH0,
+                                     F_RANK_TP_AR0);
+    }
+  } else {
+    statePredictor =
+        std::span{checked_index(model->Rank.Escape.StateModel, state)}.data();
+    charPredictor =
+        std::span{checked_index(model->Rank.Escape.CharModel, currentChar)}
+            .data();
+    staticPredictor = &checked_index(model->Rank.Escape.StaticModel, 0);
 
-      rankHistory.at(currentChar) = static_cast<unsigned char>(
-          highest_set_bit(static_cast<unsigned int>(rank)));
+    rank = 0;
+    for (int context = 1, bit = maxRank; bit >= 0; --bit) {
+      auto const bit_value =
+          static_cast<unsigned int>(coder.DecodeBit(weighted_probability(
+              checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+              checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+              checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+              F_RANK_PM_LR0, F_RANK_PM_LR1, F_RANK_PM_LR2)));
+
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          F_RANK_PS_TH0, F_RANK_PS_AR0, F_RANK_PS_TH1, F_RANK_PS_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          F_RANK_PC_TH0, F_RANK_PC_AR0, F_RANK_PC_TH1, F_RANK_PC_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RANK_PP_TH0, F_RANK_PP_AR0, F_RANK_PP_TH1, F_RANK_PP_AR1);
+
+      context += context + static_cast<int>(bit_value);
+      rank += rank + static_cast<int>(bit_value);
     }
 
-    return rank;
+    rankHistory.at(currentChar) = static_cast<unsigned char>(
+        highest_set_bit(static_cast<unsigned int>(rank)));
+  }
+
+  return rank;
 }
 
 struct QlfcDecodedSymbol {
@@ -1539,207 +1688,194 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
   std::span<unsigned char, ALPHABET_SIZE> const MTFTableSpan{MTFTable};
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41
-      std::size_t const rankBlock =
-          static_cast<std::size_t>(rank) & ~std::size_t{15};
-      auto const tableBlock = MTFTableSpan.subspan(rankBlock);
-      auto vector_value = load_simd<__m128i>(tableBlock);
-      std::size_t const shuffleIndex =
-          static_cast<std::size_t>(rank) & std::size_t{15};
-      std::span<const unsigned char, 16> const shuffleRow{
-          rank16_shuffle.at(shuffleIndex)};
-      store_simd(tableBlock,
-                 _mm_shuffle_epi8(
-                     _mm_insert_epi8(vector_value, currentChar, 0),
-                                  load_simd<__m128i>(shuffleRow)));
+  std::size_t const rankBlock =
+      static_cast<std::size_t>(rank) & ~std::size_t{15};
+  auto const tableBlock = MTFTableSpan.subspan(rankBlock);
+  auto vector_value = load_simd<__m128i>(tableBlock);
+  std::size_t const shuffleIndex =
+      static_cast<std::size_t>(rank) & std::size_t{15};
+  std::span<const unsigned char, 16> const shuffleRow{
+      rank16_shuffle.at(shuffleIndex)};
+  store_simd(tableBlock,
+             _mm_shuffle_epi8(_mm_insert_epi8(vector_value, currentChar, 0),
+                              load_simd<__m128i>(shuffleRow)));
 
-      for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
-        auto const previousBlock = MTFTableSpan.subspan(offset - 16);
-        auto const previous_vector = load_simd<__m128i>(previousBlock);
-        store_simd(previousBlock,
-                   _mm_alignr_epi8(vector_value, previous_vector, 1));
-        vector_value = previous_vector;
-      }
+  for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
+    auto const previousBlock = MTFTableSpan.subspan(offset - 16);
+    auto const previous_vector = load_simd<__m128i>(previousBlock);
+    store_simd(previousBlock,
+               _mm_alignr_epi8(vector_value, previous_vector, 1));
+    vector_value = previous_vector;
+  }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-      std::size_t const rankBlock =
-          static_cast<std::size_t>(rank) & ~std::size_t{15};
-      auto const tableBlock = MTFTableSpan.subspan(rankBlock);
-      uint8x16_t vector_value = load_simd<uint8x16_t>(tableBlock);
-      std::size_t const shuffleIndex =
-          static_cast<std::size_t>(rank) & std::size_t{15};
-      std::span<const unsigned char, 16> const shuffleRow{
-          rank16_shuffle.at(shuffleIndex)};
-      store_simd(tableBlock,
-                 vqtbl1q_u8(vsetq_lane_u8(
-                                static_cast<unsigned char>(currentChar),
-                                vector_value, 0),
-                            load_simd<uint8x16_t>(shuffleRow)));
+  std::size_t const rankBlock =
+      static_cast<std::size_t>(rank) & ~std::size_t{15};
+  auto const tableBlock = MTFTableSpan.subspan(rankBlock);
+  uint8x16_t vector_value = load_simd<uint8x16_t>(tableBlock);
+  std::size_t const shuffleIndex =
+      static_cast<std::size_t>(rank) & std::size_t{15};
+  std::span<const unsigned char, 16> const shuffleRow{
+      rank16_shuffle.at(shuffleIndex)};
+  store_simd(tableBlock,
+             vqtbl1q_u8(vsetq_lane_u8(static_cast<unsigned char>(currentChar),
+                                      vector_value, 0),
+                        load_simd<uint8x16_t>(shuffleRow)));
 
-      for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
-        auto const previousBlock = MTFTableSpan.subspan(offset - 16);
-        uint8x16_t const previous_vector =
-            load_simd<uint8x16_t>(previousBlock);
-        store_simd(previousBlock, vextq_u8(previous_vector, vector_value, 1));
-        vector_value = previous_vector;
-      }
+  for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
+    auto const previousBlock = MTFTableSpan.subspan(offset - 16);
+    uint8x16_t const previous_vector = load_simd<uint8x16_t>(previousBlock);
+    store_simd(previousBlock, vextq_u8(previous_vector, vector_value, 1));
+    vector_value = previous_vector;
+  }
 #else
-      for (int r = 0; r < rank; ++r) {
-        MTFTable.at(r) = MTFTable.at(r + 1);
-      }
-      MTFTable.at(rank) = currentChar;
+  for (int r = 0; r < rank; ++r) {
+    MTFTable.at(r) = MTFTable.at(r + 1);
+  }
+  MTFTable.at(rank) = currentChar;
 #endif
 }
 
-auto decode_run_code(
-    RangeCoder &coder, QlfcStatisticalModel1 *model,
-    QlfcDecodedSymbol symbol, QlfcAdaptiveState &decoderState,
-    std::array<unsigned char, ALPHABET_SIZE> &runHistory,
-    QlfcOutputCursor &outputCursor) -> void {
-    int const currentChar = symbol.currentChar;
-    int rank = symbol.rank;
-    int &avgRank = decoderState.avgRank;
-    int &contextRank0 = decoderState.contextRank0;
-    int &contextRank4 = decoderState.contextRank4;
-    int &contextRun = decoderState.contextRun;
-    unsigned char *output = outputCursor.output;
-    int const decoded_size = outputCursor.size;
-    int &output_index = outputCursor.index;
-    avgRank =
-        ((avgRank * kAverageRankMultiplier) +
-         (rank * kAverageRankContribution)) /
-        kAverageRankDivisor;
-    rank = rank - 1;
-    int const run_history = runHistory.at(currentChar);
-    int const run_state =
-        model_run_state(contextRank0, contextRun, rank, run_history);
-    short *RESTRICT statePredictor = nullptr;
-    short *RESTRICT charPredictor = nullptr;
-    short *RESTRICT staticPredictor = nullptr;
-    statePredictor = &checked_index(model->Run.StateModel, run_state);
-    charPredictor = &checked_index(model->Run.CharModel, currentChar);
-    staticPredictor = &model->Run.StaticModel;
+auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
+                     QlfcDecodedSymbol symbol, QlfcAdaptiveState &decoderState,
+                     std::array<unsigned char, ALPHABET_SIZE> &runHistory,
+                     QlfcOutputCursor &outputCursor) -> void {
+  int const currentChar = symbol.currentChar;
+  int rank = symbol.rank;
+  int &avgRank = decoderState.avgRank;
+  int &contextRank0 = decoderState.contextRank0;
+  int &contextRank4 = decoderState.contextRank4;
+  int &contextRun = decoderState.contextRun;
+  unsigned char *output = outputCursor.output;
+  int const decoded_size = outputCursor.size;
+  int &output_index = outputCursor.index;
+  avgRank =
+      ((avgRank * kAverageRankMultiplier) + (rank * kAverageRankContribution)) /
+      kAverageRankDivisor;
+  rank = rank - 1;
+  int const run_history = runHistory.at(currentChar);
+  int const run_state =
+      model_run_state(contextRank0, contextRun, rank, run_history);
+  short *RESTRICT statePredictor = nullptr;
+  short *RESTRICT charPredictor = nullptr;
+  short *RESTRICT staticPredictor = nullptr;
+  statePredictor = &checked_index(model->Run.StateModel, run_state);
+  charPredictor = &checked_index(model->Run.CharModel, currentChar);
+  staticPredictor = &model->Run.StaticModel;
 
-    if (coder.DecodeBit(weighted_probability(
-            *charPredictor, *statePredictor, *staticPredictor, F_RUN_TM_LR0,
-            F_RUN_TM_LR1, F_RUN_TM_LR2)) != 0) {
-      ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1,
-                                     F_RUN_TS_AR1);
-      ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_TC_TH1,
-                                     F_RUN_TC_AR1);
-      ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_TP_TH1,
-                                     F_RUN_TP_AR1);
+  if (coder.DecodeBit(weighted_probability(*charPredictor, *statePredictor,
+                                           *staticPredictor, F_RUN_TM_LR0,
+                                           F_RUN_TM_LR1, F_RUN_TM_LR2)) != 0) {
+    ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_TS_TH1, F_RUN_TS_AR1);
+    ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_TC_TH1, F_RUN_TC_AR1);
+    ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_TP_TH1,
+                                   F_RUN_TP_AR1);
 
-      statePredictor =
-          std::span{checked_index(model->Run.Exponent.StateModel, run_state)}
-              .data();
-      charPredictor =
-          std::span{checked_index(model->Run.Exponent.CharModel, currentChar)}
-              .data();
-      staticPredictor = &checked_index(model->Run.Exponent.StaticModel, 0);
+    statePredictor =
+        std::span{checked_index(model->Run.Exponent.StateModel, run_state)}
+            .data();
+    charPredictor =
+        std::span{checked_index(model->Run.Exponent.CharModel, currentChar)}
+            .data();
+    staticPredictor = &checked_index(model->Run.Exponent.StaticModel, 0);
 
-      int runSize = 1;
-      int bitRunSize = 1;
-      while (true) {
-        if (coder.DecodeBit(weighted_probability(
-                *charPredictor, *statePredictor, *staticPredictor,
-                F_RUN_EM_LR0, F_RUN_EM_LR1, F_RUN_EM_LR2)) != 0) {
-          ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
-                                         F_RUN_ES_AR1);
-          statePredictor = std::next(statePredictor);
-          ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_EC_TH1,
-                                         F_RUN_EC_AR1);
-          charPredictor = std::next(charPredictor);
-          ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_EP_TH1,
-                                         F_RUN_EP_AR1);
-          staticPredictor = std::next(staticPredictor);
-          bitRunSize++;
-        } else {
-          ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_ES_TH0,
-                                         F_RUN_ES_AR0);
-          ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_EC_TH0,
-                                         F_RUN_EC_AR0);
-          ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_EP_TH0,
-                                         F_RUN_EP_AR0);
-          break;
-        }
+    int runSize = 1;
+    int bitRunSize = 1;
+    while (true) {
+      if (coder.DecodeBit(weighted_probability(
+              *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
+              F_RUN_EM_LR1, F_RUN_EM_LR2)) != 0) {
+        ProbabilityCounter::UpdateBit1(*statePredictor, F_RUN_ES_TH1,
+                                       F_RUN_ES_AR1);
+        statePredictor = std::next(statePredictor);
+        ProbabilityCounter::UpdateBit1(*charPredictor, F_RUN_EC_TH1,
+                                       F_RUN_EC_AR1);
+        charPredictor = std::next(charPredictor);
+        ProbabilityCounter::UpdateBit1(*staticPredictor, F_RUN_EP_TH1,
+                                       F_RUN_EP_AR1);
+        staticPredictor = std::next(staticPredictor);
+        bitRunSize++;
+      } else {
+        ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_ES_TH0,
+                                       F_RUN_ES_AR0);
+        ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_EC_TH0,
+                                       F_RUN_EC_AR0);
+        ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_EP_TH0,
+                                       F_RUN_EP_AR0);
+        break;
       }
+    }
 
-      runHistory.at(currentChar) =
-          (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
+    runHistory.at(currentChar) =
+        (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
 
-      statePredictor =
-          std::span{
-              checked_index(
-                  checked_index(model->Run.Mantissa, bitRunSize).StateModel,
-                  run_state)}
-              .data();
-      charPredictor =
-          std::span{
-              checked_index(
-                  checked_index(model->Run.Mantissa, bitRunSize).CharModel,
-                  currentChar)}
-              .data();
-      staticPredictor =
-          std::span{checked_index(model->Run.Mantissa, bitRunSize).StaticModel}
-              .data();
+    statePredictor =
+        std::span{checked_index(
+                      checked_index(model->Run.Mantissa, bitRunSize).StateModel,
+                      run_state)}
+            .data();
+    charPredictor =
+        std::span{checked_index(
+                      checked_index(model->Run.Mantissa, bitRunSize).CharModel,
+                      currentChar)}
+            .data();
+    staticPredictor =
+        std::span{checked_index(model->Run.Mantissa, bitRunSize).StaticModel}
+            .data();
 
-      for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
-        auto const bit_value = static_cast<unsigned int>(coder.DecodeBit(
-            weighted_probability(
-                checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-                checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-                checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-                F_RUN_MM_LR0, F_RUN_MM_LR1, F_RUN_MM_LR2)));
+    for (int context = 1, bit = bitRunSize - 1; bit >= 0; --bit) {
+      auto const bit_value =
+          static_cast<unsigned int>(coder.DecodeBit(weighted_probability(
+              checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+              checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+              checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+              F_RUN_MM_LR0, F_RUN_MM_LR1, F_RUN_MM_LR2)));
 
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
-            F_RUN_MS_TH0, F_RUN_MS_AR0, F_RUN_MS_TH1, F_RUN_MS_AR1);
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
-            F_RUN_MC_TH0, F_RUN_MC_AR0, F_RUN_MC_TH1, F_RUN_MC_AR1);
-        ProbabilityCounter::UpdateBit(
-            bit_value, checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
-            F_RUN_MP_TH0, F_RUN_MP_AR0, F_RUN_MP_TH1, F_RUN_MP_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(statePredictor, ALPHABET_SIZE, context),
+          F_RUN_MS_TH0, F_RUN_MS_AR0, F_RUN_MS_TH1, F_RUN_MS_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(charPredictor, ALPHABET_SIZE, context),
+          F_RUN_MC_TH0, F_RUN_MC_AR0, F_RUN_MC_TH1, F_RUN_MC_AR1);
+      ProbabilityCounter::UpdateBit(
+          bit_value,
+          checked_pointer_index(staticPredictor, ALPHABET_SIZE, context),
+          F_RUN_MP_TH0, F_RUN_MP_AR0, F_RUN_MP_TH1, F_RUN_MP_AR1);
 
-        runSize += runSize + static_cast<int>(bit_value);
-        int const next_context_value =
-            context + context + static_cast<int>(bit_value);
-        context++;
-        if (bitRunSize <= 5) {
-          context = next_context_value;
-        }
+      runSize += runSize + static_cast<int>(bit_value);
+      int const next_context_value =
+          context + context + static_cast<int>(bit_value);
+      context++;
+      if (bitRunSize <= 5) {
+        context = next_context_value;
       }
+    }
 
-      contextRank0 =
-          advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-      contextRank4 =
-          advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-      contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
+    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
+    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
+    contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
 
-      for (; runSize > 0; --runSize) {
-        std::span<unsigned char>{output, static_cast<std::size_t>(decoded_size)}
-            .subspan(static_cast<std::size_t>(output_index++))
-            .front() = static_cast<unsigned char>(currentChar);
-      }
-    } else {
-      runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
-      ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0,
-                                     F_RUN_TS_AR0);
-      ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_TC_TH0,
-                                     F_RUN_TC_AR0);
-      ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_TP_TH0,
-                                     F_RUN_TP_AR0);
-
-      contextRank0 =
-          advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-      contextRank4 =
-          advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-      contextRun = advance_context(contextRun, 2, 1, 16);
-
+    for (; runSize > 0; --runSize) {
       std::span<unsigned char>{output, static_cast<std::size_t>(decoded_size)}
           .subspan(static_cast<std::size_t>(output_index++))
           .front() = static_cast<unsigned char>(currentChar);
     }
+  } else {
+    runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
+    ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0, F_RUN_TS_AR0);
+    ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_TC_TH0, F_RUN_TC_AR0);
+    ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_TP_TH0,
+                                   F_RUN_TP_AR0);
 
+    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
+    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
+    contextRun = advance_context(contextRun, 2, 1, 16);
+
+    std::span<unsigned char>{output, static_cast<std::size_t>(decoded_size)}
+        .subspan(static_cast<std::size_t>(output_index++))
+        .front() = static_cast<unsigned char>(currentChar);
+  }
 }
 
 auto QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
@@ -1776,11 +1912,10 @@ auto QLFC_STATIC_DECODE_FUNCTION_NAME(const unsigned char *input,
   };
   for (; output_cursor.index < decoded_size;) {
     int const currentChar = MTFTable.at(0);
-    int const rank = decode_rank_code(coder, model, currentChar, decoder_state,
-                                      rankHistory);
+    int const rank =
+        decode_rank_code(coder, model, currentChar, decoder_state, rankHistory);
 
-    update_mtf_table(
-        MTFTable, {.currentChar = currentChar, .rank = rank});
+    update_mtf_table(MTFTable, {.currentChar = currentChar, .rank = rank});
 
     decode_run_code(coder, model, {.currentChar = currentChar, .rank = rank},
                     decoder_state, runHistory, output_cursor);
@@ -1805,8 +1940,8 @@ auto bsc_qlfc_static_encode_block(const unsigned char *input,
           bsc_malloc(sizeof(QlfcStatisticalModel1)))) {
     if (auto *buffer = static_cast<unsigned char *>(
             bsc_malloc(inputSize * sizeof(unsigned char)))) {
-      int const result = bsc_qlfc_static_encode(
-          input, inputSize, output, outputSize, buffer, model);
+      int const result = bsc_qlfc_static_encode(input, inputSize, output,
+                                                outputSize, buffer, model);
 
       bsc_free(buffer);
       bsc_free(model);

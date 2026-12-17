@@ -14,15 +14,18 @@
 #ifndef PSAPI_VERSION
 #define PSAPI_VERSION 1
 #endif
-// windows.h must be included before psapi.h to provide BOOL and related types.
+
 #include <algorithm>
+#include <cstdint>
 #include <fcntl.h>
 #include <limits>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-// Leaf headers like psapi.h need windows.h first (BOOL, HANDLE, …).
+
+// windows.h must be included before psapi.h to provide BOOL and related types.
 #include <windows.h>
+
 #include <psapi.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -128,9 +131,9 @@ inline long sysconf(int name) {
     if (GlobalMemoryStatusEx(&ms)) {
       SYSTEM_INFO si;
       GetSystemInfo(&si);
-      const uint64_t page_count = ms.ullTotalPhys / si.dwPageSize;
-      return static_cast<long>(
-          std::min<uint64_t>(page_count, std::numeric_limits<long>::max()));
+      const std::uint64_t page_count = ms.ullTotalPhys / si.dwPageSize;
+      return static_cast<long>(std::min<std::uint64_t>(
+          page_count, std::numeric_limits<long>::max()));
     }
   }
   return -1;

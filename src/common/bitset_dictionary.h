@@ -5,7 +5,6 @@
 #define SPRING_BITSET_DICTIONARY_H_
 
 #include "bucketers.hpp"
-#include "core_utils.h"
 #include "dna_utils.h"
 #include "encoders.hpp"
 #include "hasher.hpp"
@@ -18,7 +17,6 @@
 #include <bitset>
 #include <chrono>
 #include <cstdint>
-#include <fstream>
 #include <iomanip>
 #include <memory>
 #include <sstream>
