@@ -48,8 +48,6 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
 
   pthash::build_configuration config;
   config.seed = 123456;
-  config.minimal = false;
-  config.verbose = false;
   config.tmp_dir = dir.string();
 
   spring::boophf_t internal;
@@ -91,7 +89,6 @@ TEST_CASE("pthash rejects unsupported parallel construction") {
   pthash::build_configuration config;
   config.seed = 123456;
   config.num_threads = 2;
-  config.verbose = false;
   spring::boophf_t hash;
   CHECK_THROWS_AS(
       hash.build_in_internal_memory(keys.data(), keys.size(), config),

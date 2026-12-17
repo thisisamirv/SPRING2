@@ -24,7 +24,7 @@
 namespace spring {
 
 using boophf_t = pthash::single_phf<pthash::xxhash_64, pthash::range_bucketer,
-                                    pthash::compact, false>;
+                                    pthash::compact>;
 
 class bbhashdict {
 public:
@@ -481,8 +481,6 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     pthash::build_configuration config;
     // pthash's internal builder is faster here when run serially
     config.num_threads = 1;
-    config.minimal = false;
-    config.verbose = false;
     current_dict.bphf = std::make_unique<boophf_t>();
     SPRING_LOG_INFO("  Building MPHF...");
     // The pthash external-memory builder is designed for large key sets.

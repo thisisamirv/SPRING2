@@ -259,7 +259,7 @@ TEST_CASE("libbsc rejects unused LZP compression settings") {
   }
 }
 
-TEST_CASE("libsais BWT variants preserve binary data and frequencies") {
+TEST_CASE("libsais BWT variants preserve binary data") {
   constexpr int32_t sample_rate = 128;
   for (const int32_t length : {0, 1, 2, 31, 4096, 65537, 270000}) {
     INFO("length ", length);
@@ -267,42 +267,34 @@ TEST_CASE("libsais BWT variants preserve binary data and frequencies") {
       INFO("repetitive ", repetitive);
       const auto size = static_cast<std::size_t>(length > 0 ? length : 1);
       std::vector<uint8_t> input(size);
-      std::array<int32_t, 256> expected_freq{};
       uint32_t state = 0x12345678;
       for (int32_t i = 0; i < length; ++i) {
         state = state * 1664525U + 1013904223U;
         const auto byte = static_cast<uint8_t>(
             repetitive ? static_cast<uint32_t>(i % 5) : state >> 24);
         input.at(static_cast<std::size_t>(i)) = byte;
-        ++expected_freq.at(byte);
       }
 
-      std::vector<int32_t> workspace(size + 33);
+      std::vector<int32_t> workspace(size + 1);
       std::vector<uint8_t> transformed(size);
-      std::array<int32_t, 256> freq{};
-      const int32_t index =
-          libsais_bwt(input.data(), transformed.data(), workspace.data(),
-                      length, 32, freq.data());
+      const int32_t index = libsais_bwt(input.data(), transformed.data(),
+                                        workspace.data(), length);
       REQUIRE(index >= 0);
-      CHECK(freq == expected_freq);
 
       auto sampled = input;
       std::vector<int32_t> samples(static_cast<std::size_t>(
           length > 0 ? (length - 1) / sample_rate + 1 : 1));
-      std::array<int32_t, 256> sampled_freq{};
       REQUIRE(libsais_bwt_aux(sampled.data(), sampled.data(), workspace.data(),
-                              length, 32, sampled_freq.data(), sample_rate,
-                              samples.data()) == 0);
+                              length, sample_rate, samples.data()) == 0);
       CHECK(sampled == transformed);
       CHECK(samples.front() == index);
-      CHECK(sampled_freq == expected_freq);
 
       REQUIRE(libsais_unbwt(transformed.data(), transformed.data(),
-                            workspace.data(), length, freq.data(), index) == 0);
+                            workspace.data(), length, index) == 0);
       CHECK(transformed == input);
       REQUIRE(libsais_unbwt_aux(sampled.data(), sampled.data(),
-                                workspace.data(), length, sampled_freq.data(),
-                                sample_rate, samples.data()) == 0);
+                                workspace.data(), length, sample_rate,
+                                samples.data()) == 0);
       CHECK(sampled == input);
     }
   }

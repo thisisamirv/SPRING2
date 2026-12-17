@@ -8,10 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
-#include <numeric>
-#include <ostream>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -37,7 +35,6 @@
 #define PTHASH_LIKELY(expr) __builtin_expect((bool)(expr), true)
 
 #include "bits.hpp"
-#define XXH_INLINE_ALL
 #include "xxhash.h"
 
 namespace pthash {
@@ -88,11 +85,6 @@ static inline uint64_t random_value() {
   return rng();
 }
 
-template <typename DurationType> double to_microseconds(DurationType const &d) {
-  return static_cast<double>(
-      std::chrono::duration_cast<std::chrono::microseconds>(d).count());
-}
-
 /* SPRING2: only range_bucketer is used. */
 
 struct range_bucketer {
@@ -114,56 +106,6 @@ private:
   uint64_t m_num_buckets = 0;
 };
 
-struct progress_logger {
-  progress_logger(uint64_t total_events, std::string prefix = "",
-                  std::string suffix = "", bool enable = true)
-      : m_total_events(total_events), m_prefix(std::move(prefix)),
-        m_suffix(std::move(suffix)) {
-    uint64_t perc_fraction = (total_events >= 100000000) ? 100 : 20;
-    m_log_step = (total_events + perc_fraction - 1) / perc_fraction;
-    if (enable) {
-      m_next_event_to_log = m_log_step;
-      update(false);
-    }
-  }
-
-  void log() {
-    if (++m_logged_events >= m_next_event_to_log) {
-      update(false);
-      m_next_event_to_log += m_log_step;
-
-      if (m_next_event_to_log > m_total_events)
-        m_next_event_to_log = m_total_events;
-    }
-  }
-
-  void finalize() {
-    if (m_next_event_to_log != static_cast<uint64_t>(-1)) {
-      assert(m_next_event_to_log == m_total_events);
-      assert(m_logged_events == m_total_events);
-      update(true);
-    }
-  }
-
-private:
-  void update(bool final) const {
-    uint64_t perc = (100 * m_logged_events / m_total_events);
-    std::cout << "\r" << m_prefix << perc << "%" << m_suffix;
-    if (final) {
-      std::cout << std::endl;
-    } else {
-      std::cout << std::flush;
-    }
-  }
-
-  uint64_t m_total_events;
-  std::string m_prefix;
-  std::string m_suffix;
-  uint64_t m_logged_events = 0;
-  uint64_t m_log_step = 0;
-  uint64_t m_next_event_to_log = static_cast<uint64_t>(-1);
-};
-
 /* SPRING2: builder helpers for single_phf (Minimal=false). */
 
 #ifdef PTHASH_ENABLE_LARGE_BUCKET_ID_TYPE
@@ -177,17 +119,9 @@ typedef uint8_t bucket_size_type;
 constexpr bucket_size_type MAX_BUCKET_SIZE =
     (1ULL << 8 * sizeof(bucket_size_type)) - 1;
 
-struct build_timings {
-  uint64_t partitioning_microseconds = 0;
-  uint64_t mapping_ordering_microseconds = 0;
-  uint64_t searching_microseconds = 0;
-  uint64_t encoding_microseconds = 0;
-};
-
 struct build_configuration {
   double lambda = 4.5;
   double alpha = constants::default_alpha;
-  uint64_t avg_partition_size = 0;
   uint64_t num_buckets = constants::invalid_num_buckets;
   uint64_t table_size = constants::invalid_table_size;
   uint64_t seed = constants::invalid_seed;
@@ -195,9 +129,6 @@ struct build_configuration {
   uint64_t ram = static_cast<uint64_t>(
       static_cast<double>(constants::available_ram()) * 0.75);
   std::string tmp_dir = constants::default_tmp_dirname;
-  bool dense_partitioning = false;
-  bool minimal = true;
-  bool verbose = true;
 };
 
 static inline uint64_t compute_num_buckets(const uint64_t num_keys,
@@ -259,12 +190,9 @@ private:
 };
 
 template <typename Pairs, typename Merger>
-void merge_single_block(Pairs const &pairs, Merger &merger, bool verbose) {
-  progress_logger logger(pairs.size(), " == merged ", " pairs", verbose);
-
+void merge_single_block(Pairs const &pairs, Merger &merger) {
   uint64_t bucket_size = 1;
   uint64_t num_pairs = pairs.size();
-  logger.log();
   for (uint64_t i = 1; i != num_pairs; ++i) {
     if (pairs[i].bucket_id == pairs[i - 1].bucket_id) {
       if (PTHASH_LIKELY(pairs[i].payload != pairs[i - 1].payload)) {
@@ -277,22 +205,15 @@ void merge_single_block(Pairs const &pairs, Merger &merger, bool verbose) {
                  payload_iterator(pairs.begin() + i - bucket_size));
       bucket_size = 1;
     }
-    logger.log();
   }
 
   merger.add(pairs[num_pairs - 1].bucket_id, bucket_size,
              payload_iterator(pairs.end() - bucket_size));
-  logger.finalize();
 }
 
 template <typename Pairs, typename Merger>
 void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
-                           Merger &merger, bool verbose) {
-  uint64_t num_pairs = std::accumulate(
-      pairs_blocks.begin(), pairs_blocks.end(), static_cast<uint64_t>(0),
-      [](uint64_t sum, Pairs const &pairs) { return sum + pairs.size(); });
-  progress_logger logger(num_pairs, " == merged ", " pairs", verbose);
-
+                           Merger &merger) {
   std::vector<typename Pairs::const_iterator> iterators;
   std::vector<uint32_t> idx_heap;
   iterators.reserve(pairs_blocks.size());
@@ -339,7 +260,6 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
     bucket_id = pair.bucket_id;
     bucket_payloads.push_back(pair.payload);
     advance_heap_head();
-    logger.log();
   }
 
   for (uint64_t i = 0; (PTHASH_LIKELY(idx_heap.size()));
@@ -358,20 +278,17 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
       bucket_payloads.clear();
       bucket_payloads.push_back(pair.payload);
     }
-    logger.log();
   }
 
   merger.add(bucket_id, bucket_payloads.size(), bucket_payloads.begin());
-  logger.finalize();
 }
 
 template <typename Pairs, typename Merger>
-void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger,
-           bool verbose) {
+void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger) {
   if (pairs_blocks.size() == 1) {
-    merge_single_block(pairs_blocks[0], merger, verbose);
+    merge_single_block(pairs_blocks[0], merger);
   } else {
-    merge_multiple_blocks(pairs_blocks, merger, verbose);
+    merge_multiple_blocks(pairs_blocks, merger);
   }
 }
 
@@ -572,60 +489,8 @@ create_cache(std::index_sequence<Indices...>) {
 constexpr auto hashed_pilots_cache =
     create_cache(std::make_index_sequence<search_cache_size>{});
 
-struct search_logger {
-  search_logger(uint64_t num_keys, uint64_t num_buckets)
-      : m_num_keys(num_keys), m_num_buckets(num_buckets),
-        m_step(m_num_buckets > 20 ? m_num_buckets / 20 : 1) {}
-
-  void init() {
-    essentials::logger("search starts");
-    m_timer.start();
-  }
-
-  void update(uint64_t bucket, uint64_t bucket_size) {
-    m_placed_keys += bucket_size;
-    if (bucket > 0 and bucket % m_step == 0)
-      print(bucket);
-  }
-
-  void finalize(uint64_t bucket) {
-    m_step = bucket - m_bucket;
-    print(bucket);
-    essentials::logger("search ends");
-    std::cout << " == " << m_num_buckets - bucket << " empty buckets ("
-              << ((m_num_buckets - bucket) * 100.0) / m_num_buckets << "%)"
-              << std::endl;
-  }
-
-private:
-  uint64_t m_num_keys;
-  uint64_t m_num_buckets;
-  uint64_t m_step;
-  uint64_t m_bucket = 0;
-  uint64_t m_placed_keys = 0;
-  essentials::timer<std::chrono::high_resolution_clock,
-                    std::chrono::milliseconds>
-      m_timer;
-
-  void print(uint64_t bucket) {
-    m_timer.stop();
-    std::stringbuf buffer;
-    std::ostream os(&buffer);
-    os << m_step << " buckets done in " << std::fixed << std::setprecision(2)
-       << m_timer.elapsed() / 1000 << " seconds ("
-       << (m_placed_keys * 100.0) / m_num_keys << "% of keys, "
-       << (bucket * 100.0) / m_num_buckets << "% of buckets)";
-    essentials::logger(buffer.str());
-    m_bucket = bucket;
-    m_timer.reset();
-    m_timer.start();
-  }
-};
-
 template <typename BucketsIterator, typename PilotsBuffer>
-void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
-                       const uint64_t num_non_empty_buckets,
-                       build_configuration const &config,
+void search_sequential(const uint64_t num_non_empty_buckets,
                        BucketsIterator &buckets,
                        bits::bit_vector::builder &taken, PilotsBuffer &pilots) {
   const uint64_t max_bucket_size = (*buckets).size();
@@ -633,10 +498,6 @@ void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
 
   std::vector<uint64_t> positions;
   positions.reserve(max_bucket_size);
-
-  search_logger log(num_keys, num_buckets);
-  if (config.verbose)
-    log.init();
 
   uint64_t processed_buckets = 0;
   for (; processed_buckets < num_non_empty_buckets;
@@ -672,51 +533,43 @@ void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
           assert(taken.get(p) == false);
           taken.set(p, true);
         }
-        if (config.verbose)
-          log.update(processed_buckets, bucket.size());
         break;
       }
     }
   }
-
-  if (config.verbose)
-    log.finalize(processed_buckets);
 }
 
 template <typename Hasher, typename Bucketer>
 struct internal_memory_builder_single_phf {
   typedef Hasher hasher_type;
-  typedef Bucketer bucketer_type;
 
   internal_memory_builder_single_phf() = default;
 
   template <typename RandomAccessIterator>
-  build_timings build_from_keys(RandomAccessIterator keys,
-                                const uint64_t num_keys,
-                                build_configuration const &config) {
+  void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys,
+                       build_configuration const &config) {
     if (config.seed == constants::invalid_seed) {
       build_configuration actual_config = config;
       for (auto attempt = 0; attempt < 10; ++attempt) {
         actual_config.seed = random_value();
         try {
-          return build_from_hashes(
+          build_from_hashes(
               hash_generator<RandomAccessIterator>(keys, actual_config.seed),
               num_keys, actual_config);
-        } catch (seed_runtime_error const &error) {
+          return;
+        } catch (seed_runtime_error const &) {
           std::cout << "attempt " << attempt + 1 << " failed" << std::endl;
         }
       }
       throw seed_runtime_error();
     }
-    return build_from_hashes(
-        hash_generator<RandomAccessIterator>(keys, config.seed), num_keys,
-        config);
+    build_from_hashes(hash_generator<RandomAccessIterator>(keys, config.seed),
+                      num_keys, config);
   }
 
   template <typename RandomAccessIterator>
-  build_timings build_from_hashes(RandomAccessIterator hashes,
-                                  const uint64_t num_keys,
-                                  build_configuration const &config) {
+  void build_from_hashes(RandomAccessIterator hashes, const uint64_t num_keys,
+                         build_configuration const &config) {
     if (config.num_threads > 1)
       throw std::invalid_argument(
           "parallel pthash construction is not supported");
@@ -726,12 +579,6 @@ struct internal_memory_builder_single_phf {
     if (config.alpha == 0 or config.alpha > 1.0) {
       throw std::invalid_argument("load factor must be > 0 and <= 1.0");
     }
-
-    clock_type::time_point start;
-
-    start = clock_type::now();
-
-    build_timings time;
 
     uint64_t table_size = static_cast<double>(num_keys) / config.alpha;
     if (config.table_size != constants::invalid_table_size)
@@ -744,70 +591,30 @@ struct internal_memory_builder_single_phf {
             : config.num_buckets;
 
     m_seed = config.seed;
-    m_num_keys = num_keys;
     m_table_size = table_size;
-    m_num_buckets = num_buckets;
-    m_bucketer.init(m_num_buckets);
-
-    if (config.verbose) {
-      std::cout << "lambda (avg. bucket size) = " << config.lambda << std::endl;
-      std::cout << "alpha (load factor) = " << config.alpha << std::endl;
-      std::cout << "num_keys = " << num_keys << std::endl;
-      std::cout << "table_size = " << table_size << std::endl;
-      std::cout << "num_buckets = " << num_buckets << std::endl;
-    }
+    m_bucketer.init(num_buckets);
 
     buckets_t buckets;
     {
-      auto step_start = clock_type::now();
       std::vector<pairs_t> pairs_blocks;
       map_sequential(hashes, num_keys, pairs_blocks);
-      auto elapsed = to_microseconds(clock_type::now() - step_start);
-      if (config.verbose) {
-        std::cout << " == map+sort took: " << elapsed / 1'000'000 << " seconds"
-                  << std::endl;
-      }
-      step_start = clock_type::now();
-      merge(pairs_blocks, buckets, config.verbose);
-      elapsed = to_microseconds(clock_type::now() - step_start);
-      if (config.verbose) {
-        std::cout << " == merge+check took: " << elapsed / 1'000'000
-                  << " seconds" << std::endl;
-      }
+      merge(pairs_blocks, buckets);
     }
 
     auto buckets_iterator = buckets.begin();
-    time.mapping_ordering_microseconds =
-        to_microseconds(clock_type::now() - start);
-    if (config.verbose) {
-      std::cout << " == mapping+ordering took "
-                << time.mapping_ordering_microseconds / 1'000'000 << " seconds "
-                << std::endl;
-      buckets.print_bucket_size_distribution();
-    }
 
-    start = clock_type::now();
     {
       m_pilots.resize(num_buckets);
       boost::range::fill(m_pilots, 0);
       bits::bit_vector::builder taken_bvb(m_table_size);
       uint64_t num_non_empty_buckets = buckets.num_buckets();
       pilots_wrapper_t pilots_wrapper(m_pilots);
-      search_sequential(m_num_keys, m_num_buckets, num_non_empty_buckets,
-                        config, buckets_iterator, taken_bvb, pilots_wrapper);
+      search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
+                        pilots_wrapper);
     }
-    time.searching_microseconds = to_microseconds(clock_type::now() - start);
-    if (config.verbose) {
-      std::cout << " == search took " << time.searching_microseconds / 1'000'000
-                << " seconds" << std::endl;
-    }
-
-    return time;
   }
 
   [[nodiscard]] uint64_t seed() const { return m_seed; }
-
-  [[nodiscard]] uint64_t num_keys() const { return m_num_keys; }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
@@ -817,8 +624,6 @@ struct internal_memory_builder_single_phf {
 
 private:
   uint64_t m_seed = constants::invalid_seed;
-  uint64_t m_num_keys = 0;
-  uint64_t m_num_buckets = 0;
   uint64_t m_table_size = 0;
 
   Bucketer m_bucketer;
@@ -901,17 +706,6 @@ private:
 
     buckets_iterator_t begin() const { return buckets_iterator_t(m_buffers); }
 
-    void print_bucket_size_distribution() {
-      uint64_t max_bucket_size = (*(begin())).size();
-      std::cout << " == max bucket size = " << max_bucket_size << std::endl;
-      for (int64_t i = max_bucket_size - 1; i >= 0; --i) {
-        uint64_t t = i + 1;
-        uint64_t num_buckets_of_size_t = m_buffers[i].size() / (t + 1);
-        std::cout << " == num_buckets of size " << t << " = "
-                  << num_buckets_of_size_t << std::endl;
-      }
-    }
-
   private:
     std::vector<std::vector<uint64_t>> m_buffers;
     uint64_t m_num_buckets = 0;
@@ -954,7 +748,6 @@ private:
 template <typename Hasher, typename Bucketer>
 struct external_memory_builder_single_phf {
   typedef Hasher hasher_type;
-  typedef Bucketer bucketer_type;
 
   external_memory_builder_single_phf() = default;
 
@@ -976,8 +769,8 @@ struct external_memory_builder_single_phf {
   }
 
   template <typename Iterator>
-  build_timings build_from_keys(Iterator keys, const uint64_t num_keys,
-                                build_configuration const &config) {
+  void build_from_keys(Iterator keys, const uint64_t num_keys,
+                       build_configuration const &config) {
     if (config.num_threads > 1)
       throw std::invalid_argument(
           "parallel pthash construction is not supported");
@@ -988,7 +781,6 @@ struct external_memory_builder_single_phf {
       throw std::invalid_argument("load factor must be > 0 and <= 1.0");
     }
 
-    build_timings time;
     uint64_t table_size = static_cast<double>(num_keys) / config.alpha;
     const uint64_t num_buckets =
         (config.num_buckets == constants::invalid_num_buckets)
@@ -1005,7 +797,6 @@ struct external_memory_builder_single_phf {
     }
 #endif
 
-    m_num_keys = num_keys;
     m_table_size = table_size;
     m_num_buckets = num_buckets;
     m_seed =
@@ -1023,64 +814,22 @@ struct external_memory_builder_single_phf {
       throw std::runtime_error(ss.str());
     }
 
-    if (config.verbose) {
-      constexpr uint64_t GB = 1'000'000'000;
-      uint64_t peak =
-          num_keys * (sizeof(bucket_payload_pair) + sizeof(uint64_t)) +
-          (num_keys + num_buckets) * sizeof(uint64_t);
-      std::cout << "lambda (avg. bucket size) = " << config.lambda << std::endl;
-      std::cout << "alpha = " << config.alpha << std::endl;
-      std::cout << "num_keys = " << num_keys << std::endl;
-      std::cout << "table_size = " << table_size << std::endl;
-      std::cout << "num_buckets = " << num_buckets << std::endl;
-      std::cout << "using " << static_cast<double>(ram) / GB << " GB of RAM"
-                << " (" << static_cast<double>(bitmap_taken_bytes) / GB
-                << " GB occupied by the bitmap)" << std::endl;
-      std::cout << "using a peak of " << static_cast<double>(peak) / GB
-                << " GB of disk space" << std::endl;
-    }
-
     uint64_t run_identifier = clock_type::now().time_since_epoch().count();
     temporary_files_manager tfm(config.tmp_dir, run_identifier);
 
     uint64_t num_non_empty_buckets = 0;
 
     try {
-      auto start = clock_type::now();
       {
-        auto step_start = clock_type::now();
         std::vector<pairs_t> pairs_blocks;
         map(keys, num_keys, pairs_blocks, tfm, config);
-        auto step_stop = clock_type::now();
-        if (config.verbose) {
-          std::cout << " == map+sort " << tfm.get_num_pairs_files()
-                    << " files(s) took: "
-                    << to_microseconds(step_stop - step_start) / 1'000'000
-                    << " seconds" << std::endl;
-        }
-        step_start = clock_type::now();
         buckets_t buckets = tfm.buckets(config);
-        merge(pairs_blocks, buckets, config.verbose);
+        merge(pairs_blocks, buckets);
         buckets.flush();
         for (auto &pairs_block : pairs_blocks)
           pairs_block.close();
         num_non_empty_buckets = buckets.num_buckets();
         tfm.remove_all_pairs_files();
-        step_stop = clock_type::now();
-        if (config.verbose) {
-          std::cout << " == merge+check took: "
-                    << to_microseconds(step_stop - step_start) / 1'000'000
-                    << " seconds" << std::endl;
-          std::cout << " == max bucket size = " << int(tfm.max_bucket_size())
-                    << std::endl;
-        }
-      }
-      auto stop = clock_type::now();
-      time.mapping_ordering_microseconds = to_microseconds(stop - start);
-      if (config.verbose) {
-        std::cout << " == map+ordering took "
-                  << time.mapping_ordering_microseconds << " seconds"
-                  << std::endl;
       }
     } catch (...) {
       tfm.remove_all_pairs_files();
@@ -1089,7 +838,6 @@ struct external_memory_builder_single_phf {
     }
 
     try {
-      auto start = clock_type::now();
       bits::bit_vector::builder taken_bvb(m_table_size);
 
       {
@@ -1100,14 +848,14 @@ struct external_memory_builder_single_phf {
         auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
                                                      ram_for_pilots);
 
-        search_sequential(m_num_keys, m_num_buckets, num_non_empty_buckets,
-                          config, buckets_iterator, taken_bvb, pilots);
+        search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
+                          pilots);
 
         pilots.flush();
         buckets_iterator.close();
 
         pilots_merger_t pilots_merger(tfm.get_pilots_filename(), ram);
-        merge(tfm.pairs_blocks(), pilots_merger, false);
+        merge(tfm.pairs_blocks(), pilots_merger);
         pilots_merger.finalize_and_close(m_num_buckets);
 
         if (m_pilots_filename != "")
@@ -1118,24 +866,14 @@ struct external_memory_builder_single_phf {
         tfm.remove_all_merge_files();
       }
 
-      auto stop = clock_type::now();
-      time.searching_microseconds = to_microseconds(stop - start);
-      if (config.verbose) {
-        std::cout << " == search took " << time.searching_microseconds
-                  << " seconds" << std::endl;
-      }
     } catch (...) {
       tfm.remove_all_pairs_files();
       tfm.remove_all_merge_files();
       throw;
     }
-
-    return time;
   }
 
   [[nodiscard]] uint64_t seed() const { return m_seed; }
-
-  [[nodiscard]] uint64_t num_keys() const { return m_num_keys; }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
@@ -1147,7 +885,6 @@ struct external_memory_builder_single_phf {
 
 private:
   uint64_t m_seed = 0;
-  uint64_t m_num_keys = 0;
   uint64_t m_table_size = 0;
   uint64_t m_num_buckets = 0;
 
@@ -1472,10 +1209,6 @@ private:
                                     ram);
     }
 
-    [[nodiscard]] uint64_t get_num_pairs_files() const {
-      return m_num_pairs_files;
-    }
-
     void remove_all_pairs_files() {
       while (m_num_pairs_files > 0) {
         std::remove(get_pairs_filename(--m_num_pairs_files).c_str());
@@ -1522,15 +1255,6 @@ private:
       return buckets_iterator_t(sizes_filenames);
     }
 
-    [[nodiscard]] bucket_size_type max_bucket_size() {
-      bucket_size_type bucket_size = 0;
-      for (uint64_t i = 0, i_end = m_used_bucket_sizes.size(); i < i_end; ++i) {
-        if (m_used_bucket_sizes[i])
-          bucket_size = i;
-      }
-      return bucket_size + 1;
-    }
-
     [[nodiscard]] std::string get_pilots_filename() const {
       std::stringstream filename;
       filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
@@ -1564,9 +1288,6 @@ private:
   template <typename Iterator>
   void map(Iterator keys, uint64_t num_keys, std::vector<pairs_t> &pairs_blocks,
            temporary_files_manager &tfm, build_configuration const &config) {
-    progress_logger logger(num_keys, " == processed ", " keys from input",
-                           config.verbose);
-
     auto writer = tfm.get_multifile_pairs_writer(num_keys, config.ram);
     try {
       for (uint64_t i = 0; i != num_keys; ++i, ++keys) {
@@ -1574,10 +1295,8 @@ private:
         auto hash = hasher_type::hash(key, m_seed);
         bucket_id_type bucket_id = m_bucketer.bucket(hash.first());
         writer.emplace_back(bucket_id, hash.second());
-        logger.log();
       }
       writer.flush();
-      logger.finalize();
     } catch (std::runtime_error const &e) {
       throw e;
     }
@@ -1587,52 +1306,31 @@ private:
   }
 };
 
-/* SPRING2: single_phf with Minimal=false (no free-slot / elias-fano mapper). */
+/* SPRING2: single_phf with no free-slot / elias-fano mapper. */
 
-template <typename Hasher, typename Bucketer, typename Encoder, bool Minimal>
+template <typename Hasher, typename Bucketer, typename Encoder>
 struct single_phf {
-  static_assert(!Minimal, "SPRING2 pthash carve keeps Minimal=false only "
-                          "(free-slot elias-fano mapper removed).");
-  typedef Encoder encoder_type;
-  static constexpr bool minimal = Minimal;
-
   template <typename Iterator>
-  build_timings build_in_internal_memory(Iterator keys, const uint64_t num_keys,
-                                         build_configuration const &config) {
-    build_configuration build_config = set_build_configuration(config);
+  void build_in_internal_memory(Iterator keys, const uint64_t num_keys,
+                                build_configuration const &config) {
     internal_memory_builder_single_phf<Hasher, Bucketer> builder;
-    auto timings = builder.build_from_keys(keys, num_keys, build_config);
-    timings.encoding_microseconds = build(builder, build_config);
-    return timings;
+    builder.build_from_keys(keys, num_keys, config);
+    build(builder);
   }
 
   template <typename Iterator>
-  build_timings build_in_external_memory(Iterator keys, const uint64_t num_keys,
-                                         build_configuration const &config) {
-    build_configuration build_config = set_build_configuration(config);
+  void build_in_external_memory(Iterator keys, const uint64_t num_keys,
+                                build_configuration const &config) {
     external_memory_builder_single_phf<Hasher, Bucketer> builder;
-    auto timings = builder.build_from_keys(keys, num_keys, build_config);
-    timings.encoding_microseconds = build(builder, build_config);
-    return timings;
+    builder.build_from_keys(keys, num_keys, config);
+    build(builder);
   }
 
-  template <typename Builder>
-  uint64_t build(Builder const &builder, build_configuration const &config) {
-    auto start = clock_type::now();
-
-    if (Minimal != config.minimal) {
-      throw std::runtime_error(
-          "template parameter 'Minimal' must be equal to config.minimal");
-    }
-
+  template <typename Builder> void build(Builder const &builder) {
     m_seed = builder.seed();
-    m_num_keys = builder.num_keys();
     m_table_size = builder.table_size();
     m_bucketer = builder.bucketer();
     m_pilots.encode(builder.pilots().data(), m_bucketer.num_buckets());
-    auto stop = clock_type::now();
-
-    return to_microseconds(stop - start);
   }
 
   template <typename T> uint64_t operator()(T const &key) const {
@@ -1650,21 +1348,7 @@ struct single_phf {
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
 private:
-  static build_configuration
-  set_build_configuration(build_configuration const &config) {
-    build_configuration build_config = config;
-    if (config.minimal != Minimal) {
-      if (config.verbose) {
-        std::cout << "setting config.verbose = " << (Minimal ? "true" : "false")
-                  << std::endl;
-      }
-      build_config.minimal = Minimal;
-    }
-    return build_config;
-  }
-
   uint64_t m_seed = 0;
-  uint64_t m_num_keys = 0;
   uint64_t m_table_size = 0;
   Bucketer m_bucketer;
   Encoder m_pilots;

@@ -28,49 +28,26 @@ Please see the file LICENSE for full copyright information.
 #ifndef LIBSAIS_H
 #define LIBSAIS_H 1
 
-#define LIBSAIS_VERSION_MAJOR 2
-#define LIBSAIS_VERSION_MINOR 10
-#define LIBSAIS_VERSION_PATCH 4
-#define LIBSAIS_VERSION_STRING "2.10.4"
-
-#ifdef _WIN32
-#ifdef LIBSAIS_SHARED
-#ifdef LIBSAIS_EXPORTS
-#define LIBSAIS_API __declspec(dllexport)
-#else
-#define LIBSAIS_API __declspec(dllimport)
-#endif
-#else
-#define LIBSAIS_API
-#endif
-#else
-#define LIBSAIS_API
-#endif
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #include <stdint.h>
 
-LIBSAIS_API int32_t libsais_bwt(const uint8_t *text, uint8_t *output,
-                                int32_t *workspace, int32_t length, int32_t fs,
-                                int32_t *freq);
+/* SPRING2 supplies no extra workspace or precomputed byte frequencies. */
+int32_t libsais_bwt(const uint8_t *text, uint8_t *output, int32_t *workspace,
+                    int32_t length);
 
-LIBSAIS_API int32_t libsais_bwt_aux(const uint8_t *text, uint8_t *output,
-                                    int32_t *workspace, int32_t length,
-                                    int32_t fs, int32_t *freq,
-                                    int32_t sample_rate,
-                                    int32_t *sample_indices);
+int32_t libsais_bwt_aux(const uint8_t *text, uint8_t *output,
+                        int32_t *workspace, int32_t length, int32_t sample_rate,
+                        int32_t *sample_indices);
 
-LIBSAIS_API int32_t libsais_unbwt(const uint8_t *text, uint8_t *output,
-                                  int32_t *workspace, int32_t length,
-                                  const int32_t *freq, int32_t index);
+int32_t libsais_unbwt(const uint8_t *text, uint8_t *output, int32_t *workspace,
+                      int32_t length, int32_t index);
 
-LIBSAIS_API int32_t libsais_unbwt_aux(const uint8_t *text, uint8_t *output,
-                                      int32_t *workspace, int32_t length,
-                                      const int32_t *freq, int32_t sample_rate,
-                                      const int32_t *sample_indices);
+int32_t libsais_unbwt_aux(const uint8_t *text, uint8_t *output,
+                          int32_t *workspace, int32_t length,
+                          int32_t sample_rate, const int32_t *sample_indices);
 
 #ifdef __cplusplus
 }

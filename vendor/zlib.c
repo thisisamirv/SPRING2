@@ -39,25 +39,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef local
+#define local static
+#endif
+
+typedef struct {
+  unsigned char op;
+  unsigned char bits;
+  unsigned short val;
+} code;
+
+#include "zlib_fixed_tables.inc"
+
+#if !defined(__aarch64__) || !defined(__ARM_FEATURE_CRC32)
+#if !defined(NOBYFOUR) && defined(Z_U4)
+#define BYFOUR
+#define TBLS 8
+#else
+#define TBLS 1
+#endif
+#include "zlib_crc_table.inc"
+#endif
+
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
 #include <arm_acle.h>
 #include <arm_neon.h>
-#endif
-
-#if defined(MSDOS) || (defined(WINDOWS) && !defined(WIN32))
-#ifndef Z_SOLO
-#if defined(__TURBOC__) || defined(__BORLANDC__)
-#if !((__STDC__ == 1) && (defined(__LARGE__) || defined(__COMPACT__)))
-#include <alloc.h>
-#endif
-#else
-#include <malloc.h>
-#endif
-#endif
-#endif
-
-#if defined(OS2) && defined(M_I86) && !defined(Z_SOLO)
-#include <malloc.h>
 #endif
 
 #if defined(__TURBOC__) || defined(_MSC_VER) || defined(_WIN32)
@@ -118,24 +124,9 @@ enum {
     CHOP(a);                                                                   \
     MOD28(a);                                                                  \
   } while (0)
-#define MOD63(a)                                                               \
-  do {                                                                         \
-    z_off64_t tmp = a >> 32U;                                                  \
-    a &= 0xffffffffLU;                                                         \
-    a += (tmp << 8U) - (tmp << 5U) + tmp;                                      \
-    tmp = a >> 16U;                                                            \
-    a &= 0xffffLU;                                                             \
-    a += (tmp << 4U) - tmp;                                                    \
-    tmp = a >> 16U;                                                            \
-    a &= 0xffffLU;                                                             \
-    a += (tmp << 4U) - tmp;                                                    \
-    if (a >= BASE)                                                             \
-      a -= BASE;                                                               \
-  } while (0)
 #else
 #define MOD(a) a %= BASE
 #define MOD28(a) a %= BASE
-#define MOD63(a) a %= BASE
 #endif
 
 static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
@@ -215,98 +206,17 @@ static uLong adler32(uLong adler, const Bytef *buf, uInt len) {
  * internal interface and configuration of the compression library
  */
 
-#ifndef local
-#define local static
-#endif
-
 typedef unsigned char uch;
 typedef uch FAR uchf;
 typedef unsigned short ush;
 typedef ush FAR ushf;
 typedef unsigned long ulg;
 
-extern z_const char *const z_errmsg[10];
-
-#define ERR_MSG(err) z_errmsg[Z_NEED_DICT - (err)]
-
-#define ERR_RETURN(strm, err) return (strm->msg = ERR_MSG(err), (err))
-
 #if MAX_WBITS < 9 || MAX_WBITS > 15
 #error MAX_WBITS must be in 9..15
 #endif
-#define STORED_BLOCK 0
-#define STATIC_TREES 1
-#define DYN_TREES 2
-
-#define MIN_MATCH 3
-#define MAX_MATCH 258
 
 #define PRESET_DICT 0x20
-
-#if defined(MSDOS) || (defined(WINDOWS) && !defined(WIN32))
-#define OS_CODE 0x00
-#ifndef Z_SOLO
-#if defined(__TURBOC__) || defined(__BORLANDC__)
-#if (__STDC__ == 1) && (defined(__LARGE__) || defined(__COMPACT__))
-
-void _Cdecl farfree(void *block);
-void *_Cdecl farmalloc(unsigned long nbytes);
-#endif
-#endif
-#endif
-#endif
-
-#ifdef AMIGA
-#define OS_CODE 1
-#endif
-
-#if defined(VAXC) || defined(VMS)
-#define OS_CODE 2
-#define F_OPEN(name, mode)                                                     \
-  fopen((name), (mode), "mbc=60", "ctx=stm", "rfm=fix", "mrs=512")
-#endif
-
-#ifdef __370__
-#if __TARGET_LIB__ < 0x20000000
-#define OS_CODE 4
-#elif __TARGET_LIB__ < 0x40000000
-#define OS_CODE 11
-#else
-#define OS_CODE 8
-#endif
-#endif
-
-#if defined(ATARI) || defined(atarist)
-#define OS_CODE 5
-#endif
-
-#ifdef OS2
-#define OS_CODE 6
-#endif
-
-#if defined(MACOS)
-#define OS_CODE 7
-#endif
-
-#ifdef __acorn
-#define OS_CODE 13
-#endif
-
-#if defined(WIN32) && !defined(__CYGWIN__)
-#define OS_CODE 10
-#endif
-
-#ifdef _BEOS_
-#define OS_CODE 16
-#endif
-
-#ifdef __TOS_OS400__
-#define OS_CODE 18
-#endif
-
-#ifdef __APPLE__
-#define OS_CODE 19
-#endif
 
 #if defined(__BORLANDC__) && !defined(MSDOS)
 #pragma warn - 8004
@@ -314,37 +224,10 @@ void *_Cdecl farmalloc(unsigned long nbytes);
 #pragma warn - 8066
 #endif
 
-#ifndef OS_CODE
-#define OS_CODE 3
-#endif
-
-#ifndef F_OPEN
-#define F_OPEN(name, mode) fopen((name), (mode))
-#endif
-
-#if defined(pyr) || defined(Z_SOLO)
-#define NO_MEMCPY
-#endif
-#if defined(SMALL_MEDIUM) && !defined(_MSC_VER) && !defined(__SC__)
-
-#define NO_MEMCPY
-#endif
-#if defined(STDC) && !defined(HAVE_MEMCPY) && !defined(NO_MEMCPY)
-#define HAVE_MEMCPY
-#endif
 typedef struct {
   void FAR *dest;
   const void FAR *source;
 } zmemcpy_args;
-#ifdef HAVE_MEMCPY
-#ifdef SMALL_MEDIUM
-#define zmemcmp _fmemcmp
-#else
-#define zmemcmp memcmp
-#endif
-#else
-int ZLIB_INTERNAL zmemcmp(const Bytef *s1, const Bytef *s2, uInt len);
-#endif
 static inline void zmemcpy_impl(zmemcpy_args args, size_t len) {
   unsigned char FAR *out = (unsigned char FAR *)args.dest;
   const unsigned char FAR *in = (const unsigned char FAR *)args.source;
@@ -407,19 +290,13 @@ extern void ZLIB_INTERNAL z_error(char *m);
 #endif
 
 #ifndef Z_SOLO
-voidpf ZLIB_INTERNAL zcalloc(voidpf opaque, unsigned items, unsigned size);
-void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr);
+static voidpf zcalloc(voidpf opaque, unsigned items, unsigned size);
+static void zcfree(voidpf opaque, voidpf ptr);
 #endif
 
 #define ZALLOC(strm, items, size)                                              \
   (*((strm)->zalloc))((strm)->opaque, (items), (size))
 #define ZFREE(strm, addr) (*((strm)->zfree))((strm)->opaque, (voidpf)(addr))
-#define TRY_FREE(s, p)                                                         \
-  {                                                                            \
-    if (p)                                                                     \
-      ZFREE(s, p);                                                             \
-  }
-
 #define ZSWAP32(q)                                                             \
   ((((q) >> 24U) & 0xffU) + (((q) >> 8U) & 0xff00U) +                          \
    (((q) & 0xff00U) << 8U) + (((q) & 0xffU) << 24U))
@@ -469,17 +346,6 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
 
 #else
 
-#ifdef MAKECRCH
-#ifndef DYNAMIC_CRC_TABLE
-#define DYNAMIC_CRC_TABLE
-#endif
-#endif
-
-#define local static
-
-#if !defined(NOBYFOUR) && defined(Z_U4)
-#define BYFOUR
-#endif
 #ifdef BYFOUR
 local unsigned long crc32_little(unsigned long /*crc*/,
                                  const unsigned char FAR * /*buf*/,
@@ -487,114 +353,6 @@ local unsigned long crc32_little(unsigned long /*crc*/,
 local unsigned long crc32_big(unsigned long /*crc*/,
                               const unsigned char FAR * /*buf*/,
                               unsigned /*len*/);
-#define TBLS 8
-#else
-#define TBLS 1
-#endif
-
-#ifdef DYNAMIC_CRC_TABLE
-
-local volatile int crc_table_empty = 1;
-local z_crc_t FAR crc_table[TBLS][256];
-local void make_crc_table(void);
-#ifdef MAKECRCH
-local void write_table(FILE *, const z_crc_t FAR *);
-#endif
-
-local void make_crc_table() {
-  z_crc_t crc_value;
-  int n, k;
-  z_crc_t poly;
-
-  static volatile int first = 1;
-  static const unsigned char p[] = {0,  1,  2,  4,  5,  7,  8,
-                                    10, 11, 12, 16, 22, 23, 26};
-
-  if (first) {
-    first = 0;
-
-    poly = 0;
-    for (n = 0; n < (int)(sizeof(p) / sizeof(unsigned char)); n++)
-      poly |= (z_crc_t)1U << (31U - p[n]);
-
-    for (n = 0; n < 256; n++) {
-      crc_value = (z_crc_t)n;
-      for (k = 0; k < 8; k++)
-        crc_value = crc_value & 1U ? poly ^ (crc_value >> 1U) : crc_value >> 1U;
-      crc_table[0][n] = crc_value;
-    }
-
-#ifdef BYFOUR
-
-    for (n = 0; n < 256; n++) {
-      crc_value = crc_table[0][n];
-      crc_table[4][n] = ZSWAP32(crc_value);
-      for (k = 1; k < 4; k++) {
-        crc_value = crc_table[0U][crc_value & 0xffU] ^ (crc_value >> 8U);
-        crc_table[k][n] = crc_value;
-        crc_table[k + 4][n] = ZSWAP32(crc_value);
-      }
-    }
-#endif
-
-    crc_table_empty = 0;
-  } else {
-
-    while (crc_table_empty)
-      ;
-  }
-
-#ifdef MAKECRCH
-
-  {
-    FILE *out;
-
-    out = fopen("crc32.h", "w");
-    if (out == 0)
-      return;
-    fprintf(out, "/* crc32.h -- tables for rapid CRC calculation\n");
-    fprintf(out, " * Generated automatically by crc32.c\n */\n\n");
-    fprintf(out, "local const z_crc_t FAR ");
-    fprintf(out, "crc_table[TBLS][256] =\n{\n  {\n");
-    write_table(out, crc_table[0]);
-#ifdef BYFOUR
-    fprintf(out, "#ifdef BYFOUR\n");
-    for (k = 1; k < 8; k++) {
-      fprintf(out, "  },\n  {\n");
-      write_table(out, crc_table[k]);
-    }
-    fprintf(out, "#endif\n");
-#endif
-    fprintf(out, "  }\n};\n");
-    fclose(out);
-  }
-#endif
-}
-
-#ifdef MAKECRCH
-static void write_table(FILE *out, const z_crc_t FAR *table) {
-  int n;
-
-  for (n = 0; n < 256; n++)
-    fprintf(out, "%s0x%08lxUL%s", n % 5 ? "" : "    ",
-            (unsigned long)(table[n]),
-            n == 255 ? "\n" : (n % 5 == 4 ? ",\n" : ", "));
-}
-#endif
-
-#else
-
-#if !defined(NOBYFOUR) && defined(Z_U4)
-#define BYFOUR
-#endif
-#ifdef BYFOUR
-#define TBLS 8
-#else
-#define TBLS 1
-#endif
-
-#include "zlib_crc_table.inc"
-
 #endif
 
 #define DO1                                                                    \
@@ -614,11 +372,6 @@ static unsigned long crc32_generic(unsigned long crc,
   if (buf == Z_NULL) {
     return 0UL;
   }
-
-#ifdef DYNAMIC_CRC_TABLE
-  if (crc_table_empty)
-    make_crc_table();
-#endif
 
 #ifdef BYFOUR
   if (sizeof(void *) == sizeof(z_size_t)) {
@@ -756,29 +509,16 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
  * target dependent utility functions for the compression library
 
  *
- * Pruned for SPRING2: keep error strings and modern allocators only.
+ * Pruned for SPRING2: keep modern allocators only.
  */
 
-z_const char *const z_errmsg[10] = {
-    "need dictionary",
-    "stream end",
-    "",
-    "file error",
-    "stream error",
-    "data error",
-    "insufficient memory",
-    "buffer error",
-    "incompatible version",
-    "",
-};
-
-voidpf ZLIB_INTERNAL zcalloc(voidpf opaque, unsigned items, unsigned size) {
+static voidpf zcalloc(voidpf opaque, unsigned items, unsigned size) {
   (void)opaque;
   return sizeof(uInt) > 2 ? (voidpf)malloc((size_t)items * (size_t)size)
                           : (voidpf)calloc((size_t)items, (size_t)size);
 }
 
-void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr) {
+static void zcfree(voidpf opaque, voidpf ptr) {
   (void)opaque;
   free(ptr);
 }
@@ -787,21 +527,15 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr) {
  * generate Huffman trees for efficient decoding
  */
 
-typedef struct {
-  unsigned char op;
-  unsigned char bits;
-  unsigned short val;
-} code;
-
 #define ENOUGH_LENS 1332
 #define ENOUGH_DISTS 592
 #define ENOUGH (ENOUGH_LENS + ENOUGH_DISTS)
 
 typedef enum { CODES, LENS, DISTS } codetype;
 
-int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
-                                unsigned codes, code FAR * FAR * table,
-                                unsigned FAR *bits, unsigned short FAR *work);
+static int inflate_table(codetype type, const unsigned short FAR *lens,
+                         unsigned codes, code FAR * FAR * table,
+                         unsigned FAR *bits, unsigned short FAR *work);
 
 enum {
   MAXBITS = 15,
@@ -874,9 +608,9 @@ static void find_table_bounds(table_bounds *bounds) {
 static const char inflate_copyright[] =
     " inflate 1.2.8 Copyright 1995-2013 Mark Adler ";
 
-int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
-                                unsigned codes, code FAR * FAR * table,
-                                unsigned FAR *bits, unsigned short FAR *work) {
+static int inflate_table(codetype type, const unsigned short FAR *lens,
+                         unsigned codes, code FAR * FAR * table,
+                         unsigned FAR *bits, unsigned short FAR *work) {
   unsigned len = 0;
   unsigned sym = 0;
   unsigned min = 0;
@@ -1081,7 +815,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
 
 #define INFLATE_FAST_MIN_OUTPUT 258
 
-void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start);
+static void inflate_fast(z_streamp strm, unsigned start);
 
 #ifndef NO_GZIP
 #define GUNZIP
@@ -1298,7 +1032,7 @@ static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
   return 1;
 }
 
-void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
+static void inflate_fast(z_streamp strm, unsigned start) {
   struct inflate_state FAR *state = 0;
   z_const unsigned char FAR *in = 0;
   z_const unsigned char FAR *last = 0;
@@ -1526,19 +1260,10 @@ static unsigned long inflate_byte_bits(inflate_byte_args args) {
   return (unsigned long)args.byte << shift;
 }
 
-#ifdef MAKEFIXED
-#ifndef BUILDFIXED
-#define BUILDFIXED
-#endif
-#endif
-
 local int inflateStateCheck(z_streamp strm);
 local void fixedtables(struct inflate_state FAR *state);
 local int updatewindow(z_streamp strm, const unsigned char FAR *end,
                        unsigned copy);
-#ifdef BUILDFIXED
-void makefixed(void);
-#endif
 static int inflateStateCheck(z_streamp strm) {
   struct inflate_state FAR *state = 0;
   if (strm == Z_NULL || strm->zalloc == (alloc_func)0 ||
@@ -1677,93 +1402,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static void fixedtables(struct inflate_state FAR * state) {
-#ifdef BUILDFIXED
-    static int virgin = 1;
-    static code *lenfix, *distfix;
-    static code fixed[544];
-
-    if (virgin) {
-      unsigned sym, bits;
-      static code *next;
-
-      sym = 0;
-      while (sym < 144)
-        state->lens[sym++] = 8;
-      while (sym < 256)
-        state->lens[sym++] = 9;
-      while (sym < 280)
-        state->lens[sym++] = 7;
-      while (sym < 288)
-        state->lens[sym++] = 8;
-      next = fixed;
-      lenfix = next;
-      bits = 9;
-      inflate_table(LENS, state->lens, 288U, &(next), &(bits), state->work);
-
-      sym = 0;
-      while (sym < 32)
-        state->lens[sym++] = 5;
-      distfix = next;
-      bits = 5;
-      inflate_table(DISTS, state->lens, 32U, &(next), &(bits), state->work);
-
-      virgin = 0;
-    }
-#else
-
-#include "zlib_fixed_tables.inc"
-
-#endif
     state->lencode = lenfix;
     state->lenbits = 9;
     state->distcode = distfix;
     state->distbits = 5;
   }
-
-#ifdef MAKEFIXED
-
-  void makefixed(void) {
-    unsigned low, size;
-    struct inflate_state state;
-
-    fixedtables(&state);
-    puts("    /* inffixed.h -- table for decoding fixed codes");
-    puts("     * Generated automatically by makefixed().");
-    puts("     */");
-    puts("");
-    puts("    /* WARNING: this file should *not* be used by applications.");
-    puts("       It is part of the implementation of this library and is");
-    puts("       subject to change. Applications should only use zlib.h.");
-    puts("     */");
-    puts("");
-    size = 1U << 9U;
-    printf("    static const code lenfix[%u] = {", size);
-    low = 0;
-    for (;;) {
-      if ((low % 7) == 0)
-        printf("\n        ");
-      printf("{%u,%u,%d}", (low & 127U) == 99U ? 64U : state.lencode[low].op,
-             state.lencode[low].bits, state.lencode[low].val);
-      if (++low == size)
-        break;
-      putchar(',');
-    }
-    puts("\n    };");
-    size = 1U << 5U;
-    printf("\n    static const code distfix[%u] = {", size);
-    low = 0;
-    for (;;) {
-      if ((low % 6) == 0)
-        printf("\n        ");
-      printf("{%u,%u,%d}", state.distcode[low].op, state.distcode[low].bits,
-             state.distcode[low].val);
-      if (++low == size)
-        break;
-      putchar(',');
-    }
-    puts("\n    };");
-  }
-#endif
 
   static int updatewindow(z_streamp strm, const Bytef *end, unsigned copy) {
     struct inflate_state FAR *state = 0;
@@ -2943,75 +2586,10 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
    * zlib internal header definitions for gz* operations
    */
 
-#if defined(_WIN32)
-#define WIDECHAR
-#endif
-
 #ifdef WINAPI_FAMILY
 #define open _open
 #define read _read
-#define write _write
 #define close _close
-#endif
-
-#ifdef NO_DEFLATE
-#define NO_GZCOMPRESS
-#endif
-
-#if defined(STDC99) || (defined(__TURBOC__) && __TURBOC__ >= 0x550)
-#ifndef HAVE_VSNPRINTF
-#define HAVE_VSNPRINTF
-#endif
-#endif
-
-#if defined(__CYGWIN__)
-#ifndef HAVE_VSNPRINTF
-#define HAVE_VSNPRINTF
-#endif
-#endif
-
-#if defined(MSDOS) && defined(__BORLANDC__) && (BORLANDC > 0x410)
-#ifndef HAVE_VSNPRINTF
-#define HAVE_VSNPRINTF
-#endif
-#endif
-
-#ifndef HAVE_VSNPRINTF
-#if !defined(NO_vsnprintf) &&                                                  \
-    (defined(MSDOS) || defined(__TURBOC__) || defined(__SASC) ||               \
-     defined(VMS) || defined(__OS400) || defined(__MVS__))
-
-#define NO_vsnprintf
-#endif
-#ifdef WIN32
-
-#if !defined(_MSC_VER) || (defined(_MSC_VER) && _MSC_VER < 1500)
-#ifndef vsnprintf
-#define vsnprintf _vsnprintf
-#endif
-#endif
-#elif !defined(__STDC_VERSION__) || __STDC_VERSION__ - 0 < 199901L
-
-#ifndef NO_snprintf
-#define NO_snprintf
-#endif
-#ifndef NO_vsnprintf
-#define NO_vsnprintf
-#endif
-#endif
-#endif
-
-#if defined(_MSC_VER) && _MSC_VER < 1900
-#define snprintf _snprintf
-#endif
-
-#ifndef local
-#define local static
-#endif
-
-#ifndef STDC
-  extern voidp malloc(uInt size);
-  extern void free(voidpf ptr);
 #endif
 
 #if defined UNDER_CE
@@ -3082,7 +2660,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   } gz_state;
   typedef gz_state FAR *gz_statep;
 
-  void ZLIB_INTERNAL gz_error(gz_statep, int, const char *);
+  static void gz_error(gz_statep, int, const char *);
 #if defined UNDER_CE
   char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
 #endif
@@ -3208,7 +2786,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     }
     return state->msg == 0 ? "" : state->msg;
   }
-  void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
+  static void gz_error(gz_statep state, int err, const char *msg) {
 
     if (state->msg != 0) {
       if (state->err != Z_MEM_ERROR) {

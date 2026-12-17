@@ -32,8 +32,6 @@ See also the bsc and libbsc web site:
 #ifndef _LIBBSC_LIBBSC_H
 #define _LIBBSC_LIBBSC_H
 
-#define LIBBSC_VERSION_STRING "3.3.12"
-
 #include <stddef.h>
 
 #define LIBBSC_NO_ERROR 0
@@ -223,8 +221,6 @@ extern "C" {
 #endif
 
 void *bsc_malloc(size_t size);
-
-void *bsc_zero_malloc(size_t size);
 
 void bsc_free(void *address);
 
