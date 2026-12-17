@@ -299,9 +299,6 @@ static forceinline u64 bswap64(u64 v) {
 #define le16_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap16(v))
 #define le32_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap32(v))
 #define le64_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap64(v))
-#define be16_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? bswap16(v) : (v))
-#define be32_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? bswap32(v) : (v))
-#define be64_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? bswap64(v) : (v))
 
 #if (defined(__GNUC__) || defined(__clang__)) &&                               \
     (defined(ARCH_X86_64) || defined(ARCH_X86_32) ||                           \
@@ -345,25 +342,11 @@ static forceinline u16 get_unaligned_le16(const u8 *p) {
     return ((u16)p[1] << 8) | p[0];
 }
 
-static forceinline u16 get_unaligned_be16(const u8 *p) {
-  if (UNALIGNED_ACCESS_IS_FAST)
-    return be16_bswap(load_u16_unaligned(p));
-  else
-    return ((u16)p[0] << 8) | p[1];
-}
-
 static forceinline u32 get_unaligned_le32(const u8 *p) {
   if (UNALIGNED_ACCESS_IS_FAST)
     return le32_bswap(load_u32_unaligned(p));
   else
     return ((u32)p[3] << 24) | ((u32)p[2] << 16) | ((u32)p[1] << 8) | p[0];
-}
-
-static forceinline u32 get_unaligned_be32(const u8 *p) {
-  if (UNALIGNED_ACCESS_IS_FAST)
-    return be32_bswap(load_u32_unaligned(p));
-  else
-    return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
 }
 
 static forceinline u64 get_unaligned_le64(const u8 *p) {
@@ -375,29 +358,12 @@ static forceinline u64 get_unaligned_le64(const u8 *p) {
            ((u64)p[1] << 8) | p[0];
 }
 
-static forceinline machine_word_t get_unaligned_leword(const u8 *p) {
-  STATIC_ASSERT(WORDBITS == 32 || WORDBITS == 64);
-  if (WORDBITS == 32)
-    return get_unaligned_le32(p);
-  else
-    return get_unaligned_le64(p);
-}
-
 static forceinline void put_unaligned_le16(u16 v, u8 *p) {
   if (UNALIGNED_ACCESS_IS_FAST) {
     store_u16_unaligned(le16_bswap(v), p);
   } else {
     p[0] = (u8)(v >> 0);
     p[1] = (u8)(v >> 8);
-  }
-}
-
-static forceinline void put_unaligned_be16(u16 v, u8 *p) {
-  if (UNALIGNED_ACCESS_IS_FAST) {
-    store_u16_unaligned(be16_bswap(v), p);
-  } else {
-    p[0] = (u8)(v >> 8);
-    p[1] = (u8)(v >> 0);
   }
 }
 
@@ -409,17 +375,6 @@ static forceinline void put_unaligned_le32(u32 v, u8 *p) {
     p[1] = (u8)(v >> 8);
     p[2] = (u8)(v >> 16);
     p[3] = (u8)(v >> 24);
-  }
-}
-
-static forceinline void put_unaligned_be32(u32 v, u8 *p) {
-  if (UNALIGNED_ACCESS_IS_FAST) {
-    store_u32_unaligned(be32_bswap(v), p);
-  } else {
-    p[0] = (u8)(v >> 24);
-    p[1] = (u8)(v >> 16);
-    p[2] = (u8)(v >> 8);
-    p[3] = (u8)(v >> 0);
   }
 }
 
@@ -2390,13 +2345,8 @@ static forceinline u32 ht_matchfinder_longest_match(
   u32 seq;
   mf_pos_t cur_node;
   const u8 *matchptr;
-#if HT_MATCHFINDER_BUCKET_SIZE > 1
   mf_pos_t to_insert;
   u32 len;
-#endif
-#if HT_MATCHFINDER_BUCKET_SIZE > 2
-  int i;
-#endif
 
   STATIC_ASSERT(HT_MATCHFINDER_MIN_MATCH_LEN == 4);
 
@@ -2414,18 +2364,6 @@ static forceinline u32 ht_matchfinder_longest_match(
       lz_hash(get_unaligned_le32(in_next + 1), HT_MATCHFINDER_HASH_ORDER);
   seq = load_u32_unaligned(in_next);
   prefetchw(&mf->hash_tab[*next_hash]);
-#if HT_MATCHFINDER_BUCKET_SIZE == 1
-
-  cur_node = mf->hash_tab[hash][0];
-  mf->hash_tab[hash][0] = cur_pos;
-  if (cur_node <= cutoff)
-    goto out;
-  matchptr = &in_base[cur_node];
-  if (load_u32_unaligned(matchptr) == seq) {
-    best_len = lz_extend(in_next, matchptr, 4, max_len);
-    best_matchptr = matchptr;
-  }
-#elif HT_MATCHFINDER_BUCKET_SIZE == 2
 
   cur_node = mf->hash_tab[hash][0];
   mf->hash_tab[hash][0] = cur_pos;
@@ -2461,27 +2399,6 @@ static forceinline u32 ht_matchfinder_longest_match(
       best_matchptr = matchptr;
     }
   }
-#else
-
-  to_insert = cur_pos;
-  for (i = 0; i < HT_MATCHFINDER_BUCKET_SIZE; i++) {
-    cur_node = mf->hash_tab[hash][i];
-    mf->hash_tab[hash][i] = to_insert;
-    if (cur_node <= cutoff)
-      goto out;
-    matchptr = &in_base[cur_node];
-    if (load_u32_unaligned(matchptr) == seq) {
-      len = lz_extend(in_next, matchptr, 4, max_len);
-      if (len > best_len) {
-        best_len = len;
-        best_matchptr = matchptr;
-        if (best_len >= nice_len)
-          goto out;
-      }
-    }
-    to_insert = cur_node;
-  }
-#endif
 out:
   *offset_ret = in_next - best_matchptr;
   return best_len;
@@ -5001,14 +4918,6 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-#ifndef SUFFIX
-#define SUFFIX _pmull_dummy
-#define ATTRIBUTES
-#define ENABLE_EOR3 0
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -5050,12 +4959,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
                                                           uint8x16_t b,
                                                           uint8x16_t c) {
-#if defined(ENABLE_EOR3) && ENABLE_EOR3
-
-  return veor3q_u8(a, b, c);
-#else
   return veorq_u8(veorq_u8(a, b), c);
-#endif
 }
 #define eor3 ADD_SUFFIX(eor3)
 
@@ -5208,10 +5112,6 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
 /* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-#ifndef SUFFIX
-#define SUFFIX _pmull_wide_dummy
-#define ATTRIBUTES
-#endif
 
 #ifndef CONCAT_IMPL
 #define CONCAT_IMPL(a, b) a##b
@@ -5222,14 +5122,6 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-#ifndef SUFFIX
-#define SUFFIX _pmull_dummy
-#define ATTRIBUTES
-#define ENABLE_EOR3 0
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -5271,12 +5163,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
                                                           uint8x16_t b,
                                                           uint8x16_t c) {
-#if defined(ENABLE_EOR3) && ENABLE_EOR3
-
-  return veor3q_u8(a, b, c);
-#else
   return veorq_u8(veorq_u8(a, b), c);
-#endif
 }
 #define eor3 ADD_SUFFIX(eor3)
 
@@ -5522,10 +5409,6 @@ tail:
 /* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-#ifndef SUFFIX
-#define SUFFIX _pmull_wide_dummy
-#define ATTRIBUTES
-#endif
 
 #ifndef CONCAT_IMPL
 #define CONCAT_IMPL(a, b) a##b
@@ -5536,14 +5419,6 @@ tail:
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-#ifndef SUFFIX
-#define SUFFIX _pmull_dummy
-#define ATTRIBUTES
-#define ENABLE_EOR3 0
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -5585,12 +5460,8 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
                                                           uint8x16_t b,
                                                           uint8x16_t c) {
-#if defined(ENABLE_EOR3) && ENABLE_EOR3
 
   return veor3q_u8(a, b, c);
-#else
-  return veorq_u8(veorq_u8(a, b), c);
-#endif
 }
 #define eor3 ADD_SUFFIX(eor3)
 
@@ -5931,26 +5802,7 @@ typedef __m512i __m512i_u;
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#ifndef SUFFIX
-#define SUFFIX _pclmul_dummy
-#define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 
-#define VL 16
-#define USE_AVX512 0
-
-extern const u8 shift_tab[48];
-#ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
-
-  (void)crc;
-  (void)data;
-  (void)len;
-  return 0;
-}
-#endif
-#endif
-
-#if VL == 16
 #define vec_t __m128i
 #define fold_vec fold_vec128
 #define VLOADU(p) _mm_loadu_si128((const __m128i_u *)(p))
@@ -5960,31 +5812,6 @@ static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 #define MULTS_4V _mm_set_epi64x(CRC32_X479_MODG, CRC32_X543_MODG)
 #define MULTS_2V _mm_set_epi64x(CRC32_X223_MODG, CRC32_X287_MODG)
 #define MULTS_1V _mm_set_epi64x(CRC32_X95_MODG, CRC32_X159_MODG)
-#elif VL == 32
-#define vec_t __m256i
-#define fold_vec fold_vec256
-#define VLOADU(p) _mm256_loadu_si256((const __m256i_u *)(p))
-#define VXOR(a, b) _mm256_xor_si256((a), (b))
-#define M128I_TO_VEC(a) _mm256_zextsi128_si256(a)
-#define MULTS(a, b) _mm256_set_epi64x(a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_4V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_2V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_1V MULTS(CRC32_X223_MODG, CRC32_X287_MODG)
-#elif VL == 64
-#define vec_t __m512i
-#define fold_vec fold_vec512
-#define VLOADU(p) _mm512_loadu_si512((const __m512i_u *)(p))
-#define VXOR(a, b) _mm512_xor_si512((a), (b))
-#define M128I_TO_VEC(a) _mm512_zextsi128_si512(a)
-#define MULTS(a, b) _mm512_set_epi64(a, b, a, b, a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X4063_MODG, CRC32_X4127_MODG)
-#define MULTS_4V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_2V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_1V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#else
-#error "unsupported vector length"
-#endif
 
 #undef fold_vec128
 static inline ATTRIBUTES
@@ -5996,36 +5823,7 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
-#if VL >= 32
-#undef fold_vec256
-static inline ATTRIBUTES
-    __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-#if USE_AVX512
-
-  return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm256_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-#else
-  return _mm256_xor_si256(
-      _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
-      _mm256_clmulepi64_epi128(src, mults, 0x11));
-#endif
-}
-#define fold_vec256 ADD_SUFFIX(fold_vec256)
-#endif
-
-#if VL >= 64
-#undef fold_vec512
-static inline ATTRIBUTES
-    __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
-
-  return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm512_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-}
-#define fold_vec512 ADD_SUFFIX(fold_vec512)
-#endif
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -6065,17 +5863,7 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
     if (len < VL) {
       STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
       if (len < 16) {
-#if USE_AVX512
-        if (len < 4)
-          return crc32_slice1(crc, p, len);
-
-        x0 = _mm_xor_si128(x0, _mm_maskz_loadu_epi8((1 << len) - 1, p));
-        x0 = _mm_shuffle_epi8(
-            x0, _mm_loadu_si128((const __m128i_u *)&shift_tab[len]));
-        goto reduce_x0;
-#else
         return crc32_slice1(crc, p, len);
-#endif
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)p), x0);
@@ -6121,12 +5909,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         align -= 16;
       }
       v0 = M128I_TO_VEC(x0);
-#if VL == 32
-      v0 = _mm256_inserti128_si256(v0, *(const __m128i *)p, 1);
-#elif VL == 64
-      v0 = _mm512_inserti32x4(v0, *(const __m128i *)p, 1);
-      v0 = _mm512_inserti64x4(v0, *(const __m256i *)(p + 16), 1);
-#endif
       p -= 16;
     } else {
       v0 = VXOR(VLOADU(p), M128I_TO_VEC(x0));
@@ -6182,39 +5964,12 @@ less_than_2vl_remaining:
   }
 less_than_vl_remaining:
 
-#if VL == 16
   x0 = v0;
-#else
-  {
-#if VL == 32
-    __m256i y0 = v0;
-#else
-    const __m256i mults_256b = _mm256_set_epi64x(
-        CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
-    __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
-                             _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-    if (len & 32) {
-      y0 =
-          fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
-      p += 32;
-    }
-#endif
-    x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
-                     _mm256_extracti128_si256(y0, 1), mults_128b);
-  }
-  if (len & 16) {
-    x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
-    p += 16;
-  }
-#endif
 less_than_16_remaining:
   len &= 15;
 
   if (len)
     x0 = fold_lessthan16bytes(x0, p, len, mults_128b);
-#if USE_AVX512
-reduce_x0:
-#endif
 
   x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
                      _mm_bsrli_si128(x0, 8));
@@ -6274,26 +6029,7 @@ typedef __m512i __m512i_u;
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#ifndef SUFFIX
-#define SUFFIX _pclmul_dummy
-#define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 
-#define VL 16
-#define USE_AVX512 0
-
-extern const u8 shift_tab[48];
-#ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
-
-  (void)crc;
-  (void)data;
-  (void)len;
-  return 0;
-}
-#endif
-#endif
-
-#if VL == 16
 #define vec_t __m128i
 #define fold_vec fold_vec128
 #define VLOADU(p) _mm_loadu_si128((const __m128i_u *)(p))
@@ -6303,31 +6039,6 @@ static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 #define MULTS_4V _mm_set_epi64x(CRC32_X479_MODG, CRC32_X543_MODG)
 #define MULTS_2V _mm_set_epi64x(CRC32_X223_MODG, CRC32_X287_MODG)
 #define MULTS_1V _mm_set_epi64x(CRC32_X95_MODG, CRC32_X159_MODG)
-#elif VL == 32
-#define vec_t __m256i
-#define fold_vec fold_vec256
-#define VLOADU(p) _mm256_loadu_si256((const __m256i_u *)(p))
-#define VXOR(a, b) _mm256_xor_si256((a), (b))
-#define M128I_TO_VEC(a) _mm256_zextsi128_si256(a)
-#define MULTS(a, b) _mm256_set_epi64x(a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_4V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_2V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_1V MULTS(CRC32_X223_MODG, CRC32_X287_MODG)
-#elif VL == 64
-#define vec_t __m512i
-#define fold_vec fold_vec512
-#define VLOADU(p) _mm512_loadu_si512((const __m512i_u *)(p))
-#define VXOR(a, b) _mm512_xor_si512((a), (b))
-#define M128I_TO_VEC(a) _mm512_zextsi128_si512(a)
-#define MULTS(a, b) _mm512_set_epi64(a, b, a, b, a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X4063_MODG, CRC32_X4127_MODG)
-#define MULTS_4V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_2V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_1V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#else
-#error "unsupported vector length"
-#endif
 
 #undef fold_vec128
 static inline ATTRIBUTES
@@ -6339,36 +6050,7 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
-#if VL >= 32
-#undef fold_vec256
-static inline ATTRIBUTES
-    __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-#if USE_AVX512
-
-  return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm256_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-#else
-  return _mm256_xor_si256(
-      _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
-      _mm256_clmulepi64_epi128(src, mults, 0x11));
-#endif
-}
-#define fold_vec256 ADD_SUFFIX(fold_vec256)
-#endif
-
-#if VL >= 64
-#undef fold_vec512
-static inline ATTRIBUTES
-    __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
-
-  return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm512_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-}
-#define fold_vec512 ADD_SUFFIX(fold_vec512)
-#endif
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -6408,17 +6090,7 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
     if (len < VL) {
       STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
       if (len < 16) {
-#if USE_AVX512
-        if (len < 4)
-          return crc32_slice1(crc, p, len);
-
-        x0 = _mm_xor_si128(x0, _mm_maskz_loadu_epi8((1 << len) - 1, p));
-        x0 = _mm_shuffle_epi8(
-            x0, _mm_loadu_si128((const __m128i_u *)&shift_tab[len]));
-        goto reduce_x0;
-#else
         return crc32_slice1(crc, p, len);
-#endif
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)p), x0);
@@ -6464,12 +6136,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         align -= 16;
       }
       v0 = M128I_TO_VEC(x0);
-#if VL == 32
-      v0 = _mm256_inserti128_si256(v0, *(const __m128i *)p, 1);
-#elif VL == 64
-      v0 = _mm512_inserti32x4(v0, *(const __m128i *)p, 1);
-      v0 = _mm512_inserti64x4(v0, *(const __m256i *)(p + 16), 1);
-#endif
       p -= 16;
     } else {
       v0 = VXOR(VLOADU(p), M128I_TO_VEC(x0));
@@ -6525,39 +6191,12 @@ less_than_2vl_remaining:
   }
 less_than_vl_remaining:
 
-#if VL == 16
   x0 = v0;
-#else
-  {
-#if VL == 32
-    __m256i y0 = v0;
-#else
-    const __m256i mults_256b = _mm256_set_epi64x(
-        CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
-    __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
-                             _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-    if (len & 32) {
-      y0 =
-          fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
-      p += 32;
-    }
-#endif
-    x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
-                     _mm256_extracti128_si256(y0, 1), mults_128b);
-  }
-  if (len & 16) {
-    x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
-    p += 16;
-  }
-#endif
 less_than_16_remaining:
   len &= 15;
 
   if (len)
     x0 = fold_lessthan16bytes(x0, p, len, mults_128b);
-#if USE_AVX512
-reduce_x0:
-#endif
 
   x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
                      _mm_bsrli_si128(x0, 8));
@@ -6621,36 +6260,7 @@ typedef __m512i __m512i_u;
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#ifndef SUFFIX
-#define SUFFIX _pclmul_dummy
-#define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 
-#define VL 16
-#define USE_AVX512 0
-
-extern const u8 shift_tab[48];
-#ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
-
-  (void)crc;
-  (void)data;
-  (void)len;
-  return 0;
-}
-#endif
-#endif
-
-#if VL == 16
-#define vec_t __m128i
-#define fold_vec fold_vec128
-#define VLOADU(p) _mm_loadu_si128((const __m128i_u *)(p))
-#define VXOR(a, b) _mm_xor_si128((a), (b))
-#define M128I_TO_VEC(a) a
-#define MULTS_8V _mm_set_epi64x(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_4V _mm_set_epi64x(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_2V _mm_set_epi64x(CRC32_X223_MODG, CRC32_X287_MODG)
-#define MULTS_1V _mm_set_epi64x(CRC32_X95_MODG, CRC32_X159_MODG)
-#elif VL == 32
 #define vec_t __m256i
 #define fold_vec fold_vec256
 #define VLOADU(p) _mm256_loadu_si256((const __m256i_u *)(p))
@@ -6661,20 +6271,6 @@ static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 #define MULTS_4V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
 #define MULTS_2V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
 #define MULTS_1V MULTS(CRC32_X223_MODG, CRC32_X287_MODG)
-#elif VL == 64
-#define vec_t __m512i
-#define fold_vec fold_vec512
-#define VLOADU(p) _mm512_loadu_si512((const __m512i_u *)(p))
-#define VXOR(a, b) _mm512_xor_si512((a), (b))
-#define M128I_TO_VEC(a) _mm512_zextsi128_si512(a)
-#define MULTS(a, b) _mm512_set_epi64(a, b, a, b, a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X4063_MODG, CRC32_X4127_MODG)
-#define MULTS_4V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_2V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_1V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#else
-#error "unsupported vector length"
-#endif
 
 #undef fold_vec128
 static inline ATTRIBUTES
@@ -6686,36 +6282,16 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
-#if VL >= 32
 #undef fold_vec256
 static inline ATTRIBUTES
     __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-#if USE_AVX512
-
-  return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm256_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-#else
   return _mm256_xor_si256(
       _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
       _mm256_clmulepi64_epi128(src, mults, 0x11));
-#endif
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
-#endif
 
-#if VL >= 64
-#undef fold_vec512
-static inline ATTRIBUTES
-    __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
-
-  return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm512_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-}
-#define fold_vec512 ADD_SUFFIX(fold_vec512)
-#endif
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -6755,17 +6331,7 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
     if (len < VL) {
       STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
       if (len < 16) {
-#if USE_AVX512
-        if (len < 4)
-          return crc32_slice1(crc, p, len);
-
-        x0 = _mm_xor_si128(x0, _mm_maskz_loadu_epi8((1 << len) - 1, p));
-        x0 = _mm_shuffle_epi8(
-            x0, _mm_loadu_si128((const __m128i_u *)&shift_tab[len]));
-        goto reduce_x0;
-#else
         return crc32_slice1(crc, p, len);
-#endif
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)p), x0);
@@ -6811,12 +6377,7 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         align -= 16;
       }
       v0 = M128I_TO_VEC(x0);
-#if VL == 32
       v0 = _mm256_inserti128_si256(v0, *(const __m128i *)p, 1);
-#elif VL == 64
-      v0 = _mm512_inserti32x4(v0, *(const __m128i *)p, 1);
-      v0 = _mm512_inserti64x4(v0, *(const __m256i *)(p + 16), 1);
-#endif
       p -= 16;
     } else {
       v0 = VXOR(VLOADU(p), M128I_TO_VEC(x0));
@@ -6872,23 +6433,8 @@ less_than_2vl_remaining:
   }
 less_than_vl_remaining:
 
-#if VL == 16
-  x0 = v0;
-#else
   {
-#if VL == 32
     __m256i y0 = v0;
-#else
-    const __m256i mults_256b = _mm256_set_epi64x(
-        CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
-    __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
-                             _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-    if (len & 32) {
-      y0 =
-          fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
-      p += 32;
-    }
-#endif
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
@@ -6896,15 +6442,11 @@ less_than_vl_remaining:
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
     p += 16;
   }
-#endif
 less_than_16_remaining:
   len &= 15;
 
   if (len)
     x0 = fold_lessthan16bytes(x0, p, len, mults_128b);
-#if USE_AVX512
-reduce_x0:
-#endif
 
   x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
                      _mm_bsrli_si128(x0, 8));
@@ -6970,36 +6512,7 @@ typedef __m512i __m512i_u;
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#ifndef SUFFIX
-#define SUFFIX _pclmul_dummy
-#define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 
-#define VL 16
-#define USE_AVX512 0
-
-extern const u8 shift_tab[48];
-#ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
-
-  (void)crc;
-  (void)data;
-  (void)len;
-  return 0;
-}
-#endif
-#endif
-
-#if VL == 16
-#define vec_t __m128i
-#define fold_vec fold_vec128
-#define VLOADU(p) _mm_loadu_si128((const __m128i_u *)(p))
-#define VXOR(a, b) _mm_xor_si128((a), (b))
-#define M128I_TO_VEC(a) a
-#define MULTS_8V _mm_set_epi64x(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_4V _mm_set_epi64x(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_2V _mm_set_epi64x(CRC32_X223_MODG, CRC32_X287_MODG)
-#define MULTS_1V _mm_set_epi64x(CRC32_X95_MODG, CRC32_X159_MODG)
-#elif VL == 32
 #define vec_t __m256i
 #define fold_vec fold_vec256
 #define VLOADU(p) _mm256_loadu_si256((const __m256i_u *)(p))
@@ -7010,20 +6523,6 @@ static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 #define MULTS_4V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
 #define MULTS_2V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
 #define MULTS_1V MULTS(CRC32_X223_MODG, CRC32_X287_MODG)
-#elif VL == 64
-#define vec_t __m512i
-#define fold_vec fold_vec512
-#define VLOADU(p) _mm512_loadu_si512((const __m512i_u *)(p))
-#define VXOR(a, b) _mm512_xor_si512((a), (b))
-#define M128I_TO_VEC(a) _mm512_zextsi128_si512(a)
-#define MULTS(a, b) _mm512_set_epi64(a, b, a, b, a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X4063_MODG, CRC32_X4127_MODG)
-#define MULTS_4V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_2V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_1V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#else
-#error "unsupported vector length"
-#endif
 
 #undef fold_vec128
 static inline ATTRIBUTES
@@ -7035,36 +6534,17 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
-#if VL >= 32
 #undef fold_vec256
 static inline ATTRIBUTES
     __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-#if USE_AVX512
 
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
                                    dst, 0x96);
-#else
-  return _mm256_xor_si256(
-      _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
-      _mm256_clmulepi64_epi128(src, mults, 0x11));
-#endif
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
-#endif
 
-#if VL >= 64
-#undef fold_vec512
-static inline ATTRIBUTES
-    __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
-
-  return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm512_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, 0x96);
-}
-#define fold_vec512 ADD_SUFFIX(fold_vec512)
-#endif
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -7104,7 +6584,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
     if (len < VL) {
       STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
       if (len < 16) {
-#if USE_AVX512
         if (len < 4)
           return crc32_slice1(crc, p, len);
 
@@ -7112,9 +6591,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         x0 = _mm_shuffle_epi8(
             x0, _mm_loadu_si128((const __m128i_u *)&shift_tab[len]));
         goto reduce_x0;
-#else
-        return crc32_slice1(crc, p, len);
-#endif
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)p), x0);
@@ -7160,12 +6636,7 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         align -= 16;
       }
       v0 = M128I_TO_VEC(x0);
-#if VL == 32
       v0 = _mm256_inserti128_si256(v0, *(const __m128i *)p, 1);
-#elif VL == 64
-      v0 = _mm512_inserti32x4(v0, *(const __m128i *)p, 1);
-      v0 = _mm512_inserti64x4(v0, *(const __m256i *)(p + 16), 1);
-#endif
       p -= 16;
     } else {
       v0 = VXOR(VLOADU(p), M128I_TO_VEC(x0));
@@ -7221,23 +6692,8 @@ less_than_2vl_remaining:
   }
 less_than_vl_remaining:
 
-#if VL == 16
-  x0 = v0;
-#else
   {
-#if VL == 32
     __m256i y0 = v0;
-#else
-    const __m256i mults_256b = _mm256_set_epi64x(
-        CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
-    __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
-                             _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-    if (len & 32) {
-      y0 =
-          fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
-      p += 32;
-    }
-#endif
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
@@ -7245,15 +6701,12 @@ less_than_vl_remaining:
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
     p += 16;
   }
-#endif
 less_than_16_remaining:
   len &= 15;
 
   if (len)
     x0 = fold_lessthan16bytes(x0, p, len, mults_128b);
-#if USE_AVX512
 reduce_x0:
-#endif
 
   x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
                      _mm_bsrli_si128(x0, 8));
@@ -7313,47 +6766,7 @@ typedef __m512i __m512i_u;
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#ifndef SUFFIX
-#define SUFFIX _pclmul_dummy
-#define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 
-#define VL 16
-#define USE_AVX512 0
-
-extern const u8 shift_tab[48];
-#ifndef crc32_slice1
-static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
-
-  (void)crc;
-  (void)data;
-  (void)len;
-  return 0;
-}
-#endif
-#endif
-
-#if VL == 16
-#define vec_t __m128i
-#define fold_vec fold_vec128
-#define VLOADU(p) _mm_loadu_si128((const __m128i_u *)(p))
-#define VXOR(a, b) _mm_xor_si128((a), (b))
-#define M128I_TO_VEC(a) a
-#define MULTS_8V _mm_set_epi64x(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_4V _mm_set_epi64x(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_2V _mm_set_epi64x(CRC32_X223_MODG, CRC32_X287_MODG)
-#define MULTS_1V _mm_set_epi64x(CRC32_X95_MODG, CRC32_X159_MODG)
-#elif VL == 32
-#define vec_t __m256i
-#define fold_vec fold_vec256
-#define VLOADU(p) _mm256_loadu_si256((const __m256i_u *)(p))
-#define VXOR(a, b) _mm256_xor_si256((a), (b))
-#define M128I_TO_VEC(a) _mm256_zextsi128_si256(a)
-#define MULTS(a, b) _mm256_set_epi64x(a, b, a, b)
-#define MULTS_8V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
-#define MULTS_4V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
-#define MULTS_2V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#define MULTS_1V MULTS(CRC32_X223_MODG, CRC32_X287_MODG)
-#elif VL == 64
 #define vec_t __m512i
 #define fold_vec fold_vec512
 #define VLOADU(p) _mm512_loadu_si512((const __m512i_u *)(p))
@@ -7364,9 +6777,6 @@ static u32 crc32_slice1(u32 crc, const u8 *data, size_t len) {
 #define MULTS_4V MULTS(CRC32_X2015_MODG, CRC32_X2079_MODG)
 #define MULTS_2V MULTS(CRC32_X991_MODG, CRC32_X1055_MODG)
 #define MULTS_1V MULTS(CRC32_X479_MODG, CRC32_X543_MODG)
-#else
-#error "unsupported vector length"
-#endif
 
 #undef fold_vec128
 static inline ATTRIBUTES
@@ -7378,26 +6788,17 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
-#if VL >= 32
 #undef fold_vec256
 static inline ATTRIBUTES
     __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-#if USE_AVX512
 
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
                                    dst, 0x96);
-#else
-  return _mm256_xor_si256(
-      _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
-      _mm256_clmulepi64_epi128(src, mults, 0x11));
-#endif
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
-#endif
 
-#if VL >= 64
 #undef fold_vec512
 static inline ATTRIBUTES
     __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
@@ -7407,7 +6808,6 @@ static inline ATTRIBUTES
                                    dst, 0x96);
 }
 #define fold_vec512 ADD_SUFFIX(fold_vec512)
-#endif
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -7447,7 +6847,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
     if (len < VL) {
       STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
       if (len < 16) {
-#if USE_AVX512
         if (len < 4)
           return crc32_slice1(crc, p, len);
 
@@ -7455,9 +6854,6 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         x0 = _mm_shuffle_epi8(
             x0, _mm_loadu_si128((const __m128i_u *)&shift_tab[len]));
         goto reduce_x0;
-#else
-        return crc32_slice1(crc, p, len);
-#endif
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)p), x0);
@@ -7503,12 +6899,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc, const u8 *p,
         align -= 16;
       }
       v0 = M128I_TO_VEC(x0);
-#if VL == 32
-      v0 = _mm256_inserti128_si256(v0, *(const __m128i *)p, 1);
-#elif VL == 64
       v0 = _mm512_inserti32x4(v0, *(const __m128i *)p, 1);
       v0 = _mm512_inserti64x4(v0, *(const __m256i *)(p + 16), 1);
-#endif
       p -= 16;
     } else {
       v0 = VXOR(VLOADU(p), M128I_TO_VEC(x0));
@@ -7564,13 +6956,7 @@ less_than_2vl_remaining:
   }
 less_than_vl_remaining:
 
-#if VL == 16
-  x0 = v0;
-#else
   {
-#if VL == 32
-    __m256i y0 = v0;
-#else
     const __m256i mults_256b = _mm256_set_epi64x(
         CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
     __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
@@ -7580,7 +6966,6 @@ less_than_vl_remaining:
           fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)p), mults_256b);
       p += 32;
     }
-#endif
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
@@ -7588,15 +6973,12 @@ less_than_vl_remaining:
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)p), mults_128b);
     p += 16;
   }
-#endif
 less_than_16_remaining:
   len &= 15;
 
   if (len)
     x0 = fold_lessthan16bytes(x0, p, len, mults_128b);
-#if USE_AVX512
 reduce_x0:
-#endif
 
   x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
                      _mm_bsrli_si128(x0, 8));
