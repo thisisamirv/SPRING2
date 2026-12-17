@@ -19,10 +19,12 @@ This guide is for developers who want to contribute to SPRING2 or maintain the b
 
 Windows GCC builds should use POSIX-threaded WinLibs UCRT (`winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e`), matching CI and releases. Check `gcc -v` reports `Thread model: posix`. The MCF toolchain can mishandle thread-local storage teardown with worker threads and hang process shutdown.
 
-SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, host tools, vendors, targets, install, tests). Application parallelism uses a shared `std::jthread` work queue (`src/common/thread_pool.*`): `parallel_for` submits shards to `ThreadPool::shared()`, compress/decompress set `ScopedParallelThreadBudget` from `-t`, and the 2-arg overload applies a grain-size serial fallback. Vendored libbsc/libsais OpenMP stays off by default. Archive I/O uses an in-tree ustar/pax codec (`src/common/tar_utils.*`) rather than libarchive. Each vendor dependency in the `vendor/` directory is self-contained:
+SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin orchestrator; project logic lives in `cmake/*.cmake` (toolchain, host tools, vendors, targets, install, tests). Application parallelism uses a shared `std::jthread` work queue (`src/common/thread_pool.*`): `parallel_for` submits shards to `ThreadPool::shared()`, compress/decompress set `ScopedParallelThreadBudget` from `-t`, and the 2-arg overload applies a grain-size serial fallback. Vendored libbsc/libsais OpenMP stays off by default. Archive I/O uses an in-tree ustar/pax codec (`src/common/tar_utils.*`) rather than libarchive. Vendor dependencies live in `vendor/`:
 
 - Dependencies are extracted on-the-fly during CMake configuration.
 - Each major dependency (e.g., `libbsc`, `cloudflare_zlib`) has its own internal `CMakeLists.txt` managing its build logic.
+- `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses.
+- `pthash` uses headers from the separately stored `bits` and `xxhash` dependencies.
 - All internal libraries are built with `POSITION_INDEPENDENT_CODE ON` to ensure compatibility with enterprise Linux (PIE) requirements.
 
 ## Quality Control

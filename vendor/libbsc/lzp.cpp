@@ -134,7 +134,7 @@ INLINE auto lookup_entry(std::span<int> lookup, unsigned int index) -> int & {
   if (index >= lookup.size()) {
     std::abort();
   }
-  return lookup.subspan(index, 1).front();
+  return *std::next(lookup.begin(), index);
 }
 
 template <typename Value, typename Iterator>
@@ -1527,13 +1527,17 @@ auto bsc_lzp_compress_internal(const unsigned char *input,
 } // namespace
 
 auto bsc_lzp_compress(const unsigned char *input, unsigned char *output,
-                      int length, int hashSize, int minLen, int features) -> int {
-  return bsc_lzp_compress_internal(
-      input, output, length, {.hashSize = hashSize, .minLen = minLen}, features);
+                      int length, int hashSize, int minLen, int features)
+    -> int {
+  return bsc_lzp_compress_internal(input, output, length,
+                                   {.hashSize = hashSize, .minLen = minLen},
+                                   features);
 }
 
 auto bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
-                        int length, int hashSize, int minLen, int features) -> int {
-  return bsc_lzp_decompress_internal(
-      input, output, length, {.hashSize = hashSize, .minLen = minLen}, features);
+                        int length, int hashSize, int minLen, int features)
+    -> int {
+  return bsc_lzp_decompress_internal(input, output, length,
+                                     {.hashSize = hashSize, .minLen = minLen},
+                                     features);
 }

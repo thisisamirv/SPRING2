@@ -54,10 +54,14 @@ TEST_CASE("Smoke paired fastq round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
 }
 
 TEST_CASE("Smoke paired fasta round-trip") {
@@ -75,10 +79,14 @@ TEST_CASE("Smoke paired fasta round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fasta")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fasta")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fasta"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fasta"),
+  });
 }
 
 TEST_CASE("Smoke long-read round-trip") {
@@ -122,12 +130,18 @@ TEST_CASE("Smoke paired reads plus single index lane round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.I1"),
-                     .expected = asset_path("test_1.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.I1"),
+      .expected = asset_path("test_1.fastq"),
+  });
 }
 
 TEST_CASE("Smoke paired reads plus paired index lanes round-trip") {
@@ -149,14 +163,22 @@ TEST_CASE("Smoke paired reads plus paired index lanes round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.I1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.I2"),
-                     .expected = asset_path("test_2.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.I1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.I2"),
+      .expected = asset_path("test_2.fastq"),
+  });
 }
 
 TEST_CASE("Smoke paired reads plus R3 round-trip") {
@@ -176,12 +198,18 @@ TEST_CASE("Smoke paired reads plus R3 round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R3"),
-                     .expected = asset_path("test_1.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R3"),
+      .expected = asset_path("test_1.fastq"),
+  });
 }
 
 TEST_CASE("Smoke paired reads plus R3 and paired index lanes round-trip") {
@@ -205,16 +233,26 @@ TEST_CASE("Smoke paired reads plus R3 and paired index lanes round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R3"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.I1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.I2"),
-                     .expected = asset_path("test_2.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R3"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.I1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.I2"),
+      .expected = asset_path("test_2.fastq"),
+  });
 }
 
 } // namespace
@@ -257,10 +295,14 @@ TEST_CASE("Smoke paired fastq gzipped input round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix, "-u"});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fastq")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fastq")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fastq"),
+  });
 }
 
 TEST_CASE("Smoke paired fasta gzipped input round-trip") {
@@ -278,10 +320,14 @@ TEST_CASE("Smoke paired fasta gzipped input round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix, "-u"});
-  expect_text_match({.actual = workspace.path("tmp.R1"),
-                     .expected = asset_path("test_1.fasta")});
-  expect_text_match({.actual = workspace.path("tmp.R2"),
-                     .expected = asset_path("test_2.fasta")});
+  expect_text_match({
+      .actual = workspace.path("tmp.R1"),
+      .expected = asset_path("test_1.fasta"),
+  });
+  expect_text_match({
+      .actual = workspace.path("tmp.R2"),
+      .expected = asset_path("test_2.fasta"),
+  });
 }
 
 TEST_CASE("Smoke single gzipped fastq round-trip") {
@@ -354,10 +400,14 @@ TEST_CASE("Smoke paired gzipped input restores .gz on generated prefix names") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output_prefix});
-  expect_gzip_output_matches({.actual = workspace.path("tmp.R1.gz"),
-                              .expected = asset_path("test_1.fastq")});
-  expect_gzip_output_matches({.actual = workspace.path("tmp.R2.gz"),
-                              .expected = asset_path("test_2.fastq")});
+  expect_gzip_output_matches({
+      .actual = workspace.path("tmp.R1.gz"),
+      .expected = asset_path("test_1.fastq"),
+  });
+  expect_gzip_output_matches({
+      .actual = workspace.path("tmp.R2.gz"),
+      .expected = asset_path("test_2.fastq"),
+  });
 }
 
 TEST_CASE("Smoke single gzipped input restores default basename with .gz") {

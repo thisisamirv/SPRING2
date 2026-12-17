@@ -38,9 +38,12 @@ IS_MACOS = sys.platform == "darwin"
 IS_WINDOWS = os.name == "nt" or IS_MSYS_WINDOWS
 
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
+LIBSAIS_INCLUDE_DIR = ROOT_DIR / "vendor" / "libsais"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash"
+BITS_INCLUDE_DIR = ROOT_DIR / "vendor" / "bits"
+XXHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "xxhash"
 EXTRA_INCLUDES = (
     ROOT_DIR / "src",
     ROOT_DIR / "src" / "common",
@@ -52,9 +55,12 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "src" / "workflow",
     ROOT_DIR / "vendor",
     LIBBSC_INCLUDE_DIR,
+    LIBSAIS_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
+    BITS_INCLUDE_DIR,
+    XXHASH_INCLUDE_DIR,
 )
 TIDY_CHECKS = (
     # Enable everything except ecosystems we do not use.

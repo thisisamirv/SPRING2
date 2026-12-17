@@ -16,9 +16,12 @@ DEFAULT_TARGETS = (ROOT_DIR / "src", ROOT_DIR / "vendor", ROOT_DIR / "tests")
 CHECKING_LINE_PREFIX = "Checking "
 
 LIBBSC_INCLUDE_DIR = ROOT_DIR / "vendor" / "libbsc"
+LIBSAIS_INCLUDE_DIR = ROOT_DIR / "vendor" / "libsais"
 LIBDEFLATE_INCLUDE_DIR = ROOT_DIR / "vendor" / "libdeflate"
 ZLIB_INCLUDE_DIR = ROOT_DIR / "vendor" / "cloudflare_zlib"
 PTHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "pthash"
+BITS_INCLUDE_DIR = ROOT_DIR / "vendor" / "bits"
+XXHASH_INCLUDE_DIR = ROOT_DIR / "vendor" / "xxhash"
 
 # Match clang-tidy / MSVC project include layout (flat "params.h" style includes).
 # Stubs satisfy missingIncludeSystem without feeding real MSVC/Clang system
@@ -37,9 +40,12 @@ INCLUDE_DIRS = (
     ROOT_DIR / "tests" / "support",
     ROOT_DIR / "vendor",
     LIBBSC_INCLUDE_DIR,
+    LIBSAIS_INCLUDE_DIR,
     LIBDEFLATE_INCLUDE_DIR,
     ZLIB_INCLUDE_DIR,
     PTHASH_INCLUDE_DIR,
+    BITS_INCLUDE_DIR,
+    XXHASH_INCLUDE_DIR,
     SYSTEM_STUB_INCLUDE_DIR,
 )
 

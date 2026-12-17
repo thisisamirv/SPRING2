@@ -32,6 +32,8 @@
 // Leaf Win32 headers are not self-contained; windows.h supplies their types.
 // The APIs used below are declared in the headers included after it.
 // NOLINTNEXTLINE(misc-include-cleaner)
+#include <windows.h>
+
 #include <errhandlingapi.h>
 #include <fileapi.h>
 #include <handleapi.h>
@@ -42,7 +44,6 @@
 #include <stringapiset.h>
 #include <synchapi.h>
 #include <winbase.h>
-#include <windows.h>
 #include <winnls.h>
 #include <winnt.h>
 #else
@@ -294,7 +295,7 @@ struct WindowsProcessLaunch {
   std::wstring command_line;
 };
 
-auto launch_windows_process(WindowsProcessLaunch launch,
+auto launch_windows_process(const WindowsProcessLaunch &launch,
                             const fs::path *capture_path) -> int {
   if (launch.application.empty()) {
     return -1;
