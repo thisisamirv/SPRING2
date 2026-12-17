@@ -106,6 +106,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * CPU dispatch state and its function pointer are immutable after discovery,
+ * so relaxed atomic accesses are sufficient even when multiple threads race
+ * to perform the same discovery.
+ */
+#ifdef _MSC_VER
+#define LIBDEFLATE_ATOMIC_LOAD_U32(ptr)                                        \
+  ((u32)_InterlockedCompareExchange((volatile long *)(ptr), 0, 0))
+#define LIBDEFLATE_ATOMIC_STORE_U32(ptr, value)                                \
+  ((void)_InterlockedExchange((volatile long *)(ptr), (long)(value)))
+#define LIBDEFLATE_ATOMIC_LOAD_PTR(ptr)                                        \
+  _InterlockedCompareExchangePointer((void *volatile *)(ptr), 0, 0)
+#define LIBDEFLATE_ATOMIC_STORE_PTR(ptr, value)                                \
+  ((void)_InterlockedExchangePointer((void *volatile *)(ptr), (void *)(value)))
+#elif defined(__GNUC__) || defined(__clang__)
+#define LIBDEFLATE_ATOMIC_LOAD_U32(ptr) __atomic_load_n((ptr), __ATOMIC_RELAXED)
+#define LIBDEFLATE_ATOMIC_STORE_U32(ptr, value)                                \
+  __atomic_store_n((ptr), (value), __ATOMIC_RELAXED)
+#define LIBDEFLATE_ATOMIC_LOAD_PTR(ptr) __atomic_load_n((ptr), __ATOMIC_RELAXED)
+#define LIBDEFLATE_ATOMIC_STORE_PTR(ptr, value)                                \
+  __atomic_store_n((ptr), (value), __ATOMIC_RELAXED)
+#endif
+
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 #include <stdio.h>
 #endif
@@ -642,9 +665,13 @@ static volatile u32 libdeflate_arm_cpu_features;
 static void libdeflate_init_arm_cpu_features(void);
 
 static inline u32 get_arm_cpu_features(void) {
-  if (libdeflate_arm_cpu_features == 0)
+  u32 features = LIBDEFLATE_ATOMIC_LOAD_U32(&libdeflate_arm_cpu_features);
+
+  if (features == 0) {
     libdeflate_init_arm_cpu_features();
-  return libdeflate_arm_cpu_features;
+    features = LIBDEFLATE_ATOMIC_LOAD_U32(&libdeflate_arm_cpu_features);
+  }
+  return features;
 }
 #else
 static inline u32 get_arm_cpu_features(void) { return 0; }
@@ -865,7 +892,8 @@ static void libdeflate_init_arm_cpu_features(void) {
   features |= ARM_CPU_FEATURE_PREFER_PMULL;
 #endif
 
-  libdeflate_arm_cpu_features = features | ARM_CPU_FEATURES_KNOWN;
+  LIBDEFLATE_ATOMIC_STORE_U32(&libdeflate_arm_cpu_features,
+                              features | ARM_CPU_FEATURES_KNOWN);
 }
 
 #endif
@@ -998,10 +1026,13 @@ static volatile u32 *x86_cpu_features_storage(void) {
 
 static u32 libdeflate_get_x86_cpu_features(void) {
   volatile u32 *features = x86_cpu_features_storage();
-  if (*features == 0) {
+  u32 value = LIBDEFLATE_ATOMIC_LOAD_U32(features);
+
+  if (value == 0) {
     libdeflate_init_x86_cpu_features();
+    value = LIBDEFLATE_ATOMIC_LOAD_U32(features);
   }
-  return *features;
+  return value;
 }
 
 static inline bool os_supports_avx512(u64 xcr0) {
@@ -1114,7 +1145,8 @@ static void libdeflate_init_x86_cpu_features(void) {
   }
 
 out:
-  *x86_cpu_features_storage() = features | X86_CPU_FEATURES_KNOWN;
+  LIBDEFLATE_ATOMIC_STORE_U32(x86_cpu_features_storage(),
+                              features | X86_CPU_FEATURES_KNOWN);
 }
 
 #endif
@@ -2667,7 +2699,8 @@ static forceinline const u8 *deflate_write_uncompressed_block(
       len = input.end - in_next;
     }
 
-    ASSERT(os->end - out_next >= DIV_ROUND_UP(bitcount + 3, 8) + 4 + len);
+    ASSERT((size_t)(os->end - out_next) >=
+           DIV_ROUND_UP(bitcount + 3, 8) + 4 + len);
 
     STATIC_ASSERT(DEFLATE_BLOCKTYPE_UNCOMPRESSED == 0);
     *out_next++ = ((unsigned)bfinal << bitcount) | bitbuf;
@@ -3379,7 +3412,7 @@ static u32 recalculate_min_match_len(const struct deflate_freqs *freqs,
 static forceinline const u8 *choose_max_block_end(const u8 *in_block_begin,
                                                   const u8 *in_end,
                                                   size_t soft_max_len) {
-  if (in_end - in_block_begin < soft_max_len + MIN_BLOCK_LENGTH) {
+  if ((size_t)(in_end - in_block_begin) < soft_max_len + MIN_BLOCK_LENGTH) {
     return in_end;
   }
   return in_block_begin + soft_max_len;
@@ -3388,9 +3421,9 @@ static forceinline const u8 *choose_max_block_end(const u8 *in_block_begin,
 static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
                                     size_t out_nbytes_avail) {
   const u8 *in_next = in;
-  const u8 *const in_end = in + in_nbytes;
+  const u8 *in_end = 0;
   u8 *out_next = out;
-  u8 *const out_end = out + out_nbytes_avail;
+  u8 *out_end = 0;
 
   if (unlikely(in_nbytes == 0)) {
     if (out_nbytes_avail < 5) {
@@ -3403,6 +3436,9 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
     return 5;
   }
 
+  in_end = in + in_nbytes;
+  out_end = out + out_nbytes_avail;
+
   do {
     u8 bfinal = 0;
     size_t len = UINT16_MAX;
@@ -3411,7 +3447,7 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
       bfinal = 1;
       len = in_end - in_next;
     }
-    if (out_end - out_next < 5 + len) {
+    if ((size_t)(out_end - out_next) < 5 + len) {
       return 0;
     }
 
@@ -3809,6 +3845,16 @@ size_t libdeflate_deflate_compress(struct libdeflate_compressor *compressor,
                                    size_t out_nbytes_avail) {
   struct deflate_output_bitstream os;
 
+  if (unlikely(in_nbytes > (size_t)PTRDIFF_MAX)) {
+    return 0;
+  }
+  if (unlikely(out_nbytes_avail > (size_t)PTRDIFF_MAX)) {
+    out_nbytes_avail = (size_t)PTRDIFF_MAX;
+  }
+  if (unlikely(out_nbytes_avail == 0)) {
+    return 0;
+  }
+
   if (unlikely(in_nbytes <= compressor->max_passthrough_size)) {
     return deflate_compress_none(in, in_nbytes, out, out_nbytes_avail);
   }
@@ -3853,15 +3899,13 @@ static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
     SLICE8_TABLE_6 = 0x600,
     SLICE8_TABLE_7 = 0x700,
   };
-  const u8 *const end = data + len;
-  const u8 *end64 = data;
-
-  for (; ((uintptr_t)data & 7U) && data != end; data++) {
+  while (len && ((uintptr_t)data & 7U)) {
     crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
+    data++;
+    len--;
   }
 
-  end64 = data + ((size_t)(end - data) & ~(size_t)7);
-  for (; data != end64; data += 8) {
+  while (len >= 8) {
     u32 v1 = le32_bswap(*(const u32 *)(data + 0));
     u32 v2 = le32_bswap(*(const u32 *)(data + 4));
 
@@ -3873,10 +3917,14 @@ static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
           crc32_slice8_table[0x200 + (u8)(v2 >> 8U)] ^
           crc32_slice8_table[0x100 + (u8)(v2 >> 16U)] ^
           crc32_slice8_table[0x000 + (u8)(v2 >> 24U)];
+    data += 8;
+    len -= 8;
   }
 
-  for (; data != end; data++) {
+  while (len) {
     crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
+    data++;
+    len--;
   }
 
   return crc;
@@ -6194,7 +6242,7 @@ static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
     implementation = DEFAULT_IMPL;
   }
 
-  *crc32_impl_ptr() = implementation;
+  LIBDEFLATE_ATOMIC_STORE_PTR(crc32_impl_ptr(), implementation);
   return implementation(crc, data, len);
 }
 #endif
@@ -6204,7 +6252,8 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
     return 0;
   }
 #ifdef arch_select_crc32_func
-  return ~(*crc32_impl_ptr())(~crc, buffer, len);
+  return ~((crc32_func_t)LIBDEFLATE_ATOMIC_LOAD_PTR(crc32_impl_ptr()))(
+      ~crc, buffer, len);
 #else
   return ~DEFAULT_IMPL(~crc, buffer, len);
 #endif
@@ -6235,6 +6284,12 @@ size_t libdeflate_gzip_compress(struct libdeflate_compressor *compressor,
   u8 xfl = 0;
   size_t deflate_size = 0;
 
+  if (unlikely(in_nbytes > (size_t)PTRDIFF_MAX)) {
+    return 0;
+  }
+  if (unlikely(out_nbytes_avail > (size_t)PTRDIFF_MAX)) {
+    out_nbytes_avail = (size_t)PTRDIFF_MAX;
+  }
   if (out_nbytes_avail <= GZIP_MIN_OVERHEAD) {
     return 0;
   }
@@ -6282,7 +6337,14 @@ size_t libdeflate_gzip_compress_bound(size_t in_nbytes) {
   size_t max_blocks = 0;
 
   STATIC_ASSERT(2 * MIN_BLOCK_LENGTH <= UINT16_MAX);
-  max_blocks = MAX(DIV_ROUND_UP(in_nbytes, MIN_BLOCK_LENGTH), 1);
+  if (unlikely(in_nbytes > SIZE_MAX - GZIP_MIN_OVERHEAD)) {
+    return SIZE_MAX;
+  }
+  max_blocks = MAX(
+      (in_nbytes / MIN_BLOCK_LENGTH) + (in_nbytes % MIN_BLOCK_LENGTH != 0), 1);
 
+  if (unlikely(max_blocks > (SIZE_MAX - GZIP_MIN_OVERHEAD - in_nbytes) / 5)) {
+    return SIZE_MAX;
+  }
   return GZIP_MIN_OVERHEAD + (5 * max_blocks) + in_nbytes;
 }

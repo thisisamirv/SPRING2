@@ -1,0 +1,212 @@
+#ifdef LIBBSC_STANDALONE_TEST
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#endif
+
+#include "../support/doctest.h"
+#include <libbsc.h>
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace {
+
+#pragma pack(push, 1)
+struct OffsetBlockHeader {
+  long long block_offset;
+  signed char record_size;
+  signed char sorting_contexts;
+};
+
+struct StringArrayBlockHeader {
+  signed char record_size;
+  signed char sorting_contexts;
+};
+#pragma pack(pop)
+
+auto make_test_directory() -> std::filesystem::path {
+  const std::filesystem::path source_path = std::filesystem::absolute(__FILE__);
+  const std::filesystem::path test_root =
+      source_path.parent_path().parent_path().parent_path();
+  const auto unique_id =
+      std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path path = test_root / "vendor" / "update" /
+                                     "libbsc" /
+                                     ("unit-test-" + std::to_string(unique_id));
+  std::filesystem::create_directories(path);
+  return path;
+}
+
+void remove_test_directory(const std::filesystem::path &path) {
+  std::error_code error;
+  std::filesystem::remove_all(path, error);
+}
+
+auto store_block(const std::array<unsigned char, 4> &data)
+    -> std::vector<unsigned char> {
+  std::vector<unsigned char> block(data.size() + LIBBSC_HEADER_SIZE);
+  const int block_size =
+      bsc_store(data.data(), block.data(), static_cast<int>(data.size()));
+  if (block_size < LIBBSC_NO_ERROR) {
+    throw std::runtime_error("Unable to create libbsc test block.");
+  }
+  block.resize(static_cast<std::size_t>(block_size));
+  return block;
+}
+
+void write_bytes(std::ofstream &output,
+                 const std::vector<unsigned char> &bytes) {
+  std::vector<char> serialized(bytes.size());
+  if (!bytes.empty()) {
+    std::memcpy(serialized.data(), bytes.data(), bytes.size());
+  }
+  output.write(serialized.data(),
+               static_cast<std::streamsize>(serialized.size()));
+  if (!output) {
+    throw std::runtime_error("Unable to write libbsc test archive.");
+  }
+}
+
+template <typename T>
+void write_object(std::ofstream &output, const T &object) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  std::array<char, sizeof(T)> serialized{};
+  std::memcpy(serialized.data(), &object, sizeof(T));
+  output.write(serialized.data(),
+               static_cast<std::streamsize>(serialized.size()));
+}
+
+void write_offset_archive(
+    const std::filesystem::path &path, int declared_blocks,
+    const std::vector<std::pair<long long, std::vector<unsigned char>>>
+        &blocks) {
+  std::ofstream output(path, std::ios::binary);
+  write_object(output, declared_blocks);
+  for (const auto &[offset, compressed] : blocks) {
+    const OffsetBlockHeader header = {
+        .block_offset = offset,
+        .record_size = 1,
+        .sorting_contexts = LIBBSC_CONTEXTS_FOLLOWING,
+    };
+    write_object(output, header);
+    write_bytes(output, compressed);
+  }
+  if (!output) {
+    throw std::runtime_error("Unable to write libbsc test archive.");
+  }
+}
+
+void write_string_array_archive(
+    const std::filesystem::path &path, int declared_blocks,
+    const std::vector<std::vector<unsigned char>> &blocks) {
+  std::ofstream output(path, std::ios::binary);
+  write_object(output, declared_blocks);
+  for (const auto &compressed : blocks) {
+    const StringArrayBlockHeader header = {
+        .record_size = 1,
+        .sorting_contexts = LIBBSC_CONTEXTS_FOLLOWING,
+    };
+    write_object(output, header);
+    write_bytes(output, compressed);
+  }
+  if (!output) {
+    throw std::runtime_error("Unable to write libbsc test archive.");
+  }
+}
+
+} // namespace
+
+TEST_CASE("libbsc legacy readers reject missing complete final blocks") {
+  const std::array<unsigned char, 4> first = {'A', 'C', 'G', 'T'};
+  const std::vector<unsigned char> compressed = store_block(first);
+  const std::filesystem::path directory = make_test_directory();
+
+  const auto offset_archive = directory / "offset.bsc";
+  const auto offset_output = directory / "offset.out";
+  write_offset_archive(offset_archive, 2, {{0, compressed}});
+  CHECK_THROWS_AS(spring::bsc::BSC_decompress(offset_archive.string().c_str(),
+                                              offset_output.string().c_str()),
+                  std::runtime_error);
+
+  const auto string_archive = directory / "strings.bsc";
+  write_string_array_archive(string_archive, 2, {compressed});
+  std::array<std::string, 2> strings;
+  std::array<uint32_t, 2> lengths = {4, 4};
+  CHECK_THROWS_AS(spring::bsc::BSC_str_array_decompress(
+                      string_archive.string().c_str(), strings.data(),
+                      static_cast<uint32_t>(strings.size()), lengths.data()),
+                  std::runtime_error);
+  remove_test_directory(directory);
+}
+
+TEST_CASE("libbsc offset reader rejects incomplete output coverage") {
+  const std::array<unsigned char, 4> first = {'A', 'C', 'G', 'T'};
+  const std::array<unsigned char, 4> second = {'T', 'G', 'C', 'A'};
+  const std::filesystem::path directory = make_test_directory();
+  const auto archive = directory / "gap.bsc";
+  const auto output = directory / "gap.out";
+  write_offset_archive(archive, 2,
+                       {{0, store_block(first)}, {5, store_block(second)}});
+
+  CHECK_THROWS_AS(spring::bsc::BSC_decompress(archive.string().c_str(),
+                                              output.string().c_str()),
+                  std::runtime_error);
+  remove_test_directory(directory);
+}
+
+TEST_CASE("libbsc string-array reader rejects incomplete output extent") {
+  const std::array<unsigned char, 4> first = {'A', 'C', 'G', 'T'};
+  const std::filesystem::path directory = make_test_directory();
+  const auto archive = directory / "short-strings.bsc";
+  write_string_array_archive(archive, 1, {store_block(first)});
+  std::array<std::string, 2> strings;
+  std::array<uint32_t, 2> lengths = {4, 4};
+
+  CHECK_THROWS_AS(spring::bsc::BSC_str_array_decompress(
+                      archive.string().c_str(), strings.data(),
+                      static_cast<uint32_t>(strings.size()), lengths.data()),
+                  std::runtime_error);
+  remove_test_directory(directory);
+}
+
+TEST_CASE("libbsc legacy readers accept complete two-block archives") {
+  const std::array<unsigned char, 4> first = {'A', 'C', 'G', 'T'};
+  const std::array<unsigned char, 4> second = {'T', 'G', 'C', 'A'};
+  const std::filesystem::path directory = make_test_directory();
+
+  const auto offset_archive = directory / "complete-offset.bsc";
+  const auto offset_output = directory / "complete-offset.out";
+  write_offset_archive(offset_archive, 2,
+                       {{0, store_block(first)}, {4, store_block(second)}});
+  spring::bsc::BSC_decompress(offset_archive.string().c_str(),
+                              offset_output.string().c_str());
+  std::ifstream output(offset_output, std::ios::binary);
+  const std::string restored((std::istreambuf_iterator<char>(output)),
+                             std::istreambuf_iterator<char>());
+  CHECK(restored == "ACGTTGCA");
+  output.close();
+
+  const auto string_archive = directory / "complete-strings.bsc";
+  write_string_array_archive(string_archive, 2,
+                             {store_block(first), store_block(second)});
+  std::array<std::string, 2> strings;
+  std::array<uint32_t, 2> lengths = {4, 4};
+  spring::bsc::BSC_str_array_decompress(
+      string_archive.string().c_str(), strings.data(),
+      static_cast<uint32_t>(strings.size()), lengths.data());
+  CHECK(strings.at(0) == "ACGT");
+  CHECK(strings.at(1) == "TGCA");
+  remove_test_directory(directory);
+}

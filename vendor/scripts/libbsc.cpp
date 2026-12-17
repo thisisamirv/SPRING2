@@ -50,6 +50,7 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -395,6 +396,10 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
     std::cerr << "\nThis is not bsc archive or invalid compression method!\n";
     throw std::runtime_error("BSC error.");
   }
+  if ((header.blockOffset < 0) ||
+      (header.blockOffset > std::numeric_limits<BSC_FILEOFFSET>::max())) {
+    throw std::runtime_error("BSC error - invalid output offset.");
+  }
   block.offset = static_cast<BSC_FILEOFFSET>(header.blockOffset);
 
   std::array<unsigned char, LIBBSC_HEADER_SIZE> bscBlockHeader{};
@@ -407,6 +412,11 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
                      &block.blockSize, &block.dataSize) != LIBBSC_NO_ERROR) {
     std::cerr << "\nThis is not bsc archive or invalid compression method!\n";
     throw std::runtime_error("BSC error.");
+  }
+
+  if (block.dataSize >
+      std::numeric_limits<BSC_FILEOFFSET>::max() - block.offset) {
+    throw std::runtime_error("BSC error - invalid output extent.");
   }
 
   if ((block.blockSize > bufferSize) || (block.dataSize > bufferSize)) {
@@ -526,6 +536,9 @@ void Decompression(const char *infile, const char *outfile) {
   int bufferSize = -1;
   std::unique_ptr<unsigned char, decltype(&bsc_free)> buffer(nullptr,
                                                              &bsc_free);
+  std::uint64_t blocksRead = 0;
+  std::uint64_t outputSize = 0;
+  std::uint64_t outputEnd = 0;
 
   while (true) {
     const BSC_BLOCK block =
@@ -535,6 +548,15 @@ void Decompression(const char *infile, const char *outfile) {
     }
     decompress_block(block, buffer.get());
     write_block(fOutput, outfile, block, buffer.get());
+    ++blocksRead;
+    outputSize += static_cast<std::uint64_t>(block.dataSize);
+    outputEnd =
+        std::max(outputEnd, static_cast<std::uint64_t>(block.offset) +
+                                static_cast<std::uint64_t>(block.dataSize));
+  }
+
+  if (std::cmp_not_equal(blocksRead, nBlocks) || (outputSize != outputEnd)) {
+    throw std::runtime_error("BSC error - incomplete archive.");
   }
 
   if (BSC_FSEEK(fOutput, 0, SEEK_END)) {
@@ -727,6 +749,15 @@ void Decompression(const char *infile, std::span<std::string> strings,
 
   std::size_t string_index = 0;
   std::size_t string_offset = 0;
+  std::uint64_t expectedOutputSize = 0;
+  for (const std::uint32_t length : lengths) {
+    if (length >
+        std::numeric_limits<std::uint64_t>::max() - expectedOutputSize) {
+      throw std::runtime_error(
+          "BSC decompression error - string array is too large.");
+    }
+    expectedOutputSize += length;
+  }
   strings.front().resize(lengths.front());
 
   const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(fopen(infile, "rb"),
@@ -762,6 +793,8 @@ void Decompression(const char *infile, std::span<std::string> strings,
   int bufferSize = -1;
   std::unique_ptr<unsigned char, decltype(&bsc_free)> buffer(nullptr,
                                                              &bsc_free);
+  std::uint64_t blocksRead = 0;
+  std::uint64_t outputSize = 0;
 
   while (true) {
     const BSC_STR_ARRAY_BLOCK block =
@@ -774,6 +807,13 @@ void Decompression(const char *infile, std::span<std::string> strings,
     write_str_array(std::span<const unsigned char>(
                         buffer.get(), static_cast<std::size_t>(block.dataSize)),
                     strings, lengths, string_index, string_offset);
+    ++blocksRead;
+    outputSize += static_cast<std::uint64_t>(block.dataSize);
+  }
+
+  if (std::cmp_not_equal(blocksRead, nBlocks) ||
+      (outputSize != expectedOutputSize)) {
+    throw std::runtime_error("BSC error - incomplete archive.");
   }
 }
 

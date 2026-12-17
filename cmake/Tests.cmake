@@ -22,6 +22,9 @@ set(unit_test_sources
     tests/unit/reorder_unit_tests.cpp
     tests/unit/workflow_unit_tests.cpp
     tests/unit/common_unit_tests.cpp
+    tests/unit/libbsc_unit_tests.cpp
+    tests/unit/libsais_unit_tests.cpp
+    tests/unit/libdeflate_unit_tests.cpp
     tests/unit/preprocess_unit_tests.cpp
     tests/unit/encoder_unit_tests.cpp
     tests/unit/decompress_archive_io_unit_tests.cpp

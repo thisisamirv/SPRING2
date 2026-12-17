@@ -34,6 +34,31 @@ Dependencies are built with the project. Internal libraries use `POSITION_INDEPE
 
 Library links point to the upstream GitHub repositories. The versions and revisions identify the original bases before SPRING2-specific modifications.
 
+## Selective Upstream Backports
+
+The original versions above remain the provenance baselines. These correctness
+fixes have been adapted without restoring removed APIs or importing upstream
+performance/model rewrites:
+
+- **libbsc:** [legacy-reader validation from 3.4.1](https://github.com/IlyaGrebnov/libbsc/commit/6542faafd0c235975e77e219c77f8227f770fe91)
+  checks declared block counts and decoded output extents, rejecting missing
+  complete final blocks as well as short reads.
+- **libsais:** [inverse-BWT safety work](https://github.com/IlyaGrebnov/libsais/commit/2f44d9322e8ba8adc5863e4270c4dc1f2a26cafc)
+  is adapted to the retained implementation by initializing its permutation
+  workspace and sentinel row. The specialized workspace and sampled APIs remain
+  unchanged. Applicable LLVM exceptions are included in [LICENSE](LICENSE).
+- **libdeflate:** selected 1.27 fixes provide
+  [saturating bounds](https://github.com/ebiggers/libdeflate/commit/ffd66b7d8cad0098d389b573f96440f7c3dc3536),
+  [input/output size hardening](https://github.com/ebiggers/libdeflate/commit/ba5c52d90b7cad0436ecc894f0b391bcc74492d0),
+  [empty-input handling](https://github.com/ebiggers/libdeflate/commit/a2537aae058cdb1f8463d60c6c1a5167f19006b1),
+  [scalar CRC loop arithmetic](https://github.com/ebiggers/libdeflate/commit/67ee6eabdea71707758742d4f72473941bcf666d),
+  and [concurrent initialization](https://github.com/ebiggers/libdeflate/commit/572a6f6e4d25fd9b28cad2188364239b77dcc18c).
+  CRC dispatch and CPU-feature state use GCC/Clang atomics or MSVC Interlocked
+  operations while preserving the C99 build.
+
+Cloudflare zlib, pthash, bits, and xxHash receive no upstream implementation
+changes in this backport set.
+
 ## SPRING2-Specific Pruning and Modifications
 
 ### libbsc and libsais
@@ -74,7 +99,7 @@ Unused utility/configuration scaffolding, write-only inflate state, and unread p
 - Preserve required legacy decoding, compression levels, both pthash builders, portable hashing semantics, and supported scalar/SIMD paths when making further changes.
 - Validate changes with the project build and regression suites. For compression or hashing changes, also compare against the previous implementation; check byte-identical output where required and old/new archive compatibility.
 - Keep large tables in [tables/](tables/) and build logic in [cmake/](cmake/).
-- Preserve source/table copyright and attribution notices. [LICENSE](LICENSE) contains every retained library's license terms; identical Apache 2.0 terms are shared by libbsc and libsais. Source-file notices are consolidated at the top without dropping distinct attributions or license terms.
+- Preserve source/table copyright and attribution notices. [LICENSE](LICENSE) contains every retained library's license terms; identical Apache 2.0 terms are shared by libbsc and libsais, with applicable LLVM exceptions for newer libsais backports. Source-file notices are consolidated at the top without dropping distinct attributions or license terms.
 
 See the [development guide](../docs/dev/DEVELOPMENT.md) for general build and developer-tool workflows.
 

@@ -138,8 +138,9 @@ SSE4.2/POPCNT flags, and production vendor hardware dispatch/workarounds.
 Selected medians below summarize the run; the JSON retains all cases, exact
 commands, fingerprints, and sample variation.
 
-This baseline reflects the current retained implementations and benchmark
-sources, with current paths and source fingerprints recorded in the JSON.
+This baseline records the measured implementation snapshot, with source
+fingerprints and build commands in the JSON. Rebuild and remeasure after
+implementation changes rather than treating these numbers as current results.
 
 | Library | Selected measured operation | Median |
 | --- | --- | --- |

@@ -20,6 +20,9 @@
 - Reorder chunk size stays at a 50 M-read floor by default and may rise from the `--memory` / detected RAM budget (half the budget ÷ 40 bytes/read, capped at 250 M) so large WGS runs can use fewer chunks when RAM allows. `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
 - Replaced vendored libarchive with a purpose-built C++20 ustar/pax tar codec (`tar_utils`) for `.sp` pack/unpack, nested selective reads, and extract path guards.
 - Dropped unused vendored zstd and indexed_bzip2/rapidgzip (no remaining callers) and pruned vendored compression deps to SPRING2’s call surface: libdeflate keeps gzip/deflate compress + CRC32 for levels 1–9 (x86/ARM); cloudflare_zlib keeps gzip file I/O, inflate/deflate core, and `uncompress`; libbsc keeps BWT + QLFC-static (+ legacy decompress) with libsais carved to BWT/unbwt only (plain SA/GSA/int/ctx APIs removed); pthash keeps `single_phf` with xxhash-64 / range bucketer / compact pilots (Minimal=false; XXH64 one-shot only; free-slot/visit/serialization paths removed). Archive integrity CRCs now use libdeflate instead of zlib `crc32`.
+- Updated vendored libbsc with selected 3.4.1 fixes for truncated legacy archives and decoded-length validation.
+- Updated vendored libsais with selected 2.12.3 fixes for inverse-BWT workspace initialization and stale sentinel rows.
+- Updated vendored libdeflate with selected 1.27 fixes for size overflows, empty inputs, CRC arithmetic, and concurrent initialization.
 
 ### Fixed
 

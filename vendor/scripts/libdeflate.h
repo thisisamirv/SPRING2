@@ -24,6 +24,7 @@ size_t libdeflate_gzip_compress(struct libdeflate_compressor *compressor,
                                 const void *in, size_t in_nbytes, void *out,
                                 size_t out_nbytes_avail);
 
+/* Returns SIZE_MAX if the bound is too large to represent. */
 size_t libdeflate_gzip_compress_bound(size_t in_nbytes);
 
 void libdeflate_free_compressor(struct libdeflate_compressor *compressor);

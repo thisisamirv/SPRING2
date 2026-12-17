@@ -6045,6 +6045,12 @@ static void libsais_unbwt_init_single(const uint8_t *RESTRICT text,
     shift++;
   }
 
+  /* The primary LF row is not written by biPSI; initialize the full workspace
+     so malformed or stale permutation rows cannot become valid-looking indices.
+   */
+  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
+  memset(permutation, 0, ((size_t)length + 1U) * sizeof(sa_uint_t));
+
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(bucket1, 0, ALPHABET_SIZE * sizeof(sa_uint_t));
   libsais_unbwt_compute_histogram(text, length, bucket1);
@@ -6053,6 +6059,7 @@ static void libsais_unbwt_init_single(const uint8_t *RESTRICT text,
   memset(bucket2, 0, (size_t)ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
   libsais_unbwt_compute_bigram_histogram_single(text, bucket1, bucket2, index);
 
+  permutation[bucket1[lastc]] = 0;
   libsais_unbwt_calculate_fastbits(bucket2, fastbits,
                                    (LIBSAIS_FASTBIT_PARAMETERS){
                                        .lastc = lastc,
