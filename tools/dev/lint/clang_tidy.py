@@ -177,15 +177,41 @@ def discover_vendor_tidy_exclusions(clang_tidy_bin: str) -> str:
 
 
 def is_cpp_source(path: pathlib.Path) -> bool:
-    """Return whether a path is a supported native C or C++ source file."""
+    """Return whether an explicit path is a native source or header file."""
 
-    return path.suffix.lower() in {".c", ".cc", ".cpp", ".cxx"}
+    return path.suffix.lower() in {
+        ".c",
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".h",
+        ".hh",
+        ".hpp",
+        ".hxx",
+    }
 
 
 def is_python_source(path: pathlib.Path) -> bool:
     """Return whether a path is a Python source file."""
 
     return path.suffix.lower() == ".py"
+
+
+def standalone_driver_args(
+    file_path: pathlib.Path, header_language: str | None = None
+) -> list[str]:
+    """Choose a standalone input's language without modernizing C headers as C++."""
+
+    suffix = file_path.suffix.lower()
+    language = "c" if suffix == ".c" else "c++"
+    if suffix in {".h", ".hh", ".hpp", ".hxx"}:
+        if header_language is not None:
+            language = header_language
+        elif suffix == ".h" and file_path.with_suffix(".c").is_file():
+            language = "c"
+    if language == "c":
+        return ["--driver-mode=gcc", "-std=gnu11", "-x", "c"]
+    return ["--driver-mode=g++", "-std=c++20", "-x", "c++"]
 
 
 def resolve_repo_path(raw_path: str) -> pathlib.Path:
@@ -266,12 +292,18 @@ def is_pch_path(argument: str) -> bool:
 
 
 def sanitize_arguments(arguments: list[str]) -> list[str]:
-    """Strip compile-command arguments that force clang-tidy through PCHs."""
+    """Strip PCH inputs and GCC-only module dependency-scanning arguments."""
 
     sanitized: list[str] = []
     index = 0
     while index < len(arguments):
         argument = arguments[index]
+
+        if argument == "-fmodules-ts" or argument.startswith(
+            ("-fmodule-mapper=", "-fdeps-format=")
+        ):
+            index += 1
+            continue
 
         if (
             argument in ("-include", "-include-pch")
@@ -793,6 +825,11 @@ def parse_args() -> argparse.Namespace:
         help=f"Build directory containing compile_commands.json (default: {DEFAULT_BUILD_DIR})",
     )
     parser.add_argument(
+        "--header-language",
+        choices=("c", "c++"),
+        help="Override the language for standalone headers (otherwise infer paired C sources).",
+    )
+    parser.add_argument(
         "targets",
         nargs="*",
         default=[str(ROOT_DIR / "src"), str(ROOT_DIR / "vendor")],
@@ -882,9 +919,7 @@ def main() -> int:
             clang_tidy_common_args, file_path, vendor_tidy_exclusions
         )
         include_args = [f"-I{include_dir}" for include_dir in EXTRA_INCLUDES]
-        driver_args = ["--driver-mode=g++", "-std=c++20", "-x", "c++"]
-        if file_path.suffix.lower() == ".c":
-            driver_args = ["--driver-mode=gcc", "-std=gnu11", "-x", "c"]
+        driver_args = standalone_driver_args(file_path, args.header_language)
         standalone_work.append(
             (
                 f"Running clang-tidy on standalone file {file_path}.",

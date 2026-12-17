@@ -33,6 +33,21 @@ Format C++ code with `clang-format`. Run clang-tidy through the cross-platform d
 python tools/dev/lint/clang_tidy.py
 ```
 
+Explicit header paths are also supported, including header-only vendor libraries:
+
+```bash
+python tools/dev/lint/clang_tidy.py vendor/scripts/bits.hpp
+```
+
+Directory targets collect translation units; pass headers explicitly to analyze
+them as main inputs rather than relying on included-header diagnostics.
+Headers paired with a same-named `.c` file use C analysis. For a header-only C
+library without a paired source, select the language explicitly:
+
+```bash
+python tools/dev/lint/clang_tidy.py --header-language c vendor/scripts/xxhash.h
+```
+
 The cross-platform cppcheck entrypoint follows the same pattern:
 
 ```bash
@@ -54,6 +69,8 @@ python tools/dev/check_vendor_versions.py
 Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it does not track the vendored C++ trees, host binaries, or doctest.
 
 Run at least one build before clang-tidy so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
+The driver removes generated PCH inputs and GCC-only module-scanning flags from
+its analysis database; production compile commands are left unchanged.
 
 ### Compiler Cache (Faster Rebuilds)
 

@@ -4,6 +4,7 @@
 #include "../../src/common/bounded_access.h"
 #include "../../src/reorder/reorder_chunk_config.h"
 #include "../../src/reorder/reorder_shift_config.h"
+#include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
 #include "bitset_dictionary.h"
 #include "params.h"
@@ -34,12 +35,24 @@ auto settings(int max_readlen, int compression_level = 6,
                                                 max_shift_env, shift_step_env);
 }
 
+auto check_unique_slots(const spring::boophf_t &index,
+                        const std::vector<uint64_t> &keys) -> void {
+  std::vector<uint8_t> used(index.table_size());
+  for (const auto key : keys) {
+    const uint64_t slot = index(key);
+    REQUIRE(slot < used.size());
+    CHECK(used.at(static_cast<std::size_t>(slot)) == 0);
+    used.at(static_cast<std::size_t>(slot)) = 1;
+  }
+}
+
 } // namespace
 
 TEST_CASE("pthash internal and external builds produce unique slots") {
   std::vector<uint64_t> keys(4096);
-  for (uint64_t i = 0; i < keys.size(); ++i)
-    keys[i] = i;
+  for (uint64_t i = 0; i < keys.size(); ++i) {
+    keys.at(static_cast<std::size_t>(i)) = i;
+  }
 
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto dir = std::filesystem::temp_directory_path() /
@@ -51,13 +64,7 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
 
   spring::boophf_t internal;
   internal.build_in_internal_memory(keys.data(), keys.size());
-  std::vector<bool> internal_used(internal.table_size());
-  for (const auto key : keys) {
-    const uint64_t slot = internal(key);
-    REQUIRE(slot < internal_used.size());
-    CHECK_FALSE(internal_used[slot]);
-    internal_used[slot] = true;
-  }
+  check_unique_slots(internal, keys);
 
   for (const uint64_t ram : {16384ULL, 65536ULL}) {
     CAPTURE(ram);
@@ -65,13 +72,7 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
     spring::boophf_t external;
     external.build_in_external_memory(keys.data(), keys.size(), config);
     REQUIRE(internal.table_size() == external.table_size());
-    std::vector<bool> used(external.table_size());
-    for (const auto key : keys) {
-      const uint64_t slot = external(key);
-      REQUIRE(slot < used.size());
-      CHECK_FALSE(used[slot]);
-      used[slot] = true;
-    }
+    check_unique_slots(external, keys);
 
     keys.back() = keys.front();
     CHECK_THROWS_AS(

@@ -29,17 +29,20 @@ See also the bsc and libbsc web site:
 
 /* License: ../LICENSE (libbsc). */
 
-#ifndef _LIBBSC_LIBBSC_H
-#define _LIBBSC_LIBBSC_H
+#ifndef LIBBSC_LIBBSC_H
+#define LIBBSC_LIBBSC_H
 
+#ifdef LIBBSC_INTERNAL
 #include <stddef.h>
+#endif
 
+// Keep public constants as macros for C and preprocessor compatibility.
 #define LIBBSC_NO_ERROR 0
-#define LIBBSC_BAD_PARAMETER -1
-#define LIBBSC_NOT_ENOUGH_MEMORY -2
-#define LIBBSC_NOT_COMPRESSIBLE -3
-#define LIBBSC_UNEXPECTED_EOB -5
-#define LIBBSC_DATA_CORRUPT -6
+#define LIBBSC_BAD_PARAMETER (-1)
+#define LIBBSC_NOT_ENOUGH_MEMORY (-2)
+#define LIBBSC_NOT_COMPRESSIBLE (-3)
+#define LIBBSC_UNEXPECTED_EOB (-5)
+#define LIBBSC_DATA_CORRUPT (-6)
 
 #define LIBBSC_HEADER_SIZE 28
 
@@ -223,8 +226,8 @@ void bsc_free(void *address);
 
 #endif
 
-#ifndef _LIBBSC_FILTERS_H
-#define _LIBBSC_FILTERS_H
+#ifndef LIBBSC_FILTERS_H
+#define LIBBSC_FILTERS_H
 
 #define LIBBSC_CONTEXTS_FOLLOWING 1
 #define LIBBSC_CONTEXTS_PRECEDING 2
@@ -253,17 +256,15 @@ extern "C++" {
 #include <cstdint>
 #include <string>
 
-namespace spring {
-namespace bsc {
+namespace spring::bsc {
 
 void BSC_decompress(const char *infile, const char *outfile);
 
 void BSC_str_array_decompress(const char *infile, std::string *str_array_param,
-                              const uint32_t size_str_array_param,
+                              uint32_t size_str_array_param,
                               uint32_t *str_lengths_param);
 
-} // namespace bsc
-} // namespace spring
+} // namespace spring::bsc
 
 #endif
 

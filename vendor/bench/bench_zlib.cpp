@@ -4,72 +4,74 @@
 #include <zlib.h>
 
 #include <algorithm>
-#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <ios>
 #include <limits>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <type_traits>
+#include <utility>
 #include <vector>
-
-#if defined(_WIN32)
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
 using Bytes = std::vector<unsigned char>;
+constexpr std::uint32_t kAdlerModulus = 65521U;
+constexpr std::size_t kAdlerBlockSize = 5552;
+constexpr std::size_t kChecksumChunkSize = 4093;
+constexpr double kBytesPerMebibyte = 1024.0 * 1024.0;
 
-std::uint32_t adler32_reference(std::uint32_t adler, const unsigned char *data,
-                                std::size_t size) {
-  constexpr std::uint32_t modulus = 65521;
-  std::uint32_t a = adler & 0xffffU;
-  std::uint32_t b = adler >> 16U;
-  while (size != 0) {
-    const auto block = std::min<std::size_t>(size, 5552);
-    size -= block;
-    for (std::size_t i = 0; i < block; ++i) {
-      a += data[i];
-      b += a;
+auto adler32_reference(std::uint32_t adler, std::span<const unsigned char> data)
+    -> std::uint32_t {
+  std::uint32_t low_sum = adler & 0xffffU;
+  std::uint32_t high_sum = adler >> 16U;
+  while (!data.empty()) {
+    const auto block = std::min<std::size_t>(data.size(), kAdlerBlockSize);
+    for (const auto byte : data.first(block)) {
+      low_sum += byte;
+      high_sum += low_sum;
     }
-    a %= modulus;
-    b %= modulus;
-    data += block;
+    low_sum %= kAdlerModulus;
+    high_sum %= kAdlerModulus;
+    data = data.subspan(block);
   }
-  return (b << 16U) | a;
+  return (high_sum << 16U) | low_sum;
 }
 
-std::uint32_t adler32_chunks(std::uint32_t seed, const Bytes &input) {
+auto adler32_chunks(std::uint32_t seed, const Bytes &input) -> std::uint32_t {
   auto checksum = seed;
-  constexpr std::size_t chunk_size = 4093;
+  const std::span<const unsigned char> input_span(input);
   for (std::size_t offset = 0; offset < input.size();) {
-    const auto count = std::min(chunk_size, input.size() - offset);
-    checksum = adler32_reference(checksum, input.data() + offset, count);
+    const auto count = std::min(kChecksumChunkSize, input.size() - offset);
+    checksum = adler32_reference(checksum, input_span.subspan(offset, count));
     offset += count;
   }
   return checksum;
 }
 
-std::uint32_t crc32_chunks(std::uint32_t seed, const Bytes &input) {
+auto crc32_chunks(std::uint32_t seed, const Bytes &input) -> std::uint32_t {
   auto checksum = static_cast<uLong>(seed);
-  constexpr std::size_t chunk_size = 4093;
+  const std::span<const unsigned char> input_span(input);
   for (std::size_t offset = 0; offset < input.size();) {
-    const auto count = std::min(chunk_size, input.size() - offset);
-    checksum = crc32(checksum, input.data() + offset, static_cast<uInt>(count));
+    const auto count = std::min(kChecksumChunkSize, input.size() - offset);
+    checksum = crc32(checksum, input_span.subspan(offset, count).data(),
+                     static_cast<uInt>(count));
     offset += count;
   }
   return static_cast<std::uint32_t>(checksum);
 }
 
-Bytes raw_deflate(const Bytes &input, libdeflate_compressor *compressor) {
+auto raw_deflate(const Bytes &input, libdeflate_compressor *compressor)
+    -> Bytes {
   Bytes output(libdeflate_gzip_compress_bound(input.size()));
   const auto size = libdeflate_deflate_compress(
       compressor, input.data(), input.size(), output.data(), output.size());
@@ -78,7 +80,7 @@ Bytes raw_deflate(const Bytes &input, libdeflate_compressor *compressor) {
   return output;
 }
 
-Bytes zlib_wrap(const Bytes &input, libdeflate_compressor *compressor) {
+auto zlib_wrap(const Bytes &input, libdeflate_compressor *compressor) -> Bytes {
   auto deflate = raw_deflate(input, compressor);
   constexpr unsigned char cmf = 0x78; // DEFLATE, 32 KiB window.
   unsigned char flg = 0x01; // Fastest check bits; no preset dictionary.
@@ -86,19 +88,21 @@ Bytes zlib_wrap(const Bytes &input, libdeflate_compressor *compressor) {
     ++flg;
   }
   Bytes output(deflate.size() + 6);
-  output[0] = cmf;
-  output[1] = flg;
-  std::copy(deflate.begin(), deflate.end(), output.begin() + 2);
-  const auto adler = adler32_reference(1, input.data(), input.size());
+  output.at(0) = cmf;
+  output.at(1) = flg;
+  std::ranges::copy(deflate, output.begin() + 2);
+  const auto adler =
+      adler32_reference(1, std::span<const unsigned char>(input));
   const auto trailer = output.size() - 4;
-  output[trailer] = static_cast<unsigned char>(adler >> 24U);
-  output[trailer + 1] = static_cast<unsigned char>(adler >> 16U);
-  output[trailer + 2] = static_cast<unsigned char>(adler >> 8U);
-  output[trailer + 3] = static_cast<unsigned char>(adler);
+  output.at(trailer) = static_cast<unsigned char>(adler >> 24U);
+  output.at(trailer + 1) = static_cast<unsigned char>(adler >> 16U);
+  output.at(trailer + 2) = static_cast<unsigned char>(adler >> 8U);
+  output.at(trailer + 3) = static_cast<unsigned char>(adler);
   return output;
 }
 
-Bytes gzip_compress(const Bytes &input, libdeflate_compressor *compressor) {
+auto gzip_compress(const Bytes &input, libdeflate_compressor *compressor)
+    -> Bytes {
   Bytes output(libdeflate_gzip_compress_bound(input.size()));
   const auto size = libdeflate_gzip_compress(
       compressor, input.data(), input.size(), output.data(), output.size());
@@ -113,16 +117,18 @@ public:
     benchmark::require(value_ != nullptr,
                        "could not allocate fixture compressor");
   }
-  ~Compressor() { libdeflate_free_compressor(value_); }
+  ~Compressor() noexcept { libdeflate_free_compressor(value_); }
   Compressor(const Compressor &) = delete;
-  Compressor &operator=(const Compressor &) = delete;
-  libdeflate_compressor *get() const { return value_; }
+  auto operator=(const Compressor &) -> Compressor & = delete;
+  Compressor(Compressor &&) = delete;
+  auto operator=(Compressor &&) -> Compressor & = delete;
+  [[nodiscard]] auto get() const -> libdeflate_compressor * { return value_; }
 
 private:
   libdeflate_compressor *value_;
 };
 
-void inflate_once(Bytes &compressed, Bytes &output, int window_bits) {
+auto inflate_once(Bytes &compressed, Bytes &output, int window_bits) -> void {
   z_stream stream{};
   benchmark::require(inflateInit2(&stream, window_bits) == Z_OK,
                      "inflateInit2 failed");
@@ -137,22 +143,24 @@ void inflate_once(Bytes &compressed, Bytes &output, int window_bits) {
   const auto ended = inflateEnd(&stream);
   benchmark::require(complete, "inflate did not consume and produce all bytes");
   benchmark::require(ended == Z_OK, "inflateEnd failed");
-  benchmark::consume(output.front() ^ output.back() ^
+  benchmark::consume(static_cast<std::uint64_t>(output.front()) ^
+                     static_cast<std::uint64_t>(output.back()) ^
                      static_cast<std::uint64_t>(total_out));
 }
 
-void uncompress_once(const Bytes &compressed, Bytes &output) {
-  uLongf output_size = static_cast<uLongf>(output.size());
+auto uncompress_once(const Bytes &compressed, Bytes &output) -> void {
+  auto output_size = static_cast<uLongf>(output.size());
   const auto result = uncompress(output.data(), &output_size, compressed.data(),
                                  static_cast<uLong>(compressed.size()));
   benchmark::require(result == Z_OK && output_size == output.size(),
                      "uncompress failed");
-  benchmark::consume(output.front() ^ output.back() ^
+  benchmark::consume(static_cast<std::uint64_t>(output.front()) ^
+                     static_cast<std::uint64_t>(output.back()) ^
                      static_cast<std::uint64_t>(output_size));
 }
 
-void validate_decode(Bytes &compressed, const Bytes &expected, int window_bits,
-                     const char *description) {
+auto validate_decode(Bytes &compressed, const Bytes &expected, int window_bits,
+                     const char *description) -> void {
   Bytes decoded(expected.size());
   inflate_once(compressed, decoded, window_bits);
   benchmark::require(decoded == expected,
@@ -167,74 +175,81 @@ public:
     benchmark::require(!error, "could not locate temporary directory");
     auto state = static_cast<std::uint64_t>(
         std::chrono::high_resolution_clock::now().time_since_epoch().count());
-    state ^= reinterpret_cast<std::uintptr_t>(this);
+    state ^=
+        static_cast<std::uint64_t>(std::hash<const TemporaryFile *>{}(this));
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
       const auto nonce = benchmark::random_u64(state);
-      path_ = directory / ("spring-zlib-bench-" + std::to_string(nonce) + "-" +
-                           std::to_string(attempt) + ".gz");
-#if defined(_WIN32)
-      const int descriptor = _open(path_.string().c_str(),
-                                   _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY,
-                                   _S_IREAD | _S_IWRITE);
-#else
-      const int descriptor =
-          ::open(path_.c_str(), O_CREAT | O_EXCL | O_WRONLY, S_IRUSR | S_IWUSR);
-#endif
-      if (descriptor >= 0) {
-#if defined(_WIN32)
-        file_ = _fdopen(descriptor, "wb");
-#else
-        file_ = ::fdopen(descriptor, "wb");
-#endif
-        if (file_ == nullptr) {
-#if defined(_WIN32)
-          _close(descriptor);
-#else
-          ::close(descriptor);
-#endif
+      const auto stem = "spring-zlib-bench-" + std::to_string(nonce) + "-" +
+                        std::to_string(attempt);
+      lock_path_ = directory / (stem + ".lock");
+      path_ = directory / (stem + ".gz");
+      std::error_code create_error;
+      if (std::filesystem::create_directory(lock_path_, create_error)) {
+        file_.open(path_, std::ios::binary);
+        if (!file_) {
           std::error_code ignored;
-          std::filesystem::remove(path_, ignored);
-          throw std::runtime_error("could not open temporary gzip fixture");
+          std::filesystem::remove(lock_path_, ignored);
+          lock_path_.clear();
+          throw std::runtime_error("could not create temporary gzip fixture");
         }
         return;
       }
-      if (errno != EEXIST) {
+      if (create_error) {
         throw std::runtime_error("could not create temporary gzip fixture");
       }
     }
     throw std::runtime_error("could not reserve a unique temporary filename");
   }
 
-  ~TemporaryFile() {
-    if (file_ != nullptr) {
-      std::fclose(file_);
+  ~TemporaryFile() noexcept {
+    try {
+      if (file_.is_open()) {
+        file_.close();
+      }
+      std::error_code ignored;
+      std::filesystem::remove(path_, ignored);
+    } catch (...) {
+      std::fputs("could not remove temporary gzip fixture\n", stderr);
     }
-    std::error_code ignored;
-    std::filesystem::remove(path_, ignored);
+    try {
+      std::error_code ignored;
+      std::filesystem::remove(lock_path_, ignored);
+    } catch (...) {
+      std::fputs("could not remove temporary gzip lock\n", stderr);
+    }
   }
   TemporaryFile(const TemporaryFile &) = delete;
-  TemporaryFile &operator=(const TemporaryFile &) = delete;
+  auto operator=(const TemporaryFile &) -> TemporaryFile & = delete;
+  TemporaryFile(TemporaryFile &&) = delete;
+  auto operator=(TemporaryFile &&) -> TemporaryFile & = delete;
 
-  void write(const Bytes &bytes) {
-    benchmark::require(file_ != nullptr, "temporary fixture is not writable");
-    std::size_t written = 0;
-    while (written < bytes.size()) {
-      const auto count =
-          std::fwrite(bytes.data() + written, 1, bytes.size() - written, file_);
-      benchmark::require(count != 0, "could not write temporary gzip fixture");
-      written += count;
-    }
-    const int close_result = std::fclose(file_);
-    file_ = nullptr;
-    benchmark::require(close_result == 0,
-                       "could not close temporary gzip fixture");
+  auto write(const Bytes &bytes) -> void {
+    benchmark::require(file_.is_open(), "temporary fixture is not writable");
+    std::string raw_bytes(bytes.size(), '\0');
+    std::memcpy(raw_bytes.data(), bytes.data(), bytes.size());
+    file_.write(raw_bytes.data(),
+                static_cast<std::streamsize>(raw_bytes.size()));
+    benchmark::require(file_.good(), "could not write temporary gzip fixture");
+    file_.close();
+    benchmark::require(file_.good(), "could not close temporary gzip fixture");
   }
 
-  const std::filesystem::path &path() const { return path_; }
+  [[nodiscard]] auto path() const -> const std::filesystem::path & {
+    return path_;
+  }
 
 private:
   std::filesystem::path path_;
-  std::FILE *file_ = nullptr;
+  std::filesystem::path lock_path_;
+  std::ofstream file_;
+};
+
+struct GzipCloser {
+  auto operator()(std::remove_pointer_t<gzFile> *file) const noexcept -> void {
+    if (file != nullptr) {
+      gzclose(file);
+    }
+  }
 };
 
 class GzipReader {
@@ -242,21 +257,21 @@ public:
   explicit GzipReader(const char *path) : file_(gzopen(path, "rb")) {
     benchmark::require(file_ != nullptr, "gzopen failed");
   }
-  ~GzipReader() {
-    if (file_ != nullptr) {
-      gzclose(file_);
-    }
-  }
+  ~GzipReader() noexcept = default;
   GzipReader(const GzipReader &) = delete;
-  GzipReader &operator=(const GzipReader &) = delete;
+  auto operator=(const GzipReader &) -> GzipReader & = delete;
+  GzipReader(GzipReader &&) = delete;
+  auto operator=(GzipReader &&) -> GzipReader & = delete;
 
-  std::size_t read_all(Bytes &output) {
+  auto read_all(Bytes &output) -> std::size_t {
     std::size_t total = 0;
     while (total < output.size()) {
       const auto remaining = output.size() - total;
       const auto request = static_cast<unsigned>(std::min<std::size_t>(
           remaining, std::numeric_limits<unsigned>::max()));
-      const int count = gzread(file_, output.data() + total, request);
+      const int count = gzread(
+          file_.get(), std::span<unsigned char>(output).subspan(total).data(),
+          request);
       benchmark::require(count >= 0, "gzread failed before end of file");
       if (count == 0) {
         break;
@@ -264,35 +279,35 @@ public:
       total += static_cast<std::size_t>(count);
     }
     unsigned char extra = 0;
-    const int trailing = gzread(file_, &extra, 1);
+    const int trailing = gzread(file_.get(), &extra, 1);
     int error = Z_OK;
-    gzerror(file_, &error);
+    gzerror(file_.get(), &error);
     benchmark::require(trailing == 0 && error == Z_OK,
                        "gzip stream did not end cleanly");
-    const int close_result = gzclose(file_);
-    file_ = nullptr;
+    const int close_result = gzclose(file_.release());
     benchmark::require(close_result == Z_OK, "gzclose failed");
     return total;
   }
 
 private:
-  gzFile file_;
+  std::unique_ptr<std::remove_pointer_t<gzFile>, GzipCloser> file_;
 };
 
-void read_gzip_file(const std::filesystem::path &path, Bytes &output) {
+auto read_gzip_file(const std::filesystem::path &path, Bytes &output) -> void {
   GzipReader reader(path.string().c_str());
   const auto total = reader.read_all(output);
   benchmark::require(total == output.size(),
                      "gzip file returned wrong byte count");
-  benchmark::consume(output.front() ^ output.back() ^
+  benchmark::consume(static_cast<std::uint64_t>(output.front()) ^
+                     static_cast<std::uint64_t>(output.back()) ^
                      static_cast<std::uint64_t>(total));
 }
 
-void run_pattern(const benchmark::Options &options, const char *pattern,
-                 Compressor &compressor) {
+auto run_pattern(const benchmark::Options &options, const char *pattern,
+                 const Compressor &compressor) -> void {
   const auto input = benchmark::make_bytes(options.size, pattern);
   const double mib_per_iteration =
-      static_cast<double>(input.size()) / (1024.0 * 1024.0);
+      static_cast<double>(input.size()) / kBytesPerMebibyte;
   auto raw = raw_deflate(input, compressor.get());
   auto wrapped = zlib_wrap(input, compressor.get());
   auto gzip = gzip_compress(input, compressor.get());
@@ -320,10 +335,10 @@ void run_pattern(const benchmark::Options &options, const char *pattern,
                  [&] { uncompress_once(wrapped, decoded); });
 }
 
-void run_checksum_cases(const benchmark::Options &options) {
+auto run_checksum_cases(const benchmark::Options &options) -> void {
   const auto input = benchmark::make_bytes(options.size, "random");
   const double mib_per_iteration =
-      static_cast<double>(input.size()) / (1024.0 * 1024.0);
+      static_cast<double>(input.size()) / kBytesPerMebibyte;
   constexpr std::uint32_t crc_seed = UINT32_C(0x13579bdf);
   const auto crc_full = static_cast<std::uint32_t>(
       crc32(crc_seed, input.data(), static_cast<uInt>(input.size())));
@@ -344,23 +359,27 @@ void run_checksum_cases(const benchmark::Options &options) {
 
   constexpr std::uint32_t adler_seed = UINT32_C(0x12345678);
   const auto adler_full =
-      adler32_reference(adler_seed, input.data(), input.size());
+      adler32_reference(adler_seed, std::span<const unsigned char>(input));
   const auto adler_incremental = adler32_chunks(adler_seed, input);
   benchmark::require(adler_full == adler_incremental,
                      "seeded incremental Adler-32 validation failed");
-  benchmark::require(adler32_reference(1, input.data(), input.size()) ==
-                         adler32_chunks(1, input),
-                     "Adler-32 default-seed validation failed");
+  benchmark::require(
+      adler32_reference(1, std::span<const unsigned char>(input)) ==
+          adler32_chunks(1, input),
+      "Adler-32 default-seed validation failed");
 }
 
-void run_gzip_file_case(const benchmark::Options &options,
-                        Compressor &compressor) {
+auto run_gzip_file_case(const benchmark::Options &options,
+                        const Compressor &compressor) -> void {
   const auto input = benchmark::make_bytes(options.size, "dna");
   const double mib_per_iteration =
-      static_cast<double>(input.size()) / (1024.0 * 1024.0);
+      static_cast<double>(input.size()) / kBytesPerMebibyte;
   const auto middle = input.size() / 2;
-  Bytes first(input.begin(), input.begin() + middle);
-  Bytes second(input.begin() + middle, input.end());
+  const std::span<const unsigned char> input_span(input);
+  const Bytes first(input_span.first(middle).begin(),
+                    input_span.first(middle).end());
+  const Bytes second(input_span.subspan(middle).begin(),
+                     input_span.subspan(middle).end());
   const auto first_member = gzip_compress(first, compressor.get());
   const auto second_member = gzip_compress(second, compressor.get());
   Bytes members;
@@ -381,8 +400,8 @@ void run_gzip_file_case(const benchmark::Options &options,
                  [&] { read_gzip_file(file.path(), decoded); });
 }
 
-void run_all(const benchmark::Options &options) {
-  Compressor compressor;
+auto run_all(const benchmark::Options &options) -> void {
+  const Compressor compressor;
   for (const char *pattern : {"dna", "qualities", "random"}) {
     run_pattern(options, pattern, compressor);
   }
@@ -392,6 +411,6 @@ void run_all(const benchmark::Options &options) {
 
 } // namespace
 
-int main(int argc, char **argv) {
+auto main(int argc, char **argv) -> int {
   return benchmark::run_main(argc, argv, "zlib", run_all);
 }

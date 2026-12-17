@@ -67,13 +67,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#ifdef STDC
-#include <stdarg.h>
-#endif
-
-#ifdef _WIN32
-#include <io.h>
-#else
+#ifndef _WIN32
 #include <unistd.h>
 #endif
 
@@ -110,7 +104,7 @@ typedef ssize_t z_ssize_t;
 #define FAR
 #endif
 
-#if !defined(__MACTYPES__)
+#ifndef __MACTYPES__
 typedef uint8_t Byte;
 #endif
 typedef uint32_t uInt;

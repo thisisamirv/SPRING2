@@ -27,7 +27,6 @@ See also the bsc and libbsc web site:
 
 /* License: ../LICENSE (libbsc). */
 
-
 static const unsigned char model_rank_state_table[32768] = {
     224, 0,   0,   0,   0,   0,   0,   0,   205, 0,   0,   0,   0,   0,   0,
     0,   173, 0,   0,   0,   0,   0,   0,   0,   255, 0,   0,   0,   0,   0,

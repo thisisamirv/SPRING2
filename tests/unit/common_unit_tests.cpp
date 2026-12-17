@@ -6,6 +6,7 @@
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/thread_pool.h"
+#include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
@@ -15,12 +16,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <libbsc.h>
 #include <libdeflate.h>
 #include <libsais.h>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -35,6 +38,24 @@ using namespace spring;
 
 namespace {
 
+constexpr uInt kCrcSeed = 0x12345678U;
+constexpr uint32_t kInitialRandomState = 0x12345678U;
+constexpr uint32_t kRandomMultiplier = 1664525U;
+constexpr uint32_t kRandomIncrement = 1013904223U;
+constexpr std::size_t kGzipPayloadSize = 140000;
+constexpr std::size_t kGzipHeaderFieldSize = 9000;
+constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
+    static_cast<unsigned int>(std::ios::binary) |
+    static_cast<unsigned int>(std::ios::trunc));
+
+struct pthash_counting_merger {
+  template <typename... Args> void add(Args... args) {
+    calls += static_cast<uint64_t>(sizeof...(args) == 3);
+  }
+
+  uint64_t calls = 0;
+};
+
 auto make_test_directory(const char *tag) -> std::filesystem::path {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
   // Build with append (not operator+) to avoid a GCC 14 -Warray-bounds false
@@ -48,63 +69,126 @@ auto make_test_directory(const char *tag) -> std::filesystem::path {
   return path;
 }
 
+auto flip_low_bit(std::string &value, std::size_t index) -> void {
+  const auto byte = static_cast<unsigned char>(value.at(index));
+  value.at(index) = static_cast<char>(byte ^ 1U);
+}
+
+auto decompress_gzip_member(const std::string &compressed,
+                            std::size_t output_size) -> std::string {
+  z_stream stream{};
+  REQUIRE(inflateInit2(&stream, 31) == Z_OK);
+  std::vector<Bytef> compressed_bytes(compressed.size());
+  std::memcpy(compressed_bytes.data(), compressed.data(), compressed.size());
+  std::vector<Bytef> output_bytes(output_size + 1);
+  stream.next_in = compressed_bytes.data();
+  stream.avail_in = static_cast<uInt>(compressed_bytes.size());
+  stream.next_out = output_bytes.data();
+  stream.avail_out = static_cast<uInt>(output_bytes.size());
+  const int inflate_result = inflate(&stream, Z_FINISH);
+  const uInt remaining_input = stream.avail_in;
+  const auto total_output = static_cast<std::size_t>(stream.total_out);
+  const int end_result = inflateEnd(&stream);
+  CHECK(inflate_result == Z_STREAM_END);
+  CHECK(remaining_input == 0);
+  CHECK(end_result == Z_OK);
+  return {output_bytes.begin(),
+          output_bytes.begin() + static_cast<std::ptrdiff_t>(total_output)};
+}
+
+auto check_bgzf_round_trip(const std::string &input, int level) -> void {
+  const auto blocks = bgzf_compress_buffer(input, level);
+  REQUIRE(blocks.size() > 1);
+  std::string decoded;
+  for (const auto &block : blocks) {
+    CHECK(block.size() <= 65536);
+    decoded += decompress_gzip_member(block, input.size());
+  }
+  CHECK(decoded == input);
+}
+
+auto read_gzip_until_end(gzFile file, std::array<char, 64> &buffer) -> int {
+  int count = 0;
+  while (true) {
+    count = gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
+    if (count <= 0) {
+      return count;
+    }
+  }
+}
+
+auto check_libsais_round_trip(int32_t length, bool repetitive) -> void {
+  constexpr int32_t kSampleRate = 128;
+  const auto size = static_cast<std::size_t>(length > 0 ? length : 1);
+  std::vector<uint8_t> input(size);
+  uint32_t state = kInitialRandomState;
+  for (int32_t i = 0; i < length; ++i) {
+    state = (state * kRandomMultiplier) + kRandomIncrement;
+    const auto byte = static_cast<uint8_t>(
+        repetitive ? static_cast<uint32_t>(i % 5) : state >> 24U);
+    input.at(static_cast<std::size_t>(i)) = byte;
+  }
+
+  std::vector<int32_t> workspace(size + 1);
+  std::vector<uint8_t> transformed(size);
+  const int32_t index =
+      libsais_bwt(input.data(), transformed.data(), workspace.data(), length);
+  REQUIRE(index >= 0);
+
+  auto sampled = input;
+  const auto sample_count = static_cast<std::size_t>(
+      length > 0 ? ((length - 1) / kSampleRate) + 1 : 1);
+  std::vector<int32_t> samples(sample_count);
+  REQUIRE(libsais_bwt_aux(sampled.data(), sampled.data(), workspace.data(),
+                          length, kSampleRate, samples.data()) == 0);
+  CHECK(sampled == transformed);
+  CHECK(samples.front() == index);
+
+  REQUIRE(libsais_unbwt(transformed.data(), transformed.data(),
+                        workspace.data(), length, index) == 0);
+  CHECK(transformed == input);
+  REQUIRE(libsais_unbwt_aux(sampled.data(), sampled.data(), workspace.data(),
+                            length, kSampleRate, samples.data()) == 0);
+  CHECK(sampled == input);
+}
+
 } // namespace
 
 TEST_CASE("zlib CRC handles null and unaligned buffers") {
-  alignas(8) const std::array<Bytef, 10> data{0,   '1', '2', '3', '4',
-                                              '5', '6', '7', '8', '9'};
+  alignas(8) const std::array<Bytef, 10> data{
+      0, '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  };
   CHECK(crc32(123, nullptr, 0) == 0);
   for (uInt length = 0; length <= 9; ++length) {
-    CHECK(crc32(0x12345678, data.data() + 1, length) ==
-          libdeflate_crc32(0x12345678, data.data() + 1, length));
+    const auto unaligned = std::span(data).subspan(1);
+    CHECK(crc32(kCrcSeed, unaligned.data(), length) ==
+          libdeflate_crc32(kCrcSeed, unaligned.data(), length));
   }
 }
 
 TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
-  std::string input(140000, '\0');
-  uint32_t state = 0x12345678;
+  std::string input(kGzipPayloadSize, '\0');
+  uint32_t state = kInitialRandomState;
   for (std::size_t i = 0; i < input.size() / 2; ++i) {
-    state = state * 1664525U + 1013904223U;
-    input.at(i) = static_cast<char>(state >> 24);
+    state = (state * kRandomMultiplier) + kRandomIncrement;
+    input.at(i) = static_cast<char>(state >> 24U);
   }
+  constexpr std::string_view kBases = "ACGT";
   for (std::size_t i = input.size() / 2; i < input.size(); ++i) {
-    input.at(i) = "ACGT"[i % 4];
+    input.at(i) = kBases.at(i % kBases.size());
   }
-
-  const auto decompress = [&](std::string &compressed) {
-    z_stream stream{};
-    REQUIRE(inflateInit2(&stream, 31) == Z_OK);
-    std::string output(input.size() + 1, '\0');
-    stream.next_in = reinterpret_cast<Bytef *>(compressed.data());
-    stream.avail_in = static_cast<uInt>(compressed.size());
-    stream.next_out = reinterpret_cast<Bytef *>(output.data());
-    stream.avail_out = static_cast<uInt>(output.size());
-    CHECK(inflate(&stream, Z_FINISH) == Z_STREAM_END);
-    CHECK(stream.avail_in == 0);
-    output.resize(static_cast<std::size_t>(stream.total_out));
-    CHECK(inflateEnd(&stream) == Z_OK);
-    return output;
-  };
 
   for (int level = 1; level <= 9; ++level) {
     INFO("compression level ", level);
-    std::string gzip = gzip_compress_string(input, level);
-    CHECK(decompress(gzip) == input);
-    std::string empty_gzip = gzip_compress_string("", level);
-    CHECK(decompress(empty_gzip).empty());
-
-    auto blocks = bgzf_compress_buffer(input, level);
-    REQUIRE(blocks.size() > 1);
-    std::string decoded;
-    for (auto &block : blocks) {
-      CHECK(block.size() <= 65536);
-      decoded += decompress(block);
-    }
-    CHECK(decoded == input);
+    const std::string gzip = gzip_compress_string(input, level);
+    CHECK(decompress_gzip_member(gzip, input.size()) == input);
+    const std::string empty_gzip = gzip_compress_string("", level);
+    CHECK(decompress_gzip_member(empty_gzip, 0).empty());
+    check_bgzf_round_trip(input, level);
   }
 }
 
-TEST_CASE("zlib gzip input handles concatenated members and plain files") {
+TEST_CASE("zlib gzip input handles concatenated members") {
   const auto dir = make_test_directory("gzip-input");
   std::filesystem::create_directories(dir);
   const auto path = dir / "input";
@@ -131,21 +215,31 @@ TEST_CASE("zlib gzip input handles concatenated members and plain files") {
   CHECK(gzoffset(file) == static_cast<z_off_t>(compressed.size()));
   CHECK(gzclose(file) == Z_OK);
 
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("zlib gzip input handles plain files") {
+  const auto dir = make_test_directory("plain-input");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "input";
+  const std::string plain = "first member";
   {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(path, kBinaryTruncateMode);
     REQUIRE(
-        out.write(first.data(), static_cast<std::streamsize>(first.size())));
+        out.write(plain.data(), static_cast<std::streamsize>(plain.size())));
   }
   CHECK(gzopen(path.string().c_str(), "wb") == nullptr);
-  file = gzopen(path.string().c_str(), "r");
+  gzFile file = gzopen(path.string().c_str(), "r");
   REQUIRE(file != nullptr);
-  decoded.clear();
+  std::string decoded;
+  std::array<char, 3> buffer{};
+  int count = 0;
   while ((count = gzread(file, buffer.data(),
                          static_cast<unsigned>(buffer.size()))) > 0) {
     decoded.append(buffer.data(), static_cast<std::size_t>(count));
   }
   CHECK(count == 0);
-  CHECK(decoded == first);
+  CHECK(decoded == plain);
   CHECK(gzclose(file) == Z_OK);
   std::filesystem::remove_all(dir);
 }
@@ -156,7 +250,7 @@ TEST_CASE("zlib gzip input reports an invalid checksum") {
   const auto path = dir / "corrupt.gz";
   std::string compressed = gzip_compress_string("gzip checksum test", 1);
   REQUIRE(compressed.size() >= 8);
-  compressed.at(compressed.size() - 8) ^= 1;
+  flip_low_bit(compressed, compressed.size() - 8);
   {
     std::ofstream out(path, std::ios::binary);
     REQUIRE(out.write(compressed.data(),
@@ -165,10 +259,7 @@ TEST_CASE("zlib gzip input reports an invalid checksum") {
   gzFile file = gzopen(path.string().c_str(), "rb");
   REQUIRE(file != nullptr);
   std::array<char, 64> buffer{};
-  int count = 0;
-  do {
-    count = gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
-  } while (count > 0);
+  const int count = read_gzip_until_end(file, buffer);
   CHECK(count == -1);
   int error = Z_OK;
   CHECK(gzerror(file, &error) != nullptr);
@@ -177,6 +268,28 @@ TEST_CASE("zlib gzip input reports an invalid checksum") {
   std::filesystem::remove_all(dir);
 }
 
+namespace {
+
+auto optional_header_gzip_member(const std::string &member, std::string &header)
+    -> std::string {
+  header = member.substr(0, 10);
+  header.at(3) = 0x1e;
+  header.append("\x03\x00xyz", 5);
+  header.append(kGzipHeaderFieldSize, 'n');
+  header.push_back('\0');
+  header.append(kGzipHeaderFieldSize, 'c');
+  header.push_back('\0');
+  std::vector<Bytef> header_bytes(header.size());
+  std::memcpy(header_bytes.data(), header.data(), header.size());
+  const uLong header_crc =
+      crc32(0, header_bytes.data(), static_cast<uInt>(header_bytes.size()));
+  header.push_back(static_cast<char>(header_crc & 0xffU));
+  header.push_back(static_cast<char>((header_crc >> 8U) & 0xffU));
+  return header + member.substr(10);
+}
+
+} // namespace
+
 TEST_CASE("zlib gzip input handles optional headers and header CRC") {
   const auto dir = make_test_directory("gzip-header");
   std::filesystem::create_directories(dir);
@@ -184,19 +297,8 @@ TEST_CASE("zlib gzip input handles optional headers and header CRC") {
   const std::string payload = "gzip optional header test";
   const std::string member = gzip_compress_string(payload, 1);
   REQUIRE(member.size() >= 10);
-  std::string header = member.substr(0, 10);
-  header.at(3) = 0x1e;
-  header.append("\x03\x00xyz", 5);
-  header.append(9000, 'n');
-  header.push_back('\0');
-  header.append(9000, 'c');
-  header.push_back('\0');
-  const uLong header_crc =
-      crc32(0, reinterpret_cast<const Bytef *>(header.data()),
-            static_cast<uInt>(header.size()));
-  header.push_back(static_cast<char>(header_crc & 0xffU));
-  header.push_back(static_cast<char>((header_crc >> 8U) & 0xffU));
-  const std::string compressed = header + member.substr(10);
+  std::string header;
+  const std::string compressed = optional_header_gzip_member(member, header);
   {
     std::ofstream out(path, std::ios::binary);
     REQUIRE(out.write(compressed.data(),
@@ -212,15 +314,27 @@ TEST_CASE("zlib gzip input handles optional headers and header CRC") {
   CHECK(gzread(file, buffer.data(), static_cast<unsigned>(buffer.size())) == 0);
   CHECK(gzclose(file) == Z_OK);
 
-  std::string corrupt_header = compressed;
-  corrupt_header.at(header.size() - 1) ^= 1;
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("zlib gzip input rejects an invalid optional header CRC") {
+  const auto dir = make_test_directory("gzip-header-crc");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "header.gz";
+  const std::string member =
+      gzip_compress_string("gzip optional header test", 1);
+  REQUIRE(member.size() >= 10);
+  std::string header;
+  std::string corrupt_header = optional_header_gzip_member(member, header);
+  flip_low_bit(corrupt_header, header.size() - 1);
   {
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(path, kBinaryTruncateMode);
     REQUIRE(out.write(corrupt_header.data(),
                       static_cast<std::streamsize>(corrupt_header.size())));
   }
-  file = gzopen(path.string().c_str(), "rb");
+  gzFile file = gzopen(path.string().c_str(), "rb");
   REQUIRE(file != nullptr);
+  std::array<char, 64> buffer{};
   CHECK(gzread(file, buffer.data(), static_cast<unsigned>(buffer.size())) ==
         -1);
   int error = Z_OK;
@@ -243,7 +357,10 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
 
 TEST_CASE("libbsc rejects unused LZP compression settings") {
   const std::array<std::array<int, 2>, 5> settings{
-      {{15, 72}, {16, 4}, {16, 16}, {17, 128}, {0, 128}}};
+      std::array<int, 2>{15, 72}, std::array<int, 2>{16, 4},
+      std::array<int, 2>{16, 16}, std::array<int, 2>{17, 128},
+      std::array<int, 2>{0, 128},
+  };
   std::array<unsigned char, 256> input{};
   std::array<unsigned char, 256 + LIBBSC_HEADER_SIZE> output{};
   for (const auto &setting : settings) {
@@ -258,42 +375,11 @@ TEST_CASE("libbsc rejects unused LZP compression settings") {
 }
 
 TEST_CASE("libsais BWT variants preserve binary data") {
-  constexpr int32_t sample_rate = 128;
   for (const int32_t length : {0, 1, 2, 31, 4096, 65537, 270000}) {
     INFO("length ", length);
     for (const bool repetitive : {false, true}) {
       INFO("repetitive ", repetitive);
-      const auto size = static_cast<std::size_t>(length > 0 ? length : 1);
-      std::vector<uint8_t> input(size);
-      uint32_t state = 0x12345678;
-      for (int32_t i = 0; i < length; ++i) {
-        state = state * 1664525U + 1013904223U;
-        const auto byte = static_cast<uint8_t>(
-            repetitive ? static_cast<uint32_t>(i % 5) : state >> 24);
-        input.at(static_cast<std::size_t>(i)) = byte;
-      }
-
-      std::vector<int32_t> workspace(size + 1);
-      std::vector<uint8_t> transformed(size);
-      const int32_t index = libsais_bwt(input.data(), transformed.data(),
-                                        workspace.data(), length);
-      REQUIRE(index >= 0);
-
-      auto sampled = input;
-      std::vector<int32_t> samples(static_cast<std::size_t>(
-          length > 0 ? (length - 1) / sample_rate + 1 : 1));
-      REQUIRE(libsais_bwt_aux(sampled.data(), sampled.data(), workspace.data(),
-                              length, sample_rate, samples.data()) == 0);
-      CHECK(sampled == transformed);
-      CHECK(samples.front() == index);
-
-      REQUIRE(libsais_unbwt(transformed.data(), transformed.data(),
-                            workspace.data(), length, index) == 0);
-      CHECK(transformed == input);
-      REQUIRE(libsais_unbwt_aux(sampled.data(), sampled.data(),
-                                workspace.data(), length, sample_rate,
-                                samples.data()) == 0);
-      CHECK(sampled == input);
+      check_libsais_round_trip(length, repetitive);
     }
   }
 }
@@ -662,6 +748,42 @@ TEST_CASE("is_cli_option_token treats numeric literals as values") {
   CHECK_FALSE(is_cli_option_token("+3"));
   CHECK(is_cli_option_token("-out.sp"));
   CHECK(is_cli_option_token("--5"));
+}
+
+TEST_CASE("pthash merge skips an empty single pair block") {
+  const std::vector<std::vector<pthash::bucket_payload_pair>> pair_blocks(1);
+  pthash_counting_merger merger;
+
+  pthash::merge(pair_blocks, merger);
+
+  CHECK(merger.calls == 0);
+}
+
+TEST_CASE("pthash external build rejects insufficient pilot pair buffer and "
+          "cleans up") {
+  std::vector<uint64_t> keys(4096);
+  for (uint64_t i = 0; i < keys.size(); ++i) {
+    keys.at(static_cast<std::size_t>(i)) = i;
+  }
+
+  const auto dir = make_test_directory("pthash-small-pair-buffer");
+  pthash::build_configuration config;
+  config.tmp_dir = dir.string();
+
+  const auto table_size = static_cast<uint64_t>(
+      static_cast<double>(keys.size()) / pthash::constants::load_factor);
+  const uint64_t bitmap_taken_bytes = 8 * ((table_size + 63) / 64);
+  const uint64_t hashed_pilots_cache_bytes =
+      pthash::search_cache_size * sizeof(uint64_t);
+  config.ram = bitmap_taken_bytes + hashed_pilots_cache_bytes +
+               sizeof(pthash::bucket_payload_pair) - 1;
+
+  pthash::single_phf builder;
+  CHECK_THROWS_WITH(
+      builder.build_in_external_memory(keys.data(), keys.size(), config),
+      "not enough RAM available for a pair buffer");
+  CHECK(std::filesystem::is_empty(dir));
+  CHECK(std::filesystem::remove(dir));
 }
 
 } // namespace

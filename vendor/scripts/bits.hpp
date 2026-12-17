@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -14,8 +16,9 @@
 
 namespace essentials {
 
-static uint64_t words_for(uint64_t bits) {
-  constexpr uint64_t word_bits = sizeof(uint64_t) * 8;
+constexpr uint64_t word_bits = sizeof(uint64_t) * 8;
+
+static auto words_for(uint64_t bits) -> uint64_t {
   return (bits + word_bits - 1) / word_bits;
 }
 
@@ -32,19 +35,19 @@ struct bit_vector {
 
     void set(uint64_t pos) {
       assert(pos < num_bits());
-      uint64_t word = pos >> 6;
-      uint64_t pos_in_word = pos & 63;
-      m_data[word] |= uint64_t(1) << pos_in_word;
+      const uint64_t word = pos / essentials::word_bits;
+      const uint64_t pos_in_word = pos % essentials::word_bits;
+      m_data.at(word) |= uint64_t{1} << pos_in_word;
     }
 
-    [[nodiscard]] uint64_t get(uint64_t pos) const {
+    [[nodiscard]] auto get(uint64_t pos) const -> uint64_t {
       assert(pos < num_bits());
-      uint64_t word = pos >> 6;
-      uint64_t pos_in_word = pos & 63;
-      return m_data[word] >> pos_in_word & uint64_t(1);
+      const uint64_t word = pos / essentials::word_bits;
+      const uint64_t pos_in_word = pos % essentials::word_bits;
+      return m_data.at(word) >> pos_in_word & uint64_t{1};
     }
 
-    [[nodiscard]] uint64_t num_bits() const { return m_num_bits; }
+    [[nodiscard]] auto num_bits() const -> uint64_t { return m_num_bits; }
 
   private:
     uint64_t m_num_bits = 0;
@@ -57,14 +60,28 @@ struct bit_vector {
 struct compact_vector {
 private:
   struct builder {
+    struct geometry {
+      uint64_t size;
+      uint64_t width;
+    };
+
+    struct entry {
+      uint64_t index;
+      uint64_t value;
+    };
+
     template <typename Iterator>
-    builder(Iterator begin, uint64_t n, uint64_t w)
-        : m_size(n), m_width(w), m_mask(-(w == 64) | ((uint64_t(1) << w) - 1)),
+    builder(Iterator begin, geometry dimensions)
+        : m_size(dimensions.size), m_width(dimensions.width),
+          m_mask(m_width == essentials::word_bits
+                     ? std::numeric_limits<uint64_t>::max()
+                     : ((uint64_t{1} << m_width) - 1)),
           m_data(essentials::words_for(m_size * m_width) + 1, 0) {
-      if (m_width == 0)
+      if (m_width == 0) {
         throw std::runtime_error("width must be > 0");
-      for (uint64_t i = 0; i != n; ++i, ++begin) {
-        set(i, *begin);
+      }
+      for (uint64_t index = 0; index != m_size; ++index, ++begin) {
+        set({index, *begin});
       }
     }
 
@@ -76,24 +93,24 @@ private:
     }
 
   private:
-    void set(uint64_t i, uint64_t v) {
+    void set(entry item) {
       assert(m_width != 0);
-      assert(i < m_size);
+      assert(item.index < m_size);
 
-      uint64_t pos = i * m_width;
-      uint64_t block = pos >> 6;
-      uint64_t shift = pos & 63;
+      const uint64_t pos = item.index * m_width;
+      const uint64_t block = pos / essentials::word_bits;
+      const uint64_t shift = pos % essentials::word_bits;
 
-      m_data[block] &= ~(m_mask << shift);
-      m_data[block] |= v << shift;
+      m_data.at(block) &= ~(m_mask << shift);
+      m_data.at(block) |= item.value << shift;
 
       // Only spill into the next word when the field crosses a 64-bit boundary.
       // When shift==0, res_shift would be 64 and >> 64 is undefined.
       if (shift != 0) {
-        uint64_t res_shift = 64 - shift;
+        const uint64_t res_shift = essentials::word_bits - shift;
         if (res_shift < m_width) {
-          m_data[block + 1] &= ~(m_mask >> res_shift);
-          m_data[block + 1] |= v >> res_shift;
+          m_data.at(block + 1) &= ~(m_mask >> res_shift);
+          m_data.at(block + 1) |= item.value >> res_shift;
         }
       }
     }
@@ -105,21 +122,22 @@ private:
   };
 
 public:
-  template <typename Iterator> void build(Iterator begin, uint64_t n) {
-    assert(n > 0);
-    uint64_t max = *std::max_element(begin, begin + n);
-    uint64_t width = max == 0 ? 1 : std::ceil(std::log2(max + 1));
-    compact_vector::builder builder(begin, n, width);
+  template <typename Iterator> void build(Iterator begin, uint64_t size) {
+    assert(size > 0);
+    const uint64_t max = *std::max_element(begin, begin + size);
+    const uint64_t width =
+        max == 0 ? 1 : static_cast<uint64_t>(std::ceil(std::log2(max + 1)));
+    compact_vector::builder builder(begin, {size, width});
     builder.build(*this);
   }
 
-  [[nodiscard]] uint64_t access(uint64_t i) const {
-    assert(i < m_size);
-    uint64_t pos = i * m_width;
-    const char *ptr = reinterpret_cast<const char *>(m_data.data());
-    uint64_t word;
-    std::memcpy(&word, ptr + (pos >> 3), sizeof(uint64_t));
-    return (word >> (pos & 7)) & m_mask;
+  [[nodiscard]] auto access(uint64_t index) const -> uint64_t {
+    assert(index < m_size);
+    const uint64_t pos = index * m_width;
+    const auto bytes = std::as_bytes(std::span{m_data});
+    uint64_t word = 0;
+    std::memcpy(&word, bytes.subspan(pos / 8).data(), sizeof(uint64_t));
+    return (word >> (pos % 8)) & m_mask;
   }
 
 private:

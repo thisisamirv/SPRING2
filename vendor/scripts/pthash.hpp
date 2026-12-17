@@ -6,6 +6,7 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -18,8 +19,10 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#ifdef _WIN32
 #include "pthash_windefs.h"
+// Public CRT header is needed for the Windows descriptor wrappers.
+#include <io.h> // NOLINT(misc-include-cleaner)
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -30,23 +33,32 @@
 #include <unistd.h>
 #endif
 
-#ifndef __builtin_expect
-#define __builtin_expect(x, y) (x)
+#if defined(__clang__) || defined(__GNUC__)
+[[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
+  return __builtin_expect(static_cast<long>(expression), 1L) != 0;
+}
+#else
+[[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
+  return expression;
+}
 #endif
-#define PTHASH_LIKELY(expr) __builtin_expect((bool)(expr), true)
 
 #include "bits.hpp"
 #include "xxhash.h"
 
 namespace pthash {
 
-typedef std::chrono::high_resolution_clock clock_type;
+using clock_type = std::chrono::high_resolution_clock;
 
 namespace constants {
 
-static const char *default_tmp_dirname = ".";
+inline constexpr char const *default_tmp_dirname = ".";
+static constexpr double default_ram_fraction = 0.75;
+static constexpr double bucket_buffer_fraction = 0.999;
+static constexpr uint64_t bytes_per_gigabyte = 1'000'000'000;
+static constexpr uint64_t mix_multiplier = 0x517cc1b727220a95;
 
-static inline uint64_t available_ram() {
+static inline auto available_ram() -> uint64_t {
   return static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) *
          static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES));
 }
@@ -55,16 +67,19 @@ static constexpr double average_bucket_size = 4.5;
 
 } // namespace constants
 
-static inline uint64_t mul_high(const uint64_t x, const uint64_t y) {
-  const uint64_t x_low = static_cast<uint32_t>(x);
-  const uint64_t x_high = x >> 32U;
-  const uint64_t y_low = static_cast<uint32_t>(y);
-  const uint64_t y_high = y >> 32U;
+// The multiply-high operation is symmetric for these inputs.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static inline auto mul_high(const uint64_t multiplicand,
+                            const uint64_t multiplier) -> uint64_t {
+  const uint64_t multiplicand_low = static_cast<uint32_t>(multiplicand);
+  const uint64_t multiplicand_high = multiplicand >> 32U;
+  const uint64_t multiplier_low = static_cast<uint32_t>(multiplier);
+  const uint64_t multiplier_high = multiplier >> 32U;
 
-  const uint64_t low_low = x_low * y_low;
-  const uint64_t low_high = x_low * y_high;
-  const uint64_t high_low = x_high * y_low;
-  const uint64_t high_high = x_high * y_high;
+  const uint64_t low_low = multiplicand_low * multiplier_low;
+  const uint64_t low_high = multiplicand_low * multiplier_high;
+  const uint64_t high_low = multiplicand_high * multiplier_low;
+  const uint64_t high_high = multiplicand_high * multiplier_high;
 
   const uint64_t cross = (low_low >> 32U) + static_cast<uint32_t>(low_high) +
                          static_cast<uint32_t>(high_low);
@@ -72,14 +87,16 @@ static inline uint64_t mul_high(const uint64_t x, const uint64_t y) {
   return high_high + (low_high >> 32U) + (high_low >> 32U) + (cross >> 32U);
 }
 
-static inline uint64_t remap128(const uint64_t hash, const uint64_t n) {
-  uint64_t ret = mul_high(hash, n);
-  assert(ret < n);
-  return ret;
+static inline auto remap128(const uint64_t hash, const uint64_t table_size)
+    -> uint64_t {
+  uint64_t const result = mul_high(hash, table_size);
+  assert(result < table_size);
+  return result;
 }
 
-static inline uint64_t random_value() {
-  unsigned seed = std::chrono::system_clock::now().time_since_epoch().count();
+static inline auto random_value() -> uint64_t {
+  unsigned const seed =
+      std::chrono::system_clock::now().time_since_epoch().count();
   std::mt19937_64 rng(seed);
   return rng();
 }
@@ -90,16 +107,17 @@ struct range_bucketer {
   range_bucketer() = default;
 
   void init(const uint64_t num_buckets) {
-    if (num_buckets > (1ULL << 32))
+    if (num_buckets > (1ULL << 32U)) {
       throw std::runtime_error("too many buckets");
+    }
     m_num_buckets = num_buckets;
   }
 
-  [[nodiscard]] uint64_t bucket(const uint64_t hash) const {
-    return ((hash >> 32) * m_num_buckets) >> 32;
+  [[nodiscard]] auto bucket(const uint64_t hash) const -> uint64_t {
+    return ((hash >> 32U) * m_num_buckets) >> 32U;
   }
 
-  [[nodiscard]] uint64_t num_buckets() const { return m_num_buckets; }
+  [[nodiscard]] auto num_buckets() const -> uint64_t { return m_num_buckets; }
 
 private:
   uint64_t m_num_buckets = 0;
@@ -107,20 +125,21 @@ private:
 
 /* SPRING2: helpers for the internal and external single_phf builders. */
 
-typedef uint32_t bucket_id_type;
+using bucket_id_type = uint32_t;
 
-typedef uint8_t bucket_size_type;
+using bucket_size_type = uint8_t;
 
 constexpr bucket_size_type MAX_BUCKET_SIZE =
-    (1ULL << 8 * sizeof(bucket_size_type)) - 1;
+    (1ULL << (8U * sizeof(bucket_size_type))) - 1;
 
 struct build_configuration {
-  uint64_t ram = static_cast<uint64_t>(
-      static_cast<double>(constants::available_ram()) * 0.75);
+  uint64_t ram =
+      static_cast<uint64_t>(static_cast<double>(constants::available_ram()) *
+                            constants::default_ram_fraction);
   std::string tmp_dir = constants::default_tmp_dirname;
 };
 
-static inline uint64_t compute_num_buckets(const uint64_t num_keys) {
+static inline auto compute_num_buckets(const uint64_t num_keys) -> uint64_t {
   return std::ceil(static_cast<double>(num_keys) /
                    constants::average_bucket_size);
 }
@@ -131,14 +150,19 @@ struct seed_runtime_error : public std::runtime_error {
 
 #pragma pack(push, 4)
 struct bucket_payload_pair {
+  // Packed fields are part of the serialized record layout.
+  // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
   bucket_id_type bucket_id = 0;
+  // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
   uint64_t payload = 0;
 
   bucket_payload_pair() = default;
+  // These constructor values initialize distinct packed fields.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   bucket_payload_pair(bucket_id_type bucket_id, uint64_t payload)
       : bucket_id(bucket_id), payload(payload) {}
 
-  bool operator<(bucket_payload_pair const &other) const {
+  auto operator<(bucket_payload_pair const &other) const -> bool {
     // External pilot files are filled in increasing bucket order.
     return (bucket_id < other.bucket_id) or
            (bucket_id == other.bucket_id and payload < other.payload);
@@ -152,13 +176,17 @@ struct bucket_t {
     m_size = size;
   }
 
-  [[nodiscard]] bucket_id_type id() const { return *m_begin; }
+  [[nodiscard]] auto id() const -> bucket_id_type { return *m_begin; }
 
-  [[nodiscard]] uint64_t const *begin() const { return m_begin + 1; }
+  [[nodiscard]] auto begin() const -> uint64_t const * {
+    return std::next(m_begin);
+  }
 
-  [[nodiscard]] uint64_t const *end() const { return m_begin + 1 + m_size; }
+  [[nodiscard]] auto end() const -> uint64_t const * {
+    return std::next(m_begin, static_cast<std::ptrdiff_t>(m_size) + 1);
+  }
 
-  [[nodiscard]] bucket_size_type size() const { return m_size; }
+  [[nodiscard]] auto size() const -> bucket_size_type { return m_size; }
 
 private:
   uint64_t const *m_begin = nullptr;
@@ -166,10 +194,10 @@ private:
 };
 
 template <typename PairsRandomAccessIterator> struct payload_iterator {
-  payload_iterator(PairsRandomAccessIterator const &iterator)
+  explicit payload_iterator(PairsRandomAccessIterator const &iterator)
       : m_iterator(iterator) {}
 
-  uint64_t operator*() const { return (*m_iterator).payload; }
+  auto operator*() const -> uint64_t { return (*m_iterator).payload; }
 
   void operator++() { ++m_iterator; }
 
@@ -181,51 +209,66 @@ template <typename Pairs, typename Merger>
 void merge_single_block(Pairs const &pairs, Merger &merger) {
   uint64_t bucket_size = 1;
   uint64_t num_pairs = pairs.size();
-  for (uint64_t i = 1; i != num_pairs; ++i) {
-    if (pairs[i].bucket_id == pairs[i - 1].bucket_id) {
-      if (PTHASH_LIKELY(pairs[i].payload != pairs[i - 1].payload)) {
+  if (num_pairs == 0) {
+    return;
+  }
+  auto current_pair = std::next(pairs.begin());
+  for (uint64_t pair_index = 1; pair_index != num_pairs;
+       ++pair_index, ++current_pair) {
+    auto const previous_pair = std::prev(current_pair);
+    if (current_pair->bucket_id == previous_pair->bucket_id) {
+      if (pthash_likely(current_pair->payload != previous_pair->payload)) {
         ++bucket_size;
       } else {
         throw seed_runtime_error();
       }
     } else {
-      merger.add(pairs[i - 1].bucket_id, bucket_size,
-                 payload_iterator(pairs.begin() + i - bucket_size));
+      merger.add(previous_pair->bucket_id, bucket_size,
+                 payload_iterator(std::next(
+                     pairs.begin(),
+                     static_cast<std::ptrdiff_t>(pair_index - bucket_size))));
       bucket_size = 1;
     }
   }
 
-  merger.add(pairs[num_pairs - 1].bucket_id, bucket_size,
-             payload_iterator(pairs.end() - bucket_size));
+  merger.add(std::prev(pairs.end())->bucket_id, bucket_size,
+             payload_iterator(std::prev(
+                 pairs.end(), static_cast<std::ptrdiff_t>(bucket_size))));
 }
 
 template <typename Pairs, typename Merger>
 void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
                            Merger &merger) {
+  // GCC 14 requires typename here for a dependent nested type.
+  // NOLINTNEXTLINE(readability-redundant-typename)
   std::vector<typename Pairs::const_iterator> iterators;
   std::vector<uint32_t> idx_heap;
   iterators.reserve(pairs_blocks.size());
   idx_heap.reserve(pairs_blocks.size());
 
   auto stdheap_idx_comparator = [&](uint32_t idxa, uint32_t idxb) {
-    return (*iterators[idxb]) < (*iterators[idxa]);
+    return (*iterators.at(idxb)) < (*iterators.at(idxa));
   };
-  auto advance_heap_head = [&]() {
-    auto idx = idx_heap[0];
-    ++iterators[idx];
-    if (PTHASH_LIKELY(iterators[idx] != pairs_blocks[idx].end())) {
+  auto advance_heap_head = [&] {
+    auto idx = idx_heap.at(0);
+    ++iterators.at(idx);
+    if (pthash_likely(iterators.at(idx) != pairs_blocks.at(idx).end())) {
 
       uint64_t pos = 0;
-      uint64_t size = idx_heap.size();
-      while (2 * pos + 1 < size) {
-        uint64_t i = 2 * pos + 1;
-        if (i + 1 < size and
-            stdheap_idx_comparator(idx_heap[i], idx_heap[i + 1]))
-          ++i;
-        if (stdheap_idx_comparator(idx_heap[i], idx_heap[pos]))
+      uint64_t const size = idx_heap.size();
+      while ((2 * pos) + 1 < size) {
+        uint64_t child_index = (2 * pos) + 1;
+        if (child_index + 1 < size and
+            stdheap_idx_comparator(idx_heap.at(child_index),
+                                   idx_heap.at(child_index + 1))) {
+          ++child_index;
+        }
+        if (stdheap_idx_comparator(idx_heap.at(child_index),
+                                   idx_heap.at(pos))) {
           break;
-        std::swap(idx_heap[pos], idx_heap[i]);
-        pos = i;
+        }
+        std::swap(idx_heap.at(pos), idx_heap.at(child_index));
+        pos = child_index;
       }
     } else {
       std::pop_heap(idx_heap.begin(), idx_heap.end(), stdheap_idx_comparator);
@@ -234,28 +277,28 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
   };
 
   for (uint64_t i = 0; i != pairs_blocks.size(); ++i) {
-    iterators.push_back(pairs_blocks[i].begin());
+    iterators.push_back(pairs_blocks.at(i).begin());
     idx_heap.push_back(i);
   }
   std::make_heap(idx_heap.begin(), idx_heap.end(), stdheap_idx_comparator);
 
-  bucket_id_type bucket_id;
+  bucket_id_type bucket_id = 0;
   std::vector<uint64_t> bucket_payloads;
   bucket_payloads.reserve(MAX_BUCKET_SIZE);
 
   {
-    bucket_payload_pair pair = (*iterators[idx_heap[0]]);
+    bucket_payload_pair pair = (*iterators.at(idx_heap.at(0)));
     bucket_id = pair.bucket_id;
     bucket_payloads.push_back(pair.payload);
     advance_heap_head();
   }
 
-  for (uint64_t i = 0; (PTHASH_LIKELY(idx_heap.size()));
+  for (uint64_t i = 0; pthash_likely(!idx_heap.empty());
        ++i, advance_heap_head()) {
-    bucket_payload_pair pair = (*iterators[idx_heap[0]]);
+    bucket_payload_pair pair = (*iterators.at(idx_heap.at(0)));
 
     if (pair.bucket_id == bucket_id) {
-      if (PTHASH_LIKELY(pair.payload != bucket_payloads.back())) {
+      if (pthash_likely(pair.payload != bucket_payloads.back())) {
         bucket_payloads.push_back(pair.payload);
       } else {
         throw seed_runtime_error();
@@ -274,7 +317,7 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
 template <typename Pairs, typename Merger>
 void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger) {
   if (pairs_blocks.size() == 1) {
-    merge_single_block(pairs_blocks[0], merger);
+    merge_single_block(pairs_blocks.at(0), merger);
   } else {
     merge_multiple_blocks(pairs_blocks, merger);
   }
@@ -283,13 +326,17 @@ void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger) {
 /* SPRING2: only the compact pilot encoder is used. */
 
 struct compact {
-  template <typename Iterator> void encode(Iterator begin, const uint64_t n) {
-    if (n == 0)
+  template <typename Iterator>
+  void encode(Iterator begin, const uint64_t count) {
+    if (count == 0) {
       return;
-    m_values.build(begin, n);
+    }
+    m_values.build(begin, count);
   }
 
-  [[nodiscard]] uint64_t access(uint64_t i) const { return m_values.access(i); }
+  [[nodiscard]] auto access(uint64_t index) const -> uint64_t {
+    return m_values.access(index);
+  }
 
 private:
   bits::compact_vector m_values;
@@ -307,17 +354,19 @@ struct high_collision_probability_runtime_error : public std::runtime_error {
 };
 
 static inline void check_hash_collision_probability(uint64_t size) {
-  if (size > (1ULL << 30)) {
+  if (size > (1ULL << 30U)) {
     throw high_collision_probability_runtime_error();
   }
 }
 
 } // namespace util
 
-constexpr uint64_t mix(const uint64_t val) { return val * 0x517cc1b727220a95; }
+constexpr auto mix(const uint64_t value) -> uint64_t {
+  return value * constants::mix_multiplier;
+}
 
 struct xxhash_64 {
-  static uint64_t hash(uint64_t val, uint64_t seed) {
+  static auto hash(uint64_t val, uint64_t seed) -> uint64_t {
     return XXH64_uint64(val, seed);
   }
 };
@@ -331,30 +380,54 @@ static const int normal = POSIX_MADV_NORMAL;
 static const int sequential = POSIX_MADV_SEQUENTIAL;
 } // namespace advice
 
-template <typename T> struct file {
-  file() { init(); }
+constexpr std::ofstream::openmode binary_output_mode =
+    static_cast<std::ofstream::openmode>(
+        static_cast<unsigned int>(std::ofstream::out) |
+        static_cast<unsigned int>(std::ofstream::binary));
 
-  ~file() {
-    try {
-      close();
-    } catch (...) {
-    }
-  }
+static inline auto open_read_only_file(char const *path, int flags) -> int {
+#ifdef _WIN32
+  // The public CRT declaration is transitively included by pthash_windefs.h.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, misc-include-cleaner)
+  return ::_open(path, flags);
+#else
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+  return ::open(path, flags);
+#endif
+}
+
+static inline auto close_file_descriptor(int descriptor) -> int {
+#ifdef _WIN32
+  // The public CRT declaration is transitively included by pthash_windefs.h.
+  // NOLINTNEXTLINE(misc-include-cleaner)
+  return ::_close(descriptor);
+#else
+  return ::close(descriptor);
+#endif
+}
+
+static inline auto posix_mutable_address(void const *address) -> void * {
+  // POSIX mapping APIs require a mutable pointer but do not modify the bytes.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+  return const_cast<void *>(address);
+}
+
+template <typename T> struct file {
+  file() = default;
+
+  ~file() { close_noexcept(); }
 
   file(file const &) = delete;
-  file &operator=(file const &) = delete;
+  auto operator=(file const &) -> file & = delete;
 
   file(file &&other) noexcept
       : m_fd(other.m_fd), m_size(other.m_size), m_data(other.m_data) {
     other.init();
   }
 
-  file &operator=(file &&other) noexcept {
+  auto operator=(file &&other) noexcept -> file & {
     if (this != &other) {
-      try {
-        close();
-      } catch (...) {
-      }
+      close_noexcept();
       m_fd = other.m_fd;
       m_size = other.m_size;
       m_data = other.m_data;
@@ -363,35 +436,34 @@ template <typename T> struct file {
     return *this;
   }
 
-  [[nodiscard]] bool is_open() const { return m_fd != -1; }
+  [[nodiscard]] auto is_open() const -> bool { return m_fd != -1; }
 
   void close() {
     if (is_open()) {
-      if (munmap(const_cast<void *>(static_cast<void const *>(m_data)),
-                 m_size) == -1) {
+      if (munmap(posix_mutable_address(m_data), m_size) == -1) {
         throw std::runtime_error("munmap failed when closing file");
       }
-      ::close(m_fd);
+      close_file_descriptor(m_fd);
       init();
     }
   }
 
-  [[nodiscard]] size_t bytes() const { return m_size; }
+  [[nodiscard]] auto bytes() const -> size_t { return m_size; }
 
-  [[nodiscard]] size_t size() const { return m_size / sizeof(T); }
+  [[nodiscard]] auto size() const -> size_t { return m_size / sizeof(T); }
 
-  [[nodiscard]] T *data() const { return m_data; }
+  [[nodiscard]] auto data() const -> T * { return m_data; }
 
 private:
-  int m_fd;
-  size_t m_size;
-  T *m_data;
+  int m_fd = -1;
+  size_t m_size = 0;
+  T *m_data = nullptr;
 
 protected:
   void set_fd(int fd) { m_fd = fd; }
-  [[nodiscard]] int fd() const { return m_fd; }
-  void set_size(size_t s) { m_size = s; }
-  void set_data(T *d) { m_data = d; }
+  [[nodiscard]] auto fd() const -> int { return m_fd; }
+  void set_size(size_t size_bytes) { m_size = size_bytes; }
+  void set_data(T *data) { m_data = data; }
 
   void init() {
     m_fd = -1;
@@ -399,48 +471,59 @@ protected:
     m_data = nullptr;
   }
 
+  void close_noexcept() noexcept {
+    if (is_open() && munmap(posix_mutable_address(m_data), m_size) != -1) {
+      (void)close_file_descriptor(m_fd);
+      init();
+    }
+  }
+
   void check_fd() {
-    if (m_fd == -1)
+    if (m_fd == -1) {
       throw std::runtime_error("cannot open file");
+    }
   }
 };
 
-template <typename Pointer> Pointer mmap(int fd, size_t size, int prot) {
+template <typename Pointer>
+auto mmap(int fd, size_t size, int prot) -> Pointer {
   static const size_t offset = 0;
-  Pointer p =
-      static_cast<Pointer>(::mmap(NULL, size, prot, MAP_SHARED, fd, offset));
-  if (p == MAP_FAILED)
+  auto mapped_pointer =
+      static_cast<Pointer>(::mmap(nullptr, size, prot, MAP_SHARED, fd, offset));
+  // MAP_FAILED is the POSIX failure sentinel.
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
+  if (mapped_pointer == MAP_FAILED) {
     throw std::runtime_error("mmap failed");
-  return p;
+  }
+  return mapped_pointer;
 }
 
 template <typename T> struct file_source : public file<T const> {
-  typedef file<T const> base;
+  using base = file<T const>;
 
   file_source() = default;
 
-  file_source(std::string const &path, int adv = advice::normal) {
+  explicit file_source(std::string const &path, int adv = advice::normal) {
     open(path, adv);
   }
 
   void open(std::string const &path, int adv = advice::normal) {
-    int fd;
+    int fd = 0;
 #ifdef O_CLOEXEC
-    fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    fd = open_read_only_file(path.c_str(), O_RDONLY | O_CLOEXEC);
 #else
-    fd = ::open(path.c_str(), O_RDONLY);
+    fd = open_read_only_file(path.c_str(), O_RDONLY);
 #endif
     base::set_fd(fd);
     base::check_fd();
-    struct stat fs;
+    struct stat fs{};
     if (fstat(base::fd(), &fs) == -1) {
       throw std::runtime_error("cannot stat file");
     }
     base::set_size(fs.st_size);
     base::set_data(mmap<T const *>(base::fd(), base::bytes(), PROT_READ));
-    if (posix_madvise(
-            const_cast<void *>(static_cast<void const *>(base::data())),
-            base::bytes(), adv)) {
+    if (posix_madvise(posix_mutable_address(base::data()), base::bytes(),
+                      adv)) {
       throw std::runtime_error("madvise failed");
     }
   }
@@ -453,8 +536,8 @@ namespace pthash {
 constexpr uint64_t search_cache_size = 1000;
 
 template <size_t... Indices>
-constexpr std::array<uint64_t, sizeof...(Indices)>
-create_cache(std::index_sequence<Indices...>) {
+constexpr auto create_cache(std::index_sequence<Indices...> /*unused*/)
+    -> std::array<uint64_t, sizeof...(Indices)> {
   return {mix(Indices)...};
 }
 
@@ -478,32 +561,36 @@ void search_sequential(const uint64_t num_non_empty_buckets,
     assert(bucket.size() > 0);
 
     for (uint64_t pilot = 0; true; ++pilot) {
-      uint64_t hashed_pilot = PTHASH_LIKELY(pilot < search_cache_size)
-                                  ? hashed_pilots_cache[pilot]
-                                  : mix(pilot);
+      uint64_t const hashed_pilot = pthash_likely(pilot < search_cache_size)
+                                        ? hashed_pilots_cache.at(pilot)
+                                        : mix(pilot);
 
       positions.clear();
 
-      auto bucket_begin = bucket.begin(), bucket_end = bucket.end();
+      auto bucket_begin = bucket.begin();
+      auto bucket_end = bucket.end();
       for (; bucket_begin != bucket_end; ++bucket_begin) {
         uint64_t hash = *bucket_begin;
-        uint64_t p = remap128(mix(hash ^ hashed_pilot), table_size);
-        if (taken.get(p))
+        uint64_t const position =
+            remap128(mix(hash ^ hashed_pilot), table_size);
+        if (taken.get(position)) {
           break;
-        positions.push_back(p);
+        }
+        positions.push_back(position);
       }
 
       if (bucket_begin == bucket_end) {
 
-        std::sort(positions.begin(), positions.end());
-        auto it = std::adjacent_find(positions.begin(), positions.end());
-        if (it != positions.end())
+        std::ranges::sort(positions);
+        auto const it = std::ranges::adjacent_find(positions);
+        if (it != positions.end()) {
           continue;
+        }
 
         pilots.emplace_back(bucket.id(), pilot);
-        for (auto p : positions) {
-          assert(taken.get(p) == false);
-          taken.set(p);
+        for (auto const position : positions) {
+          assert(taken.get(position) == false);
+          taken.set(position);
         }
         break;
       }
@@ -523,20 +610,22 @@ struct internal_memory_builder_single_phf {
                           num_keys, seed);
         return;
       } catch (seed_runtime_error const &) {
-        std::cout << "attempt " << attempt + 1 << " failed" << std::endl;
+        std::cout << "attempt " << attempt + 1 << " failed" << '\n';
       }
     }
     throw seed_runtime_error();
   }
 
   template <typename RandomAccessIterator>
+  // Key count and hash seed are distinct values with the same representation.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   void build_from_hashes(RandomAccessIterator hashes, const uint64_t num_keys,
                          const uint64_t seed) {
     assert(num_keys > 0);
     util::check_hash_collision_probability(num_keys);
 
-    const uint64_t table_size =
-        static_cast<double>(num_keys) / constants::load_factor;
+    auto const table_size = static_cast<uint64_t>(
+        static_cast<double>(num_keys) / constants::load_factor);
     assert(table_size >= num_keys);
 
     const uint64_t num_buckets = compute_num_buckets(num_keys);
@@ -556,22 +645,24 @@ struct internal_memory_builder_single_phf {
 
     {
       m_pilots.resize(num_buckets);
-      std::fill(m_pilots.begin(), m_pilots.end(), 0);
+      std::ranges::fill(m_pilots, 0);
       bits::bit_vector::builder taken_bvb(m_table_size);
-      uint64_t num_non_empty_buckets = buckets.num_buckets();
+      uint64_t const num_non_empty_buckets = buckets.num_buckets();
       pilots_wrapper_t pilots_wrapper(m_pilots);
       search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
                         pilots_wrapper);
     }
   }
 
-  [[nodiscard]] uint64_t seed() const { return m_seed; }
+  [[nodiscard]] auto seed() const -> uint64_t { return m_seed; }
 
-  [[nodiscard]] uint64_t table_size() const { return m_table_size; }
+  [[nodiscard]] auto table_size() const -> uint64_t { return m_table_size; }
 
-  [[nodiscard]] range_bucketer bucketer() const { return m_bucketer; }
+  [[nodiscard]] auto bucketer() const -> range_bucketer { return m_bucketer; }
 
-  [[nodiscard]] std::vector<uint64_t> const &pilots() const { return m_pilots; }
+  [[nodiscard]] auto pilots() const -> std::vector<uint64_t> const & {
+    return m_pilots;
+  }
 
 private:
   uint64_t m_seed = 0;
@@ -589,8 +680,11 @@ private:
 
     void operator++() { ++m_iterator; }
 
-    hash_generator operator+(uint64_t offset) const {
-      return hash_generator(m_iterator + offset, m_seed);
+    auto operator+(uint64_t offset) const -> hash_generator {
+      using difference_type =
+          std::iterator_traits<RandomAccessIterator>::difference_type;
+      return hash_generator(
+          std::next(m_iterator, static_cast<difference_type>(offset)), m_seed);
     }
 
   private:
@@ -598,28 +692,34 @@ private:
     uint64_t m_seed;
   };
 
-  typedef std::vector<bucket_payload_pair> pairs_t;
+  using pairs_t = std::vector<bucket_payload_pair>;
 
   struct buckets_iterator_t {
-    buckets_iterator_t(std::vector<std::vector<uint64_t>> const &buffers)
-        : m_buffers_it(buffers.end() - 1), m_bucket_size(buffers.size()) {
+    explicit buckets_iterator_t(
+        std::vector<std::vector<uint64_t>> const &buffers)
+        : m_buffers_it(std::prev(buffers.end())),
+          m_bucket_size(buffers.size()) {
       m_bucket.init(m_buffers_it->data(), m_bucket_size);
       skip_empty_buckets();
     }
 
     void operator++() {
-      uint64_t const *begin = m_bucket.begin() + m_bucket_size;
-      uint64_t const *end = m_buffers_it->data() + m_buffers_it->size();
+      uint64_t const *begin = std::next(
+          m_bucket.begin(), static_cast<std::ptrdiff_t>(m_bucket_size));
+      uint64_t const *end =
+          std::next(m_buffers_it->data(),
+                    static_cast<std::ptrdiff_t>(m_buffers_it->size()));
       m_bucket.init(begin, m_bucket_size);
-      if ((m_bucket.begin() - 1) == end and m_bucket_size != 0) {
+      if (std::prev(m_bucket.begin()) == end and m_bucket_size != 0) {
         --m_bucket_size;
-        if (m_bucket_size != 0)
+        if (m_bucket_size != 0) {
           --m_buffers_it; // avoid decrementing iterator past begin()
+        }
         skip_empty_buckets();
       }
     }
 
-    bucket_t operator*() const { return m_bucket; }
+    auto operator*() const -> bucket_t { return m_bucket; }
 
   private:
     std::vector<std::vector<uint64_t>>::const_iterator m_buffers_it;
@@ -629,12 +729,14 @@ private:
     void skip_empty_buckets() {
       while (m_bucket_size != 0 and m_buffers_it->empty()) {
         --m_bucket_size;
-        if (m_bucket_size == 0)
+        if (m_bucket_size == 0) {
           break; // avoid decrementing iterator past begin()
+        }
         --m_buffers_it;
       }
-      if (m_bucket_size != 0)
+      if (m_bucket_size != 0) {
         m_bucket.init(m_buffers_it->data(), m_bucket_size);
+      }
     }
   };
 
@@ -642,20 +744,26 @@ private:
     buckets_t() : m_buffers(MAX_BUCKET_SIZE) {}
 
     template <typename HashIterator>
+    // Bucket id and bucket size are distinct domain values.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void add(bucket_id_type bucket_id, uint64_t bucket_size,
              HashIterator hashes) {
       assert(bucket_size > 0);
-      uint64_t i = bucket_size - 1;
-      assert(i < MAX_BUCKET_SIZE);
-      m_buffers[i].push_back(bucket_id);
-      for (uint64_t k = 0; k != bucket_size; ++k, ++hashes)
-        m_buffers[i].push_back(*hashes);
+      uint64_t const bucket_index = bucket_size - 1;
+      assert(bucket_index < MAX_BUCKET_SIZE);
+      m_buffers.at(bucket_index).push_back(bucket_id);
+      for (uint64_t k = 0; k != bucket_size; ++k, ++hashes) {
+        m_buffers.at(bucket_index).push_back(*hashes);
+      }
       ++m_num_buckets;
     }
 
-    [[nodiscard]] uint64_t num_buckets() const { return m_num_buckets; }
+    [[nodiscard]] auto num_buckets() const -> uint64_t { return m_num_buckets; }
 
-    buckets_iterator_t begin() const { return buckets_iterator_t(m_buffers); }
+    [[nodiscard]] auto begin() const -> buckets_iterator_t {
+      auto iterator = buckets_iterator_t(m_buffers);
+      return iterator;
+    }
 
   private:
     std::vector<std::vector<uint64_t>> m_buffers;
@@ -663,10 +771,11 @@ private:
   };
 
   struct pilots_wrapper_t {
-    pilots_wrapper_t(std::vector<uint64_t> &pilots) : m_pilots(&pilots) {}
+    explicit pilots_wrapper_t(std::vector<uint64_t> &pilots)
+        : m_pilots(&pilots) {}
 
     void emplace_back(bucket_id_type bucket_id, uint64_t pilot) {
-      (*m_pilots)[bucket_id] = pilot;
+      m_pilots->at(bucket_id) = pilot;
     }
 
   private:
@@ -681,17 +790,16 @@ private:
     for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
       const uint64_t hash = *begin;
       const auto bucket_id = m_bucketer.bucket(hash);
-      pairs[i] = {static_cast<bucket_id_type>(bucket_id), hash};
+      pairs.at(i) = {static_cast<bucket_id_type>(bucket_id), hash};
     }
     // Keep the historical in-memory bucket order; disk-backed pilot merging
     // requires the default ascending bucket order.
-    std::sort(
-        pairs.begin(), pairs.end(),
-        [](const bucket_payload_pair &left, const bucket_payload_pair &right) {
-          return left.bucket_id > right.bucket_id ||
-                 (left.bucket_id == right.bucket_id &&
-                  left.payload < right.payload);
-        });
+    std::ranges::sort(pairs, [](const bucket_payload_pair &left,
+                                const bucket_payload_pair &right) {
+      return left.bucket_id > right.bucket_id ||
+             (left.bucket_id == right.bucket_id &&
+              left.payload < right.payload);
+    });
     pairs_blocks.resize(1);
     pairs_blocks.front().swap(pairs);
   }
@@ -703,18 +811,18 @@ struct external_memory_builder_single_phf {
   external_memory_builder_single_phf(
       external_memory_builder_single_phf const &) = delete;
 
-  external_memory_builder_single_phf &
-  operator=(external_memory_builder_single_phf const &) = delete;
+  auto operator=(external_memory_builder_single_phf const &)
+      -> external_memory_builder_single_phf & = delete;
 
   external_memory_builder_single_phf(
       external_memory_builder_single_phf &&) noexcept = default;
-  external_memory_builder_single_phf &
-  operator=(external_memory_builder_single_phf &&) noexcept = default;
+  auto operator=(external_memory_builder_single_phf &&) noexcept
+      -> external_memory_builder_single_phf & = default;
 
   ~external_memory_builder_single_phf() {
-    if (m_pilots_filename != "")
+    if (!m_pilots_filename.empty()) {
       std::remove(m_pilots_filename.c_str());
-    m_pilots_filename = "";
+    }
   }
 
   template <typename Iterator>
@@ -723,8 +831,8 @@ struct external_memory_builder_single_phf {
     assert(num_keys > 0);
     util::check_hash_collision_probability(num_keys);
 
-    const uint64_t table_size =
-        static_cast<double>(num_keys) / constants::load_factor;
+    auto const table_size = static_cast<uint64_t>(
+        static_cast<double>(num_keys) / constants::load_factor);
     const uint64_t num_buckets = compute_num_buckets(num_keys);
 
     m_table_size = table_size;
@@ -732,18 +840,21 @@ struct external_memory_builder_single_phf {
     m_seed = random_value();
     m_bucketer.init(num_buckets);
 
-    uint64_t ram = config.ram;
-    uint64_t bitmap_taken_bytes = 8 * ((table_size + 63) / 64);
-    uint64_t hashed_pilots_cache_bytes = search_cache_size * sizeof(uint64_t);
+    uint64_t const ram = config.ram;
+    uint64_t const bitmap_taken_bytes = 8 * ((table_size + 63) / 64);
+    uint64_t const hashed_pilots_cache_bytes =
+        search_cache_size * sizeof(uint64_t);
     if (bitmap_taken_bytes + hashed_pilots_cache_bytes >= ram) {
       std::stringstream ss;
       ss << "not enough RAM available, the bitmap alone takes "
-         << static_cast<double>(bitmap_taken_bytes) / 1'000'000'000
+         << static_cast<double>(bitmap_taken_bytes) /
+                constants::bytes_per_gigabyte
          << " GB of space.";
       throw std::runtime_error(ss.str());
     }
 
-    uint64_t run_identifier = clock_type::now().time_since_epoch().count();
+    uint64_t const run_identifier =
+        clock_type::now().time_since_epoch().count();
     temporary_files_manager tfm(config.tmp_dir, run_identifier);
 
     uint64_t num_non_empty_buckets = 0;
@@ -755,8 +866,9 @@ struct external_memory_builder_single_phf {
         buckets_t buckets = tfm.buckets(config);
         merge(pairs_blocks, buckets);
         buckets.flush();
-        for (auto &pairs_block : pairs_blocks)
+        for (auto &pairs_block : pairs_blocks) {
           pairs_block.close();
+        }
         num_non_empty_buckets = buckets.num_buckets();
         tfm.remove_all_pairs_files();
       }
@@ -772,7 +884,7 @@ struct external_memory_builder_single_phf {
       {
         auto buckets_iterator = tfm.buckets_iterator();
 
-        uint64_t ram_for_pilots =
+        uint64_t const ram_for_pilots =
             ram - bitmap_taken_bytes - hashed_pilots_cache_bytes;
         auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
                                                      ram_for_pilots);
@@ -787,8 +899,9 @@ struct external_memory_builder_single_phf {
         merge(tfm.pairs_blocks(), pilots_merger);
         pilots_merger.finalize_and_close(m_num_buckets);
 
-        if (m_pilots_filename != "")
+        if (!m_pilots_filename.empty()) {
           std::remove(m_pilots_filename.c_str());
+        }
         m_pilots_filename = tfm.get_pilots_filename();
 
         tfm.remove_all_pairs_files();
@@ -802,14 +915,15 @@ struct external_memory_builder_single_phf {
     }
   }
 
-  [[nodiscard]] uint64_t seed() const { return m_seed; }
+  [[nodiscard]] auto seed() const -> uint64_t { return m_seed; }
 
-  [[nodiscard]] uint64_t table_size() const { return m_table_size; }
+  [[nodiscard]] auto table_size() const -> uint64_t { return m_table_size; }
 
-  [[nodiscard]] range_bucketer bucketer() const { return m_bucketer; }
+  [[nodiscard]] auto bucketer() const -> range_bucketer { return m_bucketer; }
 
-  [[nodiscard]] mm::file_source<uint64_t> pilots() const {
-    return mm::file_source<uint64_t>(m_pilots_filename);
+  [[nodiscard]] auto pilots() const -> mm::file_source<uint64_t> {
+    auto source = mm::file_source<uint64_t>(m_pilots_filename);
+    return source;
   }
 
 private:
@@ -822,20 +936,28 @@ private:
   std::string m_pilots_filename;
 
   template <typename T> struct buffer_t {
-    buffer_t(uint64_t ram) : m_buffer_capacity(ram / sizeof(T)) {
+    explicit buffer_t(uint64_t ram) : m_buffer_capacity(ram / sizeof(T)) {
       m_buffer.reserve(m_buffer_capacity);
       assert(m_buffer_capacity > 0);
     }
 
-    template <class... _Args> void emplace_back(_Args &&...__args) {
-      m_buffer.emplace_back(std::forward<_Args>(__args)...);
-      if (--m_buffer_capacity == 0)
+    virtual ~buffer_t() = default;
+
+    buffer_t(buffer_t const &) = delete;
+    auto operator=(buffer_t const &) -> buffer_t & = delete;
+    buffer_t(buffer_t &&) = delete;
+    auto operator=(buffer_t &&) -> buffer_t & = delete;
+
+    template <class... Args> void emplace_back(Args &&..._args) {
+      m_buffer.emplace_back(std::forward<Args>(_args)...);
+      if (--m_buffer_capacity == 0) {
         flush();
+      }
     }
 
     void flush() {
       if (!m_buffer.empty()) {
-        uint64_t buffer_size = m_buffer.size();
+        uint64_t const buffer_size = m_buffer.size();
         flush_impl(m_buffer);
         m_buffer_capacity += buffer_size;
         m_buffer.clear();
@@ -853,9 +975,10 @@ private:
   template <typename T> struct buffered_file_t : buffer_t<T> {
     buffered_file_t(std::string const &filename, uint64_t ram)
         : buffer_t<T>(ram) {
-      m_out.open(filename, std::ofstream::out | std::ofstream::binary);
-      if (!m_out.is_open())
+      m_out.open(filename, mm::binary_output_mode);
+      if (!m_out.is_open()) {
         throw std::runtime_error("cannot open binary file in write mode");
+      }
     }
 
     void close() {
@@ -864,9 +987,12 @@ private:
     }
 
   protected:
-    void flush_impl(std::vector<T> &buffer) {
-      m_out.write(reinterpret_cast<char const *>(buffer.data()),
-                  buffer.size() * sizeof(T));
+    void flush_impl(std::vector<T> &buffer) override {
+      m_out.write(
+          // Serialize the object's byte representation.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+          reinterpret_cast<char const *>(buffer.data()),
+          static_cast<std::streamsize>(buffer.size() * sizeof(T)));
     }
 
   private:
@@ -874,14 +1000,16 @@ private:
   };
 
   template <typename T> struct memory_view {
-    typedef T *iterator;
-    typedef const T *const_iterator;
+    using iterator = T *;
+    using const_iterator = T *;
 
     memory_view() = default;
-    [[nodiscard]] T *begin() const { return m_begin; }
-    [[nodiscard]] T *end() const { return m_end; }
-    [[nodiscard]] T &operator[](uint64_t pos) const { return *(m_begin + pos); }
-    [[nodiscard]] uint64_t size() const {
+    [[nodiscard]] auto begin() const -> T * { return m_begin; }
+    [[nodiscard]] auto end() const -> T * { return m_end; }
+    [[nodiscard]] auto operator[](uint64_t pos) const -> T & {
+      return *std::next(m_begin, static_cast<std::ptrdiff_t>(pos));
+    }
+    [[nodiscard]] auto size() const -> uint64_t {
       return std::distance(m_begin, m_end);
     }
 
@@ -898,13 +1026,16 @@ private:
 
   template <typename T> struct reader_t : memory_view<const T> {
     void open(std::string const &filename) {
-      if (m_is.is_open())
+      if (m_is.is_open()) {
         m_is.close();
+      }
       m_is.open(filename, mm::advice::sequential);
-      if (!m_is.is_open())
+      if (!m_is.is_open()) {
         throw std::runtime_error("cannot open temporary file (read)");
-      memory_view<const T>::set_begin_end(m_is.data(),
-                                          m_is.data() + m_is.size());
+      }
+      memory_view<const T>::set_begin_end(
+          m_is.data(),
+          std::next(m_is.data(), static_cast<std::ptrdiff_t>(m_is.size())));
     }
 
     void close() { m_is.close(); }
@@ -913,7 +1044,7 @@ private:
     mm::file_source<T> m_is;
   };
 
-  typedef reader_t<bucket_payload_pair> pairs_t;
+  using pairs_t = reader_t<bucket_payload_pair>;
 
   struct buckets_t {
     buckets_t(std::vector<std::string> const &filenames, uint64_t ram,
@@ -925,45 +1056,52 @@ private:
       assert(m_filenames.size() == m_used_bucket_sizes->size());
       m_non_empty_buckets.reserve(filenames.size());
       for (uint64_t i = 0; i != filenames.size(); ++i) {
-        if ((*m_used_bucket_sizes)[i]) {
+        if (m_used_bucket_sizes->at(i)) {
           throw std::runtime_error("One of the output files is already open");
         }
       }
     }
 
     template <typename HashIterator>
+    // Bucket id and bucket size are distinct domain values.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void add(bucket_id_type bucket_id, bucket_size_type bucket_size,
              HashIterator hashes) {
       assert(bucket_size > 0 and bucket_size <= MAX_BUCKET_SIZE);
       ensure_capacity(bucket_size);
-      uint64_t i = bucket_size - 1;
-      if (m_buffers[i].empty())
+      uint64_t const bucket_index = bucket_size - 1;
+      if (m_buffers.at(bucket_index).empty()) {
         m_non_empty_buckets.push_back(bucket_size - 1);
-      m_buffers[i].push_back(bucket_id);
-      for (uint64_t k = 0; k != bucket_size; ++k, ++hashes)
-        m_buffers[i].push_back(*hashes);
+      }
+      m_buffers.at(bucket_index).push_back(bucket_id);
+      for (uint64_t k = 0; k != bucket_size; ++k, ++hashes) {
+        m_buffers.at(bucket_index).push_back(*hashes);
+      }
       m_buffer_capacity -= bucket_size + 1;
       ++m_num_buckets;
     }
 
-    [[nodiscard]] uint64_t num_buckets() const { return m_num_buckets; }
+    [[nodiscard]] auto num_buckets() const -> uint64_t { return m_num_buckets; }
 
     void flush() {
-      for (uint64_t i = 0; i != m_buffers.size(); ++i)
+      for (uint64_t i = 0; i != m_buffers.size(); ++i) {
         flush_i(i);
+      }
       m_non_empty_buckets.clear();
     }
 
   private:
     void ensure_capacity(uint64_t bucket_size) {
       if (bucket_size + 1 > m_buffer_capacity) {
-        std::sort(m_non_empty_buckets.begin(), m_non_empty_buckets.end(),
-                  [&](uint64_t i, uint64_t j) {
-                    return m_buffers[i].size() < m_buffers[j].size();
-                  });
+        std::ranges::sort(
+            m_non_empty_buckets, [&](uint64_t left, uint64_t right) {
+              return m_buffers.at(left).size() < m_buffers.at(right).size();
+            });
 
-        uint64_t target =
-            std::max((uint64_t)std::ceil(0.999 * m_ram), bucket_size + 1);
+        uint64_t const target = std::max(
+            static_cast<uint64_t>(std::ceil(constants::bucket_buffer_fraction *
+                                            static_cast<double>(m_ram))),
+            bucket_size + 1);
         while (m_buffer_capacity < target) {
           flush_i(m_non_empty_buckets.back());
           m_non_empty_buckets.pop_back();
@@ -971,21 +1109,26 @@ private:
       }
     }
 
-    void flush_i(uint64_t i) {
-      if (m_buffers[i].size() == 0)
+    void flush_i(uint64_t index) {
+      if (m_buffers.at(index).empty()) {
         return;
-      if (!(*m_used_bucket_sizes)[i]) {
-        m_outs[i].open(m_filenames[i].c_str(),
-                       std::ofstream::out | std::ofstream::binary);
-        if (!m_outs[i].is_open()) {
+      }
+      if (!m_used_bucket_sizes->at(index)) {
+        m_outs.at(index).open(m_filenames.at(index).c_str(),
+                              mm::binary_output_mode);
+        if (!m_outs.at(index).is_open()) {
           throw std::runtime_error("cannot open temporary file (write)");
         }
-        (*m_used_bucket_sizes)[i] = true;
+        m_used_bucket_sizes->at(index) = true;
       }
-      m_outs[i].write(reinterpret_cast<char const *>(m_buffers[i].data()),
-                      m_buffers[i].size() * sizeof(uint64_t));
-      m_buffer_capacity += m_buffers[i].size();
-      std::vector<uint64_t>().swap(m_buffers[i]);
+      m_outs.at(index).write(
+          // Serialize the uint64_t object bytes.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+          reinterpret_cast<char const *>(m_buffers.at(index).data()),
+          static_cast<std::streamsize>(m_buffers.at(index).size() *
+                                       sizeof(uint64_t)));
+      m_buffer_capacity += m_buffers.at(index).size();
+      std::vector<uint64_t>().swap(m_buffers.at(index));
     }
 
     std::vector<std::string> m_filenames;
@@ -999,34 +1142,37 @@ private:
   };
 
   struct buckets_iterator_t {
-    buckets_iterator_t(
+    explicit buckets_iterator_t(
         std::vector<std::pair<bucket_size_type, std::string>> const
             &sizes_filenames)
-        : m_sizes(sizes_filenames.size()), m_sources(sizes_filenames.size()),
-          m_pos(sizes_filenames.size()) {
+        : m_pos(sizes_filenames.size()), m_sizes(sizes_filenames.size()),
+          m_sources(sizes_filenames.size()) {
       for (uint64_t i = 0, i_end = m_pos; i < i_end; ++i) {
-        m_sizes[i] = sizes_filenames[i].first;
-        m_sources[i].open(sizes_filenames[i].second, mm::advice::sequential);
-        assert(i == 0 or m_sizes[i - 1] < m_sizes[i]);
+        m_sizes.at(i) = sizes_filenames.at(i).first;
+        m_sources.at(i).open(sizes_filenames.at(i).second,
+                             mm::advice::sequential);
+        assert(i == 0 or m_sizes.at(i - 1) < m_sizes.at(i));
       }
       read_next_file();
     }
 
     void close() {
-      for (auto &is : m_sources)
+      for (auto &is : m_sources) {
         is.close();
+      }
     }
 
-    bucket_t operator*() {
+    auto operator*() -> bucket_t {
       bucket_t bucket;
       bucket.init(m_it, m_bucket_size);
       return bucket;
     }
 
     void operator++() {
-      m_it += m_bucket_size + 1;
-      if (m_it >= m_end)
+      m_it = std::next(m_it, static_cast<std::ptrdiff_t>(m_bucket_size) + 1);
+      if (m_it >= m_end) {
         read_next_file();
+      }
     }
 
   private:
@@ -1036,17 +1182,18 @@ private:
         return;
       }
       --m_pos;
-      m_bucket_size = m_sizes[m_pos];
-      m_it = m_sources[m_pos].data();
-      m_end = m_it + m_sources[m_pos].size();
+      m_bucket_size = m_sizes.at(m_pos);
+      m_it = m_sources.at(m_pos).data();
+      m_end = std::next(
+          m_it, static_cast<std::ptrdiff_t>(m_sources.at(m_pos).size()));
     }
 
     uint64_t m_pos;
     std::vector<bucket_size_type> m_sizes;
     std::vector<mm::file_source<uint64_t>> m_sources;
-    bucket_size_type m_bucket_size;
-    uint64_t const *m_it;
-    uint64_t const *m_end;
+    bucket_size_type m_bucket_size{};
+    uint64_t const *m_it{};
+    uint64_t const *m_end{};
   };
 
   struct pilots_merger_t {
@@ -1054,6 +1201,8 @@ private:
         : m_buffer(filename, ram) {}
 
     template <typename HashIterator>
+    // Bucket id and bucket size are distinct domain values.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void add(bucket_id_type bucket_id, bucket_size_type bucket_size,
              HashIterator hashes) {
       assert(bucket_size == 1);
@@ -1062,16 +1211,20 @@ private:
     }
 
     void finalize_and_close(uint64_t num_buckets) {
-      if (m_next_bucket_id < num_buckets)
+      if (m_next_bucket_id < num_buckets) {
         emplace_back_and_fill(num_buckets - 1, 0);
+      }
       m_buffer.close();
     }
 
   private:
+    // Bucket id and pilot value are distinct domain values.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     void emplace_back_and_fill(bucket_id_type bucket_id, uint64_t pilot) {
       assert(m_next_bucket_id <= bucket_id);
-      while (m_next_bucket_id++ < bucket_id)
+      while (m_next_bucket_id++ < bucket_id) {
         m_buffer.emplace_back(0);
+      }
       m_buffer.emplace_back(pilot);
     }
 
@@ -1083,36 +1236,64 @@ private:
     multifile_pairs_writer(std::vector<std::string> const &filenames,
                            uint64_t &num_pairs_files, uint64_t num_pairs,
                            uint64_t ram)
-        : buffer_t<bucket_payload_pair>(get_balanced_ram(num_pairs, ram)),
+        : buffer_t<bucket_payload_pair>(
+              get_balanced_ram({.pair_count = num_pairs, .ram_budget = ram})),
           m_filenames(filenames), m_num_pairs_files(&num_pairs_files) {}
 
   protected:
-    void flush_impl(std::vector<bucket_payload_pair> &buffer) {
+    void flush_impl(std::vector<bucket_payload_pair> &buffer) override {
       const uint64_t size = buffer.size();
 
-      std::ofstream out(m_filenames[*m_num_pairs_files],
-                        std::ofstream::out | std::ofstream::binary);
-      if (!out.is_open())
+      std::ofstream out(m_filenames.at(*m_num_pairs_files),
+                        mm::binary_output_mode);
+      if (!out.is_open()) {
         throw std::runtime_error("cannot open temporary file (write)");
+      }
       ++(*m_num_pairs_files);
-      std::sort(buffer.begin(), buffer.end());
-      out.write(reinterpret_cast<char const *>(buffer.data()),
-                size * sizeof(bucket_payload_pair));
+      std::ranges::sort(buffer, [](auto const &left, auto const &right) {
+        return left < right;
+      });
+      out.write(
+          // Serialize the packed record bytes.
+          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+          reinterpret_cast<char const *>(buffer.data()),
+          static_cast<std::streamsize>(size * sizeof(bucket_payload_pair)));
       out.close();
     }
 
   private:
+    struct balanced_ram_parameters {
+      uint64_t pair_count;
+      uint64_t ram_budget;
+    };
+
     std::vector<std::string> m_filenames;
     uint64_t *m_num_pairs_files;
-    static uint64_t get_balanced_ram(uint64_t num_pairs, uint64_t ram) {
-      uint64_t num_pairs_per_file = ram / sizeof(bucket_payload_pair);
-      uint64_t num_temporary_files =
-          (num_pairs + num_pairs_per_file - 1) / num_pairs_per_file;
+    static auto get_balanced_ram(balanced_ram_parameters parameters)
+        -> uint64_t {
+      if (parameters.ram_budget < sizeof(bucket_payload_pair)) {
+        throw std::runtime_error("not enough RAM available for a pair buffer");
+      }
+      if (parameters.pair_count == 0) {
+        return sizeof(bucket_payload_pair);
+      }
+      uint64_t const num_pairs_per_file =
+          parameters.ram_budget / sizeof(bucket_payload_pair);
+      uint64_t num_temporary_files = parameters.pair_count / num_pairs_per_file;
+      if (parameters.pair_count % num_pairs_per_file != 0) {
+        ++num_temporary_files;
+      }
+      if (num_temporary_files == 0) {
+        throw std::runtime_error("invalid temporary pair file count");
+      }
       uint64_t balanced_num_pairs_per_temporary_file =
-          (num_pairs + num_temporary_files - 1) / num_temporary_files;
-      uint64_t balanced_ram =
+          parameters.pair_count / num_temporary_files;
+      if (parameters.pair_count % num_temporary_files != 0) {
+        ++balanced_num_pairs_per_temporary_file;
+      }
+      uint64_t const balanced_ram =
           balanced_num_pairs_per_temporary_file * sizeof(bucket_payload_pair);
-      assert(balanced_ram <= ram);
+      assert(balanced_ram <= parameters.ram_budget);
 
       return balanced_ram;
     }
@@ -1122,21 +1303,27 @@ private:
     temporary_files_manager(std::string dir_name, uint64_t run_identifier)
         : m_dir_name(std::move(dir_name)), m_run_identifier(run_identifier),
           m_used_bucket_sizes(MAX_BUCKET_SIZE) {
+      // vector<bool>'s proxy iterator is not a C++20 ranges output iterator.
+      // NOLINTNEXTLINE(modernize-use-ranges)
       std::fill(m_used_bucket_sizes.begin(), m_used_bucket_sizes.end(), false);
     }
 
-    multifile_pairs_writer get_multifile_pairs_writer(uint64_t num_pairs,
-                                                      uint64_t ram) {
-      uint64_t num_pairs_per_file = ram / sizeof(bucket_payload_pair);
-      uint64_t num_temporary_files =
-          (num_pairs + num_pairs_per_file - 1) / num_pairs_per_file;
+    auto get_multifile_pairs_writer(uint64_t num_pairs, uint64_t ram)
+        -> multifile_pairs_writer {
+      if (ram < sizeof(bucket_payload_pair)) {
+        throw std::runtime_error("not enough RAM available for a pair buffer");
+      }
+      uint64_t const num_pairs_per_file = ram / sizeof(bucket_payload_pair);
+      uint64_t num_temporary_files = num_pairs / num_pairs_per_file;
+      if (num_pairs % num_pairs_per_file != 0) {
+        ++num_temporary_files;
+      }
       std::vector<std::string> filenames;
       filenames.reserve(num_temporary_files);
       for (uint64_t i = 0; i < num_temporary_files; ++i) {
         filenames.emplace_back(get_pairs_filename(m_num_pairs_files + i));
       }
-      return multifile_pairs_writer(filenames, m_num_pairs_files, num_pairs,
-                                    ram);
+      return {filenames, m_num_pairs_files, num_pairs, ram};
     }
 
     void remove_all_pairs_files() {
@@ -1147,45 +1334,47 @@ private:
 
     void remove_all_merge_files() {
       for (uint64_t i = 0; i != MAX_BUCKET_SIZE; ++i) {
-        if (m_used_bucket_sizes[i]) {
+        if (m_used_bucket_sizes.at(i)) {
           std::remove(get_buckets_filename(i + 1).c_str());
-          m_used_bucket_sizes[i] = false;
+          m_used_bucket_sizes.at(i) = false;
         }
       }
     }
 
-    [[nodiscard]] std::vector<pairs_t> pairs_blocks() const {
+    [[nodiscard]] auto pairs_blocks() const -> std::vector<pairs_t> {
       std::vector<pairs_t> result(m_num_pairs_files);
-      for (uint64_t i = 0; i != m_num_pairs_files; ++i)
-        result[i].open(get_pairs_filename(i));
+      for (uint64_t i = 0; i != m_num_pairs_files; ++i) {
+        result.at(i).open(get_pairs_filename(i));
+      }
       return result;
     };
 
-    [[nodiscard]] buckets_t buckets(build_configuration const &config) {
+    [[nodiscard]] auto buckets(build_configuration const &config) -> buckets_t {
       std::vector<std::string> filenames;
       filenames.reserve(MAX_BUCKET_SIZE);
       for (uint64_t bucket_size = 1; bucket_size <= MAX_BUCKET_SIZE;
            ++bucket_size) {
         filenames.emplace_back(get_buckets_filename(bucket_size));
       }
-      return buckets_t(filenames, config.ram, m_used_bucket_sizes);
+      return {filenames, config.ram, m_used_bucket_sizes};
     }
 
-    [[nodiscard]] buckets_iterator_t buckets_iterator() {
+    [[nodiscard]] auto buckets_iterator() -> buckets_iterator_t {
       std::vector<std::pair<bucket_size_type, std::string>> sizes_filenames;
       for (uint64_t i = 0; i != MAX_BUCKET_SIZE; ++i) {
-        if (m_used_bucket_sizes[i]) {
-          uint64_t bucket_size = i + 1;
+        if (m_used_bucket_sizes.at(i)) {
+          uint64_t const bucket_size = i + 1;
           sizes_filenames.emplace_back(
               static_cast<bucket_size_type>(bucket_size),
               get_buckets_filename(bucket_size));
         }
       }
-      assert(sizes_filenames.size() > 0);
-      return buckets_iterator_t(sizes_filenames);
+      assert(!sizes_filenames.empty());
+      auto iterator = buckets_iterator_t(sizes_filenames);
+      return iterator;
     }
 
-    [[nodiscard]] std::string get_pilots_filename() const {
+    [[nodiscard]] auto get_pilots_filename() const -> std::string {
       std::stringstream filename;
       filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
                << ".pilots"
@@ -1194,15 +1383,16 @@ private:
     }
 
   private:
-    [[nodiscard]] std::string get_pairs_filename(uint32_t file_id) const {
+    [[nodiscard]] auto get_pairs_filename(uint32_t file_id) const
+        -> std::string {
       std::stringstream filename;
       filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
                << ".pairs" << file_id << ".bin";
       return filename.str();
     }
 
-    [[nodiscard]] std::string
-    get_buckets_filename(bucket_size_type bucket_size) const {
+    [[nodiscard]] auto get_buckets_filename(bucket_size_type bucket_size) const
+        -> std::string {
       std::stringstream filename;
       filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier << ".size"
                << static_cast<uint32_t>(bucket_size) << ".bin";
@@ -1261,7 +1451,7 @@ struct single_phf {
     m_pilots.encode(builder.pilots().data(), m_bucketer.num_buckets());
   }
 
-  uint64_t operator()(uint64_t key) const {
+  auto operator()(uint64_t key) const -> uint64_t {
     const uint64_t hash = xxhash_64::hash(key, m_seed);
     const uint64_t bucket = m_bucketer.bucket(hash);
     const uint64_t pilot = m_pilots.access(bucket);
@@ -1269,7 +1459,7 @@ struct single_phf {
     return remap128(mix(hash ^ hashed_pilot), m_table_size);
   }
 
-  [[nodiscard]] uint64_t table_size() const { return m_table_size; }
+  [[nodiscard]] auto table_size() const -> uint64_t { return m_table_size; }
 
 private:
   uint64_t m_seed = 0;

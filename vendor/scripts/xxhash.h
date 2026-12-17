@@ -36,13 +36,11 @@
 #ifndef SPRING2_XXHASH_H
 #define SPRING2_XXHASH_H
 
-#include <limits.h>
-
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
 
-#if defined(__cplusplus)
+#ifdef __cplusplus
 extern "C" {
 #endif
 
@@ -57,6 +55,7 @@ extern "C" {
 typedef uint32_t xxh_u32;
 typedef uint64_t xxh_u64;
 #else
+#include <limits.h>
 #if UINT_MAX == 0xFFFFFFFFUL
 typedef unsigned int xxh_u32;
 #elif ULONG_MAX == 0xFFFFFFFFUL
@@ -71,7 +70,7 @@ typedef unsigned long long xxh_u64;
 #endif
 #endif
 
-#if defined(__GNUC__)
+#ifdef __GNUC__
 #define XXH_PUBLIC_API static __inline __attribute__((__unused__, __pure__))
 #elif defined(_MSC_VER)
 #define XXH_PUBLIC_API static __inline
@@ -113,7 +112,7 @@ static int XXH_isLittleEndian(void) {
 #define XXH_rotl64(x, r) (((x) << (r)) | ((x) >> (64 - (r))))
 #endif
 
-#if defined(_MSC_VER)
+#ifdef _MSC_VER
 #define XXH_swap64 _byteswap_uint64
 #elif defined(__GNUC__) && ((__GNUC__ * 100 + __GNUC_MINOR__) >= 403)
 #define XXH_swap64 __builtin_bswap64
@@ -137,23 +136,26 @@ static xxh_u64 XXH_swap64(xxh_u64 x) {
 #define XXH_PRIME64_5 0x27D4EB2F165667C5ULL
 
 /* Hash the native byte representation of one uint64_t, as XXH64 did. */
-XXH_PUBLIC_API xxh_u64 XXH64_uint64(xxh_u64 val, xxh_u64 seed) {
+/* The established API takes a value and a seed of the same type. */
+XXH_PUBLIC_API xxh_u64
+XXH64_uint64(xxh_u64 val,
+             xxh_u64 seed) { /* NOLINT(bugprone-easily-swappable-parameters) */
   xxh_u64 hash = seed + XXH_PRIME64_5 + 8;
-  xxh_u64 lane = XXH_CPU_LITTLE_ENDIAN ? val : XXH_swap64(val);
+  xxh_u64 lane = (XXH_CPU_LITTLE_ENDIAN != 0) ? val : XXH_swap64(val);
   lane *= XXH_PRIME64_2;
   lane = XXH_rotl64(lane, 31);
   lane *= XXH_PRIME64_1;
   hash ^= lane;
-  hash = XXH_rotl64(hash, 27) * XXH_PRIME64_1 + XXH_PRIME64_4;
-  hash ^= hash >> 33;
+  hash = (XXH_rotl64(hash, 27) * XXH_PRIME64_1) + XXH_PRIME64_4;
+  hash ^= hash >> 33U;
   hash *= XXH_PRIME64_2;
-  hash ^= hash >> 29;
+  hash ^= hash >> 29U;
   hash *= XXH_PRIME64_3;
-  hash ^= hash >> 32;
+  hash ^= hash >> 32U;
   return hash;
 }
 
-#if defined(__cplusplus)
+#ifdef __cplusplus
 }
 #endif
 

@@ -1,6 +1,7 @@
 #include "../scripts/libsais.h"
 #include "benchmark.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -8,7 +9,7 @@
 namespace {
 
 // Match the sample spacing used by the retained libbsc BWT wrapper.
-int32_t sampling_stride(int32_t length) {
+auto sampling_stride(int32_t length) -> int32_t {
   auto bits = static_cast<std::uint32_t>(length / 8);
   bits |= bits >> 1U;
   bits |= bits >> 2U;
@@ -18,11 +19,14 @@ int32_t sampling_stride(int32_t length) {
   return static_cast<int32_t>((bits >> 1U) + 1U);
 }
 
-void run_pattern(const benchmark::Options &options, const char *pattern) {
+auto run_pattern(const benchmark::Options &options, const char *pattern)
+    -> void {
   const auto input = benchmark::make_bytes(options.size, pattern);
   const auto length = static_cast<int32_t>(input.size());
   const auto stride = sampling_stride(length);
-  const auto sample_count = static_cast<std::size_t>((length - 1) / stride + 1);
+  const auto sample_count = (static_cast<std::size_t>(length - 1) /
+                             static_cast<std::size_t>(stride)) +
+                            1;
   std::vector<int32_t> forward_workspace(input.size());
   std::vector<int32_t> inverse_workspace(input.size() + 1);
   std::vector<int32_t> samples(sample_count);
@@ -45,7 +49,7 @@ void run_pattern(const benchmark::Options &options, const char *pattern) {
   }
   const auto reset_output = [&] {
     for (std::size_t i = 0; i < input.size(); ++i) {
-      output[i] = static_cast<unsigned char>(input[i] ^ 0xffU);
+      output.at(i) = static_cast<unsigned char>(input.at(i) ^ 0xffU);
     }
   };
   reset_output();
@@ -70,20 +74,21 @@ void run_pattern(const benchmark::Options &options, const char *pattern) {
     const auto result = libsais_bwt(input.data(), transformed.data(),
                                     forward_workspace.data(), length);
     benchmark::require(result > 0 && result <= length, "libsais BWT failed");
-    benchmark::consume(static_cast<std::uint64_t>(result) + transformed[0]);
+    benchmark::consume(static_cast<std::uint64_t>(result) + transformed.at(0));
   });
   benchmark::run("libsais", prefix + "bwt_sampled", "MiB/s", mib, options, [&] {
     const auto result =
         libsais_bwt_aux(input.data(), sampled.data(), forward_workspace.data(),
                         length, stride, samples.data());
     benchmark::require(result == 0, "libsais sampled BWT failed");
-    benchmark::consume(static_cast<std::uint64_t>(samples[0]) + sampled[0]);
+    benchmark::consume(static_cast<std::uint64_t>(samples.at(0)) +
+                       sampled.at(0));
   });
   benchmark::run("libsais", prefix + "unbwt", "MiB/s", mib, options, [&] {
     const auto result = libsais_unbwt(transformed.data(), output.data(),
                                       inverse_workspace.data(), length, index);
     benchmark::require(result == 0, "libsais inverse BWT failed");
-    benchmark::consume(output[0]);
+    benchmark::consume(output.at(0));
   });
   benchmark::run(
       "libsais", prefix + "unbwt_sampled", "MiB/s", mib, options, [&] {
@@ -91,13 +96,13 @@ void run_pattern(const benchmark::Options &options, const char *pattern) {
                                               inverse_workspace.data(), length,
                                               stride, samples.data());
         benchmark::require(result == 0, "libsais sampled inverse BWT failed");
-        benchmark::consume(output[0]);
+        benchmark::consume(output.at(0));
       });
 }
 
 } // namespace
 
-int main(int argc, char **argv) {
+auto main(int argc, char **argv) -> int {
   return benchmark::run_main(
       argc, argv, "libsais", [](const benchmark::Options &options) {
         for (const char *pattern : {"dna", "qualities", "random"}) {

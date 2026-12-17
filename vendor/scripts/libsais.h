@@ -26,7 +26,7 @@ Please see the file LICENSE for full copyright information.
 /* SPRING2: serial BWT and reverse BWT only. */
 
 #ifndef LIBSAIS_H
-#define LIBSAIS_H 1
+#define LIBSAIS_H
 
 #ifdef __cplusplus
 extern "C" {

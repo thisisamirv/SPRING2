@@ -22,6 +22,8 @@
 #undef _TIME_BITS
 #endif
 #ifndef _POSIX_C_SOURCE
+/* POSIX feature-test macro required before system headers. */
+/* NOLINTNEXTLINE(bugprone-reserved-identifier) */
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"
@@ -66,7 +68,7 @@ typedef struct {
 #include <arm_neon.h>
 #endif
 
-#if defined(__TURBOC__) || defined(_MSC_VER) || defined(_WIN32)
+#if defined(__TURBOC__) || (defined(_WIN32) && !defined(_MSC_VER))
 #include <io.h>
 #endif
 
@@ -76,7 +78,7 @@ typedef struct {
 #include <unistd.h>
 #endif
 
-#if defined(UNDER_CE)
+#ifdef UNDER_CE
 #include <windows.h>
 #elif !defined(NO_STRERROR)
 #include <errno.h>
@@ -216,7 +218,7 @@ typedef unsigned long ulg;
 #error MAX_WBITS must be in 9..15
 #endif
 
-#define PRESET_DICT 0x20
+enum { PRESET_DICT = 0x20 };
 
 #if defined(__BORLANDC__) && !defined(MSDOS)
 #pragma warn - 8004
@@ -527,9 +529,11 @@ static void zcfree(voidpf opaque, voidpf ptr) {
  * generate Huffman trees for efficient decoding
  */
 
-#define ENOUGH_LENS 1332
-#define ENOUGH_DISTS 592
-#define ENOUGH (ENOUGH_LENS + ENOUGH_DISTS)
+enum {
+  ENOUGH_LENS = 1332,
+  ENOUGH_DISTS = 592,
+  ENOUGH = ENOUGH_LENS + ENOUGH_DISTS,
+};
 
 typedef enum { CODES, LENS, DISTS } codetype;
 
@@ -808,9 +812,10 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
  * fast decoding
  */
 
-#define INFLATE_FAST_MIN_INPUT 6
-
-#define INFLATE_FAST_MIN_OUTPUT 258
+enum {
+  INFLATE_FAST_MIN_INPUT = 6,
+  INFLATE_FAST_MIN_OUTPUT = 258,
+};
 
 static void inflate_fast(z_streamp strm, unsigned start);
 
@@ -850,8 +855,13 @@ typedef enum {
   DONE,
   BAD,
   MEM,
-  SYNC
+  SYNC,
 } inflate_mode;
+
+enum {
+  MAX_CODE_LENGTHS = 320,
+  MAX_HUFFMAN_SYMBOLS = 288,
+};
 
 struct inflate_state {
   z_streamp strm;
@@ -888,8 +898,8 @@ struct inflate_state {
   unsigned ndist;
   unsigned have;
   code FAR *next;
-  unsigned short lens[320];
-  unsigned short work[288];
+  unsigned short lens[MAX_CODE_LENGTHS];
+  unsigned short work[MAX_HUFFMAN_SYMBOLS];
   code codes[ENOUGH];
 };
 
@@ -2506,7 +2516,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 #define close _close
 #endif
 
-#if defined UNDER_CE
+#ifdef UNDER_CE
 #define zstrerror(buffer) gz_strwinerror((DWORD)GetLastError())
 #else
 #ifndef NO_STRERROR
@@ -2543,13 +2553,13 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #endif
 #endif
 
-#define GZBUFSIZE 8192
-
-#define GZ_READ 7247
-
-#define LOOK 0
-#define COPY 1
-#define GZIP 2
+  enum {
+    GZBUFSIZE = 8192,
+    GZ_READ = 7247,
+    GZ_LOOK = 0,
+    GZ_COPY = 1,
+    GZ_GZIP = 2,
+  };
 
   typedef struct {
 
@@ -2574,8 +2584,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   } gz_state;
   typedef gz_state FAR *gz_statep;
 
-  static void gz_error(gz_statep, int, const char *);
-#if defined UNDER_CE
+  static void gz_error(gz_statep state, int err, const char *msg);
+#ifdef UNDER_CE
   char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
 #endif
 
@@ -2595,11 +2605,11 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #endif
 #endif
 
-  local void gz_reset(gz_statep /*state*/);
+  local void gz_reset(gz_statep state);
   static void gz_reset(gz_statep state) {
     state->x.have = 0;
     state->eof = 0;
-    state->how = LOOK;
+    state->how = GZ_LOOK;
     gz_error(state, Z_OK, 0);
     state->x.pos = 0;
     state->strm.avail_in = 0;
@@ -2626,7 +2636,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     state->mode = GZ_READ;
     state->direct = 1;
 
-    len = strlen((const char *)path);
+    len = strlen(path);
     state->path = (char *)malloc(len + 1);
     if (state->path == 0) {
       free(state);
@@ -2849,7 +2859,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     if (strm->avail_in > 1 && strm->next_in[0] == 31 &&
         strm->next_in[1] == GZIP_MAGIC_SECOND) {
       inflateReset(strm);
-      state->how = GZIP;
+      state->how = GZ_GZIP;
       state->direct = 0;
       return 0;
     }
@@ -2865,7 +2875,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     zmemcpy(state->x.next, strm->next_in, strm->avail_in);
     state->x.have = strm->avail_in;
     strm->avail_in = 0;
-    state->how = COPY;
+    state->how = GZ_COPY;
     state->direct = 1;
     return 0;
   }
@@ -2907,7 +2917,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     state->x.next = strm->next_out - state->x.have;
 
     if (ret == Z_STREAM_END) {
-      state->how = LOOK;
+      state->how = GZ_LOOK;
     }
 
     return 0;
@@ -2918,22 +2928,22 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     do {
       switch (state->how) {
-      case LOOK:
+      case GZ_LOOK:
         if (gz_look(state) == -1) {
           return -1;
         }
-        if (state->how == LOOK) {
+        if (state->how == GZ_LOOK) {
           return 0;
         }
         break;
-      case COPY:
+      case GZ_COPY:
         if (gz_load(state, state->out, state->size << 1U, &state->x.have) ==
             -1) {
           return -1;
         }
         state->x.next = state->out;
         return 0;
-      case GZIP:
+      case GZ_GZIP:
         strm->avail_out = state->size << 1U;
         strm->next_out = state->out;
         if (gz_decomp(state) == -1) {
@@ -2987,7 +2997,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
         break;
       }
 
-      else if (state->how == LOOK || len < (state->size << 1U)) {
+      else if (state->how == GZ_LOOK || len < (state->size << 1U)) {
 
         if (gz_fetch(state) == -1) {
           return -1;
@@ -2996,7 +3006,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
       }
 
-      else if (state->how == COPY) {
+      else if (state->how == GZ_COPY) {
         if (gz_load(state, (unsigned char *)buf, len, &length) == -1) {
           return -1;
         }

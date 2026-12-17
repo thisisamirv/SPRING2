@@ -27,7 +27,6 @@ See also the bsc and libbsc web site:
 
 /* License: ../LICENSE (libbsc). */
 
-
 static const unsigned char model_run_state_table[8192] = {
     80,  168, 115, 59,  51,  58,  99,  250, 80,  80,  225, 59,  63,  99,  250,
     250, 233, 80,  225, 23,  51,  63,  207, 99,  233, 80,  225, 23,  23,  249,

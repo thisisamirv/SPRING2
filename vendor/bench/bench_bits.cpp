@@ -5,18 +5,33 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <string>
 #include <vector>
 
 namespace {
 
 constexpr double kPerMillion = 1'000'000.0;
-constexpr std::size_t kMaxRandomQueries = 1U << 20;
+constexpr std::size_t kMaxRandomQueries = 1U << 20U;
 constexpr std::array<std::uint64_t, 6> kWidths = {4, 8, 12, 16, 24, 32};
+constexpr std::array<std::uint64_t, 4> kBoundaryPositions = {0, 1, 62, 63};
+constexpr std::uint64_t kBitCountBeyondWord = 65;
 
-std::vector<std::uint64_t> make_values(std::size_t count, std::uint64_t width) {
-  const std::uint64_t mask = (std::uint64_t(1) << width) - 1;
-  std::vector<std::uint64_t> values(count);
+struct ValueOptions {
+  std::size_t count;
+  std::uint64_t width;
+};
+
+struct IndexOptions {
+  std::size_t count;
+  std::size_t dataset_size;
+  std::uint64_t seed;
+};
+
+auto make_values(ValueOptions options) -> std::vector<std::uint64_t> {
+  const std::uint64_t mask =
+      (static_cast<std::uint64_t>(1) << options.width) - 1;
+  std::vector<std::uint64_t> values(options.count);
   std::uint64_t state = UINT64_C(0x4249545342454e43);
   for (auto &value : values) {
     value = benchmark::random_u64(state) & mask;
@@ -26,23 +41,25 @@ std::vector<std::uint64_t> make_values(std::size_t count, std::uint64_t width) {
   return values;
 }
 
-std::vector<std::size_t> make_random_indices(std::size_t count,
-                                             std::size_t dataset_size,
-                                             std::uint64_t seed) {
-  std::vector<std::size_t> indices(count);
+auto make_random_indices(IndexOptions options) -> std::vector<std::size_t> {
+  std::vector<std::size_t> indices(options.count);
   for (auto &index : indices) {
-    index =
-        static_cast<std::size_t>(benchmark::random_u64(seed) % dataset_size);
+    index = static_cast<std::size_t>(benchmark::random_u64(options.seed) %
+                                     options.dataset_size);
   }
   return indices;
 }
 
-void validate_bit_boundaries(std::uint64_t bit_count) {
-  std::vector<std::uint64_t> positions = {
-      0, 1, 62, 63, 64, 65, bit_count - 2, bit_count - 1};
-  std::sort(positions.begin(), positions.end());
-  positions.erase(std::unique(positions.begin(), positions.end()),
-                  positions.end());
+auto validate_bit_boundaries(std::uint64_t bit_count) -> void {
+  std::vector<std::uint64_t> positions(kBoundaryPositions.begin(),
+                                       kBoundaryPositions.end());
+  positions.push_back(64);
+  positions.push_back(kBitCountBeyondWord);
+  positions.push_back(bit_count - 2);
+  positions.push_back(bit_count - 1);
+  std::ranges::sort(positions);
+  const auto unique_tail = std::ranges::unique(positions);
+  positions.erase(unique_tail.begin(), unique_tail.end());
 
   bits::bit_vector::builder builder(bit_count);
   for (const auto position : positions) {
@@ -58,7 +75,7 @@ void validate_bit_boundaries(std::uint64_t bit_count) {
   }
 }
 
-void run_bits(const benchmark::Options &options) {
+auto run_bits(const benchmark::Options &options) -> void {
   // --size is bytes: the bit-vector dataset has size * 8 addressable bits.
   const auto bit_count = static_cast<std::uint64_t>(options.size) * 8;
   validate_bit_boundaries(bit_count);
@@ -66,7 +83,7 @@ void run_bits(const benchmark::Options &options) {
   benchmark::run("bits", "builder.zero_initialize", "Mbits/s",
                  static_cast<double>(bit_count) / kPerMillion, options,
                  [bit_count] {
-                   bits::bit_vector::builder builder(bit_count);
+                   const bits::bit_vector::builder builder(bit_count);
                    benchmark::consume(builder.get(bit_count - 1));
                  });
 
@@ -87,9 +104,11 @@ void run_bits(const benchmark::Options &options) {
   }
   const auto bit_query_count = std::min<std::size_t>(
       static_cast<std::size_t>(bit_count), kMaxRandomQueries);
-  const auto random_bit_indices =
-      make_random_indices(bit_query_count, static_cast<std::size_t>(bit_count),
-                          UINT64_C(0x4249545341434345));
+  const auto random_bit_indices = make_random_indices({
+      .count = bit_query_count,
+      .dataset_size = static_cast<std::size_t>(bit_count),
+      .seed = UINT64_C(0x4249545341434345),
+  });
   benchmark::run("bits", "builder.get_contiguous", "Mvalues/s",
                  static_cast<double>(bit_count) / kPerMillion, options,
                  [&bit_data, bit_count] {
@@ -116,11 +135,11 @@ void run_bits(const benchmark::Options &options) {
   const auto compact_query_count =
       std::min<std::size_t>(value_count, kMaxRandomQueries);
   for (const auto width : kWidths) {
-    const auto values = make_values(value_count, width);
+    const auto values = make_values({.count = value_count, .width = width});
     bits::compact_vector packed;
     packed.build(values.begin(), values.size());
     for (std::size_t index = 0; index < value_count; ++index) {
-      benchmark::require(packed.access(index) == values[index],
+      benchmark::require(packed.access(index) == values.at(index),
                          "compact_vector packed value mismatch");
     }
 
@@ -146,8 +165,11 @@ void run_bits(const benchmark::Options &options) {
                      benchmark::consume(checksum);
                    });
 
-    const auto random_indices = make_random_indices(
-        compact_query_count, value_count, UINT64_C(0x5041434b45440000) + width);
+    const auto random_indices = make_random_indices({
+        .count = compact_query_count,
+        .dataset_size = value_count,
+        .seed = UINT64_C(0x5041434b45440000) + width,
+    });
     const auto random_name =
         "compact.access_pseudorandom_bounded.width_" + width_label;
     benchmark::run("bits", random_name, "Mvalues/s",
@@ -164,6 +186,6 @@ void run_bits(const benchmark::Options &options) {
 
 } // namespace
 
-int main(int argc, char **argv) {
+auto main(int argc, char **argv) -> int {
   return benchmark::run_main(argc, argv, "bits", run_bits);
 }

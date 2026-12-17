@@ -36,8 +36,8 @@ See also the bsc and libbsc web site:
 #undef LIBBSC_INTERNAL
 #include "libsais.h"
 
-#define LIBBSC_BLOCKSORTER_BWT 1
-#define LIBBSC_CODER_QLFC_STATIC 1
+constexpr int LIBBSC_BLOCKSORTER_BWT = 1;
+constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 
 #include <algorithm>
 #include <array>
@@ -53,7 +53,6 @@ See also the bsc and libbsc web site:
 #include <memory>
 #include <span>
 #include <stdexcept>
-#include <string.h>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -68,33 +67,50 @@ See also the bsc and libbsc web site:
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // NOLINT(misc-include-cleaner)
 #endif
 
 extern "C" {
 
-static unsigned int bsc_adler32(const unsigned char *input, int length);
+// Keep the private C-linkage declarations internal to this translation unit.
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_adler32(const unsigned char *input, int length)
+    -> unsigned int; // NOLINT(misc-use-anonymous-namespace)
 
-static int bsc_bwt_encode(unsigned char *data, int length,
-                          unsigned char *index_count, int *sample_indexes);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_bwt_encode(unsigned char *data, int length,
+                           unsigned char *index_count, int *sample_indexes)
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
-static int bsc_bwt_decode(unsigned char *data, int length, int primary_index,
-                          unsigned char index_count, int *sample_indexes);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
+                           unsigned char index_count, int *sample_indexes)
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
-static int bsc_coder_decompress(const unsigned char *input,
-                                unsigned char *output, int coder);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_coder_decompress(const unsigned char *input,
+                                 unsigned char *output, int coder)
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
-static int bsc_qlfc_static_encode_block(const unsigned char *input,
-                                        unsigned char *output, int inputSize,
-                                        int outputSize);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_qlfc_static_encode_block(const unsigned char *input,
+                                         unsigned char *output, int inputSize,
+                                         int outputSize)
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
-static int bsc_qlfc_static_decode_block(const unsigned char *input,
-                                        unsigned char *output);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_qlfc_static_decode_block(const unsigned char *input,
+                                         unsigned char *output)
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
-static void *bsc_zero_malloc(size_t size);
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_zero_malloc(size_t size)
+    -> void *; // NOLINT(misc-use-anonymous-namespace)
 }
 
-static auto bsc_qlfc_init_static_model() -> int;
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
+static auto bsc_qlfc_init_static_model()
+    -> int; // NOLINT(misc-use-anonymous-namespace)
 
 namespace {
 
@@ -404,7 +420,7 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
     throw std::runtime_error("BSC error.");
   }
 
-  memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
+  std::memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
   if (fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
             block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
@@ -610,7 +626,7 @@ auto read_str_array_block(
     throw std::runtime_error("BSC error.");
   }
 
-  memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
+  std::memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
   if (fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
             block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
@@ -1100,18 +1116,18 @@ template <typename T> auto offset_pointer(T *base, int offset) -> T * {
 }
 
 inline void bsc_store32(unsigned char *bytes, int value) {
-  memcpy(bytes, &value, sizeof(value));
+  std::memcpy(bytes, &value, sizeof(value));
 }
 
 inline auto bsc_load32(const unsigned char *bytes) -> int {
   int value = 0;
-  memcpy(&value, bytes, sizeof(value));
+  std::memcpy(&value, bytes, sizeof(value));
   return value;
 }
 
 inline auto bsc_load_u32(const unsigned char *bytes) -> unsigned int {
   unsigned int value = 0;
-  memcpy(&value, bytes, sizeof(value));
+  std::memcpy(&value, bytes, sizeof(value));
   return value;
 }
 
@@ -1134,7 +1150,7 @@ auto bsc_store(const unsigned char *input, unsigned char *output, int length)
     -> int {
   unsigned int const adler32_data = bsc_adler32(input, length);
 
-  memmove(offset_pointer(output, LIBBSC_HEADER_SIZE), input, length);
+  std::memmove(offset_pointer(output, LIBBSC_HEADER_SIZE), input, length);
   bsc_store32(offset_pointer(output, 0), length + LIBBSC_HEADER_SIZE);
   bsc_store32(offset_pointer(output, 4), length);
   bsc_store32(offset_pointer(output, 8), 0);
@@ -1153,7 +1169,9 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
   std::array<int, 256> indexes{};
   unsigned char num_indexes = 0;
 
-  int mode = LIBBSC_BLOCKSORTER_BWT | (LIBBSC_CODER_QLFC_STATIC << 5);
+  int mode = static_cast<int>(
+      static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT) |
+      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U));
 
   if (lzp_min_length != 0 || lzp_hash_size != 0) {
     if (lzp_min_length != 128 || lzp_hash_size != 16) {
@@ -1185,13 +1203,13 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
       lzSize = length;
       mode = static_cast<int>(static_cast<unsigned int>(mode) & 0xffU);
     } else {
-      memcpy(data, buffer, lzSize);
+      std::memcpy(data, buffer, lzSize);
     }
 
     bsc_free(buffer);
   }
 
-  int index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes.data());
+  const int index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes.data());
 
   if (length < 64 * 1024) {
     num_indexes = 0;
@@ -1204,7 +1222,7 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
   if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize + 4096))) {
     int result = bsc_coder_compress_serial(data, buffer, lzSize);
     if (result >= LIBBSC_NO_ERROR) {
-      memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE), buffer, result);
+      std::memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE), buffer, result);
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
@@ -1213,8 +1231,8 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
     }
     {
       if (num_indexes > 0) {
-        memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE + result),
-               indexes.data(), static_cast<std::size_t>(4) * num_indexes);
+        std::memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE + result),
+                    indexes.data(), static_cast<std::size_t>(4) * num_indexes);
       }
       *offset_pointer(data, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
           num_indexes;
@@ -1247,7 +1265,9 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
   std::array<int, 256> indexes{};
   unsigned char num_indexes = 0;
 
-  int mode = LIBBSC_BLOCKSORTER_BWT | (LIBBSC_CODER_QLFC_STATIC << 5);
+  int mode = static_cast<int>(
+      static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT) |
+      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U));
 
   if (lzpMinLen != 0 || lzpHashSize != 0) {
     if (lzpMinLen != 128 || lzpHashSize != 16) {
@@ -1273,10 +1293,11 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
   }
   if (!has_extended_mode(mode)) {
     lzSize = length;
-    memcpy(output, input, length);
+    std::memcpy(output, input, length);
   }
 
-  int index = bsc_bwt_encode(output, lzSize, &num_indexes, indexes.data());
+  const int index =
+      bsc_bwt_encode(output, lzSize, &num_indexes, indexes.data());
 
   if (length < 64 * 1024) {
     num_indexes = 0;
@@ -1293,8 +1314,8 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     int result =
         bsc_coder_compress_serial(compressed_input, encoded_output, lzSize);
     if (result >= LIBBSC_NO_ERROR) {
-      memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE), encoded_output,
-             result);
+      std::memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE), encoded_output,
+                  result);
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
@@ -1303,8 +1324,8 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     }
     {
       if (num_indexes > 0) {
-        memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE + result),
-               indexes.data(), static_cast<std::size_t>(4) * num_indexes);
+        std::memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE + result),
+                    indexes.data(), static_cast<std::size_t>(4) * num_indexes);
       }
       *offset_pointer(output, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
           num_indexes;
@@ -1434,7 +1455,7 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
 
   int const mode = bsc_load32(offset_pointer(data, 8));
   if (mode == 0) {
-    memmove(data, offset_pointer(data, LIBBSC_HEADER_SIZE), dataSize);
+    std::memmove(data, offset_pointer(data, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
@@ -1444,9 +1465,9 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
 
   const unsigned char index_count = *offset_pointer(data, blockSize - 1);
   if (index_count > 0) {
-    memcpy(indexes.data(),
-           offset_pointer(data, blockSize - 1 - (4 * index_count)),
-           static_cast<std::size_t>(4) * index_count);
+    std::memcpy(indexes.data(),
+                offset_pointer(data, blockSize - 1 - (4 * index_count)),
+                static_cast<std::size_t>(4) * index_count);
   }
 
   const auto mode_bits = static_cast<unsigned int>(mode);
@@ -1462,7 +1483,7 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
       return LIBBSC_NOT_ENOUGH_MEMORY;
     }
 
-    memcpy(buffer, data, blockSize);
+    std::memcpy(buffer, data, blockSize);
 
     lzSize = bsc_coder_decompress(offset_pointer(buffer, LIBBSC_HEADER_SIZE),
                                   data, coder);
@@ -1489,7 +1510,7 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
 
   if (has_extended_mode(mode)) {
     if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
-      memcpy(buffer, data, lzSize);
+      std::memcpy(buffer, data, lzSize);
       result = bsc_lzp_decompress_internal(buffer, data, lzSize, lzpHashSize,
                                            lzpMinLen);
       bsc_free(buffer);
@@ -1540,7 +1561,7 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
 
   int const mode = bsc_load32(offset_pointer(input, 8));
   if (mode == 0) {
-    memcpy(output, offset_pointer(input, LIBBSC_HEADER_SIZE), dataSize);
+    std::memcpy(output, offset_pointer(input, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
@@ -1550,9 +1571,9 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
 
   const unsigned char index_count = *offset_pointer(input, blockSize - 1);
   if (index_count > 0) {
-    memcpy(indexes.data(),
-           offset_pointer(input, blockSize - 1 - (4 * index_count)),
-           static_cast<std::size_t>(4) * index_count);
+    std::memcpy(indexes.data(),
+                offset_pointer(input, blockSize - 1 - (4 * index_count)),
+                static_cast<std::size_t>(4) * index_count);
   }
 
   const auto mode_bits = static_cast<unsigned int>(mode);
@@ -1583,7 +1604,7 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
 
   if (has_extended_mode(mode)) {
     if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
-      memcpy(buffer, output, lzSize);
+      std::memcpy(buffer, output, lzSize);
       result = bsc_lzp_decompress_internal(buffer, output, lzSize, lzpHashSize,
                                            lzpMinLen);
       bsc_free(buffer);
@@ -1943,11 +1964,11 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
       (load_unaligned<unsigned int>(input) ==
        load_unaligned<unsigned int>(reference)))
 #else
-  if ((memcmp(std::to_address(input + minLen - 4),
-              std::to_address(reference + minLen - 4),
-              sizeof(unsigned int)) == 0) &&
-      (memcmp(std::to_address(input), std::to_address(reference),
-              sizeof(unsigned int)) == 0))
+  if ((std::memcmp(std::to_address(input + minLen - 4),
+                   std::to_address(reference + minLen - 4),
+                   sizeof(unsigned int)) == 0) &&
+      (std::memcmp(std::to_address(input), std::to_address(reference),
+                   sizeof(unsigned int)) == 0))
 #endif
   {
 #ifndef LIBBSC_NO_UNALIGNED_ACCESS
@@ -1956,9 +1977,9 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
          load_unaligned<unsigned int>(reference + (heuristic - input))))
 #else
     if ((heuristic > input) &&
-        (memcmp(std::to_address(heuristic),
-                std::to_address(reference + (heuristic - input)),
-                sizeof(unsigned int)) != 0))
+        (std::memcmp(std::to_address(heuristic),
+                     std::to_address(reference + (heuristic - input)),
+                     sizeof(unsigned int)) != 0))
 #endif
     {
       return false;
@@ -1972,8 +1993,9 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
         break;
       }
 #else
-      if (memcmp(std::to_address(input + len), std::to_address(reference + len),
-                 sizeof(unsigned int)) != 0)
+      if (std::memcmp(std::to_address(input + len),
+                      std::to_address(reference + len),
+                      sizeof(unsigned int)) != 0)
         break;
 #endif
     }
@@ -2282,13 +2304,13 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
         return LIBBSC_NOT_COMPRESSIBLE;
       }
       result = inputSize;
-      memcpy(outputBlock.data(), inputBlock.data(), inputSize);
+      std::memcpy(outputBlock.data(), inputBlock.data(), inputSize);
     }
 
     const auto header =
         outputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
-    memcpy(header.data(), &inputSize, sizeof(int));
-    memcpy(header.subspan(4).data(), &result, sizeof(int));
+    std::memcpy(header.data(), &inputSize, sizeof(int));
+    std::memcpy(header.subspan(4).data(), &result, sizeof(int));
 
     outputPtr += result;
   }
@@ -2323,8 +2345,8 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
       for (int p = 0; p < blockId; ++p) {
         const auto header =
             inputBytes.subspan(1 + (8 * static_cast<size_t>(p)), 8);
-        memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
-        memcpy(&outputSize, header.data(), sizeof(int));
+        std::memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
+        std::memcpy(&outputSize, header.data(), sizeof(int));
 
         inputPtr += inputSize;
         outputPtr += outputSize;
@@ -2332,8 +2354,8 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 
       const auto header =
           inputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
-      memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
-      memcpy(&outputSize, header.data(), sizeof(int));
+      std::memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
+      std::memcpy(&outputSize, header.data(), sizeof(int));
       const auto block = inputBytes.subspan(static_cast<size_t>(inputPtr),
                                             static_cast<size_t>(inputSize));
 
@@ -2344,7 +2366,7 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
                                  minLen);
       } else {
         decompressionResult.at(static_cast<size_t>(blockId)) = inputSize;
-        memcpy(std::next(output, outputPtr), block.data(), inputSize);
+        std::memcpy(std::next(output, outputPtr), block.data(), inputSize);
       }
     }
   }
@@ -2366,15 +2388,18 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 
 auto bsc_malloc(size_t size) -> void * {
 #ifdef _WIN32
-  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
+  return VirtualAlloc(nullptr, size, MEM_COMMIT,
+                      PAGE_READWRITE); // NOLINT(misc-include-cleaner)
 #else
   return malloc(size);
 #endif
 }
 
+// NOLINTNEXTLINE(misc-use-anonymous-namespace)
 static auto bsc_zero_malloc(size_t size) -> void * {
 #ifdef _WIN32
-  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
+  return VirtualAlloc(nullptr, size, MEM_COMMIT,
+                      PAGE_READWRITE); // NOLINT(misc-include-cleaner)
 #else
   return calloc(1, size);
 #endif
@@ -2382,7 +2407,7 @@ static auto bsc_zero_malloc(size_t size) -> void * {
 
 void bsc_free(void *address) {
 #ifdef _WIN32
-  VirtualFree(address, 0, MEM_RELEASE);
+  VirtualFree(address, 0, MEM_RELEASE); // NOLINT(misc-include-cleaner)
 #else
   free(address);
 #endif
@@ -2461,49 +2486,69 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
+namespace {
+
 #include "../tables/libbsc_rank_state_table.inc"
 
 #include "../tables/libbsc_run_state_table.inc"
 
-static INLINE int model_rank_state(const int contextRank4, const int contextRun,
-                                   const int rankSizeHistory) {
-  return model_rank_state_table[(contextRun << 11) | (contextRank4 << 3) |
-                                (rankSizeHistory)];
+INLINE auto model_rank_state(const int contextRank4, const int contextRun,
+                             const int rankSizeHistory) -> int {
+  const auto table_index = (static_cast<unsigned int>(contextRun) << 11U) |
+                           (static_cast<unsigned int>(contextRank4) << 3U) |
+                           static_cast<unsigned int>(rankSizeHistory);
+  return model_rank_state_table
+      [table_index]; // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
-static INLINE int model_run_state(const int contextRank0, const int contextRun,
-                                  const int rank, const int runSizeHistory) {
-  return model_run_state_table[(contextRank0 << 10) | (contextRun << 6) |
-                               ((rank < 7 ? rank : 7) << 3) |
-                               (runSizeHistory < 7 ? runSizeHistory : 7)];
+INLINE auto model_run_state(const int contextRank0, const int contextRun,
+                            const int rank, const int runSizeHistory) -> int {
+  const auto table_index =
+      (static_cast<unsigned int>(contextRank0) << 10U) |
+      (static_cast<unsigned int>(contextRun) << 6U) |
+      (static_cast<unsigned int>(rank < 7 ? rank : 7) << 3U) |
+      static_cast<unsigned int>(runSizeHistory < 7 ? runSizeHistory : 7);
+  return model_run_state_table
+      [table_index]; // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
+constexpr int kProbabilityScale = 4096;
+constexpr int kProbabilityRounding = 4095;
+
+// Signed fixed-point shifts preserve the codec's established rounding.
+// NOLINTBEGIN(bugprone-signed-bitwise)
 struct ProbabilityCounter {
-
 public:
   static INLINE void UpdateBit(unsigned int bit, short &probability,
                                const int threshold0, const int adaptationRate0,
                                const int threshold1,
                                const int adaptationRate1) {
-    int delta0 = probability * adaptationRate0 -
-                 ((4096 - threshold0) * adaptationRate0 - 4095);
-    int delta1 = probability * adaptationRate1 - (threshold1 * adaptationRate1);
+    const int delta0 = (probability * adaptationRate0) -
+                       (((kProbabilityScale - threshold0) * adaptationRate0) -
+                        kProbabilityRounding);
+    const int delta1 =
+        (probability * adaptationRate1) - (threshold1 * adaptationRate1);
 
-    probability = probability - ((bit ? delta1 : delta0) >> 12);
+    probability =
+        static_cast<short>(probability - ((bit != 0U ? delta1 : delta0) >> 12));
   }
 
   static INLINE void UpdateBit0(short &probability, const int threshold,
                                 const int adaptationRate) {
-    probability = probability +
-                  (((4096 - threshold - probability) * adaptationRate) >> 12);
+    // Arithmetic right shifts preserve the range coder's fixed-point rounding.
+    probability = static_cast<short>(
+        probability +
+        (((kProbabilityScale - threshold - probability) * adaptationRate) >>
+         12));
   };
 
   static INLINE void UpdateBit1(short &probability, const int threshold,
                                 const int adaptationRate) {
-    probability =
-        probability - (((probability - threshold) * adaptationRate) >> 12);
+    probability = static_cast<short>(
+        probability - (((probability - threshold) * adaptationRate) >> 12));
   };
 };
+// NOLINTEND(bugprone-signed-bitwise)
 
 const int F_RANK_TS_TH0 = -116;
 const int F_RANK_TS_AR0 = 33;
@@ -2617,6 +2662,8 @@ const int F_RUN_MM_LR0 = 7;
 const int F_RUN_MM_LR1 = 15;
 const int F_RUN_MM_LR2 = 10;
 
+// Preserve the original contiguous model layout used by the range coder.
+// NOLINTBEGIN(modernize-avoid-c-arrays,cppcoreguidelines-avoid-c-arrays)
 struct QlfcStatisticalModel1 {
 
 public:
@@ -2664,89 +2711,102 @@ public:
 
   } Run;
 };
+// NOLINTEND(modernize-avoid-c-arrays,cppcoreguidelines-avoid-c-arrays)
 
-static void bsc_qlfc_init_model(QlfcStatisticalModel1 *model);
+auto bsc_qlfc_init_model(QlfcStatisticalModel1 *model) -> void;
 
+// The union overlays the range coder's carry and low-word state; retain this
+// representation to preserve the established encoder/decoder bitstream.
+// NOLINTBEGIN(cppcoreguidelines-pro-type-union-access)
 class RangeCoder {
 
 private:
+  static constexpr unsigned int kCarryThreshold = 0xFFFF0000U;
+  static constexpr unsigned int kRangeInitial = 0xFFFFFFFFU;
+
   union ari {
     struct u {
       unsigned int low32;
       unsigned int carry;
     } u;
     unsigned long long low;
-  } ari;
+  } ari{};
 
-  unsigned int ari_code;
-  unsigned int ari_ffnum;
-  unsigned int ari_cache;
-  unsigned int ari_range;
+  unsigned int ari_code = 0U;
+  unsigned int ari_ffnum = 0U;
+  unsigned int ari_cache = 0U;
+  unsigned int ari_range = 0U;
 
-  const unsigned char *RESTRICT ari_input;
-  unsigned char *RESTRICT ari_output;
-  unsigned char *RESTRICT ari_outputEOB;
-  unsigned char *RESTRICT ari_outputStart;
+  const unsigned char *RESTRICT ari_input = nullptr;
+  unsigned char *RESTRICT ari_output = nullptr;
+  unsigned char *RESTRICT ari_outputEOB = nullptr;
+  unsigned char *RESTRICT ari_outputStart = nullptr;
 
-  INLINE void OutputShort(unsigned short s) {
-    memcpy(ari_output, &s, sizeof(unsigned short));
-    ari_output += sizeof(unsigned short);
+  INLINE auto OutputShort(const unsigned short value) -> void {
+    std::memcpy(ari_output, &value, sizeof(value));
+    ari_output += sizeof(
+        unsigned short); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
   };
 
-  INLINE unsigned short InputShort() {
-    unsigned short s;
-    memcpy(&s, ari_input, sizeof(unsigned short));
-    ari_input += sizeof(unsigned short);
-    return s;
+  INLINE auto InputShort() -> unsigned short {
+    unsigned short value = 0;
+    std::memcpy(&value, ari_input, sizeof(value));
+    ari_input += sizeof(
+        unsigned short); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    return value;
   };
 
-  NOINLINE unsigned int ShiftLowSlow() {
-    if (ari.u.low32 < 0xffff0000U || ari.u.carry) {
+  NOINLINE auto ShiftLowSlow() -> unsigned int {
+    if (ari.u.low32 < kCarryThreshold || ari.u.carry != 0U) {
       OutputShort(ari_cache + ari.u.carry);
-      if (ari_ffnum) {
-        unsigned short s = ari.u.carry - 1;
-        do {
-          OutputShort(s);
-        } while (--ari_ffnum);
+      if (ari_ffnum != 0U) {
+        const auto fill = static_cast<unsigned short>(ari.u.carry - 1U);
+        while (ari_ffnum != 0U) {
+          OutputShort(fill);
+          --ari_ffnum;
+        }
       }
-      ari_cache = ari.u.low32 >> 16;
+      ari_cache = ari.u.low32 >> 16U;
       ari.u.carry = 0;
-    } else
+    } else {
       ari_ffnum++;
-    ari.u.low32 <<= 16;
+    }
+    ari.u.low32 <<= 16U;
 
-    return ari_range << 16;
+    return ari_range << 16U;
   }
 
-  NOINLINE unsigned int ShiftLow() {
-    unsigned int ari_low32 = ari.u.low32;
+  NOINLINE auto ShiftLow() -> unsigned int {
+    const unsigned int ari_low32 = ari.u.low32;
 
-    if (!ari_ffnum && ari_low32 < 0xffff0000U) {
+    if (ari_ffnum == 0U && ari_low32 < kCarryThreshold) {
       OutputShort(ari_cache + ari.u.carry);
 
-      ari_cache = ari_low32 >> 16;
-      ari.low = (unsigned int)(ari_low32 << 16);
+      ari_cache = ari_low32 >> 16U;
+      ari.low = ari_low32 << 16U;
 
-      return ari_range << 16;
+      return ari_range << 16U;
     }
 
     return ShiftLowSlow();
   }
 
 public:
-  INLINE bool CheckEOB() { return ari_output >= ari_outputEOB; }
+  INLINE auto CheckEOB() -> bool { return ari_output >= ari_outputEOB; }
 
-  INLINE void InitEncoder(unsigned char *output, int outputSize) {
+  INLINE auto InitEncoder(unsigned char *output, int outputSize) -> void {
     ari_outputStart = output;
     ari_output = output;
-    ari_outputEOB = output + outputSize - 16;
+    ari_outputEOB =
+        output + outputSize -
+        16; // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     ari.low = 0;
     ari_ffnum = 0;
     ari_cache = 0;
-    ari_range = 0xffffffff;
+    ari_range = kRangeInitial;
   };
 
-  INLINE int FinishEncoder() {
+  INLINE auto FinishEncoder() -> int {
     if (ari_range < 0x10000) {
       ShiftLow();
     }
@@ -2754,10 +2814,13 @@ public:
     ShiftLow();
     ShiftLow();
     ShiftLow();
-    return (int)(ari_output - ari_outputStart);
+    return static_cast<int>(
+        ari_output -
+        ari_outputStart); // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
   }
 
-  template <int P = 12> INLINE void EncodeBit0(int probability) {
+  template <unsigned int P = 12U>
+  INLINE auto EncodeBit0(int probability) -> void {
     if (ari_range < 0x10000) {
       ari_range = ShiftLow();
     }
@@ -2765,58 +2828,62 @@ public:
     ari_range = (ari_range >> P) * probability;
   }
 
-  template <int P = 12> INLINE void EncodeBit1(int probability) {
+  template <unsigned int P = 12U>
+  INLINE auto EncodeBit1(int probability) -> void {
     if (ari_range < 0x10000) {
       ari_range = ShiftLow();
     }
 
-    unsigned int range = (ari_range >> P) * probability;
+    const unsigned int range = (ari_range >> P) * probability;
     ari.low += range;
     ari_range -= range;
   }
 
-  template <int P = 12>
-  INLINE void EncodeBit(unsigned int bit, int probability) {
+  template <unsigned int P = 12U>
+  INLINE auto EncodeBit(unsigned int bit, int probability) -> void {
     if (ari_range < 0x10000) {
       ari_range = ShiftLow();
     }
 
-    unsigned int range = (ari_range >> P) * probability;
+    const unsigned int range = (ari_range >> P) * probability;
 
-    ari.low = ari.low + ((~bit + 1u) & range);
-    ari_range = range + ((~bit + 1u) & (ari_range - range - range));
+    ari.low = ari.low + ((~bit + 1U) & range);
+    ari_range = range + ((~bit + 1U) & (ari_range - range - range));
   }
 
-  INLINE void EncodeBit(unsigned int bit) {
-    if (bit)
+  INLINE auto EncodeBit(unsigned int bit) -> void {
+    if (bit != 0U) {
       EncodeBit1(2048);
-    else
+    } else {
       EncodeBit0(2048);
-  };
-
-  INLINE void EncodeWord(unsigned int word) {
-    for (int bit = 31; bit >= 0; --bit) {
-      EncodeBit(word & (1u << bit));
     }
   };
 
-  INLINE void InitDecoder(const unsigned char *input) {
+  INLINE auto EncodeWord(unsigned int word) -> void {
+    for (unsigned int bit = 32U; bit > 0U;) {
+      --bit;
+      EncodeBit(word & (1U << bit));
+    }
+  };
+
+  INLINE auto InitDecoder(const unsigned char *input) -> void {
     ari_input = input;
     ari_code = 0;
-    ari_range = 0xffffffff;
-    ari_code = (ari_code << 16) | InputShort();
-    ari_code = (ari_code << 16) | InputShort();
-    ari_code = (ari_code << 16) | InputShort();
+    ari_range = kRangeInitial;
+    ari_code = (ari_code << 16U) | InputShort();
+    ari_code = (ari_code << 16U) | InputShort();
+    ari_code = (ari_code << 16U) | InputShort();
   };
 
-  template <int P = 12> INLINE int DecodeBit(int probability) {
+  template <unsigned int P = 12U>
+  INLINE auto DecodeBit(int probability) -> int {
     if (ari_range < 0x10000) {
-      ari_range <<= 16;
-      ari_code = (ari_code << 16) | InputShort();
+      ari_range <<= 16U;
+      ari_code = (ari_code << 16U) | InputShort();
     }
 
-    unsigned int range = (ari_range >> P) * probability;
-    int bit = ari_code >= range;
+    const unsigned int range = (ari_range >> P) * probability;
+    const int bit = ari_code >= range;
 
     ari_range = bit ? ari_range - range : range;
     ari_code = bit ? ari_code - range : ari_code;
@@ -2824,9 +2891,9 @@ public:
     return bit;
   }
 
-  INLINE unsigned int DecodeBit() { return DecodeBit(2048); }
+  INLINE auto DecodeBit() -> unsigned int { return DecodeBit(2048); }
 
-  INLINE unsigned int DecodeWord() {
+  INLINE auto DecodeWord() -> unsigned int {
     unsigned int word = 0;
     for (int bit = 31; bit >= 0; --bit) {
       word += word + DecodeBit();
@@ -2834,6 +2901,9 @@ public:
     return word;
   }
 };
+// NOLINTEND(cppcoreguidelines-pro-type-union-access)
+
+} // namespace
 
 namespace {
 
@@ -4751,6 +4821,10 @@ auto bsc_qlfc_init_static_model() -> int {
   return LIBBSC_NO_ERROR;
 }
 
-void bsc_qlfc_init_model(QlfcStatisticalModel1 *model) {
+namespace {
+
+auto bsc_qlfc_init_model(QlfcStatisticalModel1 *model) -> void {
   std::memcpy(model, &static_model(), sizeof(QlfcStatisticalModel1));
 }
+
+} // namespace

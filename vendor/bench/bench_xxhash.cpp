@@ -1,6 +1,7 @@
 #include "../scripts/xxhash.h"
 #include "benchmark.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -9,15 +10,18 @@
 namespace {
 
 constexpr std::uint64_t seed = UINT64_C(0x123456789abcdef0);
+constexpr unsigned int kWordBitCount = 64U;
+constexpr std::size_t kBytesPerWord = 8;
+constexpr std::size_t kBitsPerByte = 8;
 
-std::uint64_t rotate_left(std::uint64_t value, unsigned int amount) {
-  return (value << amount) | (value >> (64 - amount));
+auto rotate_left(std::uint64_t value, unsigned int amount) -> std::uint64_t {
+  return (value << amount) | (value >> (kWordBitCount - amount));
 }
 
 // Scalar XXH64 for an eight-byte buffer, interpreting bytes in little-endian
 // order as specified by XXH64, independently of the host's byte order.
-std::uint64_t reference_hash(const unsigned char (&bytes)[8],
-                             std::uint64_t hash_seed) {
+auto reference_hash(const std::array<unsigned char, kBytesPerWord> &bytes,
+                    std::uint64_t hash_seed) -> std::uint64_t {
   constexpr std::uint64_t p1 = UINT64_C(0x9e3779b185ebca87);
   constexpr std::uint64_t p2 = UINT64_C(0xc2b2ae3d27d4eb4f);
   constexpr std::uint64_t p3 = UINT64_C(0x165667b19e3779f9);
@@ -25,30 +29,33 @@ std::uint64_t reference_hash(const unsigned char (&bytes)[8],
   constexpr std::uint64_t p5 = UINT64_C(0x27d4eb2f165667c5);
 
   std::uint64_t lane = 0;
-  for (unsigned int i = 0; i < 8; ++i) {
-    lane |= static_cast<std::uint64_t>(bytes[i]) << (8 * i);
+  for (std::size_t byte_index = 0; byte_index < bytes.size(); ++byte_index) {
+    lane |= static_cast<std::uint64_t>(bytes.at(byte_index))
+            << (kBitsPerByte * byte_index);
   }
   lane = rotate_left(lane * p2, 31) * p1;
-  std::uint64_t hash = (hash_seed + p5 + 8) ^ lane;
-  hash = rotate_left(hash, 27) * p1 + p4;
-  hash ^= hash >> 33;
+  std::uint64_t hash = (hash_seed + p5 + kBytesPerWord) ^ lane;
+  hash = (rotate_left(hash, 27) * p1) + p4;
+  hash ^= hash >> 33U;
   hash *= p2;
-  hash ^= hash >> 29;
+  hash ^= hash >> 29U;
   hash *= p3;
-  return hash ^ (hash >> 32);
+  return hash ^ (hash >> 32U);
 }
 
-void validate() {
-  const std::uint64_t values[] = {0,
-                                  1,
-                                  UINT64_MAX,
-                                  UINT64_C(0x8000000000000000),
-                                  UINT64_C(0x0123456789abcdef),
-                                  UINT64_C(0xfedcba9876543210)};
-  const std::uint64_t seeds[] = {0, 1, seed, UINT64_MAX};
-  auto check = [](std::uint64_t value, std::uint64_t hash_seed) {
-    unsigned char bytes[8];
-    std::memcpy(bytes, &value, sizeof(bytes));
+auto validate() -> void {
+  constexpr std::array<std::uint64_t, 6> values{
+      0,
+      1,
+      UINT64_MAX,
+      UINT64_C(0x8000000000000000),
+      UINT64_C(0x0123456789abcdef),
+      UINT64_C(0xfedcba9876543210),
+  };
+  constexpr std::array<std::uint64_t, 4> seeds{0, 1, seed, UINT64_MAX};
+  const auto check = [](std::uint64_t value, std::uint64_t hash_seed) {
+    std::array<unsigned char, kBytesPerWord> bytes{};
+    std::memcpy(bytes.data(), &value, sizeof(bytes));
     benchmark::require(
         XXH64_uint64(value, hash_seed) == reference_hash(bytes, hash_seed),
         "XXH64_uint64 differs from scalar byte-buffer reference");
@@ -66,7 +73,7 @@ void validate() {
   }
 }
 
-void run_benchmarks(const benchmark::Options &options) {
+auto run_benchmarks(const benchmark::Options &options) -> void {
   validate();
   // --size is an input byte budget; a partial uint64_t is not a key.
   const std::size_t key_count = options.size / sizeof(std::uint64_t);
@@ -75,23 +82,26 @@ void run_benchmarks(const benchmark::Options &options) {
   std::vector<std::uint64_t> random(key_count);
   std::uint64_t random_state = seed;
   for (std::size_t i = 0; i < key_count; ++i) {
-    sequential[i] = static_cast<std::uint64_t>(i);
-    random[i] = benchmark::random_u64(random_state);
+    sequential.at(i) = static_cast<std::uint64_t>(i);
+    random.at(i) = benchmark::random_u64(random_state);
   }
 
-  auto run_keys = [&](const char *name,
-                      const std::vector<std::uint64_t> &keys) {
+  const auto run_keys = [&](const char *name,
+                            const std::vector<std::uint64_t> &keys) {
     benchmark::run("xxhash", name, "Mkeys/s", million_keys, options, [&] {
-      std::uint64_t sum0 = 0, sum1 = 0, sum2 = 0, sum3 = 0;
-      std::size_t i = 0;
-      for (; i + 4 <= keys.size(); i += 4) {
-        sum0 += XXH64_uint64(keys[i], seed);
-        sum1 += XXH64_uint64(keys[i + 1], seed);
-        sum2 += XXH64_uint64(keys[i + 2], seed);
-        sum3 += XXH64_uint64(keys[i + 3], seed);
+      std::uint64_t sum0 = 0;
+      std::uint64_t sum1 = 0;
+      std::uint64_t sum2 = 0;
+      std::uint64_t sum3 = 0;
+      std::size_t key_index = 0;
+      for (; key_index + 4 <= keys.size(); key_index += 4) {
+        sum0 += XXH64_uint64(keys.at(key_index), seed);
+        sum1 += XXH64_uint64(keys.at(key_index + 1), seed);
+        sum2 += XXH64_uint64(keys.at(key_index + 2), seed);
+        sum3 += XXH64_uint64(keys.at(key_index + 3), seed);
       }
-      for (; i < keys.size(); ++i) {
-        sum0 += XXH64_uint64(keys[i], seed);
+      for (; key_index < keys.size(); ++key_index) {
+        sum0 += XXH64_uint64(keys.at(key_index), seed);
       }
       benchmark::consume(sum0 + sum1 + sum2 + sum3);
     });
@@ -116,6 +126,6 @@ void run_benchmarks(const benchmark::Options &options) {
 
 } // namespace
 
-int main(int argc, char **argv) {
+auto main(int argc, char **argv) -> int {
   return benchmark::run_main(argc, argv, "xxhash", run_benchmarks);
 }
