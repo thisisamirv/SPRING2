@@ -203,24 +203,6 @@ auto skip_gzip_member_body(std::ifstream &fin, std::streampos member_start,
   return static_cast<bool>(fin);
 }
 
-void write_gzip_data(gzFile file_handle, const char *data,
-                     std::streamsize size) {
-  std::streamsize written_total = 0;
-  while (written_total < size) {
-    const std::streamsize chunk_size =
-        std::min<std::streamsize>(size - written_total, kGzipChunkSize);
-    const std::span<const char> pending(data, static_cast<std::size_t>(size));
-    const int written =
-        gzwrite(file_handle,
-                pending.subspan(static_cast<std::size_t>(written_total)).data(),
-                static_cast<unsigned int>(chunk_size));
-    if (written == 0) {
-      throw gzip_runtime_error(file_handle, "Failed writing gzip stream");
-    }
-    written_total += written;
-  }
-}
-
 void append_fastq_record(std::string &out, const std::string &id,
                          const std::string &read,
                          const std::string *quality_or_null,
@@ -715,56 +697,6 @@ auto gzip_istream::is_open() const -> bool { return buffer_.is_open(); }
 auto gzip_istream::compressed_offset() const -> uint64_t {
   return buffer_.compressed_offset();
 }
-
-gzip_ostream::gzip_ostream() : file_(nullptr) {}
-
-gzip_ostream::gzip_ostream(const std::string &path, int level)
-    : file_(nullptr) {
-  open(path, level);
-}
-
-gzip_ostream::~gzip_ostream() {
-  // Destructors must not throw; drop flush errors after an explicit close()
-  // already reported them, or when the stream is abandoned.
-  if (file_ != nullptr) {
-    gzclose(file_);
-    file_ = nullptr;
-  }
-}
-
-auto gzip_ostream::open(const std::string &path, int level) -> bool {
-  close();
-  std::string mode = "wb";
-  if (level != Z_DEFAULT_COMPRESSION) {
-    mode += std::to_string(level);
-  }
-  file_ = gzopen(path.c_str(), mode.c_str());
-  return file_ != nullptr;
-}
-
-void gzip_ostream::write(const char *data, std::streamsize size) {
-  if (!is_open()) {
-    SPRING_LOG_DEBUG("block_id=io-utils:gzip-ostream, gzip_ostream::write "
-                     "failure: path=gzip_ostream::write" +
-                     std::string(", expected_bytes=") + std::to_string(size) +
-                     ", actual_bytes=0, index=0");
-    throw std::runtime_error("gzip_ostream is not open for writing.");
-  }
-  write_gzip_data(file_, data, size);
-}
-
-void gzip_ostream::close() {
-  if (file_ == nullptr) {
-    return;
-  }
-  gzFile handle = file_;
-  file_ = nullptr;
-  if (gzclose(handle) != Z_OK) {
-    throw std::runtime_error("Failed closing gzip output stream.");
-  }
-}
-
-auto gzip_ostream::is_open() const -> bool { return file_ != nullptr; }
 
 auto gzip_compress_string(const std::string &input, int level) -> std::string {
   SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "

@@ -54,24 +54,6 @@ private:
   gzip_istreambuf buffer_;
 };
 
-class gzip_ostream {
-public:
-  gzip_ostream();
-  explicit gzip_ostream(const std::string &path,
-                        int level = Z_DEFAULT_COMPRESSION);
-  gzip_ostream(const gzip_ostream &) = delete;
-  gzip_ostream &operator=(const gzip_ostream &) = delete;
-  ~gzip_ostream();
-
-  bool open(const std::string &path, int level = Z_DEFAULT_COMPRESSION);
-  void write(const char *data, std::streamsize size);
-  void close();
-  bool is_open() const;
-
-private:
-  gzFile file_;
-};
-
 std::string gzip_compress_string(const std::string &input, int level);
 
 // Per-read FASTA sequence line lengths (0 = blank line). Empty / single full

@@ -58,6 +58,132 @@ TEST_CASE("zlib CRC handles null and unaligned buffers") {
   }
 }
 
+TEST_CASE("zlib gzip input handles concatenated members and plain files") {
+  const auto dir = make_test_directory("gzip-input");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "input";
+  const std::string first = "first member";
+  const std::string second = "second member";
+  const std::string compressed =
+      gzip_compress_string(first, 1) + gzip_compress_string(second, 1);
+  {
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.write(compressed.data(),
+                      static_cast<std::streamsize>(compressed.size())));
+  }
+  gzFile file = gzopen(path.string().c_str(), "rb");
+  REQUIRE(file != nullptr);
+  std::string decoded;
+  std::array<char, 3> buffer{};
+  int count = 0;
+  while ((count = gzread(file, buffer.data(),
+                         static_cast<unsigned>(buffer.size()))) > 0) {
+    decoded.append(buffer.data(), static_cast<std::size_t>(count));
+  }
+  CHECK(count == 0);
+  CHECK(decoded == first + second);
+  CHECK(gzoffset(file) == static_cast<z_off_t>(compressed.size()));
+  CHECK(gzclose(file) == Z_OK);
+
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(
+        out.write(first.data(), static_cast<std::streamsize>(first.size())));
+  }
+  CHECK(gzopen(path.string().c_str(), "wb") == nullptr);
+  file = gzopen(path.string().c_str(), "r");
+  REQUIRE(file != nullptr);
+  decoded.clear();
+  while ((count = gzread(file, buffer.data(),
+                         static_cast<unsigned>(buffer.size()))) > 0) {
+    decoded.append(buffer.data(), static_cast<std::size_t>(count));
+  }
+  CHECK(count == 0);
+  CHECK(decoded == first);
+  CHECK(gzclose(file) == Z_OK);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("zlib gzip input reports an invalid checksum") {
+  const auto dir = make_test_directory("gzip-crc");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "corrupt.gz";
+  std::string compressed = gzip_compress_string("gzip checksum test", 1);
+  REQUIRE(compressed.size() >= 8);
+  compressed.at(compressed.size() - 8) ^= 1;
+  {
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.write(compressed.data(),
+                      static_cast<std::streamsize>(compressed.size())));
+  }
+  gzFile file = gzopen(path.string().c_str(), "rb");
+  REQUIRE(file != nullptr);
+  std::array<char, 64> buffer{};
+  int count = 0;
+  do {
+    count = gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
+  } while (count > 0);
+  CHECK(count == -1);
+  int error = Z_OK;
+  CHECK(gzerror(file, &error) != nullptr);
+  CHECK(error == Z_DATA_ERROR);
+  CHECK(gzclose(file) == Z_OK);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("zlib gzip input handles optional headers and header CRC") {
+  const auto dir = make_test_directory("gzip-header");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "header.gz";
+  const std::string payload = "gzip optional header test";
+  const std::string member = gzip_compress_string(payload, 1);
+  REQUIRE(member.size() >= 10);
+  std::string header = member.substr(0, 10);
+  header.at(3) = 0x1e;
+  header.append("\x03\x00xyz", 5);
+  header.append(9000, 'n');
+  header.push_back('\0');
+  header.append(9000, 'c');
+  header.push_back('\0');
+  const uLong header_crc =
+      crc32(0, reinterpret_cast<const Bytef *>(header.data()),
+            static_cast<uInt>(header.size()));
+  header.push_back(static_cast<char>(header_crc & 0xffU));
+  header.push_back(static_cast<char>((header_crc >> 8U) & 0xffU));
+  const std::string compressed = header + member.substr(10);
+  {
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.write(compressed.data(),
+                      static_cast<std::streamsize>(compressed.size())));
+  }
+  gzFile file = gzopen(path.string().c_str(), "rb");
+  REQUIRE(file != nullptr);
+  std::array<char, 64> buffer{};
+  const int count =
+      gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
+  REQUIRE(count == static_cast<int>(payload.size()));
+  CHECK(std::string(buffer.data(), static_cast<std::size_t>(count)) == payload);
+  CHECK(gzread(file, buffer.data(), static_cast<unsigned>(buffer.size())) == 0);
+  CHECK(gzclose(file) == Z_OK);
+
+  std::string corrupt_header = compressed;
+  corrupt_header.at(header.size() - 1) ^= 1;
+  {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.write(corrupt_header.data(),
+                      static_cast<std::streamsize>(corrupt_header.size())));
+  }
+  file = gzopen(path.string().c_str(), "rb");
+  REQUIRE(file != nullptr);
+  CHECK(gzread(file, buffer.data(), static_cast<unsigned>(buffer.size())) ==
+        -1);
+  int error = Z_OK;
+  CHECK(gzerror(file, &error) != nullptr);
+  CHECK(error == Z_DATA_ERROR);
+  CHECK(gzclose(file) == Z_OK);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   const std::vector<char> input = {
       'A', 'C', 'G', 'T', 'A', 'C', 'G', 'T',

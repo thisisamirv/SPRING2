@@ -26,7 +26,7 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 - `libbsc` is consolidated in `vendor/libbsc.cpp` and `vendor/libbsc.h`; `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses.
 - `pthash` is consolidated in `vendor/pthash.hpp` and uses the separately stored `vendor/bits.hpp` and `vendor/xxhash.h` dependencies.
 - `libdeflate` is consolidated in `vendor/libdeflate.c` and `vendor/libdeflate.h`.
-- Cloudflare zlib is consolidated in `vendor/zlib.c` and `vendor/zlib.h`.
+- Cloudflare zlib is consolidated in `vendor/zlib.c` and `vendor/zlib.h` for gzip input and inflate; gzip output uses libdeflate.
 - Third-party license files are in `vendor/` as `LICENSE_<library>`; Cloudflare zlib uses `LICENSE_zlib`.
 - All internal libraries are built with `POSITION_INDEPENDENT_CODE ON` to ensure compatibility with enterprise Linux (PIE) requirements.
 

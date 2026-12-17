@@ -142,9 +142,6 @@ auto make_test_directory() -> std::filesystem::path {
 
 auto write_gzip_fastq(const std::filesystem::path &path, int read_count)
     -> void {
-  gzip_ostream output(path.string(), 1);
-  REQUIRE(output.is_open());
-
   std::string fastq;
   fastq.reserve(static_cast<size_t>(read_count) * 32);
   for (int i = 0; i < read_count; ++i) {
@@ -156,8 +153,13 @@ auto write_gzip_fastq(const std::filesystem::path &path, int read_count)
     fastq.append("IIIIIIII\n");
   }
 
-  output.write(fastq.data(), static_cast<std::streamsize>(fastq.size()));
+  const std::string compressed = gzip_compress_string(fastq, 1);
+  std::ofstream output(path, std::ios::binary);
+  REQUIRE(output.is_open());
+  output.write(compressed.data(),
+               static_cast<std::streamsize>(compressed.size()));
   output.close();
+  REQUIRE(output.good());
 }
 
 auto make_test_params() -> compression_params {

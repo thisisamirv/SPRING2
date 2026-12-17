@@ -86,10 +86,6 @@ typedef intptr_t z_ssize_t;
 typedef ssize_t z_ssize_t;
 #endif
 
-#ifndef MAX_MEM_LEVEL
-#define MAX_MEM_LEVEL 9
-#endif
-
 #ifndef MAX_WBITS
 #define MAX_WBITS 15
 #endif
@@ -220,28 +216,7 @@ typedef struct z_stream_s {
 
 typedef z_stream FAR *z_streamp;
 
-typedef struct gz_header_s {
-  int text;
-  uLong time;
-  int xflags;
-  int os;
-  Bytef *extra;
-  uInt extra_len;
-  uInt extra_max;
-  Bytef *name;
-  uInt name_max;
-  Bytef *comment;
-  uInt comm_max;
-  int hcrc;
-  int done;
-} gz_header;
-
-typedef gz_header FAR *gz_headerp;
-
 #define Z_NO_FLUSH 0
-#define Z_PARTIAL_FLUSH 1
-#define Z_SYNC_FLUSH 2
-#define Z_FULL_FLUSH 3
 #define Z_FINISH 4
 #define Z_BLOCK 5
 #define Z_TREES 6
@@ -256,38 +231,14 @@ typedef gz_header FAR *gz_headerp;
 #define Z_BUF_ERROR (-5)
 #define Z_VERSION_ERROR (-6)
 
-#define Z_NO_COMPRESSION 0
-#define Z_BEST_SPEED 1
-#define Z_BEST_COMPRESSION 9
-#define Z_DEFAULT_COMPRESSION (-1)
-
-#define Z_FILTERED 1
-#define Z_HUFFMAN_ONLY 2
-#define Z_RLE 3
-#define Z_FIXED 4
-#define Z_DEFAULT_STRATEGY 0
-
-#define Z_BINARY 0
-#define Z_TEXT 1
-#define Z_ASCII Z_TEXT
-#define Z_UNKNOWN 2
-
 #define Z_DEFLATED 8
 
 #define Z_NULL 0
 
-/* Pruned for SPRING2: gzip file I/O, inflate/deflate core, uncompress. */
-
-ZEXTERN int ZEXPORT deflate(z_streamp strm, int flush);
-ZEXTERN int ZEXPORT deflateEnd(z_streamp strm);
-ZEXTERN int ZEXPORT deflateReset(z_streamp strm);
-ZEXTERN int ZEXPORT deflateResetKeep(z_streamp strm);
+/* Pruned for SPRING2: gzip input, inflate, and uncompress. */
 
 ZEXTERN int ZEXPORT inflate(z_streamp strm, int flush);
 ZEXTERN int ZEXPORT inflateEnd(z_streamp strm);
-ZEXTERN int ZEXPORT inflateReset(z_streamp strm);
-ZEXTERN int ZEXPORT inflateReset2(z_streamp strm, int windowBits);
-ZEXTERN int ZEXPORT inflateResetKeep(z_streamp strm);
 
 ZEXTERN int ZEXPORT uncompress(Bytef *dest, uLongf *destLen,
                                const Bytef *source, uLong sourceLen);
@@ -295,28 +246,14 @@ ZEXTERN int ZEXPORT uncompress(Bytef *dest, uLongf *destLen,
 typedef struct gzFile_s *gzFile;
 
 ZEXTERN int ZEXPORT gzread(gzFile file, voidp buf, unsigned len);
-ZEXTERN int ZEXPORT gzwrite(gzFile file, voidpc buf, unsigned len);
 ZEXTERN int ZEXPORT gzclose(gzFile file);
-ZEXTERN int ZEXPORT gzclose_r(gzFile file);
-ZEXTERN int ZEXPORT gzclose_w(gzFile file);
 ZEXTERN const char *ZEXPORT gzerror(gzFile file, int *errnum);
 
-ZEXTERN uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len);
 ZEXTERN uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len);
 
-ZEXTERN int ZEXPORT inflateInit_(z_streamp strm, const char *version,
-                                 int stream_size);
-ZEXTERN int ZEXPORT deflateInit2_(z_streamp strm, int level, int method,
-                                  int windowBits, int memLevel, int strategy,
-                                  const char *version, int stream_size);
 ZEXTERN int ZEXPORT inflateInit2_(z_streamp strm, int windowBits,
                                   const char *version, int stream_size);
 
-#define inflateInit(strm)                                                      \
-  inflateInit_((strm), ZLIB_VERSION, (int)sizeof(z_stream))
-#define deflateInit2(strm, level, method, windowBits, memLevel, strategy)      \
-  deflateInit2_((strm), (level), (method), (windowBits), (memLevel),           \
-                (strategy), ZLIB_VERSION, (int)sizeof(z_stream))
 #define inflateInit2(strm, windowBits)                                         \
   inflateInit2_((strm), (windowBits), ZLIB_VERSION, (int)sizeof(z_stream))
 
@@ -330,9 +267,7 @@ struct gzFile_s {
 };
 
 ZEXTERN gzFile ZEXPORT gzopen(const char *, const char *);
-ZEXTERN gzFile ZEXPORT gzopen64(const char *, const char *);
 ZEXTERN z_off_t ZEXPORT gzoffset(gzFile);
-ZEXTERN z_off64_t ZEXPORT gzoffset64(gzFile);
 
 #ifdef __cplusplus
 }

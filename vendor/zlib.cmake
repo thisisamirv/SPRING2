@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.15)
 project(spring_cloudflare_zlib C)
-# Pruned for SPRING2: gzip I/O (gz*), inflate, uncompress, crc32, and deflate
-# for gzwrite. Dropped compress.c and unused Cloudflare SIMD/chunk sources.
+# Pruned for SPRING2: gzip input, inflate, uncompress, and checksums.
 add_library(spring_cloudflare_zlib STATIC zlib.c)
 target_include_directories(spring_cloudflare_zlib PUBLIC .)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -82,10 +81,8 @@ set_target_properties(
 )
 
 # MSVC ARM64 defines __aarch64__ (since VS 2019), which activates ARM64-specific
-# code in zlib.c that uses <arm_acle.h> CRC intrinsics and NEON
-# (e.g. vld1q_u16/vst1q_u16 in slide_hash) with raw pointer casts that cause
-# access violations (0xC0000005) at runtime. Undefine __aarch64__ to force the
-# generic C fallback for all three affected functions.
+# CRC code in zlib.c that uses <arm_acle.h> intrinsics. Undefine __aarch64__
+# to retain the generic C fallback for this toolchain.
 if(
     CMAKE_C_COMPILER_ID STREQUAL "MSVC"
     AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
