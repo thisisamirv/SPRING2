@@ -46,17 +46,17 @@ endif()
 # This avoids symlink permission/portability issues across platforms.
 if(
     CMAKE_GENERATOR
-    MATCHES
-    "^(Ninja|Unix Makefiles|MinGW Makefiles|MSYS Makefiles)$"
+        MATCHES
+        "^(Ninja|Unix Makefiles|MinGW Makefiles|MSYS Makefiles)$"
 )
     file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/out/clangd")
     add_custom_target(
         copy_compile_commands
         ALL
         COMMAND
-        ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_BINARY_DIR}/compile_commands.json"
-        "${CMAKE_SOURCE_DIR}/out/clangd/compile_commands.json"
+            ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_BINARY_DIR}/compile_commands.json"
+            "${CMAKE_SOURCE_DIR}/out/clangd/compile_commands.json"
         COMMENT "Copying compile_commands.json into out/clangd"
     )
 else()

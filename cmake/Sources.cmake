@@ -12,13 +12,13 @@ set(REFERENCE_GENERATED ${CMAKE_BINARY_DIR}/generated/reference_data.cpp)
 add_custom_command(
     OUTPUT ${REFERENCE_GENERATED}
     COMMAND
-    ${Python3_EXECUTABLE}
-    ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-    ${CMAKE_SOURCE_DIR}/tools/assay-reference/ref_hg38_gencode49.fa
-    ${REFERENCE_GENERATED}
+        ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
+        ${CMAKE_SOURCE_DIR}/tools/assay-reference/ref_hg38_gencode49.fa
+        ${REFERENCE_GENERATED}
     DEPENDS
-    ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-    ${CMAKE_SOURCE_DIR}/tools/assay-reference/ref_hg38_gencode49.fa
+        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
+        ${CMAKE_SOURCE_DIR}/tools/assay-reference/ref_hg38_gencode49.fa
     COMMENT "Embedding reference data into binary"
 )
 

@@ -27,12 +27,7 @@ option(
     ON
 )
 
-set(spring_libs
-    libdeflate::libdeflate_static
-    ZLIB::ZLIB
-    libbsc
-    pthash
-)
+set(spring_libs libdeflate::libdeflate_static ZLIB::ZLIB libbsc pthash)
 
 function(spring_enable_precompiled_headers_if_requested target_name)
     if(SPRING_ENABLE_PRECOMPILED_HEADERS)
@@ -113,8 +108,7 @@ if(WIN32)
     if(MSVC)
         target_link_options(
             spring2
-            PRIVATE
-            "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/spring2.manifest"
+            PRIVATE "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/spring2.manifest"
         )
     endif()
 endif()
@@ -134,7 +128,10 @@ function(spring_resolve_compiler_dll dll_name out_path)
         return()
     endif()
 
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    if(
+        CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+        OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+    )
         execute_process(
             COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${dll_name}
             OUTPUT_VARIABLE _print_path
@@ -159,12 +156,7 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         message(NOTICE "SPRING: linking libgcc/libstdc++ statically")
         # Match the option text: static libgcc/libstdc++, not a fully static
         # binary (-static).
-        target_link_options(
-            spring2
-            PRIVATE
-            -static-libgcc
-            -static-libstdc++
-        )
+        target_link_options(spring2 PRIVATE -static-libgcc -static-libstdc++)
     else()
         set(_spring_gcc_runtime_dlls
             libstdc++-6.dll
@@ -176,7 +168,10 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             if(_resolved_dll_path)
                 list(APPEND SPRING_RUNTIME_DLL_PATHS "${_resolved_dll_path}")
             else()
-                message(NOTICE "SPRING: runtime DLL ${_dll} not found for bundling")
+                message(
+                    NOTICE
+                    "SPRING: runtime DLL ${_dll} not found for bundling"
+                )
             endif()
         endforeach()
     endif()
@@ -198,8 +193,8 @@ if(WIN32 AND SPRING_RUNTIME_DLL_PATHS)
                 TARGET copy_runtime_dlls
                 POST_BUILD
                 COMMAND
-                ${CMAKE_COMMAND} -E copy_if_different "${_src}"
-                "$<TARGET_FILE_DIR:spring2>/${_dll}"
+                    ${CMAKE_COMMAND} -E copy_if_different "${_src}"
+                    "$<TARGET_FILE_DIR:spring2>/${_dll}"
             )
         endif()
     endforeach()

@@ -4,7 +4,11 @@
 # Tests
 # =============================================================================
 
-option(SPRING_BUILD_TESTS "Build unit, integration, and smoke test executables" OFF)
+option(
+    SPRING_BUILD_TESTS
+    "Build unit, integration, and smoke test executables"
+    OFF
+)
 if(NOT SPRING_BUILD_TESTS)
     message(NOTICE "SPRING_BUILD_TESTS=OFF; skipping test targets")
     return()
@@ -33,9 +37,9 @@ spring_link_windows_system_libraries(unit-tests)
 target_compile_definitions(
     unit-tests
     PRIVATE
-    DOCTEST_CONFIG_USE_STD_HEADERS
-    UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-    UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/tools/assay-reference"
+        DOCTEST_CONFIG_USE_STD_HEADERS
+        UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+        UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/tools/assay-reference"
 )
 add_test(NAME unit_tests COMMAND unit-tests)
 # Bound runaway/hanging suites (default CTest timeout is ~116 days).
@@ -66,9 +70,9 @@ spring_link_windows_system_libraries(integration-tests)
 target_compile_definitions(
     integration-tests
     PRIVATE
-    DOCTEST_CONFIG_USE_STD_HEADERS
-    SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
-    INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+        DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
+        INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
 add_test(NAME integration_tests COMMAND integration-tests)
 set_tests_properties(integration_tests PROPERTIES TIMEOUT 3600)
@@ -89,10 +93,10 @@ spring_link_windows_system_libraries(smoke-tests)
 target_compile_definitions(
     smoke-tests
     PRIVATE
-    DOCTEST_CONFIG_USE_STD_HEADERS
-    SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
-    SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-    SMOKE_TEST_OUTPUT_ROOT="${CMAKE_SOURCE_DIR}/out/tests/smoke"
+        DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
+        SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+        SMOKE_TEST_OUTPUT_ROOT="${CMAKE_SOURCE_DIR}/out/tests/smoke"
 )
 add_test(NAME smoke_tests COMMAND smoke-tests)
 set_tests_properties(smoke_tests PROPERTIES TIMEOUT 3600)

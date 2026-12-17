@@ -32,8 +32,8 @@ string(
 set(SPRING_VERSION_PRERELEASE 0)
 if(
     SPRING_VERSION_STRING
-    MATCHES
-    "^([0-9]+)\\.([0-9]+)\\.([0-9]+)-rc\\.([0-9]+)$"
+        MATCHES
+        "^([0-9]+)\\.([0-9]+)\\.([0-9]+)-rc\\.([0-9]+)$"
 )
     set(SPRING_VERSION_MAJOR "${CMAKE_MATCH_1}")
     set(SPRING_VERSION_MINOR "${CMAKE_MATCH_2}")

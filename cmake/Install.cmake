@@ -16,8 +16,8 @@ if(DEFINED SPRING_INSTALL_RPATH)
         set_target_properties(
             ${_target}
             PROPERTIES
-            BUILD_WITH_INSTALL_RPATH OFF
-            INSTALL_RPATH "${SPRING_INSTALL_RPATH}"
+                BUILD_WITH_INSTALL_RPATH OFF
+                INSTALL_RPATH "${SPRING_INSTALL_RPATH}"
         )
     endforeach()
 endif()

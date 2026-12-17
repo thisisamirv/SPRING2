@@ -17,7 +17,7 @@ if(MSVC)
         CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
         OR (
             CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
-             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
+            AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
         )
     )
         # Dynamic CRT (/MD, /MDd).
@@ -27,9 +27,7 @@ if(MSVC)
         # Multi-config generators (Visual Studio): must use a genex so Debug
         # configs actually get MultiThreadedDLLDebug.
         if(CMAKE_CONFIGURATION_TYPES)
-            set(_spring_llvm_omp_crt
-                "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>"
-            )
+            set(_spring_llvm_omp_crt "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
         elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
             set(_spring_llvm_omp_crt "MultiThreadedDLLDebug")
         else()
