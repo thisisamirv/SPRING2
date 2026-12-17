@@ -47,11 +47,10 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   REQUIRE(std::filesystem::create_directory(dir));
 
   pthash::build_configuration config;
-  config.seed = 123456;
   config.tmp_dir = dir.string();
 
   spring::boophf_t internal;
-  internal.build_in_internal_memory(keys.data(), keys.size(), config);
+  internal.build_in_internal_memory(keys.data(), keys.size());
   std::vector<bool> internal_used(internal.table_size());
   for (const auto key : keys) {
     const uint64_t slot = internal(key);
@@ -82,20 +81,6 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   }
   CHECK(std::filesystem::is_empty(dir));
   CHECK(std::filesystem::remove(dir));
-}
-
-TEST_CASE("pthash rejects unsupported parallel construction") {
-  const std::array<uint64_t, 1> keys{42};
-  pthash::build_configuration config;
-  config.seed = 123456;
-  config.num_threads = 2;
-  spring::boophf_t hash;
-  CHECK_THROWS_AS(
-      hash.build_in_internal_memory(keys.data(), keys.size(), config),
-      std::invalid_argument);
-  CHECK_THROWS_AS(
-      hash.build_in_external_memory(keys.data(), keys.size(), config),
-      std::invalid_argument);
 }
 
 // ---------------------------------------------------------------------------

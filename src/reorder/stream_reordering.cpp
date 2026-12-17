@@ -89,9 +89,6 @@ constexpr double kScatterBufferBudgetFraction = 0.4;
 // into large flushes instead of one open/close per read.
 constexpr uint64_t kDefaultScatterBufferCapBytes = 4ULL * 1024 * 1024 * 1024;
 constexpr int64_t kMaxStoredMateDelta = 32767;
-constexpr int kLibbscDefaultFeatures =
-    static_cast<int>(static_cast<unsigned>(LIBBSC_FEATURE_FASTMODE) |
-                     static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING));
 
 auto binary_open_mode(const std::ios::openmode extra) -> std::ios::openmode {
   return static_cast<std::ios::openmode>(
@@ -291,7 +288,7 @@ void write_unaligned_state(std::vector<char> &unaligned_output,
 void ensure_libbsc_ready() {
   static std::once_flag init_once;
   std::call_once(init_once, []() -> void {
-    const int init_result = ::bsc_init(kLibbscDefaultFeatures);
+    const int init_result = ::bsc_init();
     if (init_result != LIBBSC_NO_ERROR) {
       throw std::runtime_error("Failed to initialize libbsc.");
     }
@@ -313,14 +310,12 @@ auto compress_block_buffer(const std::vector<char> &input_bytes,
 
   std::vector<unsigned char> compressed(input_bytes.size() +
                                         LIBBSC_HEADER_SIZE);
-  int compressed_size = ::bsc_compress(
-      libbsc_input(input_bytes), compressed.data(),
-      static_cast<int>(input_bytes.size()), 16, 128, LIBBSC_BLOCKSORTER_BWT,
-      LIBBSC_CODER_QLFC_STATIC, kLibbscDefaultFeatures);
+  int compressed_size =
+      ::bsc_compress(libbsc_input(input_bytes), compressed.data(),
+                     static_cast<int>(input_bytes.size()), 16, 128);
   if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
     compressed_size = ::bsc_store(libbsc_input(input_bytes), compressed.data(),
-                                  static_cast<int>(input_bytes.size()),
-                                  kLibbscDefaultFeatures);
+                                  static_cast<int>(input_bytes.size()));
   }
   if (compressed_size < LIBBSC_NO_ERROR) {
     throw std::runtime_error("libbsc compression failed for block: " +

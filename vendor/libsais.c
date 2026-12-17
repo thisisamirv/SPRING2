@@ -5519,23 +5519,6 @@ static void libsais_bwt_copy_8u(uint8_t *RESTRICT output,
   }
 }
 
-static void libsais_bwt_copy_8u_omp(uint8_t *RESTRICT output,
-                                    sa_sint_t *RESTRICT workspace,
-                                    LIBSAIS_PARALLEL_RANGE parallel_range) {
-  sa_sint_t length = parallel_range.length;
-  sa_sint_t threads = parallel_range.threads;
-
-  {
-    UNUSED(threads);
-
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = (fast_sint_t)length;
-
-    libsais_bwt_copy_8u(output + omp_block_start, workspace + omp_block_start,
-                        (sa_sint_t)omp_block_size);
-  }
-}
-
 int32_t libsais_bwt(const uint8_t *text, uint8_t *output, int32_t *workspace,
                     int32_t length) {
   if ((text == NULL) || (output == NULL) || (workspace == NULL) ||
@@ -5554,16 +5537,8 @@ int32_t libsais_bwt(const uint8_t *text, uint8_t *output, int32_t *workspace,
     index++;
 
     output[0] = text[length - 1];
-    libsais_bwt_copy_8u_omp(output + 1, workspace,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = index - 1,
-                                .threads = 1,
-                            });
-    libsais_bwt_copy_8u_omp(output + index, workspace + index,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = length - index,
-                                .threads = 1,
-                            });
+    libsais_bwt_copy_8u(output + 1, workspace, index - 1);
+    libsais_bwt_copy_8u(output + index, workspace + index, length - index);
   }
 
   return index;
@@ -5590,17 +5565,10 @@ int32_t libsais_bwt_aux(const uint8_t *text, uint8_t *output,
       libsais_main(text, workspace, length, sample_rate, sample_indices);
   if (index == 0) {
     output[0] = text[length - 1];
-    libsais_bwt_copy_8u_omp(output + 1, workspace,
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = sample_indices[0] - 1,
-                                .threads = 1,
-                            });
-    libsais_bwt_copy_8u_omp(output + sample_indices[0],
-                            workspace + sample_indices[0],
-                            (LIBSAIS_PARALLEL_RANGE){
-                                .length = length - sample_indices[0],
-                                .threads = 1,
-                            });
+    libsais_bwt_copy_8u(output + 1, workspace, sample_indices[0] - 1);
+    libsais_bwt_copy_8u(output + sample_indices[0],
+                        workspace + sample_indices[0],
+                        length - sample_indices[0]);
   }
 
   return index;

@@ -1,6 +1,7 @@
 #ifndef SPRING_PTHASH_HPP
 #define SPRING_PTHASH_HPP
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -49,10 +50,8 @@ static inline uint64_t available_ram() {
   return static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) *
          static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES));
 }
-static const uint64_t invalid_seed = uint64_t(-1);
-static const uint64_t invalid_num_buckets = uint64_t(-1);
-static const uint64_t invalid_table_size = uint64_t(-1);
-static const double default_alpha = 0.94;
+static constexpr double load_factor = 0.94;
+static constexpr double average_bucket_size = 4.5;
 
 } // namespace constants
 
@@ -106,13 +105,9 @@ private:
   uint64_t m_num_buckets = 0;
 };
 
-/* SPRING2: builder helpers for single_phf (Minimal=false). */
+/* SPRING2: helpers for the internal and external single_phf builders. */
 
-#ifdef PTHASH_ENABLE_LARGE_BUCKET_ID_TYPE
-typedef uint64_t bucket_id_type;
-#else
 typedef uint32_t bucket_id_type;
-#endif
 
 typedef uint8_t bucket_size_type;
 
@@ -120,21 +115,14 @@ constexpr bucket_size_type MAX_BUCKET_SIZE =
     (1ULL << 8 * sizeof(bucket_size_type)) - 1;
 
 struct build_configuration {
-  double lambda = 4.5;
-  double alpha = constants::default_alpha;
-  uint64_t num_buckets = constants::invalid_num_buckets;
-  uint64_t table_size = constants::invalid_table_size;
-  uint64_t seed = constants::invalid_seed;
-  uint64_t num_threads = 1;
   uint64_t ram = static_cast<uint64_t>(
       static_cast<double>(constants::available_ram()) * 0.75);
   std::string tmp_dir = constants::default_tmp_dirname;
 };
 
-static inline uint64_t compute_num_buckets(const uint64_t num_keys,
-                                           const double avg_bucket_size) {
-  assert(avg_bucket_size != 0.0);
-  return std::ceil(static_cast<double>(num_keys) / avg_bucket_size);
+static inline uint64_t compute_num_buckets(const uint64_t num_keys) {
+  return std::ceil(static_cast<double>(num_keys) /
+                   constants::average_bucket_size);
 }
 
 struct seed_runtime_error : public std::runtime_error {
@@ -318,10 +306,8 @@ struct high_collision_probability_runtime_error : public std::runtime_error {
                            "collisions: use 128-bit hash codes instead.") {}
 };
 
-template <typename Hasher>
 static inline void check_hash_collision_probability(uint64_t size) {
-
-  if (sizeof(typename Hasher::hash_type) * 8 == 64 and size > (1ULL << 30)) {
+  if (size > (1ULL << 30)) {
     throw high_collision_probability_runtime_error();
   }
 }
@@ -330,23 +316,9 @@ static inline void check_hash_collision_probability(uint64_t size) {
 
 constexpr uint64_t mix(const uint64_t val) { return val * 0x517cc1b727220a95; }
 
-struct hash64 {
-  hash64() = default;
-  hash64(uint64_t hash) : m_hash(hash) {}
-
-  [[nodiscard]] uint64_t first() const { return m_hash; }
-
-  [[nodiscard]] uint64_t second() const { return m_hash; }
-
-private:
-  uint64_t m_hash = 0;
-};
-
 struct xxhash_64 {
-  typedef hash64 hash_type;
-
-  static hash64 hash(uint64_t const &val, uint64_t seed) {
-    return XXH64(&val, sizeof(val), seed);
+  static uint64_t hash(uint64_t val, uint64_t seed) {
+    return XXH64_uint64(val, seed);
   }
 };
 
@@ -523,15 +495,15 @@ void search_sequential(const uint64_t num_non_empty_buckets,
 
       if (bucket_begin == bucket_end) {
 
-        boost::range::sort(positions);
-        auto it = boost::range::adjacent_find(positions);
+        std::sort(positions.begin(), positions.end());
+        auto it = std::adjacent_find(positions.begin(), positions.end());
         if (it != positions.end())
           continue;
 
         pilots.emplace_back(bucket.id(), pilot);
         for (auto p : positions) {
           assert(taken.get(p) == false);
-          taken.set(p, true);
+          taken.set(p);
         }
         break;
       }
@@ -539,58 +511,37 @@ void search_sequential(const uint64_t num_non_empty_buckets,
   }
 }
 
-template <typename Hasher, typename Bucketer>
 struct internal_memory_builder_single_phf {
-  typedef Hasher hasher_type;
-
   internal_memory_builder_single_phf() = default;
 
   template <typename RandomAccessIterator>
-  void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys,
-                       build_configuration const &config) {
-    if (config.seed == constants::invalid_seed) {
-      build_configuration actual_config = config;
-      for (auto attempt = 0; attempt < 10; ++attempt) {
-        actual_config.seed = random_value();
-        try {
-          build_from_hashes(
-              hash_generator<RandomAccessIterator>(keys, actual_config.seed),
-              num_keys, actual_config);
-          return;
-        } catch (seed_runtime_error const &) {
-          std::cout << "attempt " << attempt + 1 << " failed" << std::endl;
-        }
+  void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys) {
+    for (auto attempt = 0; attempt < 10; ++attempt) {
+      const uint64_t seed = random_value();
+      try {
+        build_from_hashes(hash_generator<RandomAccessIterator>(keys, seed),
+                          num_keys, seed);
+        return;
+      } catch (seed_runtime_error const &) {
+        std::cout << "attempt " << attempt + 1 << " failed" << std::endl;
       }
-      throw seed_runtime_error();
     }
-    build_from_hashes(hash_generator<RandomAccessIterator>(keys, config.seed),
-                      num_keys, config);
+    throw seed_runtime_error();
   }
 
   template <typename RandomAccessIterator>
   void build_from_hashes(RandomAccessIterator hashes, const uint64_t num_keys,
-                         build_configuration const &config) {
-    if (config.num_threads > 1)
-      throw std::invalid_argument(
-          "parallel pthash construction is not supported");
+                         const uint64_t seed) {
     assert(num_keys > 0);
-    util::check_hash_collision_probability<Hasher>(num_keys);
+    util::check_hash_collision_probability(num_keys);
 
-    if (config.alpha == 0 or config.alpha > 1.0) {
-      throw std::invalid_argument("load factor must be > 0 and <= 1.0");
-    }
-
-    uint64_t table_size = static_cast<double>(num_keys) / config.alpha;
-    if (config.table_size != constants::invalid_table_size)
-      table_size = config.table_size;
+    const uint64_t table_size =
+        static_cast<double>(num_keys) / constants::load_factor;
     assert(table_size >= num_keys);
 
-    const uint64_t num_buckets =
-        (config.num_buckets == constants::invalid_num_buckets)
-            ? compute_num_buckets(num_keys, config.lambda)
-            : config.num_buckets;
+    const uint64_t num_buckets = compute_num_buckets(num_keys);
 
-    m_seed = config.seed;
+    m_seed = seed;
     m_table_size = table_size;
     m_bucketer.init(num_buckets);
 
@@ -605,7 +556,7 @@ struct internal_memory_builder_single_phf {
 
     {
       m_pilots.resize(num_buckets);
-      boost::range::fill(m_pilots, 0);
+      std::fill(m_pilots.begin(), m_pilots.end(), 0);
       bits::bit_vector::builder taken_bvb(m_table_size);
       uint64_t num_non_empty_buckets = buckets.num_buckets();
       pilots_wrapper_t pilots_wrapper(m_pilots);
@@ -618,15 +569,15 @@ struct internal_memory_builder_single_phf {
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
-  [[nodiscard]] Bucketer bucketer() const { return m_bucketer; }
+  [[nodiscard]] range_bucketer bucketer() const { return m_bucketer; }
 
   [[nodiscard]] std::vector<uint64_t> const &pilots() const { return m_pilots; }
 
 private:
-  uint64_t m_seed = constants::invalid_seed;
+  uint64_t m_seed = 0;
   uint64_t m_table_size = 0;
 
-  Bucketer m_bucketer;
+  range_bucketer m_bucketer;
 
   std::vector<uint64_t> m_pilots;
 
@@ -634,7 +585,7 @@ private:
     hash_generator(RandomAccessIterator keys, uint64_t seed)
         : m_iterator(keys), m_seed(seed) {}
 
-    auto operator*() { return hasher_type::hash(*m_iterator, m_seed); }
+    auto operator*() { return xxhash_64::hash(*m_iterator, m_seed); }
 
     void operator++() { ++m_iterator; }
 
@@ -728,27 +679,25 @@ private:
     pairs_t pairs(num_keys);
     RandomAccessIterator begin = hashes;
     for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
-      auto hash = *begin;
-      auto bucket_id = m_bucketer.bucket(hash.first());
-      pairs[i] = {static_cast<bucket_id_type>(bucket_id), hash.second()};
+      const uint64_t hash = *begin;
+      const auto bucket_id = m_bucketer.bucket(hash);
+      pairs[i] = {static_cast<bucket_id_type>(bucket_id), hash};
     }
     // Keep the historical in-memory bucket order; disk-backed pilot merging
     // requires the default ascending bucket order.
-    boost::range::sort(pairs, [](const bucket_payload_pair &left,
-                                 const bucket_payload_pair &right) {
-      return left.bucket_id > right.bucket_id ||
-             (left.bucket_id == right.bucket_id &&
-              left.payload < right.payload);
-    });
+    std::sort(
+        pairs.begin(), pairs.end(),
+        [](const bucket_payload_pair &left, const bucket_payload_pair &right) {
+          return left.bucket_id > right.bucket_id ||
+                 (left.bucket_id == right.bucket_id &&
+                  left.payload < right.payload);
+        });
     pairs_blocks.resize(1);
     pairs_blocks.front().swap(pairs);
   }
 };
 
-template <typename Hasher, typename Bucketer>
 struct external_memory_builder_single_phf {
-  typedef Hasher hasher_type;
-
   external_memory_builder_single_phf() = default;
 
   external_memory_builder_single_phf(
@@ -771,36 +720,16 @@ struct external_memory_builder_single_phf {
   template <typename Iterator>
   void build_from_keys(Iterator keys, const uint64_t num_keys,
                        build_configuration const &config) {
-    if (config.num_threads > 1)
-      throw std::invalid_argument(
-          "parallel pthash construction is not supported");
     assert(num_keys > 0);
-    util::check_hash_collision_probability<Hasher>(num_keys);
+    util::check_hash_collision_probability(num_keys);
 
-    if (config.alpha == 0 or config.alpha > 1.0) {
-      throw std::invalid_argument("load factor must be > 0 and <= 1.0");
-    }
-
-    uint64_t table_size = static_cast<double>(num_keys) / config.alpha;
-    const uint64_t num_buckets =
-        (config.num_buckets == constants::invalid_num_buckets)
-            ? compute_num_buckets(num_keys, config.lambda)
-            : config.num_buckets;
-
-#ifndef PTHASH_ENABLE_LARGE_BUCKET_ID_TYPE
-    if (num_buckets >= (1ULL << (sizeof(bucket_id_type) * 8))) {
-      throw std::runtime_error(
-          "using too many buckets: recompile the library with 'cmake .. "
-          "-D PTHASH_ENABLE_LARGE_BUCKET_ID_TYPE=On' to change bucket_id_type "
-          "to uint64_t or "
-          "use a smaller lambda");
-    }
-#endif
+    const uint64_t table_size =
+        static_cast<double>(num_keys) / constants::load_factor;
+    const uint64_t num_buckets = compute_num_buckets(num_keys);
 
     m_table_size = table_size;
     m_num_buckets = num_buckets;
-    m_seed =
-        config.seed == constants::invalid_seed ? random_value() : config.seed;
+    m_seed = random_value();
     m_bucketer.init(num_buckets);
 
     uint64_t ram = config.ram;
@@ -877,7 +806,7 @@ struct external_memory_builder_single_phf {
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
 
-  [[nodiscard]] Bucketer bucketer() const { return m_bucketer; }
+  [[nodiscard]] range_bucketer bucketer() const { return m_bucketer; }
 
   [[nodiscard]] mm::file_source<uint64_t> pilots() const {
     return mm::file_source<uint64_t>(m_pilots_filename);
@@ -888,7 +817,7 @@ private:
   uint64_t m_table_size = 0;
   uint64_t m_num_buckets = 0;
 
-  Bucketer m_bucketer;
+  range_bucketer m_bucketer;
 
   std::string m_pilots_filename;
 
@@ -1028,9 +957,10 @@ private:
   private:
     void ensure_capacity(uint64_t bucket_size) {
       if (bucket_size + 1 > m_buffer_capacity) {
-        boost::range::sort(m_non_empty_buckets, [&](uint64_t i, uint64_t j) {
-          return m_buffers[i].size() < m_buffers[j].size();
-        });
+        std::sort(m_non_empty_buckets.begin(), m_non_empty_buckets.end(),
+                  [&](uint64_t i, uint64_t j) {
+                    return m_buffers[i].size() < m_buffers[j].size();
+                  });
 
         uint64_t target =
             std::max((uint64_t)std::ceil(0.999 * m_ram), bucket_size + 1);
@@ -1165,7 +1095,7 @@ private:
       if (!out.is_open())
         throw std::runtime_error("cannot open temporary file (write)");
       ++(*m_num_pairs_files);
-      boost::range::sort(buffer);
+      std::sort(buffer.begin(), buffer.end());
       out.write(reinterpret_cast<char const *>(buffer.data()),
                 size * sizeof(bucket_payload_pair));
       out.close();
@@ -1192,7 +1122,7 @@ private:
     temporary_files_manager(std::string dir_name, uint64_t run_identifier)
         : m_dir_name(std::move(dir_name)), m_run_identifier(run_identifier),
           m_used_bucket_sizes(MAX_BUCKET_SIZE) {
-      boost::range::fill(m_used_bucket_sizes, false);
+      std::fill(m_used_bucket_sizes.begin(), m_used_bucket_sizes.end(), false);
     }
 
     multifile_pairs_writer get_multifile_pairs_writer(uint64_t num_pairs,
@@ -1292,9 +1222,9 @@ private:
     try {
       for (uint64_t i = 0; i != num_keys; ++i, ++keys) {
         auto const &key = *keys;
-        auto hash = hasher_type::hash(key, m_seed);
-        bucket_id_type bucket_id = m_bucketer.bucket(hash.first());
-        writer.emplace_back(bucket_id, hash.second());
+        const uint64_t hash = xxhash_64::hash(key, m_seed);
+        bucket_id_type bucket_id = m_bucketer.bucket(hash);
+        writer.emplace_back(bucket_id, hash);
       }
       writer.flush();
     } catch (std::runtime_error const &e) {
@@ -1308,20 +1238,18 @@ private:
 
 /* SPRING2: single_phf with no free-slot / elias-fano mapper. */
 
-template <typename Hasher, typename Bucketer, typename Encoder>
 struct single_phf {
   template <typename Iterator>
-  void build_in_internal_memory(Iterator keys, const uint64_t num_keys,
-                                build_configuration const &config) {
-    internal_memory_builder_single_phf<Hasher, Bucketer> builder;
-    builder.build_from_keys(keys, num_keys, config);
+  void build_in_internal_memory(Iterator keys, const uint64_t num_keys) {
+    internal_memory_builder_single_phf builder;
+    builder.build_from_keys(keys, num_keys);
     build(builder);
   }
 
   template <typename Iterator>
   void build_in_external_memory(Iterator keys, const uint64_t num_keys,
                                 build_configuration const &config) {
-    external_memory_builder_single_phf<Hasher, Bucketer> builder;
+    external_memory_builder_single_phf builder;
     builder.build_from_keys(keys, num_keys, config);
     build(builder);
   }
@@ -1333,16 +1261,12 @@ struct single_phf {
     m_pilots.encode(builder.pilots().data(), m_bucketer.num_buckets());
   }
 
-  template <typename T> uint64_t operator()(T const &key) const {
-    auto hash = Hasher::hash(key, m_seed);
-    return position(hash);
-  }
-
-  uint64_t position(Hasher::hash_type hash) const {
-    const uint64_t bucket = m_bucketer.bucket(hash.first());
+  uint64_t operator()(uint64_t key) const {
+    const uint64_t hash = xxhash_64::hash(key, m_seed);
+    const uint64_t bucket = m_bucketer.bucket(hash);
     const uint64_t pilot = m_pilots.access(bucket);
     const uint64_t hashed_pilot = mix(pilot);
-    return remap128(mix(hash.second() ^ hashed_pilot), m_table_size);
+    return remap128(mix(hash ^ hashed_pilot), m_table_size);
   }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
@@ -1350,8 +1274,8 @@ struct single_phf {
 private:
   uint64_t m_seed = 0;
   uint64_t m_table_size = 0;
-  Bucketer m_bucketer;
-  Encoder m_pilots;
+  range_bucketer m_bucketer;
+  compact m_pilots;
 };
 
 } // namespace pthash

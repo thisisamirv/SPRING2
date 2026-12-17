@@ -12,28 +12,10 @@
 
 /* SPRING2: essentials slimmed to symbols used by pthash builders. */
 
-namespace boost {
-namespace range {
-template <typename Range, typename T> void fill(Range &r, T const &v) {
-  std::fill(std::begin(r), std::end(r), v);
-}
-template <typename Range> void sort(Range &r) {
-  std::sort(std::begin(r), std::end(r));
-}
-template <typename Range, typename Compare> void sort(Range &r, Compare comp) {
-  std::sort(std::begin(r), std::end(r), comp);
-}
-template <typename Range> auto adjacent_find(Range &r) {
-  return std::adjacent_find(std::begin(r), std::end(r));
-}
-} // namespace range
-} // namespace boost
-
 namespace essentials {
 
-template <typename WordType = uint64_t>
 static uint64_t words_for(uint64_t bits) {
-  uint64_t word_bits = sizeof(WordType) * 8;
+  constexpr uint64_t word_bits = sizeof(uint64_t) * 8;
   return (bits + word_bits - 1) / word_bits;
 }
 
@@ -45,23 +27,14 @@ namespace bits {
 
 struct bit_vector {
   struct builder {
-    builder(uint64_t num_bits, bool init = 0) { resize(num_bits, init); }
+    explicit builder(uint64_t num_bits)
+        : m_num_bits(num_bits), m_data(essentials::words_for(num_bits), 0) {}
 
-    void resize(uint64_t num_bits, bool init = 0) {
-      m_num_bits = num_bits;
-      m_data.resize(essentials::words_for<uint64_t>(num_bits),
-                    init ? ~uint64_t(0) : uint64_t(0));
-      if (num_bits && init && (num_bits & 63)) {
-        m_data.back() >>= 64 - (num_bits & 63);
-      }
-    }
-
-    void set(uint64_t pos, bool b = true) {
+    void set(uint64_t pos) {
       assert(pos < num_bits());
       uint64_t word = pos >> 6;
       uint64_t pos_in_word = pos & 63;
-      m_data[word] &= ~(uint64_t(1) << pos_in_word);
-      m_data[word] |= uint64_t(b) << pos_in_word;
+      m_data[word] |= uint64_t(1) << pos_in_word;
     }
 
     [[nodiscard]] uint64_t get(uint64_t pos) const {
@@ -82,24 +55,12 @@ struct bit_vector {
 /* SPRING2: compact_vector slimmed to pilot encode/access. */
 
 struct compact_vector {
+private:
   struct builder {
-    builder() = default;
-
-    builder(uint64_t n, uint64_t w) { resize(n, w); }
-
-    void resize(uint64_t n, uint64_t w) {
-      m_size = n;
-      m_width = w;
-      m_mask = -(w == 64) | ((uint64_t(1) << w) - 1);
-      m_data.resize(essentials::words_for(m_size * m_width) + 1, 0);
-    }
-
     template <typename Iterator>
-    builder(Iterator begin, uint64_t n, uint64_t w) : builder(n, w) {
-      fill(begin, n);
-    }
-
-    template <typename Iterator> void fill(Iterator begin, uint64_t n) {
+    builder(Iterator begin, uint64_t n, uint64_t w)
+        : m_size(n), m_width(w), m_mask(-(w == 64) | ((uint64_t(1) << w) - 1)),
+          m_data(essentials::words_for(m_size * m_width) + 1, 0) {
       if (m_width == 0)
         throw std::runtime_error("width must be > 0");
       for (uint64_t i = 0; i != n; ++i, ++begin) {
@@ -107,6 +68,14 @@ struct compact_vector {
       }
     }
 
+    void build(compact_vector &cv) {
+      cv.m_size = m_size;
+      cv.m_width = m_width;
+      cv.m_mask = m_mask;
+      cv.m_data = std::move(m_data);
+    }
+
+  private:
     void set(uint64_t i, uint64_t v) {
       assert(m_width != 0);
       assert(i < m_size);
@@ -129,53 +98,29 @@ struct compact_vector {
       }
     }
 
-    void build(compact_vector &cv) {
-      cv.m_size = m_size;
-      cv.m_width = m_width;
-      cv.m_mask = m_mask;
-      cv.m_data = std::move(m_data);
-      builder().swap(*this);
-    }
-
-    void swap(builder &other) noexcept {
-      std::swap(m_size, other.m_size);
-      std::swap(m_width, other.m_width);
-      std::swap(m_mask, other.m_mask);
-      m_data.swap(other.m_data);
-    }
-
-  private:
     uint64_t m_size = 0;
     uint64_t m_width = 0;
     uint64_t m_mask = 0;
     std::vector<uint64_t> m_data;
   };
 
-  compact_vector() = default;
-
+public:
   template <typename Iterator> void build(Iterator begin, uint64_t n) {
     assert(n > 0);
     uint64_t max = *std::max_element(begin, begin + n);
     uint64_t width = max == 0 ? 1 : std::ceil(std::log2(max + 1));
-    build(begin, n, width);
-  }
-
-  template <typename Iterator>
-  void build(Iterator begin, uint64_t n, uint64_t w) {
-    compact_vector::builder builder(begin, n, w);
+    compact_vector::builder builder(begin, n, width);
     builder.build(*this);
   }
 
   [[nodiscard]] uint64_t access(uint64_t i) const {
-    assert(i < size());
+    assert(i < m_size);
     uint64_t pos = i * m_width;
     const char *ptr = reinterpret_cast<const char *>(m_data.data());
     uint64_t word;
     std::memcpy(&word, ptr + (pos >> 3), sizeof(uint64_t));
     return (word >> (pos & 7)) & m_mask;
   }
-
-  [[nodiscard]] uint64_t size() const { return m_size; }
 
 private:
   uint64_t m_size = 0;

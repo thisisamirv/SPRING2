@@ -299,9 +299,6 @@ struct bsc_str_array_block_header {
 
 constexpr size_t kBscArchiveBlockSize =
     static_cast<size_t>(25U) * 1024U * 1024U;
-constexpr int kLibbscDefaultFeatures =
-    static_cast<int>(static_cast<unsigned>(LIBBSC_FEATURE_FASTMODE) |
-                     static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING));
 constexpr int kPhredAsciiOffset = 33;
 // 37 and 39 are outside the ignored-literal list.
 constexpr int kIlluminaBin37 = 32 + 5;
@@ -311,7 +308,7 @@ constexpr std::size_t kQualityTableSize = 256;
 void ensure_libbsc_ready() {
   static std::once_flag init_once;
   std::call_once(init_once, [] {
-    const int init_result = bsc_init(kLibbscDefaultFeatures);
+    const int init_result = bsc_init();
     if (init_result != LIBBSC_NO_ERROR) {
       throw std::runtime_error("Failed to initialize libbsc.");
     }
@@ -1502,17 +1499,15 @@ auto bsc_str_array_compress_bytes(std::string *string_array,
     signed char sorting_contexts = LIBBSC_CONTEXTS_FOLLOWING;
     std::memcpy(work_buffer.data(), read_buffer.data(),
                 static_cast<size_t>(data_size));
-    int compressed_size =
-        bsc_compress(work_buffer.data(), work_buffer.data(), data_size, 16, 128,
-                     LIBBSC_BLOCKSORTER_BWT, LIBBSC_CODER_QLFC_STATIC,
-                     kLibbscDefaultFeatures);
+    int compressed_size = bsc_compress(work_buffer.data(), work_buffer.data(),
+                                       data_size, 16, 128);
     if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
       sorting_contexts = LIBBSC_CONTEXTS_FOLLOWING;
       record_size = 1;
       std::memcpy(work_buffer.data(), read_buffer.data(),
                   static_cast<size_t>(data_size));
-      compressed_size = bsc_store(work_buffer.data(), work_buffer.data(),
-                                  data_size, kLibbscDefaultFeatures);
+      compressed_size =
+          bsc_store(work_buffer.data(), work_buffer.data(), data_size);
     }
     if (compressed_size < LIBBSC_NO_ERROR) {
       throw std::runtime_error("Failed to compress BSC string array block.");
@@ -1564,13 +1559,12 @@ auto bsc_compress_bytes(const std::vector<char> &input_bytes)
     int block_size = bsc_compress(
         unsigned_byte_ptr(
             std::span<const char>(input_bytes).subspan(block_offset).data()),
-        compressed.data(), data_size, 0, 0, LIBBSC_BLOCKSORTER_BWT,
-        LIBBSC_CODER_QLFC_STATIC, kLibbscDefaultFeatures);
+        compressed.data(), data_size, 0, 0);
     if (block_size == LIBBSC_NOT_COMPRESSIBLE) {
       block_size = bsc_store(
           unsigned_byte_ptr(
               std::span<const char>(input_bytes).subspan(block_offset).data()),
-          compressed.data(), data_size, kLibbscDefaultFeatures);
+          compressed.data(), data_size);
     }
     if (block_size < LIBBSC_NO_ERROR) {
       throw std::runtime_error("libbsc compression failed for in-memory data.");
@@ -1649,8 +1643,7 @@ auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
     if (bsc_block_info(
             unsigned_byte_ptr(
                 std::span<const char>(input_bytes).subspan(cursor).data()),
-            LIBBSC_HEADER_SIZE, &block_size, &data_size,
-            kLibbscDefaultFeatures) != LIBBSC_NO_ERROR) {
+            LIBBSC_HEADER_SIZE, &block_size, &data_size) != LIBBSC_NO_ERROR) {
       throw std::runtime_error(
           "Corrupt BSC byte stream: invalid libbsc block metadata.");
     }
@@ -1669,17 +1662,16 @@ auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
                 static_cast<size_t>(block_size));
     cursor += static_cast<size_t>(block_size);
 
-    const int decompress_result =
-        bsc_decompress(block_bytes.data(), block_size, block_bytes.data(),
-                       data_size, kLibbscDefaultFeatures);
+    const int decompress_result = bsc_decompress(block_bytes.data(), block_size,
+                                                 block_bytes.data(), data_size);
     if (decompress_result < LIBBSC_NO_ERROR) {
       throw std::runtime_error(
           "libbsc decompression failed for in-memory data.");
     }
 
     if (header.sorting_contexts == LIBBSC_CONTEXTS_PRECEDING) {
-      const int reverse_result = bsc_reverse_block(
-          block_bytes.data(), data_size, kLibbscDefaultFeatures);
+      const int reverse_result =
+          bsc_reverse_block(block_bytes.data(), data_size);
       if (reverse_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reverse-block failed for in-memory data.");
@@ -1687,9 +1679,8 @@ auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
     }
 
     if (header.record_size > 1) {
-      const int reorder_result =
-          bsc_reorder_reverse(block_bytes.data(), data_size, header.record_size,
-                              kLibbscDefaultFeatures);
+      const int reorder_result = bsc_reorder_reverse(
+          block_bytes.data(), data_size, header.record_size);
       if (reorder_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reorder-reverse failed for in-memory data.");
@@ -1794,8 +1785,7 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
     if (bsc_block_info(
             unsigned_byte_ptr(
                 std::span<const char>(input_bytes).subspan(cursor).data()),
-            LIBBSC_HEADER_SIZE, &block_size, &data_size,
-            kLibbscDefaultFeatures) != LIBBSC_NO_ERROR) {
+            LIBBSC_HEADER_SIZE, &block_size, &data_size) != LIBBSC_NO_ERROR) {
       throw std::runtime_error("Corrupt BSC byte stream for " +
                                std::string(input_label) +
                                ": invalid libbsc block metadata.");
@@ -1818,16 +1808,14 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
     cursor += static_cast<size_t>(block_size);
 
     const int decompress_result =
-        bsc_decompress(buffer.data(), block_size, buffer.data(), data_size,
-                       kLibbscDefaultFeatures);
+        bsc_decompress(buffer.data(), block_size, buffer.data(), data_size);
     if (decompress_result < LIBBSC_NO_ERROR) {
       throw std::runtime_error("libbsc string-array decompression failed for " +
                                std::string(input_label) + ".");
     }
 
     if (sorting_contexts == LIBBSC_CONTEXTS_PRECEDING) {
-      const int reverse_result =
-          bsc_reverse_block(buffer.data(), data_size, kLibbscDefaultFeatures);
+      const int reverse_result = bsc_reverse_block(buffer.data(), data_size);
       if (reverse_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reverse-block failed for string-array data: " +
@@ -1836,8 +1824,8 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
     }
 
     if (record_size > 1) {
-      const int reorder_result = bsc_reorder_reverse(
-          buffer.data(), data_size, record_size, kLibbscDefaultFeatures);
+      const int reorder_result =
+          bsc_reorder_reverse(buffer.data(), data_size, record_size);
       if (reorder_result != LIBBSC_NO_ERROR) {
         throw std::runtime_error(
             "libbsc reorder-reverse failed for string-array data: " +

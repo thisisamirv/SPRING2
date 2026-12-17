@@ -106,10 +106,6 @@ typedef ssize_t z_ssize_t;
 #ifndef ZEXPORT
 #define ZEXPORT
 #endif
-#ifndef ZEXPORTVA
-#define ZEXPORTVA
-#endif
-
 #ifndef FAR
 #define FAR
 #endif
@@ -121,17 +117,12 @@ typedef uint32_t uInt;
 typedef uint64_t uLong;
 
 typedef Byte FAR Bytef;
-typedef char FAR charf;
-typedef int FAR intf;
-typedef uInt FAR uIntf;
 typedef uLong FAR uLongf;
 
 #ifdef STDC
-typedef void const *voidpc;
 typedef void FAR *voidpf;
 typedef void *voidp;
 #else
-typedef Byte const *voidpc;
 typedef Byte FAR *voidpf;
 typedef Byte *voidp;
 #endif
@@ -174,11 +165,6 @@ extern "C" {
 #endif
 
 #define ZLIB_VERSION "1.2.8"
-#define ZLIB_VERNUM 0x1280
-#define ZLIB_VER_MAJOR 1
-#define ZLIB_VER_MINOR 2
-#define ZLIB_VER_REVISION 8
-#define ZLIB_VER_SUBREVISION 0
 
 typedef voidpf (*alloc_func)(voidpf opaque, uInt items, uInt size);
 typedef void (*free_func)(voidpf opaque, voidpf address);
@@ -188,7 +174,6 @@ struct internal_state;
 typedef struct z_stream_s {
   z_const Bytef *next_in;
   uInt avail_in;
-  uLong total_in;
 
   Bytef *next_out;
   uInt avail_out;
@@ -200,11 +185,6 @@ typedef struct z_stream_s {
   alloc_func zalloc;
   free_func zfree;
   voidpf opaque;
-
-  int data_type;
-
-  uLong adler;
-  uLong reserved;
 } z_stream;
 
 typedef z_stream FAR *z_streamp;

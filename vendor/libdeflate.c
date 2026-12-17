@@ -1259,10 +1259,6 @@ enum {
  * ----------------------------------------------------------------------------
  */
 
-#ifndef MATCHFINDER_WINDOW_ORDER
-#define MATCHFINDER_WINDOW_ORDER 15
-#endif
-
 #define MATCHFINDER_WINDOW_SIZE (1UL << MATCHFINDER_WINDOW_ORDER)
 
 static forceinline u32 loaded_u32_to_u24(u32 v) {
@@ -1454,18 +1450,9 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
   size_t num_entries = size / sizeof(*data);
   size_t i;
 
-  if (MATCHFINDER_WINDOW_SIZE == 32768) {
-
-    for (i = 0; i < num_entries; i++)
-      data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
-  } else {
-    for (i = 0; i < num_entries; i++) {
-      if (data[i] >= 0)
-        data[i] -= (mf_pos_t)-MATCHFINDER_WINDOW_SIZE;
-      else
-        data[i] = (mf_pos_t)-MATCHFINDER_WINDOW_SIZE;
-    }
-  }
+  STATIC_ASSERT(MATCHFINDER_WINDOW_SIZE == 32768);
+  for (i = 0; i < num_entries; i++)
+    data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
 }
 #endif
 
@@ -3267,9 +3254,7 @@ static u32 choose_min_match_len(struct match_len_stats stats) {
   min_len = min_lens[num_used_literals];
 
   if (max_search_depth < 16) {
-    if (max_search_depth < 5) {
-      min_len = MIN(min_len, 4);
-    } else if (max_search_depth < 10) {
+    if (max_search_depth < 10) {
       min_len = MIN(min_len, 5);
     } else {
       min_len = MIN(min_len, 7);

@@ -41,35 +41,26 @@ See also the bsc and libbsc web site:
 #define LIBBSC_UNEXPECTED_EOB -5
 #define LIBBSC_DATA_CORRUPT -6
 
-#define LIBBSC_BLOCKSORTER_BWT 1
-
-#define LIBBSC_CODER_QLFC_STATIC 1
-
-#define LIBBSC_FEATURE_FASTMODE 1
-#define LIBBSC_FEATURE_MULTITHREADING 2
-
 #define LIBBSC_HEADER_SIZE 28
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-int bsc_init(int features);
+int bsc_init(void);
 
 /* Compression supports LZP disabled (0, 0) or hash size 16/minimum length 128.
    Decompression retains support for legacy LZP parameters. */
 int bsc_compress(const unsigned char *input, unsigned char *output, int length,
-                 int lzpHashSize, int lzpMinLen, int blockSorter, int coder,
-                 int features);
+                 int lzpHashSize, int lzpMinLen);
 
-int bsc_store(const unsigned char *input, unsigned char *output, int length,
-              int features);
+int bsc_store(const unsigned char *input, unsigned char *output, int length);
 
 int bsc_block_info(const unsigned char *blockHeader, int headerSize,
-                   int *pBlockSize, int *pDataSize, int features);
+                   int *pBlockSize, int *pDataSize);
 
 int bsc_decompress(const unsigned char *input, int inputSize,
-                   unsigned char *output, int outputSize, int features);
+                   unsigned char *output, int outputSize);
 
 #ifdef __cplusplus
 }
@@ -242,10 +233,10 @@ void bsc_free(void *address);
 extern "C" {
 #endif
 
-int bsc_reverse_block(unsigned char *data_buffer, int length, int features);
+int bsc_reverse_block(unsigned char *data_buffer, int length);
 
-int bsc_reorder_reverse(unsigned char *data_buffer, int length, int record_size,
-                        int features);
+int bsc_reorder_reverse(unsigned char *data_buffer, int length,
+                        int record_size);
 
 #ifdef __cplusplus
 }

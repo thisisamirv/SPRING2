@@ -252,9 +252,7 @@ TEST_CASE("libbsc rejects unused LZP compression settings") {
            ", in-place ", inplace);
       CHECK(::bsc_compress(input.data(), inplace ? input.data() : output.data(),
                            static_cast<int>(input.size()), setting.at(0),
-                           setting.at(1), LIBBSC_BLOCKSORTER_BWT,
-                           LIBBSC_CODER_QLFC_STATIC,
-                           LIBBSC_FEATURE_FASTMODE) == LIBBSC_BAD_PARAMETER);
+                           setting.at(1)) == LIBBSC_BAD_PARAMETER);
     }
   }
 }

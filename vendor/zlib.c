@@ -605,9 +605,6 @@ static void find_table_bounds(table_bounds *bounds) {
   }
 }
 
-static const char inflate_copyright[] =
-    " inflate 1.2.8 Copyright 1995-2013 Mark Adler ";
-
 static int inflate_table(codetype type, const unsigned short FAR *lens,
                          unsigned codes, code FAR * FAR * table,
                          unsigned FAR *bits, unsigned short FAR *work) {
@@ -862,7 +859,6 @@ struct inflate_state {
   int last;
   int wrap;
 
-  int havedict;
   int flags;
 
   unsigned dmax;
@@ -895,15 +891,11 @@ struct inflate_state {
   unsigned short lens[320];
   unsigned short work[288];
   code codes[ENOUGH];
-  int sane;
-  int back;
-  unsigned was;
 };
 
 #ifndef ASMINF
 
 typedef struct {
-  struct inflate_state FAR *state;
   unsigned char FAR *out;
   unsigned char FAR *beg;
   unsigned char FAR *window;
@@ -983,30 +975,7 @@ static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
   if (copy->dist > op) {
     op = copy->dist - op;
     if (op > copy->whave) {
-      if (copy->state->sane) {
-        return 0;
-      }
-#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
-      if (len <= op - copy->whave) {
-        do {
-          *out++ = 0;
-        } while (--len);
-        copy->out = out;
-        return 2;
-      }
-      len -= op - copy->whave;
-      do {
-        *out++ = 0;
-      } while (--op > copy->whave);
-      if (op == 0) {
-        from = out - copy->dist;
-        do {
-          *out++ = *from++;
-        } while (--len);
-        copy->out = out;
-        return 2;
-      }
-#endif
+      return 0;
     }
     copy->op = op;
     copy->out = out;
@@ -1147,7 +1116,7 @@ static void inflate_fast(z_streamp strm, unsigned start) {
         Tracevv((stderr, "inflate:         distance %u\n", dist));
         {
           inflate_fast_copy copy_state = {
-              state, out, beg, window, len, dist, 0, wsize, whave, wnext,
+              out, beg, window, len, dist, 0, wsize, whave, wnext,
           };
           int copy_result = inflate_fast_copy_match(&copy_state);
           out = copy_state.out;
@@ -1155,9 +1124,6 @@ static void inflate_fast(z_streamp strm, unsigned start) {
             strm->msg = (z_const char *)"invalid distance too far back";
             state->mode = BAD;
             break;
-          }
-          if (copy_result == 2) {
-            continue;
           }
         }
       } else if ((op & 64U) == 0U) {
@@ -1285,21 +1251,15 @@ static int inflateResetKeep(z_streamp strm) {
     return Z_STREAM_ERROR;
   }
   state = (struct inflate_state FAR *)strm->state;
-  strm->total_in = strm->total_out = state->total = 0;
+  strm->total_out = state->total = 0;
   strm->msg = Z_NULL;
-  if (state->wrap) {
-    strm->adler = (unsigned)state->wrap & 1U;
-  }
   state->mode = HEAD;
   state->last = 0;
-  state->havedict = 0;
   state->flags = -1;
   state->dmax = 1U << (unsigned)MAX_WBITS;
   state->hold = 0;
   state->bits = 0;
   state->lencode = state->distcode = state->next = state->codes;
-  state->sane = 1;
-  state->back = -1;
   Tracev((stderr, "inflate: reset\n"));
   return Z_OK;
 }
@@ -1602,7 +1562,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     state->dmax = 1U << len;
     state->flags = 0;
     Tracev((stderr, "inflate:   zlib header ok\n"));
-    strm->adler = state->check = adler32(0L, Z_NULL, 0);
+    state->check = adler32(0L, Z_NULL, 0);
     state->mode = bit_buffer & 0x200U ? DICTID : TYPE;
     INITBITS();
     return INFLATE_STEP_CONTINUE;
@@ -1734,7 +1694,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       }
       INITBITS();
     }
-    strm->adler = state->check = crc32(0L, Z_NULL, 0);
+    state->check = crc32(0L, Z_NULL, 0);
     state->mode = TYPE;
     return INFLATE_STEP_CONTINUE;
   }
@@ -1769,20 +1729,13 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
   static int inflate_process_dictid(inflate_work * work) {
     WORK_NEEDBITS(32);
-    strm->adler = state->check = ZSWAP32(bit_buffer);
+    state->check = ZSWAP32(bit_buffer);
     INITBITS();
     state->mode = DICT;
     return INFLATE_STEP_CONTINUE;
   }
 
-  static int inflate_process_dictionary(inflate_work * work) {
-    if (state->havedict == 0) {
-      return INFLATE_STEP_NEED_DICT;
-    }
-    strm->adler = state->check = adler32(0L, Z_NULL, 0);
-    state->mode = TYPE;
-    return INFLATE_STEP_CONTINUE;
-  }
+  static int inflate_process_dictionary(void) { return INFLATE_STEP_NEED_DICT; }
 
   static int inflate_process_type(inflate_work * work) {
     if (flush == Z_BLOCK || flush == Z_TREES) {
@@ -1927,7 +1880,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     case DICTID:
       return inflate_process_dictid(work);
     case DICT:
-      return inflate_process_dictionary(work);
+      return inflate_process_dictionary();
     case TYPE:
       return inflate_process_type(work);
     case TYPEDO:
@@ -2063,13 +2016,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       RESTORE();
       inflate_fast(strm, out);
       LOAD();
-      if (state->mode == TYPE) {
-        state->back = -1;
-      }
       return INFLATE_STEP_CONTINUE;
     }
 
-    state->back = 0;
     for (;;) {
       here = state->lencode[BITS(state->lenbits)];
       if ((unsigned)here.bits <= bit_count) {
@@ -2089,10 +2038,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
         WORK_PULLBYTE();
       }
       DROPBITS(last_code.bits);
-      state->back += last_code.bits;
     }
     DROPBITS(here.bits);
-    state->back += here.bits;
     state->length = (unsigned)here.val;
     if ((int)here.op == 0) {
       Tracevv((stderr,
@@ -2105,7 +2052,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     }
     if (here.op & 32U) {
       Tracevv((stderr, "inflate:         end of block\n"));
-      state->back = -1;
       state->mode = TYPE;
       return INFLATE_STEP_CONTINUE;
     }
@@ -2124,10 +2070,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       WORK_NEEDBITS(state->extra);
       state->length += BITS(state->extra);
       DROPBITS(state->extra);
-      state->back += (int)state->extra;
     }
     Tracevv((stderr, "inflate:         length %u\n", state->length));
-    state->was = state->length;
     state->mode = DIST;
     return INFLATE_STEP_CONTINUE;
   }
@@ -2152,10 +2096,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
         WORK_PULLBYTE();
       }
       DROPBITS(last_code.bits);
-      state->back += last_code.bits;
     }
     DROPBITS(here.bits);
-    state->back += here.bits;
     if (here.op & 64U) {
       strm->msg = (z_const char *)"invalid distance code";
       state->mode = BAD;
@@ -2172,7 +2114,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       WORK_NEEDBITS(state->extra);
       state->offset += BITS(state->extra);
       DROPBITS(state->extra);
-      state->back += (int)state->extra;
     }
 #ifdef INFLATE_STRICT
     if (state->offset > state->dmax) {
@@ -2220,30 +2161,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     if (state->offset > copy) {
       copy = state->offset - copy;
       if (copy > state->whave) {
-        if (state->sane) {
-          strm->msg = (z_const char *)"invalid distance too far back";
-          state->mode = BAD;
-          return INFLATE_STEP_CONTINUE;
-        }
-#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
-        Trace((stderr, "inflate.c too far\n"));
-        copy -= state->whave;
-        if (copy > state->length) {
-          copy = state->length;
-        }
-        if (copy > left) {
-          copy = left;
-        }
-        left -= copy;
-        state->length -= copy;
-        do {
-          *put++ = 0;
-        } while (--copy);
-        if (state->length == 0) {
-          state->mode = LEN;
-        }
+        strm->msg = (z_const char *)"invalid distance too far back";
+        state->mode = BAD;
         return INFLATE_STEP_CONTINUE;
-#endif
       }
       if (copy > state->wnext) {
         copy -= state->wnext;
@@ -2279,7 +2199,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       strm->total_out += out;
       state->total += out;
       if (((unsigned)state->wrap & 4U) && out) {
-        strm->adler = state->check = UPDATE(state->check, put - out, out);
+        state->check = UPDATE(state->check, put - out, out);
       }
       out = left;
       if (((unsigned)state->wrap & 4U) &&
@@ -2473,17 +2393,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     }
     work.in -= strm->avail_in;
     work.out -= strm->avail_out;
-    strm->total_in += work.in;
     strm->total_out += work.out;
     state->total += work.out;
     if (((unsigned)state->wrap & 4U) && work.out) {
-      strm->adler = state->check =
-          UPDATE(state->check, strm->next_out - work.out, work.out);
+      state->check = UPDATE(state->check, strm->next_out - work.out, work.out);
     }
-    strm->data_type =
-        (int)(state->bits + (state->last ? 64U : 0U) +
-              (state->mode == TYPE ? 128U : 0U) +
-              (state->mode == LEN_ || state->mode == COPY_ ? 256U : 0U));
     if (((work.in == 0 && work.out == 0) || flush == Z_FINISH) &&
         work.ret == Z_OK) {
       work.ret = Z_BUF_ERROR;

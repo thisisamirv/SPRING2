@@ -23,8 +23,7 @@
 
 namespace spring {
 
-using boophf_t = pthash::single_phf<pthash::xxhash_64, pthash::range_bucketer,
-                                    pthash::compact>;
+using boophf_t = pthash::single_phf;
 
 class bbhashdict {
 public:
@@ -478,9 +477,6 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                     std::to_string(dict_index + 1) + " of " +
                     std::to_string(numdict) + ": Building MPHF for " +
                     format_uint_with_commas(current_dict.numkeys) + " keys...");
-    pthash::build_configuration config;
-    // pthash's internal builder is faster here when run serially
-    config.num_threads = 1;
     current_dict.bphf = std::make_unique<boophf_t>();
     SPRING_LOG_INFO("  Building MPHF...");
     // The pthash external-memory builder is designed for large key sets.
@@ -490,12 +486,13 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                               current_dict.numkeys >= kExternalMphfMinKeys;
     const auto mphf_build_start = std::chrono::steady_clock::now();
     if (use_external) {
+      pthash::build_configuration config;
       config.tmp_dir = mphf_tmp_dir;
       current_dict.bphf->build_in_external_memory(dictionary_keys_data,
                                                   current_dict.numkeys, config);
     } else {
       current_dict.bphf->build_in_internal_memory(dictionary_keys_data,
-                                                  current_dict.numkeys, config);
+                                                  current_dict.numkeys);
     }
     const auto mphf_build_end = std::chrono::steady_clock::now();
     current_dict.numkeys =
