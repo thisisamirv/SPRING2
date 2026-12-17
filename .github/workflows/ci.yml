@@ -638,13 +638,13 @@ jobs:
           cmd /c $testCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ========== Lint and Analysis Steps ==========
+      # ========== Static Analysis Steps ==========
 
-      - name: Run lint on Linux (non-Docker)
+      - name: Run clang-tidy on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true
-        run: python3 tools/dev/lint/lint.py --build-dir ${{ matrix.build_dir }}
+        run: python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
 
-      - name: Run lint on macOS
+      - name: Run clang-tidy on macOS
         if: success() && runner.os == 'macOS'
         shell: bash
         run: |
@@ -655,9 +655,9 @@ jobs:
             echo "clang-tidy not found after brew install llvm" >&2
             exit 1
           }
-          python3 tools/dev/lint/lint.py --build-dir ${{ matrix.build_dir }}
+          python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
 
-      - name: Run lint on Windows
+      - name: Run clang-tidy on Windows
         if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc'
         shell: powershell
         run: |
@@ -669,7 +669,7 @@ jobs:
             & $clangTidy --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          py -3 .\tools\dev\lint\lint.py --build-dir ${{ matrix.build_dir }}
+          py -3 .\tools\dev\lint\clang_tidy.py --build-dir ${{ matrix.build_dir }}
 
       - name: Run cppcheck on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true

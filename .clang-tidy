@@ -1,4 +1,4 @@
-# Check set is driven by tools/dev/lint/lint.py (-checks=...). This file only
+# Check set is driven by tools/dev/lint/clang_tidy.py (-checks=...). This file only
 # supplies CheckOptions so enabled checks stay usable for compression/systems code.
 CheckOptions:
   - key: readability-identifier-length.MinimumVariableNameLength

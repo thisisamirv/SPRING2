@@ -29,12 +29,12 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 
 ## Quality Control
 
-### Linting
+### Static Analysis
 
-We use `clang-format` and several custom lint scripts. The cross-platform lint entrypoint is:
+Format C++ code with `clang-format`. Run clang-tidy through the cross-platform driver:
 
 ```bash
-python tools/dev/lint/lint.py
+python tools/dev/lint/clang_tidy.py
 ```
 
 The cross-platform cppcheck entrypoint follows the same pattern:
@@ -57,7 +57,7 @@ python tools/dev/check_vendor_versions.py
 
 Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it does not track the vendored C++ trees, host binaries, or doctest.
 
-Run at least one build before linting so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
+Run at least one build before clang-tidy so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
 
 ### Compiler Cache (Faster Rebuilds)
 

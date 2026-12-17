@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Cross-platform lint driver for the SPRING2 repository."""
+"""Cross-platform clang-tidy driver for the SPRING2 repository."""
 
 from __future__ import annotations
 
@@ -801,7 +801,7 @@ def run_parallel_jobs(work_items: list[tuple[str, list[str]]], job_count: int) -
 def parse_args() -> argparse.Namespace:
     """Parse command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Cross-platform lint driver for the SPRING2 repository."
+        description="Cross-platform clang-tidy driver for the SPRING2 repository."
     )
     parser.add_argument(
         "--build-dir",
@@ -820,7 +820,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    """Run repository linting for the requested paths."""
+    """Run clang-tidy and Python syntax checks for the requested paths."""
     global BUILD_DIR, BUILD_COMPILE_COMMANDS
 
     args = parse_args()
@@ -883,7 +883,7 @@ def main() -> int:
         )
         compile_db_work.append(
             (
-                f"Linting compile-db file {file_path}.",
+                f"Running clang-tidy on compile-db file {file_path}.",
                 [
                     clang_tidy_bin,
                     *file_clang_tidy_args,
@@ -905,7 +905,7 @@ def main() -> int:
             driver_args = ["--driver-mode=gcc", "-std=gnu11", "-x", "c"]
         standalone_work.append(
             (
-                f"Linting standalone file {file_path}.",
+                f"Running clang-tidy on standalone file {file_path}.",
                 [
                     clang_tidy_bin,
                     *file_clang_tidy_args,
@@ -920,7 +920,7 @@ def main() -> int:
 
     python_work = [
         (
-            f"Linting python file {file_path}.",
+            f"Checking Python syntax in {file_path}.",
             [python_bin, "-m", "py_compile", str(file_path)],
         )
         for file_path in python_files
