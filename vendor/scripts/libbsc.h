@@ -27,7 +27,7 @@ See also the bsc and libbsc web site:
 
 --*/
 
-/* The LICENSE references below refer to LICENSE_libbsc. */
+/* License: ../LICENSE (libbsc). */
 
 #ifndef _LIBBSC_LIBBSC_H
 #define _LIBBSC_LIBBSC_H

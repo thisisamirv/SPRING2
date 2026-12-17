@@ -564,7 +564,7 @@ jobs:
         run: |
           for flag in -mbmi2 -mno-bmi2; do
             gcc -std=gnu99 -Werror=implicit-function-declaration "$flag" \
-              -fsyntax-only vendor/libdeflate.c
+              -fsyntax-only vendor/scripts/libdeflate.c
           done
 
       - name: Build on Linux and macOS (non-Docker)

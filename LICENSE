@@ -13,16 +13,6 @@ The primary source code resides in `src/`. This project also incorporates severa
 
 Except where modified for integration purposes, all vendored components remain subject to their respective upstream license terms.
 
-## Vendored third-party code
-
-* Cloudflare zlib — `vendor/LICENSE_zlib`
-* libbsc — `vendor/LICENSE_libbsc`
-* libdeflate — `vendor/LICENSE_libdeflate`
-* libsais — `vendor/LICENSE_libsais`
-* pthash — `vendor/LICENSE_pthash`
-* bits — `vendor/LICENSE_bits`
-* xxHash — `vendor/LICENSE_xxhash`
-
 ---
 
 ## SPRING Upstream License Text

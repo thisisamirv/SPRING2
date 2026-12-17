@@ -25,7 +25,7 @@ See also the bsc and libbsc web site:
 
 --*/
 
-/* The LICENSE reference below refers to LICENSE_libbsc. */
+/* License: ../LICENSE (libbsc). */
 
 
 static const unsigned char model_rank_state_table[32768] = {

@@ -21,7 +21,7 @@ Please see the file LICENSE for full copyright information.
 
 --*/
 
-/* The LICENSE reference below refers to LICENSE_libsais. */
+/* License: ../LICENSE (libsais). */
 
 /* SPRING2: serial BWT and reverse BWT only. */
 

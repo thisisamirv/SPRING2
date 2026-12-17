@@ -86,7 +86,7 @@ endif()
 # Application target.
 spring_enable_precompiled_headers_if_requested(spring2)
 
-# Spring headers live in src/, while vendor/ exposes bundled libraries such
+# Spring headers live in src/, while vendor/scripts/ exposes bundled libraries such
 # as libbsc, pthash, and the vendored libdeflate sources.
 target_include_directories(spring2 PRIVATE ${spring_app_include_dirs})
 spring_apply_common_target_settings(spring2)

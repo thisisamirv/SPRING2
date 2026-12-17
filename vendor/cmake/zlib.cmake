@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.15)
 project(spring_cloudflare_zlib C)
 # Pruned for SPRING2: gzip input, inflate, uncompress, and checksums.
-add_library(spring_cloudflare_zlib STATIC zlib.c)
-target_include_directories(spring_cloudflare_zlib PUBLIC .)
+add_library(spring_cloudflare_zlib STATIC scripts/zlib.c)
+target_include_directories(spring_cloudflare_zlib PUBLIC scripts)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(
         spring_cloudflare_zlib

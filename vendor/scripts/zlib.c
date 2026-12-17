@@ -49,7 +49,7 @@ typedef struct {
   unsigned short val;
 } code;
 
-#include "zlib_fixed_tables.inc"
+#include "../tables/zlib_fixed_tables.inc"
 
 #if !defined(__aarch64__) || !defined(__ARM_FEATURE_CRC32)
 #if !defined(NOBYFOUR) && defined(Z_U4)
@@ -58,7 +58,7 @@ typedef struct {
 #else
 #define TBLS 1
 #endif
-#include "zlib_crc_table.inc"
+#include "../tables/zlib_crc_table.inc"
 #endif
 
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)

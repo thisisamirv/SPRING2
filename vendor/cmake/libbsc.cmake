@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.15)
 project(libbsc C CXX)
-add_library(libbsc STATIC libbsc.cpp libsais.c)
+add_library(libbsc STATIC scripts/libbsc.cpp scripts/libsais.c)
 target_include_directories(
     libbsc
-    PUBLIC . ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/common
+    PUBLIC scripts ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/common
 )
 set_target_properties(libbsc PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set(SPRING_LIBBSC_FLAG_TEXT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}")
@@ -66,7 +66,10 @@ if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
             string(STRIP "${${flag_var}}" ${flag_var})
         endif()
     endforeach()
-    set_source_files_properties(libsais.c PROPERTIES COMPILE_OPTIONS "/Od")
+    set_source_files_properties(
+        scripts/libsais.c
+        PROPERTIES COMPILE_OPTIONS "/Od"
+    )
 endif()
 
 # Workaround for MSVC-frontend miscompilation of libbsc on Windows x64.

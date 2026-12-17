@@ -46,7 +46,7 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "src" / "preprocess",
     ROOT_DIR / "src" / "reorder",
     ROOT_DIR / "src" / "workflow",
-    ROOT_DIR / "vendor",
+    ROOT_DIR / "vendor" / "scripts",
 )
 TIDY_CHECKS = (
     # Enable everything except ecosystems we do not use.
@@ -66,9 +66,9 @@ VENDOR_TIDY_CHECKS = (
 )
 VENDOR_FILE_TIDY_EXCLUSIONS = {
     # zcfree must retain zlib's two-pointer allocator callback signature.
-    "vendor/zlib.c": ("bugprone-easily-swappable-parameters",),
+    "vendor/scripts/zlib.c": ("bugprone-easily-swappable-parameters",),
     # These public libbsc functions retain their established parameter types.
-    "vendor/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/scripts/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
 }
 
 

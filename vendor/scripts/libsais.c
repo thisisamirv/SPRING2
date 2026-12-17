@@ -20,7 +20,7 @@ longest common prefix array and burrows wheeler transform construction.
 Please see the file LICENSE for full copyright information.
 
 --*/
-/* The LICENSE reference below refers to LICENSE_libsais. */
+/* License: ../LICENSE (libsais). */
 
 #include <limits.h>
 #include <stddef.h>

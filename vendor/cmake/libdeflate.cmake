@@ -11,7 +11,7 @@ if(POLICY CMP0092)
 endif()
 set(VERSION_REGEX "#define LIBDEFLATE_VERSION_STRING[ \t]+\"([0-9\\.]+)\"")
 file(
-    STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/libdeflate.h
+    STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/scripts/libdeflate.h
     VERSION_STRING
     REGEX ${VERSION_REGEX}
 )
@@ -30,7 +30,7 @@ set(CMAKE_C_STANDARD 99)
 if(NOT MSVC)
     add_compile_options(-Wall)
 endif()
-add_library(libdeflate_static STATIC libdeflate.c libdeflate.h)
+add_library(libdeflate_static STATIC scripts/libdeflate.c scripts/libdeflate.h)
 add_library(libdeflate::libdeflate_static ALIAS libdeflate_static)
 if(WIN32 AND NOT MINGW)
     set(STATIC_LIB_NAME deflatestatic)
@@ -39,9 +39,9 @@ else()
 endif()
 set_target_properties(
     libdeflate_static
-    PROPERTIES OUTPUT_NAME ${STATIC_LIB_NAME} PUBLIC_HEADER libdeflate.h
+    PROPERTIES OUTPUT_NAME ${STATIC_LIB_NAME} PUBLIC_HEADER scripts/libdeflate.h
 )
 target_include_directories(
     libdeflate_static
-    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/scripts>
 )

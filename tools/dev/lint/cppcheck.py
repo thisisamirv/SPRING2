@@ -30,11 +30,11 @@ INCLUDE_DIRS = (
     ROOT_DIR / "src" / "reorder",
     ROOT_DIR / "src" / "workflow",
     ROOT_DIR / "tests" / "support",
-    ROOT_DIR / "vendor",
+    ROOT_DIR / "vendor" / "scripts",
     SYSTEM_STUB_INCLUDE_DIR,
 )
 
-# Match vendored build flags from cmake (see vendor/libbsc.cmake).
+# Match vendored build flags from cmake (see vendor/cmake/libbsc.cmake).
 DEFINES = ("LIBBSC_NO_UNALIGNED_ACCESS",)
 
 SUPPRESSIONS = (

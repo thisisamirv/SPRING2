@@ -83,7 +83,7 @@ set(spring_src_include_dirs
 set(spring_app_include_dirs ${include_dir} ${spring_src_include_dirs})
 set(spring_test_include_dirs
     ${include_dir}
-    ${vendor_dir}
+    ${vendor_dir}/scripts
     ${CMAKE_SOURCE_DIR}/tests/support
     ${spring_src_include_dirs}
 )

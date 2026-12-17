@@ -27,7 +27,7 @@ See also the bsc and libbsc web site:
 
 --*/
 
-/* The LICENSE references below refer to LICENSE_libbsc. */
+/* License: ../LICENSE (libbsc). */
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
@@ -2461,9 +2461,9 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-#include "libbsc_rank_state_table.inc"
+#include "../tables/libbsc_rank_state_table.inc"
 
-#include "libbsc_run_state_table.inc"
+#include "../tables/libbsc_run_state_table.inc"
 
 static INLINE int model_rank_state(const int contextRank4, const int contextRun,
                                    const int rankSizeHistory) {
