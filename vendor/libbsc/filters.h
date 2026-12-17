@@ -52,10 +52,11 @@ See also the bsc and libbsc web site:
 extern "C" {
 #endif
 
-LIBBSC_API int bsc_reverse_block(unsigned char *T, int n, int features);
+LIBBSC_API int bsc_reverse_block(unsigned char *data_buffer, int length,
+                                 int features);
 
-LIBBSC_API int bsc_reorder_reverse(unsigned char *T, int n, int recordSize,
-                                   int features);
+LIBBSC_API int bsc_reorder_reverse(unsigned char *data_buffer, int length,
+                                   int record_size, int features);
 
 #ifdef __cplusplus
 }

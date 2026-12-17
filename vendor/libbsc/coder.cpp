@@ -31,9 +31,13 @@ See also the bsc and libbsc web site:
 #include "libbsc.h"
 #include "platform.h"
 #include "qlfc.h"
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstring>
+#include <iterator>
 
-int bsc_coder_init(int features) {
+auto bsc_coder_init(int features) -> int {
   int result = LIBBSC_NO_ERROR;
 
   if (result == LIBBSC_NO_ERROR) {
@@ -43,60 +47,78 @@ int bsc_coder_init(int features) {
   return result;
 }
 
-static INLINE int bsc_coder_num_blocks(int n) {
-  struct entry {
+namespace {
+
+auto bsc_coder_num_blocks(int length) -> int {
+  struct Entry {
     int blocks;
     int threshold;
   };
 
-  static const struct entry break_points[] = {
-      {128, 128 * 128 * 65536}, {96, 96 * 96 * 65536}, {64, 64 * 64 * 65536},
-      {48, 48 * 48 * 65536},    {32, 32 * 32 * 65536}, {24, 24 * 24 * 65536},
-      {16, 16 * 16 * 65536},    {12, 12 * 12 * 65536}, {8, 8 * 8 * 65536},
-      {6, 6 * 6 * 65536},       {4, 4 * 4 * 65536},    {2, 2 * 2 * 65536},
+  static const std::array<Entry, 12> break_points = {
+      {
+          {.blocks = 128, .threshold = 128 * 128 * 65536},
+          {.blocks = 96, .threshold = 96 * 96 * 65536},
+          {.blocks = 64, .threshold = 64 * 64 * 65536},
+          {.blocks = 48, .threshold = 48 * 48 * 65536},
+          {.blocks = 32, .threshold = 32 * 32 * 65536},
+          {.blocks = 24, .threshold = 24 * 24 * 65536},
+          {.blocks = 16, .threshold = 16 * 16 * 65536},
+          {.blocks = 12, .threshold = 12 * 12 * 65536},
+          {.blocks = 8, .threshold = 8 * 8 * 65536},
+          {.blocks = 6, .threshold = 6 * 6 * 65536},
+          {.blocks = 4, .threshold = 4 * 4 * 65536},
+          {.blocks = 2, .threshold = 2 * 2 * 65536},
+      },
   };
 
-  for (int i = 0; i < sizeof(break_points) / sizeof(break_points[0]); i += 1) {
-    if (n >= break_points[i].threshold) {
-      return break_points[i].blocks;
+  for (const Entry &point : break_points) {
+    if (length >= point.threshold) {
+      return point.blocks;
     }
   }
 
   return 1;
 }
 
-int bsc_coder_encode_block(const unsigned char *input, unsigned char *output,
-                           int inputSize, int outputSize, int coder) {
+struct BlockSizes {
+  int input_size;
+  int output_size;
+};
+
+auto bsc_coder_encode_block(const unsigned char *input, unsigned char *output,
+                            BlockSizes sizes, int coder) -> int {
   if (coder == LIBBSC_CODER_QLFC_STATIC) {
-    return bsc_qlfc_static_encode_block(input, output, inputSize, outputSize);
+    return bsc_qlfc_static_encode_block(input, output, sizes.input_size,
+                                        sizes.output_size);
   }
 
   return LIBBSC_BAD_PARAMETER;
 }
 
-void bsc_coder_split_blocks(const unsigned char *input, int n, int nBlocks,
+void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
                             int *blockStart, int *blockSize) {
   int rankSize = 0;
-  for (int i = 1; i < n; i += 32) {
-    if (input[i] != input[i - 1]) {
+  for (int i = 1; i < length; i += 32) {
+    if (*std::next(input, i) != *std::next(input, i - 1)) {
       rankSize++;
     }
   }
 
   if (rankSize > nBlocks) {
-    int blockRankSize = rankSize / nBlocks;
+    int const blockRankSize = rankSize / nBlocks;
 
-    blockStart[0] = 0;
+    *blockStart = 0;
     rankSize = 0;
-    for (int id = 0, i = 1; i < n; i += 32) {
-      if (input[i] != input[i - 1]) {
+    for (int id = 0, i = 1; i < length; i += 32) {
+      if (*std::next(input, i) != *std::next(input, i - 1)) {
         rankSize++;
         if (rankSize == blockRankSize) {
           rankSize = 0;
 
-          blockSize[id] = i - blockStart[id];
+          *std::next(blockSize, id) = i - *std::next(blockStart, id);
           id++;
-          blockStart[id] = i;
+          *std::next(blockStart, id) = i;
 
           if (id == nBlocks - 1) {
             break;
@@ -104,56 +126,69 @@ void bsc_coder_split_blocks(const unsigned char *input, int n, int nBlocks,
         }
       }
     }
-    blockSize[nBlocks - 1] = n - blockStart[nBlocks - 1];
+    *std::next(blockSize, nBlocks - 1) =
+        length - *std::next(blockStart, nBlocks - 1);
   } else {
     for (int p = 0; p < nBlocks; ++p) {
-      blockStart[p] = (n / nBlocks) * p;
-      blockSize[p] = (p != nBlocks - 1) ? n / nBlocks
-                                        : n - ((n / nBlocks) * (nBlocks - 1));
+      *std::next(blockStart, p) = (length / nBlocks) * p;
+      *std::next(blockSize, p) =
+          (p != nBlocks - 1) ? length / nBlocks
+                             : length - ((length / nBlocks) * (nBlocks - 1));
     }
   }
 }
 
-int bsc_coder_compress_serial(const unsigned char *input, unsigned char *output,
-                              int n, int coder) {
-  if (bsc_coder_num_blocks(n) == 1) {
-    int result = bsc_coder_encode_block(input, output + 1, n, n - 1, coder);
+auto bsc_coder_compress_serial(const unsigned char *input,
+                               unsigned char *output, int length, int coder)
+    -> int {
+  if (bsc_coder_num_blocks(length) == 1) {
+    int result = bsc_coder_encode_block(
+        input, std::next(output, 1),
+        BlockSizes{.input_size = length, .output_size = length - 1}, coder);
     if (result >= LIBBSC_NO_ERROR) {
-      result = (output[0] = 1, result + 1);
+      *output = 1;
+      result += 1;
     }
 
     return result;
   }
 
-  int compressedStart[ALPHABET_SIZE];
-  int compressedSize[ALPHABET_SIZE];
+  std::array<int, ALPHABET_SIZE> compressedStart{};
+  std::array<int, ALPHABET_SIZE> compressedSize{};
 
-  int nBlocks = bsc_coder_num_blocks(n);
+  int const nBlocks = bsc_coder_num_blocks(length);
   int outputPtr = 1 + (8 * nBlocks);
 
-  bsc_coder_split_blocks(input, n, nBlocks, compressedStart, compressedSize);
+  bsc_coder_split_blocks(input, length, nBlocks, compressedStart.data(),
+                         compressedSize.data());
 
-  output[0] = nBlocks;
+  *output = static_cast<unsigned char>(nBlocks);
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
-    int inputStart = compressedStart[blockId];
-    int inputSize = compressedSize[blockId];
+    int const inputStart =
+        compressedStart.at(static_cast<std::size_t>(blockId));
+    int inputSize = compressedSize.at(static_cast<std::size_t>(blockId));
     int outputSize = inputSize;
-    if (outputSize > n - outputPtr) {
-      outputSize = n - outputPtr;
-    }
+    outputSize = std::min(outputSize, length - outputPtr);
 
-    int result = bsc_coder_encode_block(input + inputStart, output + outputPtr,
-                                        inputSize, outputSize, coder);
+    int result = bsc_coder_encode_block(
+        std::next(input, inputStart), std::next(output, outputPtr),
+        BlockSizes{.input_size = inputSize, .output_size = outputSize}, coder);
     if (result < LIBBSC_NO_ERROR) {
-      if (outputPtr + inputSize >= n) {
+      if (outputPtr + inputSize >= length) {
         return LIBBSC_NOT_COMPRESSIBLE;
       }
       result = inputSize;
-      std::memcpy(output + outputPtr, input + inputStart, inputSize);
+      std::memcpy(std::next(output, outputPtr), std::next(input, inputStart),
+                  static_cast<std::size_t>(inputSize));
     }
 
-    std::memcpy(output + 1 + (8 * blockId) + 0, &inputSize, sizeof(int));
-    std::memcpy(output + 1 + (8 * blockId) + 4, &result, sizeof(int));
+    const std::size_t table_offset =
+        1U + (8U * static_cast<std::size_t>(blockId));
+    std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(table_offset)),
+                &inputSize, sizeof(int));
+    std::memcpy(
+        std::next(output, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+        &result, sizeof(int));
 
     outputPtr += result;
   }
@@ -165,11 +200,11 @@ int bsc_coder_compress_serial(const unsigned char *input, unsigned char *output,
 
 int bsc_coder_compress_parallel(const unsigned char *input,
                                 unsigned char *output, int n, int coder) {
-  if (unsigned char *buffer =
-          (unsigned char *)bsc_malloc(n * sizeof(unsigned char))) {
-    int compressionResult[ALPHABET_SIZE];
-    int compressedStart[ALPHABET_SIZE];
-    int compressedSize[ALPHABET_SIZE];
+  if (unsigned char *buffer = static_cast<unsigned char *>(
+          bsc_malloc(static_cast<std::size_t>(n) * sizeof(unsigned char)))) {
+    std::array<int, ALPHABET_SIZE> compressionResult{};
+    std::array<int, ALPHABET_SIZE> compressedStart{};
+    std::array<int, ALPHABET_SIZE> compressedSize{};
 
     int nBlocks = bsc_coder_num_blocks(n);
     int result = LIBBSC_NO_ERROR;
@@ -178,7 +213,7 @@ int bsc_coder_compress_parallel(const unsigned char *input,
     if (numThreads > nBlocks)
       numThreads = nBlocks;
 
-    output[0] = nBlocks;
+    *output = static_cast<unsigned char>(nBlocks);
 #pragma omp parallel num_threads(numThreads) if (numThreads > 1)
     {
       if (omp_get_num_threads() == 1) {
@@ -186,45 +221,60 @@ int bsc_coder_compress_parallel(const unsigned char *input,
       } else {
 #pragma omp single
         {
-          bsc_coder_split_blocks(input, n, nBlocks, compressedStart,
-                                 compressedSize);
+          bsc_coder_split_blocks(input, n, nBlocks, compressedStart.data(),
+                                 compressedSize.data());
         }
 
 #pragma omp for ordered schedule(dynamic, 1)
         for (int blockId = 0; blockId < nBlocks; ++blockId) {
-          int blockStart = compressedStart[blockId];
-          int blockSize = compressedSize[blockId];
+          int blockStart =
+              compressedStart.at(static_cast<std::size_t>(blockId));
+          int blockSize = compressedSize.at(static_cast<std::size_t>(blockId));
           int outputPtr = 1 + 8 * nBlocks;
 
-          compressionResult[blockId] =
-              bsc_coder_encode_block(input + blockStart, buffer + blockStart,
-                                     blockSize, blockSize, coder);
-          if (compressionResult[blockId] < LIBBSC_NO_ERROR)
-            compressionResult[blockId] = blockSize;
+          compressionResult.at(static_cast<std::size_t>(blockId)) =
+              bsc_coder_encode_block(
+                  std::next(input, blockStart), std::next(buffer, blockStart),
+                  BlockSizes{.input_size = blockSize, .output_size = blockSize},
+                  coder);
+          if (compressionResult.at(static_cast<std::size_t>(blockId)) <
+              LIBBSC_NO_ERROR) {
+            compressionResult.at(static_cast<std::size_t>(blockId)) = blockSize;
+          }
 
-          std::memcpy(output + 1 + 8 * blockId + 0, &blockSize, sizeof(int));
-          std::memcpy(output + 1 + 8 * blockId + 4, &compressionResult[blockId],
-                      sizeof(int));
+          const std::size_t table_offset =
+              1U + 8U * static_cast<std::size_t>(blockId);
+          std::memcpy(
+              std::next(output, static_cast<std::ptrdiff_t>(table_offset)),
+              &blockSize, sizeof(int));
+          std::memcpy(
+              std::next(output, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+              &compressionResult.at(static_cast<std::size_t>(blockId)),
+              sizeof(int));
 
 #pragma omp ordered
           {
             for (int p = 0; p < blockId; ++p) {
-              outputPtr += compressionResult[p];
+              outputPtr += compressionResult.at(static_cast<std::size_t>(p));
             }
           }
 
-          if (outputPtr + compressionResult[blockId] < n) {
-            if (compressionResult[blockId] != blockSize) {
-              std::memcpy(output + outputPtr, buffer + blockStart,
-                          compressionResult[blockId]);
+          const int compressed_size =
+              compressionResult.at(static_cast<std::size_t>(blockId));
+          if (outputPtr + compressed_size < n) {
+            if (compressed_size != blockSize) {
+              std::memcpy(std::next(output, outputPtr),
+                          std::next(buffer, blockStart),
+                          static_cast<std::size_t>(compressed_size));
             } else {
-              std::memcpy(output + outputPtr, input + blockStart,
-                          compressionResult[blockId]);
+              std::memcpy(std::next(output, outputPtr),
+                          std::next(input, blockStart),
+                          static_cast<std::size_t>(compressed_size));
             }
           }
 
           if (blockId == nBlocks - 1) {
-            result = outputPtr + compressionResult[blockId];
+            result = outputPtr + compressed_size;
             if (result >= n)
               result = LIBBSC_NOT_COMPRESSIBLE;
           }
@@ -241,26 +291,33 @@ int bsc_coder_compress_parallel(const unsigned char *input,
 
 #endif
 
-int bsc_coder_compress(const unsigned char *input, unsigned char *output, int n,
-                       int coder, int features) {
+} // namespace
+
+auto bsc_coder_compress(const unsigned char *input, unsigned char *output,
+                        int length, int coder, int features) -> int {
   if (coder != LIBBSC_CODER_QLFC_STATIC) {
     return LIBBSC_BAD_PARAMETER;
   }
 
 #ifdef LIBBSC_OPENMP
 
-  if ((bsc_coder_num_blocks(n) != 1) &&
+  if ((bsc_coder_num_blocks(length) != 1) &&
       (features & LIBBSC_FEATURE_MULTITHREADING)) {
-    return bsc_coder_compress_parallel(input, output, n, coder);
+    return bsc_coder_compress_parallel(input, output, length, coder);
   }
 
 #endif
+#ifndef LIBBSC_OPENMP
+  (void)features;
+#endif
 
-  return bsc_coder_compress_serial(input, output, n, coder);
+  return bsc_coder_compress_serial(input, output, length, coder);
 }
 
-int bsc_coder_decode_block(const unsigned char *input, unsigned char *output,
-                           int coder) {
+namespace {
+
+auto bsc_coder_decode_block(const unsigned char *input, unsigned char *output,
+                            int coder) -> int {
   if (coder == LIBBSC_CODER_QLFC_STATIC) {
     return bsc_qlfc_static_decode_block(input, output);
   }
@@ -268,18 +325,20 @@ int bsc_coder_decode_block(const unsigned char *input, unsigned char *output,
   return LIBBSC_BAD_PARAMETER;
 }
 
-int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
-                         int coder, int features) {
+} // namespace
+
+auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
+                          int coder, int features) -> int {
   if (coder != LIBBSC_CODER_QLFC_STATIC) {
     return LIBBSC_BAD_PARAMETER;
   }
 
-  int nBlocks = input[0];
+  int const nBlocks = *input;
   if (nBlocks == 1) {
-    return bsc_coder_decode_block(input + 1, output, coder);
+    return bsc_coder_decode_block(std::next(input, 1), output, coder);
   }
 
-  int decompressionResult[ALPHABET_SIZE];
+  std::array<int, ALPHABET_SIZE> decompressionResult{};
 
 #ifdef LIBBSC_OPENMP
 
@@ -290,72 +349,114 @@ int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
   if ((numThreads > 1) && (features & LIBBSC_FEATURE_MULTITHREADING)) {
 #pragma omp parallel for schedule(dynamic, 1) num_threads(numThreads)
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      int inputPtr = 0;
+      std::size_t inputPtr = 0;
       int inputSize;
-      int outputPtr = 0;
+      std::size_t outputPtr = 0;
       int outputSize;
 
-      inputPtr += 1 + 8 * nBlocks;
+      inputPtr += 1U + 8U * static_cast<std::size_t>(nBlocks);
 
       for (int p = 0; p < blockId; ++p) {
-        std::memcpy(&inputSize, input + 1 + 8 * p + 4, sizeof(int));
-        std::memcpy(&outputSize, input + 1 + 8 * p + 0, sizeof(int));
+        const std::size_t table_offset = 1U + 8U * static_cast<std::size_t>(p);
+        std::memcpy(
+            &inputSize,
+            std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+            sizeof(int));
+        std::memcpy(&outputSize,
+                    std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
+                    sizeof(int));
 
-        inputPtr += inputSize;
-        outputPtr += outputSize;
+        inputPtr += static_cast<std::size_t>(inputSize);
+        outputPtr += static_cast<std::size_t>(outputSize);
       }
 
-      std::memcpy(&inputSize, input + 1 + 8 * blockId + 4, sizeof(int));
-      std::memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
+      const std::size_t table_offset =
+          1U + 8U * static_cast<std::size_t>(blockId);
+      std::memcpy(
+          &inputSize,
+          std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+          sizeof(int));
+      std::memcpy(&outputSize,
+                  std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
+                  sizeof(int));
 
       if (inputSize != outputSize) {
-        decompressionResult[blockId] =
-            bsc_coder_decode_block(input + inputPtr, output + outputPtr, coder);
+        decompressionResult.at(static_cast<std::size_t>(blockId)) =
+            bsc_coder_decode_block(
+                std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
+                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
+                coder);
       } else {
-        decompressionResult[blockId] = inputSize;
-        std::memcpy(output + outputPtr, input + inputPtr, inputSize);
+        decompressionResult.at(static_cast<std::size_t>(blockId)) = inputSize;
+        std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
+                    std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
+                    static_cast<std::size_t>(inputSize));
       }
     }
   } else
 
 #endif
+#ifndef LIBBSC_OPENMP
+    (void)features;
+#endif
 
   {
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      int inputPtr = 0;
+      std::size_t inputPtr = 0;
       int inputSize = 0;
-      int outputPtr = 0;
+      std::size_t outputPtr = 0;
       int outputSize = 0;
 
-      inputPtr += 1 + (8 * nBlocks);
+      inputPtr += 1U + (8U * static_cast<std::size_t>(nBlocks));
 
       for (int p = 0; p < blockId; ++p) {
-        std::memcpy(&inputSize, input + 1 + (8 * p) + 4, sizeof(int));
-        std::memcpy(&outputSize, input + 1 + (8 * p) + 0, sizeof(int));
+        const std::size_t table_offset =
+            1U + (8U * static_cast<std::size_t>(p));
+        std::memcpy(
+            &inputSize,
+            std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+            sizeof(int));
+        std::memcpy(&outputSize,
+                    std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
+                    sizeof(int));
 
-        inputPtr += inputSize;
-        outputPtr += outputSize;
+        inputPtr += static_cast<std::size_t>(inputSize);
+        outputPtr += static_cast<std::size_t>(outputSize);
       }
 
-      std::memcpy(&inputSize, input + 1 + (8 * blockId) + 4, sizeof(int));
-      std::memcpy(&outputSize, input + 1 + (8 * blockId) + 0, sizeof(int));
+      const std::size_t table_offset =
+          1U + (8U * static_cast<std::size_t>(blockId));
+      std::memcpy(
+          &inputSize,
+          std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+          sizeof(int));
+      std::memcpy(&outputSize,
+                  std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
+                  sizeof(int));
 
       if (inputSize != outputSize) {
-        decompressionResult[blockId] =
-            bsc_coder_decode_block(input + inputPtr, output + outputPtr, coder);
+        decompressionResult.at(static_cast<std::size_t>(blockId)) =
+            bsc_coder_decode_block(
+                std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
+                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
+                coder);
       } else {
-        decompressionResult[blockId] = inputSize;
-        std::memcpy(output + outputPtr, input + inputPtr, inputSize);
+        decompressionResult.at(static_cast<std::size_t>(blockId)) = inputSize;
+        std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
+                    std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
+                    static_cast<std::size_t>(inputSize));
       }
     }
   }
 
-  int dataSize = 0, result = LIBBSC_NO_ERROR;
+  int dataSize = 0;
+  int result = LIBBSC_NO_ERROR;
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
-    if (decompressionResult[blockId] < LIBBSC_NO_ERROR) {
-      result = decompressionResult[blockId];
+    if (decompressionResult.at(static_cast<std::size_t>(blockId)) <
+        LIBBSC_NO_ERROR) {
+      result = decompressionResult.at(static_cast<std::size_t>(blockId));
     }
-    dataSize += decompressionResult[blockId];
+    dataSize += decompressionResult.at(static_cast<std::size_t>(blockId));
   }
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;

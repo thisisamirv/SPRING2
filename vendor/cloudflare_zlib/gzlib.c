@@ -2,6 +2,7 @@
 #include "gzguts.h"
 #include "zconf.h"
 #include "zlib.h"
+#include "zutil.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,11 +144,7 @@ static gzFile gz_open(const void *path, int fd, const char *mode) {
     free(state);
     return 0;
   }
-#if !defined(NO_snprintf) && !defined(NO_vsnprintf)
-  (void)snprintf(state->path, len + 1, "%s", (const char *)path);
-#else
-  strcpy(state->path, path);
-#endif
+  zmemcpy((Bytef *)state->path, (const Bytef *)path, len + 1);
 
   oflag =
 #ifdef O_LARGEFILE
@@ -274,14 +271,14 @@ void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
     state->err = Z_MEM_ERROR;
     return;
   }
-#if !defined(NO_snprintf) && !defined(NO_vsnprintf)
-  (void)snprintf(state->msg, strlen(state->path) + strlen(msg) + 3, "%s%s%s",
-                 state->path, ": ", msg);
-#else
-  strcpy(state->msg, state->path);
-  strcat(state->msg, ": ");
-  strcat(state->msg, msg);
-#endif
+  {
+    size_t path_len = strlen(state->path);
+    size_t msg_len = strlen(msg);
+    zmemcpy((Bytef *)state->msg, (const Bytef *)state->path, path_len);
+    zmemcpy((Bytef *)state->msg + path_len, (const Bytef *)": ", 2);
+    zmemcpy((Bytef *)state->msg + path_len + 2, (const Bytef *)msg,
+            msg_len + 1);
+  }
 }
 
 #ifndef INT_MAX

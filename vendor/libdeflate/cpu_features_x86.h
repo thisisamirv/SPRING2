@@ -48,14 +48,11 @@
 #if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
 
 #define X86_CPU_FEATURES_KNOWN (1U << 31U)
-extern volatile u32 libdeflate_x86_cpu_features;
-
+u32 libdeflate_get_x86_cpu_features(void);
 void libdeflate_init_x86_cpu_features(void);
 
 static inline u32 get_x86_cpu_features(void) {
-  if (libdeflate_x86_cpu_features == 0)
-    libdeflate_init_x86_cpu_features();
-  return libdeflate_x86_cpu_features;
+  return libdeflate_get_x86_cpu_features();
 }
 
 #include <immintrin.h>

@@ -118,16 +118,28 @@ static void build_tree(deflate_state *stream_state, tree_desc *desc);
 static void scan_tree(deflate_state *stream_state, ct_data *tree, int max_code);
 static void send_tree(deflate_state *stream_state, ct_data *tree, int max_code);
 static int build_bl_tree(deflate_state *stream_state);
-static void send_all_trees(deflate_state *stream_state, int lcodes, int dcodes,
-                           int blcodes);
+typedef struct {
+  int lcodes;
+  int dcodes;
+  int blcodes;
+} tree_counts;
+static void send_all_trees(deflate_state *stream_state, tree_counts counts);
 static void compress_block(deflate_state *stream_state, const ct_data *ltree,
                            const ct_data *dtree);
 static int detect_data_type(deflate_state *stream_state);
-static unsigned bi_reverse(unsigned code, int length);
+typedef struct {
+  unsigned code;
+  int length;
+} reverse_args;
+static unsigned bi_reverse(reverse_args args);
 static void bi_windup(deflate_state *stream_state);
 static void bi_flush(deflate_state *stream_state);
-static void copy_block(deflate_state *stream_state, uint8_t *buf, unsigned len,
-                       int header);
+typedef struct {
+  unsigned len;
+  int header;
+} block_copy_args;
+static void copy_block(deflate_state *stream_state, uint8_t *buf,
+                       block_copy_args args);
 
 #ifdef GEN_TREES_H
 static void gen_trees_header OF(void);
@@ -229,7 +241,8 @@ static void tr_static_init() {
 
   for (n_count = 0; n_count < D_CODES; n_count++) {
     static_dtree[n_count].Len = 5;
-    static_dtree[n_count].Code = bi_reverse((unsigned)n_count, 5);
+    static_dtree[n_count].Code =
+        bi_reverse((reverse_args){(unsigned)n_count, 5});
   }
   static_init_done = 1;
 
@@ -486,7 +499,7 @@ static void gen_codes(ct_data *tree, int max_code, const uint16_t *bl_count)
       continue;
     }
 
-    tree[n_count].Code = bi_reverse(next_code[len]++, len);
+    tree[n_count].Code = bi_reverse((reverse_args){next_code[len]++, len});
 
     Tracecv(tree != static_ltree,
             (stderr, "\nn %3d %c l %2d c %4x (%x) ", n_count,
@@ -688,27 +701,28 @@ static int build_bl_tree(deflate_state *stream_state) {
   return max_blindex;
 }
 
-static void send_all_trees(deflate_state *stream_state, int lcodes, int dcodes,
-                           int blcodes) {
+static void send_all_trees(deflate_state *stream_state, tree_counts counts) {
   int rank = 0;
 
-  Assert(lcodes >= 257 && dcodes >= 1 && blcodes >= 4, "not enough codes");
-  Assert(lcodes <= L_CODES && dcodes <= D_CODES && blcodes <= BL_CODES,
+  Assert(counts.lcodes >= 257 && counts.dcodes >= 1 && counts.blcodes >= 4,
+         "not enough codes");
+  Assert(counts.lcodes <= L_CODES && counts.dcodes <= D_CODES &&
+             counts.blcodes <= BL_CODES,
          "too many codes");
   Tracev((stderr, "\nbl counts: "));
-  send_bits(stream_state, lcodes - (LITERALS + 1), 5);
-  send_bits(stream_state, dcodes - 1, 5);
-  send_bits(stream_state, blcodes - 4, 4);
-  for (rank = 0; rank < blcodes; rank++) {
+  send_bits(stream_state, counts.lcodes - (LITERALS + 1), 5);
+  send_bits(stream_state, counts.dcodes - 1, 5);
+  send_bits(stream_state, counts.blcodes - 4, 4);
+  for (rank = 0; rank < counts.blcodes; rank++) {
     Tracev((stderr, "\nbl code %2d ", bl_order[rank]));
     send_bits(stream_state, stream_state->bl_tree[bl_order[rank]].Len, 3);
   }
   Tracev((stderr, "\nbl tree: sent %" PRId64, stream_state->bits_sent));
 
-  send_tree(stream_state, stream_state->dyn_ltree, lcodes - 1);
+  send_tree(stream_state, stream_state->dyn_ltree, counts.lcodes - 1);
   Tracev((stderr, "\nlit tree: sent %" PRId64, stream_state->bits_sent));
 
-  send_tree(stream_state, stream_state->dyn_dtree, dcodes - 1);
+  send_tree(stream_state, stream_state->dyn_dtree, counts.dcodes - 1);
   Tracev((stderr, "\ndist tree: sent %" PRId64, stream_state->bits_sent));
 }
 
@@ -722,7 +736,7 @@ void ZLIB_INTERNAL _tr_stored_block(deflate_state *stream_state, uint8_t *buf,
       (stream_state->compressed_len + 3U + 7U) & (uint64_t)~7LU;
   stream_state->compressed_len += (stored_len + 4U) << 3U;
 #endif
-  copy_block(stream_state, buf, (unsigned)stored_len, 1);
+  copy_block(stream_state, buf, (block_copy_args){(unsigned)stored_len, 1});
 }
 
 void ZLIB_INTERNAL _tr_flush_bits(deflate_state *stream_state) {
@@ -801,8 +815,11 @@ if (stored_len + 4 <= opt_lenb && buf != 0) {
 #endif
   } else {
     send_bits(stream_state, ((unsigned)DYN_TREES << 1U) + (unsigned)last, 3U);
-    send_all_trees(stream_state, stream_state->l_desc.max_code + 1,
-                   stream_state->d_desc.max_code + 1, max_blindex + 1);
+    {
+      tree_counts counts = {stream_state->l_desc.max_code + 1,
+                            stream_state->d_desc.max_code + 1, max_blindex + 1,};
+      send_all_trees(stream_state, counts);
+    }
     compress_block(stream_state, (const ct_data *)stream_state->dyn_ltree,
                    (const ct_data *)stream_state->dyn_dtree);
 #ifdef ZLIB_DEBUG
@@ -824,10 +841,11 @@ if (stored_len + 4 <= opt_lenb && buf != 0) {
           stream_state->compressed_len - 7 * last));
 }
 
-int ZLIB_INTERNAL _tr_tally(deflate_state *stream_state, unsigned dist,
-                            unsigned lc)
+int ZLIB_INTERNAL _tr_tally(deflate_state *stream_state, tally_args tally)
 
 {
+  unsigned dist = tally.dist;
+  unsigned lc = tally.lc;
   stream_state->sym_buf[stream_state->sym_next++] = (uint16_t)dist;
   stream_state->sym_buf[stream_state->sym_next++] = (uint16_t)dist >> 8U;
   stream_state->sym_buf[stream_state->sym_next++] = (uint8_t)lc;
@@ -1028,9 +1046,11 @@ static int detect_data_type(deflate_state *stream_state) {
   return Z_BINARY;
 }
 
-static unsigned bi_reverse(unsigned code, int len)
+static unsigned bi_reverse(reverse_args args)
 
 {
+  unsigned code = args.code;
+  int len = args.length;
   unsigned res = 0;
   do {
     res |= code & 1U;
@@ -1070,11 +1090,12 @@ static void bi_windup(deflate_state *stream_state) {
 #endif
 }
 
-static void copy_block(deflate_state *stream_state, uint8_t *buf, unsigned len,
-                       int header) {
+static void copy_block(deflate_state *stream_state, uint8_t *buf,
+                       block_copy_args args) {
+  unsigned len = args.len;
   bi_windup(stream_state);
 
-  if (header) {
+  if (args.header) {
     put_short(stream_state, (uint16_t)len);
     put_short(stream_state, (uint16_t)~len);
 #ifdef ZLIB_DEBUG

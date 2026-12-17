@@ -14,6 +14,68 @@ enum {
 
 enum { MAX_LITERAL_CODES = 256 + 1 };
 
+typedef struct {
+  unsigned short *count;
+  unsigned root;
+  unsigned min;
+  unsigned max;
+} table_bounds;
+
+typedef struct {
+  const unsigned short FAR *lens;
+  unsigned codes;
+  unsigned short *count;
+} code_length_args;
+
+typedef struct {
+  const unsigned short FAR *lens;
+  unsigned codes;
+  unsigned short *work;
+  unsigned short *offs;
+} sort_symbol_args;
+
+static void count_code_lengths(code_length_args args) {
+  unsigned len = 0;
+  unsigned sym = 0;
+  for (len = 0; len <= MAXBITS; len++) {
+    args.count[len] = 0;
+  }
+  for (sym = 0; sym < args.codes; sym++) {
+    args.count[args.lens[sym]]++;
+  }
+}
+
+static void sort_symbols(sort_symbol_args args) {
+  unsigned sym = 0;
+  for (sym = 0; sym < args.codes; sym++) {
+    if (args.lens[sym] != 0) {
+      args.work[args.offs[args.lens[sym]]++] = (unsigned short)sym;
+    }
+  }
+}
+
+static void find_table_bounds(table_bounds *bounds) {
+  for (bounds->max = MAXBITS; bounds->max >= 1; bounds->max--) {
+    if (bounds->count[bounds->max] != 0) {
+      break;
+    }
+  }
+  if (bounds->root > bounds->max) {
+    bounds->root = bounds->max;
+  }
+  if (bounds->max == 0) {
+    return;
+  }
+  for (bounds->min = 1; bounds->min < bounds->max; bounds->min++) {
+    if (bounds->count[bounds->min] != 0) {
+      break;
+    }
+  }
+  if (bounds->root < bounds->min) {
+    bounds->root = bounds->min;
+  }
+}
+
 static const char inflate_copyright[] =
     " inflate 1.2.8 Copyright 1995-2013 Mark Adler ";
 
@@ -63,21 +125,14 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
       23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 64, 64,
   };
 
-  for (len = 0; len <= MAXBITS; len++) {
-    count[len] = 0;
-  }
-  for (sym = 0; sym < codes; sym++) {
-    count[lens[sym]]++;
-  }
+  count_code_lengths((code_length_args){lens, codes, count});
 
-  root = *bits;
-  for (max = MAXBITS; max >= 1; max--) {
-    if (count[max] != 0) {
-      break;
-    }
-  }
-  if (root > max) {
-    root = max;
+  {
+    table_bounds bounds = {count, *bits, 0, 0};
+    find_table_bounds(&bounds);
+    root = bounds.root;
+    min = bounds.min;
+    max = bounds.max;
   }
   if (max == 0) {
     here.op = (unsigned char)64;
@@ -88,15 +143,6 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
     *bits = 1;
     return 0;
   }
-  for (min = 1; min < max; min++) {
-    if (count[min] != 0) {
-      break;
-    }
-  }
-  if (root < min) {
-    root = min;
-  }
-
   left = 1;
   for (len = 1; len <= MAXBITS; len++) {
     left *= 2;
@@ -114,11 +160,7 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
     offs[len + 1] = offs[len] + count[len];
   }
 
-  for (sym = 0; sym < codes; sym++) {
-    if (lens[sym] != 0) {
-      work[offs[lens[sym]]++] = (unsigned short)sym;
-    }
-  }
+  sort_symbols((sort_symbol_args){lens, codes, work, offs});
 
   switch (type) {
   case CODES:

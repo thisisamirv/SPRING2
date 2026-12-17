@@ -28,44 +28,63 @@ See also the bsc and libbsc web site:
 
 #include "qlfc_model.h"
 #include "libbsc.h"
-#include "platform.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <span>
 
-QlfcStatisticalModel1 g_QlfcStatisticalModel1;
+namespace {
 
-void bsc_qlfc_memset(void *dst, int size, short v) {
-  for (int i = 0; i < size / 2; ++i) {
-    ((short *)dst)[i] = v;
+auto static_model() -> QlfcStatisticalModel1 & {
+  static QlfcStatisticalModel1 model;
+  return model;
+}
+
+void fill_short_pattern(std::span<std::byte> destination, short value) {
+  const auto pattern = std::as_bytes(std::span<const short>(&value, 1));
+  for (std::size_t offset = 0; offset + pattern.size() <= destination.size();
+       offset += pattern.size()) {
+    std::ranges::copy(pattern,
+                      destination.subspan(offset, pattern.size()).begin());
   }
 }
 
-int bsc_qlfc_init_static_model() {
-  for (int mixer = 0; mixer < ALPHABET_SIZE; ++mixer) {
-    g_QlfcStatisticalModel1.mixerOfRank[mixer].Init();
-    g_QlfcStatisticalModel1.mixerOfRankEscape[mixer].Init();
-    g_QlfcStatisticalModel1.mixerOfRun[mixer].Init();
+} // namespace
+
+auto bsc_qlfc_init_static_model() -> int {
+  auto &model = static_model();
+  for (auto &mixer : model.mixerOfRank) {
+    mixer.Init();
   }
-  for (int bit = 0; bit < 8; ++bit) {
-    g_QlfcStatisticalModel1.mixerOfRankMantissa[bit].Init();
-    for (int context = 0; context < 8; ++context) {
-      g_QlfcStatisticalModel1.mixerOfRankExponent[context][bit].Init();
+  for (auto &mixer : model.mixerOfRankEscape) {
+    mixer.Init();
+  }
+  for (auto &mixer : model.mixerOfRun) {
+    mixer.Init();
+  }
+  for (auto &mixer : model.mixerOfRankMantissa) {
+    mixer.Init();
+  }
+  for (auto &context_row : model.mixerOfRankExponent) {
+    for (auto &context : context_row) {
+      context.Init();
     }
   }
-  for (int bit = 0; bit < 32; ++bit) {
-    g_QlfcStatisticalModel1.mixerOfRunMantissa[bit].Init();
-    for (int context = 0; context < 32; ++context) {
-      g_QlfcStatisticalModel1.mixerOfRunExponent[context][bit].Init();
+  for (auto &mixer : model.mixerOfRunMantissa) {
+    mixer.Init();
+  }
+  for (auto &context_row : model.mixerOfRunExponent) {
+    for (auto &context : context_row) {
+      context.Init();
     }
   }
 
-  bsc_qlfc_memset(&g_QlfcStatisticalModel1.Rank,
-                  sizeof(g_QlfcStatisticalModel1.Rank), 2048);
-  bsc_qlfc_memset(&g_QlfcStatisticalModel1.Run,
-                  sizeof(g_QlfcStatisticalModel1.Run), 2048);
+  fill_short_pattern(std::as_writable_bytes(std::span(&model.Rank, 1)), 2048);
+  fill_short_pattern(std::as_writable_bytes(std::span(&model.Run, 1)), 2048);
 
   return LIBBSC_NO_ERROR;
 }
 
 void bsc_qlfc_init_model(QlfcStatisticalModel1 *model) {
-  std::memcpy(model, &g_QlfcStatisticalModel1, sizeof(QlfcStatisticalModel1));
+  std::memcpy(model, &static_model(), sizeof(QlfcStatisticalModel1));
 }

@@ -36,15 +36,21 @@ See also the bsc and libbsc web site:
 #include "libbsc/filters.h"
 #include "libbsc/libbsc.h"
 #include "libbsc/platform.h"
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 
-namespace spring {
-namespace bsc {
+namespace spring::bsc {
 namespace {
 
 #pragma pack(push, 1)
@@ -58,218 +64,219 @@ struct BSC_BLOCK_HEADER {
 #define BSC_FTELL ftell
 #define BSC_FILEOFFSET long
 
-struct FileCloser {
-  FILE *f = nullptr;
-  explicit FileCloser(FILE *fp) : f(fp) {}
-  ~FileCloser() {
-    if (f != nullptr) {
-      fclose(f);
-    }
-  }
-  FileCloser(const FileCloser &) = delete;
-  FileCloser &operator=(const FileCloser &) = delete;
-};
-
-int paramFeatures() {
-  return LIBBSC_FEATURE_FASTMODE | LIBBSC_FEATURE_MULTITHREADING;
+auto paramFeatures() -> int {
+  return static_cast<int>(static_cast<unsigned>(LIBBSC_FEATURE_FASTMODE) |
+                          static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING));
 }
 
-void write_str_array(unsigned char *buf, int bsize, std::string *str_array,
-                     uint32_t size_str_array, uint32_t *str_lengths,
-                     uint32_t &pos_in_str_array, uint32_t &pos_in_current_str) {
-  int bytes_read = 0;
-  while (true) {
-    if (bytes_read == bsize) {
+struct BSC_BLOCK {
+  signed char recordSize = 0;
+  signed char sortingContexts = 0;
+  int blockSize = 0;
+  int dataSize = 0;
+};
+
+auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
+                int &bufferSize,
+                std::unique_ptr<unsigned char, decltype(&bsc_free)> &buffer)
+    -> BSC_BLOCK {
+  BSC_BLOCK block;
+  if ((feof(input) != 0) || (BSC_FTELL(input) == fileSize)) {
+    return block;
+  }
+
+  BSC_BLOCK_HEADER header = {.recordSize = 0, .sortingContexts = 0};
+  if (fread(&header, sizeof(BSC_BLOCK_HEADER), 1, input) != 1) {
+    std::cerr << "\nUnexpected end of file: " << infile << "!\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  block.recordSize = header.recordSize;
+  if (block.recordSize < 1) {
+    std::cerr << "\nThis is not bsc archive or invalid compression method!\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  block.sortingContexts = header.sortingContexts;
+  if ((block.sortingContexts != LIBBSC_CONTEXTS_FOLLOWING) &&
+      (block.sortingContexts != LIBBSC_CONTEXTS_PRECEDING)) {
+    std::cerr << "\nThis is not bsc archive or invalid compression method!\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  std::array<unsigned char, LIBBSC_HEADER_SIZE> bscBlockHeader{};
+  if (fread(bscBlockHeader.data(), LIBBSC_HEADER_SIZE, 1, input) != 1) {
+    std::cerr << "\nUnexpected end of file: " << infile << "!\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  if (bsc_block_info(bscBlockHeader.data(), LIBBSC_HEADER_SIZE,
+                     &block.blockSize, &block.dataSize,
+                     paramFeatures()) != LIBBSC_NO_ERROR) {
+    std::cerr << "\nThis is not bsc archive or invalid compression method!\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  if ((block.blockSize > bufferSize) || (block.dataSize > bufferSize)) {
+    bufferSize = std::max({bufferSize, block.blockSize, block.dataSize});
+    buffer.reset(static_cast<unsigned char *>(bsc_malloc(bufferSize)));
+  }
+
+  if (buffer == nullptr) {
+    std::cerr << "\nNot enough memory! Please check README file for more "
+                 "information.\n";
+    throw std::runtime_error("BSC error.");
+  }
+
+  memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
+  if (fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
+            block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
+    std::cerr << "\nUnexpected end of file: " << infile << "!\n";
+    throw std::runtime_error("BSC error.");
+  }
+  return block;
+}
+
+void decompress_block(const BSC_BLOCK &block, unsigned char *buffer) {
+  int result = bsc_decompress(buffer, block.blockSize, buffer, block.dataSize,
+                              paramFeatures());
+  if (result < LIBBSC_NO_ERROR) {
+    switch (result) {
+    case LIBBSC_DATA_CORRUPT:
+      std::cerr << "\nThe compressed data is corrupted!\n";
       break;
+    case LIBBSC_NOT_ENOUGH_MEMORY:
+      std::cerr << "\nNot enough memory! Please check README file for "
+                   "more information.\n";
+      break;
+    default:
+      std::cerr << "\nInternal program error, please contact the author!\n";
     }
-    if (pos_in_current_str == str_lengths[pos_in_str_array]) {
-      pos_in_str_array++;
-      pos_in_current_str = 0;
-      if (pos_in_str_array >= size_str_array && bytes_read < bsize) {
+    throw std::runtime_error("BSC error.");
+  }
+
+  if (block.sortingContexts == LIBBSC_CONTEXTS_PRECEDING) {
+    result = bsc_reverse_block(buffer, block.dataSize, paramFeatures());
+    if (result != LIBBSC_NO_ERROR) {
+      std::cerr << "\nInternal program error, please contact the author!\n";
+      throw std::runtime_error("BSC error.");
+    }
+  }
+
+  if (block.recordSize > 1) {
+    result = bsc_reorder_reverse(buffer, block.dataSize, block.recordSize,
+                                 paramFeatures());
+    if (result != LIBBSC_NO_ERROR) {
+      switch (result) {
+      case LIBBSC_NOT_ENOUGH_MEMORY:
+        std::cerr << "\nNot enough memory! Please check README file for "
+                     "more information.\n";
+        break;
+      default:
+        std::cerr << "\nInternal program error, please contact the author!\n";
+      }
+      throw std::runtime_error("BSC error.");
+    }
+  }
+}
+
+void write_str_array(std::span<const unsigned char> input,
+                     std::span<std::string> strings,
+                     std::span<const uint32_t> lengths,
+                     std::size_t &string_index, std::size_t &string_offset) {
+  std::size_t bytes_read = 0;
+  while (bytes_read < input.size()) {
+    while (string_index < lengths.size() &&
+           string_offset ==
+               *std::next(lengths.begin(),
+                          static_cast<std::ptrdiff_t>(string_index))) {
+      ++string_index;
+      string_offset = 0;
+      if (string_index >= strings.size() && bytes_read < input.size()) {
         throw std::runtime_error(
             "BSC decompression error - string array not large enough.");
       }
-      str_array[pos_in_str_array].resize(str_lengths[pos_in_str_array]);
     }
 
-    if (str_lengths[pos_in_str_array] - pos_in_current_str <=
-        (uint32_t)(bsize - bytes_read)) {
-      memcpy(&str_array[pos_in_str_array][pos_in_current_str], buf + bytes_read,
-             str_lengths[pos_in_str_array] - pos_in_current_str);
-      bytes_read += str_lengths[pos_in_str_array] - pos_in_current_str;
-      pos_in_current_str = str_lengths[pos_in_str_array];
-    } else {
-      memcpy(&str_array[pos_in_str_array][pos_in_current_str], buf + bytes_read,
-             bsize - bytes_read);
-      pos_in_current_str += bsize - bytes_read;
-      bytes_read = bsize;
+    if (string_index >= strings.size()) {
+      throw std::runtime_error(
+          "BSC decompression error - string array not large enough.");
     }
+
+    const std::size_t string_length =
+        *std::next(lengths.begin(), static_cast<std::ptrdiff_t>(string_index));
+    std::string &current_string =
+        *std::next(strings.begin(), static_cast<std::ptrdiff_t>(string_index));
+    current_string.resize(string_length);
+
+    const std::size_t bytes_to_copy =
+        std::min(string_length - string_offset, input.size() - bytes_read);
+    std::copy_n(
+        std::next(input.begin(), static_cast<std::ptrdiff_t>(bytes_read)),
+        bytes_to_copy,
+        std::next(current_string.begin(),
+                  static_cast<std::ptrdiff_t>(string_offset)));
+    bytes_read += bytes_to_copy;
+    string_offset += bytes_to_copy;
   }
 }
 
-void Decompression(const char *infile, std::string *str_array,
-                   uint32_t size_str_array, uint32_t *str_lengths) {
-  uint32_t pos_in_str_array = 0;
-  uint32_t pos_in_current_str = 0;
-  str_array[0].resize(str_lengths[0]);
+void Decompression(const char *infile, std::span<std::string> strings,
+                   std::span<const uint32_t> lengths) {
+  if (strings.empty() || lengths.empty()) {
+    throw std::runtime_error(
+        "BSC decompression error - string array not large enough.");
+  }
 
-  FILE *fInput = fopen(infile, "rb");
+  std::size_t string_index = 0;
+  std::size_t string_offset = 0;
+  strings.front().resize(lengths.front());
+
+  const std::unique_ptr<FILE, decltype(&fclose)> input_guard(
+      fopen(infile, "rb"), &fclose);
+  FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
-    fprintf(stderr, "Can't open input file: %s!\n", infile);
+    std::cerr << "Can't open input file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
-  FileCloser input_guard(fInput);
 
   if (BSC_FSEEK(fInput, 0, SEEK_END)) {
-    fprintf(stderr, "IO error on file: %s!\n", infile);
+    std::cerr << "IO error on file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
-  BSC_FILEOFFSET fileSize = BSC_FTELL(fInput);
+  BSC_FILEOFFSET const fileSize = BSC_FTELL(fInput);
   if (fileSize < 0) {
-    fprintf(stderr, "IO error on file: %s!\n", infile);
+    std::cerr << "IO error on file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
   if (BSC_FSEEK(fInput, 0, SEEK_SET)) {
-    fprintf(stderr, "IO error on file: %s!\n", infile);
+    std::cerr << "IO error on file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
   int nBlocks = 0;
   if (fread(&nBlocks, sizeof(nBlocks), 1, fInput) != 1) {
-    fprintf(stderr, "This is not bsc archive!\n");
+    std::cerr << "This is not bsc archive!\n";
     throw std::runtime_error("BSC error.");
   }
 
   int bufferSize = -1;
-  unsigned char *buffer = nullptr;
+  std::unique_ptr<unsigned char, decltype(&bsc_free)> buffer(nullptr,
+                                                             &bsc_free);
 
   while (true) {
-    signed char sortingContexts = 0;
-    signed char recordSize = 0;
-    int blockSize = 0;
-    int dataSize = 0;
-
-    if ((feof(fInput) == 0) && (BSC_FTELL(fInput) != fileSize)) {
-      BSC_BLOCK_HEADER header = {0, 0};
-      if (fread(&header, sizeof(BSC_BLOCK_HEADER), 1, fInput) != 1) {
-        fprintf(stderr, "\nUnexpected end of file: %s!\n", infile);
-        throw std::runtime_error("BSC error.");
-      }
-
-      recordSize = header.recordSize;
-      if (recordSize < 1) {
-        fprintf(stderr,
-                "\nThis is not bsc archive or invalid compression method!\n");
-        throw std::runtime_error("BSC error.");
-      }
-
-      sortingContexts = header.sortingContexts;
-      if ((sortingContexts != LIBBSC_CONTEXTS_FOLLOWING) &&
-          (sortingContexts != LIBBSC_CONTEXTS_PRECEDING)) {
-        fprintf(stderr,
-                "\nThis is not bsc archive or invalid compression method!\n");
-        throw std::runtime_error("BSC error.");
-      }
-
-      unsigned char bscBlockHeader[LIBBSC_HEADER_SIZE];
-      if (fread(bscBlockHeader, LIBBSC_HEADER_SIZE, 1, fInput) != 1) {
-        fprintf(stderr, "\nUnexpected end of file: %s!\n", infile);
-        throw std::runtime_error("BSC error.");
-      }
-
-      if (bsc_block_info(bscBlockHeader, LIBBSC_HEADER_SIZE, &blockSize,
-                         &dataSize, paramFeatures()) != LIBBSC_NO_ERROR) {
-        fprintf(stderr,
-                "\nThis is not bsc archive or invalid compression method!\n");
-        throw std::runtime_error("BSC error.");
-      }
-
-      if ((blockSize > bufferSize) || (dataSize > bufferSize)) {
-        if (blockSize > bufferSize) {
-          bufferSize = blockSize;
-        }
-        if (dataSize > bufferSize) {
-          bufferSize = dataSize;
-        }
-
-        if (buffer != nullptr) {
-          bsc_free(buffer);
-        }
-        buffer = (unsigned char *)bsc_malloc(bufferSize);
-      }
-
-      if (buffer == nullptr) {
-        fprintf(stderr,
-                "\nNot enough memory! Please check README file for more "
-                "information.\n");
-        throw std::runtime_error("BSC error.");
-      }
-
-      memcpy(buffer, bscBlockHeader, LIBBSC_HEADER_SIZE);
-
-      if (fread(buffer + LIBBSC_HEADER_SIZE, blockSize - LIBBSC_HEADER_SIZE, 1,
-                fInput) != 1) {
-        fprintf(stderr, "\nUnexpected end of file: %s!\n", infile);
-        throw std::runtime_error("BSC error.");
-      }
-    }
-
-    if (dataSize == 0) {
+    const BSC_BLOCK block =
+        read_block(fInput, infile, fileSize, bufferSize, buffer);
+    if (block.dataSize == 0) {
       break;
     }
 
-    int result =
-        bsc_decompress(buffer, blockSize, buffer, dataSize, paramFeatures());
-    if (result < LIBBSC_NO_ERROR) {
-      switch (result) {
-      case LIBBSC_DATA_CORRUPT:
-        fprintf(stderr, "\nThe compressed data is corrupted!\n");
-        break;
-      case LIBBSC_NOT_ENOUGH_MEMORY:
-        fprintf(stderr, "\nNot enough memory! Please check README file for "
-                        "more information.\n");
-        break;
-      default:
-        fprintf(stderr,
-                "\nInternal program error, please contact the author!\n");
-      }
-      throw std::runtime_error("BSC error.");
-    }
-
-    if (sortingContexts == LIBBSC_CONTEXTS_PRECEDING) {
-      result = bsc_reverse_block(buffer, dataSize, paramFeatures());
-      if (result != LIBBSC_NO_ERROR) {
-        fprintf(stderr,
-                "\nInternal program error, please contact the author!\n");
-        throw std::runtime_error("BSC error.");
-      }
-    }
-
-    if (recordSize > 1) {
-      result =
-          bsc_reorder_reverse(buffer, dataSize, recordSize, paramFeatures());
-      if (result != LIBBSC_NO_ERROR) {
-        switch (result) {
-        case LIBBSC_NOT_ENOUGH_MEMORY:
-          fprintf(stderr, "\nNot enough memory! Please check README file for "
-                          "more information.\n");
-          break;
-        default:
-          fprintf(stderr,
-                  "\nInternal program error, please contact the author!\n");
-        }
-        throw std::runtime_error("BSC error.");
-      }
-    }
-
-    write_str_array(buffer, dataSize, str_array, size_str_array, str_lengths,
-                    pos_in_str_array, pos_in_current_str);
-  }
-
-  if (buffer != nullptr) {
-    bsc_free(buffer);
+    decompress_block(block, buffer.get());
+    write_str_array(std::span<const unsigned char>(
+                        buffer.get(), static_cast<std::size_t>(block.dataSize)),
+                    strings, lengths, string_index, string_offset);
   }
 }
 
@@ -279,12 +286,12 @@ void BSC_str_array_decompress(const char *infile, std::string *str_array_param,
                               const uint32_t size_str_array_param,
                               uint32_t *str_lengths_param) {
   if (bsc_init(paramFeatures()) != LIBBSC_NO_ERROR) {
-    fprintf(stderr, "\nInternal program error, please contact the author!\n");
+    std::cerr << "\nInternal program error, please contact the author!\n";
     throw std::runtime_error("BSC error.");
   }
-  Decompression(infile, str_array_param, size_str_array_param,
-                str_lengths_param);
+  Decompression(
+      infile, std::span<std::string>(str_array_param, size_str_array_param),
+      std::span<const uint32_t>(str_lengths_param, size_str_array_param));
 }
 
-} // namespace bsc
-} // namespace spring
+} // namespace spring::bsc

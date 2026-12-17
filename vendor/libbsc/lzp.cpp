@@ -30,28 +30,169 @@ See also the bsc and libbsc web site:
 #include "lzp.h"
 #include "libbsc.h"
 #include "platform.h"
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <memory.h>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <span>
 
-#define LIBBSC_LZP_MATCH_FLAG 0xf2
+namespace {
 
-static INLINE int bsc_lzp_num_blocks(int n) {
+constexpr unsigned char LIBBSC_LZP_MATCH_FLAG = 0xf2;
+constexpr int kLengthChunk = 254;
+
+enum class MatchKind : unsigned char { none, good, bad };
+
+struct LzpParameters {
+  int hashSize{};
+  int minLen{};
+};
+
+// The LZP decompression API does not provide an output buffer length.
+class OutputCursor {
+public:
+  using value_type = unsigned char;
+  using difference_type = std::ptrdiff_t;
+  using pointer = unsigned char *;
+  using reference = unsigned char &;
+  using iterator_category = std::bidirectional_iterator_tag;
+
+  explicit OutputCursor(pointer position) : position_(position) {}
+  auto operator*() const -> reference { return *position_; }
+  auto operator->() const -> pointer { return position_; }
+  auto operator++() -> OutputCursor & {
+    std::advance(position_, 1);
+    return *this;
+  }
+  auto operator++(int) -> OutputCursor {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  auto operator--() -> OutputCursor & {
+    std::advance(position_, -1);
+    return *this;
+  }
+  auto operator--(int) -> OutputCursor {
+    auto old = *this;
+    --*this;
+    return old;
+  }
+  auto operator+=(difference_type distance) -> OutputCursor & {
+    std::advance(position_, distance);
+    return *this;
+  }
+  auto operator+(difference_type distance) const -> OutputCursor {
+    auto result = *this;
+    result += distance;
+    return result;
+  }
+  auto operator-(difference_type distance) const -> OutputCursor {
+    return *this + -distance;
+  }
+  auto operator-(OutputCursor other) const -> difference_type {
+    return position_ - other.position_;
+  }
+  auto operator==(const OutputCursor &other) const -> bool = default;
+  auto operator<(OutputCursor other) const -> bool {
+    return position_ < other.position_;
+  }
+
+private:
+  pointer position_;
+};
+
+template <typename InputIterator>
+INLINE void copy_match(InputIterator &input, int minLen, OutputCursor reference,
+                       OutputCursor &output) {
+  int len = minLen;
+  while (true) {
+    len += *input;
+    if (*input++ != kLengthChunk) {
+      break;
+    }
+  }
+  const auto outputEnd = output + len;
+  while (output < outputEnd) {
+    *output++ = *reference++;
+  }
+}
+
+template <typename InputIterator, typename OutputIterator>
+INLINE void emit_unmatched(InputIterator &input, OutputIterator &output) {
+  ++input;
+  if (*output++ == LIBBSC_LZP_MATCH_FLAG) {
+    *output++ = 255;
+  }
+}
+
+INLINE auto lookup_entry(std::span<int> lookup, unsigned int index) -> int & {
+  if (index >= lookup.size()) {
+    std::abort();
+  }
+  return lookup.subspan(index, 1).front();
+}
+
+template <typename Value, typename Iterator>
+INLINE auto load_unaligned(Iterator address) -> Value {
+  Value value;
+  std::memcpy(&value, std::to_address(address), sizeof(value));
+  return value;
+}
+
+template <typename Value, typename Iterator>
+INLINE auto load_input(std::span<const unsigned char> bytes, Iterator position,
+                       std::ptrdiff_t offset) -> Value {
+  const auto index = std::to_address(position) - bytes.data() + offset;
+  if (index < 0 || static_cast<size_t>(index) > bytes.size() ||
+      sizeof(Value) > bytes.size() - static_cast<size_t>(index)) {
+    std::abort();
+  }
+  return load_unaligned<Value>(
+      bytes.subspan(static_cast<size_t>(index), sizeof(Value)).data());
+}
+
+template <typename Iterator, typename Value>
+INLINE void store_unaligned(Iterator address, Value value) {
+  std::memcpy(std::to_address(address), &value, sizeof(value));
+}
+
+template <typename Iterator>
+INLINE auto context_before(Iterator position) -> unsigned int {
+  return static_cast<unsigned int>(*std::prev(position)) |
+         (static_cast<unsigned int>(*std::prev(position, 2)) << 8U) |
+         (static_cast<unsigned int>(*std::prev(position, 3)) << 16U) |
+         (static_cast<unsigned int>(*std::prev(position, 4)) << 24U);
+}
+
+INLINE auto bsc_lzp_num_blocks(int length) -> int {
   struct entry {
     int blocks;
     int threshold;
   };
 
-  static const struct entry break_points[] = {
-      {128, 128 * 128 * 65536}, {96, 96 * 96 * 65536}, {64, 64 * 64 * 65536},
-      {48, 48 * 48 * 65536},    {32, 32 * 32 * 65536}, {24, 24 * 24 * 65536},
-      {16, 16 * 16 * 65536},    {12, 12 * 12 * 65536}, {8, 8 * 8 * 65536},
-      {6, 6 * 6 * 65536},       {4, 4 * 4 * 65536},    {2, 2 * 2 * 65536},
+  static const std::array<entry, 12> break_points = {
+      entry{.blocks = 128, .threshold = 128 * 128 * 65536},
+      entry{.blocks = 96, .threshold = 96 * 96 * 65536},
+      entry{.blocks = 64, .threshold = 64 * 64 * 65536},
+      entry{.blocks = 48, .threshold = 48 * 48 * 65536},
+      entry{.blocks = 32, .threshold = 32 * 32 * 65536},
+      entry{.blocks = 24, .threshold = 24 * 24 * 65536},
+      entry{.blocks = 16, .threshold = 16 * 16 * 65536},
+      entry{.blocks = 12, .threshold = 12 * 12 * 65536},
+      entry{.blocks = 8, .threshold = 8 * 8 * 65536},
+      entry{.blocks = 6, .threshold = 6 * 6 * 65536},
+      entry{.blocks = 4, .threshold = 4 * 4 * 65536},
+      entry{.blocks = 2, .threshold = 2 * 2 * 65536},
   };
 
-  for (int i = 0; i < sizeof(break_points) / sizeof(break_points[0]); i += 1) {
-    if (n >= break_points[i].threshold) {
-      return break_points[i].blocks;
+  for (std::size_t i = 0; i < break_points.size(); i += 1) {
+    if (length >= break_points.at(i).threshold) {
+      return break_points.at(i).blocks;
     }
   }
 
@@ -62,16 +203,24 @@ static INLINE int bsc_lzp_num_blocks(int n) {
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
 
 template <class T>
-int bsc_lzp_encode_small(const unsigned char *RESTRICT input,
-                         const unsigned char *inputEnd,
-                         unsigned char *RESTRICT output,
-                         unsigned char *outputEnd, int *RESTRICT lookup,
-                         int mask) {
-  const unsigned char *inputStart = input;
-  const unsigned char *inputMinLenEnd = inputEnd - sizeof(T) - 32;
+auto bsc_lzp_encode_small(const unsigned char *RESTRICT inputPtr,
+                          const unsigned char *inputEndPtr,
+                          unsigned char *RESTRICT outputPtr,
+                          unsigned char *outputEndPtr, std::span<int> lookup,
+                          unsigned int mask) -> int {
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto inputMinLenEnd = inputEnd - sizeof(T) - 32;
 
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
+  const auto outputEOB = outputEnd - 8;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -79,86 +228,60 @@ int bsc_lzp_encode_small(const unsigned char *RESTRICT input,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned long long next8 = *(unsigned long long *)(input - 4);
-      *(unsigned int *)(output) = (unsigned int)(next8 >> 32);
+      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
-      {
-        unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
-
-        const unsigned int index0 = (mix >> (4 * 8)) & mask;
-        value = lookup[index0];
-        lookup[index0] = (int)(input - inputStart + 0);
-        if (value > 0 && (*(T *)(input + 0) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND1;
+      int matchOffset = 0;
+      MatchKind matchKind = MatchKind::none;
+      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+      for (unsigned int probe = 0; probe < 4; ++probe) {
+        const auto probeOffset = static_cast<int>(probe);
+        const auto index =
+            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) =
+            static_cast<int>(input - inputStart + probeOffset);
+        if (value > 0 && (load_input<T>(inputBytes, input, probeOffset) ==
+                          load_input<T>(inputBytes, inputStart, value))) {
+          matchOffset = probeOffset;
+          matchKind = MatchKind::good;
+          break;
         }
         if (value > 0 &&
-            ((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND1;
+            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                LIBBSC_LZP_MATCH_FLAG) {
+          matchOffset = probeOffset + 1;
+          matchKind = MatchKind::bad;
+          break;
         }
+      }
 
-        const unsigned int index1 = (mix >> (3 * 8)) & mask;
-        value = lookup[index1];
-        lookup[index1] = (int)(input - inputStart + 1);
-        if (value > 0 && (*(T *)(input + 1) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND2;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND2;
-        }
-
-        const unsigned int index2 = (mix >> (2 * 8)) & mask;
-        value = lookup[index2];
-        lookup[index2] = (int)(input - inputStart + 2);
-        if (value > 0 && (*(T *)(input + 2) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND3;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND3;
-        }
-
-        const unsigned int index3 = (mix >> (1 * 8)) & mask;
-        value = lookup[index3];
-        lookup[index3] = (int)(input - inputStart + 3);
-        if (value > 0 && (*(T *)(input + 3) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND4;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND4;
-        }
-
+      if (matchKind == MatchKind::none) {
         input += 4;
         output += 4;
-
+        continue;
+      }
+      input += matchOffset;
+      output += matchOffset;
+      if (matchKind == MatchKind::bad) {
+        *output++ = 255;
         continue;
       }
 
-    LIBBSC_LZP_GOOD_MATCH_FOUND4:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND3:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND2:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND1:
-
       {
-        const unsigned char *RESTRICT reference = inputStart + value;
+        const auto reference = inputStart + value;
 
         long long len = sizeof(T);
 
         for (; input + len < inputMinLenEnd;
              len += sizeof(unsigned long long)) {
-          unsigned long long m = 0;
-          if ((m = (*(unsigned long long *)(input + len)) ^
-                   *(unsigned long long *)(reference + len)) != 0) {
-            len += bsc_bit_scan_forward64(m) / 8;
+          const auto difference =
+              load_input<unsigned long long>(inputBytes, input, len) ^
+              load_input<unsigned long long>(inputBytes, reference, len);
+          if (difference != 0) {
+            len += bsc_bit_scan_forward64(difference) / 8;
             break;
           }
         }
@@ -167,51 +290,31 @@ int bsc_lzp_encode_small(const unsigned char *RESTRICT input,
         len -= sizeof(T);
 
         *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= 254) {
-          len -= 254;
-          *output++ = 254;
+        while (len >= kLengthChunk) {
+          len -= kLengthChunk;
+          *output++ = kLengthChunk;
           if (output >= outputEOB) {
             break;
           }
         }
-        *output++ = (unsigned char)(len);
+        *output++ = static_cast<unsigned char>(len);
 
         continue;
       }
-
-    LIBBSC_LZP_BAD_MATCH_FOUND4:
-      input += 4;
-      output += 4;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND3:
-      input += 3;
-      output += 3;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND2:
-      input += 2;
-      output += 2;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND1:
-      input += 1;
-      output += 1;
-      *output++ = 255;
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -219,20 +322,29 @@ int bsc_lzp_encode_small(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
 template <class T>
-int bsc_lzp_encode_small2x(const unsigned char *RESTRICT input,
-                           const unsigned char *inputEnd,
-                           unsigned char *RESTRICT output,
-                           unsigned char *outputEnd, int *RESTRICT lookup,
-                           int mask) {
-  const unsigned char *inputStart = input;
-  const unsigned char *inputMinLenEnd = inputEnd - sizeof(T) - sizeof(T) - 32;
+auto bsc_lzp_encode_small2x(const unsigned char *RESTRICT inputPtr,
+                            const unsigned char *inputEndPtr,
+                            unsigned char *RESTRICT outputPtr,
+                            unsigned char *outputEndPtr, std::span<int> lookup,
+                            unsigned int mask) -> int {
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto guardSize = std::min(inputBytes.size(), (2 * sizeof(T)) + 32);
+  const auto inputMinLenEnd = inputEnd - static_cast<std::ptrdiff_t>(guardSize);
 
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
+  const auto outputEOB = outputEnd - 8;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -240,98 +352,66 @@ int bsc_lzp_encode_small2x(const unsigned char *RESTRICT input,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned long long next8 = *(unsigned long long *)(input - 4);
-      *(unsigned int *)(output) = (unsigned int)(next8 >> 32);
+      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
-      {
-        unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
+      int matchOffset = 0;
+      MatchKind matchKind = MatchKind::none;
+      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+      for (unsigned int probe = 0; probe < 4; ++probe) {
+        const auto probeOffset = static_cast<int>(probe);
+        const auto index =
+            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) =
+            static_cast<int>(input - inputStart + probeOffset);
+        if (value > 0 && (load_input<T>(inputBytes, input,
+                                        static_cast<std::ptrdiff_t>(sizeof(T)) +
+                                            probeOffset) ==
+                              load_input<T>(inputBytes, inputStart,
+                                            value + static_cast<std::ptrdiff_t>(
+                                                        sizeof(T))) &&
+                          load_input<T>(inputBytes, input, probeOffset) ==
+                              load_input<T>(inputBytes, inputStart, value))) {
+          matchOffset = probeOffset;
+          matchKind = MatchKind::good;
+          break;
+        }
+        if (value > 0 &&
+            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                LIBBSC_LZP_MATCH_FLAG) {
+          matchOffset = probeOffset + 1;
+          matchKind = MatchKind::bad;
+          break;
+        }
+      }
 
-        const unsigned int index0 = (mix >> (4 * 8)) & mask;
-        value = lookup[index0];
-        lookup[index0] = (int)(input - inputStart + 0);
-        if (value > 0 &&
-            (*(T *)(input + sizeof(T) + 0) ==
-             *(T *)(inputStart + value + sizeof(T))) &&
-            (*(T *)(input + 0) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND1;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND1;
-        }
-
-        const unsigned int index1 = (mix >> (3 * 8)) & mask;
-        value = lookup[index1];
-        lookup[index1] = (int)(input - inputStart + 1);
-        if (value > 0 &&
-            (*(T *)(input + sizeof(T) + 1) ==
-             *(T *)(inputStart + value + sizeof(T))) &&
-            (*(T *)(input + 1) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND2;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND2;
-        }
-
-        const unsigned int index2 = (mix >> (2 * 8)) & mask;
-        value = lookup[index2];
-        lookup[index2] = (int)(input - inputStart + 2);
-        if (value > 0 &&
-            (*(T *)(input + sizeof(T) + 2) ==
-             *(T *)(inputStart + value + sizeof(T))) &&
-            (*(T *)(input + 2) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND3;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND3;
-        }
-
-        const unsigned int index3 = (mix >> (1 * 8)) & mask;
-        value = lookup[index3];
-        lookup[index3] = (int)(input - inputStart + 3);
-        if (value > 0 &&
-            (*(T *)(input + sizeof(T) + 3) ==
-             *(T *)(inputStart + value + sizeof(T))) &&
-            (*(T *)(input + 3) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND4;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND4;
-        }
-
+      if (matchKind == MatchKind::none) {
         input += 4;
         output += 4;
-
+        continue;
+      }
+      input += matchOffset;
+      output += matchOffset;
+      if (matchKind == MatchKind::bad) {
+        *output++ = 255;
         continue;
       }
 
-    LIBBSC_LZP_GOOD_MATCH_FOUND4:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND3:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND2:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND1:
-
       {
-        const unsigned char *RESTRICT reference = inputStart + value;
+        const auto reference = inputStart + value;
 
         long long len = sizeof(T) + sizeof(T);
 
         for (; input + len < inputMinLenEnd;
              len += sizeof(unsigned long long)) {
-          unsigned long long m = 0;
-          if ((m = (*(unsigned long long *)(input + len)) ^
-                   *(unsigned long long *)(reference + len)) != 0) {
-            len += bsc_bit_scan_forward64(m) / 8;
+          const auto difference =
+              load_input<unsigned long long>(inputBytes, input, len) ^
+              load_input<unsigned long long>(inputBytes, reference, len);
+          if (difference != 0) {
+            len += bsc_bit_scan_forward64(difference) / 8;
             break;
           }
         }
@@ -340,51 +420,31 @@ int bsc_lzp_encode_small2x(const unsigned char *RESTRICT input,
         len -= sizeof(T) + sizeof(T);
 
         *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= 254) {
-          len -= 254;
-          *output++ = 254;
+        while (len >= kLengthChunk) {
+          len -= kLengthChunk;
+          *output++ = kLengthChunk;
           if (output >= outputEOB) {
             break;
           }
         }
-        *output++ = (unsigned char)(len);
+        *output++ = static_cast<unsigned char>(len);
 
         continue;
       }
-
-    LIBBSC_LZP_BAD_MATCH_FOUND4:
-      input += 4;
-      output += 4;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND3:
-      input += 3;
-      output += 3;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND2:
-      input += 2;
-      output += 2;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND1:
-      input += 1;
-      output += 1;
-      *output++ = 255;
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -392,20 +452,29 @@ int bsc_lzp_encode_small2x(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
 template <class T>
-int bsc_lzp_encode_medium(const unsigned char *RESTRICT input,
-                          const unsigned char *inputEnd,
-                          unsigned char *RESTRICT output,
-                          unsigned char *outputEnd, int *RESTRICT lookup,
-                          int mask, int minLen) {
-  const unsigned char *inputStart = input;
-  const unsigned char *inputMinLenEnd = inputEnd - sizeof(T) - sizeof(T) - 32;
+auto bsc_lzp_encode_medium(const unsigned char *RESTRICT inputPtr,
+                           const unsigned char *inputEndPtr,
+                           unsigned char *RESTRICT outputPtr,
+                           unsigned char *outputEndPtr, unsigned int mask,
+                           std::span<int> lookup, int minLen) -> int {
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto guardSize = std::min(inputBytes.size(), (2 * sizeof(T)) + 32);
+  const auto inputMinLenEnd = inputEnd - static_cast<std::ptrdiff_t>(guardSize);
 
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
+  const auto outputEOB = outputEnd - 8;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -413,98 +482,67 @@ int bsc_lzp_encode_medium(const unsigned char *RESTRICT input,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned long long next8 = *(unsigned long long *)(input - 4);
-      *(unsigned int *)(output) = (unsigned int)(next8 >> 32);
+      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
-      {
-        unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
+      int matchOffset = 0;
+      MatchKind matchKind = MatchKind::none;
+      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+      for (unsigned int probe = 0; probe < 4; ++probe) {
+        const auto probeOffset = static_cast<int>(probe);
+        const auto index =
+            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) =
+            static_cast<int>(input - inputStart + probeOffset);
+        if (value > 0 &&
+            (load_input<T>(inputBytes, input,
+                           minLen - static_cast<std::ptrdiff_t>(sizeof(T)) +
+                               probeOffset) ==
+                 load_input<T>(inputBytes, inputStart,
+                               value + minLen -
+                                   static_cast<std::ptrdiff_t>(sizeof(T))) &&
+             load_input<T>(inputBytes, input, probeOffset) ==
+                 load_input<T>(inputBytes, inputStart, value))) {
+          matchOffset = probeOffset;
+          matchKind = MatchKind::good;
+          break;
+        }
+        if (value > 0 &&
+            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                LIBBSC_LZP_MATCH_FLAG) {
+          matchOffset = probeOffset + 1;
+          matchKind = MatchKind::bad;
+          break;
+        }
+      }
 
-        const unsigned int index0 = (mix >> (4 * 8)) & mask;
-        value = lookup[index0];
-        lookup[index0] = (int)(input - inputStart + 0);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 0) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 0) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND1;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND1;
-        }
-
-        const unsigned int index1 = (mix >> (3 * 8)) & mask;
-        value = lookup[index1];
-        lookup[index1] = (int)(input - inputStart + 1);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 1) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 1) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND2;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND2;
-        }
-
-        const unsigned int index2 = (mix >> (2 * 8)) & mask;
-        value = lookup[index2];
-        lookup[index2] = (int)(input - inputStart + 2);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 2) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 2) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND3;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND3;
-        }
-
-        const unsigned int index3 = (mix >> (1 * 8)) & mask;
-        value = lookup[index3];
-        lookup[index3] = (int)(input - inputStart + 3);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 3) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 3) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND4;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND4;
-        }
-
+      if (matchKind == MatchKind::none) {
         input += 4;
         output += 4;
-
+        continue;
+      }
+      input += matchOffset;
+      output += matchOffset;
+      if (matchKind == MatchKind::bad) {
+        *output++ = 255;
         continue;
       }
 
-    LIBBSC_LZP_GOOD_MATCH_FOUND4:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND3:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND2:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND1:
-
       {
-        const unsigned char *RESTRICT reference = inputStart + value;
+        const auto reference = inputStart + value;
 
         long long len = minLen;
 
         for (; input + len < inputMinLenEnd;
              len += sizeof(unsigned long long)) {
-          unsigned long long m = 0;
-          if ((m = (*(unsigned long long *)(input + len)) ^
-                   *(unsigned long long *)(reference + len)) != 0) {
-            len += bsc_bit_scan_forward64(m) / 8;
+          const auto difference =
+              load_input<unsigned long long>(inputBytes, input, len) ^
+              load_input<unsigned long long>(inputBytes, reference, len);
+          if (difference != 0) {
+            len += bsc_bit_scan_forward64(difference) / 8;
             break;
           }
         }
@@ -513,51 +551,31 @@ int bsc_lzp_encode_medium(const unsigned char *RESTRICT input,
         len -= minLen;
 
         *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= 254) {
-          len -= 254;
-          *output++ = 254;
+        while (len >= kLengthChunk) {
+          len -= kLengthChunk;
+          *output++ = kLengthChunk;
           if (output >= outputEOB) {
             break;
           }
         }
-        *output++ = (unsigned char)(len);
+        *output++ = static_cast<unsigned char>(len);
 
         continue;
       }
-
-    LIBBSC_LZP_BAD_MATCH_FOUND4:
-      input += 4;
-      output += 4;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND3:
-      input += 3;
-      output += 3;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND2:
-      input += 2;
-      output += 2;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND1:
-      input += 1;
-      output += 1;
-      *output++ = 255;
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -565,23 +583,32 @@ int bsc_lzp_encode_medium(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
 template <class T>
-int bsc_lzp_encode_large(const unsigned char *RESTRICT input,
-                         const unsigned char *inputEnd,
-                         unsigned char *RESTRICT output,
-                         unsigned char *outputEnd, int *RESTRICT lookup,
-                         int mask, int minLen) {
-  const unsigned char *inputStart = input;
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
-  const unsigned char *inputMinLenEnd = inputEnd - minLen - 32;
+auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
+                          const unsigned char *inputEndPtr,
+                          unsigned char *RESTRICT outputPtr,
+                          unsigned char *outputEndPtr, unsigned int mask,
+                          std::span<int> lookup, int minLen) -> int {
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto outputEOB = outputEnd - 8;
+  const auto inputMinLenEnd = inputEnd - minLen - 32;
 
-  const unsigned char *heuristic = input;
+  auto heuristic = input;
   unsigned long long heuristic_v =
-      (input < inputMinLenEnd) ? *(unsigned long long *)heuristic : 0;
+      (input < inputMinLenEnd) ? load_unaligned<unsigned long long>(heuristic)
+                               : 0;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -589,169 +616,114 @@ int bsc_lzp_encode_large(const unsigned char *RESTRICT input,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned long long next8 = *(unsigned long long *)(input - 4);
-      *(unsigned int *)(output) = (unsigned int)(next8 >> 32);
+      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
-      {
-        unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
+      int matchOffset = 0;
+      MatchKind matchKind = MatchKind::none;
+      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+      for (unsigned int probe = 0; probe < 4; ++probe) {
+        const auto probeOffset = static_cast<int>(probe);
+        const auto index =
+            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) =
+            static_cast<int>(input - inputStart + probeOffset);
+        if (value > 0 &&
+            (load_input<T>(inputBytes, input,
+                           minLen - static_cast<std::ptrdiff_t>(sizeof(T)) +
+                               probeOffset) ==
+                 load_input<T>(inputBytes, inputStart,
+                               value + minLen -
+                                   static_cast<std::ptrdiff_t>(sizeof(T))) &&
+             load_input<T>(inputBytes, input, probeOffset) ==
+                 load_input<T>(inputBytes, inputStart, value))) {
+          matchOffset = probeOffset;
+          matchKind = MatchKind::good;
+          break;
+        }
+        if (value > 0 &&
+            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                LIBBSC_LZP_MATCH_FLAG) {
+          matchOffset = probeOffset + 1;
+          matchKind = MatchKind::bad;
+          break;
+        }
+      }
 
-        const unsigned int index0 = (mix >> (4 * 8)) & mask;
-        value = lookup[index0];
-        lookup[index0] = (int)(input - inputStart + 0);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 0) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 0) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND1;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND1;
-        }
-
-        const unsigned int index1 = (mix >> (3 * 8)) & mask;
-        value = lookup[index1];
-        lookup[index1] = (int)(input - inputStart + 1);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 1) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 1) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND2;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND2;
-        }
-
-        const unsigned int index2 = (mix >> (2 * 8)) & mask;
-        value = lookup[index2];
-        lookup[index2] = (int)(input - inputStart + 2);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 2) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 2) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND3;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND3;
-        }
-
-        const unsigned int index3 = (mix >> (1 * 8)) & mask;
-        value = lookup[index3];
-        lookup[index3] = (int)(input - inputStart + 3);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 3) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 3) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND4;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND4;
-        }
-
+      if (matchKind == MatchKind::none) {
         input += 4;
         output += 4;
-
+        continue;
+      }
+      input += matchOffset;
+      output += matchOffset;
+      if (matchKind == MatchKind::bad) {
+        *output++ = 255;
         continue;
       }
 
-    LIBBSC_LZP_GOOD_MATCH_FOUND4:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND3:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND2:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND1:
-
       {
-        const unsigned char *RESTRICT reference = inputStart + value;
+        const auto reference = inputStart + value;
 
         if (((heuristic - input) > 0) &&
-            (heuristic_v !=
-             *(unsigned long long *)(reference + (heuristic - input)))) {
-          goto LIBBSC_LZP_MATCH_NOT_FOUND;
+            (heuristic_v != load_unaligned<unsigned long long>(
+                                reference + (heuristic - input)))) {
+          emit_unmatched(input, output);
+          continue;
         }
 
         long long len = sizeof(T);
 
         for (; input + len < inputMinLenEnd;
              len += sizeof(unsigned long long)) {
-          unsigned long long m = 0;
-          if ((m = (*(unsigned long long *)(input + len)) ^
-                   *(unsigned long long *)(reference + len)) != 0) {
-            len += bsc_bit_scan_forward64(m) / 8;
+          const auto difference =
+              load_input<unsigned long long>(inputBytes, input, len) ^
+              load_input<unsigned long long>(inputBytes, reference, len);
+          if (difference != 0) {
+            len += bsc_bit_scan_forward64(difference) / 8;
             break;
           }
         }
 
         if (len < minLen) {
           heuristic = input + len;
-          heuristic_v = *(unsigned long long *)heuristic;
-          goto LIBBSC_LZP_MATCH_NOT_FOUND;
+          heuristic_v = load_unaligned<unsigned long long>(heuristic);
+          emit_unmatched(input, output);
+          continue;
         }
 
         input += len;
         len -= minLen;
 
         *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= 254) {
-          len -= 254;
-          *output++ = 254;
+        while (len >= kLengthChunk) {
+          len -= kLengthChunk;
+          *output++ = kLengthChunk;
           if (output >= outputEOB) {
             break;
           }
         }
-        *output++ = (unsigned char)(len);
+        *output++ = static_cast<unsigned char>(len);
 
         continue;
       }
-
-    LIBBSC_LZP_MATCH_NOT_FOUND:
-      input += 1;
-      if (*output++ == LIBBSC_LZP_MATCH_FLAG) {
-        *output++ = 255;
-      }
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND4:
-      input += 4;
-      output += 4;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND3:
-      input += 3;
-      output += 3;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND2:
-      input += 2;
-      output += 2;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND1:
-      input += 1;
-      output += 1;
-      *output++ = 255;
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -759,27 +731,37 @@ int bsc_lzp_encode_large(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
-int bsc_lzp_encode_large_fast_path(const unsigned char *RESTRICT input,
-                                   const unsigned char *inputEnd,
-                                   unsigned char *RESTRICT output,
-                                   unsigned char *outputEnd,
-                                   int *RESTRICT lookup) {
+auto bsc_lzp_encode_large_fast_path(const unsigned char *RESTRICT inputPtr,
+                                    const unsigned char *inputEndPtr,
+                                    unsigned char *RESTRICT outputPtr,
+                                    unsigned char const *outputEndPtr,
+                                    std::span<int> lookup) -> int {
   using T = unsigned long long;
 
-  const int mask = (int)(1 << LIBBSC_DEFAULT_LZPHASHSIZE) - 1;
+  const unsigned int mask =
+      (1U << static_cast<unsigned int>(LIBBSC_DEFAULT_LZPHASHSIZE)) - 1U;
   const int minLen = LIBBSC_DEFAULT_LZPMINLEN;
 
-  const unsigned char *inputStart = input;
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
-  const unsigned char *inputMinLenEnd = inputEnd - minLen - 32;
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto outputEOB = outputEnd - 8;
+  const auto inputMinLenEnd = inputEnd - minLen - 32;
 
-  const unsigned char *heuristic = input;
+  auto heuristic = input;
   unsigned long long heuristic_v =
-      (input < inputMinLenEnd) ? *(unsigned long long *)heuristic : 0;
+      (input < inputMinLenEnd) ? load_unaligned<unsigned long long>(heuristic)
+                               : 0;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -787,169 +769,114 @@ int bsc_lzp_encode_large_fast_path(const unsigned char *RESTRICT input,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned long long next8 = *(unsigned long long *)(input - 4);
-      *(unsigned int *)(output) = (unsigned int)(next8 >> 32);
+      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
-      {
-        unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
+      int matchOffset = 0;
+      MatchKind matchKind = MatchKind::none;
+      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+      for (unsigned int probe = 0; probe < 4; ++probe) {
+        const auto probeOffset = static_cast<int>(probe);
+        const auto index =
+            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) =
+            static_cast<int>(input - inputStart + probeOffset);
+        if (value > 0 &&
+            (load_input<T>(inputBytes, input,
+                           minLen - static_cast<std::ptrdiff_t>(sizeof(T)) +
+                               probeOffset) ==
+                 load_input<T>(inputBytes, inputStart,
+                               value + minLen -
+                                   static_cast<std::ptrdiff_t>(sizeof(T))) &&
+             load_input<T>(inputBytes, input, probeOffset) ==
+                 load_input<T>(inputBytes, inputStart, value))) {
+          matchOffset = probeOffset;
+          matchKind = MatchKind::good;
+          break;
+        }
+        if (value > 0 &&
+            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                LIBBSC_LZP_MATCH_FLAG) {
+          matchOffset = probeOffset + 1;
+          matchKind = MatchKind::bad;
+          break;
+        }
+      }
 
-        const unsigned int index0 = (mix >> (4 * 8)) & mask;
-        value = lookup[index0];
-        lookup[index0] = (int)(input - inputStart + 0);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 0) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 0) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND1;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND1;
-        }
-
-        const unsigned int index1 = (mix >> (3 * 8)) & mask;
-        value = lookup[index1];
-        lookup[index1] = (int)(input - inputStart + 1);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 1) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 1) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND2;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND2;
-        }
-
-        const unsigned int index2 = (mix >> (2 * 8)) & mask;
-        value = lookup[index2];
-        lookup[index2] = (int)(input - inputStart + 2);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 2) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 2) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND3;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND3;
-        }
-
-        const unsigned int index3 = (mix >> (1 * 8)) & mask;
-        value = lookup[index3];
-        lookup[index3] = (int)(input - inputStart + 3);
-        if (value > 0 &&
-            (*(T *)(input + minLen - sizeof(T) + 3) ==
-             *(T *)(inputStart + value + minLen - sizeof(T))) &&
-            (*(T *)(input + 3) == *(T *)(inputStart + value))) {
-          goto LIBBSC_LZP_GOOD_MATCH_FOUND4;
-        }
-        if (value > 0 &&
-            ((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG)) {
-          goto LIBBSC_LZP_BAD_MATCH_FOUND4;
-        }
-
+      if (matchKind == MatchKind::none) {
         input += 4;
         output += 4;
-
+        continue;
+      }
+      input += matchOffset;
+      output += matchOffset;
+      if (matchKind == MatchKind::bad) {
+        *output++ = 255;
         continue;
       }
 
-    LIBBSC_LZP_GOOD_MATCH_FOUND4:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND3:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND2:
-      input += 1;
-      output += 1;
-    LIBBSC_LZP_GOOD_MATCH_FOUND1:
-
       {
-        const unsigned char *RESTRICT reference = inputStart + value;
+        const auto reference = inputStart + value;
 
         if (((heuristic - input) > 0) &&
-            (heuristic_v !=
-             *(unsigned long long *)(reference + (heuristic - input)))) {
-          goto LIBBSC_LZP_MATCH_NOT_FOUND;
+            (heuristic_v != load_unaligned<unsigned long long>(
+                                reference + (heuristic - input)))) {
+          emit_unmatched(input, output);
+          continue;
         }
 
         long long len = sizeof(T);
 
         for (; input + len < inputMinLenEnd;
              len += sizeof(unsigned long long)) {
-          unsigned long long m = 0;
-          if ((m = (*(unsigned long long *)(input + len)) ^
-                   *(unsigned long long *)(reference + len)) != 0) {
-            len += bsc_bit_scan_forward64(m) / 8;
+          const auto difference =
+              load_input<unsigned long long>(inputBytes, input, len) ^
+              load_input<unsigned long long>(inputBytes, reference, len);
+          if (difference != 0) {
+            len += bsc_bit_scan_forward64(difference) / 8;
             break;
           }
         }
 
         if (len < minLen) {
           heuristic = input + len;
-          heuristic_v = *(unsigned long long *)heuristic;
-          goto LIBBSC_LZP_MATCH_NOT_FOUND;
+          heuristic_v = load_unaligned<unsigned long long>(heuristic);
+          emit_unmatched(input, output);
+          continue;
         }
 
         input += len;
         len -= minLen;
 
         *output++ = LIBBSC_LZP_MATCH_FLAG;
-        while (len >= 254) {
-          len -= 254;
-          *output++ = 254;
+        while (len >= kLengthChunk) {
+          len -= kLengthChunk;
+          *output++ = kLengthChunk;
           if (output >= outputEOB) {
             break;
           }
         }
-        *output++ = (unsigned char)(len);
+        *output++ = static_cast<unsigned char>(len);
 
         continue;
       }
-
-    LIBBSC_LZP_MATCH_NOT_FOUND:
-      input += 1;
-      if (*output++ == LIBBSC_LZP_MATCH_FLAG) {
-        *output++ = 255;
-      }
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND4:
-      input += 4;
-      output += 4;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND3:
-      input += 3;
-      output += 3;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND2:
-      input += 2;
-      output += 2;
-      *output++ = 255;
-      continue;
-    LIBBSC_LZP_BAD_MATCH_FOUND1:
-      input += 1;
-      output += 1;
-      *output++ = 255;
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -957,132 +884,184 @@ int bsc_lzp_encode_large_fast_path(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
 #endif
 
-int bsc_lzp_encode_generic(const unsigned char *RESTRICT input,
-                           const unsigned char *inputEnd,
-                           unsigned char *RESTRICT output,
-                           unsigned char *outputEnd, int *RESTRICT lookup,
-                           int mask, int minLen) {
-  const unsigned char *inputStart = input;
-  const unsigned char *outputStart = output;
-  const unsigned char *outputEOB = outputEnd - 8;
+struct GenericMatchState {
+  std::span<const unsigned char> inputBytes;
+  std::reference_wrapper<std::span<const unsigned char>::iterator> input;
+  std::span<const unsigned char>::iterator inputStart;
+  std::span<const unsigned char>::iterator inputMinLenEnd;
+  std::reference_wrapper<std::span<unsigned char>::iterator> output;
+  std::span<unsigned char>::iterator outputEOB;
+  std::reference_wrapper<std::span<const unsigned char>::iterator> heuristic;
+  std::reference_wrapper<unsigned int> context;
+  int minLen{};
+};
 
-  const unsigned char *heuristic = input;
-  const unsigned char *inputMinLenEnd = inputEnd - minLen - 32;
+auto try_generic_match(const GenericMatchState &state, int value) -> bool {
+  const auto inputBytes = state.inputBytes;
+  auto &input = state.input.get();
+  const auto inputStart = state.inputStart;
+  const auto inputMinLenEnd = state.inputMinLenEnd;
+  auto &output = state.output.get();
+  const auto outputEOB = state.outputEOB;
+  auto &heuristic = state.heuristic.get();
+  auto &context = state.context.get();
+  const auto minLen = state.minLen;
+  if (value <= 0) {
+    return false;
+  }
+  const auto reference = inputStart + value;
+#ifndef LIBBSC_NO_UNALIGNED_ACCESS
+  if ((load_input<unsigned int>(inputBytes, input, minLen - 4) ==
+       load_input<unsigned int>(inputBytes, reference, minLen - 4)) &&
+      (load_unaligned<unsigned int>(input) ==
+       load_unaligned<unsigned int>(reference)))
+#else
+  if ((memcmp(std::to_address(input + minLen - 4),
+              std::to_address(reference + minLen - 4),
+              sizeof(unsigned int)) == 0) &&
+      (memcmp(std::to_address(input), std::to_address(reference),
+              sizeof(unsigned int)) == 0))
+#endif
+  {
+#ifndef LIBBSC_NO_UNALIGNED_ACCESS
+    if ((heuristic > input) &&
+        (load_unaligned<unsigned int>(heuristic) !=
+         load_unaligned<unsigned int>(reference + (heuristic - input))))
+#else
+    if ((heuristic > input) &&
+        (memcmp(std::to_address(heuristic),
+                std::to_address(reference + (heuristic - input)),
+                sizeof(unsigned int)) != 0))
+#endif
+    {
+      return false;
+    }
+
+    int len = 4;
+    for (; input + len < inputMinLenEnd; len += sizeof(unsigned int)) {
+#ifndef LIBBSC_NO_UNALIGNED_ACCESS
+      if (load_input<unsigned int>(inputBytes, input, len) !=
+          load_input<unsigned int>(inputBytes, reference, len)) {
+        break;
+      }
+#else
+      if (memcmp(std::to_address(input + len), std::to_address(reference + len),
+                 sizeof(unsigned int)) != 0)
+        break;
+#endif
+    }
+
+    if (len < minLen) {
+      heuristic = input + len;
+      return false;
+    }
+
+#ifndef LIBBSC_NO_UNALIGNED_ACCESS
+    len += (load_input<unsigned short>(inputBytes, input, len) ==
+            load_input<unsigned short>(inputBytes, reference, len))
+               ? static_cast<int>(sizeof(unsigned short))
+               : 0;
+    len += (load_input<unsigned char>(inputBytes, input, len) ==
+            load_input<unsigned char>(inputBytes, reference, len))
+               ? static_cast<int>(sizeof(unsigned char))
+               : 0;
+#else
+    len += input[len] == reference[len];
+    len += input[len] == reference[len];
+    len += input[len] == reference[len];
+#endif
+
+    input += len;
+    context = context_before(input);
+
+    *output++ = LIBBSC_LZP_MATCH_FLAG;
+
+    len -= minLen;
+    while (len >= kLengthChunk) {
+      len -= kLengthChunk;
+      *output++ = kLengthChunk;
+      if (output >= outputEOB) {
+        break;
+      }
+    }
+
+    *output++ = static_cast<unsigned char>(len);
+    return true;
+  }
+  return false;
+}
+
+auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
+                            const unsigned char *inputEndPtr,
+                            unsigned char *RESTRICT outputPtr,
+                            unsigned char const *outputEndPtr,
+                            unsigned int mask, std::span<int> lookup,
+                            int minLen) -> int {
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  const std::span<unsigned char> outputBytes(
+      outputPtr, static_cast<size_t>(outputEndPtr - outputPtr));
+  auto input = inputBytes.begin();
+  const auto inputStart = input;
+  const auto inputEnd = inputBytes.end();
+  auto output = outputBytes.begin();
+  const auto outputStart = output;
+  const auto outputEnd = outputBytes.end();
+  const auto outputEOB = outputEnd - 8;
+
+  auto heuristic = input;
+  const auto inputMinLenEnd = inputEnd - minLen - 32;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
+    const GenericMatchState matchState{
+        .inputBytes = inputBytes,
+        .input = input,
+        .inputStart = inputStart,
+        .inputMinLenEnd = inputMinLenEnd,
+        .output = output,
+        .outputEOB = outputEOB,
+        .heuristic = heuristic,
+        .context = context,
+        .minLen = minLen,
+    };
 
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
-      if (value > 0) {
-        const unsigned char *RESTRICT reference = inputStart + value;
-#ifndef LIBBSC_NO_UNALIGNED_ACCESS
-        if ((*(unsigned int *)(input + minLen - 4) ==
-             *(unsigned int *)(reference + minLen - 4)) &&
-            (*(unsigned int *)(input) == *(unsigned int *)(reference)))
-#else
-        if ((memcmp(input + minLen - 4, reference + minLen - 4,
-                    sizeof(unsigned int)) == 0) &&
-            (memcmp(input, reference, sizeof(unsigned int)) == 0))
-#endif
-        {
-#ifndef LIBBSC_NO_UNALIGNED_ACCESS
-          if ((heuristic > input) &&
-              (*(unsigned int *)heuristic !=
-               *(unsigned int *)(reference + (heuristic - input))))
-#else
-          if ((heuristic > input) &&
-              (memcmp(heuristic, reference + (heuristic - input),
-                      sizeof(unsigned int)) != 0))
-#endif
-          {
-            goto LIBBSC_LZP_MATCH_NOT_FOUND;
-          }
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-          int len = 4;
-          for (; input + len < inputMinLenEnd; len += sizeof(unsigned int)) {
-#ifndef LIBBSC_NO_UNALIGNED_ACCESS
-            if (*(unsigned int *)(input + len) !=
-                *(unsigned int *)(reference + len)) {
-              break;
-            }
-#else
-            if (memcmp(input + len, reference + len, sizeof(unsigned int)) != 0)
-              break;
-#endif
-          }
-
-          if (len < minLen) {
-            heuristic = input + len;
-            goto LIBBSC_LZP_MATCH_NOT_FOUND;
-          }
-
-#ifndef LIBBSC_NO_UNALIGNED_ACCESS
-          len +=
-              sizeof(unsigned short) * (*(unsigned short *)(input + len) ==
-                                        *(unsigned short *)(reference + len));
-          len += sizeof(unsigned char) * (*(unsigned char *)(input + len) ==
-                                          *(unsigned char *)(reference + len));
-#else
-          len += input[len] == reference[len];
-          len += input[len] == reference[len];
-          len += input[len] == reference[len];
-#endif
-
-          input += len;
-          context = input[-1] | (input[-2] << 8) | (input[-3] << 16) |
-                    (input[-4] << 24);
-
-          *output++ = LIBBSC_LZP_MATCH_FLAG;
-
-          len -= minLen;
-          while (len >= 254) {
-            len -= 254;
-            *output++ = 254;
-            if (output >= outputEOB) {
-              break;
-            }
-          }
-
-          *output++ = (unsigned char)(len);
-        } else {
-
-        LIBBSC_LZP_MATCH_NOT_FOUND:
-          unsigned char next = *output++ = *input++;
-          context = (context << 8) | next;
-          if (next == LIBBSC_LZP_MATCH_FLAG) {
-            *output++ = 255;
-          }
+      if (!try_generic_match(matchState, value)) {
+        unsigned char const next = *output++ = *input++;
+        context = (context << 8U) | next;
+        if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
+          *output++ = 255;
         }
-      } else {
-        context = (context << 8) | (*output++ = *input++);
       }
     }
   }
 
   {
-    unsigned int context =
-        input[-1] | (input[-2] << 8) | (input[-3] << 16) | (input[-4] << 24);
+    unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int index = ((context >> 15) ^ context ^ (context >> 3)) & mask;
-      int value = lookup[index];
-      lookup[index] = (int)(input - inputStart);
+      unsigned int const index =
+          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+      int const value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
-      unsigned char next = *output++ = *input++;
-      context = (context << 8) | next;
+      unsigned char const next = *output++ = *input++;
+      context = (context << 8U) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
         *output++ = 255;
       }
@@ -1090,51 +1069,57 @@ int bsc_lzp_encode_generic(const unsigned char *RESTRICT input,
   }
 
   return (output >= outputEOB) ? LIBBSC_NOT_COMPRESSIBLE
-                               : (int)(output - outputStart);
+                               : static_cast<int>(output - outputStart);
 }
 
-int bsc_lzp_encode_block(const unsigned char *input,
-                         const unsigned char *inputEnd, unsigned char *output,
-                         unsigned char *outputEnd, int hashSize, int minLen) {
-  if (inputEnd - input - minLen < 32) {
+auto bsc_lzp_encode_block(const unsigned char *input,
+                          const unsigned char *inputEnd, unsigned char *output,
+                          unsigned char *outputEnd, int hashSize, int minLen)
+    -> int {
+  if (inputEnd - input - minLen < 32 || outputEnd - output <= 8) {
     return LIBBSC_NOT_COMPRESSIBLE;
   }
 
   int result = LIBBSC_NOT_ENOUGH_MEMORY;
-  if (int *lookup =
-          (int *)bsc_zero_malloc(((size_t)1 << hashSize) * sizeof(int))) {
+  if (int *lookupStorage = static_cast<int *>(bsc_zero_malloc(
+          (static_cast<size_t>(1) << static_cast<unsigned int>(hashSize)) *
+          sizeof(int)))) {
+    const std::span<int> lookup(
+        lookupStorage, size_t{1} << static_cast<unsigned int>(hashSize));
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
     if (hashSize <= 17) {
-      result = (minLen == 1 * (int)sizeof(unsigned int) &&
+      result = (minLen == 1 * static_cast<int>(sizeof(unsigned int)) &&
                 result == LIBBSC_NOT_ENOUGH_MEMORY)
                    ? bsc_lzp_encode_small<unsigned int>(
                          input, inputEnd, output, outputEnd, lookup,
-                         (int)(1 << hashSize) - 1)
+                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
                    : result;
-      result = (minLen == 1 * (int)sizeof(unsigned long long) &&
+      result = (minLen == 1 * static_cast<int>(sizeof(unsigned long long)) &&
                 result == LIBBSC_NOT_ENOUGH_MEMORY)
                    ? bsc_lzp_encode_small<unsigned long long>(
                          input, inputEnd, output, outputEnd, lookup,
-                         (int)(1 << hashSize) - 1)
+                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
                    : result;
-      result = (minLen == 2 * (int)sizeof(unsigned long long) &&
+      result = (minLen == 2 * static_cast<int>(sizeof(unsigned long long)) &&
                 result == LIBBSC_NOT_ENOUGH_MEMORY)
                    ? bsc_lzp_encode_small2x<unsigned long long>(
                          input, inputEnd, output, outputEnd, lookup,
-                         (int)(1 << hashSize) - 1)
+                         (1U << static_cast<unsigned int>(hashSize)) - 1U)
                    : result;
-      result = (minLen <= 2 * (int)sizeof(unsigned int) &&
+      result = (minLen <= 2 * static_cast<int>(sizeof(unsigned int)) &&
                 result == LIBBSC_NOT_ENOUGH_MEMORY)
                    ? bsc_lzp_encode_medium<unsigned int>(
-                         input, inputEnd, output, outputEnd, lookup,
-                         (int)(1 << hashSize) - 1, minLen)
+                         input, inputEnd, output, outputEnd,
+                         (1U << static_cast<unsigned int>(hashSize)) - 1U,
+                         lookup, minLen)
                    : result;
-      result = (minLen <= 2 * (int)sizeof(unsigned long long) &&
+      result = (minLen <= 2 * static_cast<int>(sizeof(unsigned long long)) &&
                 result == LIBBSC_NOT_ENOUGH_MEMORY)
                    ? bsc_lzp_encode_medium<unsigned long long>(
-                         input, inputEnd, output, outputEnd, lookup,
-                         (int)(1 << hashSize) - 1, minLen)
+                         input, inputEnd, output, outputEnd,
+                         (1U << static_cast<unsigned int>(hashSize)) - 1U,
+                         lookup, minLen)
                    : result;
 
       if (result == LIBBSC_NOT_ENOUGH_MEMORY) {
@@ -1143,36 +1128,47 @@ int bsc_lzp_encode_block(const unsigned char *input,
                      ? bsc_lzp_encode_large_fast_path(input, inputEnd, output,
                                                       outputEnd, lookup)
                      : bsc_lzp_encode_large<unsigned long long>(
-                           input, inputEnd, output, outputEnd, lookup,
-                           (int)(1 << hashSize) - 1, minLen);
+                           input, inputEnd, output, outputEnd,
+                           (1U << static_cast<unsigned int>(hashSize)) - 1U,
+                           lookup, minLen);
       }
     }
 #endif
 
-    result =
-        result == LIBBSC_NOT_ENOUGH_MEMORY
-            ? bsc_lzp_encode_generic(input, inputEnd, output, outputEnd, lookup,
-                                     (int)(1 << hashSize) - 1, minLen)
-            : result;
+    result = result == LIBBSC_NOT_ENOUGH_MEMORY
+                 ? bsc_lzp_encode_generic(
+                       input, inputEnd, output, outputEnd,
+                       (1U << static_cast<unsigned int>(hashSize)) - 1U, lookup,
+                       minLen)
+                 : result;
 
-    bsc_free(lookup);
+    bsc_free(lookupStorage);
   }
 
   return result;
 }
 
-int bsc_lzp_decode_block(const unsigned char *RESTRICT input,
-                         const unsigned char *inputEnd,
-                         unsigned char *RESTRICT output, int hashSize,
-                         int minLen) {
-  if (inputEnd - input < 4) {
+auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
+                          const unsigned char *inputEndPtr, int hashSize,
+                          unsigned char *RESTRICT outputPtr, int minLen)
+    -> int {
+  if (inputEndPtr - inputPtr < 4) {
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (int *RESTRICT lookup =
-          (int *)bsc_zero_malloc(((size_t)1 << hashSize) * sizeof(int))) {
-    unsigned int mask = (int)(1 << hashSize) - 1;
-    const unsigned char *outputStart = output;
+  const std::span<const unsigned char> inputBytes(
+      inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
+  auto input = inputBytes.begin();
+  const auto inputEnd = inputBytes.end();
+  auto output = OutputCursor(outputPtr);
+
+  if (int *lookupStorage = static_cast<int *>(bsc_zero_malloc(
+          (static_cast<size_t>(1) << static_cast<unsigned int>(hashSize)) *
+          sizeof(int)))) {
+    const std::span<int> lookup(
+        lookupStorage, size_t{1} << static_cast<unsigned int>(hashSize));
+    unsigned int const mask = (1U << static_cast<unsigned int>(hashSize)) - 1U;
+    const auto outputStart = output;
 
     for (int i = 0; i < 4; ++i) {
       *output++ = *input++;
@@ -1181,180 +1177,139 @@ int bsc_lzp_decode_block(const unsigned char *RESTRICT input,
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
     if (hashSize <= 17) {
-      unsigned int prev4 = *(unsigned int *)(output - 4);
+      auto prev4 = load_unaligned<unsigned int>(output - 4);
 
-      while (input < inputEnd - 8) {
-        unsigned int next4 = *(unsigned int *)(output) =
-            *(unsigned int *)(input);
-        unsigned long long next8 =
-            bsc_byteswap_uint64(((unsigned long long)next4 << 32) | prev4);
+      while (inputEnd - input > 8) {
+        const auto next4 = load_unaligned<unsigned int>(input);
+        store_unaligned(output, next4);
+        unsigned long long const next8 =
+            bsc_byteswap_uint64(((unsigned long long)next4 << 32U) | prev4);
 
         int value = 0;
-        {
-          unsigned long long mix = (((next8 >> 12) ^ next8) >> 3) ^ next8;
-
-          const unsigned int index0 = (mix >> (4 * 8)) & mask;
-          value = lookup[index0];
-          lookup[index0] = (int)(output - outputStart + 0);
-          if (((unsigned char)(next8 >> 3 * 8) == LIBBSC_LZP_MATCH_FLAG) &&
-              (value > 0)) {
-            goto LIBBSC_LZP_MATCH_FOUND1;
+        int matchOffset = -1;
+        const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+        for (unsigned int probe = 0; probe < 4; ++probe) {
+          const auto probeOffset = static_cast<int>(probe);
+          const auto index =
+              static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+          value = lookup_entry(lookup, index);
+          lookup_entry(lookup, index) =
+              static_cast<int>(output - outputStart + probeOffset);
+          if (static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+                  LIBBSC_LZP_MATCH_FLAG &&
+              value > 0) {
+            matchOffset = probeOffset;
+            break;
           }
-
-          const unsigned int index1 = (mix >> (3 * 8)) & mask;
-          value = lookup[index1];
-          lookup[index1] = (int)(output - outputStart + 1);
-          if (((unsigned char)(next8 >> 2 * 8) == LIBBSC_LZP_MATCH_FLAG) &&
-              (value > 0)) {
-            goto LIBBSC_LZP_MATCH_FOUND2;
-          }
-
-          const unsigned int index2 = (mix >> (2 * 8)) & mask;
-          value = lookup[index2];
-          lookup[index2] = (int)(output - outputStart + 2);
-          if (((unsigned char)(next8 >> 1 * 8) == LIBBSC_LZP_MATCH_FLAG) &&
-              (value > 0)) {
-            goto LIBBSC_LZP_MATCH_FOUND3;
-          }
-
-          const unsigned int index3 = (mix >> (1 * 8)) & mask;
-          value = lookup[index3];
-          lookup[index3] = (int)(output - outputStart + 3);
-          if (((unsigned char)(next8 >> 0 * 8) == LIBBSC_LZP_MATCH_FLAG) &&
-              (value > 0)) {
-            goto LIBBSC_LZP_MATCH_FOUND4;
-          }
-
+        }
+        if (matchOffset < 0) {
           prev4 = next4;
           input += 4;
           output += 4;
-
           continue;
         }
-
-      LIBBSC_LZP_MATCH_FOUND4:
-        input += 1;
-        output += 1;
-      LIBBSC_LZP_MATCH_FOUND3:
-        input += 1;
-        output += 1;
-      LIBBSC_LZP_MATCH_FOUND2:
-        input += 1;
-        output += 1;
-      LIBBSC_LZP_MATCH_FOUND1:
-        input += 1;
+        input += matchOffset + 1;
+        output += matchOffset;
 
         if (*input != 255) {
-          int len = minLen;
-          while (true) {
-            len += *input;
-            if (*input++ != 254) {
-              break;
-            }
-          }
+          copy_match(input, minLen, outputStart + value, output);
 
-          const unsigned char *reference = outputStart + value;
-          unsigned char *outputEnd = output + len;
-
-          while (output < outputEnd) {
-            *output++ = *reference++;
-          }
-
-          prev4 = *(unsigned int *)(output - 4);
+          prev4 = load_unaligned<unsigned int>(output - 4);
         } else {
           input++;
           output++;
-          prev4 = *(unsigned int *)(output - 4);
+          prev4 = load_unaligned<unsigned int>(output - 4);
         }
       }
     }
 #endif
 
     {
-      unsigned int context = output[-1] | (output[-2] << 8) |
-                             (output[-3] << 16) | (output[-4] << 24);
+      unsigned int context = context_before(output);
 
       while (input < inputEnd) {
-        unsigned int index =
-            ((context >> 15) ^ context ^ (context >> 3)) & mask;
-        int value = lookup[index];
-        lookup[index] = (int)(output - outputStart);
+        unsigned int const index =
+            ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+        int const value = lookup_entry(lookup, index);
+        lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
         if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
           input++;
           if (*input != 255) {
-            int len = minLen;
-            while (true) {
-              len += *input;
-              if (*input++ != 254) {
-                break;
-              }
-            }
+            copy_match(input, minLen, outputStart + value, output);
 
-            const unsigned char *reference = outputStart + value;
-            unsigned char *outputEnd = output + len;
-
-            while (output < outputEnd) {
-              *output++ = *reference++;
-            }
-
-            context = output[-1] | (output[-2] << 8) | (output[-3] << 16) |
-                      (output[-4] << 24);
+            context = context_before(output);
           } else {
             input++;
-            context = (context << 8) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
+            context = (context << 8U) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
           }
         } else {
-          context = (context << 8) | (*output++ = *input++);
+          context = (context << 8U) | (*output++ = *input++);
         }
       }
     }
 
-    bsc_free(lookup);
+    bsc_free(lookupStorage);
 
-    return (int)(output - outputStart);
+    return static_cast<int>(output - outputStart);
   }
 
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-int bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
-                            int n, int hashSize, int minLen) {
-  if (bsc_lzp_num_blocks(n) == 1) {
-    int result = bsc_lzp_encode_block(input, input + n, output + 1,
-                                      output + n - 1, hashSize, minLen);
+auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
+                             int length, LzpParameters parameters) -> int {
+  const auto [hashSize, minLen] = parameters;
+  if (length < 2) {
+    return LIBBSC_NOT_COMPRESSIBLE;
+  }
+  const std::span<const unsigned char> inputBytes(input,
+                                                  static_cast<size_t>(length));
+  const std::span<unsigned char> outputBytes(output,
+                                             static_cast<size_t>(length));
+  if (bsc_lzp_num_blocks(length) == 1) {
+    const auto outputBlock =
+        outputBytes.subspan(1, static_cast<size_t>(length - 2));
+    int result = bsc_lzp_encode_block(
+        inputBytes.data(), std::to_address(inputBytes.end()),
+        outputBlock.data(), std::to_address(outputBlock.end()), hashSize,
+        minLen);
     if (result >= LIBBSC_NO_ERROR) {
-      result = (output[0] = 1, result + 1);
+      result = (outputBytes.front() = 1, result + 1);
     }
 
     return result;
   }
 
-  int nBlocks = bsc_lzp_num_blocks(n);
-  int chunkSize = n / nBlocks;
+  int const nBlocks = bsc_lzp_num_blocks(length);
+  int const chunkSize = length / nBlocks;
   int outputPtr = 1 + (8 * nBlocks);
 
-  output[0] = nBlocks;
+  outputBytes.front() = nBlocks;
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
-    int inputStart = blockId * chunkSize;
-    int inputSize = blockId != nBlocks - 1 ? chunkSize : n - inputStart;
-    int outputSize = inputSize;
-    if (outputSize > n - outputPtr) {
-      outputSize = n - outputPtr;
-    }
+    int const inputStart = blockId * chunkSize;
+    int inputSize = blockId != nBlocks - 1 ? chunkSize : length - inputStart;
+    int const outputSize = std::min(inputSize, length - outputPtr);
 
+    const auto inputBlock = inputBytes.subspan(static_cast<size_t>(inputStart),
+                                               static_cast<size_t>(inputSize));
+    const auto outputBlock = outputBytes.subspan(
+        static_cast<size_t>(outputPtr), static_cast<size_t>(outputSize));
     int result = bsc_lzp_encode_block(
-        input + inputStart, input + inputStart + inputSize, output + outputPtr,
-        output + outputPtr + outputSize, hashSize, minLen);
+        inputBlock.data(), std::to_address(inputBlock.end()),
+        outputBlock.data(), std::to_address(outputBlock.end()), hashSize,
+        minLen);
     if (result < LIBBSC_NO_ERROR) {
-      if (outputPtr + inputSize >= n) {
+      if (outputPtr + inputSize >= length) {
         return LIBBSC_NOT_COMPRESSIBLE;
       }
       result = inputSize;
-      memcpy(output + outputPtr, input + inputStart, inputSize);
+      memcpy(outputBlock.data(), inputBlock.data(), inputSize);
     }
 
-    memcpy(output + 1 + (8 * blockId) + 0, &inputSize, sizeof(int));
-    memcpy(output + 1 + (8 * blockId) + 4, &result, sizeof(int));
+    const auto header =
+        outputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
+    memcpy(header.data(), &inputSize, sizeof(int));
+    memcpy(header.subspan(4).data(), &result, sizeof(int));
 
     outputPtr += result;
   }
@@ -1367,7 +1322,7 @@ int bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
 int bsc_lzp_compress_parallel(const unsigned char *input, unsigned char *output,
                               int n, int hashSize, int minLen) {
   if (unsigned char *buffer =
-          (unsigned char *)bsc_malloc(n * sizeof(unsigned char))) {
+          static_cast<unsigned char *>(bsc_malloc(n * sizeof(unsigned char)))) {
     int compressionResult[ALPHABET_SIZE];
 
     int nBlocks = bsc_lzp_num_blocks(n);
@@ -1382,7 +1337,8 @@ int bsc_lzp_compress_parallel(const unsigned char *input, unsigned char *output,
 #pragma omp parallel num_threads(numThreads) if (numThreads > 1)
     {
       if (omp_get_num_threads() == 1) {
-        result = bsc_lzp_compress_serial(input, output, n, hashSize, minLen);
+        result = bsc_lzp_compress_serial(
+            input, output, n, {.hashSize = hashSize, .minLen = minLen});
       } else {
 #pragma omp for ordered schedule(dynamic, 1)
         for (int blockId = 0; blockId < nBlocks; ++blockId) {
@@ -1436,30 +1392,25 @@ int bsc_lzp_compress_parallel(const unsigned char *input, unsigned char *output,
 
 #endif
 
-int bsc_lzp_compress(const unsigned char *input, unsigned char *output, int n,
-                     int hashSize, int minLen, int features) {
-
-#ifdef LIBBSC_OPENMP
-
-  if ((bsc_lzp_num_blocks(n) != 1) &&
-      (features & LIBBSC_FEATURE_MULTITHREADING)) {
-    return bsc_lzp_compress_parallel(input, output, n, hashSize, minLen);
-  }
-
+auto bsc_lzp_decompress_internal(const unsigned char *input,
+                                 unsigned char *output, int length,
+                                 LzpParameters parameters, int features)
+    -> int {
+  const auto [hashSize, minLen] = parameters;
+#ifndef LIBBSC_OPENMP
+  static_cast<void>(features);
 #endif
-
-  return bsc_lzp_compress_serial(input, output, n, hashSize, minLen);
-}
-
-int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
-                       int hashSize, int minLen, int features) {
-  int nBlocks = input[0];
+  const std::span<const unsigned char> inputBytes(input,
+                                                  static_cast<size_t>(length));
+  int const nBlocks = inputBytes.front();
 
   if (nBlocks == 1) {
-    return bsc_lzp_decode_block(input + 1, input + n, output, hashSize, minLen);
+    const auto block = inputBytes.subspan(1);
+    return bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
+                                hashSize, output, minLen);
   }
 
-  int decompressionResult[ALPHABET_SIZE];
+  std::array<int, ALPHABET_SIZE> decompressionResult{};
 
 #ifdef LIBBSC_OPENMP
 
@@ -1489,11 +1440,11 @@ int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
       memcpy(&outputSize, input + 1 + 8 * blockId + 0, sizeof(int));
 
       if (inputSize != outputSize) {
-        decompressionResult[blockId] =
+        decompressionResult.at(static_cast<size_t>(blockId)) =
             bsc_lzp_decode_block(input + inputPtr, input + inputPtr + inputSize,
-                                 output + outputPtr, hashSize, minLen);
+                                 hashSize, output + outputPtr, minLen);
       } else {
-        decompressionResult[blockId] = inputSize;
+        decompressionResult.at(static_cast<size_t>(blockId)) = inputSize;
         memcpy(output + outputPtr, input + inputPtr, inputSize);
       }
     }
@@ -1511,34 +1462,78 @@ int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
       inputPtr += 1 + (8 * nBlocks);
 
       for (int p = 0; p < blockId; ++p) {
-        memcpy(&inputSize, input + 1 + (8 * p) + 4, sizeof(int));
-        memcpy(&outputSize, input + 1 + (8 * p) + 0, sizeof(int));
+        const auto header =
+            inputBytes.subspan(1 + (8 * static_cast<size_t>(p)), 8);
+        memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
+        memcpy(&outputSize, header.data(), sizeof(int));
 
         inputPtr += inputSize;
         outputPtr += outputSize;
       }
 
-      memcpy(&inputSize, input + 1 + (8 * blockId) + 4, sizeof(int));
-      memcpy(&outputSize, input + 1 + (8 * blockId) + 0, sizeof(int));
+      const auto header =
+          inputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
+      memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
+      memcpy(&outputSize, header.data(), sizeof(int));
+      const auto block = inputBytes.subspan(static_cast<size_t>(inputPtr),
+                                            static_cast<size_t>(inputSize));
 
       if (inputSize != outputSize) {
-        decompressionResult[blockId] =
-            bsc_lzp_decode_block(input + inputPtr, input + inputPtr + inputSize,
-                                 output + outputPtr, hashSize, minLen);
+        decompressionResult.at(static_cast<size_t>(blockId)) =
+            bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
+                                 hashSize, std::next(output, outputPtr),
+                                 minLen);
       } else {
-        decompressionResult[blockId] = inputSize;
-        memcpy(output + outputPtr, input + inputPtr, inputSize);
+        decompressionResult.at(static_cast<size_t>(blockId)) = inputSize;
+        memcpy(std::next(output, outputPtr), block.data(), inputSize);
       }
     }
   }
 
-  int dataSize = 0, result = LIBBSC_NO_ERROR;
+  int dataSize = 0;
+  int result = LIBBSC_NO_ERROR;
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
-    if (decompressionResult[blockId] < LIBBSC_NO_ERROR) {
-      result = decompressionResult[blockId];
+    if (decompressionResult.at(static_cast<size_t>(blockId)) <
+        LIBBSC_NO_ERROR) {
+      result = decompressionResult.at(static_cast<size_t>(blockId));
     }
-    dataSize += decompressionResult[blockId];
+    dataSize += decompressionResult.at(static_cast<size_t>(blockId));
   }
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
+}
+
+auto bsc_lzp_compress_internal(const unsigned char *input,
+                               unsigned char *output, int length,
+                               LzpParameters parameters, int features) -> int {
+  const auto [hashSize, minLen] = parameters;
+#ifndef LIBBSC_OPENMP
+  static_cast<void>(features);
+#endif
+
+#ifdef LIBBSC_OPENMP
+
+  if ((bsc_lzp_num_blocks(length) != 1) &&
+      (features & LIBBSC_FEATURE_MULTITHREADING)) {
+    return bsc_lzp_compress_parallel(input, output, length, hashSize, minLen);
+  }
+
+#endif
+
+  return bsc_lzp_compress_serial(input, output, length,
+                                 {.hashSize = hashSize, .minLen = minLen});
+}
+
+} // namespace
+
+auto bsc_lzp_compress(const unsigned char *input, unsigned char *output,
+                      int length, int hashSize, int minLen, int features) -> int {
+  return bsc_lzp_compress_internal(
+      input, output, length, {.hashSize = hashSize, .minLen = minLen}, features);
+}
+
+auto bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
+                        int length, int hashSize, int minLen, int features) -> int {
+  return bsc_lzp_decompress_internal(
+      input, output, length, {.hashSize = hashSize, .minLen = minLen}, features);
 }

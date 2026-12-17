@@ -36,8 +36,8 @@ extern "C" {
 
 int bsc_coder_init(int features);
 
-int bsc_coder_compress(const unsigned char *input, unsigned char *output, int n,
-                       int coder, int features);
+int bsc_coder_compress(const unsigned char *input, unsigned char *output,
+                       int length, int coder, int features);
 
 int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
                          int coder, int features);

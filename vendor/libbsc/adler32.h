@@ -34,7 +34,7 @@ See also the bsc and libbsc web site:
 extern "C" {
 #endif
 
-unsigned int bsc_adler32(const unsigned char *T, int n, int features);
+unsigned int bsc_adler32(const unsigned char *input, int length, int features);
 
 #ifdef __cplusplus
 }

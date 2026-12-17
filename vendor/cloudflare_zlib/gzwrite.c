@@ -2,8 +2,8 @@
 #include "gzguts.h"
 #include "zconf.h"
 #include "zlib.h"
+#include "zutil.h"
 #include <stdlib.h>
-#include <string.h>
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #ifndef write
@@ -67,6 +67,7 @@ static int gz_comp(gz_statep state, int flush) {
   int ret = 0;
   z_ssize_t got = 0;
   unsigned have = 0;
+  char errbuf[128];
   z_streamp strm = &state->strm;
 
   if (state->size == 0 && gz_init(state) == -1) {
@@ -77,7 +78,7 @@ static int gz_comp(gz_statep state, int flush) {
     while (strm->avail_in) {
       got = write(state->fd, strm->next_in, strm->avail_in);
       if (got < 0) {
-        gz_error(state, Z_ERRNO, zstrerror());
+        gz_error(state, Z_ERRNO, zstrerror(errbuf));
         return -1;
       }
       strm->avail_in -= got;
@@ -103,7 +104,7 @@ static int gz_comp(gz_statep state, int flush) {
       while (strm->next_out > state->x.next) {
         got = write(state->fd, state->x.next, strm->next_out - state->x.next);
         if (got < 0) {
-          gz_error(state, Z_ERRNO, zstrerror());
+          gz_error(state, Z_ERRNO, zstrerror(errbuf));
           return -1;
         }
         state->x.next += got;
@@ -145,7 +146,7 @@ static int gz_zero(gz_statep state, z_off64_t len) {
     length = GT_OFF(state->size) || (z_off64_t)state->size > len ? (unsigned)len
                                                                  : state->size;
     if (first) {
-      memset(state->in, 0, length);
+      zmemzero(state->in, length);
       first = 0;
     }
     strm->avail_in = length;
@@ -211,7 +212,7 @@ int ZEXPORT gzwrite(gzFile file, voidpc buf, unsigned len) {
       if (copy > len) {
         copy = len;
       }
-      memcpy(state->in + have, buf, copy);
+      zmemcpy(state->in + have, buf, copy);
       strm->avail_in += copy;
       state->x.pos += copy;
       buf = (const char *)buf + copy;

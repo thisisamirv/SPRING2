@@ -33,29 +33,52 @@ See also the bsc and libbsc web site:
 #include "coder.h"
 #include "lzp.h"
 #include "platform.h"
+#include <array>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <memory.h>
+#include <iterator>
 
-static inline void bsc_store32(unsigned char *p, int v) {
-  memcpy(p, &v, sizeof(v));
+namespace {
+
+template <typename T> auto offset_pointer(T *base, int offset) -> T * {
+  return std::next(base, static_cast<std::ptrdiff_t>(offset));
 }
 
-static inline int bsc_load32(const unsigned char *p) {
-  int v = 0;
-  memcpy(&v, p, sizeof(v));
-  return v;
+inline void bsc_store32(unsigned char *bytes, int value) {
+  memcpy(bytes, &value, sizeof(value));
 }
 
-static inline unsigned int bsc_load_u32(const unsigned char *p) {
-  unsigned int v = 0;
-  memcpy(&v, p, sizeof(v));
-  return v;
+inline auto bsc_load32(const unsigned char *bytes) -> int {
+  int value = 0;
+  memcpy(&value, bytes, sizeof(value));
+  return value;
 }
 
-int bsc_init_full(int features, void *(*malloc)(size_t size),
-                  void *(*zero_malloc)(size_t size),
-                  void (*free)(void *address)) {
+inline auto bsc_load_u32(const unsigned char *bytes) -> unsigned int {
+  unsigned int value = 0;
+  memcpy(&value, bytes, sizeof(value));
+  return value;
+}
+
+auto has_extended_mode(int mode) -> bool {
+  const auto bits = static_cast<unsigned int>(mode);
+  return bits != (bits & 0xffU);
+}
+
+constexpr unsigned int mode_without_sorter_mask = 0xffffffe0U;
+
+auto verify_data_checksum(const unsigned char *data, int size,
+                          unsigned int expected, int features) -> int {
+  return expected == bsc_adler32(data, size, features) ? LIBBSC_NO_ERROR
+                                                       : LIBBSC_DATA_CORRUPT;
+}
+
+} // namespace
+
+auto bsc_init_full(int features, void *(*malloc)(size_t size),
+                   void *(*zero_malloc)(size_t size),
+                   void (*free)(void *address)) -> int {
   int result = LIBBSC_NO_ERROR;
 
   if (result == LIBBSC_NO_ERROR) {
@@ -71,29 +94,46 @@ int bsc_init_full(int features, void *(*malloc)(size_t size),
   return result;
 }
 
-int bsc_init(int features) {
+auto bsc_init(int features) -> int {
   return bsc_init_full(features, nullptr, nullptr, nullptr);
 }
 
-int bsc_store(const unsigned char *input, unsigned char *output, int n,
-              int features) {
-  unsigned int adler32_data = bsc_adler32(input, n, features);
+auto bsc_store(const unsigned char *input, unsigned char *output, int length,
+               int features) -> int {
+  unsigned int const adler32_data = bsc_adler32(input, length, features);
 
-  memmove(output + LIBBSC_HEADER_SIZE, input, n);
-  bsc_store32(output + 0, n + LIBBSC_HEADER_SIZE);
-  bsc_store32(output + 4, n);
-  bsc_store32(output + 8, 0);
-  bsc_store32(output + 12, 0);
-  bsc_store32(output + 16, (int)adler32_data);
-  bsc_store32(output + 20, (int)adler32_data);
-  bsc_store32(output + 24, (int)bsc_adler32(output, 24, features));
-  return n + LIBBSC_HEADER_SIZE;
+  memmove(offset_pointer(output, LIBBSC_HEADER_SIZE), input, length);
+  bsc_store32(offset_pointer(output, 0), length + LIBBSC_HEADER_SIZE);
+  bsc_store32(offset_pointer(output, 4), length);
+  bsc_store32(offset_pointer(output, 8), 0);
+  bsc_store32(offset_pointer(output, 12), 0);
+  bsc_store32(offset_pointer(output, 16), static_cast<int>(adler32_data));
+  bsc_store32(offset_pointer(output, 20), static_cast<int>(adler32_data));
+  bsc_store32(offset_pointer(output, 24),
+              static_cast<int>(bsc_adler32(output, 24, features)));
+  return length + LIBBSC_HEADER_SIZE;
 }
 
-int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
-                         int lzpMinLen, int blockSorter, int coder,
-                         int features) {
-  int indexes[256];
+namespace {
+
+struct CompressionParameters {
+  int length;
+  int lzp_hash_size;
+  int lzp_min_length;
+  int block_sorter;
+  int coder;
+  int features;
+};
+
+auto bsc_compress_inplace(unsigned char *data,
+                          const CompressionParameters &parameters) -> int {
+  const int length = parameters.length;
+  const int lzp_hash_size = parameters.lzp_hash_size;
+  const int lzp_min_length = parameters.lzp_min_length;
+  int blockSorter = parameters.block_sorter;
+  const int coder = parameters.coder;
+  const int features = parameters.features;
+  std::array<int, 256> indexes{};
   unsigned char num_indexes = 0;
 
   int mode = 0;
@@ -109,44 +149,46 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
 
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
-    mode += (LIBBSC_CODER_QLFC_STATIC << 5);
+    mode += static_cast<int>(static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC)
+                             << 5U);
     break;
 
   default:
     return LIBBSC_BAD_PARAMETER;
   }
 
-  if (lzpMinLen != 0 || lzpHashSize != 0) {
-    if (lzpMinLen < 4 || lzpMinLen > 255) {
+  if (lzp_min_length != 0 || lzp_hash_size != 0) {
+    if (lzp_min_length < 4 || lzp_min_length > 255) {
       return LIBBSC_BAD_PARAMETER;
     }
-    if (lzpHashSize < 10 || lzpHashSize > 28) {
+    if (lzp_hash_size < 10 || lzp_hash_size > 28) {
       return LIBBSC_BAD_PARAMETER;
     }
-    mode += (lzpMinLen << 8);
-    mode += (lzpHashSize << 16);
+    mode += static_cast<int>(static_cast<unsigned int>(lzp_min_length) << 8U);
+    mode += static_cast<int>(static_cast<unsigned int>(lzp_hash_size) << 16U);
   }
-  if (n < 0 || n > 2146435072) {
+  constexpr int max_block_size = 2146435072;
+  if (length < 0 || length > max_block_size) {
     return LIBBSC_BAD_PARAMETER;
   }
-  if (n <= LIBBSC_HEADER_SIZE) {
-    return bsc_store(data, data, n, features);
+  if (length <= LIBBSC_HEADER_SIZE) {
+    return bsc_store(data, data, length, features);
   }
 
-  unsigned int adler32_data = bsc_adler32(data, n, features);
+  unsigned int const adler32_data = bsc_adler32(data, length, features);
 
-  int lzSize = n;
-  if (mode != (mode & 0xff)) {
-    auto *buffer = (unsigned char *)bsc_malloc(n);
+  int lzSize = length;
+  if (has_extended_mode(mode)) {
+    auto *buffer = static_cast<unsigned char *>(bsc_malloc(length));
     if (buffer == nullptr) {
       return LIBBSC_NOT_ENOUGH_MEMORY;
     }
 
-    lzSize =
-        bsc_lzp_compress(data, buffer, n, lzpHashSize, lzpMinLen, features);
+    lzSize = bsc_lzp_compress(data, buffer, length, lzp_hash_size,
+                              lzp_min_length, features);
     if (lzSize < LIBBSC_NO_ERROR) {
-      lzSize = n;
-      mode &= 0xff;
+      lzSize = length;
+      mode = static_cast<int>(static_cast<unsigned int>(mode) & 0xffU);
     } else {
       memcpy(data, buffer, lzSize);
     }
@@ -156,21 +198,24 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
 
   if (lzSize <= LIBBSC_HEADER_SIZE) {
     blockSorter = LIBBSC_BLOCKSORTER_BWT;
-    mode = (mode & 0xffffffe0) | LIBBSC_BLOCKSORTER_BWT;
+    mode = static_cast<int>(
+        (static_cast<unsigned int>(mode) & mode_without_sorter_mask) |
+        static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT));
   }
 
   int index = LIBBSC_BAD_PARAMETER;
   num_indexes = 0;
   switch (blockSorter) {
   case LIBBSC_BLOCKSORTER_BWT:
-    index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes, features);
+    index =
+        bsc_bwt_encode(data, lzSize, &num_indexes, indexes.data(), features);
     break;
 
   default:
     return LIBBSC_BAD_PARAMETER;
   }
 
-  if (n < 64 * 1024) {
+  if (length < 64 * 1024) {
     num_indexes = 0;
   }
 
@@ -178,45 +223,59 @@ int bsc_compress_inplace(unsigned char *data, int n, int lzpHashSize,
     return index;
   }
 
-  if (auto *buffer = (unsigned char *)bsc_malloc(lzSize + 4096)) {
+  if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize + 4096))) {
     int result = bsc_coder_compress(data, buffer, lzSize, coder, features);
     if (result >= LIBBSC_NO_ERROR) {
-      memcpy(data + LIBBSC_HEADER_SIZE, buffer, result);
+      memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE), buffer, result);
     }
     bsc_free(buffer);
-    if ((result < LIBBSC_NO_ERROR) || (result + 1 + (4 * num_indexes) >= n)) {
+    if ((result < LIBBSC_NO_ERROR) ||
+        (result + 1 + (4 * num_indexes) >= length)) {
       return LIBBSC_NOT_COMPRESSIBLE;
     }
     {
       if (num_indexes > 0) {
-        memcpy(data + LIBBSC_HEADER_SIZE + result, indexes, 4 * num_indexes);
+        memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE + result),
+               indexes.data(), static_cast<std::size_t>(4) * num_indexes);
       }
-      data[LIBBSC_HEADER_SIZE + result + (4 * num_indexes)] = num_indexes;
+      *offset_pointer(data, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
+          num_indexes;
       result += 1 + (4 * num_indexes);
     }
-    bsc_store32(data + 0, result + LIBBSC_HEADER_SIZE);
-    bsc_store32(data + 4, n);
-    bsc_store32(data + 8, mode);
-    bsc_store32(data + 12, index);
-    bsc_store32(data + 16, (int)adler32_data);
-    bsc_store32(data + 20,
-                (int)bsc_adler32(data + LIBBSC_HEADER_SIZE, result, features));
-    bsc_store32(data + 24, (int)bsc_adler32(data, 24, features));
+    bsc_store32(offset_pointer(data, 0), result + LIBBSC_HEADER_SIZE);
+    bsc_store32(offset_pointer(data, 4), length);
+    bsc_store32(offset_pointer(data, 8), mode);
+    bsc_store32(offset_pointer(data, 12), index);
+    bsc_store32(offset_pointer(data, 16), static_cast<int>(adler32_data));
+    bsc_store32(
+        offset_pointer(data, 20),
+        static_cast<int>(bsc_adler32(offset_pointer(data, LIBBSC_HEADER_SIZE),
+                                     result, features)));
+    bsc_store32(offset_pointer(data, 24),
+                static_cast<int>(bsc_adler32(data, 24, features)));
     return result + LIBBSC_HEADER_SIZE;
   }
 
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-int bsc_compress(const unsigned char *input, unsigned char *output, int n,
-                 int lzpHashSize, int lzpMinLen, int blockSorter, int coder,
-                 int features) {
+} // namespace
+
+auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
+                  int lzpHashSize, int lzpMinLen, int blockSorter, int coder,
+                  int features) -> int {
   if (input == output) {
-    return bsc_compress_inplace(output, n, lzpHashSize, lzpMinLen, blockSorter,
-                                coder, features);
+    return bsc_compress_inplace(output, CompressionParameters{
+                                            .length = length,
+                                            .lzp_hash_size = lzpHashSize,
+                                            .lzp_min_length = lzpMinLen,
+                                            .block_sorter = blockSorter,
+                                            .coder = coder,
+                                            .features = features,
+                                        });
   }
 
-  int indexes[256];
+  std::array<int, 256> indexes{};
   unsigned char num_indexes = 0;
 
   int mode = 0;
@@ -232,7 +291,8 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
 
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
-    mode += (LIBBSC_CODER_QLFC_STATIC << 5);
+    mode += static_cast<int>(static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC)
+                             << 5U);
     break;
 
   default:
@@ -246,45 +306,49 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
     if (lzpHashSize < 10 || lzpHashSize > 28) {
       return LIBBSC_BAD_PARAMETER;
     }
-    mode += (lzpMinLen << 8);
-    mode += (lzpHashSize << 16);
+    mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen) << 8U);
+    mode += static_cast<int>(static_cast<unsigned int>(lzpHashSize) << 16U);
   }
-  if (n < 0 || n > 1073741824) {
+  constexpr int max_block_size = 1073741824;
+  if (length < 0 || length > max_block_size) {
     return LIBBSC_BAD_PARAMETER;
   }
-  if (n <= LIBBSC_HEADER_SIZE) {
-    return bsc_store(input, output, n, features);
+  if (length <= LIBBSC_HEADER_SIZE) {
+    return bsc_store(input, output, length, features);
   }
   int lzSize = 0;
-  if (mode != (mode & 0xff)) {
-    lzSize =
-        bsc_lzp_compress(input, output, n, lzpHashSize, lzpMinLen, features);
+  if (has_extended_mode(mode)) {
+    lzSize = bsc_lzp_compress(input, output, length, lzpHashSize, lzpMinLen,
+                              features);
     if (lzSize < LIBBSC_NO_ERROR) {
-      mode &= 0xff;
+      mode = static_cast<int>(static_cast<unsigned int>(mode) & 0xffU);
     }
   }
-  if (mode == (mode & 0xff)) {
-    lzSize = n;
-    memcpy(output, input, n);
+  if (!has_extended_mode(mode)) {
+    lzSize = length;
+    memcpy(output, input, length);
   }
 
   if (lzSize <= LIBBSC_HEADER_SIZE) {
     blockSorter = LIBBSC_BLOCKSORTER_BWT;
-    mode = (mode & 0xffffffe0) | LIBBSC_BLOCKSORTER_BWT;
+    mode = static_cast<int>(
+        (static_cast<unsigned int>(mode) & mode_without_sorter_mask) |
+        static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT));
   }
 
   int index = LIBBSC_BAD_PARAMETER;
   num_indexes = 0;
   switch (blockSorter) {
   case LIBBSC_BLOCKSORTER_BWT:
-    index = bsc_bwt_encode(output, lzSize, &num_indexes, indexes, features);
+    index =
+        bsc_bwt_encode(output, lzSize, &num_indexes, indexes.data(), features);
     break;
 
   default:
     return LIBBSC_BAD_PARAMETER;
   }
 
-  if (n < 64 * 1024) {
+  if (length < 64 * 1024) {
     num_indexes = 0;
   }
 
@@ -292,57 +356,69 @@ int bsc_compress(const unsigned char *input, unsigned char *output, int n,
     return index;
   }
 
-  if (auto *buffer = (unsigned char *)bsc_malloc(lzSize + 4096)) {
+  if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize + 4096))) {
     // LZP payload currently resides in `output`; encode it into `buffer`.
-    int result = bsc_coder_compress(output, buffer, lzSize, coder, features);
+    const unsigned char *compressed_input = output;
+    unsigned char *encoded_output = buffer;
+    int result = bsc_coder_compress(compressed_input, encoded_output, lzSize,
+                                    coder, features);
     if (result >= LIBBSC_NO_ERROR) {
-      memcpy(output + LIBBSC_HEADER_SIZE, buffer, result);
+      memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE), encoded_output,
+             result);
     }
     bsc_free(buffer);
-    if ((result < LIBBSC_NO_ERROR) || (result + 1 + (4 * num_indexes) >= n)) {
-      return bsc_store(input, output, n, features);
+    if ((result < LIBBSC_NO_ERROR) ||
+        (result + 1 + (4 * num_indexes) >= length)) {
+      return bsc_store(input, output, length, features);
     }
     {
       if (num_indexes > 0) {
-        memcpy(output + LIBBSC_HEADER_SIZE + result, indexes, 4 * num_indexes);
+        memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE + result),
+               indexes.data(), static_cast<std::size_t>(4) * num_indexes);
       }
-      output[LIBBSC_HEADER_SIZE + result + (4 * num_indexes)] = num_indexes;
+      *offset_pointer(output, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
+          num_indexes;
       result += 1 + (4 * num_indexes);
     }
-    bsc_store32(output + 0, result + LIBBSC_HEADER_SIZE);
-    bsc_store32(output + 4, n);
-    bsc_store32(output + 8, mode);
-    bsc_store32(output + 12, index);
-    bsc_store32(output + 16, (int)bsc_adler32(input, n, features));
-    bsc_store32(output + 20, (int)bsc_adler32(output + LIBBSC_HEADER_SIZE,
-                                              result, features));
-    bsc_store32(output + 24, (int)bsc_adler32(output, 24, features));
+    bsc_store32(offset_pointer(output, 0), result + LIBBSC_HEADER_SIZE);
+    bsc_store32(offset_pointer(output, 4), length);
+    bsc_store32(offset_pointer(output, 8), mode);
+    bsc_store32(offset_pointer(output, 12), index);
+    bsc_store32(offset_pointer(output, 16),
+                static_cast<int>(bsc_adler32(input, length, features)));
+    bsc_store32(
+        offset_pointer(output, 20),
+        static_cast<int>(bsc_adler32(offset_pointer(output, LIBBSC_HEADER_SIZE),
+                                     result, features)));
+    bsc_store32(offset_pointer(output, 24),
+                static_cast<int>(bsc_adler32(output, 24, features)));
     return result + LIBBSC_HEADER_SIZE;
   }
 
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-int bsc_block_info(const unsigned char *blockHeader, int headerSize,
-                   int *pBlockSize, int *pDataSize, int features) {
+auto bsc_block_info(const unsigned char *blockHeader, int headerSize,
+                    int *pBlockSize, int *pDataSize, int features) -> int {
   if (headerSize < LIBBSC_HEADER_SIZE) {
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(blockHeader + 24) !=
+  if (bsc_load_u32(offset_pointer(blockHeader, 24)) !=
       bsc_adler32(blockHeader, 24, features)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int blockSize = bsc_load32(blockHeader + 0);
-  int dataSize = bsc_load32(blockHeader + 4);
-  int mode = bsc_load32(blockHeader + 8);
-  int index = bsc_load32(blockHeader + 12);
+  int const blockSize = bsc_load32(offset_pointer(blockHeader, 0));
+  int const dataSize = bsc_load32(offset_pointer(blockHeader, 4));
+  int const mode = bsc_load32(offset_pointer(blockHeader, 8));
+  int const index = bsc_load32(offset_pointer(blockHeader, 12));
 
-  int lzpHashSize = (mode >> 16) & 0xff;
-  int lzpMinLen = (mode >> 8) & 0xff;
-  int coder = (mode >> 5) & 0x7;
-  int blockSorter = (mode >> 0) & 0x1f;
+  const auto mode_bits = static_cast<unsigned int>(mode);
+  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
+  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
+  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
+  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
 
   int test_mode = 0;
 
@@ -359,7 +435,8 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
 
   switch (coder) {
   case LIBBSC_CODER_QLFC_STATIC:
-    test_mode += (LIBBSC_CODER_QLFC_STATIC << 5);
+    test_mode += static_cast<int>(
+        static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U);
     break;
 
   default:
@@ -375,8 +452,9 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
     if (lzpHashSize < 10 || lzpHashSize > 28) {
       return LIBBSC_DATA_CORRUPT;
     }
-    test_mode += (lzpMinLen << 8);
-    test_mode += (lzpHashSize << 16);
+    test_mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen) << 8U);
+    test_mode +=
+        static_cast<int>(static_cast<unsigned int>(lzpHashSize) << 16U);
   }
 
   if (test_mode != mode) {
@@ -402,14 +480,25 @@ int bsc_block_info(const unsigned char *blockHeader, int headerSize,
   return LIBBSC_NO_ERROR;
 }
 
-int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
-                           int features) {
-  int indexes[256];
-  unsigned char num_indexes = 0;
+namespace {
 
-  int blockSize = 0, dataSize = 0;
+struct DecompressionParameters {
+  int input_size;
+  int output_size;
+  int features;
+};
 
-  int info = bsc_block_info(data, inputSize, &blockSize, &dataSize, features);
+auto bsc_decompress_inplace(unsigned char *data,
+                            const DecompressionParameters &parameters) -> int {
+  const int inputSize = parameters.input_size;
+  const int outputSize = parameters.output_size;
+  const int features = parameters.features;
+  std::array<int, 256> indexes{};
+  int blockSize = 0;
+  int dataSize = 0;
+
+  int const info =
+      bsc_block_info(data, inputSize, &blockSize, &dataSize, features);
   if (info != LIBBSC_NO_ERROR) {
     return info;
   }
@@ -418,42 +507,46 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(data + 20) != bsc_adler32(data + LIBBSC_HEADER_SIZE,
-                                             blockSize - LIBBSC_HEADER_SIZE,
-                                             features)) {
+  if (bsc_load_u32(offset_pointer(data, 20)) !=
+      bsc_adler32(offset_pointer(data, LIBBSC_HEADER_SIZE),
+                  blockSize - LIBBSC_HEADER_SIZE, features)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int mode = bsc_load32(data + 8);
+  int const mode = bsc_load32(offset_pointer(data, 8));
   if (mode == 0) {
-    memmove(data, data + LIBBSC_HEADER_SIZE, dataSize);
+    memmove(data, offset_pointer(data, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
-  int index = bsc_load32(data + 12);
-  auto adler32_data = (unsigned int)bsc_load32(data + 16);
+  int const primary_index = bsc_load32(offset_pointer(data, 12));
+  auto const adler32_data =
+      static_cast<unsigned int>(bsc_load32(offset_pointer(data, 16)));
 
-  num_indexes = data[blockSize - 1];
-  if (num_indexes > 0) {
-    memcpy(indexes, data + blockSize - 1 - (4 * num_indexes), 4 * num_indexes);
+  const unsigned char index_count = *offset_pointer(data, blockSize - 1);
+  if (index_count > 0) {
+    memcpy(indexes.data(),
+           offset_pointer(data, blockSize - 1 - (4 * index_count)),
+           static_cast<std::size_t>(4) * index_count);
   }
 
-  int lzpHashSize = (mode >> 16) & 0xff;
-  int lzpMinLen = (mode >> 8) & 0xff;
-  int coder = (mode >> 5) & 0x7;
-  int blockSorter = (mode >> 0) & 0x1f;
+  const auto mode_bits = static_cast<unsigned int>(mode);
+  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
+  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
+  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
+  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
 
   int lzSize = LIBBSC_NO_ERROR;
   {
-    auto *buffer = (unsigned char *)bsc_malloc(blockSize);
+    auto *buffer = static_cast<unsigned char *>(bsc_malloc(blockSize));
     if (buffer == nullptr) {
       return LIBBSC_NOT_ENOUGH_MEMORY;
     }
 
     memcpy(buffer, data, blockSize);
 
-    lzSize = bsc_coder_decompress(buffer + LIBBSC_HEADER_SIZE, data, coder,
-                                  features);
+    lzSize = bsc_coder_decompress(offset_pointer(buffer, LIBBSC_HEADER_SIZE),
+                                  data, coder, features);
 
     bsc_free(buffer);
   }
@@ -464,8 +557,8 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
   int result = 0;
   switch (blockSorter) {
   case LIBBSC_BLOCKSORTER_BWT:
-    result =
-        bsc_bwt_decode(data, lzSize, index, num_indexes, indexes, features);
+    result = bsc_bwt_decode(data, lzSize, primary_index, index_count,
+                            indexes.data(), features);
     break;
 
   default:
@@ -475,8 +568,8 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
     return result;
   }
 
-  if (mode != (mode & 0xff)) {
-    if (auto *buffer = (unsigned char *)bsc_malloc(lzSize)) {
+  if (has_extended_mode(mode)) {
+    if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
       memcpy(buffer, data, lzSize);
       result = bsc_lzp_decompress(buffer, data, lzSize, lzpHashSize, lzpMinLen,
                                   features);
@@ -484,34 +577,40 @@ int bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize,
       if (result < LIBBSC_NO_ERROR) {
         return result;
       }
-      return result == dataSize
-                 ? (adler32_data == bsc_adler32(data, dataSize, features)
-                        ? LIBBSC_NO_ERROR
-                        : LIBBSC_DATA_CORRUPT)
-                 : LIBBSC_DATA_CORRUPT;
+      if (result != dataSize) {
+        return LIBBSC_DATA_CORRUPT;
+      }
+      return verify_data_checksum(data, dataSize, adler32_data, features);
     }
     return LIBBSC_NOT_ENOUGH_MEMORY;
   }
 
-  return lzSize == dataSize
-             ? (adler32_data == bsc_adler32(data, dataSize, features)
-                    ? LIBBSC_NO_ERROR
-                    : LIBBSC_DATA_CORRUPT)
-             : LIBBSC_DATA_CORRUPT;
+  if (lzSize != dataSize) {
+    return LIBBSC_DATA_CORRUPT;
+  }
+  return verify_data_checksum(data, dataSize, adler32_data, features);
 }
 
-int bsc_decompress(const unsigned char *input, int inputSize,
-                   unsigned char *output, int outputSize, int features) {
-  int indexes[256];
-  unsigned char num_indexes = 0;
+} // namespace
+
+auto bsc_decompress(const unsigned char *input, int inputSize,
+                    unsigned char *output, int outputSize, int features)
+    -> int {
+  std::array<int, 256> indexes{};
 
   if (input == output) {
-    return bsc_decompress_inplace(output, inputSize, outputSize, features);
+    return bsc_decompress_inplace(output, DecompressionParameters{
+                                              .input_size = inputSize,
+                                              .output_size = outputSize,
+                                              .features = features,
+                                          });
   }
 
-  int blockSize = 0, dataSize = 0;
+  int blockSize = 0;
+  int dataSize = 0;
 
-  int info = bsc_block_info(input, inputSize, &blockSize, &dataSize, features);
+  int const info =
+      bsc_block_info(input, inputSize, &blockSize, &dataSize, features);
   if (info != LIBBSC_NO_ERROR) {
     return info;
   }
@@ -520,33 +619,37 @@ int bsc_decompress(const unsigned char *input, int inputSize,
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(input + 20) != bsc_adler32(input + LIBBSC_HEADER_SIZE,
-                                              blockSize - LIBBSC_HEADER_SIZE,
-                                              features)) {
+  if (bsc_load_u32(offset_pointer(input, 20)) !=
+      bsc_adler32(offset_pointer(input, LIBBSC_HEADER_SIZE),
+                  blockSize - LIBBSC_HEADER_SIZE, features)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int mode = bsc_load32(input + 8);
+  int const mode = bsc_load32(offset_pointer(input, 8));
   if (mode == 0) {
-    memcpy(output, input + LIBBSC_HEADER_SIZE, dataSize);
+    memcpy(output, offset_pointer(input, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
-  int index = bsc_load32(input + 12);
-  auto adler32_data = (unsigned int)bsc_load32(input + 16);
+  int const primary_index = bsc_load32(offset_pointer(input, 12));
+  auto const adler32_data =
+      static_cast<unsigned int>(bsc_load32(offset_pointer(input, 16)));
 
-  num_indexes = input[blockSize - 1];
-  if (num_indexes > 0) {
-    memcpy(indexes, input + blockSize - 1 - (4 * num_indexes), 4 * num_indexes);
+  const unsigned char index_count = *offset_pointer(input, blockSize - 1);
+  if (index_count > 0) {
+    memcpy(indexes.data(),
+           offset_pointer(input, blockSize - 1 - (4 * index_count)),
+           static_cast<std::size_t>(4) * index_count);
   }
 
-  int lzpHashSize = (mode >> 16) & 0xff;
-  int lzpMinLen = (mode >> 8) & 0xff;
-  int coder = (mode >> 5) & 0x7;
-  int blockSorter = (mode >> 0) & 0x1f;
+  const auto mode_bits = static_cast<unsigned int>(mode);
+  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
+  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
+  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
+  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
 
-  int lzSize =
-      bsc_coder_decompress(input + LIBBSC_HEADER_SIZE, output, coder, features);
+  int const lzSize = bsc_coder_decompress(
+      offset_pointer(input, LIBBSC_HEADER_SIZE), output, coder, features);
   if (lzSize < LIBBSC_NO_ERROR) {
     return lzSize;
   }
@@ -554,8 +657,8 @@ int bsc_decompress(const unsigned char *input, int inputSize,
   int result = 0;
   switch (blockSorter) {
   case LIBBSC_BLOCKSORTER_BWT:
-    result =
-        bsc_bwt_decode(output, lzSize, index, num_indexes, indexes, features);
+    result = bsc_bwt_decode(output, lzSize, primary_index, index_count,
+                            indexes.data(), features);
     break;
 
   default:
@@ -565,8 +668,8 @@ int bsc_decompress(const unsigned char *input, int inputSize,
     return result;
   }
 
-  if (mode != (mode & 0xff)) {
-    if (auto *buffer = (unsigned char *)bsc_malloc(lzSize)) {
+  if (has_extended_mode(mode)) {
+    if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
       memcpy(buffer, output, lzSize);
       result = bsc_lzp_decompress(buffer, output, lzSize, lzpHashSize,
                                   lzpMinLen, features);
@@ -574,18 +677,16 @@ int bsc_decompress(const unsigned char *input, int inputSize,
       if (result < LIBBSC_NO_ERROR) {
         return result;
       }
-      return result == dataSize
-                 ? (adler32_data == bsc_adler32(output, dataSize, features)
-                        ? LIBBSC_NO_ERROR
-                        : LIBBSC_DATA_CORRUPT)
-                 : LIBBSC_DATA_CORRUPT;
+      if (result != dataSize) {
+        return LIBBSC_DATA_CORRUPT;
+      }
+      return verify_data_checksum(output, dataSize, adler32_data, features);
     }
     return LIBBSC_NOT_ENOUGH_MEMORY;
   }
 
-  return lzSize == dataSize
-             ? (adler32_data == bsc_adler32(output, dataSize, features)
-                    ? LIBBSC_NO_ERROR
-                    : LIBBSC_DATA_CORRUPT)
-             : LIBBSC_DATA_CORRUPT;
+  if (lzSize != dataSize) {
+    return LIBBSC_DATA_CORRUPT;
+  }
+  return verify_data_checksum(output, dataSize, adler32_data, features);
 }

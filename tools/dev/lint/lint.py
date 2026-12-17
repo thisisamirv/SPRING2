@@ -72,6 +72,16 @@ VENDOR_TIDY_CHECKS = (
     "modernize-use-std-bit",
     "portability-no-assembler",
 )
+VENDOR_FILE_TIDY_EXCLUSIONS = {
+    # zcfree must retain zlib's two-pointer allocator callback signature.
+    "vendor/cloudflare_zlib/zutil.c": ("bugprone-easily-swappable-parameters",),
+    # These public libbsc functions retain their established parameter types.
+    "vendor/libbsc/bwt.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/libbsc/coder.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/libbsc/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/libbsc/platform.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/libbsc/preprocessing.cpp": ("bugprone-easily-swappable-parameters",),
+}
 
 
 @dataclass
@@ -143,9 +153,13 @@ def clang_tidy_args_for_file(
     except ValueError:
         return common_args
 
+    relative_path = file_path.relative_to(ROOT_DIR).as_posix()
+    file_exclusions = "".join(
+        f",-{check}" for check in VENDOR_FILE_TIDY_EXCLUSIONS.get(relative_path, ())
+    )
     return [
         (
-            f"-checks={TIDY_CHECKS}{vendor_exclusions}"
+            f"-checks={TIDY_CHECKS}{vendor_exclusions}{file_exclusions}"
             if argument.startswith("-checks=")
             else argument
         )
@@ -500,7 +514,7 @@ def _host_cpu_arch() -> str:
 
     machine = os.environ.get("PROCESSOR_ARCHITECTURE", "")
     if not machine:
-        machine = os.uname().machine if hasattr(os, "uname") else ""
+        machine = OS_UNAME().machine if OS_UNAME is not None else ""
     if not machine:
         import platform
 

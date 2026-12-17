@@ -29,30 +29,23 @@ See also the bsc and libbsc web site:
 
 #include "adler32.h"
 #include "platform.h"
+#include <cstddef>
 #include <cstdint>
-#include <memory.h>
+#include <cstring>
+#include <span>
 
-#define BASE 65521UL
-#define NMAX 5504
+#if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
+#ifdef _MSC_VER
+#include <intrin.h>
+#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#include <x86intrin.h>
+#endif
+#elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
+#include <arm_neon.h>
+#endif
 
-#define DO1(buf, i)                                                            \
-  {                                                                            \
-    sum1 += (buf)[i];                                                          \
-    sum2 += sum1;                                                              \
-  }
-#define DO2(buf, i)                                                            \
-  DO1(buf, i);                                                                 \
-  DO1(buf, (i) + 1);
-#define DO4(buf, i)                                                            \
-  DO2(buf, i);                                                                 \
-  DO2(buf, (i) + 2);
-#define DO8(buf, i)                                                            \
-  DO4(buf, i);                                                                 \
-  DO4(buf, (i) + 4);
-#define DO16(buf)                                                              \
-  DO8(buf, 0);                                                                 \
-  DO8(buf, 8);
-#define MOD(a) a %= BASE
+constexpr unsigned long BASE = 65521UL;
+constexpr int NMAX = 5504;
 
 #ifdef LIBBSC_DYNAMIC_CPU_DISPATCH
 unsigned int bsc_adler32(const unsigned char *T, int n, int features);
@@ -92,33 +85,48 @@ unsigned int bsc_adler32(const unsigned char *T, int n, int features) {
 
 #ifdef ADLER32_FUNCTION_NAME
 
-#define make_uint32x4(d0, d1, d2, d3)                                          \
-  vcombine_u32(vcreate_u32(((unsigned long long)(d0) << 0) +                   \
-                           ((unsigned long long)(d1) << 32)),                  \
-               vcreate_u32(((unsigned long long)(d2) << 0) +                   \
-                           ((unsigned long long)(d3) << 32)))
-#define make_uint16x4(w0, w1, w2, w3)                                          \
-  vcreate_u16(                                                                 \
-      ((unsigned long long)(w0) << 0) + ((unsigned long long)(w1) << 16) +     \
-      ((unsigned long long)(w2) << 32) + ((unsigned long long)(w3) << 48))
+namespace {
 
-unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
-                                   int features) {
+inline void adler32_update(std::span<const unsigned char> bytes,
+                           unsigned int &sum1, unsigned int &sum2) {
+  for (const auto byte : bytes) {
+    sum1 += byte;
+    sum2 += sum1;
+  }
+}
+
+#if LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
+inline auto make_uint32x4(std::uint32_t d0, std::uint32_t d1, std::uint32_t d2,
+                          std::uint32_t d3) -> uint32x4_t {
+  const std::uint64_t lower =
+      static_cast<std::uint64_t>(d0) | (static_cast<std::uint64_t>(d1) << 32U);
+  const std::uint64_t upper =
+      static_cast<std::uint64_t>(d2) | (static_cast<std::uint64_t>(d3) << 32U);
+  return vcombine_u32(vcreate_u32(lower), vcreate_u32(upper));
+}
+
+inline auto make_uint16x4(std::uint16_t w0, std::uint16_t w1, std::uint16_t w2,
+                          std::uint16_t w3) -> uint16x4_t {
+  return vcreate_u16(static_cast<std::uint64_t>(w0) |
+                     (static_cast<std::uint64_t>(w1) << 16U) |
+                     (static_cast<std::uint64_t>(w2) << 32U) |
+                     (static_cast<std::uint64_t>(w3) << 48U));
+}
+#endif
+
+} // namespace
+
+auto ADLER32_FUNCTION_NAME(const unsigned char *input, int length,
+                           int /*features*/) -> unsigned int {
   unsigned int sum1 = 1;
   unsigned int sum2 = 0;
 
-#if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSSE3 ||                          \
-    LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-
-  while ((((uintptr_t)T & 31) != 0) && n > 0) {
-    DO1(T, 0);
-    T += 1;
-    n -= 1;
+  if (length <= 0) {
+    return sum1;
   }
+  std::span<const unsigned char> data(input, static_cast<std::size_t>(length));
 
-#endif
-
-  while (n >= NMAX) {
+  while (length >= NMAX) {
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
     const __m256i tap1 = _mm256_setr_epi8(
         64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47,
@@ -129,13 +137,16 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
     const __m256i zero = _mm256_setzero_si256();
     const __m256i ones = _mm256_set1_epi16(1);
 
-    __m256i v_ps = _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0, sum1 * (NMAX / 64));
+    __m256i v_ps = _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0,
+                                    static_cast<int>(sum1 * (NMAX / 64)));
     __m256i v_s2 = _mm256_setzero_si256();
     __m256i v_s1 = _mm256_setzero_si256();
 
     for (int i = 0; i < NMAX / 64; ++i) {
-      const __m256i bytes1 = _mm256_load_si256((const __m256i *)(T));
-      const __m256i bytes2 = _mm256_load_si256((const __m256i *)(T + 32));
+      __m256i bytes1;
+      __m256i bytes2;
+      std::memcpy(&bytes1, data.data(), sizeof(bytes1));
+      std::memcpy(&bytes2, data.subspan(32).data(), sizeof(bytes2));
 
       v_ps = _mm256_add_epi32(v_ps, v_s1);
 
@@ -147,7 +158,7 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
       v_s2 = _mm256_add_epi32(
           v_s2, _mm256_madd_epi16(_mm256_maddubs_epi16(bytes2, tap2), ones));
 
-      T += 64;
+      data = data.subspan(64);
     }
 
     v_s2 = _mm256_add_epi32(v_s2, _mm256_slli_epi32(v_ps, 6));
@@ -175,13 +186,15 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
     const __m128i zero = _mm_setzero_si128();
     const __m128i ones = _mm_set1_epi16(1);
 
-    __m128i v_ps = _mm_set_epi32(0, 0, 0, sum1 * (NMAX / 32));
+    __m128i v_ps = _mm_set_epi32(0, 0, 0, static_cast<int>(sum1 * (NMAX / 32)));
     __m128i v_s2 = _mm_setzero_si128();
     __m128i v_s1 = _mm_setzero_si128();
 
     for (int i = 0; i < NMAX / 32; ++i) {
-      const __m128i bytes1 = _mm_load_si128((const __m128i *)(T));
-      const __m128i bytes2 = _mm_load_si128((const __m128i *)(T + 16));
+      __m128i bytes1;
+      __m128i bytes2;
+      std::memcpy(&bytes1, data.data(), sizeof(bytes1));
+      std::memcpy(&bytes2, data.subspan(16).data(), sizeof(bytes2));
 
       v_ps = _mm_add_epi32(v_ps, v_s1);
 
@@ -193,7 +206,7 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
       v_s2 = _mm_add_epi32(
           v_s2, _mm_madd_epi16(_mm_maddubs_epi16(bytes2, tap2), ones));
 
-      T += 32;
+      data = data.subspan(32);
     }
 
     v_s2 = _mm_add_epi32(v_s2, _mm_slli_epi32(v_ps, 5));
@@ -218,8 +231,8 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
     uint16x8_t v_column_sum_4 = vdupq_n_u16(0);
 
     for (int i = 0; i < NMAX / 32; ++i) {
-      const uint8x16_t bytes1 = vld1q_u8((uint8_t *)(T));
-      const uint8x16_t bytes2 = vld1q_u8((uint8_t *)(T + 16));
+      const uint8x16_t bytes1 = vld1q_u8(data.data());
+      const uint8x16_t bytes2 = vld1q_u8(data.subspan(16).data());
 
       v_s2 = vaddq_u32(v_s2, v_s1);
       v_s1 = vpadalq_u16(v_s1, vpadalq_u8(vpaddlq_u8(bytes1), bytes2));
@@ -229,7 +242,7 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
       v_column_sum_3 = vaddw_u8(v_column_sum_3, vget_low_u8(bytes2));
       v_column_sum_4 = vaddw_u8(v_column_sum_4, vget_high_u8(bytes2));
 
-      T += 32;
+      data = data.subspan(32);
     }
 
     v_s2 = vshlq_n_u32(v_s2, 5);
@@ -259,32 +272,32 @@ unsigned int ADLER32_FUNCTION_NAME(const unsigned char *T, int n,
     sum2 += vget_lane_u32(v_s1s2, 1);
 #else
     for (int i = 0; i < NMAX / 16; ++i) {
-      DO16(T);
-      T += 16;
+      adler32_update(data.first<16>(), sum1, sum2);
+      data = data.subspan<16>();
     }
 #endif
 
-    MOD(sum1);
-    MOD(sum2);
-    n -= NMAX;
+    sum1 %= BASE;
+    sum2 %= BASE;
+    length -= NMAX;
   }
 
-  while (n >= 16) {
-    DO16(T);
-    T += 16;
-    n -= 16;
+  while (length >= 16) {
+    adler32_update(data.first<16>(), sum1, sum2);
+    data = data.subspan<16>();
+    length -= 16;
   }
 
-  while (n > 0) {
-    DO1(T, 0);
-    T += 1;
-    n -= 1;
+  while (length > 0) {
+    adler32_update(data.first<1>(), sum1, sum2);
+    data = data.subspan<1>();
+    length -= 1;
   }
 
-  MOD(sum1);
-  MOD(sum2);
+  sum1 %= BASE;
+  sum2 %= BASE;
 
-  return sum1 | (sum2 << 16);
+  return sum1 | (sum2 << 16U);
 }
 
 #endif

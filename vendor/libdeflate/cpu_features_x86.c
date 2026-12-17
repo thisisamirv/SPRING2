@@ -78,7 +78,18 @@ static inline u64 read_xcr(u32 index) {
 #endif
 }
 
-volatile u32 libdeflate_x86_cpu_features = 0;
+static volatile u32 *x86_cpu_features_storage(void) {
+  static volatile u32 features = 0;
+  return &features;
+}
+
+u32 libdeflate_get_x86_cpu_features(void) {
+  volatile u32 *features = x86_cpu_features_storage();
+  if (*features == 0) {
+    libdeflate_init_x86_cpu_features();
+  }
+  return *features;
+}
 
 static inline bool os_supports_avx512(u64 xcr0) {
 #ifdef __APPLE__
@@ -205,7 +216,7 @@ void libdeflate_init_x86_cpu_features(void) {
   }
 
 out:
-  libdeflate_x86_cpu_features = features | X86_CPU_FEATURES_KNOWN;
+  *x86_cpu_features_storage() = features | X86_CPU_FEATURES_KNOWN;
 }
 
 #endif

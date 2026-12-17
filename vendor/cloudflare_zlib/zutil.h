@@ -159,21 +159,37 @@ void *_Cdecl farmalloc(unsigned long nbytes);
 #if defined(STDC) && !defined(HAVE_MEMCPY) && !defined(NO_MEMCPY)
 #define HAVE_MEMCPY
 #endif
+typedef struct {
+  void FAR *dest;
+  const void FAR *source;
+} zmemcpy_args;
 #ifdef HAVE_MEMCPY
 #ifdef SMALL_MEDIUM
-#define zmemcpy _fmemcpy
 #define zmemcmp _fmemcmp
-#define zmemzero(dest, len) _fmemset(dest, 0, len)
 #else
-#define zmemcpy memcpy
 #define zmemcmp memcmp
-#define zmemzero(dest, len) memset(dest, 0, len)
 #endif
 #else
-void ZLIB_INTERNAL zmemcpy(Bytef *dest, const Bytef *source, uInt len);
 int ZLIB_INTERNAL zmemcmp(const Bytef *s1, const Bytef *s2, uInt len);
-void ZLIB_INTERNAL zmemzero(Bytef *dest, uInt len);
 #endif
+static inline void zmemcpy_impl(zmemcpy_args args, size_t len) {
+  unsigned char FAR *out = (unsigned char FAR *)args.dest;
+  const unsigned char FAR *in = (const unsigned char FAR *)args.source;
+  while (len != 0) {
+    *out++ = *in++;
+    len--;
+  }
+}
+static inline void zmemzero_impl(void FAR *dest, size_t len) {
+  unsigned char FAR *out = (unsigned char FAR *)dest;
+  while (len != 0) {
+    *out++ = 0;
+    len--;
+  }
+}
+#define zmemcpy(dest, source, len)                                             \
+  zmemcpy_impl((zmemcpy_args){(dest), (source)}, (len))
+#define zmemzero(dest, len) zmemzero_impl((dest), (len))
 
 #ifdef ZLIB_DEBUG
 #include <stdio.h>

@@ -36,11 +36,12 @@ extern "C" {
 
 int bsc_bwt_init(int features);
 
-int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
-                   int *indexes, int features);
+int bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
+                   int *sample_indexes, int features);
 
-int bsc_bwt_decode(unsigned char *T, int n, int index,
-                   unsigned char num_indexes, int *indexes, int features);
+int bsc_bwt_decode(unsigned char *data, int length, int primary_index,
+                   unsigned char index_count, int *sample_indexes,
+                   int features);
 
 #ifdef __cplusplus
 }

@@ -13,6 +13,136 @@
 
 #ifndef ASMINF
 
+typedef struct {
+  struct inflate_state FAR *state;
+  unsigned char FAR *out;
+  unsigned char FAR *beg;
+  unsigned char FAR *window;
+  unsigned len;
+  unsigned dist;
+  unsigned op;
+  unsigned wsize;
+  unsigned whave;
+  unsigned wnext;
+} inflate_fast_copy;
+
+static inline void inflate_fast_copy_window(inflate_fast_copy *copy) {
+  unsigned char FAR *out = copy->out;
+  unsigned char FAR *from = copy->window;
+  unsigned op = copy->op;
+  unsigned len = copy->len;
+
+  if (copy->wnext == 0) {
+    from += copy->wsize - op;
+    if (op < len) {
+      len -= op;
+      do {
+        *out++ = *from++;
+      } while (--op);
+      from = out - copy->dist;
+    }
+  } else if (copy->wnext < op) {
+    from += copy->wsize + copy->wnext - op;
+    op -= copy->wnext;
+    if (op < len) {
+      len -= op;
+      do {
+        *out++ = *from++;
+      } while (--op);
+      from = copy->window;
+      if (copy->wnext < len) {
+        op = copy->wnext;
+        len -= op;
+        do {
+          *out++ = *from++;
+        } while (--op);
+        from = out - copy->dist;
+      }
+    }
+  } else {
+    from += copy->wnext - op;
+    if (op < len) {
+      len -= op;
+      do {
+        *out++ = *from++;
+      } while (--op);
+      from = out - copy->dist;
+    }
+  }
+  while (len > 2) {
+    *out++ = *from++;
+    *out++ = *from++;
+    *out++ = *from++;
+    len -= 3;
+  }
+  if (len) {
+    *out++ = *from++;
+    if (len > 1) {
+      *out++ = *from++;
+    }
+  }
+  copy->out = out;
+  copy->len = len;
+}
+
+static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
+  unsigned op = (unsigned)(copy->out - copy->beg);
+  unsigned char FAR *out = copy->out;
+  unsigned char FAR *from = 0;
+  unsigned len = copy->len;
+
+  if (copy->dist > op) {
+    op = copy->dist - op;
+    if (op > copy->whave) {
+      if (copy->state->sane) {
+        return 0;
+      }
+#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
+      if (len <= op - copy->whave) {
+        do {
+          *out++ = 0;
+        } while (--len);
+        copy->out = out;
+        return 2;
+      }
+      len -= op - copy->whave;
+      do {
+        *out++ = 0;
+      } while (--op > copy->whave);
+      if (op == 0) {
+        from = out - copy->dist;
+        do {
+          *out++ = *from++;
+        } while (--len);
+        copy->out = out;
+        return 2;
+      }
+#endif
+    }
+    copy->op = op;
+    copy->out = out;
+    copy->len = len;
+    inflate_fast_copy_window(copy);
+    return 1;
+  }
+  from = out - copy->dist;
+  do {
+    *out++ = *from++;
+    *out++ = *from++;
+    *out++ = *from++;
+    len -= 3;
+  } while (len > 2);
+  if (len) {
+    *out++ = *from++;
+    if (len > 1) {
+      *out++ = *from++;
+    }
+  }
+  copy->out = out;
+  copy->len = len;
+  return 1;
+}
+
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
   struct inflate_state FAR *state = 0;
   z_const unsigned char FAR *in = 0;
@@ -38,7 +168,6 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
 
   unsigned len = 0;
   unsigned dist = 0;
-  unsigned char FAR *from = 0;
 
   state = (struct inflate_state FAR *)strm->state;
   in = strm->next_in;
@@ -127,98 +256,18 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
         hold >>= op;
         bits -= op;
         Tracevv((stderr, "inflate:         distance %u\n", dist));
-        op = (unsigned)(out - beg);
-        if (dist > op) {
-          op = dist - op;
-          if (op > whave) {
-            if (state->sane) {
-              strm->msg = (z_const char *)"invalid distance too far back";
-              state->mode = BAD;
-              break;
-            }
-#ifdef INFLATE_ALLOW_INVALID_DISTANCE_TOOFAR_ARRR
-            if (len <= op - whave) {
-              do {
-                *out++ = 0;
-              } while (--len);
-              continue;
-            }
-            len -= op - whave;
-            do {
-              *out++ = 0;
-            } while (--op > whave);
-            if (op == 0) {
-              from = out - dist;
-              do {
-                *out++ = *from++;
-              } while (--len);
-              continue;
-            }
-#endif
+        {
+          inflate_fast_copy copy_state = {
+              state, out, beg, window, len, dist, 0, wsize, whave, wnext,};
+          int copy_result = inflate_fast_copy_match(&copy_state);
+          out = copy_state.out;
+          if (copy_result == 0) {
+            strm->msg = (z_const char *)"invalid distance too far back";
+            state->mode = BAD;
+            break;
           }
-          from = window;
-          if (wnext == 0) {
-            from += wsize - op;
-            if (op < len) {
-              len -= op;
-              do {
-                *out++ = *from++;
-              } while (--op);
-              from = out - dist;
-            }
-          } else if (wnext < op) {
-            from += wsize + wnext - op;
-            op -= wnext;
-            if (op < len) {
-              len -= op;
-              do {
-                *out++ = *from++;
-              } while (--op);
-              from = window;
-              if (wnext < len) {
-                op = wnext;
-                len -= op;
-                do {
-                  *out++ = *from++;
-                } while (--op);
-                from = out - dist;
-              }
-            }
-          } else {
-            from += wnext - op;
-            if (op < len) {
-              len -= op;
-              do {
-                *out++ = *from++;
-              } while (--op);
-              from = out - dist;
-            }
-          }
-          while (len > 2) {
-            *out++ = *from++;
-            *out++ = *from++;
-            *out++ = *from++;
-            len -= 3;
-          }
-          if (len) {
-            *out++ = *from++;
-            if (len > 1) {
-              *out++ = *from++;
-            }
-          }
-        } else {
-          from = out - dist;
-          do {
-            *out++ = *from++;
-            *out++ = *from++;
-            *out++ = *from++;
-            len -= 3;
-          } while (len > 2);
-          if (len) {
-            *out++ = *from++;
-            if (len > 1) {
-              *out++ = *from++;
-            }
+          if (copy_result == 2) {
+            continue;
           }
         }
       } else if ((op & 64U) == 0U) {

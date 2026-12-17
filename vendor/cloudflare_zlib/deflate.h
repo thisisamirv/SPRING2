@@ -174,7 +174,11 @@ typedef struct internal_state {
 #define WIN_INIT MAX_MATCH
 
 void ZLIB_INTERNAL _tr_init(deflate_state *s);
-int ZLIB_INTERNAL _tr_tally(deflate_state *s, uint32_t dist, unsigned lc);
+typedef struct {
+  uint32_t dist;
+  unsigned lc;
+} tally_args;
+int ZLIB_INTERNAL _tr_tally(deflate_state *s, tally_args tally);
 void ZLIB_INTERNAL _tr_flush_block(deflate_state *s, uint8_t *buf,
                                    uint64_t stored_len, int last);
 void ZLIB_INTERNAL _tr_flush_bits(deflate_state *s);

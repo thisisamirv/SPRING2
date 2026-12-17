@@ -96,11 +96,11 @@ LIBBSC_API int bsc_init_full(int features, void *(*malloc)(size_t size),
                              void (*free)(void *address));
 
 LIBBSC_API int bsc_compress(const unsigned char *input, unsigned char *output,
-                            int n, int lzpHashSize, int lzpMinLen,
+                            int length, int lzpHashSize, int lzpMinLen,
                             int blockSorter, int coder, int features);
 
 LIBBSC_API int bsc_store(const unsigned char *input, unsigned char *output,
-                         int n, int features);
+                         int length, int features);
 
 LIBBSC_API int bsc_block_info(const unsigned char *blockHeader, int headerSize,
                               int *pBlockSize, int *pDataSize, int features);

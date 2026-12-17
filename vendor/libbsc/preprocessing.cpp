@@ -29,130 +29,119 @@ See also the bsc and libbsc web site:
 #include "filters.h"
 #include "libbsc.h"
 #include "platform.h"
+#include <algorithm>
+#include <cstddef>
 #include <cstring>
+#include <iterator>
+#include <memory>
+#include <span>
+#include <utility>
 
-int bsc_reverse_block(unsigned char *T, int n, int features) {
+namespace {
+
+using FeatureFlags = int;
+
+template <typename T>
+auto span_element(std::span<T> values, std::size_t index) -> T & {
+  return *std::next(values.begin(), static_cast<std::ptrdiff_t>(index));
+}
+
+#ifdef LIBBSC_OPENMP
+auto use_multithreading(int features) -> bool {
+  return (static_cast<unsigned>(features) &
+          static_cast<unsigned>(LIBBSC_FEATURE_MULTITHREADING)) != 0U;
+}
+#endif
+
+} // namespace
+
+auto bsc_reverse_block(unsigned char *data_buffer, int length,
+                       FeatureFlags features) -> int {
+  if ((data_buffer == nullptr) || (length < 0)) {
+    return LIBBSC_BAD_PARAMETER;
+  }
+  const std::span<unsigned char> bytes(data_buffer,
+                                       static_cast<std::size_t>(length));
 
 #ifdef LIBBSC_OPENMP
 
-  if (features & LIBBSC_FEATURE_MULTITHREADING) {
+  if (use_multithreading(features)) {
 #pragma omp parallel for
-    for (int i = 0; i < n / 2; ++i) {
-      unsigned char tmp = T[i];
-      T[i] = T[n - 1 - i];
-      T[n - 1 - i] = tmp;
+    for (int i = 0; i < length / 2; ++i) {
+      const auto left = std::next(bytes.begin(), i);
+      const auto right = std::next(bytes.begin(), length - 1 - i);
+      std::ranges::iter_swap(left, right);
     }
   } else
 
+#else
+  (void)features;
 #endif
 
   {
-    for (int i = 0, j = n - 1; i < j; ++i, --j) {
-      unsigned char tmp = T[i];
-      T[i] = T[j];
-      T[j] = tmp;
+    for (int left = 0, right = length - 1; left < right; ++left, --right) {
+      std::ranges::iter_swap(std::next(bytes.begin(), left),
+                             std::next(bytes.begin(), right));
     }
   }
 
   return LIBBSC_NO_ERROR;
 }
 
-int bsc_reorder_reverse(unsigned char *T, int n, int recordSize, int features) {
-  if (recordSize <= 0) {
+auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
+                         int record_size, FeatureFlags features) -> int {
+  if (record_size <= 0) {
     return LIBBSC_BAD_PARAMETER;
   }
-  if (recordSize == 1) {
+  if (record_size == 1) {
     return LIBBSC_NO_ERROR;
   }
+  if ((data_buffer == nullptr) || (length < 0)) {
+    return LIBBSC_BAD_PARAMETER;
+  }
 
-  if (auto *buffer = (unsigned char *)bsc_malloc(n)) {
-    std::memcpy(buffer, T, n);
+  const std::unique_ptr<unsigned char, decltype(&bsc_free)> scratch(
+      static_cast<unsigned char *>(bsc_malloc(length)), &bsc_free);
+  if (scratch) {
+    std::memcpy(scratch.get(), data_buffer, static_cast<std::size_t>(length));
+    const std::span<const unsigned char> source(
+        scratch.get(), static_cast<std::size_t>(length));
+    const std::span<unsigned char> destination(
+        data_buffer, static_cast<std::size_t>(length));
+    const int chunk = length / record_size;
 
-    unsigned char *RESTRICT S = buffer;
-    unsigned char *RESTRICT D = T;
-
-    int chunk = (n / recordSize);
+    const auto reorder_record = [&](int row) {
+      for (int column = 0; column < record_size; ++column) {
+        const auto source_index = (static_cast<std::size_t>(column) *
+                                   static_cast<std::size_t>(chunk)) +
+                                  static_cast<std::size_t>(row);
+        const auto destination_index = (static_cast<std::size_t>(row) *
+                                        static_cast<std::size_t>(record_size)) +
+                                       static_cast<std::size_t>(column);
+        span_element(destination, destination_index) =
+            span_element(source, source_index);
+      }
+    };
 
 #ifdef LIBBSC_OPENMP
 
-    if (features & LIBBSC_FEATURE_MULTITHREADING) {
-      switch (recordSize) {
-      case 2:
+    if (use_multithreading(features)) {
 #pragma omp parallel for
-        for (int i = 0; i < chunk; ++i) {
-          D[2 * i] = S[i];
-          D[2 * i + 1] = S[chunk + i];
-        }
-        break;
-      case 3:
-#pragma omp parallel for
-        for (int i = 0; i < chunk; ++i) {
-          D[3 * i] = S[i];
-          D[3 * i + 1] = S[chunk + i];
-          D[3 * i + 2] = S[chunk * 2 + i];
-        }
-        break;
-      case 4:
-#pragma omp parallel for
-        for (int i = 0; i < chunk; ++i) {
-          D[4 * i] = S[i];
-          D[4 * i + 1] = S[chunk + i];
-          D[4 * i + 2] = S[chunk * 2 + i];
-          D[4 * i + 3] = S[chunk * 3 + i];
-        }
-        break;
-      default:
-#pragma omp parallel for
-        for (int i = 0; i < chunk; ++i) {
-          for (int j = 0; j < recordSize; ++j)
-            D[recordSize * i + j] = S[j * chunk + i];
-        }
+      for (int row = 0; row < chunk; ++row) {
+        reorder_record(row);
       }
     } else
 
+#else
+    (void)features;
 #endif
 
     {
-      switch (recordSize) {
-      case 2:
-        for (int i = 0; i < chunk; ++i) {
-          D[0] = S[0];
-          D[1] = S[chunk];
-          D += 2;
-          S++;
-        }
-        break;
-      case 3:
-        for (int i = 0; i < chunk; ++i) {
-          D[0] = S[0];
-          D[1] = S[chunk];
-          D[2] = S[chunk * 2];
-          D += 3;
-          S++;
-        }
-        break;
-      case 4:
-        for (int i = 0; i < chunk; ++i) {
-          D[0] = S[0];
-          D[1] = S[chunk];
-          D[2] = S[chunk * 2];
-          D[3] = S[chunk * 3];
-          D += 4;
-          S++;
-        }
-        break;
-      default:
-        for (int i = 0; i < chunk; ++i) {
-          for (int j = 0; j < recordSize; ++j) {
-            D[j] = S[j * chunk];
-          }
-          D += recordSize;
-          S++;
-        }
+      for (int row = 0; row < chunk; ++row) {
+        reorder_record(row);
       }
     }
 
-    bsc_free(buffer);
     return LIBBSC_NO_ERROR;
   }
 

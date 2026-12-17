@@ -17,6 +17,10 @@
 #define ZLIB_INTERNAL
 #endif
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200112L
+#endif
+
 #include "zlib.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,9 +39,6 @@ static inline void _z_gz_ide_unused_fix(void) {
 #include <limits.h>
 #endif
 
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200112L
-#endif
 #include <fcntl.h>
 
 #ifdef _WIN32
@@ -121,13 +122,40 @@ extern void free(voidpf ptr);
 
 #if defined UNDER_CE
 #include <windows.h>
-#define zstrerror() gz_strwinerror((DWORD)GetLastError())
+#define zstrerror(buffer) gz_strwinerror((DWORD)GetLastError())
 #else
 #ifndef NO_STRERROR
 #include <errno.h>
-#define zstrerror() strerror(errno)
+#if defined(_WIN32) && !defined(__CYGWIN__)
+static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+  if (strerror_s(buffer, size, error) != 0) {
+    buffer[0] = '\0';
+  }
+  return buffer;
+}
 #else
-#define zstrerror() "stdio error (consult errno)"
+static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+  const char *message = strerror_r(error, buffer, size);
+  if (message != buffer) {
+    size_t index = 0;
+    while (index + 1 < size && message[index] != '\0') {
+      buffer[index] = message[index];
+      index++;
+    }
+    buffer[index] = '\0';
+  }
+#else
+  if (strerror_r(error, buffer, size) != 0 && size != 0) {
+    buffer[0] = '\0';
+  }
+#endif
+  return buffer;
+}
+#endif
+#define zstrerror(buffer) gz_strerror(errno, buffer, sizeof(buffer))
+#else
+#define zstrerror(buffer) "stdio error (consult errno)"
 #endif
 #endif
 

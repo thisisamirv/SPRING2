@@ -144,15 +144,20 @@ static Pos insert_string(deflate_state *stream_state, Pos str) {
   return match_head;
 }
 
-static void bulk_insert_str(deflate_state *stream_state, Pos startpos,
-                            uint32_t count) {
+typedef struct {
+  Pos startpos;
+  uint32_t count;
+} bulk_insert_args;
+
+static void bulk_insert_str(deflate_state *stream_state,
+                            bulk_insert_args args) {
   uint32_t idx = 0;
-  for (idx = 0; idx < count; idx++) {
+  for (idx = 0; idx < args.count; idx++) {
     stream_state->ins_h =
-        hash_func(stream_state, &stream_state->window[startpos + idx]);
-    stream_state->prev[(startpos + idx) & stream_state->w_mask] =
+        hash_func(stream_state, &stream_state->window[args.startpos + idx]);
+    stream_state->prev[(args.startpos + idx) & stream_state->w_mask] =
         stream_state->head[stream_state->ins_h];
-    stream_state->head[stream_state->ins_h] = (Pos)(startpos + idx);
+    stream_state->head[stream_state->ins_h] = (Pos)(args.startpos + idx);
   }
 }
 
@@ -350,245 +355,195 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
     }
   }
 
-  int ZEXPORT deflate(z_streamp strm, int flush) {
-    int old_flush = 0;
-    deflate_state *stream_state = 0;
+  static void deflate_init_gzip_header(z_streamp strm) {
+    deflate_state *stream_state = strm->state;
 
-    if (deflateStateCheck(strm) || flush > Z_BLOCK || flush < 0) {
-      return Z_STREAM_ERROR;
-    }
-    stream_state = strm->state;
-
-    if (strm->next_out == Z_NULL ||
-        (strm->avail_in != 0 && strm->next_in == Z_NULL) ||
-        (stream_state->status == FINISH_STATE && flush != Z_FINISH)) {
-      ERR_RETURN(strm, Z_STREAM_ERROR);
-    }
-    if (strm->avail_out == 0) {
-      ERR_RETURN(strm, Z_BUF_ERROR);
-    }
-
-    stream_state->strm = strm;
-    old_flush = stream_state->last_flush;
-    stream_state->last_flush = flush;
-
-    if (stream_state->status == INIT_STATE) {
-      if (stream_state->wrap == 2) {
-        strm->adler = crc32(0L, Z_NULL, 0);
-        put_byte(stream_state, 31);
-        put_byte(stream_state, 139);
-        put_byte(stream_state, 8);
-        if (stream_state->gzhead == Z_NULL) {
-          put_byte(stream_state, 0);
-          put_byte(stream_state, 0);
-          put_byte(stream_state, 0);
-          put_byte(stream_state, 0);
-          put_byte(stream_state, 0);
-          put_byte(stream_state,
-                   stream_state->level == 9
-                       ? 2
-                       : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-                                  stream_state->level < 2
-                              ? 4
-                              : 0));
-          put_byte(stream_state, OS_CODE);
-          stream_state->status = BUSY_STATE;
-        } else {
-          put_byte(stream_state,
-                   (stream_state->gzhead->text ? 1 : 0) +
-                       (stream_state->gzhead->hcrc ? 2 : 0) +
-                       (stream_state->gzhead->extra == Z_NULL ? 0 : 4) +
-                       (stream_state->gzhead->name == Z_NULL ? 0 : 8) +
-                       (stream_state->gzhead->comment == Z_NULL ? 0 : 16));
-          put_byte(stream_state, (uint8_t)(stream_state->gzhead->time & 0xffU));
-          put_byte(stream_state,
-                   (uint8_t)((stream_state->gzhead->time >> 8U) & 0xffU));
-          put_byte(stream_state,
-                   (uint8_t)((stream_state->gzhead->time >> 16U) & 0xffU));
-          put_byte(stream_state,
-                   (uint8_t)((stream_state->gzhead->time >> 24U) & 0xffU));
-          put_byte(stream_state,
-                   stream_state->level == 9
-                       ? 2
-                       : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-                                  stream_state->level < 2
-                              ? 4
-                              : 0));
-          put_byte(stream_state, (unsigned)stream_state->gzhead->os & 0xffU);
-          if (stream_state->gzhead->extra != Z_NULL) {
-            put_byte(stream_state, stream_state->gzhead->extra_len & 0xffU);
-            put_byte(stream_state,
-                     (stream_state->gzhead->extra_len >> 8U) & 0xffU);
-          }
-          if (stream_state->gzhead->hcrc) {
-            strm->adler = crc32(strm->adler, stream_state->pending_buf,
-                                stream_state->pending);
-          }
-          stream_state->gzindex = 0;
-          stream_state->status = EXTRA_STATE;
-        }
-      } else {
-        uint32_t header = (Z_DEFLATED + ((stream_state->w_bits - 8) << 4U))
-                          << 8U;
-        uint32_t level_flags = 0;
-
-        if (stream_state->strategy >= Z_HUFFMAN_ONLY ||
-            stream_state->level < 2) {
-          level_flags = 0;
-        } else if (stream_state->level < 6) {
-          level_flags = 1;
-        } else if (stream_state->level == 6) {
-          level_flags = 2;
-        } else {
-          level_flags = 3;
-        }
-        header |= (level_flags << 6U);
-        if (stream_state->strstart != 0) {
-          header |= (uint32_t)PRESET_DICT;
-        }
-        header += 31 - (header % 31);
-
-        stream_state->status = BUSY_STATE;
-        putShortMSB(stream_state, header);
-
-        if (stream_state->strstart != 0) {
-          putShortMSB(stream_state, (uint32_t)(strm->adler >> 16U));
-          putShortMSB(stream_state, (uint32_t)(strm->adler & 0xffffU));
-        }
-        strm->adler = adler32(0L, Z_NULL, 0);
-      }
-    }
-    if (stream_state->status == EXTRA_STATE) {
+    strm->adler = crc32(0L, Z_NULL, 0);
+    put_byte(stream_state, 31);
+    put_byte(stream_state, 139);
+    put_byte(stream_state, 8);
+    if (stream_state->gzhead == Z_NULL) {
+      put_byte(stream_state, 0);
+      put_byte(stream_state, 0);
+      put_byte(stream_state, 0);
+      put_byte(stream_state, 0);
+      put_byte(stream_state, 0);
+      put_byte(stream_state,
+               stream_state->level == 9
+                   ? 2
+                   : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
+                              stream_state->level < 2
+                          ? 4
+                          : 0));
+      put_byte(stream_state, OS_CODE);
+      stream_state->status = BUSY_STATE;
+    } else {
+      put_byte(stream_state,
+               (stream_state->gzhead->text ? 1 : 0) +
+                   (stream_state->gzhead->hcrc ? 2 : 0) +
+                   (stream_state->gzhead->extra == Z_NULL ? 0 : 4) +
+                   (stream_state->gzhead->name == Z_NULL ? 0 : 8) +
+                   (stream_state->gzhead->comment == Z_NULL ? 0 : 16));
+      put_byte(stream_state, (uint8_t)(stream_state->gzhead->time & 0xffU));
+      put_byte(stream_state,
+               (uint8_t)((stream_state->gzhead->time >> 8U) & 0xffU));
+      put_byte(stream_state,
+               (uint8_t)((stream_state->gzhead->time >> 16U) & 0xffU));
+      put_byte(stream_state,
+               (uint8_t)((stream_state->gzhead->time >> 24U) & 0xffU));
+      put_byte(stream_state,
+               stream_state->level == 9
+                   ? 2
+                   : (stream_state->strategy >= Z_HUFFMAN_ONLY ||
+                              stream_state->level < 2
+                          ? 4
+                          : 0));
+      put_byte(stream_state, (unsigned)stream_state->gzhead->os & 0xffU);
       if (stream_state->gzhead->extra != Z_NULL) {
-        uint32_t beg = stream_state->pending;
+        put_byte(stream_state, stream_state->gzhead->extra_len & 0xffU);
+        put_byte(stream_state,
+                 (stream_state->gzhead->extra_len >> 8U) & 0xffU);
+      }
+      if (stream_state->gzhead->hcrc) {
+        strm->adler = crc32(strm->adler, stream_state->pending_buf,
+                            stream_state->pending);
+      }
+      stream_state->gzindex = 0;
+      stream_state->status = EXTRA_STATE;
+    }
+  }
 
-        while (stream_state->gzindex <
-               (stream_state->gzhead->extra_len & 0xffffU)) {
-          if (stream_state->pending == stream_state->pending_buf_size) {
-            if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-              strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                                  stream_state->pending - beg);
-            }
-            flush_pending(strm);
-            beg = stream_state->pending;
-            if (stream_state->pending == stream_state->pending_buf_size) {
-              break;
-            }
+  static void deflate_init_zlib_header(z_streamp strm) {
+    deflate_state *stream_state = strm->state;
+    uint32_t header =
+        (Z_DEFLATED + ((stream_state->w_bits - 8) << 4U)) << 8U;
+    uint32_t level_flags = 0;
+
+    if (stream_state->strategy >= Z_HUFFMAN_ONLY ||
+        stream_state->level < 2) {
+      level_flags = 0;
+    } else if (stream_state->level < 6) {
+      level_flags = 1;
+    } else if (stream_state->level == 6) {
+      level_flags = 2;
+    } else {
+      level_flags = 3;
+    }
+    header |= (level_flags << 6U);
+    if (stream_state->strstart != 0) {
+      header |= (uint32_t)PRESET_DICT;
+    }
+    header += 31 - (header % 31);
+
+    stream_state->status = BUSY_STATE;
+    putShortMSB(stream_state, header);
+
+    if (stream_state->strstart != 0) {
+      putShortMSB(stream_state, (uint32_t)(strm->adler >> 16U));
+      putShortMSB(stream_state, (uint32_t)(strm->adler & 0xffffU));
+    }
+    strm->adler = adler32(0L, Z_NULL, 0);
+  }
+
+  static void deflate_init_header(z_streamp strm) {
+    deflate_state *stream_state = strm->state;
+    if (stream_state->wrap == 2) {
+      deflate_init_gzip_header(strm);
+    } else {
+      deflate_init_zlib_header(strm);
+    }
+  }
+
+  static void deflate_header_extra(z_streamp strm) {
+    deflate_state *stream_state = strm->state;
+    if (stream_state->gzhead->extra != Z_NULL) {
+      uint32_t beg = stream_state->pending;
+
+      while (stream_state->gzindex <
+             (stream_state->gzhead->extra_len & 0xffffU)) {
+        if (stream_state->pending == stream_state->pending_buf_size) {
+          if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
+            strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
+                                stream_state->pending - beg);
           }
-          put_byte(stream_state,
-                   stream_state->gzhead->extra[stream_state->gzindex]);
-          stream_state->gzindex++;
+          flush_pending(strm);
+          beg = stream_state->pending;
+          if (stream_state->pending == stream_state->pending_buf_size) {
+            break;
+          }
         }
-        if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-          strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                              stream_state->pending - beg);
-        }
-        if (stream_state->gzindex == stream_state->gzhead->extra_len) {
-          stream_state->gzindex = 0;
-          stream_state->status = NAME_STATE;
-        }
-      } else {
+        put_byte(stream_state,
+                 stream_state->gzhead->extra[stream_state->gzindex]);
+        stream_state->gzindex++;
+      }
+      if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
+        strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
+                            stream_state->pending - beg);
+      }
+      if (stream_state->gzindex == stream_state->gzhead->extra_len) {
+        stream_state->gzindex = 0;
         stream_state->status = NAME_STATE;
       }
+    } else {
+      stream_state->status = NAME_STATE;
     }
-    if (stream_state->status == NAME_STATE) {
-      if (stream_state->gzhead->name != Z_NULL) {
-        uint32_t beg = stream_state->pending;
-        int val = 0;
+  }
 
-        do {
-          if (stream_state->pending == stream_state->pending_buf_size) {
-            if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-              strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                                  stream_state->pending - beg);
-            }
-            flush_pending(strm);
-            beg = stream_state->pending;
-            if (stream_state->pending == stream_state->pending_buf_size) {
-              val = 1;
-              break;
-            }
-          }
-          val = stream_state->gzhead->name[stream_state->gzindex++];
-          put_byte(stream_state, val);
-        } while (val != 0);
-        if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-          strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                              stream_state->pending - beg);
-        }
-        if (val == 0) {
-          stream_state->gzindex = 0;
-          stream_state->status = COMMENT_STATE;
-        }
-      } else {
-        stream_state->status = COMMENT_STATE;
-      }
-    }
-    if (stream_state->status == COMMENT_STATE) {
-      if (stream_state->gzhead->comment != Z_NULL) {
-        uint32_t beg = stream_state->pending;
-        int val = 0;
+  static void deflate_header_text(z_streamp strm, const Bytef *text,
+                                  int next_state) {
+    deflate_state *stream_state = strm->state;
+    if (text != Z_NULL) {
+      uint32_t beg = stream_state->pending;
+      int val = 0;
 
-        do {
-          if (stream_state->pending == stream_state->pending_buf_size) {
-            if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-              strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                                  stream_state->pending - beg);
-            }
-            flush_pending(strm);
-            beg = stream_state->pending;
-            if (stream_state->pending == stream_state->pending_buf_size) {
-              val = 1;
-              break;
-            }
+      do {
+        if (stream_state->pending == stream_state->pending_buf_size) {
+          if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
+            strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
+                                stream_state->pending - beg);
           }
-          val = stream_state->gzhead->comment[stream_state->gzindex++];
-          put_byte(stream_state, val);
-        } while (val != 0);
-        if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
-          strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
-                              stream_state->pending - beg);
-        }
-        if (val == 0) {
-          stream_state->status = HCRC_STATE;
-        }
-      } else {
-        stream_state->status = HCRC_STATE;
-      }
-    }
-    if (stream_state->status == HCRC_STATE) {
-      if (stream_state->gzhead->hcrc) {
-        if (stream_state->pending + 2 > stream_state->pending_buf_size) {
           flush_pending(strm);
+          beg = stream_state->pending;
+          if (stream_state->pending == stream_state->pending_buf_size) {
+            val = 1;
+            break;
+          }
         }
-        if (stream_state->pending + 2 <= stream_state->pending_buf_size) {
-          put_byte(stream_state, (uint8_t)(strm->adler & 0xffU));
-          put_byte(stream_state, (uint8_t)((strm->adler >> 8U) & 0xffU));
-          strm->adler = crc32(0L, Z_NULL, 0);
-          stream_state->status = BUSY_STATE;
-        }
-      } else {
+        val = text[stream_state->gzindex++];
+        put_byte(stream_state, val);
+      } while (val != 0);
+      if (stream_state->gzhead->hcrc && stream_state->pending > beg) {
+        strm->adler = crc32(strm->adler, stream_state->pending_buf + beg,
+                            stream_state->pending - beg);
+      }
+      if (val == 0) {
+        stream_state->gzindex = 0;
+        stream_state->status = next_state;
+      }
+    } else {
+      stream_state->status = next_state;
+    }
+  }
+
+  static void deflate_header_hcrc(z_streamp strm) {
+    deflate_state *stream_state = strm->state;
+    if (stream_state->gzhead->hcrc) {
+      if (stream_state->pending + 2 > stream_state->pending_buf_size) {
+        flush_pending(strm);
+      }
+      if (stream_state->pending + 2 <= stream_state->pending_buf_size) {
+        put_byte(stream_state, (uint8_t)(strm->adler & 0xffU));
+        put_byte(stream_state, (uint8_t)((strm->adler >> 8U) & 0xffU));
+        strm->adler = crc32(0L, Z_NULL, 0);
         stream_state->status = BUSY_STATE;
       }
+    } else {
+      stream_state->status = BUSY_STATE;
     }
+  }
 
-    if (stream_state->pending != 0) {
-      flush_pending(strm);
-      if (strm->avail_out == 0) {
-
-        stream_state->last_flush = -1;
-        return Z_OK;
-      }
-
-    } else if (strm->avail_in == 0 && RANK(flush) <= RANK(old_flush) &&
-               flush != Z_FINISH) {
-      ERR_RETURN(strm, Z_BUF_ERROR);
-    }
-
-    if (stream_state->status == FINISH_STATE && strm->avail_in != 0) {
-      ERR_RETURN(strm, Z_BUF_ERROR);
-    }
-
+  static int deflate_process_block(deflate_state *stream_state, int flush) {
+    z_streamp strm = stream_state->strm;
     if (strm->avail_in != 0 || stream_state->lookahead != 0 ||
         (flush != Z_NO_FLUSH && stream_state->status != FINISH_STATE)) {
       block_state bstate = need_more;
@@ -611,7 +566,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
         if (strm->avail_out == 0) {
           stream_state->last_flush = -1;
         }
-        return Z_OK;
+        return 0;
       }
       if (bstate == block_done) {
         if (flush == Z_PARTIAL_FLUSH) {
@@ -631,12 +586,15 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
         flush_pending(strm);
         if (strm->avail_out == 0) {
           stream_state->last_flush = -1;
-          return Z_OK;
+          return 0;
         }
       }
     }
-    Assert(strm->avail_out > 0, "bug2");
+    return 1;
+  }
 
+  static int deflate_finish(z_streamp strm, int flush) {
+    deflate_state *stream_state = strm->state;
     if (flush != Z_FINISH) {
       return Z_OK;
     }
@@ -663,6 +621,68 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       stream_state->wrap = -stream_state->wrap;
     }
     return stream_state->pending != 0 ? Z_OK : Z_STREAM_END;
+  }
+
+  int ZEXPORT deflate(z_streamp strm, int flush) {
+    int old_flush = 0;
+    deflate_state *stream_state = 0;
+
+    if (deflateStateCheck(strm) || flush > Z_BLOCK || flush < 0) {
+      return Z_STREAM_ERROR;
+    }
+    stream_state = strm->state;
+
+    if (strm->next_out == Z_NULL ||
+        (strm->avail_in != 0 && strm->next_in == Z_NULL) ||
+        (stream_state->status == FINISH_STATE && flush != Z_FINISH)) {
+      ERR_RETURN(strm, Z_STREAM_ERROR);
+    }
+    if (strm->avail_out == 0) {
+      ERR_RETURN(strm, Z_BUF_ERROR);
+    }
+
+    stream_state->strm = strm;
+    old_flush = stream_state->last_flush;
+    stream_state->last_flush = flush;
+
+    if (stream_state->status == INIT_STATE) {
+      deflate_init_header(strm);
+    }
+    if (stream_state->status == EXTRA_STATE) {
+      deflate_header_extra(strm);
+    }
+    if (stream_state->status == NAME_STATE) {
+      deflate_header_text(strm, stream_state->gzhead->name, COMMENT_STATE);
+    }
+    if (stream_state->status == COMMENT_STATE) {
+      deflate_header_text(strm, stream_state->gzhead->comment, HCRC_STATE);
+    }
+    if (stream_state->status == HCRC_STATE) {
+      deflate_header_hcrc(strm);
+    }
+
+    if (stream_state->pending != 0) {
+      flush_pending(strm);
+      if (strm->avail_out == 0) {
+
+        stream_state->last_flush = -1;
+        return Z_OK;
+      }
+
+    } else if (strm->avail_in == 0 && RANK(flush) <= RANK(old_flush) &&
+               flush != Z_FINISH) {
+      ERR_RETURN(strm, Z_BUF_ERROR);
+    }
+
+    if (stream_state->status == FINISH_STATE && strm->avail_in != 0) {
+      ERR_RETURN(strm, Z_BUF_ERROR);
+    }
+
+    if (!deflate_process_block(stream_state, flush)) {
+      return Z_OK;
+    }
+    Assert(strm->avail_out > 0, "bug2");
+    return deflate_finish(strm, flush);
   }
 
   int ZEXPORT deflateEnd(z_streamp strm) {
@@ -1022,6 +1042,27 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       return (last) ? finish_started : need_more;                              \
   }
 
+typedef struct {
+  int flush;
+  uint32_t insert;
+  int check_symbols;
+} finish_block_args;
+
+static block_state finish_block(deflate_state *stream_state,
+                                finish_block_args args) {
+  stream_state->insert = args.insert;
+  if (args.flush == Z_FINISH) {
+    FLUSH_BLOCK(stream_state, 1);
+    return finish_done;
+  }
+  if (args.check_symbols ? stream_state->sym_next != 0
+                         : (int64_t)stream_state->strstart >
+                               stream_state->block_start) {
+    FLUSH_BLOCK(stream_state, 0);
+  }
+  return block_done;
+}
+
   static block_state deflate_stored(deflate_state * stream_state, int flush) {
 
     uint64_t max_block_size = 0xffff;
@@ -1069,14 +1110,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
         FLUSH_BLOCK(stream_state, 0);
       }
     }
-    stream_state->insert = 0;
-    if (flush == Z_FINISH) {
-      FLUSH_BLOCK(stream_state, 1);
-      return finish_done;
-    }
-    if ((int64_t)stream_state->strstart > stream_state->block_start)
-      FLUSH_BLOCK(stream_state, 0);
-    return block_done;
+    return finish_block(stream_state, (finish_block_args){flush, 0, 0});
   }
 
   static block_state deflate_fast(deflate_state * stream_state, int flush) {
@@ -1139,16 +1173,62 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       if (bflush)
         FLUSH_BLOCK(stream_state, 0);
     }
-    stream_state->insert = stream_state->strstart < ACTUAL_MIN_MATCH - 1
-                               ? stream_state->strstart
-                               : ACTUAL_MIN_MATCH - 1;
-    if (flush == Z_FINISH) {
-      FLUSH_BLOCK(stream_state, 1);
-      return finish_done;
+    return finish_block(
+        stream_state,
+        (finish_block_args){
+            flush,
+            stream_state->strstart < ACTUAL_MIN_MATCH - 1
+                ? stream_state->strstart
+                : ACTUAL_MIN_MATCH - 1,
+            1,});
+  }
+
+  typedef struct {
+    deflate_state *stream_state;
+    int *bflush;
+  } slow_match_args;
+
+  static void deflate_slow_emit_match(slow_match_args args) {
+    deflate_state *stream_state = args.stream_state;
+    uint32_t mov_fwd = stream_state->prev_length - 2;
+    uint32_t insert_cnt = mov_fwd;
+    uint32_t max_insert =
+        stream_state->strstart + stream_state->lookahead - ACTUAL_MIN_MATCH;
+
+    check_match(stream_state, stream_state->strstart - 1,
+                stream_state->prev_match, stream_state->prev_length);
+    _tr_tally_dist(stream_state,
+                   stream_state->strstart - 1 - stream_state->prev_match,
+                   stream_state->prev_length - MIN_MATCH, *args.bflush);
+    stream_state->lookahead -= stream_state->prev_length - 1;
+    if (unlikely(insert_cnt > max_insert - stream_state->strstart)) {
+      insert_cnt = max_insert - stream_state->strstart;
     }
-    if (stream_state->sym_next)
-      FLUSH_BLOCK(stream_state, 0);
-    return block_done;
+    bulk_insert_str(
+        stream_state,
+        (bulk_insert_args){stream_state->strstart + 1, insert_cnt});
+    stream_state->prev_length = ACTUAL_MIN_MATCH - 1;
+    stream_state->match_available = 0;
+    stream_state->match_length = ACTUAL_MIN_MATCH - 1;
+    stream_state->strstart += mov_fwd + 1;
+  }
+
+  typedef struct {
+    deflate_state *stream_state;
+    int *bflush;
+  } slow_literal_args;
+
+  static int deflate_slow_emit_literal(slow_literal_args args) {
+    deflate_state *stream_state = args.stream_state;
+    Tracevv((stderr, "%c", stream_state->window[stream_state->strstart - 1]));
+    _tr_tally_lit(stream_state, stream_state->window[stream_state->strstart - 1],
+                  *args.bflush);
+    if (*args.bflush) {
+      FLUSH_BLOCK_ONLY(stream_state, 0);
+    }
+    stream_state->strstart++;
+    stream_state->lookahead--;
+    return stream_state->strm->avail_out != 0;
   }
 
   static block_state deflate_slow(deflate_state * stream_state, int flush) {
@@ -1191,48 +1271,15 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
 
       if (stream_state->prev_length >= ACTUAL_MIN_MATCH &&
           stream_state->match_length <= stream_state->prev_length) {
-        uint32_t mov_fwd = 0;
-        uint32_t insert_cnt = 0;
-
-        uint32_t max_insert =
-            stream_state->strstart + stream_state->lookahead - ACTUAL_MIN_MATCH;
-
-        check_match(stream_state, stream_state->strstart - 1,
-                    stream_state->prev_match, stream_state->prev_length);
-
-        _tr_tally_dist(stream_state,
-                       stream_state->strstart - 1 - stream_state->prev_match,
-                       stream_state->prev_length - MIN_MATCH, bflush);
-
-        stream_state->lookahead -= stream_state->prev_length - 1;
-
-        mov_fwd = stream_state->prev_length - 2;
-        insert_cnt = mov_fwd;
-        if (unlikely(insert_cnt > max_insert - stream_state->strstart)) {
-          insert_cnt = max_insert - stream_state->strstart;
-        }
-
-        bulk_insert_str(stream_state, stream_state->strstart + 1, insert_cnt);
-        stream_state->prev_length = ACTUAL_MIN_MATCH - 1;
-        stream_state->match_available = 0;
-        stream_state->match_length = ACTUAL_MIN_MATCH - 1;
-        stream_state->strstart += mov_fwd + 1;
+        deflate_slow_emit_match(
+            (slow_match_args){stream_state, &bflush});
 
         if (bflush)
           FLUSH_BLOCK(stream_state, 0);
 
       } else if (stream_state->match_available) {
-
-        Tracevv(
-            (stderr, "%c", stream_state->window[stream_state->strstart - 1]));
-        _tr_tally_lit(stream_state,
-                      stream_state->window[stream_state->strstart - 1], bflush);
-        if (bflush) {
-          FLUSH_BLOCK_ONLY(stream_state, 0);
-        }
-        stream_state->strstart++;
-        stream_state->lookahead--;
-        if (stream_state->strm->avail_out == 0) {
+        if (!deflate_slow_emit_literal(
+                (slow_literal_args){stream_state, &bflush})) {
           return need_more;
         }
       } else {
@@ -1249,16 +1296,14 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
                     stream_state->window[stream_state->strstart - 1], bflush);
       stream_state->match_available = 0;
     }
-    stream_state->insert = stream_state->strstart < ACTUAL_MIN_MATCH - 1
-                               ? stream_state->strstart
-                               : ACTUAL_MIN_MATCH - 1;
-    if (flush == Z_FINISH) {
-      FLUSH_BLOCK(stream_state, 1);
-      return finish_done;
-    }
-    if (stream_state->sym_next)
-      FLUSH_BLOCK(stream_state, 0);
-    return block_done;
+    return finish_block(
+        stream_state,
+        (finish_block_args){
+            flush,
+            stream_state->strstart < ACTUAL_MIN_MATCH - 1
+                ? stream_state->strstart
+                : ACTUAL_MIN_MATCH - 1,
+            1,});
   }
 
   static inline int next_run_matches(uint32_t value, uint8_t **scan,
@@ -1331,14 +1376,7 @@ int ZEXPORT deflateInit2_(z_streamp strm, int level, int method, int windowBits,
       if (bflush)
         FLUSH_BLOCK(stream_state, 0);
     }
-    stream_state->insert = 0;
-    if (flush == Z_FINISH) {
-      FLUSH_BLOCK(stream_state, 1);
-      return finish_done;
-    }
-    if (stream_state->sym_next)
-      FLUSH_BLOCK(stream_state, 0);
-    return block_done;
+    return finish_block(stream_state, (finish_block_args){flush, 0, 1});
   }
 
   static block_state deflate_huff(deflate_state * stream_state, int flush) {

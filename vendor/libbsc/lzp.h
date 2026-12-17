@@ -34,10 +34,10 @@ See also the bsc and libbsc web site:
 extern "C" {
 #endif
 
-int bsc_lzp_compress(const unsigned char *input, unsigned char *output, int n,
+int bsc_lzp_compress(const unsigned char *input, unsigned char *output, int length,
                      int hashSize, int minLen, int features);
 
-int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int n,
+int bsc_lzp_decompress(const unsigned char *input, unsigned char *output, int length,
                        int hashSize, int minLen, int features);
 
 #ifdef __cplusplus

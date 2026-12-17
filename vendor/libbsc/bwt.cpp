@@ -32,77 +32,109 @@ See also the bsc and libbsc web site:
 #include "libbsc.h"
 #include "libsais.h"
 #include "platform.h"
+#include <array>
+#include <cstddef>
 #include <cstdlib>
-#include <memory.h>
+#include <iterator>
+#include <memory>
+#include <utility>
 
 #if defined(LIBBSC_OPENMP) && !defined(LIBSAIS_OPENMP)
 #error                                                                         \
     "LIBBSC_OPENMP requires LIBSAIS_OPENMP to be defined. Please define LIBSAIS_OPENMP and enable OpenMP support for libsais."
 #endif
 
-int bsc_bwt_init(int features) {
+namespace {
+
+auto sampling_stride(int length) -> int {
+  auto bits = static_cast<unsigned int>(length / 8);
+  bits |= bits >> 1U;
+  bits |= bits >> 2U;
+  bits |= bits >> 4U;
+  bits |= bits >> 8U;
+  bits |= bits >> 16U;
+  return static_cast<int>((bits >> 1U) + 1U);
+}
+
+#ifdef LIBBSC_OPENMP
+auto thread_count(int features) -> int {
+  if ((static_cast<unsigned int>(features) &
+       static_cast<unsigned int>(LIBBSC_FEATURE_MULTITHREADING)) == 0U) {
+    return 1;
+  }
+  const int threads = omp_get_max_threads() / omp_get_num_threads();
+  return threads < 1 ? 1 : (threads > 8 ? 8 : threads);
+}
+
+auto decode_thread_count(int features) -> int {
+  if ((static_cast<unsigned int>(features) &
+       static_cast<unsigned int>(LIBBSC_FEATURE_MULTITHREADING)) == 0U) {
+    return 1;
+  }
+  const int threads = omp_get_max_threads() / omp_get_num_threads();
+  return threads > 1 ? threads : 1;
+}
+#endif
+
+} // namespace
+
+auto bsc_bwt_init(int features) -> int {
   (void)features;
   return LIBBSC_NO_ERROR;
 }
 
-int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
-                   int *indexes, int features) {
+auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
+                    int *sample_indexes, int features) -> int {
+  if ((data == nullptr) || (length < 1)) {
+    return LIBBSC_BAD_PARAMETER;
+  }
+
   int index = -1;
 
-  if (int *RESTRICT A = (int *)bsc_malloc(n * sizeof(int))) {
-    if (num_indexes != nullptr && indexes != nullptr) {
-      int I[256];
-
-      int mod = n / 8;
-      {
-        mod |= mod >> 1;
-        mod |= mod >> 2;
-        mod |= mod >> 4;
-        mod |= mod >> 8;
-        mod |= mod >> 16;
-        mod >>= 1;
-      }
+  const std::size_t workspace_size =
+      static_cast<std::size_t>(length) * sizeof(int);
+  const std::unique_ptr<int, decltype(&bsc_free)> workspace(
+      static_cast<int *>(bsc_malloc(workspace_size)), &bsc_free);
+  if (workspace) {
+    if (index_count != nullptr && sample_indexes != nullptr) {
+      std::array<int, 256> indexes{};
+      const int stride = sampling_stride(length);
 
 #ifdef LIBBSC_OPENMP
-      int numThreads = (features & LIBBSC_FEATURE_MULTITHREADING) > 0
-                           ? omp_get_max_threads() / omp_get_num_threads()
-                           : 1;
-      index = libsais_bwt_aux_omp(
-          T, T, A, n, 0, NULL, mod + 1, I,
-          numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
+      index =
+          libsais_bwt_aux_omp(data, data, workspace.get(), length, 0, nullptr,
+                              stride, indexes.data(), thread_count(features));
 #else
       (void)features;
-      index = libsais_bwt_aux(T, T, A, n, 0, nullptr, mod + 1, I);
+      index = libsais_bwt_aux(data, data, workspace.get(), length, 0, nullptr,
+                              stride, indexes.data());
 #endif
 
       if (index == 0) {
-        num_indexes[0] = (unsigned char)((n - 1) / (mod + 1));
-        index = I[0];
-        for (int t = 0; t < num_indexes[0]; ++t) {
-          indexes[t] = I[t + 1] - 1;
+        *index_count = static_cast<unsigned char>((length - 1) / stride);
+        index = indexes.front();
+        for (int sample = 0; std::cmp_less(sample, *index_count); ++sample) {
+          *std::next(sample_indexes, sample) =
+              *std::next(indexes.begin(), sample + 1) - 1;
         }
       }
     } else {
 #ifdef LIBBSC_OPENMP
-      int numThreads = (features & LIBBSC_FEATURE_MULTITHREADING) > 0
-                           ? omp_get_max_threads() / omp_get_num_threads()
-                           : 1;
-      index = libsais_bwt_omp(
-          T, T, A, n, 0, NULL,
-          numThreads < 1 ? 1 : (numThreads > 8 ? 8 : numThreads));
+      index = libsais_bwt_omp(data, data, workspace.get(), length, 0, nullptr,
+                              thread_count(features));
 #else
       (void)features;
-      index = libsais_bwt(T, T, A, n, 0, nullptr);
+      index = libsais_bwt(data, data, workspace.get(), length, 0, nullptr);
 #endif
     }
-
-    bsc_free(A);
 
     switch (index) {
     case -1:
       return LIBBSC_BAD_PARAMETER;
     case -2:
       return LIBBSC_NOT_ENOUGH_MEMORY;
+    default:
+      break;
     }
 
     return index;
@@ -110,63 +142,60 @@ int bsc_bwt_encode(unsigned char *T, int n, unsigned char *num_indexes,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-int bsc_bwt_decode(unsigned char *T, int n, int index,
-                   unsigned char num_indexes, int *indexes, int features) {
-  if ((T == nullptr) || (n < 0) || (index <= 0) || (index > n)) {
+auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
+                    unsigned char index_count, int *sample_indexes,
+                    int features) -> int {
+  if ((data == nullptr) || (length < 0) || (primary_index <= 0) ||
+      (primary_index > length)) {
     return LIBBSC_BAD_PARAMETER;
   }
-  if (n <= 1) {
+  if (length <= 1) {
     return LIBBSC_NO_ERROR;
   }
-  if (int *P = (int *)bsc_malloc((n + 1) * sizeof(int))) {
-    int mod = n / 8;
-    {
-      mod |= mod >> 1;
-      mod |= mod >> 2;
-      mod |= mod >> 4;
-      mod |= mod >> 8;
-      mod |= mod >> 16;
-      mod >>= 1;
-    }
 
-    if (num_indexes == (unsigned char)((n - 1) / (mod + 1)) &&
-        indexes != nullptr) {
-      int I[256];
-      I[0] = index;
-      for (int t = 0; t < num_indexes; ++t) {
-        I[t + 1] = indexes[t] + 1;
+  const std::size_t workspace_size =
+      (static_cast<std::size_t>(length) + 1U) * sizeof(int);
+  const std::unique_ptr<int, decltype(&bsc_free)> workspace(
+      static_cast<int *>(bsc_malloc(workspace_size)), &bsc_free);
+  if (workspace) {
+    const int stride = sampling_stride(length);
+    if (index_count == static_cast<unsigned char>((length - 1) / stride) &&
+        sample_indexes != nullptr) {
+      std::array<int, 256> indexes{};
+      indexes.front() = primary_index;
+      for (int sample = 0; std::cmp_less(sample, index_count); ++sample) {
+        *std::next(indexes.begin(), sample + 1) =
+            *std::next(sample_indexes, sample) + 1;
       }
 
 #ifdef LIBBSC_OPENMP
-      int numThreads = (features & LIBBSC_FEATURE_MULTITHREADING) > 0
-                           ? omp_get_max_threads() / omp_get_num_threads()
-                           : 1;
-      index = libsais_unbwt_aux_omp(T, T, P, n, NULL, mod + 1, I,
-                                    numThreads > 1 ? numThreads : 1);
+      primary_index = libsais_unbwt_aux_omp(data, data, workspace.get(), length,
+                                            nullptr, stride, indexes.data(),
+                                            decode_thread_count(features));
 #else
       (void)features;
-      index = libsais_unbwt_aux(T, T, P, n, nullptr, mod + 1, I);
+      primary_index = libsais_unbwt_aux(data, data, workspace.get(), length,
+                                        nullptr, stride, indexes.data());
 #endif
     } else {
 #ifdef LIBBSC_OPENMP
-      int numThreads = (features & LIBBSC_FEATURE_MULTITHREADING) > 0
-                           ? omp_get_max_threads() / omp_get_num_threads()
-                           : 1;
-      index = libsais_unbwt_omp(T, T, P, n, NULL, index,
-                                numThreads > 1 ? numThreads : 1);
+      primary_index =
+          libsais_unbwt_omp(data, data, workspace.get(), length, nullptr,
+                            primary_index, decode_thread_count(features));
 #else
       (void)features;
-      index = libsais_unbwt(T, T, P, n, nullptr, index);
+      primary_index = libsais_unbwt(data, data, workspace.get(), length,
+                                    nullptr, primary_index);
 #endif
     }
 
-    bsc_free(P);
-
-    switch (index) {
+    switch (primary_index) {
     case -1:
       return LIBBSC_BAD_PARAMETER;
     case -2:
       return LIBBSC_NOT_ENOUGH_MEMORY;
+    default:
+      break;
     }
 
     return LIBBSC_NO_ERROR;

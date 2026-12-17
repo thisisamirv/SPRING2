@@ -7,8 +7,8 @@
 #include "gzguts.h"
 #include "zconf.h"
 #include "zlib.h"
+#include "zutil.h"
 #include <stdlib.h>
-#include <string.h>
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #ifndef read
@@ -34,6 +34,7 @@ enum { GZIP_MAGIC_SECOND = 0x8b };
 static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
                    unsigned *have) {
   z_ssize_t ret = 0;
+  char errbuf[128];
 
   *have = 0;
   do {
@@ -44,7 +45,7 @@ static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
     *have += ret;
   } while (*have < len);
   if (ret < 0) {
-    gz_error(state, Z_ERRNO, zstrerror());
+    gz_error(state, Z_ERRNO, zstrerror(errbuf));
     return -1;
   }
   if (ret == 0) {
@@ -133,7 +134,7 @@ static int gz_look(gz_statep state) {
   }
 
   state->x.next = state->out;
-  memcpy(state->x.next, strm->next_in, strm->avail_in);
+  zmemcpy(state->x.next, strm->next_in, strm->avail_in);
   state->x.have = strm->avail_in;
   strm->avail_in = 0;
   state->how = COPY;
@@ -282,7 +283,7 @@ int ZEXPORT gzread(gzFile file, voidp buf, unsigned len) {
 
     if (state->x.have) {
       length = state->x.have > len ? len : state->x.have;
-      memcpy(buf, state->x.next, length);
+      zmemcpy(buf, state->x.next, length);
       state->x.next += length;
       state->x.have -= length;
     }
