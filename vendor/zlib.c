@@ -1,3 +1,18 @@
+/*
+ * Cloudflare zlib sources, amalgamated and pruned for SPRING2.
+ * Copyright (C) 1995-2022 Jean-loup Gailly, Mark Adler
+ * Copyright (C) 1995-2022 Mark Adler
+ * Copyright (C) 1995-2017 Jean-loup Gailly
+ * Copyright (C) 1995-2023 Mark Adler
+ * Copyright (C) 1995-2017 Mark Adler
+ * Copyright (C) 1995-2012 Mark Adler
+ * Copyright (C) 1995-2003, 2010, 2014, 2016 Jean-loup Gailly, Mark Adler
+ * Copyright (C) 2004-2019 Mark Adler
+ * Copyright (C) 2004-2017 Mark Adler
+ * Copyright (C) 2004, 2010 Mark Adler
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
 /* SPRING2: amalgamated Cloudflare zlib sources. */
 #ifdef _LARGEFILE64_SOURCE
 #ifndef _LARGEFILE_SOURCE
@@ -13,7 +28,6 @@
 
 /* Begin adler32.c */
 // vendor compression/C code — rewrite would break hot paths / ABI
-
 
 enum {
   BASE = 65521U,
@@ -152,9 +166,8 @@ static uLong adler32(uLong adler, const Bytef *buf, uInt len) {
 #undef DO16
 
 /* Begin zutil.h */
-/* zutil.h -- internal interface and configuration of the compression library
- * Copyright (C) 1995-2022 Jean-loup Gailly, Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * zutil.h -- internal interface and configuration of the compression library
  */
 
 #ifndef ZUTIL_H
@@ -170,7 +183,6 @@ static uLong adler32(uLong adler, const Bytef *buf, uInt len) {
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
 
 #ifndef local
 #define local static
@@ -394,15 +406,14 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr);
 /* End zutil.h */
 
 /* Begin crc32.c */
-/* crc32.c -- compute the CRC-32 of a data stream
- * Copyright (C) 1995-2022 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * crc32.c -- compute the CRC-32 of a data stream
+
  *
  * This interleaved implementation of a CRC makes use of pipelined multiple
  * arithmetic-logic units, commonly found in modern CPU cores. It is due to
  * Kadatch and Jenkins (2010). See doc/crc-doc.1.0.pdf in this distribution.
  */
-
 
 #include <stdint.h>
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
@@ -453,7 +464,6 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
 #define DYNAMIC_CRC_TABLE
 #endif
 #endif
-
 
 #define local static
 
@@ -567,8 +577,6 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 /* Begin crc32.h */
 #ifndef CRC32_H
 #define CRC32_H
-
-
 
 #if !defined(NOBYFOUR) && defined(Z_U4)
 #define BYFOUR
@@ -745,14 +753,12 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 /* End crc32.c */
 
 /* Begin zutil.c */
-/* zutil.c -- target dependent utility functions for the compression library
- * Copyright (C) 1995-2017 Jean-loup Gailly
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * zutil.c -- target dependent utility functions for the compression library
+
  *
  * Pruned for SPRING2: keep error strings and modern allocators only.
  */
-
-
 
 #include <stdlib.h>
 
@@ -782,19 +788,15 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr) {
 
 /* End zutil.c */
 
-
 /* Begin inftrees.c */
 // vendor compression/C code — rewrite would break hot paths / ABI
-/* inftrees.c -- generate Huffman trees for efficient decoding
- * Copyright (C) 1995-2023 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * inftrees.c -- generate Huffman trees for efficient decoding
  */
 
 /* Begin inftrees.h */
 #ifndef INFTREES_H
 #define INFTREES_H
-
-
 
 typedef struct {
   unsigned char op;
@@ -815,9 +817,6 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
 #endif
 
 /* End inftrees.h */
-
-
-
 
 enum {
   MAXBITS = 15,
@@ -1093,15 +1092,13 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
 
 /* Begin inffast.c */
 // vendor compression/C code — rewrite would break hot paths / ABI
-/* inffast.c -- fast decoding
- * Copyright (C) 1995-2017 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * inffast.c -- fast decoding
  */
 
 /* Begin inffast.h */
 #ifndef INFFAST_H
 #define INFFAST_H
-
 
 #define INFLATE_FAST_MIN_INPUT 6
 
@@ -1113,12 +1110,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start);
 
 /* End inffast.h */
 
-
 /* Begin inflate.h */
 #ifndef INFLATE_H
 #define INFLATE_H
-
-
 
 #ifndef NO_GZIP
 #define GUNZIP
@@ -1206,12 +1200,6 @@ struct inflate_state {
 #endif
 
 /* End inflate.h */
-
-
-
-
-
-
 
 #ifndef ASMINF
 
@@ -1518,19 +1506,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
 
 /* Begin inflate.c */
 // vendor compression/C code — rewrite would break hot paths / ABI
-/* inflate.c -- zlib decompression
- * Copyright (C) 1995-2012 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * inflate.c -- zlib decompression
  */
-
-
-
-
-
-
-
-
-
 
 #include <limits.h>
 #include <stdint.h>
@@ -1775,12 +1753,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     }
 #else
 
-/* Begin inffixed.h */
-
+  /* Begin inffixed.h */
 
 #include "zlib_fixed_tables.inc"
 
-/* End inffixed.h */
+  /* End inffixed.h */
 
 #endif
     state->lencode = lenfix;
@@ -2933,105 +2910,102 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     return Z_OK;
   }
 
-/* End inflate.c */
-
+  /* End inflate.c */
 
 #undef ZLIB_INTERNAL
-/* Begin uncompr.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
-/* uncompr.c -- decompress a memory buffer
- * Copyright (C) 1995-2003, 2010, 2014, 2016 Jean-loup Gailly, Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
- */
+  /* Begin uncompr.c */
+  // vendor compression/C code — rewrite would break hot paths / ABI
+  /*
+   * uncompr.c -- decompress a memory buffer
+   */
 
 #define ZLIB_INTERNAL
 
-static int uncompress2(Bytef *dest, uLongf *destLen, const Bytef *source,
-                       uLong *sourceLen) {
-  z_stream stream;
-  int err = 0;
-  const uInt max = (uInt)-1;
-  uLong len = 0;
-  uLong left = 0;
-  Byte buf[1];
+  static int uncompress2(Bytef * dest, uLongf * destLen, const Bytef *source,
+                         uLong *sourceLen) {
+    z_stream stream;
+    int err = 0;
+    const uInt max = (uInt)-1;
+    uLong len = 0;
+    uLong left = 0;
+    Byte buf[1];
 
-  if (sourceLen == 0 || (*sourceLen > 0 && source == 0) || destLen == 0 ||
-      (*destLen > 0 && dest == 0)) {
-    return Z_STREAM_ERROR;
-  }
+    if (sourceLen == 0 || (*sourceLen > 0 && source == 0) || destLen == 0 ||
+        (*destLen > 0 && dest == 0)) {
+      return Z_STREAM_ERROR;
+    }
 
-  len = *sourceLen;
-  if (*destLen) {
-    left = *destLen;
-    *destLen = 0;
-  } else {
-    left = 1;
-    dest = buf;
-  }
+    len = *sourceLen;
+    if (*destLen) {
+      left = *destLen;
+      *destLen = 0;
+    } else {
+      left = 1;
+      dest = buf;
+    }
 
-  stream.next_in = (z_const Bytef *)source;
-  stream.avail_in = 0;
-  stream.zalloc = (alloc_func)0;
-  stream.zfree = (free_func)0;
-  stream.opaque = (voidpf)0;
+    stream.next_in = (z_const Bytef *)source;
+    stream.avail_in = 0;
+    stream.zalloc = (alloc_func)0;
+    stream.zfree = (free_func)0;
+    stream.opaque = (voidpf)0;
 
-  err = inflateInit2(&stream, MAX_WBITS);
-  if (err != Z_OK) {
+    err = inflateInit2(&stream, MAX_WBITS);
+    if (err != Z_OK) {
+      return err;
+    }
+
+    stream.next_out = dest;
+    stream.avail_out = 0;
+
+    do {
+      if (stream.avail_out == 0) {
+        stream.avail_out = left > (uLong)max ? max : (uInt)left;
+        left -= stream.avail_out;
+      }
+      if (stream.avail_in == 0) {
+        stream.avail_in = len > (uLong)max ? max : (uInt)len;
+        len -= stream.avail_in;
+      }
+      err = inflate(&stream, Z_NO_FLUSH);
+    } while (err == Z_OK);
+
+    *sourceLen -= len + stream.avail_in;
+    if (dest != buf) {
+      *destLen = stream.total_out;
+    } else if (stream.total_out && err == Z_BUF_ERROR) {
+      left = 1;
+    }
+
+    inflateEnd(&stream);
+    if (err == Z_STREAM_END) {
+      return Z_OK;
+    }
+    if (err == Z_NEED_DICT ||
+        (err == Z_BUF_ERROR && left + stream.avail_out != 0)) {
+      return Z_DATA_ERROR;
+    }
     return err;
   }
 
-  stream.next_out = dest;
-  stream.avail_out = 0;
-
-  do {
-    if (stream.avail_out == 0) {
-      stream.avail_out = left > (uLong)max ? max : (uInt)left;
-      left -= stream.avail_out;
-    }
-    if (stream.avail_in == 0) {
-      stream.avail_in = len > (uLong)max ? max : (uInt)len;
-      len -= stream.avail_in;
-    }
-    err = inflate(&stream, Z_NO_FLUSH);
-  } while (err == Z_OK);
-
-  *sourceLen -= len + stream.avail_in;
-  if (dest != buf) {
-    *destLen = stream.total_out;
-  } else if (stream.total_out && err == Z_BUF_ERROR) {
-    left = 1;
+  int ZEXPORT uncompress(Bytef * dest, uLongf * destLen, const Bytef *source,
+                         uLong sourceLen) {
+    return uncompress2(dest, destLen, source, &sourceLen);
   }
-
-  inflateEnd(&stream);
-  if (err == Z_STREAM_END) {
-    return Z_OK;
-  }
-  if (err == Z_NEED_DICT ||
-      (err == Z_BUF_ERROR && left + stream.avail_out != 0)) {
-    return Z_DATA_ERROR;
-  }
-  return err;
-}
-
-int ZEXPORT uncompress(Bytef *dest, uLongf *destLen, const Bytef *source,
-                       uLong sourceLen) {
-  return uncompress2(dest, destLen, source, &sourceLen);
-}
 
 /* End uncompr.c */
 #undef ZLIB_INTERNAL
 
-/* Begin gzlib.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
+  /* Begin gzlib.c */
+  // vendor compression/C code — rewrite would break hot paths / ABI
 
 #ifndef SPRING_ZLIB_GZGUTS_INCLUDED
 #define SPRING_ZLIB_GZGUTS_INCLUDED
 
-/* Begin gzguts.h */
-/* gzguts.h -- zlib internal header definitions for gz* operations
- * Copyright (C) 2004-2019 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
- */
+  /* Begin gzguts.h */
+  /*
+   * gzguts.h -- zlib internal header definitions for gz* operations
+   */
 
 #ifdef _LARGEFILE64_SOURCE
 #ifndef _LARGEFILE_SOURCE
@@ -3054,7 +3028,6 @@ int ZEXPORT uncompress(Bytef *dest, uLongf *destLen, const Bytef *source,
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 
 #ifdef STDC
 #include <limits.h>
@@ -3137,8 +3110,8 @@ int ZEXPORT uncompress(Bytef *dest, uLongf *destLen, const Bytef *source,
 #endif
 
 #ifndef STDC
-extern voidp malloc(uInt size);
-extern void free(voidpf ptr);
+  extern voidp malloc(uInt size);
+  extern void free(voidpf ptr);
 #endif
 
 #if defined UNDER_CE
@@ -3148,31 +3121,31 @@ extern void free(voidpf ptr);
 #ifndef NO_STRERROR
 #include <errno.h>
 #if defined(_WIN32) && !defined(__CYGWIN__)
-static inline const char *gz_strerror(int error, char *buffer, size_t size) {
-  if (strerror_s(buffer, size, error) != 0) {
-    buffer[0] = '\0';
-  }
-  return buffer;
-}
-#else
-static inline const char *gz_strerror(int error, char *buffer, size_t size) {
-#if defined(__GLIBC__) && defined(_GNU_SOURCE)
-  const char *message = strerror_r(error, buffer, size);
-  if (message != buffer) {
-    size_t index = 0;
-    while (index + 1 < size && message[index] != '\0') {
-      buffer[index] = message[index];
-      index++;
+  static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+    if (strerror_s(buffer, size, error) != 0) {
+      buffer[0] = '\0';
     }
-    buffer[index] = '\0';
+    return buffer;
   }
 #else
-  if (strerror_r(error, buffer, size) != 0 && size != 0) {
-    buffer[0] = '\0';
-  }
+  static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char *message = strerror_r(error, buffer, size);
+    if (message != buffer) {
+      size_t index = 0;
+      while (index + 1 < size && message[index] != '\0') {
+        buffer[index] = message[index];
+        index++;
+      }
+      buffer[index] = '\0';
+    }
+#else
+    if (strerror_r(error, buffer, size) != 0 && size != 0) {
+      buffer[0] = '\0';
+    }
 #endif
-  return buffer;
-}
+    return buffer;
+  }
 #endif
 #define zstrerror(buffer) gz_strerror(errno, buffer, sizeof(buffer))
 #else
@@ -3188,41 +3161,37 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #define COPY 1
 #define GZIP 2
 
-typedef struct {
+  typedef struct {
 
-  struct gzFile_s x;
+    struct gzFile_s x;
 
-  int mode;
-  int fd;
-  char *path;
-  unsigned size;
-  unsigned want;
-  unsigned char *in;
-  unsigned char *out;
-  int direct;
+    int mode;
+    int fd;
+    char *path;
+    unsigned size;
+    unsigned want;
+    unsigned char *in;
+    unsigned char *out;
+    int direct;
 
-  int how;
-  int eof;
+    int how;
+    int eof;
 
-  int err;
-  char *msg;
+    int err;
+    char *msg;
 
-  z_stream strm;
-} gz_state;
-typedef gz_state FAR *gz_statep;
+    z_stream strm;
+  } gz_state;
+  typedef gz_state FAR *gz_statep;
 
-void ZLIB_INTERNAL gz_error(gz_statep, int, const char *);
+  void ZLIB_INTERNAL gz_error(gz_statep, int, const char *);
 #if defined UNDER_CE
-char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
+  char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
 #endif
 
-/* End gzguts.h */
+  /* End gzguts.h */
 
 #endif
-
-
-
-
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -3247,161 +3216,155 @@ char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
 #endif
 #endif
 
-local void gz_reset(gz_statep /*state*/);
-static void gz_reset(gz_statep state) {
-  state->x.have = 0;
-  state->eof = 0;
-  state->how = LOOK;
-  gz_error(state, Z_OK, 0);
-  state->x.pos = 0;
-  state->strm.avail_in = 0;
-}
-
-gzFile ZEXPORT gzopen(const char *path, const char *mode) {
-  gz_statep state = 0;
-  z_size_t len = 0;
-  unsigned oflag = 0;
-
-  if (path == 0 || mode == 0 ||
-      (strcmp(mode, "r") != 0 && strcmp(mode, "rb") != 0)) {
-    return 0;
+  local void gz_reset(gz_statep /*state*/);
+  static void gz_reset(gz_statep state) {
+    state->x.have = 0;
+    state->eof = 0;
+    state->how = LOOK;
+    gz_error(state, Z_OK, 0);
+    state->x.pos = 0;
+    state->strm.avail_in = 0;
   }
 
-  state = (gz_statep)malloc(sizeof(gz_state));
-  if (state == 0) {
-    return 0;
-  }
-  state->size = 0;
-  state->want = GZBUFSIZE;
-  state->msg = 0;
+  gzFile ZEXPORT gzopen(const char *path, const char *mode) {
+    gz_statep state = 0;
+    z_size_t len = 0;
+    unsigned oflag = 0;
 
-  state->mode = GZ_READ;
-  state->direct = 1;
+    if (path == 0 || mode == 0 ||
+        (strcmp(mode, "r") != 0 && strcmp(mode, "rb") != 0)) {
+      return 0;
+    }
 
-  len = strlen((const char *)path);
-  state->path = (char *)malloc(len + 1);
-  if (state->path == 0) {
-    free(state);
-    return 0;
-  }
-  zmemcpy((Bytef *)state->path, (const Bytef *)path, len + 1);
+    state = (gz_statep)malloc(sizeof(gz_state));
+    if (state == 0) {
+      return 0;
+    }
+    state->size = 0;
+    state->want = GZBUFSIZE;
+    state->msg = 0;
 
-  oflag =
+    state->mode = GZ_READ;
+    state->direct = 1;
+
+    len = strlen((const char *)path);
+    state->path = (char *)malloc(len + 1);
+    if (state->path == 0) {
+      free(state);
+      return 0;
+    }
+    zmemcpy((Bytef *)state->path, (const Bytef *)path, len + 1);
+
+    oflag =
 #ifdef O_LARGEFILE
-      (unsigned)O_LARGEFILE |
+        (unsigned)O_LARGEFILE |
 #endif
 #ifdef O_BINARY
-      (unsigned)O_BINARY |
+        (unsigned)O_BINARY |
 #endif
-      (unsigned)O_RDONLY;
+        (unsigned)O_RDONLY;
 
-  state->fd = open(path, (int)oflag);
-  if (state->fd == -1) {
-    free(state->path);
-    free(state);
-    return 0;
-  }
-  gz_reset(state);
-
-  return (gzFile)state;
-}
-
-static z_off64_t gzoffset64(gzFile file) {
-  z_off64_t offset = 0;
-  gz_statep state = 0;
-
-  if (file == 0) {
-    return -1;
-  }
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ) {
-    return -1;
-  }
-
-  offset = LSEEK(state->fd, 0, SEEK_CUR);
-  if (offset == -1) {
-    return -1;
-  }
-  offset -= state->strm.avail_in;
-  return offset;
-}
-
-z_off_t ZEXPORT gzoffset(gzFile file) {
-  z_off64_t ret = 0;
-
-  ret = gzoffset64(file);
-  return ret == (z_off_t)ret ? (z_off_t)ret : -1;
-}
-
-const char *ZEXPORT gzerror(gzFile file, int *errnum) {
-  gz_statep state = 0;
-
-  if (file == 0) {
-    return 0;
-  }
-  state = (gz_statep)file;
-  if (state->mode != GZ_READ) {
-    return 0;
-  }
-
-  if (errnum != 0) {
-    *errnum = state->err;
-  }
-  if (state->err == Z_MEM_ERROR) {
-    return "out of memory";
-  }
-  return state->msg == 0 ? "" : state->msg;
-}
-void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
-
-  if (state->msg != 0) {
-    if (state->err != Z_MEM_ERROR) {
-      free(state->msg);
+    state->fd = open(path, (int)oflag);
+    if (state->fd == -1) {
+      free(state->path);
+      free(state);
+      return 0;
     }
-    state->msg = 0;
+    gz_reset(state);
+
+    return (gzFile)state;
   }
 
-  if (err != Z_OK && err != Z_BUF_ERROR) {
-    state->x.have = 0;
+  static z_off64_t gzoffset64(gzFile file) {
+    z_off64_t offset = 0;
+    gz_statep state = 0;
+
+    if (file == 0) {
+      return -1;
+    }
+    state = (gz_statep)file;
+    if (state->mode != GZ_READ) {
+      return -1;
+    }
+
+    offset = LSEEK(state->fd, 0, SEEK_CUR);
+    if (offset == -1) {
+      return -1;
+    }
+    offset -= state->strm.avail_in;
+    return offset;
   }
 
-  state->err = err;
-  if (msg == 0) {
-    return;
+  z_off_t ZEXPORT gzoffset(gzFile file) {
+    z_off64_t ret = 0;
+
+    ret = gzoffset64(file);
+    return ret == (z_off_t)ret ? (z_off_t)ret : -1;
   }
 
-  if (err == Z_MEM_ERROR) {
-    return;
+  const char *ZEXPORT gzerror(gzFile file, int *errnum) {
+    gz_statep state = 0;
+
+    if (file == 0) {
+      return 0;
+    }
+    state = (gz_statep)file;
+    if (state->mode != GZ_READ) {
+      return 0;
+    }
+
+    if (errnum != 0) {
+      *errnum = state->err;
+    }
+    if (state->err == Z_MEM_ERROR) {
+      return "out of memory";
+    }
+    return state->msg == 0 ? "" : state->msg;
+  }
+  void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
+
+    if (state->msg != 0) {
+      if (state->err != Z_MEM_ERROR) {
+        free(state->msg);
+      }
+      state->msg = 0;
+    }
+
+    if (err != Z_OK && err != Z_BUF_ERROR) {
+      state->x.have = 0;
+    }
+
+    state->err = err;
+    if (msg == 0) {
+      return;
+    }
+
+    if (err == Z_MEM_ERROR) {
+      return;
+    }
+
+    state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3);
+    if (state->msg == 0) {
+      state->err = Z_MEM_ERROR;
+      return;
+    }
+    {
+      size_t path_len = strlen(state->path);
+      size_t msg_len = strlen(msg);
+      zmemcpy((Bytef *)state->msg, (const Bytef *)state->path, path_len);
+      zmemcpy((Bytef *)state->msg + path_len, (const Bytef *)": ", 2);
+      zmemcpy((Bytef *)state->msg + path_len + 2, (const Bytef *)msg,
+              msg_len + 1);
+    }
   }
 
-  state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3);
-  if (state->msg == 0) {
-    state->err = Z_MEM_ERROR;
-    return;
-  }
-  {
-    size_t path_len = strlen(state->path);
-    size_t msg_len = strlen(msg);
-    zmemcpy((Bytef *)state->msg, (const Bytef *)state->path, path_len);
-    zmemcpy((Bytef *)state->msg + path_len, (const Bytef *)": ", 2);
-    zmemcpy((Bytef *)state->msg + path_len + 2, (const Bytef *)msg,
-            msg_len + 1);
-  }
-}
+  /* End gzlib.c */
 
-/* End gzlib.c */
-
-/* Begin gzread.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
-/* gzread.c -- zlib functions for reading gzip files
- * Copyright (C) 2004-2017 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
- */
-
-
-
-
-
+  /* Begin gzread.c */
+  // vendor compression/C code — rewrite would break hot paths / ABI
+  /*
+   * gzread.c -- zlib functions for reading gzip files
+   */
 
 #include <stdlib.h>
 #ifdef _MSC_VER
@@ -3416,316 +3379,311 @@ void ZLIB_INTERNAL gz_error(gz_statep state, int err, const char *msg) {
 #include <unistd.h>
 #endif
 
-local int gz_load(gz_statep /*state*/, unsigned char * /*buf*/,
-                  unsigned /*len*/, unsigned * /*have*/);
-local int gz_avail(gz_statep /*state*/);
-local int gz_look(gz_statep /*state*/);
-local int gz_decomp(gz_statep /*state*/);
-local int gz_fetch(gz_statep /*state*/);
+  local int gz_load(gz_statep /*state*/, unsigned char * /*buf*/,
+                    unsigned /*len*/, unsigned * /*have*/);
+  local int gz_avail(gz_statep /*state*/);
+  local int gz_look(gz_statep /*state*/);
+  local int gz_decomp(gz_statep /*state*/);
+  local int gz_fetch(gz_statep /*state*/);
 
-enum { GZIP_MAGIC_SECOND = 0x8b };
+  enum { GZIP_MAGIC_SECOND = 0x8b };
 
-static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
-                   unsigned *have) {
-  z_ssize_t ret = 0;
-  char errbuf[128];
+  static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
+                     unsigned *have) {
+    z_ssize_t ret = 0;
+    char errbuf[128];
 
-  *have = 0;
-  do {
-    ret = read(state->fd, buf + *have, len - *have);
-    if (ret <= 0) {
-      break;
-    }
-    *have += ret;
-  } while (*have < len);
-  if (ret < 0) {
-    gz_error(state, Z_ERRNO, zstrerror(errbuf));
-    return -1;
-  }
-  if (ret == 0) {
-    state->eof = 1;
-  }
-  return 0;
-}
-
-static int gz_avail(gz_statep state) {
-  unsigned got = 0;
-  z_streamp strm = &state->strm;
-
-  if (state->err != Z_OK && state->err != Z_BUF_ERROR) {
-    return -1;
-  }
-  if (state->eof == 0) {
-    if (strm->avail_in) {
-      unsigned char *dest = state->in;
-      unsigned const char *source = strm->next_in;
-      unsigned length = strm->avail_in;
-      do {
-        *dest++ = *source++;
-      } while (--length);
-    }
-    if (gz_load(state, state->in + strm->avail_in, state->size - strm->avail_in,
-                &got) == -1) {
+    *have = 0;
+    do {
+      ret = read(state->fd, buf + *have, len - *have);
+      if (ret <= 0) {
+        break;
+      }
+      *have += ret;
+    } while (*have < len);
+    if (ret < 0) {
+      gz_error(state, Z_ERRNO, zstrerror(errbuf));
       return -1;
     }
-    strm->avail_in += got;
-    strm->next_in = state->in;
-  }
-  return 0;
-}
-
-static int gz_look(gz_statep state) {
-  z_streamp strm = &state->strm;
-
-  if (state->size == 0) {
-
-    state->in = (unsigned char *)malloc(state->want);
-    state->out = (unsigned char *)malloc(state->want << 1U);
-    if (state->in == 0 || state->out == 0) {
-      free(state->out);
-      free(state->in);
-      gz_error(state, Z_MEM_ERROR, "out of memory");
-      return -1;
+    if (ret == 0) {
+      state->eof = 1;
     }
-    state->size = state->want;
-
-    state->strm.zalloc = Z_NULL;
-    state->strm.zfree = Z_NULL;
-    state->strm.opaque = Z_NULL;
-    state->strm.avail_in = 0;
-    state->strm.next_in = Z_NULL;
-    if (inflateInit2(&(state->strm), 15U + 16U) != Z_OK) {
-      free(state->out);
-      free(state->in);
-      state->size = 0;
-      gz_error(state, Z_MEM_ERROR, "out of memory");
-      return -1;
-    }
-  }
-
-  if (strm->avail_in < 2) {
-    if (gz_avail(state) == -1) {
-      return -1;
-    }
-    if (strm->avail_in == 0) {
-      return 0;
-    }
-  }
-
-  if (strm->avail_in > 1 && strm->next_in[0] == 31 &&
-      strm->next_in[1] == GZIP_MAGIC_SECOND) {
-    inflateReset(strm);
-    state->how = GZIP;
-    state->direct = 0;
     return 0;
   }
 
-  if (state->direct == 0) {
-    strm->avail_in = 0;
-    state->eof = 1;
-    state->x.have = 0;
-    return 0;
-  }
+  static int gz_avail(gz_statep state) {
+    unsigned got = 0;
+    z_streamp strm = &state->strm;
 
-  state->x.next = state->out;
-  zmemcpy(state->x.next, strm->next_in, strm->avail_in);
-  state->x.have = strm->avail_in;
-  strm->avail_in = 0;
-  state->how = COPY;
-  state->direct = 1;
-  return 0;
-}
-
-static int gz_decomp(gz_statep state) {
-  int ret = Z_OK;
-  unsigned had = 0;
-  z_streamp strm = &state->strm;
-
-  had = strm->avail_out;
-  do {
-
-    if (strm->avail_in == 0 && gz_avail(state) == -1) {
+    if (state->err != Z_OK && state->err != Z_BUF_ERROR) {
       return -1;
     }
-    if (strm->avail_in == 0) {
-      gz_error(state, Z_BUF_ERROR, "unexpected end of file");
-      break;
-    }
-
-    ret = inflate(strm, Z_NO_FLUSH);
-    if (ret == Z_STREAM_ERROR || ret == Z_NEED_DICT) {
-      gz_error(state, Z_STREAM_ERROR, "internal error: inflate stream corrupt");
-      return -1;
-    }
-    if (ret == Z_MEM_ERROR) {
-      gz_error(state, Z_MEM_ERROR, "out of memory");
-      return -1;
-    }
-    if (ret == Z_DATA_ERROR) {
-      gz_error(state, Z_DATA_ERROR,
-               strm->msg == 0 ? "compressed data error" : strm->msg);
-      return -1;
-    }
-  } while (strm->avail_out && ret != Z_STREAM_END);
-
-  state->x.have = had - strm->avail_out;
-  state->x.next = strm->next_out - state->x.have;
-
-  if (ret == Z_STREAM_END) {
-    state->how = LOOK;
-  }
-
-  return 0;
-}
-
-static int gz_fetch(gz_statep state) {
-  z_streamp strm = &state->strm;
-
-  do {
-    switch (state->how) {
-    case LOOK:
-      if (gz_look(state) == -1) {
+    if (state->eof == 0) {
+      if (strm->avail_in) {
+        unsigned char *dest = state->in;
+        unsigned const char *source = strm->next_in;
+        unsigned length = strm->avail_in;
+        do {
+          *dest++ = *source++;
+        } while (--length);
+      }
+      if (gz_load(state, state->in + strm->avail_in,
+                  state->size - strm->avail_in, &got) == -1) {
         return -1;
       }
-      if (state->how == LOOK) {
+      strm->avail_in += got;
+      strm->next_in = state->in;
+    }
+    return 0;
+  }
+
+  static int gz_look(gz_statep state) {
+    z_streamp strm = &state->strm;
+
+    if (state->size == 0) {
+
+      state->in = (unsigned char *)malloc(state->want);
+      state->out = (unsigned char *)malloc(state->want << 1U);
+      if (state->in == 0 || state->out == 0) {
+        free(state->out);
+        free(state->in);
+        gz_error(state, Z_MEM_ERROR, "out of memory");
+        return -1;
+      }
+      state->size = state->want;
+
+      state->strm.zalloc = Z_NULL;
+      state->strm.zfree = Z_NULL;
+      state->strm.opaque = Z_NULL;
+      state->strm.avail_in = 0;
+      state->strm.next_in = Z_NULL;
+      if (inflateInit2(&(state->strm), 15U + 16U) != Z_OK) {
+        free(state->out);
+        free(state->in);
+        state->size = 0;
+        gz_error(state, Z_MEM_ERROR, "out of memory");
+        return -1;
+      }
+    }
+
+    if (strm->avail_in < 2) {
+      if (gz_avail(state) == -1) {
+        return -1;
+      }
+      if (strm->avail_in == 0) {
         return 0;
       }
-      break;
-    case COPY:
-      if (gz_load(state, state->out, state->size << 1U, &state->x.have) == -1) {
-        return -1;
-      }
-      state->x.next = state->out;
-      return 0;
-    case GZIP:
-      strm->avail_out = state->size << 1U;
-      strm->next_out = state->out;
-      if (gz_decomp(state) == -1) {
-        return -1;
-      }
-      break;
-    default:
-      break;
     }
-  } while (state->x.have == 0 && (!state->eof || strm->avail_in));
-  return 0;
-}
 
-int ZEXPORT gzread(gzFile file, voidp buf, unsigned len) {
-  unsigned got = 0;
-  unsigned length = 0;
-  gz_statep state = 0;
-  z_streamp strm = 0;
+    if (strm->avail_in > 1 && strm->next_in[0] == 31 &&
+        strm->next_in[1] == GZIP_MAGIC_SECOND) {
+      inflateReset(strm);
+      state->how = GZIP;
+      state->direct = 0;
+      return 0;
+    }
 
-  if (file == 0) {
-    return -1;
-  }
-  state = (gz_statep)file;
-  strm = &state->strm;
+    if (state->direct == 0) {
+      strm->avail_in = 0;
+      state->eof = 1;
+      state->x.have = 0;
+      return 0;
+    }
 
-  if (state->mode != GZ_READ ||
-      (state->err != Z_OK && state->err != Z_BUF_ERROR)) {
-    return -1;
-  }
-
-  if ((int)len < 0) {
-    gz_error(state, Z_DATA_ERROR, "requested length does not fit in int");
-    return -1;
-  }
-
-  if (len == 0) {
+    state->x.next = state->out;
+    zmemcpy(state->x.next, strm->next_in, strm->avail_in);
+    state->x.have = strm->avail_in;
+    strm->avail_in = 0;
+    state->how = COPY;
+    state->direct = 1;
     return 0;
   }
 
-  got = 0;
-  do {
+  static int gz_decomp(gz_statep state) {
+    int ret = Z_OK;
+    unsigned had = 0;
+    z_streamp strm = &state->strm;
 
-    if (state->x.have) {
-      length = state->x.have > len ? len : state->x.have;
-      zmemcpy(buf, state->x.next, length);
-      state->x.next += length;
-      state->x.have -= length;
-    }
+    had = strm->avail_out;
+    do {
 
-    else if (state->eof && strm->avail_in == 0) {
-      break;
-    }
-
-    else if (state->how == LOOK || len < (state->size << 1U)) {
-
-      if (gz_fetch(state) == -1) {
+      if (strm->avail_in == 0 && gz_avail(state) == -1) {
         return -1;
       }
-      continue;
+      if (strm->avail_in == 0) {
+        gz_error(state, Z_BUF_ERROR, "unexpected end of file");
+        break;
+      }
 
-    }
-
-    else if (state->how == COPY) {
-      if (gz_load(state, (unsigned char *)buf, len, &length) == -1) {
+      ret = inflate(strm, Z_NO_FLUSH);
+      if (ret == Z_STREAM_ERROR || ret == Z_NEED_DICT) {
+        gz_error(state, Z_STREAM_ERROR,
+                 "internal error: inflate stream corrupt");
         return -1;
       }
-    }
-
-    else {
-      strm->avail_out = len;
-      strm->next_out = (unsigned char *)buf;
-      if (gz_decomp(state) == -1) {
+      if (ret == Z_MEM_ERROR) {
+        gz_error(state, Z_MEM_ERROR, "out of memory");
         return -1;
       }
-      length = state->x.have;
-      state->x.have = 0;
+      if (ret == Z_DATA_ERROR) {
+        gz_error(state, Z_DATA_ERROR,
+                 strm->msg == 0 ? "compressed data error" : strm->msg);
+        return -1;
+      }
+    } while (strm->avail_out && ret != Z_STREAM_END);
+
+    state->x.have = had - strm->avail_out;
+    state->x.next = strm->next_out - state->x.have;
+
+    if (ret == Z_STREAM_END) {
+      state->how = LOOK;
     }
 
-    len -= length;
-    buf = (char *)buf + length;
-    got += length;
-    state->x.pos += length;
-  } while (len);
-
-  return (int)got;
-}
-
-static int gzclose_r(gzFile file) {
-  int ret = 0;
-  int err = 0;
-  gz_statep state = 0;
-
-  if (file == 0) {
-    return Z_STREAM_ERROR;
-  }
-  state = (gz_statep)file;
-
-  if (state->mode != GZ_READ) {
-    return Z_STREAM_ERROR;
+    return 0;
   }
 
-  if (state->size) {
-    inflateEnd(&state->strm);
-    free(state->out);
-    free(state->in);
+  static int gz_fetch(gz_statep state) {
+    z_streamp strm = &state->strm;
+
+    do {
+      switch (state->how) {
+      case LOOK:
+        if (gz_look(state) == -1) {
+          return -1;
+        }
+        if (state->how == LOOK) {
+          return 0;
+        }
+        break;
+      case COPY:
+        if (gz_load(state, state->out, state->size << 1U, &state->x.have) ==
+            -1) {
+          return -1;
+        }
+        state->x.next = state->out;
+        return 0;
+      case GZIP:
+        strm->avail_out = state->size << 1U;
+        strm->next_out = state->out;
+        if (gz_decomp(state) == -1) {
+          return -1;
+        }
+        break;
+      default:
+        break;
+      }
+    } while (state->x.have == 0 && (!state->eof || strm->avail_in));
+    return 0;
   }
-  err = state->err == Z_BUF_ERROR ? Z_BUF_ERROR : Z_OK;
-  gz_error(state, Z_OK, 0);
-  free(state->path);
-  ret = close(state->fd);
-  free(state);
-  return ret ? Z_ERRNO : err;
-}
 
-/* End gzread.c */
+  int ZEXPORT gzread(gzFile file, voidp buf, unsigned len) {
+    unsigned got = 0;
+    unsigned length = 0;
+    gz_statep state = 0;
+    z_streamp strm = 0;
 
+    if (file == 0) {
+      return -1;
+    }
+    state = (gz_statep)file;
+    strm = &state->strm;
 
-/* Begin gzclose.c */
-/* gzclose.c -- zlib gzclose() function
- * Copyright (C) 2004, 2010 Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
- */
+    if (state->mode != GZ_READ ||
+        (state->err != Z_OK && state->err != Z_BUF_ERROR)) {
+      return -1;
+    }
 
+    if ((int)len < 0) {
+      gz_error(state, Z_DATA_ERROR, "requested length does not fit in int");
+      return -1;
+    }
 
+    if (len == 0) {
+      return 0;
+    }
 
+    got = 0;
+    do {
 
-int ZEXPORT gzclose(gzFile file) {
-  return gzclose_r(file);
-}
+      if (state->x.have) {
+        length = state->x.have > len ? len : state->x.have;
+        zmemcpy(buf, state->x.next, length);
+        state->x.next += length;
+        state->x.have -= length;
+      }
 
-/* End gzclose.c */
+      else if (state->eof && strm->avail_in == 0) {
+        break;
+      }
+
+      else if (state->how == LOOK || len < (state->size << 1U)) {
+
+        if (gz_fetch(state) == -1) {
+          return -1;
+        }
+        continue;
+
+      }
+
+      else if (state->how == COPY) {
+        if (gz_load(state, (unsigned char *)buf, len, &length) == -1) {
+          return -1;
+        }
+      }
+
+      else {
+        strm->avail_out = len;
+        strm->next_out = (unsigned char *)buf;
+        if (gz_decomp(state) == -1) {
+          return -1;
+        }
+        length = state->x.have;
+        state->x.have = 0;
+      }
+
+      len -= length;
+      buf = (char *)buf + length;
+      got += length;
+      state->x.pos += length;
+    } while (len);
+
+    return (int)got;
+  }
+
+  static int gzclose_r(gzFile file) {
+    int ret = 0;
+    int err = 0;
+    gz_statep state = 0;
+
+    if (file == 0) {
+      return Z_STREAM_ERROR;
+    }
+    state = (gz_statep)file;
+
+    if (state->mode != GZ_READ) {
+      return Z_STREAM_ERROR;
+    }
+
+    if (state->size) {
+      inflateEnd(&state->strm);
+      free(state->out);
+      free(state->in);
+    }
+    err = state->err == Z_BUF_ERROR ? Z_BUF_ERROR : Z_OK;
+    gz_error(state, Z_OK, 0);
+    free(state->path);
+    ret = close(state->fd);
+    free(state);
+    return ret ? Z_ERRNO : err;
+  }
+
+  /* End gzread.c */
+
+  /* Begin gzclose.c */
+  /*
+   * gzclose.c -- zlib gzclose() function
+   */
+
+  int ZEXPORT gzclose(gzFile file) { return gzclose_r(file); }
+
+  /* End gzclose.c */

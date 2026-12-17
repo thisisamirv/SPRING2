@@ -1,4 +1,3 @@
-/* The LICENSE reference below refers to LICENSE_libbsc. */
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -25,6 +24,9 @@ See also the bsc and libbsc web site:
   http://libbsc.com/ for more information.
 
 --*/
+
+/* The LICENSE reference below refers to LICENSE_libbsc. */
+
 
 static const unsigned char model_rank_state_table[32768] = {
     224, 0,   0,   0,   0,   0,   0,   0,   205, 0,   0,   0,   0,   0,   0,

@@ -1,4 +1,3 @@
-/* SPRING2: extracted tables from amalgamated Cloudflare zlib. */
 /* zlib.h -- interface of the 'zlib' general purpose compression library
   version 1.2.8, April 28th, 2013
 
@@ -23,6 +22,9 @@
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
 */
+
+/* SPRING2: extracted tables from amalgamated Cloudflare zlib. */
+
 
 local const z_crc_t FAR crc_table[TBLS][256] = {
     {0x00000000UL, 0x77073096UL, 0xee0e612cUL, 0x990951baUL, 0x076dc419UL,

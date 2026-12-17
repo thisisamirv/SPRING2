@@ -28,7 +28,7 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 - `pthash` is consolidated in `vendor/pthash.hpp` and uses the separately stored `vendor/bits.hpp` and `vendor/xxhash.h` dependencies. Its in-memory and disk-backed builders are serial; parallel pthash construction is unsupported. Application-level parallelism is unchanged.
 - `libdeflate` is consolidated in `vendor/libdeflate.c` and `vendor/libdeflate.h`, retaining gzip/deflate compression at levels 1–9 and CRC32 for SPRING2. Its static-only API exposes just the six functions used by SPRING2; `libdeflate_gzip_compress_bound` takes only the input size. CRC templates and the hash-table match finder are specialized to their fixed amalgamation parameters; unused template fallback paths, generated helpers, constants, CPU-feature probes, and standalone-header scaffolding are omitted without removing compression strategies or platform implementations. Byte-at-a-time CRC uses the first 256 entries of the slicing-by-eight table rather than a duplicate table.
 - Cloudflare zlib is consolidated in `vendor/zlib.c` and `vendor/zlib.h` for gzip input and inflate; gzip output uses libdeflate.
-- Third-party license files are in `vendor/` as `LICENSE_<library>`; Cloudflare zlib uses `LICENSE_zlib`.
+- Third-party license files are in `vendor/` as `LICENSE_<library>`; Cloudflare zlib uses `LICENSE_zlib`. Source-file notices are consolidated at the top, preserving distinct copyright attributions and license terms.
 - All internal libraries are built with `POSITION_INDEPENDENT_CODE ON` to ensure compatibility with enterprise Linux (PIE) requirements.
 
 ## Quality Control

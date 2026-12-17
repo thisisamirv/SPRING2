@@ -1,4 +1,3 @@
-/* SPRING2: extracted tables from amalgamated Cloudflare zlib. */
 /* zlib.h -- interface of the 'zlib' general purpose compression library
   version 1.2.8, April 28th, 2013
 
@@ -23,6 +22,9 @@
   Jean-loup Gailly        Mark Adler
   jloup@gzip.org          madler@alumni.caltech.edu
 */
+
+/* SPRING2: extracted tables from amalgamated Cloudflare zlib. */
+
 
 static const code lenfix[512] = {
     {96, 7, 0},   {0, 8, 80},   {0, 8, 16},   {20, 8, 115}, {18, 7, 31},

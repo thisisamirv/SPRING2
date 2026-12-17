@@ -1,4 +1,3 @@
-/* The LICENSE reference below refers to LICENSE_libsais. */
 /*--
 
 This file is a part of libsais, a library for linear time suffix array,
@@ -21,6 +20,8 @@ longest common prefix array and burrows wheeler transform construction.
 Please see the file LICENSE for full copyright information.
 
 --*/
+
+/* The LICENSE reference below refers to LICENSE_libsais. */
 
 /* SPRING2: serial BWT and reverse BWT only. */
 

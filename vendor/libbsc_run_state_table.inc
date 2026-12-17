@@ -1,4 +1,3 @@
-/* The LICENSE reference below refers to LICENSE_libbsc. */
 /*--
 
 This file is a part of bsc and/or libbsc, a program and a library for
@@ -25,6 +24,9 @@ See also the bsc and libbsc web site:
   http://libbsc.com/ for more information.
 
 --*/
+
+/* The LICENSE reference below refers to LICENSE_libbsc. */
+
 
 static const unsigned char model_run_state_table[8192] = {
     80,  168, 115, 59,  51,  58,  99,  250, 80,  80,  225, 59,  63,  99,  250,

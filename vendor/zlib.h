@@ -1,8 +1,8 @@
-/* SPRING2: amalgamated with zconf.h. */
 /* zlib.h -- interface of the 'zlib' general purpose compression library
   version 1.2.8, April 28th, 2013
 
   Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler
+  Copyright (C) 1995-2016 Jean-loup Gailly, Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
@@ -24,12 +24,14 @@
   jloup@gzip.org          madler@alumni.caltech.edu
 */
 
+/* SPRING2: amalgamated with zconf.h. */
+
 #ifndef ZLIB_H
 #define ZLIB_H
 
-/* zconf.h -- configuration of the zlib compression library
- * Copyright (C) 1995-2016 Jean-loup Gailly, Mark Adler
- * For conditions of distribution and use, see copyright notice in zlib.h
+/*
+ * zconf.h -- configuration of the zlib compression library
+
  *
  * Pruned for SPRING2: drop unused Z_PREFIX renames, ancient SYS16BIT/MVS
  * maps, and unused DLL helper variants.

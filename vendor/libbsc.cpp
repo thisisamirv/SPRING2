@@ -1,3 +1,32 @@
+/*--
+
+This file is a part of bsc and/or libbsc, a program and a library for
+lossless, block-sorting data compression.
+
+   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
+   Copyright (c) 2009-2012 Ilya Grebnov <ilya.grebnov@gmail.com>
+   Copyright (c) 2009-2025 Ilya Grebnov <ilya.grebnov@gmail.com>
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+Please see the file LICENSE for full copyright information and file AUTHORS
+for full list of contributors.
+
+See also the bsc and libbsc web site:
+  http://libbsc.com/ for more information.
+
+--*/
+
 /* The LICENSE references below refer to LICENSE_libbsc. */
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
@@ -9,61 +38,7 @@
 /* Begin adler32.cpp */
 // vendor compression/C code — rewrite would break hot paths / ABI
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* Begin adler32.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_ADLER32_H
 #define _LIBBSC_ADLER32_H
@@ -320,33 +295,6 @@ auto bsc_adler32(const unsigned char *input, int length, int /*features*/)
 /* Begin bsc.cpp */
 // vendor compression/C code — rewrite would break hot paths / ABI
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2012 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* SPRING2 keep: legacy file-based BSC_decompress only. */
 
 #ifndef _CRT_SECURE_NO_WARNINGS
@@ -589,33 +537,6 @@ void BSC_decompress(const char *infile, const char *outfile) {
 /* End bsc.cpp */
 
 /* Begin bsc_str_array.cpp */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2012 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 /* SPRING2 keep: legacy file-based BSC_str_array_decompress only. */
 
@@ -889,63 +810,9 @@ void BSC_str_array_decompress(const char *infile, std::string *str_array_param,
 
 /* Begin bwt.cpp */
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2025 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* SPRING2: CPU libsais BWT only (CUDA/libcubwt paths removed). */
 
 /* Begin bwt.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_BWT_H
 #define _LIBBSC_BWT_H
@@ -1093,61 +960,7 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
 
 /* Begin coder.cpp */
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2025 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* Begin coder.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_CODER_H
 #define _LIBBSC_CODER_H
@@ -1173,33 +986,6 @@ int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
 /* End coder.h */
 
 /* Begin qlfc.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_QLFC_H
 #define _LIBBSC_QLFC_H
@@ -1497,61 +1283,7 @@ auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
 
 /* Begin libbsc.cpp */
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* Begin lzp.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_LZP_H
 #define _LIBBSC_LZP_H
@@ -2210,33 +1942,6 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
 
 /* Begin lzp.cpp */
 // vendor compression/C code — rewrite would break hot paths / ABI
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2025 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #include <algorithm>
 #include <array>
@@ -3048,33 +2753,6 @@ auto bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
 /* Begin platform.cpp */
 // vendor compression/C code — rewrite would break hot paths / ABI
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2025 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -3114,33 +2792,6 @@ void bsc_free(void *address) {
 /* End platform.cpp */
 
 /* Begin preprocessing.cpp */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #include <algorithm>
 #include <cstddef>
@@ -3235,61 +2886,7 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
 /* Begin qlfc.cpp */
 // vendor compression/C code — rewrite would break hot paths / ABI
 
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
-
 /* Begin coder_tables.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_CODER_TABLES_H
 #define _LIBBSC_CODER_TABLES_H
@@ -3316,33 +2913,6 @@ static INLINE int model_run_state(const int contextRank0, const int contextRun,
 /* End coder_tables.h */
 
 /* Begin predictor.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_CODER_PREDICTOR_H
 #define _LIBBSC_CODER_PREDICTOR_H
@@ -3379,33 +2949,6 @@ public:
 /* End predictor.h */
 
 /* Begin qlfc_model.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_QLFC_MODEL_H
 #define _LIBBSC_QLFC_MODEL_H
@@ -3578,33 +3121,6 @@ void bsc_qlfc_init_model(QlfcStatisticalModel1 *model);
 /* End qlfc_model.h */
 
 /* Begin rangecoder.h */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #ifndef _LIBBSC_CODER_RANGECODER_H
 #define _LIBBSC_CODER_RANGECODER_H
@@ -5696,33 +5212,6 @@ auto bsc_qlfc_static_decode_block(const unsigned char *input,
 /* End qlfc.cpp */
 
 /* Begin qlfc_model.cpp */
-
-/*--
-
-This file is a part of bsc and/or libbsc, a program and a library for
-lossless, block-sorting data compression.
-
-   Copyright (c) 2009-2024 Ilya Grebnov <ilya.grebnov@gmail.com>
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-Please see the file LICENSE for full copyright information and file AUTHORS
-for full list of contributors.
-
-See also the bsc and libbsc web site:
-  http://libbsc.com/ for more information.
-
---*/
 
 #include <algorithm>
 #include <cstddef>
