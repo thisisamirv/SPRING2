@@ -32,9 +32,6 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#ifndef COMMON_DEFS_H
-#define COMMON_DEFS_H
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -300,28 +297,27 @@ static forceinline u64 bswap64(u64 v) {
 #define UNALIGNED_ACCESS_IS_FAST 0
 #endif
 
-#define MEMCOPY memcpy
-
 #define DEFINE_UNALIGNED_TYPE(type)                                            \
   static forceinline type load_##type##_unaligned(const void *p) {             \
     type v;                                                                    \
                                                                                \
-    MEMCOPY(&v, p, sizeof(v));                                                 \
+    memcpy(&v, p, sizeof(v));                                                  \
     return v;                                                                  \
   }                                                                            \
                                                                                \
   static forceinline void store_##type##_unaligned(type v, void *p) {          \
-    MEMCOPY(p, &v, sizeof(v));                                                 \
+    memcpy(p, &v, sizeof(v));                                                  \
   }
 
 DEFINE_UNALIGNED_TYPE(u16)
 DEFINE_UNALIGNED_TYPE(u32)
 DEFINE_UNALIGNED_TYPE(u64)
-DEFINE_UNALIGNED_TYPE(machine_word_t)
 
-#undef MEMCOPY
-
-#define load_word_unaligned load_machine_word_t_unaligned
+static forceinline machine_word_t load_word_unaligned(const void *p) {
+  machine_word_t v;
+  memcpy(&v, p, sizeof(v));
+  return v;
+}
 
 static forceinline u16 get_unaligned_le16(const u8 *p) {
   if (UNALIGNED_ACCESS_IS_FAST)
@@ -489,25 +485,14 @@ static forceinline u32 rbit32(u32 v) {
 #define rbit32 rbit32
 #endif
 
-#endif
-
 /* End common_defs.h */
 
 /* Begin lib_common.h */
-
-#ifndef LIB_LIB_COMMON_H
-#define LIB_LIB_COMMON_H
 
 #ifdef LIBDEFLATE_H
 
 #error "lib_common.h must always be included before libdeflate.h"
 #endif
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
-
 
 static void *libdeflate_aligned_malloc(size_t alignment, size_t size);
 static void libdeflate_aligned_free(void *ptr);
@@ -517,8 +502,8 @@ static void libdeflate_aligned_free(void *ptr);
 #endif
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
-static NORETURN void
-libdeflate_assertion_failed(const char *expr, const char *file, int line);
+static NORETURN void libdeflate_assertion_failed(const char *expr,
+                                                 const char *file, int line);
 #define ASSERT(expr)                                                           \
   {                                                                            \
     if (unlikely(!(expr)))                                                     \
@@ -532,15 +517,9 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line);
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
-#endif
-
 /* End lib_common.h */
 
 /* Begin crc32_multipliers.h */
-
-
-#ifndef LIB_CRC32_MULTIPLIERS_H
-#define LIB_CRC32_MULTIPLIERS_H
 
 #define CRC32_X159_MODG 0xae689191
 #define CRC32_X95_MODG 0xccaa009e
@@ -584,8 +563,6 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line);
 #define CRC32_FIXED_CHUNK_MULT_2 0x4b912f53
 #define CRC32_FIXED_CHUNK_MULT_3 0x454c93be
 
-#endif
-
 /* End crc32_multipliers.h */
 
 /* Begin cpu_features_arm.c */
@@ -617,7 +594,6 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line);
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-
 #if defined(__arm__) || defined(__aarch64__)
 
 /* Begin cpu_features_arm.h */
@@ -648,9 +624,6 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line);
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#ifndef LIB_ARM_CPU_FEATURES_H
-#define LIB_ARM_CPU_FEATURES_H
-
 #if defined(__arm__) || defined(__aarch64__)
 
 #define ARM_CPU_FEATURE_PMULL (1 << 1)
@@ -659,8 +632,8 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line);
 #define ARM_CPU_FEATURE_CRC32 (1 << 3)
 #define ARM_CPU_FEATURE_SHA3 (1 << 4)
 
-#if defined(ARCH_ARM64) &&                                                    \
-    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&         \
+#if defined(ARCH_ARM64) &&                                                     \
+    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
     (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
 
 #define ARM_CPU_FEATURES_KNOWN (1U << 31)
@@ -786,8 +759,6 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 
 #endif
 
-#endif
-
 /* End cpu_features_arm.h */
 
 #ifdef ARM_CPU_FEATURES_KNOWN
@@ -796,7 +767,6 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 
 #include <errno.h>
 #include <fcntl.h>
-#include <string.h>
 #include <unistd.h>
 
 #define AT_HWCAP 16
@@ -904,7 +874,6 @@ static u32 query_arm_cpu_features(void) {
 #error "unhandled case"
 #endif
 
-
 static void libdeflate_init_arm_cpu_features(void) {
   u32 features = query_arm_cpu_features();
 
@@ -917,7 +886,6 @@ static void libdeflate_init_arm_cpu_features(void) {
 
 #endif
 #endif
-
 
 /* End cpu_features_arm.c */
 
@@ -977,9 +945,6 @@ static void libdeflate_init_arm_cpu_features(void) {
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
  * OTHER DEALINGS IN THE SOFTWARE.
  */
-
-#ifndef LIB_X86_CPU_FEATURES_H
-#define LIB_X86_CPU_FEATURES_H
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
@@ -1057,14 +1022,9 @@ static inline u32 get_x86_cpu_features(void) { return 0; }
 
 #endif
 
-#endif
-
 /* End cpu_features_x86.h */
 
 #ifdef X86_CPU_FEATURES_KNOWN
-
-#include <stdbool.h>
-#include <string.h>
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -1268,7 +1228,6 @@ out:
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#include <stdint.h>
 #include <stdlib.h>
 
 static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
@@ -1289,8 +1248,8 @@ static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 #include <stdio.h>
-static NORETURN void
-libdeflate_assertion_failed(const char *expr, const char *file, int line) {
+static NORETURN void libdeflate_assertion_failed(const char *expr,
+                                                 const char *file, int line) {
   fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
   abort();
 }
@@ -1326,15 +1285,9 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line) {
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-
 #include "libdeflate.h"
 
-
 /* Begin deflate_constants.h */
-
-
-#ifndef LIB_DEFLATE_CONSTANTS_H
-#define LIB_DEFLATE_CONSTANTS_H
 
 #define DEFLATE_BLOCKTYPE_UNCOMPRESSED 0
 #define DEFLATE_BLOCKTYPE_STATIC_HUFFMAN 1
@@ -1342,7 +1295,6 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line) {
 
 #define DEFLATE_MIN_MATCH_LEN 3
 #define DEFLATE_MAX_MATCH_LEN 258
-
 
 #define DEFLATE_WINDOW_ORDER 15
 
@@ -1362,18 +1314,10 @@ libdeflate_assertion_failed(const char *expr, const char *file, int line) {
 
 #define DEFLATE_MAX_CODEWORD_LEN 15
 
-
 #define DEFLATE_MAX_EXTRA_LENGTH_BITS 5
 #define DEFLATE_MAX_EXTRA_OFFSET_BITS 13
 
-#endif
-
 /* End deflate_constants.h */
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
 
 enum {
   MIN_BLOCK_LENGTH = 5000,
@@ -1499,20 +1443,9 @@ enum {
  * ----------------------------------------------------------------------------
  */
 
-#ifndef LIB_HC_MATCHFINDER_H
-#define LIB_HC_MATCHFINDER_H
-
 /* Begin matchfinder_common.h */
 
-
-#ifndef LIB_MATCHFINDER_COMMON_H
-#define LIB_MATCHFINDER_COMMON_H
-
 /* Begin matchfinder_defs.h */
-
-
-#ifndef LIB_MATCHFINDER_DEFS_H
-#define LIB_MATCHFINDER_DEFS_H
 
 #ifndef MATCHFINDER_WINDOW_ORDER
 #define MATCHFINDER_WINDOW_ORDER 15
@@ -1545,8 +1478,6 @@ typedef s16 mf_pos_t;
 #define MATCHFINDER_MEM_ALIGNMENT 32
 
 #define MATCHFINDER_SIZE_ALIGNMENT 1024
-
-#endif
 
 /* End matchfinder_defs.h */
 
@@ -1584,14 +1515,7 @@ typedef s16 mf_pos_t;
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#ifndef LIB_ARM_MATCHFINDER_IMPL_H
-#define LIB_ARM_MATCHFINDER_IMPL_H
-
 #if defined(__arm__) || defined(__aarch64__)
-
-
-
-
 
 #if defined(HAVE_NEON_NATIVE) && HAVE_NEON_NATIVE
 
@@ -1637,8 +1561,6 @@ static forceinline void matchfinder_rebase_neon(mf_pos_t *data, size_t size) {
 
 #endif
 
-#endif
-
 /* End matchfinder_impl_arm.h */
 
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
@@ -1670,12 +1592,6 @@ static forceinline void matchfinder_rebase_neon(mf_pos_t *data, size_t size) {
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
  * OTHER DEALINGS IN THE SOFTWARE.
  */
-
-#ifndef LIB_X86_MATCHFINDER_IMPL_H
-#define LIB_X86_MATCHFINDER_IMPL_H
-
-
-
 
 #ifdef __AVX2__
 static forceinline void matchfinder_init_avx2(mf_pos_t *data, size_t size) {
@@ -1756,8 +1672,6 @@ static forceinline void matchfinder_rebase_sse2(mf_pos_t *data, size_t size) {
   } while (size != 0);
 }
 #define matchfinder_rebase matchfinder_rebase_sse2
-#endif
-
 #endif
 
 /* End matchfinder_impl_x86.h */
@@ -1845,8 +1759,6 @@ word_differs:
     len += (WORDBITS - 1 - bsrw(v_word)) >> 3;
   return len;
 }
-
-#endif
 
 /* End matchfinder_common.h */
 
@@ -2047,10 +1959,7 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
   next_hashes[1] = hash4;
 }
 
-#endif
-
 /* End hc_matchfinder.h */
-
 
 /* Begin ht_matchfinder.h */
 /*
@@ -2096,10 +2005,6 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
  *
  * See hc_matchfinder.h for more information.
  */
-
-#ifndef LIB_HT_MATCHFINDER_H
-#define LIB_HT_MATCHFINDER_H
-
 
 #define HT_MATCHFINDER_HASH_ORDER 15
 #define HT_MATCHFINDER_BUCKET_SIZE 2
@@ -2228,11 +2133,7 @@ ht_matchfinder_skip_bytes(struct ht_matchfinder *const mf,
   *next_hash = hash;
 }
 
-#endif
-
 /* End ht_matchfinder.h */
-
-
 
 #define MAX_BLOCK_LENGTH                                                       \
   MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                            \
@@ -2889,7 +2790,6 @@ deflate_compute_full_len_codewords(struct libdeflate_compressor *compressor,
         codes->lens.litlen[litlen_sym] + deflate_extra_length_bits[slot];
   }
 }
-
 
 struct deflate_flush_state {
   bitbuf_t bitbuf;
@@ -4128,9 +4028,9 @@ libdeflate_alloc_compressor(int compression_level) {
   return compressor;
 }
 
-size_t libdeflate_deflate_compress(
-    struct libdeflate_compressor *compressor, const void *in, size_t in_nbytes,
-    void *out, size_t out_nbytes_avail) {
+size_t libdeflate_deflate_compress(struct libdeflate_compressor *compressor,
+                                   const void *in, size_t in_nbytes, void *out,
+                                   size_t out_nbytes_avail) {
   struct deflate_output_bitstream os;
 
   if (unlikely(in_nbytes <= compressor->max_passthrough_size)) {
@@ -4158,8 +4058,7 @@ size_t libdeflate_deflate_compress(
   return os.next - (u8 *)out;
 }
 
-void
-libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
+void libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
   if (compressor) {
     libdeflate_aligned_free(compressor);
   }
@@ -4195,23 +4094,11 @@ libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-
 /* Begin crc32_tables.h */
-
-
-#ifndef LIB_CRC32_TABLES_H
-#define LIB_CRC32_TABLES_H
 
 #include "libdeflate_crc_tables.inc"
 
-#endif
-
 /* End crc32_tables.h */
-
-#include "libdeflate.h"
-
-#include <stddef.h>
-#include <stdint.h>
 
 static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
   enum {
@@ -4254,17 +4141,14 @@ static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *data,
   size_t index = 0;
 
   for (index = 0; index < len; index++) {
-    crc = (crc >> 8U) ^ crc32_slice1_table[(u32)(u8)crc ^ (u32)data[index]];
+    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)data[index]];
   }
   return crc;
 }
 
 #undef DEFAULT_IMPL
 #undef arch_select_crc32_func
-#ifndef CRC32_FUNC_T_DEFINED
-#define CRC32_FUNC_T_DEFINED
 typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
-#endif
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
 
 /* Begin crc32_impl_arm.h */
@@ -4295,18 +4179,7 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#ifndef LIB_ARM_CRC32_IMPL_H
-#define LIB_ARM_CRC32_IMPL_H
-
 #if defined(__arm__) || defined(__aarch64__)
-
-
-
-
-#ifndef CRC32_FUNC_T_DEFINED
-#define CRC32_FUNC_T_DEFINED
-typedef u32 (*crc32_func_t)(u32 crc, const u8 *p, size_t len);
-#endif
 
 #if defined(HAVE_CRC32_INTRIN) && HAVE_CRC32_INTRIN
 
@@ -4620,11 +4493,6 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
 
 #if defined(HAVE_PMULL_INTRIN) && HAVE_PMULL_INTRIN
 
-#ifndef CONCAT_IMPL
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
 #define crc32_arm_pmullx4 crc32_arm_pmullx4
 #define SUFFIX _pmullx4
 #ifdef __clang__
@@ -4634,11 +4502,9 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
 
 #define ATTRIBUTES _target_attribute("+crypto")
 #endif
-#define ENABLE_EOR3 0
 
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
-
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -4718,16 +4584,10 @@ ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
   return fold_vec(x0, x1, multipliers_1);
 }
 #define fold_partial_vec ADD_SUFFIX(fold_partial_vec)
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pmull_helpers.h */
 
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 #define u32_to_bytevec ADD_SUFFIX(u32_to_bytevec)
 #define load_multipliers ADD_SUFFIX(load_multipliers)
 #define clmul_low ADD_SUFFIX(clmul_low)
@@ -4815,7 +4675,6 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
 }
 #undef SUFFIX
 #undef ATTRIBUTES
-#undef ENABLE_EOR3
 #endif
 
 #if (defined(HAVE_PMULL_INTRIN) && HAVE_PMULL_INTRIN) &&                       \
@@ -4828,21 +4687,12 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
 #else
 #define ATTRIBUTES _target_attribute("+crypto,+crc")
 #endif
-#define ENABLE_EOR3 0
 
 /* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-
-#ifndef CONCAT_IMPL
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
-
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
-
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -4898,40 +4748,9 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 }
 #define fold_vec ADD_SUFFIX(fold_vec)
 
-#undef fold_partial_vec
-static forceinline ATTRIBUTES MAYBE_UNUSED uint8x16_t
-ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
-                             poly64x2_t multipliers_1) {
-
-  static const u8 shift_tab[48] = {
-      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-      0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff,
-      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-  };
-  const uint8x16_t lshift = vld1q_u8(&shift_tab[len]);
-  const uint8x16_t rshift = vld1q_u8(&shift_tab[len + 16]);
-  uint8x16_t x0, x1, bsl_mask;
-
-  x0 = vqtbl1q_u8(v, lshift);
-
-  bsl_mask = vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(rshift), 7));
-
-  x1 = vbslq_u8(bsl_mask, vld1q_u8(p + len - 16), vqtbl1q_u8(v, rshift));
-
-  return fold_vec(x0, x1, multipliers_1);
-}
-#define fold_partial_vec ADD_SUFFIX(fold_partial_vec)
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pmull_helpers.h */
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
@@ -5099,10 +4918,6 @@ tail:
 
 #undef SUFFIX
 #undef ATTRIBUTES
-#undef ENABLE_EOR3
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pmull_wide.h */
@@ -5125,21 +4940,12 @@ tail:
 #else
 #define ATTRIBUTES _target_attribute("arch=armv8.2-a+crypto+crc+sha3")
 #endif
-#define ENABLE_EOR3 1
 
 /* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-
-#ifndef CONCAT_IMPL
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-#endif
-
 /* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
-
 
 #undef u32_to_bytevec
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(u32_to_bytevec)(u32 a) {
@@ -5196,40 +5002,9 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 }
 #define fold_vec ADD_SUFFIX(fold_vec)
 
-#undef fold_partial_vec
-static forceinline ATTRIBUTES MAYBE_UNUSED uint8x16_t
-ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
-                             poly64x2_t multipliers_1) {
-
-  static const u8 shift_tab[48] = {
-      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-      0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
-      0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff,
-      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-  };
-  const uint8x16_t lshift = vld1q_u8(&shift_tab[len]);
-  const uint8x16_t rshift = vld1q_u8(&shift_tab[len + 16]);
-  uint8x16_t x0, x1, bsl_mask;
-
-  x0 = vqtbl1q_u8(v, lshift);
-
-  bsl_mask = vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(rshift), 7));
-
-  x1 = vbslq_u8(bsl_mask, vld1q_u8(p + len - 16), vqtbl1q_u8(v, rshift));
-
-  return fold_vec(x0, x1, multipliers_1);
-}
-#define fold_partial_vec ADD_SUFFIX(fold_partial_vec)
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pmull_helpers.h */
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
 
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
@@ -5397,10 +5172,6 @@ tail:
 
 #undef SUFFIX
 #undef ATTRIBUTES
-#undef ENABLE_EOR3
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pmull_wide.h */
@@ -5438,8 +5209,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
-#endif
-
 /* End crc32_impl_arm.h */
 
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
@@ -5472,23 +5241,10 @@ static inline crc32_func_t arch_select_crc32_func(void) {
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#ifndef LIB_X86_CRC32_IMPL_H
-#define LIB_X86_CRC32_IMPL_H
-
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
 
-
-
 #include <immintrin.h>
-
-#ifndef crc32_slice1
-extern u32 crc32_slice1(u32 crc, const u8 *data, size_t len);
-#endif
-#ifndef CRC32_FUNC_T_DEFINED
-#define CRC32_FUNC_T_DEFINED
-typedef u32 (*crc32_func_t)(u32 crc, const u8 *p, size_t len);
-#endif
 
 static const u8 MAYBE_UNUSED shift_tab[48] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -5503,7 +5259,6 @@ static const u8 MAYBE_UNUSED shift_tab[48] = {
 #define SUFFIX _pclmulqdq
 #define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 #define VL 16
-#define USE_AVX512 0
 
 /* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -5518,11 +5273,6 @@ typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;
 typedef __m512i __m512i_u;
 #endif
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
 
 #define vec_t __m128i
 #define fold_vec fold_vec128
@@ -5543,8 +5293,6 @@ static inline ATTRIBUTES
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
-
-
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -5718,10 +5466,6 @@ less_than_16_remaining:
 #undef SUFFIX
 #undef ATTRIBUTES
 #undef VL
-#undef USE_AVX512
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pclmul_template.h */
@@ -5730,7 +5474,6 @@ less_than_16_remaining:
 #define SUFFIX _pclmulqdq_avx
 #define ATTRIBUTES _target_attribute("pclmul,avx")
 #define VL 16
-#define USE_AVX512 0
 
 /* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -5745,11 +5488,6 @@ typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;
 typedef __m512i __m512i_u;
 #endif
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
 
 #define vec_t __m128i
 #define fold_vec fold_vec128
@@ -5770,8 +5508,6 @@ static inline ATTRIBUTES
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
-
-
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -5945,10 +5681,6 @@ less_than_16_remaining:
 #undef SUFFIX
 #undef ATTRIBUTES
 #undef VL
-#undef USE_AVX512
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pclmul_template.h */
@@ -5961,7 +5693,6 @@ less_than_16_remaining:
 #define SUFFIX _vpclmulqdq_avx2
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx2")
 #define VL 32
-#define USE_AVX512 0
 
 /* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -5976,11 +5707,6 @@ typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;
 typedef __m512i __m512i_u;
 #endif
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
 
 #define vec_t __m256i
 #define fold_vec fold_vec256
@@ -6012,7 +5738,6 @@ static inline ATTRIBUTES
       _mm256_clmulepi64_epi128(src, mults, 0x11));
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
-
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -6195,10 +5920,6 @@ less_than_16_remaining:
 #undef SUFFIX
 #undef ATTRIBUTES
 #undef VL
-#undef USE_AVX512
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pclmul_template.h */
@@ -6213,7 +5934,6 @@ less_than_16_remaining:
 #define SUFFIX _vpclmulqdq_avx512_vl256
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
 #define VL 32
-#define USE_AVX512 1
 
 /* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -6228,11 +5948,6 @@ typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;
 typedef __m512i __m512i_u;
 #endif
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
 
 #define vec_t __m256i
 #define fold_vec fold_vec256
@@ -6259,13 +5974,11 @@ static inline ATTRIBUTES
 static inline ATTRIBUTES
     __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
 
-
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
                                    dst, 0x96);
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
-
 
 #undef fold_lessthan16bytes
 static inline ATTRIBUTES
@@ -6455,10 +6168,6 @@ reduce_x0:
 #undef SUFFIX
 #undef ATTRIBUTES
 #undef VL
-#undef USE_AVX512
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pclmul_template.h */
@@ -6467,7 +6176,6 @@ reduce_x0:
 #define SUFFIX _vpclmulqdq_avx512_vl512
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
 #define VL 64
-#define USE_AVX512 1
 
 /* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -6482,11 +6190,6 @@ typedef __m128i __m128i_u;
 typedef __m256i __m256i_u;
 typedef __m512i __m512i_u;
 #endif
-
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
-#define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
 
 #define vec_t __m512i
 #define fold_vec fold_vec512
@@ -6512,7 +6215,6 @@ static inline ATTRIBUTES
 #undef fold_vec256
 static inline ATTRIBUTES
     __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
-
 
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
@@ -6727,10 +6429,6 @@ reduce_x0:
 #undef SUFFIX
 #undef ATTRIBUTES
 #undef VL
-#undef USE_AVX512
-#undef CONCAT_IMPL
-#undef CONCAT
-#undef ADD_SUFFIX
 #endif
 
 /* End crc32_pclmul_template.h */
@@ -6767,8 +6465,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
   return NULL;
 }
 #define arch_select_crc32_func arch_select_crc32_func
-
-#endif
 
 #endif
 
@@ -6842,14 +6538,7 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-
-
-
 /* Begin gzip_constants.h */
-
-
-#ifndef LIB_GZIP_CONSTANTS_H
-#define LIB_GZIP_CONSTANTS_H
 
 #define GZIP_MIN_HEADER_SIZE 10
 #define GZIP_FOOTER_SIZE 8
@@ -6867,17 +6556,11 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
 
 #define GZIP_OS_UNKNOWN 255
 
-#endif
-
 /* End gzip_constants.h */
 
-#include "libdeflate.h"
-
-#include <stddef.h>
-
-size_t libdeflate_gzip_compress(
-    struct libdeflate_compressor *compressor, const void *in, size_t in_nbytes,
-    void *out, size_t out_nbytes_avail) {
+size_t libdeflate_gzip_compress(struct libdeflate_compressor *compressor,
+                                const void *in, size_t in_nbytes, void *out,
+                                size_t out_nbytes_avail) {
   u8 *out_next = out;
   unsigned compression_level = 0;
   u8 xfl = 0;
