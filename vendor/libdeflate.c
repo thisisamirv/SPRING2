@@ -33,33 +33,6 @@
 #undef _DARWIN_C_SOURCE
 #define _DARWIN_C_SOURCE
 #endif
-/* Begin common_defs.h */
-/*
- * common_defs.h
- */
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-#ifdef _MSC_VER
-#include <intrin.h>
-#include <stdlib.h>
-
-#pragma warning(disable : 4146)
-
-#pragma warning(disable : 4018)
-#pragma warning(disable : 4244)
-#pragma warning(disable : 4267)
-#pragma warning(disable : 4310)
-
-#pragma warning(disable : 4100)
-#pragma warning(disable : 4127)
-#pragma warning(disable : 4189)
-#pragma warning(disable : 4232)
-#pragma warning(disable : 4245)
-#pragma warning(disable : 4295)
-#endif
-#include <string.h>
 
 #undef ARCH_X86_64
 #undef ARCH_X86_32
@@ -87,19 +60,6 @@
 #define ARCH_ARM32
 #endif
 #endif
-
-typedef uint8_t u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-typedef uint64_t u64;
-typedef int16_t s16;
-typedef int32_t s32;
-
-typedef size_t machine_word_t;
-
-#define WORDBYTES ((int)sizeof(machine_word_t))
-
-#define WORDBITS (8 * WORDBYTES)
 
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__INTEL_COMPILER)
 #define GCC_PREREQ(major, minor)                                               \
@@ -133,6 +93,88 @@ typedef size_t machine_word_t;
 #else
 #define MSVC_PREREQ(version) 0
 #endif
+
+#ifdef __clang_analyzer__
+#define LIBDEFLATE_ENABLE_ASSERTIONS
+#endif
+
+#include "libdeflate.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef LIBDEFLATE_ENABLE_ASSERTIONS
+#include <stdio.h>
+#endif
+
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+
+#if (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||            \
+     defined(_M_IX86)) &&                                                      \
+    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
+#include <immintrin.h>
+#endif
+
+#if defined(__arm__) || defined(__aarch64__)
+#if (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
+    (defined(__ARM_NEON) || (defined(_MSC_VER) && defined(ARCH_ARM64)) ||      \
+     (GCC_PREREQ(6, 1) && defined(__ARM_FP)))
+#include <arm_neon.h>
+#endif
+
+#if defined(ARCH_ARM64) &&                                                     \
+    (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
+#if defined(__GNUC__) || defined(__clang__)
+#include <arm_acle.h>
+#endif
+#if defined(__linux__)
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#elif defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+#endif
+#endif
+
+#ifdef _MSC_VER
+
+#pragma warning(disable : 4146)
+
+#pragma warning(disable : 4018)
+#pragma warning(disable : 4244)
+#pragma warning(disable : 4267)
+#pragma warning(disable : 4310)
+
+#pragma warning(disable : 4100)
+#pragma warning(disable : 4127)
+#pragma warning(disable : 4189)
+#pragma warning(disable : 4232)
+#pragma warning(disable : 4245)
+#pragma warning(disable : 4295)
+#endif
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int16_t s16;
+typedef int32_t s32;
+
+typedef size_t machine_word_t;
+
+#define WORDBYTES ((int)sizeof(machine_word_t))
+
+#define WORDBITS (8 * WORDBYTES)
 
 #ifndef __has_attribute
 #define __has_attribute(attribute) 0
@@ -491,21 +533,8 @@ static forceinline u32 rbit32(u32 v) {
 #define rbit32 rbit32
 #endif
 
-/* End common_defs.h */
-
-/* Begin lib_common.h */
-
-#ifdef LIBDEFLATE_H
-
-#error "lib_common.h must always be included before libdeflate.h"
-#endif
-
 static void *libdeflate_aligned_malloc(size_t alignment, size_t size);
 static void libdeflate_aligned_free(void *ptr);
-
-#ifdef __clang_analyzer__
-#define LIBDEFLATE_ENABLE_ASSERTIONS
-#endif
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 static NORETURN void libdeflate_assertion_failed(const char *expr,
@@ -522,10 +551,6 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
 #define CONCAT_IMPL(a, b) a##b
 #define CONCAT(a, b) CONCAT_IMPL(a, b)
 #define ADD_SUFFIX(name) CONCAT(name, SUFFIX)
-
-/* End lib_common.h */
-
-/* Begin crc32_multipliers.h */
 
 #define CRC32_X159_MODG 0xae689191
 #define CRC32_X95_MODG 0xccaa009e
@@ -569,20 +594,11 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
 #define CRC32_FIXED_CHUNK_MULT_2 0x4b912f53
 #define CRC32_FIXED_CHUNK_MULT_3 0x454c93be
 
-/* End crc32_multipliers.h */
-
-/* Begin cpu_features_arm.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * arm/cpu_features.c - feature detection for ARM CPUs
+ * feature detection for ARM CPUs
  */
 
 #if defined(__arm__) || defined(__aarch64__)
-
-/* Begin cpu_features_arm.h */
-/*
- * arm/cpu_features.h - feature detection for ARM CPUs
- */
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -619,7 +635,6 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #if (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
     (HAVE_NEON_NATIVE || (GCC_PREREQ(6, 1) && defined(__ARM_FP)))
 #define HAVE_NEON_INTRIN 1
-#include <arm_neon.h>
 #else
 #define HAVE_NEON_INTRIN 0
 #endif
@@ -651,9 +666,6 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #if defined(ARCH_ARM64) &&                                                     \
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
 #define HAVE_CRC32_INTRIN 1
-#if defined(__GNUC__) || defined(__clang__)
-#include <arm_acle.h>
-#endif
 
 #if defined(__clang__) && !CLANG_PREREQ(16, 0, 16000000) &&                    \
     !defined(__ARM_FEATURE_CRC32)
@@ -719,15 +731,9 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 
 #endif
 
-/* End cpu_features_arm.h */
-
 #ifdef ARM_CPU_FEATURES_KNOWN
 
 #ifdef __linux__
-
-#include <errno.h>
-#include <fcntl.h>
-#include <unistd.h>
 
 #define AT_HWCAP 16
 
@@ -787,10 +793,6 @@ static u32 query_arm_cpu_features(void) {
 
 #elif defined(__APPLE__)
 
-#include <TargetConditionals.h>
-#include <sys/sysctl.h>
-#include <sys/types.h>
-
 static const struct {
   const char *name;
   u32 feature;
@@ -817,8 +819,6 @@ static u32 query_arm_cpu_features(void) {
   return features;
 }
 #elif defined(_WIN32)
-
-#include <windows.h>
 
 static u32 query_arm_cpu_features(void) {
   u32 features = 0;
@@ -847,17 +847,8 @@ static void libdeflate_init_arm_cpu_features(void) {
 #endif
 #endif
 
-/* End cpu_features_arm.c */
-
-/* Begin cpu_features_x86.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * x86/cpu_features.c - feature detection for x86 CPUs
- */
-
-/* Begin cpu_features_x86.h */
-/*
- * x86/cpu_features.h - feature detection for x86 CPUs
+ * feature detection for x86 CPUs
  */
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
@@ -882,7 +873,6 @@ static inline u32 get_x86_cpu_features(void) {
   return libdeflate_get_x86_cpu_features();
 }
 
-#include <immintrin.h>
 // Clang's <immintrin.h> already pulls AVX/AVX2/AVX-512/AES. Do not include
 // leaf headers like <avx2intrin.h> directly — they #error under modern Clang.
 #else
@@ -936,13 +926,7 @@ static inline u32 get_x86_cpu_features(void) { return 0; }
 
 #endif
 
-/* End cpu_features_x86.h */
-
 #ifdef X86_CPU_FEATURES_KNOWN
-
-#ifdef _MSC_VER
-#include <intrin.h>
-#endif
 
 struct cpuid_registers {
   u32 eax;
@@ -1111,15 +1095,9 @@ out:
 
 #endif
 
-/* End cpu_features_x86.c */
-
-/* Begin utils.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * utils.c - utility functions for libdeflate
+ * utility functions for libdeflate
  */
-
-#include <stdlib.h>
 
 static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
   void *ptr = malloc(sizeof(void *) + alignment - 1 + size);
@@ -1138,7 +1116,6 @@ static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
 static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
-#include <stdio.h>
 static NORETURN void libdeflate_assertion_failed(const char *expr,
                                                  const char *file, int line) {
   fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
@@ -1146,16 +1123,9 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
 }
 #endif
 
-/* End utils.c */
-
-/* Begin deflate_compress.c */
 /*
- * deflate_compress.c - a compressor for DEFLATE
+ * a compressor for DEFLATE
  */
-
-#include "libdeflate.h"
-
-/* Begin deflate_constants.h */
 
 #define DEFLATE_BLOCKTYPE_UNCOMPRESSED 0
 #define DEFLATE_BLOCKTYPE_STATIC_HUFFMAN 1
@@ -1185,8 +1155,6 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
 #define DEFLATE_MAX_EXTRA_LENGTH_BITS 5
 #define DEFLATE_MAX_EXTRA_OFFSET_BITS 13
 
-/* End deflate_constants.h */
-
 enum {
   MIN_BLOCK_LENGTH = 5000,
   SOFT_MAX_BLOCK_LENGTH = 300000,
@@ -1204,9 +1172,8 @@ enum {
 
 #define MATCHFINDER_WINDOW_ORDER DEFLATE_WINDOW_ORDER
 
-/* Begin hc_matchfinder.h */
 /*
- * hc_matchfinder.h - Lempel-Ziv matchfinding with a hash table of linked lists
+ * Lempel-Ziv matchfinding with a hash table of linked lists
  *
 
  *
@@ -1292,10 +1259,6 @@ enum {
  * ----------------------------------------------------------------------------
  */
 
-/* Begin matchfinder_common.h */
-
-/* Begin matchfinder_defs.h */
-
 #ifndef MATCHFINDER_WINDOW_ORDER
 #define MATCHFINDER_WINDOW_ORDER 15
 #endif
@@ -1328,17 +1291,14 @@ typedef s16 mf_pos_t;
 
 #define MATCHFINDER_SIZE_ALIGNMENT 1024
 
-/* End matchfinder_defs.h */
-
 #undef matchfinder_init
 #undef matchfinder_rebase
 #ifdef _aligned_attribute
 #define MATCHFINDER_ALIGNED _aligned_attribute(MATCHFINDER_MEM_ALIGNMENT)
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
 
-/* Begin matchfinder_impl_arm.h */
 /*
- * arm/matchfinder_impl.h - ARM implementations of matchfinder functions
+ * ARM implementations of matchfinder functions
  */
 
 #if defined(__arm__) || defined(__aarch64__)
@@ -1387,13 +1347,10 @@ static forceinline void matchfinder_rebase_neon(mf_pos_t *data, size_t size) {
 
 #endif
 
-/* End matchfinder_impl_arm.h */
-
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
-/* Begin matchfinder_impl_x86.h */
 /*
- * x86/matchfinder_impl.h - x86 implementations of matchfinder functions
+ * x86 implementations of matchfinder functions
  */
 
 #ifdef __AVX2__
@@ -1476,8 +1433,6 @@ static forceinline void matchfinder_rebase_sse2(mf_pos_t *data, size_t size) {
 }
 #define matchfinder_rebase matchfinder_rebase_sse2
 #endif
-
-/* End matchfinder_impl_x86.h */
 
 #endif
 #else
@@ -1562,8 +1517,6 @@ word_differs:
     len += (WORDBITS - 1 - bsrw(v_word)) >> 3;
   return len;
 }
-
-/* End matchfinder_common.h */
 
 #define HC_MATCHFINDER_HASH3_ORDER 15
 #define HC_MATCHFINDER_HASH4_ORDER 16
@@ -1762,11 +1715,8 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
   next_hashes[1] = hash4;
 }
 
-/* End hc_matchfinder.h */
-
-/* Begin ht_matchfinder.h */
 /*
- * ht_matchfinder.h - Lempel-Ziv matchfinding with a hash table
+ * Lempel-Ziv matchfinding with a hash table
  *
 
  *
@@ -1916,8 +1866,6 @@ ht_matchfinder_skip_bytes(struct ht_matchfinder *const mf,
   prefetchw(&mf->hash_tab[hash]);
   *next_hash = hash;
 }
-
-/* End ht_matchfinder.h */
 
 #define MAX_BLOCK_LENGTH                                                       \
   MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                            \
@@ -3848,18 +3796,11 @@ void libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
   }
 }
 
-/* End deflate_compress.c */
-
-/* Begin crc32.c */
 /*
- * crc32.c - CRC-32 checksum algorithm for the gzip format
+ * CRC-32 checksum algorithm for the gzip format
  */
 
-/* Begin crc32_tables.h */
-
 #include "libdeflate_crc_tables.inc"
-
-/* End crc32_tables.h */
 
 static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
   enum {
@@ -3912,9 +3853,8 @@ static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *data,
 typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 #if defined(ARCH_ARM32) || defined(ARCH_ARM64)
 
-/* Begin crc32_impl_arm.h */
 /*
- * arm/crc32_impl.h - ARM implementations of the gzip CRC-32 algorithm
+ * ARM implementations of the gzip CRC-32 algorithm
  */
 
 #if defined(__arm__) || defined(__aarch64__)
@@ -4241,7 +4181,6 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
 #define ATTRIBUTES _target_attribute("+crypto")
 #endif
 
-/* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
 #undef u32_to_bytevec
@@ -4323,8 +4262,6 @@ ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
 }
 #define fold_partial_vec ADD_SUFFIX(fold_partial_vec)
 #endif
-
-/* End crc32_pmull_helpers.h */
 
 #define u32_to_bytevec ADD_SUFFIX(u32_to_bytevec)
 #define load_multipliers ADD_SUFFIX(load_multipliers)
@@ -4426,10 +4363,8 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
 #define ATTRIBUTES _target_attribute("+crypto,+crc")
 #endif
 
-/* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-/* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
 #undef u32_to_bytevec
@@ -4487,8 +4422,6 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 #define fold_vec ADD_SUFFIX(fold_vec)
 
 #endif
-
-/* End crc32_pmull_helpers.h */
 
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
@@ -4658,8 +4591,6 @@ tail:
 #undef ATTRIBUTES
 #endif
 
-/* End crc32_pmull_wide.h */
-
 #endif
 
 #if (defined(HAVE_PMULL_INTRIN) && HAVE_PMULL_INTRIN) &&                       \
@@ -4679,10 +4610,8 @@ tail:
 #define ATTRIBUTES _target_attribute("arch=armv8.2-a+crypto+crc+sha3")
 #endif
 
-/* Begin crc32_pmull_wide.h */
 #if defined(__arm__) || defined(__aarch64__)
 
-/* Begin crc32_pmull_helpers.h */
 #if defined(__arm__) || defined(__aarch64__)
 
 #undef u32_to_bytevec
@@ -4742,8 +4671,6 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 
 #endif
 
-/* End crc32_pmull_helpers.h */
-
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
 
@@ -4912,8 +4839,6 @@ tail:
 #undef ATTRIBUTES
 #endif
 
-/* End crc32_pmull_wide.h */
-
 #endif
 
 static inline crc32_func_t arch_select_crc32_func(void) {
@@ -4947,19 +4872,14 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
-/* End crc32_impl_arm.h */
-
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
-/* Begin crc32_impl_x86.h */
 /*
- * x86/crc32_impl.h - x86 implementations of the gzip CRC-32 algorithm
+ * x86 implementations of the gzip CRC-32 algorithm
  */
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 static const u8 MAYBE_UNUSED shift_tab[48] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -4975,11 +4895,8 @@ static const u8 MAYBE_UNUSED shift_tab[48] = {
 #define ATTRIBUTES _target_attribute("pclmul,sse4.1")
 #define VL 16
 
-/* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5182,19 +5099,14 @@ less_than_16_remaining:
 #undef ATTRIBUTES
 #undef VL
 #endif
-
-/* End crc32_pclmul_template.h */
 
 #define crc32_x86_pclmulqdq_avx crc32_x86_pclmulqdq_avx
 #define SUFFIX _pclmulqdq_avx
 #define ATTRIBUTES _target_attribute("pclmul,avx")
 #define VL 16
 
-/* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5397,8 +5309,6 @@ less_than_16_remaining:
 #undef ATTRIBUTES
 #undef VL
 #endif
-
-/* End crc32_pclmul_template.h */
 
 #endif
 
@@ -5409,11 +5319,8 @@ less_than_16_remaining:
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx2")
 #define VL 32
 
-/* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5637,8 +5544,6 @@ less_than_16_remaining:
 #undef VL
 #endif
 
-/* End crc32_pclmul_template.h */
-
 #endif
 
 #if (GCC_PREREQ(10, 1) || CLANG_PREREQ(6, 0, 10000000) ||                      \
@@ -5650,11 +5555,8 @@ less_than_16_remaining:
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
 #define VL 32
 
-/* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5885,18 +5787,13 @@ reduce_x0:
 #undef VL
 #endif
 
-/* End crc32_pclmul_template.h */
-
 #define crc32_x86_vpclmulqdq_avx512_vl512 crc32_x86_vpclmulqdq_avx512_vl512
 #define SUFFIX _vpclmulqdq_avx512_vl512
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
 #define VL 64
 
-/* Begin crc32_pclmul_template.h */
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
-
-#include <immintrin.h>
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -6146,8 +6043,6 @@ reduce_x0:
 #undef VL
 #endif
 
-/* End crc32_pclmul_template.h */
-
 #endif
 
 static inline crc32_func_t arch_select_crc32_func(void) {
@@ -6182,8 +6077,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 #define arch_select_crc32_func arch_select_crc32_func
 
 #endif
-
-/* End crc32_impl_x86.h */
 
 #endif
 
@@ -6222,15 +6115,9 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
 #endif
 }
 
-/* End crc32.c */
-
-/* Begin gzip_compress.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * gzip_compress.c - compress with a gzip wrapper
+ * compress with a gzip wrapper
  */
-
-/* Begin gzip_constants.h */
 
 #define GZIP_MIN_HEADER_SIZE 10
 #define GZIP_FOOTER_SIZE 8
@@ -6247,8 +6134,6 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
 #define GZIP_XFL_FASTEST_COMPRESSION 0x04
 
 #define GZIP_OS_UNKNOWN 255
-
-/* End gzip_constants.h */
 
 size_t libdeflate_gzip_compress(struct libdeflate_compressor *compressor,
                                 const void *in, size_t in_nbytes, void *out,
@@ -6309,5 +6194,3 @@ size_t libdeflate_gzip_compress_bound(size_t in_nbytes) {
 
   return GZIP_MIN_OVERHEAD + (5 * max_blocks) + in_nbytes;
 }
-
-/* End gzip_compress.c */

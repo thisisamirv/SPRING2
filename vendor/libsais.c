@@ -20,8 +20,6 @@ longest common prefix array and burrows wheeler transform construction.
 Please see the file LICENSE for full copyright information.
 
 --*/
-
-// vendor compression/C code â€” rewrite would break hot paths / ABI
 /* The LICENSE reference below refers to LICENSE_libsais. */
 
 #include <limits.h>

@@ -25,9 +25,56 @@
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"
+#ifdef HAVE_HIDDEN
+#define ZLIB_INTERNAL __attribute__((visibility("hidden")))
+#else
+#define ZLIB_INTERNAL
+#endif
 
-/* Begin adler32.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
+#include <fcntl.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
+#include <arm_acle.h>
+#include <arm_neon.h>
+#endif
+
+#if defined(MSDOS) || (defined(WINDOWS) && !defined(WIN32))
+#ifndef Z_SOLO
+#if defined(__TURBOC__) || defined(__BORLANDC__)
+#if !((__STDC__ == 1) && (defined(__LARGE__) || defined(__COMPACT__)))
+#include <alloc.h>
+#endif
+#else
+#include <malloc.h>
+#endif
+#endif
+#endif
+
+#if defined(OS2) && defined(M_I86) && !defined(Z_SOLO)
+#include <malloc.h>
+#endif
+
+#if defined(__TURBOC__) || defined(_MSC_VER) || defined(_WIN32)
+#include <io.h>
+#endif
+
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#else
+#include <unistd.h>
+#endif
+
+#if defined(UNDER_CE)
+#include <windows.h>
+#elif !defined(NO_STRERROR)
+#include <errno.h>
+#endif
 
 enum {
   BASE = 65521U,
@@ -158,31 +205,15 @@ static uLong adler32(uLong adler, const Bytef *buf, uInt len) {
   return adler32_z(adler, buf, len);
 }
 
-/* End adler32.c */
 #undef DO1
 #undef DO2
 #undef DO4
 #undef DO8
 #undef DO16
 
-/* Begin zutil.h */
 /*
- * zutil.h -- internal interface and configuration of the compression library
+ * internal interface and configuration of the compression library
  */
-
-#ifndef ZUTIL_H
-#define ZUTIL_H
-
-#ifdef HAVE_HIDDEN
-#define ZLIB_INTERNAL __attribute__((visibility("hidden")))
-#else
-#define ZLIB_INTERNAL
-#endif
-
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
 
 #ifndef local
 #define local static
@@ -220,11 +251,7 @@ extern z_const char *const z_errmsg[10];
 
 void _Cdecl farfree(void *block);
 void *_Cdecl farmalloc(unsigned long nbytes);
-#else
-#include <alloc.h>
 #endif
-#else
-#include <malloc.h>
 #endif
 #endif
 #endif
@@ -255,9 +282,6 @@ void *_Cdecl farmalloc(unsigned long nbytes);
 
 #ifdef OS2
 #define OS_CODE 6
-#if defined(M_I86) && !defined(Z_SOLO)
-#include <malloc.h>
-#endif
 #endif
 
 #if defined(MACOS)
@@ -341,7 +365,6 @@ static inline void zmemzero_impl(void FAR *dest, size_t len) {
 #define zmemzero(dest, len) zmemzero_impl((dest), (len))
 
 #ifdef ZLIB_DEBUG
-#include <stdio.h>
 extern int ZLIB_INTERNAL z_verbose;
 extern void ZLIB_INTERNAL z_error(char *m);
 #define Assert(cond, msg)                                                      \
@@ -401,13 +424,8 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr);
   ((((q) >> 24U) & 0xffU) + (((q) >> 8U) & 0xff00U) +                          \
    (((q) & 0xff00U) << 8U) + (((q) & 0xffU) << 24U))
 
-#endif
-
-/* End zutil.h */
-
-/* Begin crc32.c */
 /*
- * crc32.c -- compute the CRC-32 of a data stream
+ * compute the CRC-32 of a data stream
 
  *
  * This interleaved implementation of a CRC makes use of pipelined multiple
@@ -415,14 +433,7 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr);
  * Kadatch and Jenkins (2010). See doc/crc-doc.1.0.pdf in this distribution.
  */
 
-#include <stdint.h>
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
-
-#include <arm_acle.h>
-#include <arm_neon.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <string.h>
 
 uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
   if (buf == Z_NULL)
@@ -459,7 +470,6 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
 #else
 
 #ifdef MAKECRCH
-#include <stdio.h>
 #ifndef DYNAMIC_CRC_TABLE
 #define DYNAMIC_CRC_TABLE
 #endif
@@ -574,10 +584,6 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 
 #else
 
-/* Begin crc32.h */
-#ifndef CRC32_H
-#define CRC32_H
-
 #if !defined(NOBYFOUR) && defined(Z_U4)
 #define BYFOUR
 #endif
@@ -588,10 +594,6 @@ static void write_table(FILE *out, const z_crc_t FAR *table) {
 #endif
 
 #include "zlib_crc_table.inc"
-
-#endif
-
-/* End crc32.h */
 
 #endif
 
@@ -750,17 +752,12 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 
 #endif
 
-/* End crc32.c */
-
-/* Begin zutil.c */
 /*
- * zutil.c -- target dependent utility functions for the compression library
+ * target dependent utility functions for the compression library
 
  *
  * Pruned for SPRING2: keep error strings and modern allocators only.
  */
-
-#include <stdlib.h>
 
 z_const char *const z_errmsg[10] = {
     "need dictionary",
@@ -786,17 +783,9 @@ void ZLIB_INTERNAL zcfree(voidpf opaque, voidpf ptr) {
   free(ptr);
 }
 
-/* End zutil.c */
-
-/* Begin inftrees.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * inftrees.c -- generate Huffman trees for efficient decoding
+ * generate Huffman trees for efficient decoding
  */
-
-/* Begin inftrees.h */
-#ifndef INFTREES_H
-#define INFTREES_H
 
 typedef struct {
   unsigned char op;
@@ -813,10 +802,6 @@ typedef enum { CODES, LENS, DISTS } codetype;
 int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
                                 unsigned codes, code FAR * FAR * table,
                                 unsigned FAR *bits, unsigned short FAR *work);
-
-#endif
-
-/* End inftrees.h */
 
 enum {
   MAXBITS = 15,
@@ -1088,31 +1073,15 @@ int ZLIB_INTERNAL inflate_table(codetype type, const unsigned short FAR *lens,
   return 0;
 }
 
-/* End inftrees.c */
-
-/* Begin inffast.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * inffast.c -- fast decoding
+ * fast decoding
  */
-
-/* Begin inffast.h */
-#ifndef INFFAST_H
-#define INFFAST_H
 
 #define INFLATE_FAST_MIN_INPUT 6
 
 #define INFLATE_FAST_MIN_OUTPUT 258
 
 void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start);
-
-#endif
-
-/* End inffast.h */
-
-/* Begin inflate.h */
-#ifndef INFLATE_H
-#define INFLATE_H
 
 #ifndef NO_GZIP
 #define GUNZIP
@@ -1196,10 +1165,6 @@ struct inflate_state {
   int back;
   unsigned was;
 };
-
-#endif
-
-/* End inflate.h */
 
 #ifndef ASMINF
 
@@ -1502,16 +1467,9 @@ void ZLIB_INTERNAL inflate_fast(z_streamp strm, unsigned start) {
 
 #endif
 
-/* End inffast.c */
-
-/* Begin inflate.c */
-// vendor compression/C code — rewrite would break hot paths / ABI
 /*
- * inflate.c -- zlib decompression
+ * zlib decompression
  */
-
-#include <limits.h>
-#include <stdint.h>
 
 enum {
   GZIP_MAGIC = 0x8b1f,
@@ -1753,11 +1711,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     }
 #else
 
-  /* Begin inffixed.h */
-
 #include "zlib_fixed_tables.inc"
-
-  /* End inffixed.h */
 
 #endif
     state->lencode = lenfix;
@@ -1767,7 +1721,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
 #ifdef MAKEFIXED
-#include <stdio.h>
 
   void makefixed(void) {
     unsigned low, size;
@@ -2910,16 +2863,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     return Z_OK;
   }
 
-  /* End inflate.c */
-
-#undef ZLIB_INTERNAL
-  /* Begin uncompr.c */
-  // vendor compression/C code — rewrite would break hot paths / ABI
   /*
-   * uncompr.c -- decompress a memory buffer
+   * decompress a memory buffer
    */
-
-#define ZLIB_INTERNAL
 
   static int uncompress2(Bytef * dest, uLongf * destLen, const Bytef *source,
                          uLong *sourceLen) {
@@ -2993,55 +2939,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     return uncompress2(dest, destLen, source, &sourceLen);
   }
 
-/* End uncompr.c */
-#undef ZLIB_INTERNAL
-
-  /* Begin gzlib.c */
-  // vendor compression/C code — rewrite would break hot paths / ABI
-
-#ifndef SPRING_ZLIB_GZGUTS_INCLUDED
-#define SPRING_ZLIB_GZGUTS_INCLUDED
-
-  /* Begin gzguts.h */
   /*
-   * gzguts.h -- zlib internal header definitions for gz* operations
+   * zlib internal header definitions for gz* operations
    */
-
-#ifdef _LARGEFILE64_SOURCE
-#ifndef _LARGEFILE_SOURCE
-#define _LARGEFILE_SOURCE 1
-#endif
-#undef _FILE_OFFSET_BITS
-#undef _TIME_BITS
-#endif
-
-#ifdef HAVE_HIDDEN
-#define ZLIB_INTERNAL __attribute__((visibility("hidden")))
-#else
-#define ZLIB_INTERNAL
-#endif
-
-#ifndef _POSIX_C_SOURCE
-#define _POSIX_C_SOURCE 200112L
-#endif
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#ifdef STDC
-#include <limits.h>
-#endif
-
-#include <fcntl.h>
-
-#ifdef _WIN32
-#include <stddef.h>
-#endif
-
-#if defined(__TURBOC__) || defined(_MSC_VER) || defined(_WIN32)
-#include <io.h>
-#endif
 
 #if defined(_WIN32)
 #define WIDECHAR
@@ -3115,37 +3015,35 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 #endif
 
 #if defined UNDER_CE
-#include <windows.h>
 #define zstrerror(buffer) gz_strwinerror((DWORD)GetLastError())
 #else
 #ifndef NO_STRERROR
-#include <errno.h>
 #if defined(_WIN32) && !defined(__CYGWIN__)
-  static inline const char *gz_strerror(int error, char *buffer, size_t size) {
-    if (strerror_s(buffer, size, error) != 0) {
-      buffer[0] = '\0';
-    }
-    return buffer;
+static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+  if (strerror_s(buffer, size, error) != 0) {
+    buffer[0] = '\0';
   }
+  return buffer;
+}
 #else
-  static inline const char *gz_strerror(int error, char *buffer, size_t size) {
+static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #if defined(__GLIBC__) && defined(_GNU_SOURCE)
-    const char *message = strerror_r(error, buffer, size);
-    if (message != buffer) {
-      size_t index = 0;
-      while (index + 1 < size && message[index] != '\0') {
-        buffer[index] = message[index];
-        index++;
-      }
-      buffer[index] = '\0';
+  const char *message = strerror_r(error, buffer, size);
+  if (message != buffer) {
+    size_t index = 0;
+    while (index + 1 < size && message[index] != '\0') {
+      buffer[index] = message[index];
+      index++;
     }
-#else
-    if (strerror_r(error, buffer, size) != 0 && size != 0) {
-      buffer[0] = '\0';
-    }
-#endif
-    return buffer;
+    buffer[index] = '\0';
   }
+#else
+  if (strerror_r(error, buffer, size) != 0 && size != 0) {
+    buffer[0] = '\0';
+  }
+#endif
+  return buffer;
+}
 #endif
 #define zstrerror(buffer) gz_strerror(errno, buffer, sizeof(buffer))
 #else
@@ -3189,21 +3087,10 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   char ZLIB_INTERNAL *gz_strwinerror(DWORD error);
 #endif
 
-  /* End gzguts.h */
-
-#endif
-
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #ifdef _MSC_VER
-#include <corecrt_io.h>
 #ifndef open
 #define open _open
 #endif
-#else
-#include <unistd.h>
 #endif
 
 #if defined(_MSC_VER) && !defined(__BORLANDC__)
@@ -3358,25 +3245,17 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     }
   }
 
-  /* End gzlib.c */
-
-  /* Begin gzread.c */
-  // vendor compression/C code — rewrite would break hot paths / ABI
   /*
-   * gzread.c -- zlib functions for reading gzip files
+   * zlib functions for reading gzip files
    */
 
-#include <stdlib.h>
 #ifdef _MSC_VER
-#include <corecrt_io.h>
 #ifndef read
 #define read _read
 #endif
 #ifndef close
 #define close _close
 #endif
-#else
-#include <unistd.h>
 #endif
 
   local int gz_load(gz_statep /*state*/, unsigned char * /*buf*/,
@@ -3677,13 +3556,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     return ret ? Z_ERRNO : err;
   }
 
-  /* End gzread.c */
-
-  /* Begin gzclose.c */
   /*
-   * gzclose.c -- zlib gzclose() function
+   * zlib gzclose() function
    */
 
   int ZEXPORT gzclose(gzFile file) { return gzclose_r(file); }
-
-  /* End gzclose.c */

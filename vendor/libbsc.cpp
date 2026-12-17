@@ -34,43 +34,74 @@ See also the bsc and libbsc web site:
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
 #undef LIBBSC_INTERNAL
+#include "libsais.h"
 
-/* Begin adler32.cpp */
-// vendor compression/C code — rewrite would break hot paths / ABI
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string.h>
+#include <string>
+#include <type_traits>
+#include <utility>
 
-/* Begin adler32.h */
-
-#ifndef _LIBBSC_ADLER32_H
-#define _LIBBSC_ADLER32_H
-
-#ifdef __cplusplus
-extern "C" {
+#ifdef LIBBSC_x86_64
+#include <immintrin.h>
+#elif defined(LIBBSC_AArch64)
+#include <arm_neon.h>
 #endif
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+extern "C" {
 
 unsigned int bsc_adler32(const unsigned char *input, int length, int features);
 
-#ifdef __cplusplus
+int bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
+                   int *sample_indexes, int features);
+
+int bsc_bwt_decode(unsigned char *data, int length, int primary_index,
+                   unsigned char index_count, int *sample_indexes,
+                   int features);
+
+int bsc_coder_init(int features);
+
+int bsc_coder_compress(const unsigned char *input, unsigned char *output,
+                       int length, int coder, int features);
+
+int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
+                         int coder, int features);
+
+int bsc_qlfc_init(int features);
+
+int bsc_qlfc_static_encode_block(const unsigned char *input,
+                                 unsigned char *output, int inputSize,
+                                 int outputSize);
+
+int bsc_qlfc_static_decode_block(const unsigned char *input,
+                                 unsigned char *output);
+
+int bsc_lzp_compress(const unsigned char *input, unsigned char *output,
+                     int length, int hashSize, int minLen, int features);
+
+int bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
+                       int length, int hashSize, int minLen, int features);
 }
-#endif
-
-#endif
-
-/* End adler32.h */
-
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <span>
-
-#if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
-#ifdef _MSC_VER
-#include <intrin.h>
-#elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
-#include <x86intrin.h>
-#endif
-#elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-#include <arm_neon.h>
-#endif
 
 constexpr unsigned long BASE = 65521UL;
 constexpr int NMAX = 5504;
@@ -290,27 +321,7 @@ auto bsc_adler32(const unsigned char *input, int length, int /*features*/)
   return sum1 | (sum2 << 16U);
 }
 
-/* End adler32.cpp */
-
-/* Begin bsc.cpp */
-// vendor compression/C code — rewrite would break hot paths / ABI
-
 /* SPRING2 keep: legacy file-based BSC_decompress only. */
-
-#ifndef _CRT_SECURE_NO_WARNINGS
-#define _CRT_SECURE_NO_WARNINGS
-#endif
-
-#include <algorithm>
-#include <array>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <iostream>
-#include <iterator>
-#include <memory>
-#include <stdexcept>
-#include <utility>
 
 namespace spring::bsc {
 namespace {
@@ -532,33 +543,8 @@ void BSC_decompress(const char *infile, const char *outfile) {
   Decompression(infile, outfile);
 }
 
-} // namespace spring::bsc
-
-/* End bsc.cpp */
-
-/* Begin bsc_str_array.cpp */
-
 /* SPRING2 keep: legacy file-based BSC_str_array_decompress only. */
 
-#ifndef _CRT_SECURE_NO_WARNINGS
-#define _CRT_SECURE_NO_WARNINGS
-#endif
-
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <iostream>
-#include <iterator>
-#include <memory>
-#include <span>
-#include <stdexcept>
-#include <string>
-
-namespace spring::bsc {
 namespace {
 
 #pragma pack(push, 1)
@@ -806,44 +792,7 @@ void BSC_str_array_decompress(const char *infile, std::string *str_array_param,
 
 } // namespace spring::bsc
 
-/* End bsc_str_array.cpp */
-
-/* Begin bwt.cpp */
-
 /* SPRING2: CPU libsais BWT only (CUDA/libcubwt paths removed). */
-
-/* Begin bwt.h */
-
-#ifndef _LIBBSC_BWT_H
-#define _LIBBSC_BWT_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
-                   int *sample_indexes, int features);
-
-int bsc_bwt_decode(unsigned char *data, int length, int primary_index,
-                   unsigned char index_count, int *sample_indexes,
-                   int features);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
-
-/* End bwt.h */
-
-#include "libsais.h"
-
-#include <array>
-#include <cstddef>
-#include <cstdlib>
-#include <iterator>
-#include <memory>
-#include <utility>
 
 namespace {
 
@@ -955,67 +904,6 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
   }
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
-
-/* End bwt.cpp */
-
-/* Begin coder.cpp */
-
-/* Begin coder.h */
-
-#ifndef _LIBBSC_CODER_H
-#define _LIBBSC_CODER_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int bsc_coder_init(int features);
-
-int bsc_coder_compress(const unsigned char *input, unsigned char *output,
-                       int length, int coder, int features);
-
-int bsc_coder_decompress(const unsigned char *input, unsigned char *output,
-                         int coder, int features);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
-
-/* End coder.h */
-
-/* Begin qlfc.h */
-
-#ifndef _LIBBSC_QLFC_H
-#define _LIBBSC_QLFC_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int bsc_qlfc_init(int features);
-
-int bsc_qlfc_static_encode_block(const unsigned char *input,
-                                 unsigned char *output, int inputSize,
-                                 int outputSize);
-
-int bsc_qlfc_static_decode_block(const unsigned char *input,
-                                 unsigned char *output);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
-
-/* End qlfc.h */
-
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstring>
-#include <iterator>
 
 auto bsc_coder_init(int features) -> int {
   int result = LIBBSC_NO_ERROR;
@@ -1278,39 +1166,6 @@ auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
 }
-
-/* End coder.cpp */
-
-/* Begin libbsc.cpp */
-
-/* Begin lzp.h */
-
-#ifndef _LIBBSC_LZP_H
-#define _LIBBSC_LZP_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int bsc_lzp_compress(const unsigned char *input, unsigned char *output,
-                     int length, int hashSize, int minLen, int features);
-
-int bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
-                       int length, int hashSize, int minLen, int features);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
-
-/* End lzp.h */
-
-#include <array>
-#include <cstddef>
-#include <cstdlib>
-#include <cstring>
-#include <iterator>
 
 namespace {
 
@@ -1937,21 +1792,6 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
   }
   return verify_data_checksum(output, dataSize, adler32_data, features);
 }
-
-/* End libbsc.cpp */
-
-/* Begin lzp.cpp */
-// vendor compression/C code — rewrite would break hot paths / ABI
-
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdlib>
-#include <cstring>
-#include <functional>
-#include <iterator>
-#include <memory>
-#include <span>
 
 namespace {
 
@@ -2748,23 +2588,6 @@ auto bsc_lzp_decompress(const unsigned char *input, unsigned char *output,
                                      features);
 }
 
-/* End lzp.cpp */
-
-/* Begin platform.cpp */
-// vendor compression/C code — rewrite would break hot paths / ABI
-
-#include <array>
-#include <cstdlib>
-#include <cstring>
-#include <iterator>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
-
 auto bsc_malloc(size_t size) -> void * {
 #ifdef _WIN32
   return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
@@ -2788,18 +2611,6 @@ void bsc_free(void *address) {
   free(address);
 #endif
 }
-
-/* End platform.cpp */
-
-/* Begin preprocessing.cpp */
-
-#include <algorithm>
-#include <cstddef>
-#include <cstring>
-#include <iterator>
-#include <memory>
-#include <span>
-#include <utility>
 
 namespace {
 
@@ -2881,16 +2692,6 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-/* End preprocessing.cpp */
-
-/* Begin qlfc.cpp */
-// vendor compression/C code — rewrite would break hot paths / ABI
-
-/* Begin coder_tables.h */
-
-#ifndef _LIBBSC_CODER_TABLES_H
-#define _LIBBSC_CODER_TABLES_H
-
 #include "libbsc_rank_state_table.inc"
 
 #include "libbsc_run_state_table.inc"
@@ -2907,15 +2708,6 @@ static INLINE int model_run_state(const int contextRank0, const int contextRun,
                                ((rank < 7 ? rank : 7) << 3) |
                                (runSizeHistory < 7 ? runSizeHistory : 7)];
 }
-
-#endif
-
-/* End coder_tables.h */
-
-/* Begin predictor.h */
-
-#ifndef _LIBBSC_CODER_PREDICTOR_H
-#define _LIBBSC_CODER_PREDICTOR_H
 
 struct ProbabilityCounter {
 
@@ -2943,15 +2735,6 @@ public:
         probability - (((probability - threshold) * adaptationRate) >> 12);
   };
 };
-
-#endif
-
-/* End predictor.h */
-
-/* Begin qlfc_model.h */
-
-#ifndef _LIBBSC_QLFC_MODEL_H
-#define _LIBBSC_QLFC_MODEL_H
 
 const int F_RANK_TS_TH0 = -116;
 const int F_RANK_TS_AR0 = 33;
@@ -3115,17 +2898,6 @@ public:
 
 int bsc_qlfc_init_static_model();
 void bsc_qlfc_init_model(QlfcStatisticalModel1 *model);
-
-#endif
-
-/* End qlfc_model.h */
-
-/* Begin rangecoder.h */
-
-#ifndef _LIBBSC_CODER_RANGECODER_H
-#define _LIBBSC_CODER_RANGECODER_H
-
-#include <string.h>
 
 class RangeCoder {
 
@@ -3294,25 +3066,6 @@ public:
     return word;
   }
 };
-
-#endif
-
-/* End rangecoder.h */
-
-#include <bit>
-#ifdef LIBBSC_x86_64
-#include <immintrin.h>
-#elif defined(LIBBSC_AArch64)
-#include <arm_neon.h>
-#endif
-#include <array>
-#include <cstddef>
-#include <cstring>
-#include <iterator>
-#include <span>
-#include <stdexcept>
-#include <type_traits>
-#include <utility>
 
 namespace {
 
@@ -5209,15 +4962,6 @@ auto bsc_qlfc_static_decode_block(const unsigned char *input,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-/* End qlfc.cpp */
-
-/* Begin qlfc_model.cpp */
-
-#include <algorithm>
-#include <cstddef>
-#include <cstring>
-#include <span>
-
 namespace {
 
 auto static_model() -> QlfcStatisticalModel1 & {
@@ -5247,5 +4991,3 @@ auto bsc_qlfc_init_static_model() -> int {
 void bsc_qlfc_init_model(QlfcStatisticalModel1 *model) {
   std::memcpy(model, &static_model(), sizeof(QlfcStatisticalModel1));
 }
-
-/* End qlfc_model.cpp */

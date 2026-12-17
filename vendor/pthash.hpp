@@ -1,15 +1,33 @@
 #ifndef SPRING_PTHASH_HPP
 #define SPRING_PTHASH_HPP
 
-// pthash_util.hpp
+#include <array>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <ostream>
 #include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include "pthash_windefs.h"
 #else
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -17,6 +35,10 @@
 #define __builtin_expect(x, y) (x)
 #endif
 #define PTHASH_LIKELY(expr) __builtin_expect((bool)(expr), true)
+
+#include "bits.hpp"
+#define XXH_INLINE_ALL
+#include "xxhash.h"
 
 namespace pthash {
 
@@ -71,15 +93,7 @@ template <typename DurationType> double to_microseconds(DurationType const &d) {
       std::chrono::duration_cast<std::chrono::microseconds>(d).count());
 }
 
-} // namespace pthash
-
-// bucketers.hpp
 /* SPRING2: only range_bucketer is used. */
-
-#include <stdexcept>
-#include <utility>
-
-namespace pthash {
 
 struct range_bucketer {
   range_bucketer() = default;
@@ -99,18 +113,6 @@ struct range_bucketer {
 private:
   uint64_t m_num_buckets = 0;
 };
-
-} // namespace pthash
-
-// logger.hpp
-#include <cassert>
-#include <cstdint>
-#include <iostream>
-#include <ostream>
-#include <string>
-#include <utility>
-
-namespace pthash {
 
 struct progress_logger {
   progress_logger(uint64_t total_events, std::string prefix = "",
@@ -162,20 +164,7 @@ private:
   uint64_t m_next_event_to_log = static_cast<uint64_t>(-1);
 };
 
-} // namespace pthash
-
-// builders_util.hpp
 /* SPRING2: builder helpers for single_phf (Minimal=false). */
-
-#include <cassert>
-#include <cmath>
-#include <iostream>
-#include <numeric>
-#include <stdexcept>
-#include <string>
-#include <vector>
-
-namespace pthash {
 
 #ifdef PTHASH_ENABLE_LARGE_BUCKET_ID_TYPE
 typedef uint64_t bucket_id_type;
@@ -386,15 +375,7 @@ void merge(std::vector<Pairs> const &pairs_blocks, Merger &merger,
   }
 }
 
-} // namespace pthash
-
-// encoders.hpp
 /* SPRING2: only the compact pilot encoder is used. */
-
-#include "bits.hpp"
-#include <cstdint>
-
-namespace pthash {
 
 struct compact {
   template <typename Iterator> void encode(Iterator begin, const uint64_t n) {
@@ -409,18 +390,7 @@ private:
   bits::compact_vector m_values;
 };
 
-} // namespace pthash
-
-// hasher.hpp
 /* SPRING2: only xxhash_64 over uint64_t keys is used. */
-
-#include <cstdint>
-#include <stdexcept>
-
-#define XXH_INLINE_ALL
-#include "xxhash.h"
-
-namespace pthash {
 
 namespace util {
 
@@ -464,24 +434,6 @@ struct xxhash_64 {
 };
 
 } // namespace pthash
-
-// mm_file.hpp
-#ifndef _WIN32
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/resource.h>
-#include <sys/stat.h>
-#include <sys/time.h>
-#include <unistd.h>
-
-#else
-#include "pthash_windefs.h"
-#endif
-
-#include <cstdint>
-#include <stdexcept>
-#include <string>
 
 namespace mm {
 
@@ -607,13 +559,6 @@ template <typename T> struct file_source : public file<T const> {
 
 } // namespace mm
 
-// search_util.hpp
-#include <array>
-#include <chrono>
-#include <iomanip>
-#include <iostream>
-#include <sstream>
-
 namespace pthash {
 
 constexpr uint64_t search_cache_size = 1000;
@@ -677,13 +622,6 @@ private:
   }
 };
 
-} // namespace pthash
-
-// search.hpp
-#include <vector>
-
-namespace pthash {
-
 template <typename BucketsIterator, typename PilotsBuffer>
 void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
                        const uint64_t num_non_empty_buckets,
@@ -744,11 +682,6 @@ void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
   if (config.verbose)
     log.finalize(processed_buckets);
 }
-
-} // namespace pthash
-
-// internal_memory_builder_single_phf.hpp
-namespace pthash {
 
 template <typename Hasher, typename Bucketer>
 struct internal_memory_builder_single_phf {
@@ -1017,16 +950,6 @@ private:
     pairs_blocks.front().swap(pairs);
   }
 };
-
-} // namespace pthash
-
-// external_memory_builder_single_phf.hpp
-#include <cstdio>
-#include <fstream>
-#include <sstream>
-#include <vector>
-
-namespace pthash {
 
 template <typename Hasher, typename Bucketer>
 struct external_memory_builder_single_phf {
@@ -1664,12 +1587,7 @@ private:
   }
 };
 
-} // namespace pthash
-
-// single_phf.hpp
 /* SPRING2: single_phf with Minimal=false (no free-slot / elias-fano mapper). */
-
-namespace pthash {
 
 template <typename Hasher, typename Bucketer, typename Encoder, bool Minimal>
 struct single_phf {

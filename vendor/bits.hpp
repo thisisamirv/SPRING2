@@ -1,17 +1,19 @@
 #ifndef SPRING_BITS_HPP
 #define SPRING_BITS_HPP
 
-// essentials.hpp
-/* SPRING2: essentials slimmed to symbols used by pthash builders. */
-
 #include <algorithm>
+#include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+/* SPRING2: essentials slimmed to symbols used by pthash builders. */
 
 namespace boost {
 namespace range {
@@ -82,12 +84,7 @@ private:
 
 } // namespace essentials
 
-// bit_vector.hpp
 /* SPRING2: builder-only bit vector for MPHF search (Minimal=false). */
-
-#include <cassert>
-#include <cstdint>
-#include <vector>
 
 namespace bits {
 
@@ -134,21 +131,7 @@ struct bit_vector {
   };
 };
 
-} // namespace bits
-
-// compact_vector.hpp
 /* SPRING2: compact_vector slimmed to pilot encode/access. */
-
-#include <algorithm>
-#include <cassert>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <stdexcept>
-#include <utility>
-#include <vector>
-
-namespace bits {
 
 struct compact_vector {
   struct builder {

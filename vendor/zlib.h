@@ -30,16 +30,11 @@
 #define ZLIB_H
 
 /*
- * zconf.h -- configuration of the zlib compression library
-
+ * Configuration of the zlib compression library.
  *
  * Pruned for SPRING2: drop unused Z_PREFIX renames, ancient SYS16BIT/MVS
  * maps, and unused DLL helper variants.
  */
-
-#ifndef ZCONF_H
-#define ZCONF_H
-#include <stdint.h>
 
 #if defined(_WIN32) || defined(_WIN32_WCE) || defined(__WIN32__)
 #ifndef WIN32
@@ -67,6 +62,21 @@
 #define STDC
 #endif
 
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#ifdef STDC
+#include <stdarg.h>
+#endif
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #ifndef STDC
 #ifndef const
 #define const
@@ -79,9 +89,7 @@
 #define z_const
 #endif
 
-#include <stddef.h>
 typedef size_t z_size_t;
-#include <sys/types.h>
 #ifdef _MSC_VER
 typedef intptr_t z_ssize_t;
 #else
@@ -128,7 +136,6 @@ typedef Byte FAR *voidpf;
 typedef Byte *voidp;
 #endif
 
-#include <limits.h>
 #if (UINT_MAX == 0xffffffffUL)
 #define Z_U4 unsigned
 #elif (ULONG_MAX == 0xffffffffUL)
@@ -146,18 +153,6 @@ typedef unsigned long z_crc_t;
 #define Z_HAVE_UNISTD_H
 #define Z_HAVE_STDARG_H
 
-#ifdef STDC
-#include <stdarg.h>
-#include <sys/types.h>
-#endif
-
-#ifdef _WIN32
-#include <io.h>
-#include <stddef.h>
-#else
-#include <unistd.h>
-#endif
-
 #ifndef SEEK_SET
 #define SEEK_SET 0
 #define SEEK_CUR 1
@@ -173,10 +168,6 @@ typedef unsigned long z_crc_t;
 #else
 #define z_off64_t z_off_t
 #endif
-
-#endif
-
-#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
