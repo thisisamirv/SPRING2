@@ -27,27 +27,13 @@ namespace constants {
 static const char *default_tmp_dirname = ".";
 
 static inline uint64_t available_ram() {
-#if defined(_WIN32)
   return static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) *
          static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES));
-#else
-  return static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) *
-         static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES));
-#endif
 }
 static const uint64_t invalid_seed = uint64_t(-1);
 static const uint64_t invalid_num_buckets = uint64_t(-1);
 static const uint64_t invalid_table_size = uint64_t(-1);
 static const double default_alpha = 0.94;
-
-static const uint64_t min_partition_size = 100000;
-
-static const uint64_t log2_table_size_per_partition = 12;
-static const uint64_t table_size_per_partition =
-    1ULL << log2_table_size_per_partition;
-
-constexpr float a = 0.6;
-constexpr float b = 0.3;
 
 } // namespace constants
 
@@ -110,10 +96,6 @@ struct range_bucketer {
 
   [[nodiscard]] uint64_t num_buckets() const { return m_num_buckets; }
 
-  void swap(range_bucketer &other) noexcept {
-    std::swap(m_num_buckets, other.m_num_buckets);
-  }
-
 private:
   uint64_t m_num_buckets = 0;
 };
@@ -160,10 +142,6 @@ struct progress_logger {
       update(true);
     }
   }
-
-  [[nodiscard]] uint64_t total_events() const { return m_total_events; }
-
-  [[nodiscard]] uint64_t logged_events() const { return m_logged_events; }
 
 private:
   void update(bool final) const {
@@ -253,7 +231,8 @@ struct bucket_payload_pair {
       : bucket_id(bucket_id), payload(payload) {}
 
   bool operator<(bucket_payload_pair const &other) const {
-    return (bucket_id > other.bucket_id) or
+    // External pilot files are filled in increasing bucket order.
+    return (bucket_id < other.bucket_id) or
            (bucket_id == other.bucket_id and payload < other.payload);
   }
 };
@@ -331,7 +310,7 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
   idx_heap.reserve(pairs_blocks.size());
 
   auto stdheap_idx_comparator = [&](uint32_t idxa, uint32_t idxb) {
-    return !((*iterators[idxa]) < (*iterators[idxb]));
+    return (*iterators[idxb]) < (*iterators[idxa]);
   };
   auto advance_heap_head = [&]() {
     auto idx = idx_heap[0];
@@ -472,8 +451,6 @@ struct hash64 {
 
   [[nodiscard]] uint64_t second() const { return m_hash; }
 
-  [[nodiscard]] uint64_t mix() const { return ::pthash::mix(m_hash); }
-
 private:
   uint64_t m_hash = 0;
 };
@@ -510,7 +487,6 @@ namespace mm {
 
 namespace advice {
 static const int normal = POSIX_MADV_NORMAL;
-static const int random = POSIX_MADV_RANDOM;
 static const int sequential = POSIX_MADV_SEQUENTIAL;
 } // namespace advice
 
@@ -564,37 +540,6 @@ template <typename T> struct file {
   [[nodiscard]] size_t size() const { return m_size / sizeof(T); }
 
   [[nodiscard]] T *data() const { return m_data; }
-
-  struct iterator {
-    using iterator_category = std::random_access_iterator_tag;
-
-    iterator(T *addr, size_t offset = 0) : m_ptr(addr + offset) {}
-
-    T operator*() { return *m_ptr; }
-
-    void operator++() { ++m_ptr; }
-
-    iterator operator+(uint64_t jump) {
-      iterator copy(m_ptr + jump);
-      return copy;
-    }
-
-    iterator operator-(uint64_t jump) {
-      iterator copy(m_ptr - jump);
-      return copy;
-    }
-
-    bool operator==(iterator const &rhs) const { return m_ptr == rhs.m_ptr; }
-
-    bool operator!=(iterator const &rhs) const { return !((*this) == rhs); }
-
-  private:
-    T *m_ptr;
-  };
-
-  iterator begin() const { return iterator(m_data); }
-
-  iterator end() const { return iterator(m_data, size()); }
 
 private:
   int m_fd;
@@ -660,51 +605,6 @@ template <typename T> struct file_source : public file<T const> {
   }
 };
 
-template <typename T> struct file_sink : public file<T> {
-  typedef file<T> base;
-
-  file_sink() = default;
-
-  file_sink(std::string const &path) { open(path); }
-
-  file_sink(std::string const &path, size_t n) { open(path, n); }
-
-  void open(std::string const &path) {
-    static const mode_t mode = 0600;
-    int fd;
-#ifdef O_CLOEXEC
-    fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC, mode);
-#else
-    fd = ::open(path.c_str(), O_RDWR, mode);
-#endif
-    base::set_fd(fd);
-    base::check_fd();
-    struct stat fs;
-    if (fstat(base::fd(), &fs) == -1) {
-      throw std::runtime_error("cannot stat file");
-    }
-    base::set_size(fs.st_size);
-    base::set_data(
-        mmap<T *>(base::fd(), base::bytes(), PROT_READ | PROT_WRITE));
-  }
-
-  void open(std::string const &path, size_t n) {
-    static const mode_t mode = 0600;
-    int fd;
-#ifdef O_CLOEXEC
-    fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
-#else
-    fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, mode);
-#endif
-    base::set_fd(fd);
-    base::check_fd();
-    base::set_size(n * sizeof(T));
-    ftruncate(base::fd(), base::bytes());
-    base::set_data(
-        mmap<T *>(base::fd(), base::bytes(), PROT_READ | PROT_WRITE));
-  }
-};
-
 } // namespace mm
 
 // search_util.hpp
@@ -752,21 +652,12 @@ struct search_logger {
               << std::endl;
   }
 
-  [[nodiscard]] uint64_t num_pilots() const { return m_num_pilots; }
-  void set_num_pilots(uint64_t v) { m_num_pilots = v; }
-
-  [[nodiscard]] uint64_t num_large_pilots() const { return m_num_large_pilots; }
-  void set_num_large_pilots(uint64_t v) { m_num_large_pilots = v; }
-
 private:
   uint64_t m_num_keys;
   uint64_t m_num_buckets;
   uint64_t m_step;
   uint64_t m_bucket = 0;
   uint64_t m_placed_keys = 0;
-  uint64_t m_num_pilots = 0;
-  uint64_t m_num_large_pilots = 0;
-
   essentials::timer<std::chrono::high_resolution_clock,
                     std::chrono::milliseconds>
       m_timer;
@@ -789,9 +680,6 @@ private:
 } // namespace pthash
 
 // search.hpp
-#include <atomic>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace pthash {
@@ -857,152 +745,6 @@ void search_sequential(const uint64_t num_keys, const uint64_t num_buckets,
     log.finalize(processed_buckets);
 }
 
-template <typename BucketsIterator, typename PilotsBuffer>
-void search_parallel(const uint64_t num_keys, const uint64_t num_buckets,
-                     const uint64_t num_non_empty_buckets,
-                     build_configuration const &config,
-                     BucketsIterator &buckets, bits::bit_vector::builder &taken,
-                     PilotsBuffer &pilots) {
-  const uint64_t max_bucket_size = (*buckets).size();
-  const uint64_t table_size = taken.num_bits();
-  const uint64_t num_threads = config.num_threads;
-
-  search_logger log(num_keys, num_buckets);
-  if (config.verbose)
-    log.init();
-
-  std::mutex taken_mutex;
-
-  auto taken_get = [&](uint64_t p) {
-    std::scoped_lock lock(taken_mutex);
-    return taken.get(p);
-  };
-
-  std::atomic<uint64_t> next_bucket_idx = 0;
-  static_assert(next_bucket_idx.is_always_lock_free);
-
-  auto exe = [&](uint64_t local_bucket_idx, bucket_t bucket) {
-    std::vector<uint64_t> positions;
-    positions.reserve(max_bucket_size);
-
-    while (true) {
-      uint64_t pilot = 0;
-      bool pilot_checked = false;
-
-      while (true) {
-        uint64_t local_next_bucket_idx = next_bucket_idx;
-
-        for (; true; ++pilot) {
-          if (PTHASH_LIKELY(!pilot_checked)) {
-            uint64_t hashed_pilot = PTHASH_LIKELY(pilot < search_cache_size)
-                                        ? hashed_pilots_cache[pilot]
-                                        : mix(pilot);
-
-            positions.clear();
-
-            auto bucket_begin = bucket.begin(), bucket_end = bucket.end();
-            for (; bucket_begin != bucket_end; ++bucket_begin) {
-              uint64_t hash = *bucket_begin;
-              uint64_t p = remap128(mix(hash ^ hashed_pilot), table_size);
-              if (taken_get(p))
-                break;
-              positions.push_back(p);
-            }
-
-            if (bucket_begin == bucket_end) {
-              boost::range::sort(positions);
-              auto it = boost::range::adjacent_find(positions);
-              if (it != positions.end())
-                continue;
-
-              pilot_checked = true;
-              break;
-            }
-          } else {
-
-            for (auto p : positions) {
-              if (taken_get(p)) {
-                pilot_checked = false;
-                break;
-              }
-            }
-
-            if (pilot_checked)
-              break;
-          }
-        }
-
-        if (local_next_bucket_idx == local_bucket_idx)
-          break;
-
-        while (local_next_bucket_idx == next_bucket_idx)
-          ;
-      }
-      assert(local_bucket_idx == next_bucket_idx);
-
-      pilots.emplace_back(bucket.id(), pilot);
-      for (auto p : positions) {
-        std::scoped_lock lock(taken_mutex);
-        assert(taken.get(p) == false);
-        taken.set(p, true);
-      }
-      if (config.verbose)
-        log.update(local_bucket_idx, bucket.size());
-
-      local_bucket_idx = next_bucket_idx + num_threads;
-
-      if (local_bucket_idx >= num_non_empty_buckets) {
-
-        ++next_bucket_idx;
-        break;
-      }
-
-      bucket = (*buckets);
-      ++buckets;
-
-      ++next_bucket_idx;
-    }
-  };
-
-  std::vector<std::thread> threads;
-  threads.reserve(num_threads);
-  next_bucket_idx = static_cast<uint64_t>(-1);
-  for (uint64_t i = 0; i != num_threads and i < num_non_empty_buckets;
-       ++i, ++buckets) {
-    bucket_t bucket = *buckets;
-    threads.emplace_back(exe, i, bucket);
-  }
-
-  next_bucket_idx = 0;
-  for (auto &t : threads) {
-    if (t.joinable())
-      t.join();
-  }
-  assert(next_bucket_idx == num_non_empty_buckets);
-
-  if (config.verbose)
-    log.finalize(next_bucket_idx);
-}
-
-template <typename BucketsIterator, typename PilotsBuffer>
-void search(const uint64_t num_keys, const uint64_t num_buckets,
-            const uint64_t num_non_empty_buckets,
-            build_configuration const &config, BucketsIterator &buckets,
-            bits::bit_vector::builder &taken, PilotsBuffer &pilots) {
-  if (config.num_threads > 1) {
-    if (config.num_threads > std::thread::hardware_concurrency()) {
-      throw std::invalid_argument(
-          "parallel search should use at most " +
-          std::to_string(std::thread::hardware_concurrency()) + " threads");
-    }
-    search_parallel(num_keys, num_buckets, num_non_empty_buckets, config,
-                    buckets, taken, pilots);
-  } else {
-    search_sequential(num_keys, num_buckets, num_non_empty_buckets, config,
-                      buckets, taken, pilots);
-  }
-}
-
 } // namespace pthash
 
 // internal_memory_builder_single_phf.hpp
@@ -1042,6 +784,9 @@ struct internal_memory_builder_single_phf {
   build_timings build_from_hashes(RandomAccessIterator hashes,
                                   const uint64_t num_keys,
                                   build_configuration const &config) {
+    if (config.num_threads > 1)
+      throw std::invalid_argument(
+          "parallel pthash construction is not supported");
     assert(num_keys > 0);
     util::check_hash_collision_probability<Hasher>(num_keys);
 
@@ -1083,7 +828,7 @@ struct internal_memory_builder_single_phf {
     {
       auto step_start = clock_type::now();
       std::vector<pairs_t> pairs_blocks;
-      map(hashes, num_keys, pairs_blocks, config);
+      map_sequential(hashes, num_keys, pairs_blocks);
       auto elapsed = to_microseconds(clock_type::now() - step_start);
       if (config.verbose) {
         std::cout << " == map+sort took: " << elapsed / 1'000'000 << " seconds"
@@ -1115,8 +860,8 @@ struct internal_memory_builder_single_phf {
       bits::bit_vector::builder taken_bvb(m_table_size);
       uint64_t num_non_empty_buckets = buckets.num_buckets();
       pilots_wrapper_t pilots_wrapper(m_pilots);
-      search(m_num_keys, m_num_buckets, num_non_empty_buckets, config,
-             buckets_iterator, taken_bvb, pilots_wrapper);
+      search_sequential(m_num_keys, m_num_buckets, num_non_empty_buckets,
+                        config, buckets_iterator, taken_bvb, pilots_wrapper);
     }
     time.searching_microseconds = to_microseconds(clock_type::now() - start);
     if (config.verbose) {
@@ -1127,17 +872,11 @@ struct internal_memory_builder_single_phf {
     return time;
   }
 
-  void set_seed(const uint64_t seed) { m_seed = seed; }
-
   [[nodiscard]] uint64_t seed() const { return m_seed; }
 
   [[nodiscard]] uint64_t num_keys() const { return m_num_keys; }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
-
-  [[nodiscard]] uint64_t num_partitions() const { return 0; }
-
-  [[nodiscard]] uint64_t avg_partition_size() const { return 0; }
 
   [[nodiscard]] Bucketer bucketer() const { return m_bucketer; }
 
@@ -1266,53 +1005,16 @@ private:
       auto bucket_id = m_bucketer.bucket(hash.first());
       pairs[i] = {static_cast<bucket_id_type>(bucket_id), hash.second()};
     }
-    boost::range::sort(pairs);
+    // Keep the historical in-memory bucket order; disk-backed pilot merging
+    // requires the default ascending bucket order.
+    boost::range::sort(pairs, [](const bucket_payload_pair &left,
+                                 const bucket_payload_pair &right) {
+      return left.bucket_id > right.bucket_id ||
+             (left.bucket_id == right.bucket_id &&
+              left.payload < right.payload);
+    });
     pairs_blocks.resize(1);
     pairs_blocks.front().swap(pairs);
-  }
-
-  template <typename RandomAccessIterator>
-  void map_parallel(RandomAccessIterator hashes, uint64_t num_keys,
-                    std::vector<pairs_t> &pairs_blocks,
-                    build_configuration const &config) const {
-    pairs_blocks.resize(config.num_threads);
-    uint64_t num_keys_per_thread = num_keys / config.num_threads;
-
-    auto exe = [&](uint64_t tid) {
-      auto &local_pairs = pairs_blocks[tid];
-      RandomAccessIterator begin = hashes + tid * num_keys_per_thread;
-      uint64_t local_num_keys = (tid != config.num_threads - 1)
-                                    ? num_keys_per_thread
-                                    : (num_keys - tid * num_keys_per_thread);
-      local_pairs.resize(local_num_keys);
-      for (uint64_t local_i = 0; local_i != local_num_keys;
-           ++local_i, ++begin) {
-        auto hash = *begin;
-        auto bucket_id = m_bucketer.bucket(hash.first());
-        local_pairs[local_i] = {static_cast<bucket_id_type>(bucket_id),
-                                hash.second()};
-      }
-      boost::range::sort(local_pairs);
-    };
-
-    std::vector<std::thread> threads(config.num_threads);
-    for (uint64_t i = 0; i != config.num_threads; ++i)
-      threads[i] = std::thread(exe, i);
-    for (auto &t : threads) {
-      if (t.joinable())
-        t.join();
-    }
-  }
-
-  template <typename RandomAccessIterator>
-  void map(RandomAccessIterator hashes, uint64_t num_keys,
-           std::vector<pairs_t> &pairs_blocks,
-           build_configuration const &config) const {
-    if (config.num_threads > 1 and num_keys >= config.num_threads) {
-      map_parallel(hashes, num_keys, pairs_blocks, config);
-    } else {
-      map_sequential(hashes, num_keys, pairs_blocks);
-    }
   }
 };
 
@@ -1353,6 +1055,9 @@ struct external_memory_builder_single_phf {
   template <typename Iterator>
   build_timings build_from_keys(Iterator keys, const uint64_t num_keys,
                                 build_configuration const &config) {
+    if (config.num_threads > 1)
+      throw std::invalid_argument(
+          "parallel pthash construction is not supported");
     assert(num_keys > 0);
     util::check_hash_collision_probability<Hasher>(num_keys);
 
@@ -1470,10 +1175,10 @@ struct external_memory_builder_single_phf {
         uint64_t ram_for_pilots =
             ram - bitmap_taken_bytes - hashed_pilots_cache_bytes;
         auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
-                                                     ram_for_pilots, 1, 0);
+                                                     ram_for_pilots);
 
-        search(m_num_keys, m_num_buckets, num_non_empty_buckets, config,
-               buckets_iterator, taken_bvb, pilots);
+        search_sequential(m_num_keys, m_num_buckets, num_non_empty_buckets,
+                          config, buckets_iterator, taken_bvb, pilots);
 
         pilots.flush();
         buckets_iterator.close();
@@ -1510,10 +1215,6 @@ struct external_memory_builder_single_phf {
   [[nodiscard]] uint64_t num_keys() const { return m_num_keys; }
 
   [[nodiscard]] uint64_t table_size() const { return m_table_size; }
-
-  [[nodiscard]] uint64_t num_partitions() const { return 0; }
-
-  [[nodiscard]] uint64_t avg_partition_size() const { return 0; }
 
   [[nodiscard]] Bucketer bucketer() const { return m_bucketer; }
 
@@ -1588,9 +1289,6 @@ private:
     typedef const T *const_iterator;
 
     memory_view() = default;
-    memory_view(T *begin, uint64_t size)
-        : m_begin(begin), m_end(begin + size) {}
-
     [[nodiscard]] T *begin() const { return m_begin; }
     [[nodiscard]] T *end() const { return m_end; }
     [[nodiscard]] T &operator[](uint64_t pos) const { return *(m_begin + pos); }
@@ -1603,8 +1301,6 @@ private:
       m_begin = begin;
       m_end = end;
     }
-    T *begin_ptr() const { return m_begin; }
-    T *end_ptr() const { return m_end; }
 
   private:
     T *m_begin = nullptr;
@@ -1629,24 +1325,6 @@ private:
   };
 
   typedef reader_t<bucket_payload_pair> pairs_t;
-
-  struct pairs_merger_t {
-    pairs_merger_t(std::string const &filename, uint64_t ram)
-        : m_buffer(filename, ram) {}
-
-    template <typename HashIterator>
-    void add(bucket_id_type bucket_id, bucket_size_type bucket_size,
-             HashIterator hashes) {
-      for (uint64_t k = 0; k != bucket_size; ++k, ++hashes) {
-        m_buffer.emplace_back(bucket_id, *hashes);
-      }
-    }
-
-    void close() { m_buffer.close(); }
-
-  private:
-    buffered_file_t<bucket_payload_pair> m_buffer;
-  };
 
   struct buckets_t {
     buckets_t(std::vector<std::string> const &filenames, uint64_t ram,
@@ -1814,68 +1492,28 @@ private:
   struct multifile_pairs_writer : buffer_t<bucket_payload_pair> {
     multifile_pairs_writer(std::vector<std::string> const &filenames,
                            uint64_t &num_pairs_files, uint64_t num_pairs,
-                           uint64_t ram, uint64_t num_threads_sort = 1,
-                           uint64_t ram_parallel_merge = 0)
+                           uint64_t ram)
         : buffer_t<bucket_payload_pair>(get_balanced_ram(num_pairs, ram)),
-          m_filenames(filenames), m_num_pairs_files(&num_pairs_files),
-          m_num_threads_sort(num_threads_sort),
-          m_ram_parallel_merge(ram_parallel_merge) {
-      assert(num_threads_sort > 1 or ram_parallel_merge == 0);
-    }
+          m_filenames(filenames), m_num_pairs_files(&num_pairs_files) {}
 
   protected:
     void flush_impl(std::vector<bucket_payload_pair> &buffer) {
       const uint64_t size = buffer.size();
 
-      if (m_num_threads_sort > 1) {
-        std::vector<memory_view<bucket_payload_pair>> blocks;
-        uint64_t num_keys_per_thread =
-            (size + m_num_threads_sort - 1) / m_num_threads_sort;
-        for (uint64_t i = 0; i != m_num_threads_sort; ++i) {
-          auto *begin = buffer.data() + i * num_keys_per_thread;
-          auto *end =
-              buffer.data() + std::min((i + 1) * num_keys_per_thread, size);
-          uint64_t block_size = std::distance(begin, end);
-          blocks.emplace_back(begin, block_size);
-        }
-
-        auto exe = [&](uint64_t tid) {
-          assert(tid < blocks.size());
-          boost::range::sort(blocks[tid]);
-        };
-
-        std::vector<std::thread> threads(m_num_threads_sort);
-        for (uint64_t i = 0; i != m_num_threads_sort; ++i) {
-          threads[i] = std::thread(exe, i);
-        }
-        for (uint64_t i = 0; i != m_num_threads_sort; ++i) {
-          if (threads[i].joinable())
-            threads[i].join();
-        }
-        pairs_merger_t pairs_merger(m_filenames[*m_num_pairs_files],
-                                    m_ram_parallel_merge);
-        ++(*m_num_pairs_files);
-        merge(blocks, pairs_merger, false);
-        pairs_merger.close();
-      } else {
-        std::ofstream out(m_filenames[*m_num_pairs_files],
-                          std::ofstream::out | std::ofstream::binary);
-        if (!out.is_open())
-          throw std::runtime_error("cannot open temporary file (write)");
-        ++(*m_num_pairs_files);
-        boost::range::sort(buffer);
-        out.write(reinterpret_cast<char const *>(buffer.data()),
-                  size * sizeof(bucket_payload_pair));
-        out.close();
-      }
+      std::ofstream out(m_filenames[*m_num_pairs_files],
+                        std::ofstream::out | std::ofstream::binary);
+      if (!out.is_open())
+        throw std::runtime_error("cannot open temporary file (write)");
+      ++(*m_num_pairs_files);
+      boost::range::sort(buffer);
+      out.write(reinterpret_cast<char const *>(buffer.data()),
+                size * sizeof(bucket_payload_pair));
+      out.close();
     }
 
   private:
     std::vector<std::string> m_filenames;
     uint64_t *m_num_pairs_files;
-    uint64_t m_num_threads_sort;
-    uint64_t m_ram_parallel_merge;
-
     static uint64_t get_balanced_ram(uint64_t num_pairs, uint64_t ram) {
       uint64_t num_pairs_per_file = ram / sizeof(bucket_payload_pair);
       uint64_t num_temporary_files =
@@ -1897,10 +1535,8 @@ private:
       boost::range::fill(m_used_bucket_sizes, false);
     }
 
-    multifile_pairs_writer
-    get_multifile_pairs_writer(uint64_t num_pairs, uint64_t ram,
-                               uint64_t num_threads_sort = 1,
-                               uint64_t ram_parallel_merge = 0) {
+    multifile_pairs_writer get_multifile_pairs_writer(uint64_t num_pairs,
+                                                      uint64_t ram) {
       uint64_t num_pairs_per_file = ram / sizeof(bucket_payload_pair);
       uint64_t num_temporary_files =
           (num_pairs + num_pairs_per_file - 1) / num_pairs_per_file;
@@ -1910,7 +1546,7 @@ private:
         filenames.emplace_back(get_pairs_filename(m_num_pairs_files + i));
       }
       return multifile_pairs_writer(filenames, m_num_pairs_files, num_pairs,
-                                    ram, num_threads_sort, ram_parallel_merge);
+                                    ram);
     }
 
     [[nodiscard]] uint64_t get_num_pairs_files() const {
@@ -2008,19 +1644,7 @@ private:
     progress_logger logger(num_keys, " == processed ", " keys from input",
                            config.verbose);
 
-    uint64_t ram = config.ram;
-    uint64_t ram_parallel_merge = 0;
-    uint64_t num_threads = config.num_threads;
-    if (num_threads > num_keys)
-      num_threads = num_keys;
-    if (num_threads > 1) {
-      ram_parallel_merge = ram * 0.01;
-      assert(ram_parallel_merge >=
-             MAX_BUCKET_SIZE * sizeof(bucket_payload_pair));
-    }
-
-    auto writer = tfm.get_multifile_pairs_writer(
-        num_keys, ram - ram_parallel_merge, num_threads, ram_parallel_merge);
+    auto writer = tfm.get_multifile_pairs_writer(num_keys, config.ram);
     try {
       for (uint64_t i = 0; i != num_keys; ++i, ++keys) {
         auto const &key = *keys;

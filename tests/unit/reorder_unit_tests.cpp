@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -34,6 +35,71 @@ auto settings(int max_readlen, int compression_level = 6,
 }
 
 } // namespace
+
+TEST_CASE("pthash internal and external builds produce unique slots") {
+  std::vector<uint64_t> keys(4096);
+  for (uint64_t i = 0; i < keys.size(); ++i)
+    keys[i] = i;
+
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("spring2-pthash-" + std::to_string(tick));
+  REQUIRE(std::filesystem::create_directory(dir));
+
+  pthash::build_configuration config;
+  config.seed = 123456;
+  config.minimal = false;
+  config.verbose = false;
+  config.tmp_dir = dir.string();
+
+  spring::boophf_t internal;
+  internal.build_in_internal_memory(keys.data(), keys.size(), config);
+  std::vector<bool> internal_used(internal.table_size());
+  for (const auto key : keys) {
+    const uint64_t slot = internal(key);
+    REQUIRE(slot < internal_used.size());
+    CHECK_FALSE(internal_used[slot]);
+    internal_used[slot] = true;
+  }
+
+  for (const uint64_t ram : {16384ULL, 65536ULL}) {
+    CAPTURE(ram);
+    config.ram = ram;
+    spring::boophf_t external;
+    external.build_in_external_memory(keys.data(), keys.size(), config);
+    REQUIRE(internal.table_size() == external.table_size());
+    std::vector<bool> used(external.table_size());
+    for (const auto key : keys) {
+      const uint64_t slot = external(key);
+      REQUIRE(slot < used.size());
+      CHECK_FALSE(used[slot]);
+      used[slot] = true;
+    }
+
+    keys.back() = keys.front();
+    CHECK_THROWS_AS(
+        external.build_in_external_memory(keys.data(), keys.size(), config),
+        pthash::seed_runtime_error);
+    keys.back() = keys.size() - 1;
+  }
+  CHECK(std::filesystem::is_empty(dir));
+  CHECK(std::filesystem::remove(dir));
+}
+
+TEST_CASE("pthash rejects unsupported parallel construction") {
+  const std::array<uint64_t, 1> keys{42};
+  pthash::build_configuration config;
+  config.seed = 123456;
+  config.num_threads = 2;
+  config.verbose = false;
+  spring::boophf_t hash;
+  CHECK_THROWS_AS(
+      hash.build_in_internal_memory(keys.data(), keys.size(), config),
+      std::invalid_argument);
+  CHECK_THROWS_AS(
+      hash.build_in_external_memory(keys.data(), keys.size(), config),
+      std::invalid_argument);
+}
 
 // ---------------------------------------------------------------------------
 // Default level (6): Illumina-scale dense, ultra-long coarse
