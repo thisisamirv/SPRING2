@@ -141,7 +141,8 @@ uint32_t write_unaligned_range(
 
 // ---------------------------------------------------------------------------
 // Disk-path helpers: flush per-thread metadata to disk during encoding, then
-// stream-merge per-thread files into final artifact files after the OMP loop.
+// stream-merge per-thread files into final artifact files after the parallel
+// loop.
 // ---------------------------------------------------------------------------
 namespace detail {
 
@@ -182,8 +183,9 @@ uint32_t write_unaligned_range_streaming(
 
 // Per-thread flush: append accumulated metadata (except sequence_bytes) to the
 // six open per-thread binary files and clear the in-memory vectors/strings.
-// Called periodically from within the OMP loop to cap per-thread RAM usage.
-// Returns false if any spill write failed so the caller can abort the shard.
+// Called periodically from within the parallel loop to cap per-thread RAM
+// usage. Returns false if any spill write failed so the caller can abort the
+// shard.
 inline bool flush_thread_metadata_to_disk(encoded_metadata_buffer &metadata,
                                           std::ofstream &pos_out,
                                           std::ofstream &noise_out,
@@ -294,8 +296,8 @@ std::string bitsettostring(std::bitset<bitset_size> encoded_bases,
 template <size_t bitset_size>
 void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
             uint32_t *read_orders, uint16_t *read_lengths,
-            uint8_t *remaining_reads, OmpLock *read_locks,
-            OmpLock *dictionary_locks,
+            uint8_t *remaining_reads, SpringMutex *read_locks,
+            SpringMutex *dictionary_locks,
             std::vector<encoded_metadata_buffer> &thread_metadata_outputs,
             const reorder_encoder_artifact &reorder_artifact,
             const encoder_global &eg,
@@ -332,8 +334,6 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
   // Declared outside the parallel block so the shared data-sharing rule
   // applies cleanly and to avoid a static local inside an outlined function.
   std::atomic<uint32_t> total_reads_encoded{0};
-  // Hoist vector storage before the OpenMP region: ClangCL/libomp workers can
-  // get garbage shared std::vector captures (same class of AV as reorder).
   auto *const index_masks_data = index_masks.data();
   auto *const length_masks_row0 = length_masks_ptrs[0];
   auto *const open_stream_errors_data = open_stream_errors.data();
@@ -1181,8 +1181,8 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
 
   // Shared mutable singleton dict needs locks for every -t (see encode()).
   const uint32_t num_locks = NUM_LOCKS_REORDER;
-  std::vector<OmpLock> read_locks(num_locks);
-  std::vector<OmpLock> dictionary_locks(num_locks);
+  std::vector<SpringMutex> read_locks(num_locks);
+  std::vector<SpringMutex> dictionary_locks(num_locks);
   auto remaining_reads_storage = std::make_unique<uint8_t[]>(
       static_cast<size_t>(eg.numreads_s) + eg.numreads_N);
   uint8_t *remaining_reads = remaining_reads_storage.get();
@@ -1196,7 +1196,7 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
 
   reordered_stream_artifact artifact;
 
-  // Cleanup state arrays and locks (OmpLock destructors handle locks)
+  // Cleanup state arrays and locks (SpringMutex destructors handle locks)
   // remaining_reads_storage will be freed automatically
 
   // Final sequence block synchronization.

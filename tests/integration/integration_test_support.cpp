@@ -23,6 +23,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+// windows.h supplies architecture definitions required by SDK leaf headers.
+// NOLINTNEXTLINE(misc-include-cleaner)
+#include <windows.h>
+
 #include <processenv.h>
 // _putenv / _putenv_s are Microsoft CRT extensions declared by stdlib.h.
 // NOLINTNEXTLINE(modernize-deprecated-headers)

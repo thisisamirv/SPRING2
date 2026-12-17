@@ -123,7 +123,8 @@ struct compression_params {
     // disk_path memory reduction: when non-empty, encoder_main writes all
     // per-thread metadata (position, orientation, noise, read-length, order)
     // directly to this directory instead of accumulating in RAM.  The
-    // per-thread files are stream-merged into final files after the OMP loop.
+    // per-thread files are stream-merged into final files after the parallel
+    // loop.
     std::string encoder_metadata_spill_dir;
     // disk_path memory reduction: when non-empty, reorder_main (chunked mode)
     // spills clean_read_streams and per-chunk singleton_read_bytes directly to

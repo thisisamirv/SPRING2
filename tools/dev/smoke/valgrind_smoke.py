@@ -7,14 +7,12 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
-import shlex
 import shutil
 import subprocess
 import sys
 
 ROOT_DIR = pathlib.Path(__file__).resolve().parents[3]
 DEFAULT_BUILD_DIR = ROOT_DIR / "out" / "build"
-VALGRIND_SUPPRESSIONS = pathlib.Path(__file__).resolve().with_name("valgrind.supp")
 
 
 def print_error(message: str) -> None:
@@ -80,17 +78,11 @@ def require_smoke_test_binary(build_dir: pathlib.Path) -> pathlib.Path:
 def run_smoke_tests(smoke_test_bin: pathlib.Path, build_dir: pathlib.Path) -> int:
     """Run the smoke-test binary with the valgrind wrapper environment."""
 
-    if not VALGRIND_SUPPRESSIONS.is_file():
-        print_error(f"Missing valgrind suppressions file: {VALGRIND_SUPPRESSIONS}")
-        raise SystemExit(1)
-
-    # Quote the suppressions path so spaces in the repo path survive std::system.
-    suppressions = shlex.quote(str(VALGRIND_SUPPRESSIONS))
     env = os.environ.copy()
     env["SPRING_BIN_WRAPPER"] = (
         "valgrind --leak-check=full --show-leak-kinds=definite,indirect,possible "
         "--errors-for-leak-kinds=definite,indirect "
-        f"--suppressions={suppressions} --error-exitcode=1 --quiet"
+        "--error-exitcode=1 --quiet"
     )
     env["RUNNING_ON_VALGRIND"] = "1"
     env["BUILD_DIR"] = str(build_dir)

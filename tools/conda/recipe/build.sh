@@ -26,14 +26,12 @@ cd build
 
 # SPRING_NASM_EXECUTABLE: upstream otherwise prefers the prebuilt nasm binaries
 # vendored in tools/host over the one on PATH.
-# OpenMP_ROOT: keep FindOpenMP on the conda prefix instead of Homebrew's libomp.
-# SPRING_BUNDLE_RUNTIME_LIBS=OFF: rely on libgomp/llvm-openmp run_exports.
+# SPRING_BUNDLE_RUNTIME_LIBS=OFF: let conda manage runtime dependencies.
 cmake ${CMAKE_ARGS} \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DSPRING_ENABLE_COMPILER_CACHE=OFF \
 	-DSPRING_BUNDLE_RUNTIME_LIBS=OFF \
 	-DSPRING_NASM_EXECUTABLE="${NASM}" \
-	-DOpenMP_ROOT="${PREFIX}" \
 	"${SRC_DIR}" || (cat CMakeFiles/CMakeConfigureLog.yaml && exit 1)
 
 cmake --build . --parallel "${CPU_COUNT}"

@@ -7,7 +7,6 @@
 
 namespace spring {
 
-// Drop-in replacement for the former OpenMP omp_lock_t wrapper.
 class SpringMutex {
 public:
   SpringMutex() = default;
@@ -24,9 +23,6 @@ public:
 private:
   std::mutex mutex_;
 };
-
-// Compatibility alias while call sites migrate off the OpenMP-era name.
-using OmpLock = SpringMutex;
 
 } // namespace spring
 

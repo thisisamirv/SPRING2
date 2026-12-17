@@ -144,7 +144,7 @@ auto peek_r1_is_fasta(const std::string &r1_path) -> bool {
 }
 
 auto effective_sampled_length(const std::string &seq) -> std::uint32_t {
-  std::uint32_t effective_len = static_cast<std::uint32_t>(
+  const std::uint32_t effective_len = static_cast<std::uint32_t>(
       (std::min)(seq.size(), static_cast<std::size_t>(
                                  std::numeric_limits<std::uint32_t>::max())));
   if (effective_len == 0) {

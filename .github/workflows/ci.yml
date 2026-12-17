@@ -12,6 +12,40 @@ permissions:
   contents: read
 
 jobs:
+  formatting:
+    name: Formatting
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
+
+      - name: Install latest formatters
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/format-venv"
+          "$RUNNER_TEMP/format-venv/bin/python" -m pip install --upgrade \
+            clang-format gersemi
+          "$RUNNER_TEMP/format-venv/bin/clang-format" --version
+          "$RUNNER_TEMP/format-venv/bin/gersemi" --version
+          echo "$RUNNER_TEMP/format-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check C and C++ formatting
+        shell: bash
+        run: |
+          git ls-files -z -- src tests vendor |
+            grep -zE '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)$' |
+            xargs -0 -r clang-format --dry-run --Werror
+
+      - name: Check CMake formatting
+        shell: bash
+        run: |
+          git ls-files -z -- CMakeLists.txt '*/CMakeLists.txt' '*.cmake' |
+            xargs -0 -r gersemi --check --definitions cmake --
+
   ci:
     name: CI / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}

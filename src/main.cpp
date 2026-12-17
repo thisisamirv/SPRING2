@@ -37,12 +37,9 @@
 #if __has_include(<consoleapi2.h>)
 #include <consoleapi2.h>
 #endif
-#include <errhandlingapi.h>
-#include <processenv.h>
 // SIGBREAK is a Win32 extension from signal.h; <csignal> does not provide it.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <signal.h>
-#include <winerror.h>
 #include <winnls.h>
 // Some Windows headers define min/max as macros; clear them so
 // std::min/std::max work normally.
@@ -1110,15 +1107,6 @@ auto run_command_line(int argc, char **argv) -> int {
   // also makes narrow main() argv UTF-8 on Windows 10 1903+.
   SetConsoleCP(CP_UTF8);
   SetConsoleOutputCP(CP_UTF8);
-  // Set the LLVM libomp worker-thread stack size via the Windows env API.
-  // libomp reads env vars through GetEnvironmentVariableW (not the CRT's
-  // getenv), so _putenv_s has no effect; SetEnvironmentVariableA must be
-  // used.  64 MiB gives ample headroom when /Od enlarges stack frames.
-  // Do not clobber a user/parent KMP_STACKSIZE already present in the process.
-  if (GetEnvironmentVariableA("KMP_STACKSIZE", nullptr, 0) == 0 &&
-      GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
-    SetEnvironmentVariableA("KMP_STACKSIZE", "67108864");
-  }
 #endif
 
   command_line_options options;

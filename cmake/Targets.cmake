@@ -27,7 +27,16 @@ option(
     ON
 )
 
-set(spring_libs libdeflate::libdeflate_static ZLIB::ZLIB libbsc pthash)
+set(THREADS_PREFER_PTHREAD_FLAG TRUE)
+find_package(Threads REQUIRED)
+
+set(spring_libs
+    libdeflate::libdeflate_static
+    ZLIB::ZLIB
+    libbsc
+    pthash
+    Threads::Threads
+)
 
 function(spring_enable_precompiled_headers_if_requested target_name)
     if(SPRING_ENABLE_PRECOMPILED_HEADERS)

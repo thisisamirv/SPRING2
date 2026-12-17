@@ -836,15 +836,10 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
     std::vector<std::string> compressed(static_cast<size_t>(num_thr));
     const std::vector<read_range> thread_ranges =
         compute_read_ranges(num_reads, num_thr);
-    // Use parallel for so every iteration executes even when OMP creates
-    // fewer threads than requested (e.g. ClangCL/libomp on Windows).  Each
-    // iteration writes to a distinct compressed[tid] slot (thread-safe).
     std::string parallel_error;
     std::mutex error_mutex;
     parallel_for(0, num_thr, num_thr, [&](int64_t tid) -> void {
       try {
-        // Declare local (not thread_local) to avoid TLS initialization issues
-        // with LLVM libomp worker threads under ClangCL.
         std::string local_buf;
         const read_range &range = thread_ranges.at(static_cast<size_t>(tid));
         append_fastq_records_range(local_buf, id_array, read_array,
@@ -925,14 +920,10 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
   const std::vector<read_range> thread_ranges =
       compute_read_ranges(num_reads, num_thr);
   std::vector<std::vector<std::string>> bgzf_blocks(num_thr);
-  // Use parallel for so every iteration executes even when OMP creates
-  // fewer threads than requested (e.g. ClangCL/libomp on Windows).
   std::string parallel_error;
   std::mutex error_mutex;
   parallel_for(0, num_thr, num_thr, [&](int64_t tid) -> void {
     try {
-      // Declare local (not thread_local) to avoid TLS initialization issues
-      // with LLVM libomp worker threads under ClangCL.
       std::string local_buf;
       const read_range &range = thread_ranges.at(static_cast<size_t>(tid));
       append_fastq_records_range(local_buf, id_array, read_array, quality_array,

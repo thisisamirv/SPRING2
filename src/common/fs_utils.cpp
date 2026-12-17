@@ -38,10 +38,10 @@
 
 #include <sysinfoapi.h>
 #elif defined(__APPLE__)
-#include <mach/mach.h>
-#include <sys/sysctl.h>
-#else
+#include <mach/mach.h> // IWYU pragma: keep
+#elif defined(__linux__)
 #include <sys/sysinfo.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -283,6 +283,8 @@ auto detect_available_memory_bytes() noexcept -> uint64_t {
     }
   }
 
+  // Glibc exposes this structure through the public sys/sysinfo.h header.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   struct sysinfo info{};
   if (sysinfo(&info) == 0) {
     return static_cast<uint64_t>(info.freeram) *
@@ -290,7 +292,9 @@ auto detect_available_memory_bytes() noexcept -> uint64_t {
   }
   return 0;
 #elif defined(__APPLE__)
-  mach_port_t host_port = mach_host_self();
+  // These Mach types and functions are exported by the public umbrella header.
+  // NOLINTBEGIN(misc-include-cleaner)
+  const mach_port_t host_port = mach_host_self();
   vm_size_t page_size = 0;
   if (host_page_size(host_port, &page_size) != KERN_SUCCESS) {
     return 0;
@@ -298,11 +302,15 @@ auto detect_available_memory_bytes() noexcept -> uint64_t {
 
   vm_statistics64_data_t vm_stats{};
   mach_msg_type_number_t host_size = HOST_VM_INFO64_COUNT;
+  // The Mach API receives this structure through its integer-array ABI.
+  // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
   if (host_statistics64(host_port, HOST_VM_INFO64,
                         reinterpret_cast<host_info64_t>(&vm_stats),
                         &host_size) != KERN_SUCCESS) {
     return 0;
   }
+  // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
+  // NOLINTEND(misc-include-cleaner)
 
   const uint64_t available_pages =
       static_cast<uint64_t>(vm_stats.free_count) +

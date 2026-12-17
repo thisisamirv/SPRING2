@@ -293,8 +293,7 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
     advance_heap_head();
   }
 
-  for (uint64_t i = 0; pthash_likely(!idx_heap.empty());
-       ++i, advance_heap_head()) {
+  while (pthash_likely(!idx_heap.empty())) {
     bucket_payload_pair pair = (*iterators.at(idx_heap.at(0)));
 
     if (pair.bucket_id == bucket_id) {
@@ -309,6 +308,7 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
       bucket_payloads.clear();
       bucket_payloads.push_back(pair.payload);
     }
+    advance_heap_head();
   }
 
   merger.add(bucket_id, bucket_payloads.size(), bucket_payloads.begin());

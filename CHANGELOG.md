@@ -13,7 +13,7 @@
 ### Changed
 
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
-- Replaced application OpenMP with a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`). Building spring2 no longer requires libomp; vendored libbsc/libsais OpenMP remains off by default. The former ClangCL `omp_set_num_threads(1)` dictionary workaround and MSVC ARM64 OpenMP-off default are obsolete.
+- Application parallelism now uses a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`); vendored libbsc/libsais use serial implementations. Removed obsolete runtime configuration, compatibility aliases, and sanitizer suppressions.
 - Short-read `-t > 1` reorder/encode again uses a shared mutable dictionary (strided seeds, any thread may claim/remove any remaining read) for match density and speed; `-t 1` stays bit-identical. Multi-thread archive bytes may vary across runs due to lock timing; decompressed `-u` output stays consistent.
 - Portable x86 builds now target SSE4.2 + POPCNT; reorder/encode Hamming uses limb XOR + hardware popcount (`hamming_bitset.h`, AVX2 limb XOR when built with AVX2) with early-accept scoring.
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
@@ -33,13 +33,13 @@
 - Decompress again warns (does not fail) when lossless channels lack stored digests; `--audit` remains the hard gate.
 - Hardened CLI parsing and Windows process setup: reject removed `--qmod qvz` and multiple compress outputs up front, cap/dedupe common flags, fix path/`--strip` edge cases, UTF-8 argv, signals, and VERSIONINFO/`NOMINMAX` footguns.
 - Hardened workflow fail-closed behavior (temps, levels, grouped gzip/`cp.bin`, I1/I2 pairing, preview lane metadata) and disk-path thread-cap fallback when RAM budget is unknown.
-- Hardened preprocess/encode DNA paths: reject invalid/lowercase bases, wrapped FASTA/`@` sniff edge cases, empty quality indexing in pairing-only FASTA, OpenMP worker exceptions, contig/order/pack bugs, and disk-merge partial writes.
+- Hardened preprocess/encode DNA paths: reject invalid/lowercase bases, wrapped FASTA/`@` sniff edge cases, empty quality indexing in pairing-only FASTA, worker exceptions, contig/order/pack bugs, and disk-merge partial writes.
 - Hardened reorder/MPHF: table widths and ACGTN validation, spill/order-map bounds, ultra-short dict windows, last-bucket/`remove` correctness, and 32-bit `finalize_bucket_offsets` overflow under high thread counts.
 - Hardened decompress/reader against corrupt or truncated streams (noise tables, trailing bytes, PE parity, `memory_cursor`, ID blocks, empty mates, legacy packed holes) and surface disk-full write failures instead of silently truncating FASTQ.
 - Hardened shared I/O: gzip/BGZF/tar extract, reverse-complement on lowercase/high-bit bytes, and `sha256_file` failing closed on mid-stream read errors.
 - Hardened assay detect/strip: grouped R3/I2 sampling, SE bisulfite ratios, poly-A false depletion, empty-read strip guards, deferred ATAC latch padding, and R3 CB/UMI counting.
-- Fixed multi-thread compress (`-t > 1`) crashing in libbsc/libsais OpenMP; inner libbsc OpenMP is off by default while app OpenMP stays on.
-- Fixed build/release footguns that affect shipped binaries: OpenMP DLL bundling with static libgcc/libstdc++, MSVC ARM64 keeping app OpenMP, BMI2 libdeflate, WinLibs POSIX (not MCF) on Windows GCC, and release packaging pins/`-rc` tags.
+- Fixed multi-thread compress (`-t > 1`) crashing in libbsc/libsais by using serial vendored implementations while keeping application parallelism.
+- Fixed build/release footguns that affect shipped binaries: static libgcc/libstdc++ bundling, MSVC ARM64 application parallelism, BMI2 libdeflate, WinLibs POSIX (not MCF) on Windows GCC, and release packaging pins/`-rc` tags.
 
 ## V1.4.0
 

@@ -7,6 +7,7 @@
 #include "assay_rna.h"
 #include "assay_sc_atac.h"
 #include "assay_sc_rna.h"
+#include "bounded_access.h"
 #include "decompress_archive_io.h"
 #include "dna_utils.h"
 #include "io_utils.h"
@@ -14,30 +15,20 @@
 #include "parse_utils.h"
 #include "progress.h"
 #include "thread_pool.h"
-#ifndef _WIN32
-#include "raii.h"
-#endif
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <fstream>
 #include <iostream>
-#include <utility>
-#ifndef _WIN32
-#include <fcntl.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#include "bounded_access.h"
-#include <array>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace spring {

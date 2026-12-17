@@ -1,5 +1,5 @@
 // Shared std::jthread work queue and static-schedule parallel_for used for
-// application parallelism (replaces OpenMP parallel fors).
+// application parallelism.
 
 #ifndef SPRING_THREAD_POOL_H_
 #define SPRING_THREAD_POOL_H_

@@ -50,7 +50,7 @@
 #define ARCH_ARM32
 #endif
 #else
-#if defined(__x86_64__)
+#ifdef __x86_64__
 #define ARCH_X86_64
 #elif defined(__i386__)
 #define ARCH_X86_32
@@ -987,6 +987,8 @@ struct cpuid_registers {
   u32 edx;
 };
 
+// CPUID's architectural inputs are the leaf and subleaf.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static inline void cpuid(u32 leaf, u32 subleaf, struct cpuid_registers *regs) {
 #ifdef _MSC_VER
   int result[4];
@@ -997,6 +999,7 @@ static inline void cpuid(u32 leaf, u32 subleaf, struct cpuid_registers *regs) {
   regs->ecx = result[2];
   regs->edx = result[3];
 #else
+  // NOLINTNEXTLINE(hicpp-no-assembler)
   __asm__ volatile("cpuid"
                    : "=a"(regs->eax), "=b"(regs->ebx), "=c"(regs->ecx),
                      "=d"(regs->edx)
@@ -1008,9 +1011,10 @@ static inline u64 read_xcr(u32 index) {
 #ifdef _MSC_VER
   return _xgetbv(index);
 #else
-  u32 edx;
-  u32 eax;
+  u32 edx = 0;
+  u32 eax = 0;
 
+  // NOLINTNEXTLINE(hicpp-no-assembler)
   __asm__ volatile(".byte 0x0f, 0x01, 0xd0"
                    : "=d"(edx), "=a"(eax)
                    : "c"(index));
@@ -1336,7 +1340,9 @@ typedef s16 mf_pos_t;
 
 #define MATCHFINDER_INITVAL ((mf_pos_t) - MATCHFINDER_WINDOW_SIZE)
 
-enum { MATCHFINDER_MEM_ALIGNMENT = 32 };
+/* MSVC requires a literal macro expansion in __declspec(align(...)). */
+// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
+#define MATCHFINDER_MEM_ALIGNMENT 32
 
 enum { MATCHFINDER_SIZE_ALIGNMENT = 1024 };
 

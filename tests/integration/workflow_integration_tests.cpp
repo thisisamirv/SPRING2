@@ -389,7 +389,7 @@ TEST_CASE(
 // Reorder stage logging
 //
 // Three checks added for V1.3.4:
-//   1. The INFO logs that bracket the OMP parallel region ("Reordering reads"
+//   1. The INFO logs that bracket the parallel region ("Reordering reads"
 //      and "Reorder pass time:") appear in verbose output — proving the log
 //      infrastructure is not silent.
 //   2. The maxshift-cap INFO log fires for reads longer than 100 bp.
@@ -411,7 +411,7 @@ TEST_CASE("Reorder stage info logs appear in verbose compression") {
   REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
-  // "Reordering reads" fires before the OMP region; "Reorder pass time:"
+  // "Reordering reads" fires before the parallel region; "Reorder pass time:"
   // fires after it.  Both must appear to prove the log path is active.
   CHECK(log_contents.find("Reordering reads") != std::string::npos);
   CHECK(log_contents.find("Reorder pass time:") != std::string::npos);

@@ -27,10 +27,6 @@ if exist "%BUILD_PREFIX%\Library\bin\nasm.exe" (
   exit /b 1
 )
 
-rem Only add /openmp:llvm when CXXFLAGS does not already mention openmp.
-echo;%CXXFLAGS%; | find /I "openmp" >nul
-if errorlevel 1 set "CXXFLAGS=%CXXFLAGS% /openmp:llvm"
-
 cmake -S . -B build-conda -G Ninja ^
 %CMAKE_ARGS% ^
 -DCMAKE_BUILD_TYPE=Release ^

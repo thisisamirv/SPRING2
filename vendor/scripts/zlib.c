@@ -40,6 +40,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #ifndef local
 #define local static
@@ -2598,6 +2601,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #if defined(_MSC_VER) && !defined(__BORLANDC__)
 #define LSEEK _lseeki64
 #else
+// Libc exposes this large-file feature macro through unistd.h.
+// NOLINTNEXTLINE(misc-include-cleaner)
 #if defined(_LARGEFILE64_SOURCE) && _LFS64_LARGEFILE - 0
 #define LSEEK lseek64
 #else
@@ -2688,6 +2693,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     z_off64_t ret = 0;
 
     ret = gzoffset64(file);
+    // Required when z_off_t is narrower than z_off64_t.
+    // NOLINTNEXTLINE(readability-redundant-casting)
     return ret == (z_off_t)ret ? (z_off_t)ret : -1;
   }
 

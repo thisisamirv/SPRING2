@@ -69,7 +69,8 @@ Unused sorter/coder selection, inert feature arguments, adaptive QLFC mixers, cu
 
 [libsais.c](scripts/libsais.c) and [libsais.h](scripts/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
 
-Both libraries run without OpenMP. OpenMP code has been removed; the former `SPRING_DISABLE_LIBBSC_OPENMP=OFF` configuration is no longer supported.
+Both libraries use serial implementations; retained internal libsais helpers
+use the `_serial` suffix.
 
 ### pthash, bits, and xxHash
 

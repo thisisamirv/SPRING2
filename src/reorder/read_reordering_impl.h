@@ -444,17 +444,15 @@ inline void clear_remaining_read(uint8_t *remaining_reads,
 // clears remaining_reads for the first accepting candidate (historical
 // try_lock path when mutate_dict). If claim is false, only peeks remaining.
 template <size_t bitset_size>
-bool search_match(const std::bitset<bitset_size> &ref,
-                  std::bitset<bitset_size> *index_masks, OmpLock *dict_locks,
-                  OmpLock *read_locks, std::bitset<bitset_size> **length_masks,
-                  uint16_t *read_lengths, uint8_t *remaining_reads,
-                  std::bitset<bitset_size> *reads, bbhashdict *dict,
-                  uint32_t &matched_read_id, const bool use_reverse_match,
-                  const int shift, const int &ref_len,
-                  const reorder_global<bitset_size> &rg,
-                  const uint32_t ref_read_id, const int owner_tid,
-                  const int num_thr, const bool mutate_dict,
-                  const bool claim = true) {
+bool search_match(
+    const std::bitset<bitset_size> &ref, std::bitset<bitset_size> *index_masks,
+    SpringMutex *dict_locks, SpringMutex *read_locks,
+    std::bitset<bitset_size> **length_masks, uint16_t *read_lengths,
+    uint8_t *remaining_reads, std::bitset<bitset_size> *reads, bbhashdict *dict,
+    uint32_t &matched_read_id, const bool use_reverse_match, const int shift,
+    const int &ref_len, const reorder_global<bitset_size> &rg,
+    const uint32_t ref_read_id, const int owner_tid, const int num_thr,
+    const bool mutate_dict, const bool claim = true) {
   static const unsigned int thresh = THRESH_REORDER;
   const int maxsearch = MAX_SEARCH_REORDER;
   const char ref_depleted = rg.depleted_base_for_read(ref_read_id);
@@ -597,15 +595,15 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              uint16_t *read_lengths, const reorder_global<bitset_size> &rg,
              reorder_encoder_artifact &artifact) {
   const int num_thr = std::max(1, rg.num_thr);
-  // Shared mutable dictionary (Spring v1 / historical OpenMP): any thread may
+  // Shared mutable dictionary: any thread may
   // claim any remaining read and remove it from buckets. Strided seeds keep
   // parallelism; try_lock races mean -t > 1 archives are not bit-identical
   // across runs. -t 1 has no races and stays bit-identical.
   const bool mutate_dict = true;
   const uint32_t num_locks = NUM_LOCKS_REORDER;
-  std::vector<OmpLock> dict_locks(mutate_dict ? num_locks : 0);
-  std::vector<OmpLock> read_locks(mutate_dict ? num_locks : 0);
-  std::vector<OmpLock> remaining_read_lock(mutate_dict ? num_locks : 0);
+  std::vector<SpringMutex> dict_locks(mutate_dict ? num_locks : 0);
+  std::vector<SpringMutex> read_locks(mutate_dict ? num_locks : 0);
+  std::vector<SpringMutex> remaining_read_lock(mutate_dict ? num_locks : 0);
   std::vector<std::vector<std::bitset<bitset_size>>> length_masks;
   length_masks.assign(static_cast<size_t>(rg.max_readlen),
                       std::vector<std::bitset<bitset_size>>(rg.max_readlen));

@@ -71,6 +71,33 @@ jobs:
           path: out/bin/spring2
           if-no-files-found: error
 
+  prepare_inputs:
+    name: Prepare shared benchmark inputs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download comparison inputs once
+        env:
+          PYTHONPATH: tests/bench
+        run: |
+          python3 -c "from bench_suite import ensure_inputs; ensure_inputs()"
+
+      - name: Upload shared comparison inputs
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-inputs
+          path: |
+            tests/fixtures/input/HG001.novaseq.wes_idt.50x.R1.fastq.gz
+            tests/fixtures/input/HG001.novaseq.wes_idt.50x.R2.fastq.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
   quick:
     name: quick
     needs: build
@@ -97,7 +124,9 @@ jobs:
 
   bench_memory:
     name: bench_memory
-    needs: build
+    needs:
+      - build
+      - prepare_inputs
     runs-on: ubuntu-latest
 
     steps:
@@ -111,6 +140,12 @@ jobs:
         with:
           name: spring2-linux
           path: out/bin
+
+      - name: Copy shared benchmark inputs to this runner
+        uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: tests/fixtures/input
 
       - name: Run memory-path benchmark
         env:
@@ -128,7 +163,9 @@ jobs:
 
   bench_disk:
     name: bench_disk
-    needs: build
+    needs:
+      - build
+      - prepare_inputs
     runs-on: ubuntu-latest
 
     steps:
@@ -142,6 +179,12 @@ jobs:
         with:
           name: spring2-linux
           path: out/bin
+
+      - name: Copy shared benchmark inputs to this runner
+        uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: tests/fixtures/input
 
       - name: Run disk-path benchmark
         env:
@@ -159,7 +202,9 @@ jobs:
 
   bench_legacy:
     name: bench_legacy
-    needs: build
+    needs:
+      - build
+      - prepare_inputs
     runs-on: ubuntu-latest
 
     steps:
@@ -173,6 +218,12 @@ jobs:
         with:
           name: spring2-linux
           path: out/bin
+
+      - name: Copy shared benchmark inputs to this runner
+        uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: tests/fixtures/input
 
       - name: Install mamba
         uses: conda-incubator/setup-miniconda@v4

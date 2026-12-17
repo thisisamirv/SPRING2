@@ -136,10 +136,19 @@ def clang_tidy_args_for_file(
 ) -> list[str]:
     """Add exclusions for policy checks that are not maintained in vendor code."""
 
+    # This check recommends reinterpret_cast, which is not available in C.
+    language_exclusions = (
+        ",-bugprone-casting-through-void" if file_path.suffix.lower() == ".c" else ""
+    )
     try:
         file_path.relative_to(ROOT_DIR / "vendor")
     except ValueError:
-        return common_args
+        return [
+            f"{argument}{language_exclusions}"
+            if argument.startswith("-checks=")
+            else argument
+            for argument in common_args
+        ]
 
     relative_path = file_path.relative_to(ROOT_DIR).as_posix()
     file_exclusions = "".join(
@@ -147,7 +156,7 @@ def clang_tidy_args_for_file(
     )
     return [
         (
-            f"-checks={TIDY_CHECKS}{vendor_exclusions}{file_exclusions}"
+            f"-checks={TIDY_CHECKS}{vendor_exclusions}{file_exclusions}{language_exclusions}"
             if argument.startswith("-checks=")
             else argument
         )
@@ -594,8 +603,8 @@ def build_clang_tidy_common_args() -> list[str]:
         for include_dir in system_includes:
             args.extend(
                 [
-                    "--extra-arg-before=-isystem",
-                    f"--extra-arg-before={include_dir}",
+                    "--extra-arg=-isystem",
+                    f"--extra-arg={include_dir}",
                 ]
             )
         # MSYS2 CLANG64 uses libc++ whose headers live under clang64/include/c++/v1/.
@@ -723,9 +732,7 @@ def build_clang_tidy_common_args() -> list[str]:
             ]
         )
     for include_dir in discover_linux_system_include_dirs():
-        args.extend(
-            ["--extra-arg-before=-isystem", f"--extra-arg-before={include_dir}"]
-        )
+        args.extend(["--extra-arg=-isystem", f"--extra-arg={include_dir}"])
     return args
 
 

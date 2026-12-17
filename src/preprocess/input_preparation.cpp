@@ -1359,8 +1359,6 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
   }
   std::vector<std::unordered_map<std::string, std::string>>
       thread_archive_members(static_cast<size_t>(cp.encoding.num_thr));
-  // ClangCL/libomp workers can get garbage shared std::vector captures;
-  // index via hoisted .data() pointers instead.
   auto *const paired_id_match_array_data = paired_id_match_array.data();
   const auto paired_match_count = paired_id_match_array.size();
   auto *const thread_archive_members_data = thread_archive_members.data();

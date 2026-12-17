@@ -267,8 +267,6 @@ inline void count_bucket_sizes(bbhashdict &dictionary,
                                const int dict_index) {
   bbhashdict *local_dictionary = &dictionary;
   const std::vector<uint64_t> *local_hash_values = &hash_values;
-  // Atomic must target a scalar lvalue: unique_ptr::operator[] is a function
-  // call and is not valid/reliable under ClangCL/libomp (heap corruption).
   uint32_t *const startpos_raw = dictionary.startpos.get();
   parallel_for(
       0, static_cast<int64_t>(local_hash_values->size()),
@@ -305,8 +303,7 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   // Prefix-sum counts at startpos[1..numkeys] into cumulative ends. Must
   // include startpos[numkeys] so bucket_starts[numkeys] (used to sort the last
   // bucket) is the total dict_numreads, not the raw last-bucket count.
-  // Serial on purpose: a parallel prefix over numkeys is not worthwhile, and
-  // ClangCL/libomp has flaked on the prior blocked parallel scan in unit tests.
+  // Serial on purpose: a parallel prefix over numkeys is not worthwhile.
   const uint32_t scan_length = local_dictionary->numkeys;
   uint32_t running_sum = 0;
   for (uint32_t key_index = 1; key_index <= scan_length; ++key_index) {
@@ -377,7 +374,6 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
         ", actual_bytes=" + std::to_string(usable_count));
   }
 
-  // Hoist before OpenMP: ClangCL/libomp can pass a garbage shared std::vector.
   auto *const bucket_starts_data = bucket_starts.data();
   parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
                [&](int64_t bucket_index) {

@@ -32,7 +32,7 @@ Please see the file LICENSE for full copyright information.
 #include <vcruntime.h>
 #endif
 
-/* SPRING2: serial BWT/unbwt only; SA/GSA/int/ctx and OpenMP paths removed. */
+/* SPRING2: serial BWT/unbwt only; unused SA/GSA/int/ctx paths removed. */
 #include "libsais.h"
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
@@ -339,15 +339,15 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
   sa_sint_t length = gather.length;
   fast_sint_t suffix_cursor = gather.suffix_cursor;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
-  if (omp_block_size > 0) {
+  if (serial_block_size > 0) {
     const fast_sint_t prefetch_distance = 256;
 
     fast_sint_t index = 0;
-    fast_sint_t other_index = omp_block_start + omp_block_size;
-    fast_sint_t c0 = text[omp_block_start + omp_block_size - 1];
+    fast_sint_t other_index = serial_block_start + serial_block_size;
+    fast_sint_t c0 = text[serial_block_start + serial_block_size - 1];
     fast_sint_t c1 = -1;
 
     while (other_index < length && (c1 = text[other_index]) == c0) {
@@ -357,8 +357,8 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
     fast_uint_t f0 = c0 >= c1;
     fast_uint_t f1 = 0;
 
-    for (index = omp_block_start + omp_block_size - 2,
-        other_index = omp_block_start + 3;
+    for (index = serial_block_start + serial_block_size - 2,
+        other_index = serial_block_start + 3;
          index >= other_index; index -= 4) {
       libsais_prefetchr(&text[index - prefetch_distance]);
 
@@ -393,7 +393,7 @@ static void libsais_gather_lms_suffixes_8u(const uint8_t *RESTRICT text,
   }
 }
 
-static void libsais_gather_lms_suffixes_8u_omp(
+static void libsais_gather_lms_suffixes_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_PARALLEL_RANGE parallel_range,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -560,14 +560,14 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
 
 static sa_sint_t libsais_count_and_gather_lms_suffixes_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
-    sa_sint_t *RESTRICT buckets, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT buckets, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, (size_t)4 * ALPHABET_SIZE * sizeof(sa_sint_t));
 
-  fast_sint_t suffix_position = omp_block_start + omp_block_size - 1;
+  fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
 
-  if (omp_block_size > 0) {
+  if (serial_block_size > 0) {
     const fast_sint_t prefetch_distance = 256;
 
     fast_sint_t index = 0;
@@ -582,7 +582,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u(
     fast_uint_t f0 = c0 >= c1;
     fast_uint_t f1 = 0;
 
-    for (index = suffix_position - 1, other_index = omp_block_start + 3;
+    for (index = suffix_position - 1, other_index = serial_block_start + 3;
          index >= other_index; index -= 4) {
       libsais_prefetchr(&text[index - prefetch_distance]);
 
@@ -628,10 +628,11 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u(
     buckets[BUCKETS_INDEX4((fast_uint_t)c0, f0 + f0 + f1)]++;
   }
 
-  return (sa_sint_t)(omp_block_start + omp_block_size - 1 - suffix_position);
+  return (sa_sint_t)(serial_block_start + serial_block_size - 1 -
+                     suffix_position);
 }
 
-static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_omp(
+static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -644,16 +645,16 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u_omp(
 static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 4 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
-  fast_sint_t suffix_position = omp_block_start + omp_block_size - 1;
+  fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
 
-  if (omp_block_size > 0) {
+  if (serial_block_size > 0) {
     const fast_sint_t prefetch_distance = 64;
 
     fast_sint_t index = 0;
@@ -669,7 +670,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k(
     fast_uint_t f1 = 0;
 
     for (index = suffix_position - 1,
-        other_index = omp_block_start + prefetch_distance + 3;
+        other_index = serial_block_start + prefetch_distance + 3;
          index >= other_index; index -= 4) {
       libsais_prefetchr(&text[index - (2 * prefetch_distance)]);
 
@@ -725,22 +726,23 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k(
     buckets[BUCKETS_INDEX4((fast_uint_t)c0, f0 + f0 + f1)]++;
   }
 
-  return (sa_sint_t)(omp_block_start + omp_block_size - 1 - suffix_position);
+  return (sa_sint_t)(serial_block_start + serial_block_size - 1 -
+                     suffix_position);
 }
 
 static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
-  fast_sint_t suffix_position = omp_block_start + omp_block_size - 1;
+  fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
 
-  if (omp_block_size > 0) {
+  if (serial_block_size > 0) {
     const fast_sint_t prefetch_distance = 64;
 
     fast_sint_t index = 0;
@@ -756,7 +758,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k(
     fast_uint_t f1 = 0;
 
     for (index = suffix_position - 1,
-        other_index = omp_block_start + prefetch_distance + 3;
+        other_index = serial_block_start + prefetch_distance + 3;
          index >= other_index; index -= 4) {
       libsais_prefetchr(&text[index - (2 * prefetch_distance)]);
 
@@ -812,22 +814,23 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k(
     buckets[BUCKETS_INDEX2((fast_uint_t)c0, (f1 & ~f0))]++;
   }
 
-  return (sa_sint_t)(omp_block_start + omp_block_size - 1 - suffix_position);
+  return (sa_sint_t)(serial_block_start + serial_block_size - 1 -
+                     suffix_position);
 }
 
 static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
-  fast_sint_t suffix_position = omp_block_start + omp_block_size - 1;
+  fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
 
-  if (omp_block_size > 0) {
+  if (serial_block_size > 0) {
     const fast_sint_t prefetch_distance = 64;
 
     fast_sint_t index = 0;
@@ -843,7 +846,7 @@ static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
     fast_uint_t f1 = 0;
 
     for (index = suffix_position - 1,
-        other_index = omp_block_start + prefetch_distance + 3;
+        other_index = serial_block_start + prefetch_distance + 3;
          index >= other_index; index -= 4) {
       libsais_prefetchr(&text[index - (2 * prefetch_distance)]);
 
@@ -905,10 +908,11 @@ static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
     buckets[BUCKETS_INDEX2((fast_uint_t)c0, (f1 & ~f0))]++;
   }
 
-  return (sa_sint_t)(omp_block_start + omp_block_size - 1 - suffix_position);
+  return (sa_sint_t)(serial_block_start + serial_block_size - 1 -
+                     suffix_position);
 }
 
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
+static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_nofs_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   UNUSED(threads);
@@ -921,7 +925,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
       buckets, 0, length);
 }
 
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
+static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_nofs_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   UNUSED(threads);
@@ -935,7 +939,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
 }
 
 static sa_sint_t
-libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
+libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   UNUSED(threads);
@@ -948,7 +952,7 @@ libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
       buckets, 0, length);
 }
 
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_omp(
+static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     LIBSAIS_PARALLEL_BUCKETS parallel_buckets,
@@ -961,14 +965,14 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k_omp(
   UNUSED(local_buckets);
   UNUSED(thread_state);
   {
-    suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_nofs_omp(
+    suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_nofs_serial(
         text, SA, length, alphabet_size, buckets, threads);
   }
 
   return suffix_count;
 }
 
-static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_omp(
+static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     LIBSAIS_PARALLEL_BUCKETS parallel_buckets,
@@ -981,14 +985,14 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k_omp(
   UNUSED(local_buckets);
   UNUSED(thread_state);
   {
-    suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_nofs_omp(
+    suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_nofs_serial(
         text, SA, length, alphabet_size, buckets, threads);
   }
 
   return suffix_count;
 }
 
-static void libsais_count_and_gather_compacted_lms_suffixes_32s_2k_omp(
+static void libsais_count_and_gather_compacted_lms_suffixes_32s_2k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     LIBSAIS_PARALLEL_BUCKETS parallel_buckets,
@@ -999,7 +1003,7 @@ static void libsais_count_and_gather_compacted_lms_suffixes_32s_2k_omp(
   UNUSED(local_buckets);
   UNUSED(thread_state);
   {
-    libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_omp(
+    libsais_count_and_gather_compacted_lms_suffixes_32s_2k_nofs_serial(
         text, SA, length, alphabet_size, buckets, threads);
   }
 }
@@ -1284,14 +1288,14 @@ static void libsais_initialize_buckets_for_radix_and_partial_sorting_32s_4k(
 
 static void libsais_radix_sort_lms_suffixes_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 3;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + prefetch_distance + 3;
        index >= other_index; index -= 4) {
     libsais_prefetchr(&SA[index - (2 * prefetch_distance)]);
 
@@ -1317,7 +1321,7 @@ static void libsais_radix_sort_lms_suffixes_8u(
   }
 }
 
-static void libsais_radix_sort_lms_suffixes_8u_omp(
+static void libsais_radix_sort_lms_suffixes_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -1331,14 +1335,14 @@ static void libsais_radix_sort_lms_suffixes_8u_omp(
 
 static void libsais_radix_sort_lms_suffixes_32s_6k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 3;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 3;
        index >= other_index; index -= 4) {
     libsais_prefetchr(&SA[index - (3 * prefetch_distance)]);
 
@@ -1375,14 +1379,14 @@ static void libsais_radix_sort_lms_suffixes_32s_6k(
 
 static void libsais_radix_sort_lms_suffixes_32s_2k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 3;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 3;
        index >= other_index; index -= 4) {
     libsais_prefetchr(&SA[index - (3 * prefetch_distance)]);
 
@@ -1418,7 +1422,7 @@ static void libsais_radix_sort_lms_suffixes_32s_2k(
   }
 }
 
-static void libsais_radix_sort_lms_suffixes_32s_6k_omp(
+static void libsais_radix_sort_lms_suffixes_32s_6k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t *RESTRICT induction_bucket,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -1432,7 +1436,7 @@ static void libsais_radix_sort_lms_suffixes_32s_6k_omp(
   UNUSED(thread_state);
 }
 
-static void libsais_radix_sort_lms_suffixes_32s_2k_omp(
+static void libsais_radix_sort_lms_suffixes_32s_2k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t *RESTRICT induction_bucket,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -1517,13 +1521,14 @@ libsais_radix_sort_lms_suffixes_32s_1k(const sa_sint_t *RESTRICT text,
 
 static void libsais_radix_sort_set_markers_32s_6k(
     sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 3;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 3;
        index < other_index; index += 4) {
     libsais_prefetchr(&induction_bucket[index + (2 * prefetch_distance)]);
 
@@ -1550,13 +1555,14 @@ static void libsais_radix_sort_set_markers_32s_6k(
 
 static void libsais_radix_sort_set_markers_32s_4k(
     sa_sint_t *RESTRICT SA, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 3;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 3;
        index < other_index; index += 4) {
     libsais_prefetchr(
         &induction_bucket[BUCKETS_INDEX2(index + (2 * prefetch_distance), 0)]);
@@ -1590,31 +1596,31 @@ static void libsais_radix_sort_set_markers_32s_4k(
   }
 }
 
-static void libsais_radix_sort_set_markers_32s_6k_omp(
+static void libsais_radix_sort_set_markers_32s_6k_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t alphabet_size,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads) {
   {
     UNUSED(threads);
 
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = (fast_sint_t)alphabet_size - 1;
+    fast_sint_t serial_block_start = 0;
+    fast_sint_t serial_block_size = (fast_sint_t)alphabet_size - 1;
 
-    libsais_radix_sort_set_markers_32s_6k(SA, induction_bucket, omp_block_start,
-                                          omp_block_size);
+    libsais_radix_sort_set_markers_32s_6k(
+        SA, induction_bucket, serial_block_start, serial_block_size);
   }
 }
 
-static void libsais_radix_sort_set_markers_32s_4k_omp(
+static void libsais_radix_sort_set_markers_32s_4k_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t alphabet_size,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads) {
   {
     UNUSED(threads);
 
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = (fast_sint_t)alphabet_size - 1;
+    fast_sint_t serial_block_start = 0;
+    fast_sint_t serial_block_size = (fast_sint_t)alphabet_size - 1;
 
-    libsais_radix_sort_set_markers_32s_4k(SA, induction_bucket, omp_block_start,
-                                          omp_block_size);
+    libsais_radix_sort_set_markers_32s_4k(
+        SA, induction_bucket, serial_block_start, serial_block_size);
   }
 }
 
@@ -1708,8 +1714,8 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u(
   sa_sint_t *RESTRICT SA = sort_buffers.SA;
   sa_sint_t *RESTRICT buckets = sort_buffers.buckets;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -1718,8 +1724,9 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u(
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 1;
        index < other_index; index += 2) {
     libsais_prefetchr(&SA[index + (2 * prefetch_distance)]);
 
@@ -1772,7 +1779,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u(
   return group_number;
 }
 
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_omp(
+static sa_sint_t libsais_partial_sorting_scan_left_to_right_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
     sa_sint_t left_suffixes_count, LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -1816,15 +1823,16 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t *RESTRICT buckets, sa_sint_t group_number,
     LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start, other_index = omp_block_start + omp_block_size -
-                                              (2 * prefetch_distance) - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - (2 * prefetch_distance) - 1;
        index < other_index; index += 2) {
     libsais_prefetchr(&SA[index + (3 * prefetch_distance)]);
 
@@ -1889,8 +1897,8 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     sa_sint_t group_number, LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -1900,8 +1908,9 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k(
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start, other_index = omp_block_start + omp_block_size -
-                                              (2 * prefetch_distance) - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - (2 * prefetch_distance) - 1;
        index < other_index; index += 2) {
     libsais_prefetchw(&SA[index + (3 * prefetch_distance)]);
 
@@ -1994,14 +2003,15 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k(
 
 static void libsais_partial_sorting_scan_left_to_right_32s_1k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start, other_index = omp_block_start + omp_block_size -
-                                              (2 * prefetch_distance) - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - (2 * prefetch_distance) - 1;
        index < other_index; index += 2) {
     libsais_prefetchw(&SA[index + (3 * prefetch_distance)]);
 
@@ -2054,7 +2064,7 @@ static void libsais_partial_sorting_scan_left_to_right_32s_1k(
   }
 }
 
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_omp(
+static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, sa_sint_t left_suffixes_count,
     LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -2083,7 +2093,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_6k_omp(
   return group_number;
 }
 
-static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_omp(
+static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -2117,7 +2127,7 @@ static sa_sint_t libsais_partial_sorting_scan_left_to_right_32s_4k_omp(
   return group_number;
 }
 
-static void libsais_partial_sorting_scan_left_to_right_32s_1k_omp(
+static void libsais_partial_sorting_scan_left_to_right_32s_1k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -2133,7 +2143,7 @@ static void libsais_partial_sorting_scan_left_to_right_32s_1k_omp(
   UNUSED(thread_state);
 }
 
-static void libsais_partial_sorting_shift_markers_8u_omp(
+static void libsais_partial_sorting_shift_markers_8u_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, const sa_sint_t *RESTRICT buckets,
     sa_sint_t threads) {
   const fast_sint_t prefetch_distance = 64;
@@ -2186,7 +2196,7 @@ static void libsais_partial_sorting_shift_markers_8u_omp(
   }
 }
 
-static void libsais_partial_sorting_shift_markers_32s_6k_omp(
+static void libsais_partial_sorting_shift_markers_32s_6k_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t alphabet_size,
     const sa_sint_t *RESTRICT buckets, sa_sint_t threads) {
   const fast_sint_t prefetch_distance = 64;
@@ -2308,8 +2318,8 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u(
   sa_sint_t *RESTRICT SA = sort_buffers.SA;
   sa_sint_t *RESTRICT buckets = sort_buffers.buckets;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -2318,8 +2328,8 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u(
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + prefetch_distance + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchr(&SA[index - (2 * prefetch_distance)]);
 
@@ -2372,7 +2382,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_8u(
   return group_number;
 }
 
-static void libsais_partial_sorting_scan_right_to_left_8u_omp(
+static void libsais_partial_sorting_scan_right_to_left_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
     LIBSAIS_LMS_PARTITION partition, LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -2411,15 +2421,15 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t *RESTRICT buckets, sa_sint_t group_number,
     LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchr(&SA[index - (3 * prefetch_distance)]);
 
@@ -2484,8 +2494,8 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     sa_sint_t group_number, LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -2495,8 +2505,8 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k(
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchw(&SA[index - (3 * prefetch_distance)]);
 
@@ -2586,14 +2596,14 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k(
 
 static void libsais_partial_sorting_scan_right_to_left_32s_1k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchw(&SA[index - (3 * prefetch_distance)]);
 
@@ -2643,7 +2653,7 @@ static void libsais_partial_sorting_scan_right_to_left_32s_1k(
   }
 }
 
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_omp(
+static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, LIBSAIS_LMS_PARTITION partition,
     LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -2671,7 +2681,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_6k_omp(
   return group_number;
 }
 
-static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_omp(
+static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets,
     LIBSAIS_PARALLEL_GROUP parallel_group,
@@ -2693,7 +2703,7 @@ static sa_sint_t libsais_partial_sorting_scan_right_to_left_32s_4k_omp(
   return group_number;
 }
 
-static void libsais_partial_sorting_scan_right_to_left_32s_1k_omp(
+static void libsais_partial_sorting_scan_right_to_left_32s_1k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -2705,18 +2715,17 @@ static void libsais_partial_sorting_scan_right_to_left_32s_1k_omp(
   UNUSED(thread_state);
 }
 
-static fast_sint_t
-libsais_partial_sorting_gather_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
-                                                   fast_sint_t omp_block_start,
-                                                   fast_sint_t omp_block_size) {
+static fast_sint_t libsais_partial_sorting_gather_lms_suffixes_32s_4k(
+    sa_sint_t *RESTRICT SA, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   fast_sint_t span_length = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - 3,
-      span_length = omp_block_start;
+  for (index = serial_block_start,
+      other_index = serial_block_start + serial_block_size - 3,
+      span_length = serial_block_start;
        index < other_index; index += 4) {
     libsais_prefetchr(&SA[index + prefetch_distance]);
 
@@ -2749,18 +2758,17 @@ libsais_partial_sorting_gather_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
   return span_length;
 }
 
-static fast_sint_t
-libsais_partial_sorting_gather_lms_suffixes_32s_1k(sa_sint_t *RESTRICT SA,
-                                                   fast_sint_t omp_block_start,
-                                                   fast_sint_t omp_block_size) {
+static fast_sint_t libsais_partial_sorting_gather_lms_suffixes_32s_1k(
+    sa_sint_t *RESTRICT SA, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   fast_sint_t span_length = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - 3,
-      span_length = omp_block_start;
+  for (index = serial_block_start,
+      other_index = serial_block_start + serial_block_size - 3,
+      span_length = serial_block_start;
        index < other_index; index += 4) {
     libsais_prefetchr(&SA[index + prefetch_distance]);
 
@@ -2787,7 +2795,7 @@ libsais_partial_sorting_gather_lms_suffixes_32s_1k(sa_sint_t *RESTRICT SA,
   return span_length;
 }
 
-static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
+static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_serial(
     sa_sint_t *RESTRICT SA, LIBSAIS_PARALLEL_RANGE parallel_range,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   UNUSED(parallel_range.threads);
@@ -2796,7 +2804,7 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
                                                      parallel_range.length);
 }
 
-static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
+static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_serial(
     sa_sint_t *RESTRICT SA, LIBSAIS_PARALLEL_RANGE parallel_range,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   UNUSED(parallel_range.threads);
@@ -2805,7 +2813,7 @@ static void libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
                                                      parallel_range.length);
 }
 
-static void libsais_induce_partial_order_8u_omp(
+static void libsais_induce_partial_order_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
     sa_sint_t first_lms_suffix, sa_sint_t left_suffixes_count,
@@ -2817,7 +2825,7 @@ static void libsais_induce_partial_order_8u_omp(
   memset(&buckets[(size_t)2 * ALPHABET_SIZE], 0,
          (size_t)2 * ALPHABET_SIZE * sizeof(sa_sint_t));
 
-  sa_sint_t group_number = libsais_partial_sorting_scan_left_to_right_8u_omp(
+  sa_sint_t group_number = libsais_partial_sorting_scan_left_to_right_8u_serial(
       text, SA,
       (LIBSAIS_TEXT_GEOMETRY){
           .length = length,
@@ -2829,9 +2837,9 @@ static void libsais_induce_partial_order_8u_omp(
           .threads = threads,
       },
       thread_state);
-  libsais_partial_sorting_shift_markers_8u_omp(SA, length, buckets, threads);
+  libsais_partial_sorting_shift_markers_8u_serial(SA, length, buckets, threads);
 
-  libsais_partial_sorting_scan_right_to_left_8u_omp(
+  libsais_partial_sorting_scan_right_to_left_8u_serial(
       text, SA,
       (LIBSAIS_TEXT_GEOMETRY){
           .length = length,
@@ -2849,7 +2857,7 @@ static void libsais_induce_partial_order_8u_omp(
       thread_state);
 }
 
-static void libsais_induce_partial_order_32s_6k_omp(
+static void libsais_induce_partial_order_32s_6k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT buckets,
     sa_sint_t first_lms_suffix, sa_sint_t left_suffixes_count,
@@ -2858,17 +2866,17 @@ static void libsais_induce_partial_order_32s_6k_omp(
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   sa_sint_t group_number =
-      libsais_partial_sorting_scan_left_to_right_32s_6k_omp(
+      libsais_partial_sorting_scan_left_to_right_32s_6k_serial(
           text, SA, length, buckets, left_suffixes_count,
           (LIBSAIS_PARALLEL_GROUP){
               .group_number = 0,
               .threads = threads,
           },
           thread_state);
-  libsais_partial_sorting_shift_markers_32s_6k_omp(SA, alphabet_size, buckets,
-                                                   threads);
+  libsais_partial_sorting_shift_markers_32s_6k_serial(SA, alphabet_size,
+                                                      buckets, threads);
   libsais_partial_sorting_shift_buckets_32s_6k(alphabet_size, buckets);
-  libsais_partial_sorting_scan_right_to_left_32s_6k_omp(
+  libsais_partial_sorting_scan_right_to_left_32s_6k_serial(
       text, SA, length, buckets,
       (LIBSAIS_LMS_PARTITION){
           .first_lms_suffix = first_lms_suffix,
@@ -2881,7 +2889,7 @@ static void libsais_induce_partial_order_32s_6k_omp(
       thread_state);
 }
 
-static void libsais_induce_partial_order_32s_4k_omp(
+static void libsais_induce_partial_order_32s_4k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -2889,7 +2897,7 @@ static void libsais_induce_partial_order_32s_4k_omp(
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   sa_sint_t group_number =
-      libsais_partial_sorting_scan_left_to_right_32s_4k_omp(
+      libsais_partial_sorting_scan_left_to_right_32s_4k_serial(
           text, SA, length, alphabet_size, buckets,
           (LIBSAIS_PARALLEL_GROUP){
               .group_number = 0,
@@ -2897,14 +2905,14 @@ static void libsais_induce_partial_order_32s_4k_omp(
           },
           thread_state);
   libsais_partial_sorting_shift_markers_32s_4k(SA, length);
-  libsais_partial_sorting_scan_right_to_left_32s_4k_omp(
+  libsais_partial_sorting_scan_right_to_left_32s_4k_serial(
       text, SA, length, alphabet_size, buckets,
       (LIBSAIS_PARALLEL_GROUP){
           .group_number = group_number,
           .threads = threads,
       },
       thread_state);
-  libsais_partial_sorting_gather_lms_suffixes_32s_4k_omp(
+  libsais_partial_sorting_gather_lms_suffixes_32s_4k_serial(
       SA,
       (LIBSAIS_PARALLEL_RANGE){
           .length = length,
@@ -2913,17 +2921,17 @@ static void libsais_induce_partial_order_32s_4k_omp(
       thread_state);
 }
 
-static void libsais_induce_partial_order_32s_2k_omp(
+static void libsais_induce_partial_order_32s_2k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  libsais_partial_sorting_scan_left_to_right_32s_1k_omp(
+  libsais_partial_sorting_scan_left_to_right_32s_1k_serial(
       text, SA, length, &buckets[1 * (fast_sint_t)alphabet_size], threads,
       thread_state);
-  libsais_partial_sorting_scan_right_to_left_32s_1k_omp(
+  libsais_partial_sorting_scan_right_to_left_32s_1k_serial(
       text, SA, length, &buckets[0 * (fast_sint_t)alphabet_size], threads,
       thread_state);
-  libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
+  libsais_partial_sorting_gather_lms_suffixes_32s_1k_serial(
       SA,
       (LIBSAIS_PARALLEL_RANGE){
           .length = length,
@@ -2932,7 +2940,7 @@ static void libsais_induce_partial_order_32s_2k_omp(
       thread_state);
 }
 
-static void libsais_induce_partial_order_32s_1k_omp(
+static void libsais_induce_partial_order_32s_1k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -2943,7 +2951,7 @@ static void libsais_induce_partial_order_32s_1k_omp(
                              },
                              buckets);
   libsais_initialize_buckets_start_32s_1k(alphabet_size, buckets);
-  libsais_partial_sorting_scan_left_to_right_32s_1k_omp(
+  libsais_partial_sorting_scan_left_to_right_32s_1k_serial(
       text, SA, length, buckets, threads, thread_state);
 
   libsais_count_suffixes_32s(text,
@@ -2953,10 +2961,10 @@ static void libsais_induce_partial_order_32s_1k_omp(
                              },
                              buckets);
   libsais_initialize_buckets_end_32s_1k(alphabet_size, buckets);
-  libsais_partial_sorting_scan_right_to_left_32s_1k_omp(
+  libsais_partial_sorting_scan_right_to_left_32s_1k_serial(
       text, SA, length, buckets, threads, thread_state);
 
-  libsais_partial_sorting_gather_lms_suffixes_32s_1k_omp(
+  libsais_partial_sorting_gather_lms_suffixes_32s_1k_serial(
       SA,
       (LIBSAIS_PARALLEL_RANGE){
           .length = length,
@@ -2971,8 +2979,8 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u(sa_sint_t *RESTRICT SA,
   sa_sint_t suffix_count = naming.suffix_count;
   sa_sint_t name = naming.name;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -2980,8 +2988,9 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u(sa_sint_t *RESTRICT SA,
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 3;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 3;
        index < other_index; index += 4) {
     libsais_prefetchr(&SA[index + (2 * prefetch_distance)]);
 
@@ -3028,7 +3037,7 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u(sa_sint_t *RESTRICT SA,
 
 static fast_sint_t libsais_gather_marked_lms_suffixes(
     sa_sint_t *RESTRICT SA, LIBSAIS_MARKED_RANGE marked,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   sa_sint_t suffix_count = marked.suffix_count;
   fast_sint_t span_length = marked.span_length;
 
@@ -3038,8 +3047,9 @@ static fast_sint_t libsais_gather_marked_lms_suffixes(
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = (fast_sint_t)suffix_count + omp_block_start + omp_block_size - 1,
-      other_index = (fast_sint_t)suffix_count + omp_block_start + 3;
+  for (index = (fast_sint_t)suffix_count + serial_block_start +
+               serial_block_size - 1,
+      other_index = (fast_sint_t)suffix_count + serial_block_start + 3;
        index >= other_index; index -= 4) {
     libsais_prefetchr(&SA[index - prefetch_distance]);
 
@@ -3068,7 +3078,7 @@ static fast_sint_t libsais_gather_marked_lms_suffixes(
   return span_length;
 }
 
-static sa_sint_t libsais_renumber_lms_suffixes_8u_omp(
+static sa_sint_t libsais_renumber_lms_suffixes_8u_serial(
     sa_sint_t *RESTRICT SA, LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
@@ -3085,7 +3095,7 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u_omp(
                                           });
 }
 
-static void libsais_gather_marked_lms_suffixes_omp(
+static void libsais_gather_marked_lms_suffixes_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     LIBSAIS_PARALLEL_WORKSPACE parallel_workspace,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -3101,7 +3111,7 @@ static void libsais_gather_marked_lms_suffixes_omp(
       0, (fast_sint_t)((fast_uint_t)length >> 1U));
 }
 
-static sa_sint_t libsais_renumber_and_gather_lms_suffixes_omp(
+static sa_sint_t libsais_renumber_and_gather_lms_suffixes_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     sa_sint_t fs, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -3109,19 +3119,19 @@ static sa_sint_t libsais_renumber_and_gather_lms_suffixes_omp(
   memset(&SA[suffix_count], 0, ((size_t)length >> 1U) * sizeof(sa_sint_t));
 
   sa_sint_t name =
-      libsais_renumber_lms_suffixes_8u_omp(SA,
-                                           (LIBSAIS_PARALLEL_SUFFIXES){
-                                               .suffix_count = suffix_count,
-                                               .threads = threads,
-                                           },
-                                           thread_state);
+      libsais_renumber_lms_suffixes_8u_serial(SA,
+                                              (LIBSAIS_PARALLEL_SUFFIXES){
+                                                  .suffix_count = suffix_count,
+                                                  .threads = threads,
+                                              },
+                                              thread_state);
   if (name < suffix_count) {
-    libsais_gather_marked_lms_suffixes_omp(SA, length, suffix_count,
-                                           (LIBSAIS_PARALLEL_WORKSPACE){
-                                               .fs = fs,
-                                               .threads = threads,
-                                           },
-                                           thread_state);
+    libsais_gather_marked_lms_suffixes_serial(SA, length, suffix_count,
+                                              (LIBSAIS_PARALLEL_WORKSPACE){
+                                                  .fs = fs,
+                                                  .threads = threads,
+                                              },
+                                              thread_state);
   } else {
     fast_sint_t index = 0;
     for (index = 0; index < suffix_count; index += 1) {
@@ -3139,8 +3149,8 @@ libsais_renumber_distinct_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
   sa_sint_t suffix_count = naming.suffix_count;
   sa_sint_t name = naming.name;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -3152,8 +3162,9 @@ libsais_renumber_distinct_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
   sa_sint_t p1 = 0;
   sa_sint_t p2 = 0;
   sa_sint_t p3 = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 3;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 3;
        index < other_index; index += 4) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -3199,10 +3210,9 @@ libsais_renumber_distinct_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
   return name;
 }
 
-static void libsais_mark_distinct_lms_suffixes_32s(sa_sint_t *RESTRICT SA,
-                                                   sa_sint_t suffix_count,
-                                                   fast_sint_t omp_block_start,
-                                                   fast_sint_t omp_block_size) {
+static void libsais_mark_distinct_lms_suffixes_32s(
+    sa_sint_t *RESTRICT SA, sa_sint_t suffix_count,
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
@@ -3211,9 +3221,9 @@ static void libsais_mark_distinct_lms_suffixes_32s(sa_sint_t *RESTRICT SA,
   sa_sint_t p1 = 0;
   sa_sint_t p2 = 0;
   sa_sint_t p3 = 0;
-  for (index = (fast_sint_t)suffix_count + omp_block_start,
-      other_index =
-           (fast_sint_t)suffix_count + omp_block_start + omp_block_size - 3;
+  for (index = (fast_sint_t)suffix_count + serial_block_start,
+      other_index = (fast_sint_t)suffix_count + serial_block_start +
+                    serial_block_size - 3;
        index < other_index; index += 4) {
     libsais_prefetchw(&SA[index + prefetch_distance]);
 
@@ -3242,8 +3252,8 @@ static void libsais_mark_distinct_lms_suffixes_32s(sa_sint_t *RESTRICT SA,
 static void libsais_clamp_lms_suffixes_length_32s(sa_sint_t *RESTRICT SA,
                                                   sa_sint_t suffix_count,
                                                   LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -3251,8 +3261,8 @@ static void libsais_clamp_lms_suffixes_length_32s(sa_sint_t *RESTRICT SA,
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - 3;
+  for (index = serial_block_start,
+      other_index = serial_block_start + serial_block_size - 3;
        index < other_index; index += 4) {
     libsais_prefetchw(&SAm[index + prefetch_distance]);
 
@@ -3271,7 +3281,7 @@ static void libsais_clamp_lms_suffixes_length_32s(sa_sint_t *RESTRICT SA,
   }
 }
 
-static sa_sint_t libsais_renumber_distinct_lms_suffixes_32s_4k_omp(
+static sa_sint_t libsais_renumber_distinct_lms_suffixes_32s_4k_serial(
     sa_sint_t *RESTRICT SA, LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
@@ -3290,7 +3300,7 @@ static sa_sint_t libsais_renumber_distinct_lms_suffixes_32s_4k_omp(
          1;
 }
 
-static void libsais_mark_distinct_lms_suffixes_32s_omp(
+static void libsais_mark_distinct_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes) {
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
@@ -3299,14 +3309,14 @@ static void libsais_mark_distinct_lms_suffixes_32s_omp(
   {
     UNUSED(threads);
 
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
-    libsais_mark_distinct_lms_suffixes_32s(SA, suffix_count, omp_block_start,
-                                           omp_block_size);
+    fast_sint_t serial_block_start = 0;
+    fast_sint_t serial_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
+    libsais_mark_distinct_lms_suffixes_32s(SA, suffix_count, serial_block_start,
+                                           serial_block_size);
   }
 }
 
-static void libsais_clamp_lms_suffixes_length_32s_omp(
+static void libsais_clamp_lms_suffixes_length_32s_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes) {
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
@@ -3315,23 +3325,23 @@ static void libsais_clamp_lms_suffixes_length_32s_omp(
   {
     UNUSED(threads);
 
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
+    fast_sint_t serial_block_start = 0;
+    fast_sint_t serial_block_size = (fast_sint_t)((fast_uint_t)length >> 1U);
     libsais_clamp_lms_suffixes_length_32s(SA, suffix_count,
                                           (LIBSAIS_BLOCK_RANGE){
-                                              .start = omp_block_start,
-                                              .size = omp_block_size,
+                                              .start = serial_block_start,
+                                              .size = serial_block_size,
                                           });
   }
 }
 
-static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_omp(
+static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[suffix_count], 0, ((size_t)length >> 1U) * sizeof(sa_sint_t));
 
-  sa_sint_t name = libsais_renumber_distinct_lms_suffixes_32s_4k_omp(
+  sa_sint_t name = libsais_renumber_distinct_lms_suffixes_32s_4k_serial(
       SA,
       (LIBSAIS_PARALLEL_SUFFIXES){
           .suffix_count = suffix_count,
@@ -3339,17 +3349,18 @@ static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_omp(
       },
       thread_state);
   if (name < suffix_count) {
-    libsais_mark_distinct_lms_suffixes_32s_omp(SA, length,
-                                               (LIBSAIS_PARALLEL_SUFFIXES){
-                                                   .suffix_count = suffix_count,
-                                                   .threads = threads,
-                                               });
+    libsais_mark_distinct_lms_suffixes_32s_serial(
+        SA, length,
+        (LIBSAIS_PARALLEL_SUFFIXES){
+            .suffix_count = suffix_count,
+            .threads = threads,
+        });
   }
 
   return name;
 }
 
-static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_omp(
+static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t threads) {
   const fast_sint_t prefetch_distance = 64;
@@ -3400,11 +3411,12 @@ static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_omp(
   }
 
   {
-    libsais_clamp_lms_suffixes_length_32s_omp(SA, length,
-                                              (LIBSAIS_PARALLEL_SUFFIXES){
-                                                  .suffix_count = suffix_count,
-                                                  .threads = threads,
-                                              });
+    libsais_clamp_lms_suffixes_length_32s_serial(
+        SA, length,
+        (LIBSAIS_PARALLEL_SUFFIXES){
+            .suffix_count = suffix_count,
+            .threads = threads,
+        });
   }
 
   sa_sint_t name = 1;
@@ -3490,11 +3502,12 @@ static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_omp(
   }
 
   if (name <= suffix_count) {
-    libsais_mark_distinct_lms_suffixes_32s_omp(SA, length,
-                                               (LIBSAIS_PARALLEL_SUFFIXES){
-                                                   .suffix_count = suffix_count,
-                                                   .threads = threads,
-                                               });
+    libsais_mark_distinct_lms_suffixes_32s_serial(
+        SA, length,
+        (LIBSAIS_PARALLEL_SUFFIXES){
+            .suffix_count = suffix_count,
+            .threads = threads,
+        });
   }
 
   return name - 1;
@@ -3504,8 +3517,8 @@ static void libsais_reconstruct_lms_suffixes(sa_sint_t *RESTRICT SA,
                                              sa_sint_t length,
                                              sa_sint_t suffix_count,
                                              LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -3513,8 +3526,9 @@ static void libsais_reconstruct_lms_suffixes(sa_sint_t *RESTRICT SA,
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 3;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 3;
        index < other_index; index += 4) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -3534,7 +3548,7 @@ static void libsais_reconstruct_lms_suffixes(sa_sint_t *RESTRICT SA,
   }
 }
 
-static void libsais_reconstruct_lms_suffixes_omp(
+static void libsais_reconstruct_lms_suffixes_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes) {
   sa_sint_t suffix_count = parallel_suffixes.suffix_count;
@@ -3543,13 +3557,13 @@ static void libsais_reconstruct_lms_suffixes_omp(
   {
     UNUSED(threads);
 
-    fast_sint_t omp_block_start = 0;
-    fast_sint_t omp_block_size = suffix_count;
+    fast_sint_t serial_block_start = 0;
+    fast_sint_t serial_block_size = suffix_count;
 
     libsais_reconstruct_lms_suffixes(SA, length, suffix_count,
                                      (LIBSAIS_BLOCK_RANGE){
-                                         .start = omp_block_start,
-                                         .size = omp_block_size,
+                                         .start = serial_block_start,
+                                         .size = serial_block_size,
                                      });
   }
 }
@@ -3834,14 +3848,15 @@ static void libsais_place_lms_suffixes_histogram_32s_2k(
 
 static void libsais_final_bwt_scan_left_to_right_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 1;
        index < other_index; index += 2) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -3892,13 +3907,14 @@ static void libsais_final_bwt_scan_left_to_right_8u(
 static void libsais_final_bwt_aux_scan_left_to_right_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t rm,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - prefetch_distance - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - prefetch_distance - 1;
        index < other_index; index += 2) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -3958,14 +3974,15 @@ static void libsais_final_bwt_aux_scan_left_to_right_8u(
 
 static void libsais_final_sorting_scan_left_to_right_32s(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start, other_index = omp_block_start + omp_block_size -
-                                              (2 * prefetch_distance) - 1;
+  for (index = serial_block_start,
+      other_index =
+           serial_block_start + serial_block_size - (2 * prefetch_distance) - 1;
        index < other_index; index += 2) {
     libsais_prefetchw(&SA[index + (3 * prefetch_distance)]);
 
@@ -4019,7 +4036,7 @@ static void libsais_final_sorting_scan_left_to_right_32s(
   }
 }
 
-static void libsais_final_bwt_scan_left_to_right_8u_omp(
+static void libsais_final_bwt_scan_left_to_right_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_FAST_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT induction_bucket,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4040,7 +4057,7 @@ static void libsais_final_bwt_scan_left_to_right_8u_omp(
   UNUSED(thread_state);
 }
 
-static void libsais_final_bwt_aux_scan_left_to_right_8u_omp(
+static void libsais_final_bwt_aux_scan_left_to_right_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_FAST_TEXT_GEOMETRY geometry, sa_sint_t rm,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT induction_bucket,
@@ -4067,7 +4084,7 @@ static void libsais_final_bwt_aux_scan_left_to_right_8u_omp(
   UNUSED(thread_state);
 }
 
-static void libsais_final_sorting_scan_left_to_right_32s_omp(
+static void libsais_final_sorting_scan_left_to_right_32s_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4085,15 +4102,15 @@ static void libsais_final_sorting_scan_left_to_right_32s_omp(
 
 static sa_sint_t libsais_final_bwt_scan_right_to_left_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t scan_index = 0;
   fast_sint_t other_index = 0;
   sa_sint_t index = -1;
-  for (scan_index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
+  for (scan_index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + prefetch_distance + 1;
        scan_index >= other_index; scan_index -= 2) {
     libsais_prefetchw(&SA[scan_index - (2 * prefetch_distance)]);
 
@@ -4152,13 +4169,13 @@ static sa_sint_t libsais_final_bwt_scan_right_to_left_8u(
 static void libsais_final_bwt_aux_scan_right_to_left_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t rm,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT induction_bucket,
-    fast_sint_t omp_block_start, fast_sint_t omp_block_size) {
+    fast_sint_t serial_block_start, fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + prefetch_distance + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + prefetch_distance + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchw(&SA[index - (2 * prefetch_distance)]);
 
@@ -4220,14 +4237,14 @@ static void libsais_final_bwt_aux_scan_right_to_left_8u(
 
 static void libsais_final_sorting_scan_right_to_left_32s(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
-    sa_sint_t *RESTRICT induction_bucket, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    sa_sint_t *RESTRICT induction_bucket, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   const fast_sint_t prefetch_distance = 64;
 
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
-  for (index = omp_block_start + omp_block_size - 1,
-      other_index = omp_block_start + (2 * prefetch_distance) + 1;
+  for (index = serial_block_start + serial_block_size - 1,
+      other_index = serial_block_start + (2 * prefetch_distance) + 1;
        index >= other_index; index -= 2) {
     libsais_prefetchw(&SA[index - (3 * prefetch_distance)]);
 
@@ -4281,7 +4298,7 @@ static void libsais_final_sorting_scan_right_to_left_32s(
   }
 }
 
-static sa_sint_t libsais_final_bwt_scan_right_to_left_8u_omp(
+static sa_sint_t libsais_final_bwt_scan_right_to_left_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t *RESTRICT induction_bucket,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4301,7 +4318,7 @@ static sa_sint_t libsais_final_bwt_scan_right_to_left_8u_omp(
   return index;
 }
 
-static void libsais_final_bwt_aux_scan_right_to_left_8u_omp(
+static void libsais_final_bwt_aux_scan_right_to_left_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t rm,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT induction_bucket,
@@ -4318,7 +4335,7 @@ static void libsais_final_bwt_aux_scan_right_to_left_8u_omp(
   UNUSED(thread_state);
 }
 
-static void libsais_final_sorting_scan_right_to_left_32s_omp(
+static void libsais_final_sorting_scan_right_to_left_32s_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT induction_bucket, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4330,7 +4347,7 @@ static void libsais_final_sorting_scan_right_to_left_32s_omp(
   UNUSED(thread_state);
 }
 
-static sa_sint_t libsais_induce_final_order_8u_omp(
+static sa_sint_t libsais_induce_final_order_8u_serial(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t sample_rate,
     sa_sint_t *RESTRICT sample_indices, sa_sint_t *RESTRICT buckets,
@@ -4339,7 +4356,7 @@ static sa_sint_t libsais_induce_final_order_8u_omp(
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   if (sample_indices != NULL) {
-    libsais_final_bwt_aux_scan_left_to_right_8u_omp(
+    libsais_final_bwt_aux_scan_left_to_right_8u_serial(
         text, SA,
         (LIBSAIS_FAST_TEXT_GEOMETRY){
             .length = length,
@@ -4347,7 +4364,7 @@ static sa_sint_t libsais_induce_final_order_8u_omp(
         },
         sample_rate - 1, sample_indices, &buckets[(size_t)6 * ALPHABET_SIZE],
         threads, thread_state);
-    libsais_final_bwt_aux_scan_right_to_left_8u_omp(
+    libsais_final_bwt_aux_scan_right_to_left_8u_serial(
         text, SA,
         (LIBSAIS_TEXT_GEOMETRY){
             .length = length,
@@ -4357,14 +4374,14 @@ static sa_sint_t libsais_induce_final_order_8u_omp(
         threads, thread_state);
     return 0;
   }
-  libsais_final_bwt_scan_left_to_right_8u_omp(
+  libsais_final_bwt_scan_left_to_right_8u_serial(
       text, SA,
       (LIBSAIS_FAST_TEXT_GEOMETRY){
           .length = length,
           .alphabet_size = alphabet_size,
       },
       &buckets[(size_t)6 * ALPHABET_SIZE], threads, thread_state);
-  return libsais_final_bwt_scan_right_to_left_8u_omp(
+  return libsais_final_bwt_scan_right_to_left_8u_serial(
       text, SA,
       (LIBSAIS_TEXT_GEOMETRY){
           .length = length,
@@ -4377,10 +4394,10 @@ static void libsais_induce_final_order_32s_6k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  libsais_final_sorting_scan_left_to_right_32s_omp(
+  libsais_final_sorting_scan_left_to_right_32s_serial(
       text, SA, length, &buckets[4 * (fast_sint_t)alphabet_size], threads,
       thread_state);
-  libsais_final_sorting_scan_right_to_left_32s_omp(
+  libsais_final_sorting_scan_right_to_left_32s_serial(
       text, SA, length, &buckets[5 * (fast_sint_t)alphabet_size], threads,
       thread_state);
 }
@@ -4389,10 +4406,10 @@ static void libsais_induce_final_order_32s_4k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  libsais_final_sorting_scan_left_to_right_32s_omp(
+  libsais_final_sorting_scan_left_to_right_32s_serial(
       text, SA, length, &buckets[2 * (fast_sint_t)alphabet_size], threads,
       thread_state);
-  libsais_final_sorting_scan_right_to_left_32s_omp(
+  libsais_final_sorting_scan_right_to_left_32s_serial(
       text, SA, length, &buckets[3 * (fast_sint_t)alphabet_size], threads,
       thread_state);
 }
@@ -4401,10 +4418,10 @@ static void libsais_induce_final_order_32s_2k(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  libsais_final_sorting_scan_left_to_right_32s_omp(
+  libsais_final_sorting_scan_left_to_right_32s_serial(
       text, SA, length, &buckets[1 * (fast_sint_t)alphabet_size], threads,
       thread_state);
-  libsais_final_sorting_scan_right_to_left_32s_omp(
+  libsais_final_sorting_scan_right_to_left_32s_serial(
       text, SA, length, &buckets[0 * (fast_sint_t)alphabet_size], threads,
       thread_state);
 }
@@ -4420,8 +4437,8 @@ static void libsais_induce_final_order_32s_1k(
                              },
                              buckets);
   libsais_initialize_buckets_start_32s_1k(alphabet_size, buckets);
-  libsais_final_sorting_scan_left_to_right_32s_omp(text, SA, length, buckets,
-                                                   threads, thread_state);
+  libsais_final_sorting_scan_left_to_right_32s_serial(text, SA, length, buckets,
+                                                      threads, thread_state);
 
   libsais_count_suffixes_32s(text,
                              (LIBSAIS_TEXT_GEOMETRY){
@@ -4430,8 +4447,8 @@ static void libsais_induce_final_order_32s_1k(
                              },
                              buckets);
   libsais_initialize_buckets_end_32s_1k(alphabet_size, buckets);
-  libsais_final_sorting_scan_right_to_left_32s_omp(text, SA, length, buckets,
-                                                   threads, thread_state);
+  libsais_final_sorting_scan_right_to_left_32s_serial(text, SA, length, buckets,
+                                                      threads, thread_state);
 }
 
 static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
@@ -4443,8 +4460,8 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
   sa_sint_t *RESTRICT text = text_buffers.text;
   sa_sint_t *RESTRICT SA = text_buffers.SA;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -4452,8 +4469,9 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
 
   sa_sint_t index = 0;
   sa_sint_t other_index = 0;
-  for (index = (sa_sint_t)omp_block_start,
-      other_index = (sa_sint_t)omp_block_start + (sa_sint_t)omp_block_size -
+  for (index = (sa_sint_t)serial_block_start,
+      other_index = (sa_sint_t)serial_block_start +
+                    (sa_sint_t)serial_block_size -
                     (2 * (sa_sint_t)prefetch_distance) - 3;
        index < other_index; index += 4) {
     libsais_prefetchr(&SA[index + (3 * prefetch_distance)]);
@@ -4531,8 +4549,8 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
 
 static void libsais_compact_unique_and_nonunique_lms_suffixes_32s(
     sa_sint_t *RESTRICT SA, sa_sint_t lms_count,
-    LIBSAIS_BOUNDARY_POINTERS boundaries, fast_sint_t omp_block_start,
-    fast_sint_t omp_block_size) {
+    LIBSAIS_BOUNDARY_POINTERS boundaries, fast_sint_t serial_block_start,
+    fast_sint_t serial_block_size) {
   fast_sint_t *left_boundary = boundaries.left_boundary;
   fast_sint_t *right_boundary = boundaries.right_boundary;
 
@@ -4546,8 +4564,8 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s(
   fast_sint_t left_pos = *left_boundary - 1;
   fast_sint_t right_pos = *right_boundary - 1;
   for (read_index =
-           (fast_sint_t)lms_count + omp_block_start + omp_block_size - 1,
-      loop_limit = (fast_sint_t)lms_count + omp_block_start + 3;
+           (fast_sint_t)lms_count + serial_block_start + serial_block_size - 1,
+      loop_limit = (fast_sint_t)lms_count + serial_block_start + 3;
        read_index >= loop_limit; read_index -= 4) {
     libsais_prefetchr(&SA[read_index - prefetch_distance]);
 
@@ -4585,7 +4603,7 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s(
   *right_boundary = right_pos + 1;
 }
 
-static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
+static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4607,7 +4625,7 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
       });
 }
 
-static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
+static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     sa_sint_t fs, LIBSAIS_PARALLEL_UNIQUE parallel_unique,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4630,19 +4648,19 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
          (size_t)unique_count * sizeof(sa_sint_t));
 }
 
-static sa_sint_t libsais_compact_lms_suffixes_32s_omp(
+static sa_sint_t libsais_compact_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t fs, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   sa_sint_t unique_count =
-      libsais_renumber_unique_and_nonunique_lms_suffixes_32s_omp(
+      libsais_renumber_unique_and_nonunique_lms_suffixes_32s_serial(
           text, SA,
           (LIBSAIS_PARALLEL_SUFFIXES){
               .suffix_count = suffix_count,
               .threads = threads,
           },
           thread_state);
-  libsais_compact_unique_and_nonunique_lms_suffixes_32s_omp(
+  libsais_compact_unique_and_nonunique_lms_suffixes_32s_serial(
       SA, length, suffix_count, fs,
       (LIBSAIS_PARALLEL_UNIQUE){
           .unique_count = unique_count,
@@ -4661,8 +4679,8 @@ libsais_merge_unique_lms_suffixes_32s(LIBSAIS_TEXT_SUFFIX_BUFFERS text_buffers,
   sa_sint_t *RESTRICT text = text_buffers.text;
   sa_sint_t *RESTRICT SA = text_buffers.SA;
 
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -4672,8 +4690,9 @@ libsais_merge_unique_lms_suffixes_32s(LIBSAIS_TEXT_SUFFIX_BUFFERS text_buffers,
   sa_sint_t index = 0;
   sa_sint_t other_index = 0;
   fast_sint_t tmp = *SAnm++;
-  for (index = (sa_sint_t)omp_block_start,
-      other_index = (sa_sint_t)omp_block_start + (sa_sint_t)omp_block_size - 6;
+  for (index = (sa_sint_t)serial_block_start,
+      other_index =
+           (sa_sint_t)serial_block_start + (sa_sint_t)serial_block_size - 6;
        index < other_index; index += 4) {
     libsais_prefetchr(&text[index + prefetch_distance]);
 
@@ -4721,8 +4740,8 @@ libsais_merge_unique_lms_suffixes_32s(LIBSAIS_TEXT_SUFFIX_BUFFERS text_buffers,
 static void libsais_merge_nonunique_lms_suffixes_32s(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     fast_sint_t span_length, LIBSAIS_BLOCK_RANGE block) {
-  fast_sint_t omp_block_start = block.start;
-  fast_sint_t omp_block_size = block.size;
+  fast_sint_t serial_block_start = block.start;
+  fast_sint_t serial_block_size = block.size;
 
   const fast_sint_t prefetch_distance = 64;
 
@@ -4732,8 +4751,8 @@ static void libsais_merge_nonunique_lms_suffixes_32s(
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   sa_sint_t tmp = *SAnm++;
-  for (index = omp_block_start,
-      other_index = omp_block_start + omp_block_size - 3;
+  for (index = serial_block_start,
+      other_index = serial_block_start + serial_block_size - 3;
        index < other_index; index += 4) {
     libsais_prefetchr(&SA[index + prefetch_distance]);
 
@@ -4763,7 +4782,7 @@ static void libsais_merge_nonunique_lms_suffixes_32s(
   }
 }
 
-static void libsais_merge_unique_lms_suffixes_32s_omp(
+static void libsais_merge_unique_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     LIBSAIS_PARALLEL_SUFFIXES parallel_suffixes,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4782,7 +4801,7 @@ static void libsais_merge_unique_lms_suffixes_32s_omp(
       });
 }
 
-static void libsais_merge_nonunique_lms_suffixes_32s_omp(
+static void libsais_merge_nonunique_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     LIBSAIS_PARALLEL_UNIQUE parallel_unique,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4797,25 +4816,26 @@ static void libsais_merge_nonunique_lms_suffixes_32s_omp(
                                            });
 }
 
-static void libsais_merge_compacted_lms_suffixes_32s_omp(
+static void libsais_merge_compacted_lms_suffixes_32s_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t unique_count, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  libsais_merge_unique_lms_suffixes_32s_omp(text, SA, length,
-                                            (LIBSAIS_PARALLEL_SUFFIXES){
-                                                .suffix_count = suffix_count,
-                                                .threads = threads,
-                                            },
-                                            thread_state);
-  libsais_merge_nonunique_lms_suffixes_32s_omp(SA, length, suffix_count,
-                                               (LIBSAIS_PARALLEL_UNIQUE){
-                                                   .unique_count = unique_count,
+  libsais_merge_unique_lms_suffixes_32s_serial(text, SA, length,
+                                               (LIBSAIS_PARALLEL_SUFFIXES){
+                                                   .suffix_count = suffix_count,
                                                    .threads = threads,
                                                },
                                                thread_state);
+  libsais_merge_nonunique_lms_suffixes_32s_serial(
+      SA, length, suffix_count,
+      (LIBSAIS_PARALLEL_UNIQUE){
+          .unique_count = unique_count,
+          .threads = threads,
+      },
+      thread_state);
 }
 
-static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
+static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA,
     LIBSAIS_TEXT_GEOMETRY geometry, sa_sint_t suffix_count, sa_sint_t fs,
     sa_sint_t unique_count, sa_sint_t *RESTRICT buckets,
@@ -4829,14 +4849,14 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
     memmove(&SA[length - suffix_count - 1], &SA[length + fs - suffix_count],
             (size_t)unique_count * sizeof(sa_sint_t));
 
-    libsais_count_and_gather_compacted_lms_suffixes_32s_2k_omp(
+    libsais_count_and_gather_compacted_lms_suffixes_32s_2k_serial(
         text, SA, length, alphabet_size, buckets,
         (LIBSAIS_PARALLEL_BUCKETS){
             .local_buckets = local_buckets,
             .threads = threads,
         },
         thread_state);
-    libsais_reconstruct_lms_suffixes_omp(
+    libsais_reconstruct_lms_suffixes_serial(
         SA, length,
         (LIBSAIS_PARALLEL_SUFFIXES){
             .suffix_count = suffix_count - unique_count,
@@ -4849,7 +4869,7 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
     /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[0], 0, (size_t)suffix_count * sizeof(sa_sint_t));
 
-    libsais_merge_compacted_lms_suffixes_32s_omp(
+    libsais_merge_compacted_lms_suffixes_32s_serial(
         text, SA, length, suffix_count, unique_count, threads, thread_state);
   } else {
     libsais_count_and_gather_lms_suffixes_32s_2k(
@@ -4859,15 +4879,15 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
             .alphabet_size = alphabet_size,
         },
         buckets, 0, length);
-    libsais_reconstruct_lms_suffixes_omp(SA, length,
-                                         (LIBSAIS_PARALLEL_SUFFIXES){
-                                             .suffix_count = suffix_count,
-                                             .threads = threads,
-                                         });
+    libsais_reconstruct_lms_suffixes_serial(SA, length,
+                                            (LIBSAIS_PARALLEL_SUFFIXES){
+                                                .suffix_count = suffix_count,
+                                                .threads = threads,
+                                            });
   }
 }
 
-static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_omp(
+static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_serial(
     sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t suffix_count, sa_sint_t fs, sa_sint_t unique_count,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
@@ -4877,7 +4897,7 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_omp(
             (size_t)unique_count * sizeof(sa_sint_t));
 
     libsais_gather_compacted_lms_suffixes_32s(text, SA, length);
-    libsais_reconstruct_lms_suffixes_omp(
+    libsais_reconstruct_lms_suffixes_serial(
         SA, length,
         (LIBSAIS_PARALLEL_SUFFIXES){
             .suffix_count = suffix_count - unique_count,
@@ -4890,15 +4910,15 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_omp(
     /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[0], 0, (size_t)suffix_count * sizeof(sa_sint_t));
 
-    libsais_merge_compacted_lms_suffixes_32s_omp(
+    libsais_merge_compacted_lms_suffixes_32s_serial(
         text, SA, length, suffix_count, unique_count, threads, thread_state);
   } else {
     libsais_gather_lms_suffixes_32s(text, SA, length);
-    libsais_reconstruct_lms_suffixes_omp(SA, length,
-                                         (LIBSAIS_PARALLEL_SUFFIXES){
-                                             .suffix_count = suffix_count,
-                                             .threads = threads,
-                                         });
+    libsais_reconstruct_lms_suffixes_serial(SA, length,
+                                            (LIBSAIS_PARALLEL_SUFFIXES){
+                                                .suffix_count = suffix_count,
+                                                .threads = threads,
+                                            });
   }
 }
 
@@ -4950,7 +4970,7 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
           : &SA[length + fs - (6 * (fast_sint_t)alphabet_size)];
   buckets = (LIBSAIS_LOCAL_BUFFER_SIZE > fs) ? local_buffer : buckets;
 
-  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_omp(
+  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_serial(
       text, SA, length, alphabet_size, buckets,
       (LIBSAIS_PARALLEL_BUCKETS){
           .local_buckets = buckets == local_buffer,
@@ -4966,12 +4986,12 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
         libsais_initialize_buckets_for_lms_suffixes_radix_sort_32s_6k(
             text, alphabet_size, buckets, first_lms_suffix);
 
-    libsais_radix_sort_lms_suffixes_32s_6k_omp(
+    libsais_radix_sort_lms_suffixes_32s_6k_serial(
         text, SA, length, suffix_count,
         &buckets[4 * (fast_sint_t)alphabet_size], threads, thread_state);
 
     if ((length / LIBSAIS_RECURSION_BUCKET_FACTOR) < alphabet_size) {
-      libsais_radix_sort_set_markers_32s_6k_omp(
+      libsais_radix_sort_set_markers_32s_6k_serial(
           SA, alphabet_size, &buckets[4 * (fast_sint_t)alphabet_size], threads);
     }
 
@@ -4981,7 +5001,7 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
             .first_lms_suffix = first_lms_suffix,
             .left_suffixes_count = left_suffixes_count,
         });
-    libsais_induce_partial_order_32s_6k_omp(
+    libsais_induce_partial_order_32s_6k_serial(
         text, SA,
         (LIBSAIS_TEXT_GEOMETRY){
             .length = length,
@@ -4991,15 +5011,15 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
 
     sa_sint_t names =
         (length / LIBSAIS_RECURSION_BUCKET_FACTOR) < alphabet_size
-            ? libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_omp(
+            ? libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_serial(
                   SA, length, suffix_count, threads, thread_state)
-            : libsais_renumber_and_gather_lms_suffixes_omp(
+            : libsais_renumber_and_gather_lms_suffixes_serial(
                   SA, length, suffix_count, fs, threads, thread_state);
 
     if (names < suffix_count) {
       sa_sint_t unique_count =
           (length / LIBSAIS_RECURSION_BUCKET_FACTOR) < alphabet_size
-              ? libsais_compact_lms_suffixes_32s_omp(
+              ? libsais_compact_lms_suffixes_32s_serial(
                     text, SA, length, suffix_count, fs, threads, thread_state)
               : 0;
 
@@ -5014,7 +5034,7 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
       suffix_count = frame->suffix_count;
       unique_count = frame->unique_count;
 
-      libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
+      libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
           text, SA,
           (LIBSAIS_TEXT_GEOMETRY){
               .length = length,
@@ -5022,14 +5042,13 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
           },
           suffix_count, fs, unique_count, buckets, buckets == local_buffer,
           threads, thread_state);
-    } else {
-      libsais_count_lms_suffixes_32s_2k(text,
-                                        (LIBSAIS_TEXT_GEOMETRY){
-                                            .length = length,
-                                            .alphabet_size = alphabet_size,
-                                        },
-                                        buckets);
     }
+    libsais_count_lms_suffixes_32s_2k(text,
+                                      (LIBSAIS_TEXT_GEOMETRY){
+                                          .length = length,
+                                          .alphabet_size = alphabet_size,
+                                      },
+                                      buckets);
 
     libsais_initialize_buckets_start_and_end_32s_4k(alphabet_size, buckets);
     libsais_place_lms_suffixes_histogram_32s_4k(
@@ -5083,7 +5102,7 @@ static sa_sint_t libsais_main_32s_4k(LIBSAIS_SORT_FRAME *frame,
           : &SA[length + fs - (4 * (fast_sint_t)alphabet_size)];
   buckets = (LIBSAIS_LOCAL_BUFFER_SIZE > fs) ? local_buffer : buckets;
 
-  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_omp(
+  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_serial(
       text, SA, length, alphabet_size, buckets,
       (LIBSAIS_PARALLEL_BUCKETS){
           .local_buckets = buckets == local_buffer,
@@ -5094,10 +5113,10 @@ static sa_sint_t libsais_main_32s_4k(LIBSAIS_SORT_FRAME *frame,
     libsais_initialize_buckets_for_radix_and_partial_sorting_32s_4k(
         text, alphabet_size, buckets, SA[length - suffix_count]);
 
-    libsais_radix_sort_lms_suffixes_32s_2k_omp(
+    libsais_radix_sort_lms_suffixes_32s_2k_serial(
         text, SA, length, suffix_count, &buckets[1], threads, thread_state);
-    libsais_radix_sort_set_markers_32s_4k_omp(SA, alphabet_size, &buckets[1],
-                                              threads);
+    libsais_radix_sort_set_markers_32s_4k_serial(SA, alphabet_size, &buckets[1],
+                                                 threads);
 
     libsais_place_lms_suffixes_interval_32s_4k(
         SA,
@@ -5106,14 +5125,14 @@ static sa_sint_t libsais_main_32s_4k(LIBSAIS_SORT_FRAME *frame,
             .alphabet_size = alphabet_size,
         },
         suffix_count - 1, buckets);
-    libsais_induce_partial_order_32s_4k_omp(text, SA, length, alphabet_size,
-                                            buckets, threads, thread_state);
+    libsais_induce_partial_order_32s_4k_serial(text, SA, length, alphabet_size,
+                                               buckets, threads, thread_state);
 
     sa_sint_t names =
-        libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_omp(
+        libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_serial(
             SA, length, suffix_count, threads, thread_state);
     if (names < suffix_count) {
-      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_omp(
+      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_serial(
           text, SA, length, suffix_count, fs, threads, thread_state);
 
       frame->suffix_count = suffix_count;
@@ -5127,7 +5146,7 @@ static sa_sint_t libsais_main_32s_4k(LIBSAIS_SORT_FRAME *frame,
       suffix_count = frame->suffix_count;
       unique_count = frame->unique_count;
 
-      libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
+      libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
           text, SA,
           (LIBSAIS_TEXT_GEOMETRY){
               .length = length,
@@ -5135,14 +5154,14 @@ static sa_sint_t libsais_main_32s_4k(LIBSAIS_SORT_FRAME *frame,
           },
           suffix_count, fs, unique_count, buckets, buckets == local_buffer,
           threads, thread_state);
-    } else {
-      libsais_count_lms_suffixes_32s_2k(text,
-                                        (LIBSAIS_TEXT_GEOMETRY){
-                                            .length = length,
-                                            .alphabet_size = alphabet_size,
-                                        },
-                                        buckets);
     }
+    libsais_count_lms_suffixes_32s_2k(text,
+                                      (LIBSAIS_TEXT_GEOMETRY){
+                                          .length = length,
+                                          .alphabet_size = alphabet_size,
+                                      },
+                                      buckets);
+
   } else {
     SA[0] = SA[length - 1];
   }
@@ -5185,7 +5204,7 @@ static sa_sint_t libsais_main_32s_2k(LIBSAIS_SORT_FRAME *frame,
           : &SA[length + fs - (2 * (fast_sint_t)alphabet_size)];
   buckets = (LIBSAIS_LOCAL_BUFFER_SIZE > fs) ? local_buffer : buckets;
 
-  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_omp(
+  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_2k_serial(
       text, SA, length, alphabet_size, buckets,
       (LIBSAIS_PARALLEL_BUCKETS){
           .local_buckets = buckets == local_buffer,
@@ -5196,7 +5215,7 @@ static sa_sint_t libsais_main_32s_2k(LIBSAIS_SORT_FRAME *frame,
     libsais_initialize_buckets_for_lms_suffixes_radix_sort_32s_2k(
         text, alphabet_size, buckets, SA[length - suffix_count]);
 
-    libsais_radix_sort_lms_suffixes_32s_2k_omp(
+    libsais_radix_sort_lms_suffixes_32s_2k_serial(
         text, SA, length, suffix_count, &buckets[1], threads, thread_state);
     libsais_place_lms_suffixes_interval_32s_2k(
         SA,
@@ -5207,14 +5226,14 @@ static sa_sint_t libsais_main_32s_2k(LIBSAIS_SORT_FRAME *frame,
         suffix_count - 1, buckets);
 
     libsais_initialize_buckets_start_and_end_32s_2k(alphabet_size, buckets);
-    libsais_induce_partial_order_32s_2k_omp(text, SA, length, alphabet_size,
-                                            buckets, threads, thread_state);
+    libsais_induce_partial_order_32s_2k_serial(text, SA, length, alphabet_size,
+                                               buckets, threads, thread_state);
 
     sa_sint_t names =
-        libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_omp(
+        libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_serial(
             text, SA, length, suffix_count, threads);
     if (names < suffix_count) {
-      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_omp(
+      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_serial(
           text, SA, length, suffix_count, fs, threads, thread_state);
 
       frame->suffix_count = suffix_count;
@@ -5228,7 +5247,7 @@ static sa_sint_t libsais_main_32s_2k(LIBSAIS_SORT_FRAME *frame,
       suffix_count = frame->suffix_count;
       unique_count = frame->unique_count;
 
-      libsais_reconstruct_compacted_lms_suffixes_32s_2k_omp(
+      libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
           text, SA,
           (LIBSAIS_TEXT_GEOMETRY){
               .length = length,
@@ -5236,14 +5255,14 @@ static sa_sint_t libsais_main_32s_2k(LIBSAIS_SORT_FRAME *frame,
           },
           suffix_count, fs, unique_count, buckets, buckets == local_buffer,
           threads, thread_state);
-    } else {
-      libsais_count_lms_suffixes_32s_2k(text,
-                                        (LIBSAIS_TEXT_GEOMETRY){
-                                            .length = length,
-                                            .alphabet_size = alphabet_size,
-                                        },
-                                        buckets);
     }
+    libsais_count_lms_suffixes_32s_2k(text,
+                                      (LIBSAIS_TEXT_GEOMETRY){
+                                          .length = length,
+                                          .alphabet_size = alphabet_size,
+                                      },
+                                      buckets);
+
   } else {
     SA[0] = SA[length - 1];
   }
@@ -5311,11 +5330,11 @@ static sa_sint_t libsais_main_32s_1k(LIBSAIS_SORT_FRAME *frame,
   sa_sint_t suffix_count =
       libsais_radix_sort_lms_suffixes_32s_1k(text, SA, length, buckets);
   if (suffix_count > 1) {
-    libsais_induce_partial_order_32s_1k_omp(text, SA, length, alphabet_size,
-                                            buckets, threads, thread_state);
+    libsais_induce_partial_order_32s_1k_serial(text, SA, length, alphabet_size,
+                                               buckets, threads, thread_state);
 
     sa_sint_t names =
-        libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_omp(
+        libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_serial(
             text, SA, length, suffix_count, threads);
     if (names < suffix_count) {
       if (buffer != NULL) {
@@ -5323,7 +5342,7 @@ static sa_sint_t libsais_main_32s_1k(LIBSAIS_SORT_FRAME *frame,
         buckets = NULL;
       }
 
-      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_omp(
+      sa_sint_t unique_count = libsais_compact_lms_suffixes_32s_serial(
           text, SA, length, suffix_count, fs, threads, thread_state);
 
       frame->suffix_count = suffix_count;
@@ -5338,7 +5357,7 @@ static sa_sint_t libsais_main_32s_1k(LIBSAIS_SORT_FRAME *frame,
       unique_count = frame->unique_count;
       buffer = NULL;
 
-      libsais_reconstruct_compacted_lms_suffixes_32s_1k_omp(
+      libsais_reconstruct_compacted_lms_suffixes_32s_1k_serial(
           text, SA, length, suffix_count, fs, unique_count, threads,
           thread_state);
 
@@ -5462,7 +5481,7 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
                                  sa_sint_t *RESTRICT sample_indices,
                                  sa_sint_t threads,
                                  LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_8u_omp(
+  sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_8u_serial(
       text, SA, length, buckets, threads, thread_state);
   sa_sint_t alphabet_size =
       libsais_initialize_buckets_start_and_end_8u(buckets);
@@ -5473,8 +5492,8 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
         libsais_initialize_buckets_for_lms_suffixes_radix_sort_8u(
             text, buckets, first_lms_suffix);
 
-    libsais_radix_sort_lms_suffixes_8u_omp(text, SA, length, suffix_count,
-                                           buckets, threads, thread_state);
+    libsais_radix_sort_lms_suffixes_8u_serial(text, SA, length, suffix_count,
+                                              buckets, threads, thread_state);
 
     libsais_initialize_buckets_for_partial_sorting_8u(
         text, buckets,
@@ -5482,7 +5501,7 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
             .first_lms_suffix = first_lms_suffix,
             .left_suffixes_count = left_suffixes_count,
         });
-    libsais_induce_partial_order_8u_omp(
+    libsais_induce_partial_order_8u_serial(
         text, SA,
         (LIBSAIS_TEXT_GEOMETRY){
             .length = length,
@@ -5490,7 +5509,7 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
         },
         buckets, first_lms_suffix, left_suffixes_count, threads, thread_state);
 
-    sa_sint_t names = libsais_renumber_and_gather_lms_suffixes_omp(
+    sa_sint_t names = libsais_renumber_and_gather_lms_suffixes_serial(
         SA, length, suffix_count, 0, threads, thread_state);
     if (names < suffix_count) {
       if (libsais_main_32s_entry(SA + length - suffix_count, SA, suffix_count,
@@ -5503,17 +5522,17 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
         return -2;
       }
 
-      libsais_gather_lms_suffixes_8u_omp(text, SA,
-                                         (LIBSAIS_PARALLEL_RANGE){
-                                             .length = length,
-                                             .threads = threads,
-                                         },
-                                         thread_state);
-      libsais_reconstruct_lms_suffixes_omp(SA, length,
-                                           (LIBSAIS_PARALLEL_SUFFIXES){
-                                               .suffix_count = suffix_count,
-                                               .threads = threads,
-                                           });
+      libsais_gather_lms_suffixes_8u_serial(text, SA,
+                                            (LIBSAIS_PARALLEL_RANGE){
+                                                .length = length,
+                                                .threads = threads,
+                                            },
+                                            thread_state);
+      libsais_reconstruct_lms_suffixes_serial(SA, length,
+                                              (LIBSAIS_PARALLEL_SUFFIXES){
+                                                  .suffix_count = suffix_count,
+                                                  .threads = threads,
+                                              });
     }
 
     libsais_place_lms_suffixes_interval_8u(SA,
@@ -5527,13 +5546,13 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
     memset(SA, 0, (size_t)length * sizeof(sa_sint_t));
   }
 
-  return libsais_induce_final_order_8u_omp(text, SA,
-                                           (LIBSAIS_TEXT_GEOMETRY){
-                                               .length = length,
-                                               .alphabet_size = alphabet_size,
-                                           },
-                                           sample_rate, sample_indices, buckets,
-                                           threads, thread_state);
+  return libsais_induce_final_order_8u_serial(
+      text, SA,
+      (LIBSAIS_TEXT_GEOMETRY){
+          .length = length,
+          .alphabet_size = alphabet_size,
+      },
+      sample_rate, sample_indices, buckets, threads, thread_state);
 }
 
 static sa_sint_t libsais_main(const uint8_t *text, sa_sint_t *SA,
@@ -5978,17 +5997,17 @@ static void libsais_unbwt_calculate_biPSI(const uint8_t *RESTRICT text,
                                           LIBSAIS_UNBWT_BUCKETS bucket_buffers,
                                           fast_uint_t index,
                                           LIBSAIS_BLOCK_BOUNDS bounds) {
-  fast_sint_t omp_block_start = bounds.start;
-  fast_sint_t omp_block_end = bounds.end;
+  fast_sint_t serial_block_start = bounds.start;
+  fast_sint_t serial_block_end = bounds.end;
 
   sa_uint_t *RESTRICT bucket1 = bucket_buffers.bucket1;
   sa_uint_t *RESTRICT bucket2 = bucket_buffers.bucket2;
 
   {
-    fast_sint_t scan_index = omp_block_start;
+    fast_sint_t scan_index = serial_block_start;
     fast_sint_t other_index = (fast_sint_t)index;
-    if (omp_block_end < other_index) {
-      other_index = omp_block_end;
+    if (serial_block_end < other_index) {
+      other_index = serial_block_end;
     }
     for (; scan_index < other_index; ++scan_index) {
       fast_uint_t symbol = text[scan_index];
@@ -6008,9 +6027,9 @@ static void libsais_unbwt_calculate_biPSI(const uint8_t *RESTRICT text,
 
   {
     fast_sint_t scan_index = (fast_sint_t)index;
-    fast_sint_t other_index = omp_block_end;
-    if (omp_block_start > scan_index) {
-      scan_index = omp_block_start;
+    fast_sint_t other_index = serial_block_end;
+    if (serial_block_start > scan_index) {
+      scan_index = serial_block_start;
     }
     for (scan_index += 1; scan_index <= other_index; ++scan_index) {
       fast_uint_t symbol = text[scan_index - 1];
@@ -6760,13 +6779,13 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
   }
 }
 
-static void libsais_unbwt_decode_omp(const uint8_t *RESTRICT text,
-                                     uint8_t *RESTRICT output,
-                                     const sa_uint_t *RESTRICT permutation,
-                                     sa_sint_t length, sa_sint_t sample_rate,
-                                     const sa_uint_t *RESTRICT samples,
-                                     const sa_uint_t *RESTRICT bucket2,
-                                     const uint16_t *RESTRICT fastbits) {
+static void libsais_unbwt_decode_serial(const uint8_t *RESTRICT text,
+                                        uint8_t *RESTRICT output,
+                                        const sa_uint_t *RESTRICT permutation,
+                                        sa_sint_t length, sa_sint_t sample_rate,
+                                        const sa_uint_t *RESTRICT samples,
+                                        const sa_uint_t *RESTRICT bucket2,
+                                        const uint16_t *RESTRICT fastbits) {
   fast_uint_t lastc = text[0];
   if (sample_rate >= length) {
     fast_uint_t shift = 0;
@@ -6811,8 +6830,8 @@ libsais_unbwt_core(const uint8_t *RESTRICT text, uint8_t *RESTRICT output,
                               fastbits);
   }
 
-  libsais_unbwt_decode_omp(text, output, permutation, length, sample_rate,
-                           samples, bucket2, fastbits);
+  libsais_unbwt_decode_serial(text, output, permutation, length, sample_rate,
+                              samples, bucket2, fastbits);
   return 0;
 }
 

@@ -161,6 +161,12 @@ add_vendor_subdirectory_no_install(pthash "${CMAKE_BINARY_DIR}/pthash-build")
 
 add_vendor_subdirectory_no_install(libbsc "${CMAKE_BINARY_DIR}/libbsc-build")
 # SPRING2 uses libdeflate for gzip/deflate compress (levels 1-9) + CRC32 only.
-add_vendor_subdirectory_no_install(libdeflate "${CMAKE_BINARY_DIR}/libdeflate-build")
+add_vendor_subdirectory_no_install(
+    libdeflate
+    "${CMAKE_BINARY_DIR}/libdeflate-build"
+)
 
-add_vendor_subdirectory_no_install(cloudflare_zlib "${CMAKE_BINARY_DIR}/cloudflare_zlib-build")
+add_vendor_subdirectory_no_install(
+    cloudflare_zlib
+    "${CMAKE_BINARY_DIR}/cloudflare_zlib-build"
+)

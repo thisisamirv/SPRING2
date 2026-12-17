@@ -27,7 +27,11 @@ See [vendor/README.md](https://github.com/thisisamirv/SPRING2/blob/main/vendor/R
 
 ### Static Analysis
 
-Format C++ code with `clang-format`. Run clang-tidy through the cross-platform driver:
+Format C++ code with `clang-format`.
+The formatting configuration uses LLVM defaults with only project overrides,
+so older CI LLVM versions can parse it without changing the current style.
+
+Run clang-tidy through the cross-platform driver:
 
 ```bash
 python tools/dev/lint/clang_tidy.py
@@ -77,6 +81,10 @@ license and `tests/support/VERSION.txt` in sync.
 Run at least one build before clang-tidy so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
 The driver removes generated PCH inputs and GCC-only module-scanning flags from
 its analysis database; production compile commands are left unchanged.
+Discovered system include directories follow the build's include directories,
+preventing installed zlib/libdeflate headers from shadowing the vendored APIs.
+C translation units omit the C++ cast-through-void recommendation, which
+requires `reinterpret_cast`; other checks remain enabled.
 
 ### Compiler Cache (Faster Rebuilds)
 

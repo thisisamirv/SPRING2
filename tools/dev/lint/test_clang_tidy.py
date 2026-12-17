@@ -5,11 +5,49 @@ from __future__ import annotations
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import clang_tidy
 
 
 class HeaderTargetTests(unittest.TestCase):
+    def test_cpp_cast_recommendations_are_disabled_only_for_c_sources(self) -> None:
+        common = [f"-checks={clang_tidy.TIDY_CHECKS}"]
+        for directory in ("src", "vendor/scripts"):
+            for suffix in (".c", ".cpp"):
+                with self.subTest(directory=directory, suffix=suffix):
+                    arguments = clang_tidy.clang_tidy_args_for_file(
+                        common, clang_tidy.ROOT_DIR / directory / f"library{suffix}", ""
+                    )
+                    self.assertEqual(
+                        ",-bugprone-casting-through-void" in arguments[0],
+                        suffix == ".c",
+                    )
+
+    def test_discovered_system_headers_do_not_precede_compile_database_headers(
+        self,
+    ) -> None:
+        include_dir = "/toolchain/system"
+        for windows in (False, True):
+            with (
+                self.subTest(windows=windows),
+                mock.patch.object(clang_tidy, "IS_WINDOWS", windows),
+                mock.patch.object(clang_tidy, "IS_MACOS", False),
+                mock.patch.object(
+                    clang_tidy, "_is_clangcl_compile_db", return_value=False
+                ),
+                mock.patch.object(
+                    clang_tidy,
+                    "discover_system_include_dirs",
+                    return_value=[include_dir],
+                ),
+                mock.patch.object(clang_tidy.shutil, "which", return_value=None),
+            ):
+                arguments = clang_tidy.build_clang_tidy_common_args()
+                position = arguments.index(f"--extra-arg={include_dir}")
+                self.assertEqual(arguments[position - 1], "--extra-arg=-isystem")
+                self.assertNotIn(f"--extra-arg-before={include_dir}", arguments)
+
     def test_gcc_module_scan_flags_are_removed_without_losing_compile_options(
         self,
     ) -> None:
