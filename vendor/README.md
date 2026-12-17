@@ -14,6 +14,7 @@ The local APIs intentionally differ from upstream and are not drop-in replacemen
 | [CMakeLists.txt](CMakeLists.txt) | Dispatches to the requested library's CMake module. |
 | [LICENSE](LICENSE) | Consolidated third-party license terms, grouped by library. |
 | [README.md](README.md) | Structure, provenance, and maintenance notes for these modified copies. |
+| [bench/](bench/) | Reusable standalone per-library benchmarks and recorded baseline results. |
 
 Consolidated sources are continuous translation units rather than concatenations with embedded file boundaries. Includes and platform setup are grouped at the top, redundant private header guards are removed, and adjacent identical namespaces are combined. Large tables remain included at their definition sites through `../tables/`, rather than being embedded in the implementation files.
 

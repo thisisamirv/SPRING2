@@ -52,6 +52,7 @@ Thumbs.db
 # Local benchmark fixtures and helper artifacts
 tests/fixtures/
 /plan.md
+/vendor/update/
 
 # Python helpers
 __pycache__/
