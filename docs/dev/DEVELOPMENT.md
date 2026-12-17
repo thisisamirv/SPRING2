@@ -23,7 +23,8 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 
 - Vendored dependencies are stored in `vendor/` and built with the project.
 - Each major dependency has its own CMake file in `vendor/` managing its build logic.
-- `libbsc` is consolidated in `vendor/libbsc.cpp` and `vendor/libbsc.h`; `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses. Its implementation retains sampled and unsampled BWT and inverse BWT.
+- `libbsc` is consolidated in `vendor/libbsc.cpp` and `vendor/libbsc.h`. It retains compression, decompression, and legacy archive readers; its QLFC model omits unused adaptive mixers but retains the tables used by static coding. `libsais` is stored separately but compiled into `libbsc`, whose allocator it uses; it retains sampled and unsampled BWT and inverse BWT.
+- Large libbsc, libdeflate, and zlib lookup tables are stored in library-prefixed `vendor/*.inc` files and included at their original definitions.
 - `pthash` is consolidated in `vendor/pthash.hpp` and uses the separately stored `vendor/bits.hpp` and `vendor/xxhash.h` dependencies.
 - `libdeflate` is consolidated in `vendor/libdeflate.c` and `vendor/libdeflate.h`, retaining gzip/deflate compression at levels 1–9 and CRC32 for SPRING2.
 - Cloudflare zlib is consolidated in `vendor/zlib.c` and `vendor/zlib.h` for gzip input and inflate; gzip output uses libdeflate.
