@@ -171,7 +171,7 @@ def latest_stable_tag(repo: str) -> tuple[str, str]:
             name = entry.get("name") or ""
             if not name or is_prerelease_tag(name):
                 continue
-            if not re.search(r"\d", name):
+            if not re.fullmatch(r"\d+(?:\.\d+)*", normalize_tag(name)):
                 continue
             candidates.append(name)
         if len(tags) < 100:

@@ -68,6 +68,12 @@ python tools/dev/check_vendor_versions.py
 
 Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it does not track the vendored C++ trees, host binaries, or doctest.
 
+When updating host tools, replace every bundled platform binary from the same
+upstream release and check its architecture and runtime requirements. For
+doctest, preserve the local initialization, buffer-handling, and Clang
+system-header fixes when merging the upstream single header, and keep its
+license and `tests/support/VERSION.txt` in sync.
+
 Run at least one build before clang-tidy so `out/clangd/compile_commands.json` exists, or copy it from the active build tree if you configured without building.
 The driver removes generated PCH inputs and GCC-only module-scanning flags from
 its analysis database; production compile commands are left unchanged.
