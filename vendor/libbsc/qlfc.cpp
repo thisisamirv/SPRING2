@@ -219,7 +219,10 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
     }
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX512BW
-    __m512i const rank1_vector = _mm512_set1_epi8(rank1), rank2_vector = _mm512_set1_epi8(rank2), first_vector, second_vector;
+    __m512i const rank1_vector = _mm512_set1_epi8(rank1);
+    __m512i const rank2_vector = _mm512_set1_epi8(rank2);
+    __m512i first_vector;
+    __m512i second_vector;
 
     first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 0>());
     second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 1>());
@@ -243,7 +246,10 @@ auto QLFC_TRANSFORM_FUNCTION_NAME(const unsigned char *RESTRICT input,
     store_simd(ranksSpan.subspan<64 * 2>(), first_vector);
     store_simd(ranksSpan.subspan<64 * 3>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
-    __m256i const rank1_vector = _mm256_set1_epi8(rank1), rank2_vector = _mm256_set1_epi8(rank2), first_vector, second_vector;
+    __m256i const rank1_vector = _mm256_set1_epi8(rank1);
+    __m256i const rank2_vector = _mm256_set1_epi8(rank2);
+    __m256i first_vector;
+    __m256i second_vector;
 
     first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 0>());
     second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 1>());

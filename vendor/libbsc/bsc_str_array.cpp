@@ -232,8 +232,8 @@ void Decompression(const char *infile, std::span<std::string> strings,
   std::size_t string_offset = 0;
   strings.front().resize(lengths.front());
 
-  const std::unique_ptr<FILE, decltype(&fclose)> input_guard(
-      fopen(infile, "rb"), &fclose);
+  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(fopen(infile, "rb"),
+                                                           &fclose);
   FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";

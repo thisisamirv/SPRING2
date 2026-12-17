@@ -200,15 +200,15 @@ void write_block(FILE *output, const char *outfile, const BSC_BLOCK &block,
 }
 
 void Decompression(const char *infile, const char *outfile) {
-  const std::unique_ptr<FILE, decltype(&fclose)> input_guard(
-      fopen(infile, "rb"), &fclose);
+  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(fopen(infile, "rb"),
+                                                           &fclose);
   FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
-  const std::unique_ptr<FILE, decltype(&fclose)> output_guard(
+  const std::unique_ptr<FILE, int (*)(FILE *)> output_guard(
       fopen(outfile, "wb"), &fclose);
   FILE *fOutput = output_guard.get();
   if (fOutput == nullptr) {
