@@ -34,7 +34,6 @@ using integration_test_support::q;
 using integration_test_support::read_file_binary;
 using integration_test_support::read_gzip_file_binary;
 using integration_test_support::run_spring;
-using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
 using integration_test_support::write_fastq_record;
@@ -501,7 +500,8 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
                       kChunkedReorderReadLength);
 
   // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
-  const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
+  const integration_test_support::ScopedEnvVar chunk_size(
+      "SPRING2_REORDER_CHUNK_SIZE", "10");
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
                           q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
@@ -574,7 +574,8 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     create_chunk_order_fastq(input_r1, 1, variant.fixture);
     create_chunk_order_fastq(input_r2, 2, variant.fixture);
 
-    const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "100");
+    const integration_test_support::ScopedEnvVar chunk_size(
+        "SPRING2_REORDER_CHUNK_SIZE", "100");
 
     const std::string compress_cmd =
         spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
@@ -618,7 +619,8 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   create_custom_fastq(input, kSpillRecords, false, false, kSpillReadLength);
 
   // Chunk size 10 → 30 chunks; -m 0.00001 forces disk_path mode → use_spill.
-  const ScopedEnvVar chunk_size("SPRING2_REORDER_CHUNK_SIZE", "10");
+  const integration_test_support::ScopedEnvVar chunk_size(
+      "SPRING2_REORDER_CHUNK_SIZE", "10");
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
                           q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +

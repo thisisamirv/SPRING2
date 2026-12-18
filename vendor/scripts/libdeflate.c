@@ -305,12 +305,15 @@ typedef size_t machine_word_t;
 
 #define ARRAY_LEN(A) (sizeof(A) / sizeof((A)[0]))
 /* System headers may define these; retain libdeflate's local helpers. */
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MIN
 #define MIN(a, b) ((a) <= (b) ? (a) : (b))
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MAX
 #define MAX(a, b) ((a) >= (b) ? (a) : (b))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef ALIGN
 #define ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
 
