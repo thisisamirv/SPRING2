@@ -22,7 +22,27 @@
 
 // --- from assay_detector_unit_tests.cpp ---
 
-using namespace spring;
+using spring::append_grouped_sc_rna_index_suffix_to_id;
+using spring::apply_bisulfite_auto_config;
+using spring::AssayDetectionStats;
+using spring::AssayDetector;
+using spring::AtacAdapterStripSample;
+using spring::compression_params;
+using spring::detect_and_strip_rna_tail;
+using spring::has_atac_adapter;
+using spring::has_poly_a_tail;
+using spring::kAtacAdapterStripMinSampleReads;
+using spring::kMinLaneSamplesForSignalRate;
+using spring::max_lane_signal_rate;
+using spring::pick_specialty_assay;
+using spring::score_atac_assay;
+using spring::score_bisulfite_assay;
+using spring::score_rna_assay;
+using spring::should_consider_atac_adapter_stripping;
+using spring::should_enable_rna_tail_stripping;
+using spring::should_enable_sc_rna_cb_prefix_stripping;
+using spring::strip_grouped_sc_rna_index_suffix_from_id;
+using spring::update_atac_adapter_strip_sample;
 
 namespace {
 
@@ -402,8 +422,6 @@ TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
 } // namespace
 
 // --- from assay_detector_real_data_unit_tests.cpp ---
-
-using namespace spring;
 
 namespace {
 

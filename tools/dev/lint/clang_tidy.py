@@ -50,7 +50,7 @@ EXTRA_INCLUDES = (
 )
 TIDY_CHECKS = (
     # Enable all checks except the excluded policy and ecosystem families.
-    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-google-*,-cert-*"
+    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-cert-*"
     ",-android-*,-abseil-*,-boost-*"
     # Keep the existing anonymous-namespace policy enforced by misc-use-anonymous-namespace.
     ",-llvm-prefer-static-over-anonymous-namespace"

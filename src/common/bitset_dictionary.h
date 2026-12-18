@@ -74,10 +74,11 @@ inline thread_range split_thread_range(const uint64_t item_count,
                                        const int thread_id,
                                        const int thread_count) {
   thread_range range;
-  range.begin = uint64_t(thread_id) * item_count / thread_count;
-  range.end = uint64_t(thread_id + 1) * item_count / thread_count;
-  if (thread_id == thread_count - 1)
+  range.begin = static_cast<uint64_t>(thread_id) * item_count / thread_count;
+  range.end = static_cast<uint64_t>(thread_id + 1) * item_count / thread_count;
+  if (thread_id == thread_count - 1) {
     range.end = item_count;
+  }
   return range;
 }
 
@@ -86,8 +87,9 @@ inline bool valid_bucket_range(const bbhashdict &dictionary,
   // dictidx[1] <= dictidx[0] covers both empty ranges (==) and inverted ones
   // (<).  An empty range means the bucket has no live elements; the tail
   // marker at dictidx[0] must not be used as a read index.
-  if (dictidx[0] < 0 || dictidx[1] <= dictidx[0])
+  if (dictidx[0] < 0 || dictidx[1] <= dictidx[0]) {
     return false;
+  }
 
   const uint64_t begin = static_cast<uint64_t>(dictidx[0]);
   const uint64_t end = static_cast<uint64_t>(dictidx[1]);
@@ -226,8 +228,9 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
 
   uint32_t unique_key_index = 0;
   for (uint32_t key_index = 1; key_index < key_count; key_index++) {
-    if (dictionary_keys[key_index] != dictionary_keys[unique_key_index])
+    if (dictionary_keys[key_index] != dictionary_keys[unique_key_index]) {
       dictionary_keys[++unique_key_index] = dictionary_keys[key_index];
+    }
   }
 
   return unique_key_index + 1;
@@ -238,8 +241,9 @@ inline std::vector<uint64_t> compute_hash_values(const bbhashdict &dictionary,
                                                  const uint32_t key_count,
                                                  const int dict_index) {
   std::vector<uint64_t> hash_values(static_cast<size_t>(key_count), 0);
-  if (key_count == 0)
+  if (key_count == 0) {
     return hash_values;
+  }
 
   const bbhashdict *local_dictionary = &dictionary;
   const uint64_t *local_keys = keys;
@@ -296,8 +300,9 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
 
   parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
                [&](int64_t key_index) {
-                 if (startpos_raw[key_index + 1] == 0)
+                 if (startpos_raw[key_index + 1] == 0) {
                    empty_bin_data[key_index] = 1;
+                 }
                });
 
   // Prefix-sum counts at startpos[1..numkeys] into cumulative ends. Must
@@ -329,8 +334,9 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
   std::vector<uint32_t> eligible_read_ids;
   eligible_read_ids.reserve(dictionary.dict_numreads);
   for (uint32_t read_index = 0; read_index < numreads; read_index++) {
-    if (read_lengths[read_index] > dictionary.end)
+    if (read_lengths[read_index] > dictionary.end) {
       eligible_read_ids.push_back(read_index);
+    }
   }
 
   const uint32_t usable_count =
@@ -389,8 +395,9 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
 }
 
 inline void restore_bucket_starts(bbhashdict &dictionary) {
-  for (int64_t key_index = dictionary.numkeys; key_index >= 1; key_index--)
+  for (int64_t key_index = dictionary.numkeys; key_index >= 1; key_index--) {
     dictionary.startpos[key_index] = dictionary.startpos[key_index - 1];
+  }
   dictionary.startpos[0] = 0;
 }
 
@@ -418,11 +425,14 @@ void stringtobitset(const std::string &s, const uint16_t readlen,
 template <size_t bitset_size>
 void generateindexmasks(std::bitset<bitset_size> *index_masks, bbhashdict *dict,
                         int numdict, int bpb) {
-  for (int j = 0; j < numdict; j++)
+  for (int j = 0; j < numdict; j++) {
     index_masks[j].reset();
-  for (int j = 0; j < numdict; j++)
-    for (int i = bpb * dict[j].start; i < bpb * (dict[j].end + 1); i++)
+  }
+  for (int j = 0; j < numdict; j++) {
+    for (int i = bpb * dict[j].start; i < bpb * (dict[j].end + 1); i++) {
       index_masks[j][i] = 1;
+    }
+  }
   return;
 }
 
@@ -531,8 +541,9 @@ void generatemasks(std::bitset<bitset_size> **mask, const int max_readlen,
   for (int i = 0; i < max_readlen; i++) {
     for (int j = 0; j < max_readlen; j++) {
       mask[i][j].reset();
-      for (int k = bpb * i; k < bpb * max_readlen - bpb * j; k++)
+      for (int k = bpb * i; k < bpb * max_readlen - bpb * j; k++) {
         mask[i][j][k] = 1;
+      }
     }
   }
   return;

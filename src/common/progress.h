@@ -39,7 +39,7 @@ struct stage_range {
 
 class ProgressBar {
 public:
-  ProgressBar(bool enabled);
+  explicit ProgressBar(bool enabled);
   ~ProgressBar();
 
   void set_stage(const std::string &label, stage_range stage);

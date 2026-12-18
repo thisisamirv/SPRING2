@@ -580,10 +580,10 @@ auto capped_threads(const char *env_name, unsigned fallback) -> unsigned {
   if (!requested_text.empty()) {
     try {
       std::size_t consumed = 0;
-      const unsigned long parsed = std::stoul(requested_text, &consumed);
+      const auto parsed = std::stoul(requested_text, &consumed);
       if (consumed == requested_text.size() && parsed >= 1UL) {
-        requested = static_cast<unsigned>(
-            std::min(parsed, static_cast<unsigned long>(UINT_MAX)));
+        requested =
+            static_cast<unsigned>(std::min<decltype(parsed)>(parsed, UINT_MAX));
       }
     } catch (const std::exception &) {
       requested = fallback;

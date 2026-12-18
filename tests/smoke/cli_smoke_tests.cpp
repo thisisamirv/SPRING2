@@ -6,7 +6,17 @@
 
 // --- from cli_mode_smoke_tests.cpp ---
 
-using namespace smoke_test_support;
+using smoke_test_support::asset_path;
+using smoke_test_support::expect_files_identical;
+using smoke_test_support::expect_line_count_match;
+using smoke_test_support::expect_sorted_match;
+using smoke_test_support::expect_text_match;
+using smoke_test_support::run_preview_capture;
+using smoke_test_support::run_spring;
+using smoke_test_support::run_spring_exit_code;
+using smoke_test_support::smoke_compress_threads;
+using smoke_test_support::smoke_decompress_threads;
+using smoke_test_support::SmokeWorkspace;
 
 namespace {
 
@@ -352,8 +362,6 @@ TEST_CASE("Smoke CLI rejects duplicate --assay") {
 } // namespace
 
 // --- from determinism_smoke_tests.cpp ---
-
-using namespace smoke_test_support;
 
 namespace {
 

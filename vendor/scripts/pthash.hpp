@@ -35,7 +35,7 @@
 
 #if defined(__clang__) || defined(__GNUC__)
 [[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
-  return __builtin_expect(static_cast<long>(expression), 1L) != 0;
+  return __builtin_expect(expression, 1L) != 0;
 }
 #else
 [[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {

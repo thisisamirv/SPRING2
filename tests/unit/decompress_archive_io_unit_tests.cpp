@@ -11,7 +11,11 @@
 #include <string>
 #include <vector>
 
-using namespace spring;
+using spring::compression_params;
+using spring::decode_packed_sequence_chunk_bytes;
+using spring::memory_cursor;
+using spring::resolve_num_reads_per_block;
+using spring::set_dec_noise_array;
 
 TEST_CASE("memory_cursor rejects truncated reads without size_t wrap") {
   const std::vector<char> bytes = {'A', 'B', 'C', 'D'};

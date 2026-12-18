@@ -41,12 +41,14 @@ struct ReorderShiftSettings {
 // Accepts a complete decimal integer with no trailing junk. Empty, null,
 // overflow, and partial parses return nullopt.
 inline std::optional<int> parse_complete_int(const char *env) {
-  if (env == nullptr || env[0] == '\0')
+  if (env == nullptr || env[0] == '\0') {
     return std::nullopt;
+  }
   std::istringstream value(env);
   int parsed = 0;
-  if ((value >> parsed) && value.eof())
+  if ((value >> parsed) && value.eof()) {
     return parsed;
+  }
   return std::nullopt;
 }
 

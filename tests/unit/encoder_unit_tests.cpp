@@ -13,7 +13,17 @@
 #include <string>
 #include <vector>
 
-using namespace spring;
+using spring::bbhashdict;
+using spring::compression_params;
+using spring::contig_reads;
+using spring::correct_order;
+using spring::encoded_metadata_buffer;
+using spring::encoder_global;
+using spring::getDataParams;
+using spring::initialize_encoder_dict_ranges;
+using spring::NUM_DICT_ENCODER;
+using spring::reorder_encoder_artifact;
+using spring::writecontig;
 
 TEST_CASE("getDataParams rejects underflowing read-count metadata") {
   compression_params cp;

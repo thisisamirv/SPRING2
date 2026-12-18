@@ -27,14 +27,16 @@ inline constexpr uint64_t kReorderBitsetBudgetDivisor = 2;
 // - otherwise raise to min(floor((budget/2)/40), kMaxReorderChunkReads),
 //   but never below kDefaultReorderChunkReads
 inline uint32_t compute_reorder_chunk_reads(uint64_t available_memory_bytes) {
-  if (available_memory_bytes == 0)
+  if (available_memory_bytes == 0) {
     return kDefaultReorderChunkReads;
+  }
 
   const uint64_t bitset_budget =
       available_memory_bytes / kReorderBitsetBudgetDivisor;
   const uint64_t from_memory = bitset_budget / kReorderBitsetBytesPerRead;
-  if (from_memory <= kDefaultReorderChunkReads)
+  if (from_memory <= kDefaultReorderChunkReads) {
     return kDefaultReorderChunkReads;
+  }
 
   return static_cast<uint32_t>(
       std::min<uint64_t>(from_memory, kMaxReorderChunkReads));

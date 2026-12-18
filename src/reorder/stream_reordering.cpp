@@ -38,7 +38,7 @@ namespace {
 
 #pragma pack(push, 1)
 struct bsc_block_header {
-  long long block_offset;
+  std::int64_t block_offset;
   signed char record_size;
   signed char sorting_contexts;
 };

@@ -3,7 +3,11 @@
 
 // --- from basic_roundtrip_smoke_tests.cpp ---
 
-using namespace smoke_test_support;
+using smoke_test_support::asset_path;
+using smoke_test_support::expect_gzip_output_matches;
+using smoke_test_support::expect_text_match;
+using smoke_test_support::run_spring;
+using smoke_test_support::SmokeWorkspace;
 
 namespace {
 
@@ -108,8 +112,6 @@ TEST_CASE("Smoke long-read round-trip") {
 } // namespace
 
 // --- from grouped_roundtrip_smoke_tests.cpp ---
-
-using namespace smoke_test_support;
 
 namespace {
 
@@ -258,8 +260,6 @@ TEST_CASE("Smoke paired reads plus R3 and paired index lanes round-trip") {
 } // namespace
 
 // --- from gzip_roundtrip_smoke_tests.cpp ---
-
-using namespace smoke_test_support;
 
 namespace {
 

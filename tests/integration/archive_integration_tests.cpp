@@ -24,8 +24,29 @@
 // --- from archive_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace spring;
-using namespace integration_test_support;
+using integration_test_support::check_bytes_equal;
+using integration_test_support::create_custom_fastq;
+using integration_test_support::create_custom_paired_fastqs;
+using integration_test_support::create_dummy_fastq;
+using integration_test_support::create_grouped_sc_rna_like_fastqs;
+using integration_test_support::create_tar_with_entry;
+using integration_test_support::q;
+using integration_test_support::read_file_binary;
+using integration_test_support::read_gzip_file_binary;
+using integration_test_support::read_manifest_value;
+using integration_test_support::replace_exact_in_file;
+using integration_test_support::run_spring;
+using integration_test_support::ScopedCurrentPath;
+using integration_test_support::spring_exe;
+using integration_test_support::system_status;
+using spring::decompress;
+using spring::extract_gzip_detailed_info;
+using spring::extract_tar_archive;
+using spring::log_level;
+using spring::Logger;
+using spring::preview;
+using spring::ReadRecord;
+using spring::SpringReader;
 
 namespace {
 
@@ -297,8 +318,6 @@ TEST_CASE("Compression rejects archive paths that overwrite inputs") {
 // --- from compat_archive_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace spring;
-using namespace integration_test_support;
 
 namespace {
 
@@ -677,8 +696,6 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
 // --- from grouped_archive_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace spring;
-using namespace integration_test_support;
 
 namespace {
 

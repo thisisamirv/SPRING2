@@ -374,8 +374,16 @@ TEST_CASE("Progress log interval resets after each log emission") {
 
 // --- from reorder_quality_id_unit_tests.cpp ---
 
-using namespace spring;
-using namespace spring::quality_id_detail;
+using spring::bbhashdict;
+using spring::chartobitset;
+using spring::initialize_reorder_dict_ranges;
+using spring::NUM_DICT_REORDER;
+using spring::reorder_global;
+using spring::setglobalarrays;
+using spring::quality_id_detail::compute_batch_size;
+using spring::quality_id_detail::generate_order_pe;
+using spring::quality_id_detail::generate_order_se;
+using spring::quality_id_detail::load_partitioned_batch_from_bytes;
 
 TEST_CASE("compute_batch_size handles empty inputs") {
   CHECK(compute_batch_size(0, 100) == 0);

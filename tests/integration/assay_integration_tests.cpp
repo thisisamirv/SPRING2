@@ -7,7 +7,16 @@
 #include <utility>
 
 namespace fs = std::filesystem;
-using namespace integration_test_support;
+using integration_test_support::check_bytes_equal;
+using integration_test_support::create_atac_like_fastq;
+using integration_test_support::create_dummy_fastq;
+using integration_test_support::create_grouped_sc_rna_like_fastqs;
+using integration_test_support::create_sparse_atac_like_fastq;
+using integration_test_support::q;
+using integration_test_support::read_file_binary;
+using integration_test_support::run_spring;
+using integration_test_support::spring_exe;
+using integration_test_support::system_status;
 
 namespace {
 

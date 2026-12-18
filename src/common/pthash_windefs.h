@@ -38,13 +38,13 @@ typedef int mode_t;
 // Resource usage
 #define RUSAGE_SELF 0
 struct rusage {
-  long ru_maxrss;
+  LONG ru_maxrss;
 };
 
 inline int getrusage([[maybe_unused]] int who, struct rusage *usage) {
   PROCESS_MEMORY_COUNTERS pmc;
   if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
-    usage->ru_maxrss = (long)(pmc.WorkingSetSize / 1024);
+    usage->ru_maxrss = static_cast<LONG>(pmc.WorkingSetSize / 1024);
     return 0;
   }
   return -1;
@@ -64,8 +64,8 @@ inline int getrusage([[maybe_unused]] int who, struct rusage *usage) {
 #define O_CLOEXEC 0
 #endif
 inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
-                  [[maybe_unused]] int flags, int fd, long long offset) {
-  HANDLE hFile = (HANDLE)_get_osfhandle(fd);
+                  [[maybe_unused]] int flags, int fd, std::int64_t offset) {
+  HANDLE hFile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
   if (hFile == INVALID_HANDLE_VALUE) {
     errno = EBADF;
     return MAP_FAILED;
@@ -82,25 +82,27 @@ inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
   HANDLE hMap = CreateFileMapping(hFile, NULL, flProtect, 0, 0, NULL);
   if (hMap == NULL) {
     DWORD err = GetLastError();
-    if (err == ERROR_DISK_FULL)
+    if (err == ERROR_DISK_FULL) {
       errno = ENOSPC;
-    else
+    } else {
       errno = ENOMEM;
+    }
     return MAP_FAILED;
   }
 
-  DWORD offsetLow = (DWORD)(offset & 0xFFFFFFFF);
-  DWORD offsetHigh = (DWORD)((offset >> 32) & 0xFFFFFFFF);
+  DWORD offsetLow = static_cast<DWORD>(offset & 0xFFFFFFFF);
+  DWORD offsetHigh = static_cast<DWORD>((offset >> 32) & 0xFFFFFFFF);
 
   void *ptr = MapViewOfFile(hMap, dwAccess, offsetHigh, offsetLow, length);
   CloseHandle(hMap);
 
   if (ptr == NULL) {
     DWORD err = GetLastError();
-    if (err == ERROR_INVALID_PARAMETER)
+    if (err == ERROR_INVALID_PARAMETER) {
       errno = EINVAL;
-    else
+    } else {
       errno = ENOMEM;
+    }
     return MAP_FAILED;
   }
   return ptr;
@@ -110,7 +112,9 @@ inline int munmap(void *addr, [[maybe_unused]] size_t length) {
   return UnmapViewOfFile(addr) ? 0 : -1;
 }
 
-inline int ftruncate(int fd, long long length) { return _chsize_s(fd, length); }
+inline int ftruncate(int fd, std::int64_t length) {
+  return _chsize_s(fd, length);
+}
 
 #ifndef O_BINARY
 #define O_BINARY 0x8000
@@ -120,7 +124,7 @@ inline int ftruncate(int fd, long long length) { return _chsize_s(fd, length); }
 #define _SC_PAGESIZE 0
 #define _SC_PHYS_PAGES 1
 
-inline long sysconf(int name) {
+inline LONG sysconf(int name) {
   if (name == _SC_PAGESIZE) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
@@ -133,8 +137,8 @@ inline long sysconf(int name) {
       SYSTEM_INFO si;
       GetSystemInfo(&si);
       const std::uint64_t page_count = ms.ullTotalPhys / si.dwPageSize;
-      return static_cast<long>(std::min<std::uint64_t>(
-          page_count, std::numeric_limits<long>::max()));
+      return static_cast<LONG>(std::min<std::uint64_t>(
+          page_count, std::numeric_limits<LONG>::max()));
     }
   }
   return -1;

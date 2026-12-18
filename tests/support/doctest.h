@@ -10,6 +10,9 @@
 #ifndef DOCTEST_LIBRARY_INCLUDED
 #define DOCTEST_LIBRARY_INCLUDED
 
+// Preserve doctest's implicit assertion conversions and native-type overloads.
+// NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float)
+
 #ifdef __clang__
 #pragma clang system_header
 #endif
@@ -2499,8 +2502,9 @@ DOCTEST_NOINLINE bool unary_assert(assertType::Enum at, const char *file,
                                    const DOCTEST_REF_WRAP(L) val) {
   bool failed = !val;
 
-  if (at & assertType::is_false)
+  if (at & assertType::is_false) {
     failed = !failed;
+  }
 
   DOCTEST_ASSERT_OUT_OF_TESTS((DOCTEST_STRINGIFY(val)));
   DOCTEST_ASSERT_IN_TESTS((DOCTEST_STRINGIFY(val)));
@@ -9197,3 +9201,5 @@ void XmlWriter::newlineIfNecessary() {
 DOCTEST_SUPPRESS_PRIVATE_WARNINGS_POP
 
 #endif
+
+// NOLINTEND(google-explicit-constructor,google-runtime-int,google-runtime-float)

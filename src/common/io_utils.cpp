@@ -286,7 +286,7 @@ void append_fastq_records_range(
 
 #pragma pack(push, 1)
 struct bsc_archive_block_header {
-  long long block_offset;
+  std::int64_t block_offset;
   signed char record_size;
   signed char sorting_contexts;
 };
@@ -1562,7 +1562,7 @@ auto bsc_compress_bytes(const std::vector<char> &input_bytes)
     }
 
     const bsc_archive_block_header header = {
-        .block_offset = static_cast<long long>(block_offset),
+        .block_offset = static_cast<std::int64_t>(block_offset),
         .record_size = static_cast<signed char>(1),
         .sorting_contexts = static_cast<signed char>(LIBBSC_CONTEXTS_FOLLOWING),
     };

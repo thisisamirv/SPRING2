@@ -17,7 +17,11 @@
 
 // --- from workflow_hardening_unit_tests.cpp ---
 
-using namespace spring;
+using spring::compress;
+using spring::CompressOptions;
+using spring::detect_input_format_from_content;
+using spring::input_record_format;
+using spring::rounded_bitset_size;
 
 namespace {
 

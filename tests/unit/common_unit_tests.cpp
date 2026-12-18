@@ -34,7 +34,35 @@
 
 // --- from common_io_hardening_unit_tests.cpp ---
 
-using namespace spring;
+using spring::bgzf_compress_buffer;
+using spring::bgzf_eof_block;
+using spring::bsc_compress_bytes;
+using spring::bsc_decompress_bytes;
+using spring::bsc_str_array_compress_bytes;
+using spring::build_fasta_layout_block_bytes;
+using spring::complement_base;
+using spring::compress_id_block_bytes;
+using spring::decode_fasta_layout_block_bytes;
+using spring::default_parallel_thread_count;
+using spring::FastaLineSegments;
+using spring::ScopedParallelThreadBudget;
+namespace detail = spring::detail;
+using spring::extract_gzip_detailed_info;
+using spring::fasta_line_segments_are_trivial;
+using spring::format_uint_with_commas;
+using spring::generate_binary_binning_table;
+using spring::generate_illumina_binning_table;
+using spring::gzip_compress_string;
+using spring::has_suffix;
+using spring::is_cli_option_token;
+using spring::parallel_for;
+using spring::parse_double_or_throw;
+using spring::parse_int_or_throw;
+using spring::parse_uint64_or_throw;
+using spring::read_bundle_manifest_from_string;
+using spring::read_fastq_block;
+using spring::reverse_complement;
+using spring::safe_bsc_str_array_decompress_bytes;
 
 namespace {
 
@@ -562,8 +590,6 @@ TEST_CASE("bundle_manifest rejects trailing junk in alias CRC fields") {
 }
 
 // --- from dna_parse_unit_tests.cpp ---
-
-using namespace spring;
 
 namespace {
 

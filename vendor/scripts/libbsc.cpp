@@ -124,7 +124,7 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 
 } // namespace
 
-constexpr unsigned long BASE = 65521UL;
+constexpr std::uint32_t BASE = 65521UL;
 constexpr int NMAX = 5504;
 
 namespace {
@@ -353,7 +353,7 @@ namespace {
 
 #pragma pack(push, 1)
 struct BSC_BLOCK_HEADER {
-  long long blockOffset;
+  std::int64_t blockOffset;
   signed char recordSize;
   signed char sortingContexts;
 };
@@ -1824,9 +1824,8 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
   const auto inputMinLenEnd = inputEnd - minLen - 32;
 
   auto heuristic = input;
-  unsigned long long heuristic_v =
-      (input < inputMinLenEnd) ? load_unaligned<unsigned long long>(heuristic)
-                               : 0;
+  std::uint64_t heuristic_v =
+      (input < inputMinLenEnd) ? load_unaligned<std::uint64_t>(heuristic) : 0;
 
   for (int i = 0; i < 4; ++i) {
     *output++ = *input++;
@@ -1834,7 +1833,7 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<unsigned long long>(inputBytes, input, -4);
+      auto next8 = load_input<std::uint64_t>(inputBytes, input, -4);
       store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
       next8 = bsc_byteswap_uint64(next8);
 
@@ -1887,19 +1886,18 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
         const auto reference = inputStart + value;
 
         if (((heuristic - input) > 0) &&
-            (heuristic_v != load_unaligned<unsigned long long>(
-                                reference + (heuristic - input)))) {
+            (heuristic_v !=
+             load_unaligned<std::uint64_t>(reference + (heuristic - input)))) {
           emit_unmatched(input, output);
           continue;
         }
 
-        long long len = sizeof(T);
+        std::int64_t len = sizeof(T);
 
-        for (; input + len < inputMinLenEnd;
-             len += sizeof(unsigned long long)) {
+        for (; input + len < inputMinLenEnd; len += sizeof(std::uint64_t)) {
           const auto difference =
-              load_input<unsigned long long>(inputBytes, input, len) ^
-              load_input<unsigned long long>(inputBytes, reference, len);
+              load_input<std::uint64_t>(inputBytes, input, len) ^
+              load_input<std::uint64_t>(inputBytes, reference, len);
           if (difference != 0) {
             len += bsc_bit_scan_forward64(difference) / 8;
             break;
@@ -1908,7 +1906,7 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
 
         if (len < minLen) {
           heuristic = input + len;
-          heuristic_v = load_unaligned<unsigned long long>(heuristic);
+          heuristic_v = load_unaligned<std::uint64_t>(heuristic);
           emit_unmatched(input, output);
           continue;
         }
@@ -2028,9 +2026,9 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
     }
 
 #ifndef LIBBSC_NO_UNALIGNED_ACCESS
-    len += (load_input<unsigned short>(inputBytes, input, len) ==
-            load_input<unsigned short>(inputBytes, reference, len))
-               ? static_cast<int>(sizeof(unsigned short))
+    len += (load_input<std::uint16_t>(inputBytes, input, len) ==
+            load_input<std::uint16_t>(inputBytes, reference, len))
+               ? static_cast<int>(sizeof(std::uint16_t))
                : 0;
     len += (load_input<unsigned char>(inputBytes, input, len) ==
             load_input<unsigned char>(inputBytes, reference, len))
@@ -2154,7 +2152,7 @@ auto bsc_lzp_encode_block(const unsigned char *input,
         lookupStorage, size_t{1} << static_cast<unsigned int>(hashSize));
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
-    result = bsc_lzp_encode_large<unsigned long long>(
+    result = bsc_lzp_encode_large<std::uint64_t>(
         input, inputEnd, output, outputEnd,
         (1U << static_cast<unsigned int>(hashSize)) - 1U, lookup, minLen);
 #endif
@@ -2206,8 +2204,8 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
       while (inputEnd - input > 8) {
         const auto next4 = load_unaligned<unsigned int>(input);
         store_unaligned(output, next4);
-        unsigned long long const next8 =
-            bsc_byteswap_uint64(((unsigned long long)next4 << 32U) | prev4);
+        std::uint64_t const next8 = bsc_byteswap_uint64(
+            (static_cast<std::uint64_t>(next4) << 32U) | prev4);
 
         int value = 0;
         int matchOffset = -1;
@@ -2551,7 +2549,7 @@ constexpr int kProbabilityRounding = 4095;
 // NOLINTBEGIN(bugprone-signed-bitwise,hicpp-signed-bitwise)
 struct ProbabilityCounter {
 public:
-  static INLINE void UpdateBit(unsigned int bit, short &probability,
+  static INLINE void UpdateBit(unsigned int bit, std::int16_t &probability,
                                const int threshold0, const int adaptationRate0,
                                const int threshold1,
                                const int adaptationRate1) {
@@ -2561,22 +2559,22 @@ public:
     const int delta1 =
         (probability * adaptationRate1) - (threshold1 * adaptationRate1);
 
-    probability =
-        static_cast<short>(probability - ((bit != 0U ? delta1 : delta0) >> 12));
+    probability = static_cast<std::int16_t>(
+        probability - ((bit != 0U ? delta1 : delta0) >> 12));
   }
 
-  static INLINE void UpdateBit0(short &probability, const int threshold,
+  static INLINE void UpdateBit0(std::int16_t &probability, const int threshold,
                                 const int adaptationRate) {
     // Arithmetic right shifts preserve the range coder's fixed-point rounding.
-    probability = static_cast<short>(
+    probability = static_cast<std::int16_t>(
         probability +
         (((kProbabilityScale - threshold - probability) * adaptationRate) >>
          12));
   };
 
-  static INLINE void UpdateBit1(short &probability, const int threshold,
+  static INLINE void UpdateBit1(std::int16_t &probability, const int threshold,
                                 const int adaptationRate) {
-    probability = static_cast<short>(
+    probability = static_cast<std::int16_t>(
         probability - (((probability - threshold) * adaptationRate) >> 12));
   };
 };
@@ -2700,45 +2698,45 @@ struct QlfcStatisticalModel1 {
 
 public:
   struct Rank {
-    short StaticModel;
-    short StateModel[ALPHABET_SIZE];
-    short CharModel[ALPHABET_SIZE];
+    std::int16_t StaticModel;
+    std::int16_t StateModel[ALPHABET_SIZE];
+    std::int16_t CharModel[ALPHABET_SIZE];
 
     struct Exponent {
-      short StaticModel[8];
-      short StateModel[ALPHABET_SIZE][8];
-      short CharModel[ALPHABET_SIZE][8];
+      std::int16_t StaticModel[8];
+      std::int16_t StateModel[ALPHABET_SIZE][8];
+      std::int16_t CharModel[ALPHABET_SIZE][8];
     } Exponent;
 
     struct Mantissa {
-      short StaticModel[ALPHABET_SIZE];
-      short StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
-      short CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
+      std::int16_t StaticModel[ALPHABET_SIZE];
+      std::int16_t StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
+      std::int16_t CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
     } Mantissa[8];
 
     struct Escape {
-      short StaticModel[ALPHABET_SIZE];
-      short StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
-      short CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
+      std::int16_t StaticModel[ALPHABET_SIZE];
+      std::int16_t StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
+      std::int16_t CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
     } Escape;
 
   } Rank;
 
   struct Run {
-    short StaticModel;
-    short StateModel[ALPHABET_SIZE];
-    short CharModel[ALPHABET_SIZE];
+    std::int16_t StaticModel;
+    std::int16_t StateModel[ALPHABET_SIZE];
+    std::int16_t CharModel[ALPHABET_SIZE];
 
     struct Exponent {
-      short StaticModel[32];
-      short StateModel[ALPHABET_SIZE][32];
-      short CharModel[ALPHABET_SIZE][32];
+      std::int16_t StaticModel[32];
+      std::int16_t StateModel[ALPHABET_SIZE][32];
+      std::int16_t CharModel[ALPHABET_SIZE][32];
     } Exponent;
 
     struct Mantissa {
-      short StaticModel[32];
-      short StateModel[ALPHABET_SIZE][32];
-      short CharModel[ALPHABET_SIZE][32];
+      std::int16_t StaticModel[32];
+      std::int16_t StateModel[ALPHABET_SIZE][32];
+      std::int16_t CharModel[ALPHABET_SIZE][32];
     } Mantissa[32];
 
   } Run;
@@ -2761,7 +2759,7 @@ private:
       unsigned int low32;
       unsigned int carry;
     } u;
-    unsigned long long low;
+    std::uint64_t low;
   } ari{};
 
   unsigned int ari_code = 0U;
@@ -2774,13 +2772,13 @@ private:
   unsigned char *RESTRICT ari_outputEOB = nullptr;
   unsigned char *RESTRICT ari_outputStart = nullptr;
 
-  INLINE auto OutputShort(const unsigned short value) -> void {
+  INLINE auto OutputShort(const std::uint16_t value) -> void {
     std::memcpy(ari_output, &value, sizeof(value));
     ari_output = std::next(ari_output, sizeof(value));
   };
 
-  INLINE auto InputShort() -> unsigned short {
-    unsigned short value = 0;
+  INLINE auto InputShort() -> std::uint16_t {
+    std::uint16_t value = 0;
     std::memcpy(&value, ari_input, sizeof(value));
     ari_input = std::next(ari_input, sizeof(value));
     return value;
@@ -2790,7 +2788,7 @@ private:
     if (ari.u.low32 < kCarryThreshold || ari.u.carry != 0U) {
       OutputShort(ari_cache + ari.u.carry);
       if (ari_ffnum != 0U) {
-        const auto fill = static_cast<unsigned short>(ari.u.carry - 1U);
+        const auto fill = static_cast<std::uint16_t>(ari.u.carry - 1U);
         while (ari_ffnum != 0U) {
           OutputShort(fill);
           --ari_ffnum;
@@ -3018,7 +3016,7 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
     }
   }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-  unsigned long long value = currentChar;
+  std::uint64_t value = currentChar;
   value |= (value << 8U);
   value |= (value << 16U);
   value |= (value << 32U);
@@ -3026,8 +3024,7 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
   while (index >= 8) {
     index -= 8;
     auto const inputBlock = input.subspan(static_cast<std::size_t>(index), 8);
-    unsigned long long const mask =
-        load_simd<unsigned long long>(inputBlock) ^ value;
+    std::uint64_t const mask = load_simd<std::uint64_t>(inputBlock) ^ value;
     if (mask != 0) {
       return index + (bsc_bit_scan_reverse64(mask) / 8U);
     }
@@ -3806,11 +3803,11 @@ auto encode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   int const history = rankHistory.at(currentChar);
   int const state = model_rank_state(contextRank4, contextRun, history);
 
-  short *RESTRICT statePredictor =
+  std::int16_t *RESTRICT statePredictor =
       &checked_index(model->Rank.StateModel, state);
-  short *RESTRICT charPredictor =
+  std::int16_t *RESTRICT charPredictor =
       &checked_index(model->Rank.CharModel, currentChar);
-  short *RESTRICT staticPredictor = &model->Rank.StaticModel;
+  std::int16_t *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
   if (avgRank < 32) {
     if (rank == 1) {
@@ -3988,9 +3985,9 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   rank = rank - 1;
   int const history = runHistory.at(currentChar);
   int const state = model_run_state(contextRank0, contextRun, rank, history);
-  short *RESTRICT statePredictor = nullptr;
-  short *RESTRICT charPredictor = nullptr;
-  short *RESTRICT staticPredictor = nullptr;
+  std::int16_t *RESTRICT statePredictor = nullptr;
+  std::int16_t *RESTRICT charPredictor = nullptr;
+  std::int16_t *RESTRICT staticPredictor = nullptr;
   statePredictor = &checked_index(model->Run.StateModel, state);
   charPredictor = &checked_index(model->Run.CharModel, currentChar);
   staticPredictor = &model->Run.StaticModel;
@@ -4237,15 +4234,15 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
           inputOffset += 16;
         }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-        unsigned long long value = currentChar;
+        std::uint64_t value = currentChar;
         value |= (value << 8U);
         value |= (value << 16U);
         value |= (value << 32U);
 
         while (true) {
           auto const inputBlock = inputSpan.subspan(inputOffset, 8);
-          unsigned long long const mask =
-              load_simd<unsigned long long>(inputBlock) ^ value;
+          std::uint64_t const mask =
+              load_simd<std::uint64_t>(inputBlock) ^ value;
           if (mask != 0) {
             inputOffset += bsc_bit_scan_forward64(mask) / 8;
             break;
@@ -4391,11 +4388,11 @@ auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   int const history = rankHistory.at(currentChar);
   int const state = model_rank_state(contextRank4, contextRun, history);
 
-  short *RESTRICT statePredictor =
+  std::int16_t *RESTRICT statePredictor =
       &checked_index(model->Rank.StateModel, state);
-  short *RESTRICT charPredictor =
+  std::int16_t *RESTRICT charPredictor =
       &checked_index(model->Rank.CharModel, currentChar);
-  short *RESTRICT staticPredictor = &model->Rank.StaticModel;
+  std::int16_t *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
   int rank = 1;
   if (avgRank < 32) {
@@ -4623,9 +4620,9 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   int const run_history = runHistory.at(currentChar);
   int const run_state =
       model_run_state(contextRank0, contextRun, rank, run_history);
-  short *RESTRICT statePredictor = nullptr;
-  short *RESTRICT charPredictor = nullptr;
-  short *RESTRICT staticPredictor = nullptr;
+  std::int16_t *RESTRICT statePredictor = nullptr;
+  std::int16_t *RESTRICT charPredictor = nullptr;
+  std::int16_t *RESTRICT staticPredictor = nullptr;
   statePredictor = &checked_index(model->Run.StateModel, run_state);
   charPredictor = &checked_index(model->Run.CharModel, currentChar);
   staticPredictor = &model->Run.StaticModel;
@@ -4833,8 +4830,8 @@ auto static_model() -> QlfcStatisticalModel1 & {
   return model;
 }
 
-void fill_short_pattern(std::span<std::byte> destination, short value) {
-  const auto pattern = std::as_bytes(std::span<const short>(&value, 1));
+void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
+  const auto pattern = std::as_bytes(std::span<const std::int16_t>(&value, 1));
   for (std::size_t offset = 0; offset + pattern.size() <= destination.size();
        offset += pattern.size()) {
     std::ranges::copy(pattern,

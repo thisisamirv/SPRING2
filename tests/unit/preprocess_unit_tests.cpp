@@ -23,7 +23,14 @@
 
 // --- from preprocess_artifacts_unit_tests.cpp ---
 
-using namespace spring;
+using spring::append_encoded_dna_bits;
+using spring::append_encoded_dna_n_bits;
+using spring::build_raw_string_block_bytes;
+using spring::compression_params;
+using spring::extract_gzip_detailed_info;
+using spring::gzip_compress_string;
+using spring::preprocess;
+using spring::ProgressBar;
 
 TEST_CASE("append_encoded_dna_bits uppercases lowercase ACGT") {
   std::string upper_buf;
@@ -80,8 +87,6 @@ TEST_CASE("build_raw_string_block_bytes copies prefix by length") {
 }
 
 // --- from gzip_preprocess_progress_unit_tests.cpp ---
-
-using namespace spring;
 
 namespace {
 

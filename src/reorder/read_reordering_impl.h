@@ -20,6 +20,7 @@
 #include <atomic>
 #include <bitset>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,17 +57,19 @@ template <size_t bitset_size> struct reorder_global {
     return read_id < numreads_array[0] ? depleted_base_by_stream[0]
                                        : depleted_base_by_stream[1];
   }
-  reorder_global(int max_readlen_param)
+  explicit reorder_global(int max_readlen_param)
       : numreads(0), numreads_array{0, 0}, maxshift(0), shift_step(1),
         num_thr(0), max_readlen(max_readlen_param), numdict(NUM_DICT_REORDER),
         paired_end(false), depleted_base_by_stream{'N', 'N'} {
     mask_lsb.reset();
-    for (int i = 0; i < max_readlen_param * 2; i += 2)
+    for (int i = 0; i < max_readlen_param * 2; i += 2) {
       mask_lsb[i] = 1;
+    }
     basemask.resize(static_cast<size_t>(max_readlen_param));
     basemask_ptrs.resize(static_cast<size_t>(max_readlen_param));
-    for (int i = 0; i < max_readlen_param; i++)
+    for (int i = 0; i < max_readlen_param; i++) {
       basemask_ptrs[i] = basemask[static_cast<size_t>(i)].data();
+    }
   }
   reorder_global(const reorder_global &) = delete;
   reorder_global &operator=(const reorder_global &) = delete;
@@ -124,7 +127,7 @@ void bitsettostring(std::bitset<bitset_size> encoded_bases, char *read_chars,
                     const uint16_t readlen,
                     const reorder_global<bitset_size> &rg) {
   static const char reverse_base_lookup[4] = {'A', 'G', 'C', 'T'};
-  unsigned long long packed_bases;
+  std::uint64_t packed_bases;
   for (int block_index = 0; block_index < 2 * readlen / 64 + 1; block_index++) {
     packed_bases = (encoded_bases & rg.mask64).to_ullong();
     encoded_bases >>= 64;
@@ -141,17 +144,18 @@ void bitsettostring(std::bitset<bitset_size> encoded_bases, char *read_chars,
 
 template <size_t bitset_size>
 void setglobalarrays(reorder_global<bitset_size> &rg) {
-  for (int i = 0; i < 64; i++)
+  for (int i = 0; i < 64; i++) {
     rg.mask64[i] = 1;
+  }
   for (int i = 0; i < rg.max_readlen; i++) {
-    rg.basemask[i][(uint8_t)'A'][2 * i] = 0;
-    rg.basemask[i][(uint8_t)'A'][2 * i + 1] = 0;
-    rg.basemask[i][(uint8_t)'C'][2 * i] = 0;
-    rg.basemask[i][(uint8_t)'C'][2 * i + 1] = 1;
-    rg.basemask[i][(uint8_t)'G'][2 * i] = 1;
-    rg.basemask[i][(uint8_t)'G'][2 * i + 1] = 0;
-    rg.basemask[i][(uint8_t)'T'][2 * i] = 1;
-    rg.basemask[i][(uint8_t)'T'][2 * i + 1] = 1;
+    rg.basemask[i][static_cast<uint8_t>('A')][2 * i] = 0;
+    rg.basemask[i][static_cast<uint8_t>('A')][2 * i + 1] = 0;
+    rg.basemask[i][static_cast<uint8_t>('C')][2 * i] = 0;
+    rg.basemask[i][static_cast<uint8_t>('C')][2 * i + 1] = 1;
+    rg.basemask[i][static_cast<uint8_t>('G')][2 * i] = 1;
+    rg.basemask[i][static_cast<uint8_t>('G')][2 * i + 1] = 0;
+    rg.basemask[i][static_cast<uint8_t>('T')][2 * i] = 1;
+    rg.basemask[i][static_cast<uint8_t>('T')][2 * i + 1] = 1;
   }
   return;
 }
@@ -173,9 +177,9 @@ void updaterefcount(std::bitset<bitset_size> &current_read,
   char *oriented_read;
   bitsettostring<bitset_size>(current_read, read_chars, current_read_length,
                               rg);
-  if (!use_reverse_orientation)
+  if (!use_reverse_orientation) {
     oriented_read = read_chars;
-  else {
+  } else {
     reverse_complement(read_chars, reverse_chars, current_read_length);
     oriented_read = reverse_chars;
   }
@@ -186,8 +190,8 @@ void updaterefcount(std::bitset<bitset_size> &current_read,
     std::fill(base_counts[2], base_counts[2] + rg.max_readlen, 0);
     std::fill(base_counts[3], base_counts[3] + rg.max_readlen, 0);
     for (int read_index = 0; read_index < current_read_length; read_index++) {
-      base_counts[base_to_index((uint8_t)oriented_read[read_index])]
-                 [read_index] = 1;
+      base_counts[base_to_index(
+          static_cast<uint8_t>(oriented_read[read_index]))][read_index] = 1;
     }
     reference_length = current_read_length;
   } else {
@@ -195,21 +199,24 @@ void updaterefcount(std::bitset<bitset_size> &current_read,
       // shift count
       for (int ref_index = 0; ref_index < reference_length - shift;
            ref_index++) {
-        for (int base_index = 0; base_index < 4; base_index++)
+        for (int base_index = 0; base_index < 4; base_index++) {
           base_counts[base_index][ref_index] =
               base_counts[base_index][ref_index + shift];
-        if (ref_index < current_read_length)
-          base_counts[base_to_index((uint8_t)oriented_read[ref_index])]
-                     [ref_index] += 1;
+        }
+        if (ref_index < current_read_length) {
+          base_counts[base_to_index(
+              static_cast<uint8_t>(oriented_read[ref_index]))][ref_index] += 1;
+        }
       }
 
       // for the new positions set count to 1
       for (int ref_index = reference_length - shift;
            ref_index < current_read_length; ref_index++) {
-        for (int base_index = 0; base_index < 4; base_index++)
+        for (int base_index = 0; base_index < 4; base_index++) {
           base_counts[base_index][ref_index] = 0;
-        base_counts[base_to_index((uint8_t)oriented_read[ref_index])]
-                   [ref_index] = 1;
+        }
+        base_counts[base_to_index(
+            static_cast<uint8_t>(oriented_read[ref_index]))][ref_index] = 1;
       }
       reference_length =
           std::max<int>(reference_length - shift, current_read_length);
@@ -217,68 +224,76 @@ void updaterefcount(std::bitset<bitset_size> &current_read,
       if (current_read_length - shift >= reference_length) {
         for (int ref_index = current_read_length - shift - reference_length;
              ref_index < current_read_length - shift; ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] =
                 base_counts[base_index][ref_index - (current_read_length -
                                                      shift - reference_length)];
-          base_counts[base_to_index((uint8_t)oriented_read[ref_index])]
-                     [ref_index] += 1;
+          }
+          base_counts[base_to_index(
+              static_cast<uint8_t>(oriented_read[ref_index]))][ref_index] += 1;
         }
         for (int ref_index = 0;
              ref_index < current_read_length - shift - reference_length;
              ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] = 0;
-          base_counts[base_to_index((uint8_t)oriented_read[ref_index])]
-                     [ref_index] = 1;
+          }
+          base_counts[base_to_index(
+              static_cast<uint8_t>(oriented_read[ref_index]))][ref_index] = 1;
         }
         for (int ref_index = current_read_length - shift;
              ref_index < current_read_length; ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] = 0;
-          base_counts[base_to_index((uint8_t)oriented_read[ref_index])]
-                     [ref_index] = 1;
+          }
+          base_counts[base_to_index(
+              static_cast<uint8_t>(oriented_read[ref_index]))][ref_index] = 1;
         }
         reference_length = current_read_length;
       } else if (reference_length + shift <= rg.max_readlen) {
         for (int ref_index = reference_length - current_read_length + shift;
-             ref_index < reference_length; ref_index++)
-          base_counts[base_to_index((
-              uint8_t)oriented_read[ref_index - (reference_length -
-                                                 current_read_length + shift)])]
+             ref_index < reference_length; ref_index++) {
+          base_counts[base_to_index(static_cast<uint8_t>(
+              oriented_read[ref_index -
+                            (reference_length - current_read_length + shift)]))]
                      [ref_index] += 1;
+        }
         for (int ref_index = reference_length;
              ref_index < reference_length + shift; ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] = 0;
-          base_counts[base_to_index((
-              uint8_t)oriented_read[ref_index - (reference_length -
-                                                 current_read_length + shift)])]
+          }
+          base_counts[base_to_index(static_cast<uint8_t>(
+              oriented_read[ref_index -
+                            (reference_length - current_read_length + shift)]))]
                      [ref_index] = 1;
         }
         reference_length = reference_length + shift;
       } else {
         for (int ref_index = 0; ref_index < rg.max_readlen - shift;
              ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] =
                 base_counts[base_index][ref_index + (reference_length + shift -
                                                      rg.max_readlen)];
+          }
         }
         for (int ref_index = rg.max_readlen - current_read_length;
-             ref_index < rg.max_readlen - shift; ref_index++)
-          base_counts[base_to_index(
-              (uint8_t)oriented_read[ref_index -
-                                     (rg.max_readlen - current_read_length)])]
-                     [ref_index] += 1;
+             ref_index < rg.max_readlen - shift; ref_index++) {
+          base_counts[base_to_index(static_cast<uint8_t>(
+              oriented_read[ref_index - (rg.max_readlen -
+                                         current_read_length)]))][ref_index] +=
+              1;
+        }
         for (int ref_index = rg.max_readlen - shift; ref_index < rg.max_readlen;
              ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++)
+          for (int base_index = 0; base_index < 4; base_index++) {
             base_counts[base_index][ref_index] = 0;
-          base_counts[base_to_index(
-              (uint8_t)oriented_read[ref_index -
-                                     (rg.max_readlen - current_read_length)])]
-                     [ref_index] = 1;
+          }
+          base_counts[base_to_index(static_cast<uint8_t>(
+              oriented_read[ref_index - (rg.max_readlen -
+                                         current_read_length)]))][ref_index] =
+              1;
         }
         reference_length = rg.max_readlen;
       }
@@ -286,11 +301,12 @@ void updaterefcount(std::bitset<bitset_size> &current_read,
     for (int ref_index = 0; ref_index < reference_length; ref_index++) {
       int best_base_count = 0;
       int best_base_index = 0;
-      for (int base_index = 0; base_index < 4; base_index++)
+      for (int base_index = 0; base_index < 4; base_index++) {
         if (base_counts[base_index][ref_index] > best_base_count) {
           best_base_count = base_counts[base_index][ref_index];
           best_base_index = base_index;
         }
+      }
       oriented_read[ref_index] = base_lookup[best_base_index];
     }
   }
@@ -320,7 +336,8 @@ void readDnaFile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                 input_artifact.clean_read_streams[0].data() + cursor,
                 sizeof(uint16_t));
     cursor += sizeof(uint16_t);
-    uint16_t num_bytes_to_read = ((uint32_t)read_lengths[i] + 4 - 1) / 4;
+    uint16_t num_bytes_to_read =
+        (static_cast<uint32_t>(read_lengths[i]) + 4 - 1) / 4;
     if (cursor + num_bytes_to_read >
         input_artifact.clean_read_streams[0].size()) {
       throw std::runtime_error(
@@ -343,7 +360,8 @@ void readDnaFile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                   input_artifact.clean_read_streams[1].data() + cursor,
                   sizeof(uint16_t));
       cursor += sizeof(uint16_t);
-      uint16_t num_bytes_to_read = ((uint32_t)read_lengths[i] + 4 - 1) / 4;
+      uint16_t num_bytes_to_read =
+          (static_cast<uint32_t>(read_lengths[i]) + 4 - 1) / 4;
       if (cursor + num_bytes_to_read >
           input_artifact.clean_read_streams[1].size()) {
         throw std::runtime_error(
@@ -368,32 +386,36 @@ void readDnaFileChunk(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                       const reorder_global<bitset_size> &rg) {
   for (uint32_t i = 0; i < rg.numreads_array[0]; i++) {
     if (cursor1 + sizeof(uint16_t) >
-        input_artifact.clean_read_streams[0].size())
+        input_artifact.clean_read_streams[0].size()) {
       throw std::runtime_error("Truncated chunk read stream for mate 1.");
+    }
     std::memcpy(&read_lengths[i],
                 input_artifact.clean_read_streams[0].data() + cursor1,
                 sizeof(uint16_t));
     cursor1 += sizeof(uint16_t);
     uint16_t nbytes = static_cast<uint16_t>(
         (static_cast<uint32_t>(read_lengths[i]) + 4 - 1) / 4);
-    if (cursor1 + nbytes > input_artifact.clean_read_streams[0].size())
+    if (cursor1 + nbytes > input_artifact.clean_read_streams[0].size()) {
       throw std::runtime_error("Truncated chunk read payload for mate 1.");
+    }
     std::memcpy(byte_ptr(&read[i]),
                 input_artifact.clean_read_streams[0].data() + cursor1, nbytes);
     cursor1 += nbytes;
   }
   for (uint32_t i = rg.numreads_array[0]; i < rg.numreads; i++) {
     if (cursor2 + sizeof(uint16_t) >
-        input_artifact.clean_read_streams[1].size())
+        input_artifact.clean_read_streams[1].size()) {
       throw std::runtime_error("Truncated chunk read stream for mate 2.");
+    }
     std::memcpy(&read_lengths[i],
                 input_artifact.clean_read_streams[1].data() + cursor2,
                 sizeof(uint16_t));
     cursor2 += sizeof(uint16_t);
     uint16_t nbytes = static_cast<uint16_t>(
         (static_cast<uint32_t>(read_lengths[i]) + 4 - 1) / 4);
-    if (cursor2 + nbytes > input_artifact.clean_read_streams[1].size())
+    if (cursor2 + nbytes > input_artifact.clean_read_streams[1].size()) {
       throw std::runtime_error("Truncated chunk read payload for mate 2.");
+    }
     std::memcpy(byte_ptr(&read[i]),
                 input_artifact.clean_read_streams[1].data() + cursor2, nbytes);
     cursor2 += nbytes;
@@ -410,15 +432,17 @@ void readDnaFileChunkFromFile(std::bitset<bitset_size> *read,
   auto read_from = [](std::FILE *f, std::bitset<bitset_size> *reads,
                       uint16_t *lens, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
-      if (std::fread(&lens[i], sizeof(uint16_t), 1, f) != 1)
+      if (std::fread(&lens[i], sizeof(uint16_t), 1, f) != 1) {
         throw std::runtime_error("Truncated spilled stream at read length.");
+      }
       const uint16_t nbytes =
           static_cast<uint16_t>((static_cast<uint32_t>(lens[i]) + 4 - 1) / 4);
       if (nbytes == 0) {
         continue;
       }
-      if (std::fread(byte_ptr(&reads[i]), nbytes, 1, f) != 1)
+      if (std::fread(byte_ptr(&reads[i]), nbytes, 1, f) != 1) {
         throw std::runtime_error("Truncated spilled stream at read payload.");
+      }
     }
   };
   read_from(file0, read, read_lengths, rg.numreads_array[0]);
@@ -464,34 +488,39 @@ bool search_match(
   for (int dictionary_index = 0; dictionary_index < rg.numdict;
        dictionary_index++) {
     if (!use_reverse_match) {
-      if (dict[dictionary_index].end + shift >= ref_len)
+      if (dict[dictionary_index].end + shift >= ref_len) {
         continue;
+      }
     } else {
       if (dict[dictionary_index].end >= ref_len + shift ||
-          dict[dictionary_index].start <= shift)
+          dict[dictionary_index].start <= shift) {
         continue;
+      }
     }
     masked_ref_bits = ref & index_masks[dictionary_index];
     lookup_key =
         (masked_ref_bits >> 2 * dict[dictionary_index].start).to_ullong();
     apply_bisulfite_depleted_key_mask(lookup_key, ref_depleted);
     bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
-    if (bucket_start_index >= dict[dictionary_index].numkeys)
+    if (bucket_start_index >= dict[dictionary_index].numkeys) {
       continue;
+    }
 
     // claim=false probes are read-only. Taking try_lock (and skipping on
     // failure) under concurrent probes races and can drop the earliest shift
     // hit, breaking -t 1 bit-identical compress.
     const bool lock_dict = mutate_dict && claim;
     if (lock_dict) {
-      if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock())
+      if (!dict_locks[detail::lock_shard(bucket_start_index)].try_lock()) {
         continue;
+      }
     }
 
     dict[dictionary_index].findpos(bucket_range, bucket_start_index);
     if (dict[dictionary_index].is_empty_bin(bucket_start_index)) {
-      if (lock_dict)
+      if (lock_dict) {
         dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      }
       continue;
     }
     if (!detail::valid_bucket_range(dict[dictionary_index], bucket_range)) {
@@ -510,8 +539,9 @@ bool search_match(
     apply_bisulfite_depleted_key_mask(
         candidate_key, rg.depleted_base_for_read(first_candidate_id));
     if (lookup_key != candidate_key) {
-      if (lock_dict)
+      if (lock_dict) {
         dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+      }
       continue;
     }
 
@@ -533,19 +563,23 @@ bool search_match(
           dict[dictionary_index]
               .read_id[static_cast<size_t>(bucket_end - 1 - i)];
     }
-    if (lock_dict)
+    if (lock_dict) {
       dict_locks[detail::lock_shard(bucket_start_index)].unlock();
+    }
 
     int64_t considered = 0;
     for (const uint32_t read_id : candidates) {
-      if (considered >= maxsearch)
+      if (considered >= maxsearch) {
         break;
-      if (!mutate_dict && !owns_read(read_id, owner_tid, num_thr))
+      }
+      if (!mutate_dict && !owns_read(read_id, owner_tid, num_thr)) {
         continue;
+      }
       // Skip dead slots before Hamming so claimed/removed reads do not
       // exhaust the search budget (immutable-dict large-chunk trap).
-      if (!detail::is_remaining_read(remaining_reads, read_id))
+      if (!detail::is_remaining_read(remaining_reads, read_id)) {
         continue;
+      }
       ++considered;
 
       const std::bitset<bitset_size> &length_mask =
@@ -566,8 +600,9 @@ bool search_match(
         break;
       }
       if (mutate_dict) {
-        if (!read_locks[detail::lock_shard(read_id)].try_lock())
+        if (!read_locks[detail::lock_shard(read_id)].try_lock()) {
           continue;
+        }
         if (detail::is_remaining_read(remaining_reads, read_id)) {
           detail::clear_remaining_read(remaining_reads, read_id);
           matched_read_id = read_id;
@@ -579,12 +614,14 @@ bool search_match(
         matched_read_id = read_id;
         found_match = 1;
       }
-      if (found_match == 1)
+      if (found_match == 1) {
         break;
+      }
     }
 
-    if (found_match == 1)
+    if (found_match == 1) {
       break;
+    }
   }
   return found_match;
 }
@@ -609,8 +646,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                       std::vector<std::bitset<bitset_size>>(rg.max_readlen));
   std::vector<std::bitset<bitset_size> *> length_masks_ptrs;
   length_masks_ptrs.reserve(static_cast<size_t>(rg.max_readlen));
-  for (int i = 0; i < rg.max_readlen; ++i)
+  for (int i = 0; i < rg.max_readlen; ++i) {
     length_masks_ptrs.push_back(length_masks[static_cast<size_t>(i)].data());
+  }
   generatemasks<bitset_size>(length_masks_ptrs.data(), rg.max_readlen, 2);
   std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(rg.numdict));
@@ -816,11 +854,13 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              read_id < static_cast<int64_t>(rg.numreads);
              read_id += scan_stride) {
           const uint32_t rid = static_cast<uint32_t>(read_id);
-          if (!detail::is_remaining_read(remaining_reads, rid))
+          if (!detail::is_remaining_read(remaining_reads, rid)) {
             continue;
+          }
           if (mutate_dict) {
-            if (!read_locks_data[detail::lock_shard(read_id)].try_lock())
+            if (!read_locks_data[detail::lock_shard(read_id)].try_lock()) {
               continue;
+            }
             const bool still_remaining =
                 detail::is_remaining_read(remaining_reads, rid);
             if (still_remaining) {
@@ -845,8 +885,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         if (mutate_dict) {
           for (int dictionary_index = 0; dictionary_index < rg.numdict;
                dictionary_index++) {
-            if (read_lengths[current_read_id] <= dict[dictionary_index].end)
+            if (read_lengths[current_read_id] <= dict[dictionary_index].end) {
               continue;
+            }
             masked_read_bits =
                 read[current_read_id] & index_masks_data[dictionary_index];
             lookup_key = (masked_read_bits >> 2 * dict[dictionary_index].start)
@@ -856,8 +897,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                                 static_cast<uint32_t>(current_read_id)));
             bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
             if (bucket_start_index >= dict[dictionary_index].numkeys ||
-                dict[dictionary_index].is_empty_bin(bucket_start_index))
+                dict[dictionary_index].is_empty_bin(bucket_start_index)) {
               continue;
+            }
             if (!dict_locks_data[detail::lock_shard(bucket_start_index)]
                      .try_lock()) {
               pending_bin_deletions[dictionary_index].push_back(
@@ -1036,8 +1078,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
               found_match = 1;
               unmatched_counts_data[thread_id]++;
             }
-            if (found_match == 1)
+            if (found_match == 1) {
               break;
+            }
           }
           if (found_match == 0) {
             if (previous_read_unmatched == true) {
@@ -1082,8 +1125,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   uint32_t recovered_singletons = 0;
   {
     for (uint32_t read_id = 0; read_id < rg.numreads; read_id++) {
-      if (!detail::is_remaining_read(remaining_reads, read_id))
+      if (!detail::is_remaining_read(remaining_reads, read_id)) {
         continue;
+      }
       detail::append_binary(singleton_order_buffers_data[0], read_id);
       detail::clear_remaining_read(remaining_reads, read_id);
       recovered_singletons++;
@@ -1226,8 +1270,9 @@ void reorder_fast_low_diversity(bbhashdict *dict, uint16_t *read_lengths,
          bucket_idx < numkeys; bucket_idx += static_cast<uint32_t>(num_thr)) {
       int64_t bucket_range[2];
       dict[0].findpos(bucket_range, static_cast<uint64_t>(bucket_idx));
-      if (!detail::valid_bucket_range(dict[0], bucket_range))
+      if (!detail::valid_bucket_range(dict[0], bucket_range)) {
         continue;
+      }
 
       // First read in bucket starts a new chain (flag '0'); subsequent reads
       // align at position 0 / shift 0 (flag '1').
@@ -1357,9 +1402,10 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   const uint32_t kReorderChunkReads = [](uint64_t memory_budget) -> uint32_t {
     const char *env = std::getenv("SPRING2_REORDER_CHUNK_SIZE");
     if (env) {
-      const long v = std::strtol(env, nullptr, 10);
-      if (v > 0)
+      const auto v = std::strtol(env, nullptr, 10);
+      if (v > 0) {
         return static_cast<uint32_t>(v);
+      }
     }
     return compute_reorder_chunk_reads(memory_budget);
   }(cp.encoding.available_memory_bytes);
@@ -1399,25 +1445,31 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     const fs::path p = fs::path(spill_dir) / name;
     fs::create_directories(p.parent_path());
     std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    if (!f)
+    if (!f) {
       throw std::runtime_error("Cannot write spill file: " + p.string());
-    if (!data.empty())
+    }
+    if (!data.empty()) {
       f.write(data.data(), static_cast<std::streamsize>(data.size()));
-    if (!f)
+    }
+    if (!f) {
       throw std::runtime_error("Failed writing spill file: " + p.string());
+    }
   };
 
   auto spill_append = [&spill_dir](const std::string &name,
                                    const std::string &data) {
-    if (data.empty())
+    if (data.empty()) {
       return;
+    }
     const std::filesystem::path p = std::filesystem::path(spill_dir) / name;
     std::ofstream f(p, std::ios::binary | std::ios::app);
-    if (!f)
+    if (!f) {
       throw std::runtime_error("Cannot append to spill file: " + p.string());
+    }
     f.write(data.data(), static_cast<std::streamsize>(data.size()));
-    if (!f)
+    if (!f) {
       throw std::runtime_error("Failed appending spill file: " + p.string());
+    }
   };
 
   // FILE* handles for reading spilled streams; non-null only in use_spill mode.
@@ -1432,13 +1484,16 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     {
       auto write_stream = [](const std::string &path, const std::string &data) {
         std::ofstream f(path, std::ios::binary | std::ios::trunc);
-        if (!f)
+        if (!f) {
           throw std::runtime_error("Cannot spill read stream: " + path);
-        if (!data.empty())
+        }
+        if (!data.empty()) {
           f.write(data.data(), static_cast<std::streamsize>(data.size()));
-        if (!f)
+        }
+        if (!f) {
           throw std::runtime_error("Failed writing spilled read stream: " +
                                    path);
+        }
       };
       write_stream(s0, input_artifact.clean_read_streams[0]);
       std::string().swap(input_artifact.clean_read_streams[0]);

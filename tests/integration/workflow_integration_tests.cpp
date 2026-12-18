@@ -23,7 +23,21 @@
 // --- from storage_path_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace integration_test_support;
+using integration_test_support::check_bytes_equal;
+using integration_test_support::create_custom_fastq;
+using integration_test_support::create_custom_paired_fastqs;
+using integration_test_support::create_delayed_crlf_fastq;
+using integration_test_support::create_dummy_fastq;
+using integration_test_support::create_gzip_copy;
+using integration_test_support::create_late_long_fastq;
+using integration_test_support::q;
+using integration_test_support::read_file_binary;
+using integration_test_support::read_gzip_file_binary;
+using integration_test_support::run_spring;
+using integration_test_support::ScopedEnvVar;
+using integration_test_support::spring_exe;
+using integration_test_support::system_status;
+using integration_test_support::write_fastq_record;
 
 namespace {
 
@@ -633,8 +647,18 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
 // --- from workflow_metadata_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace spring;
-using namespace integration_test_support;
+using spring::archive_integrity_manifest;
+using spring::build_integrity_manifest_from_memory;
+using spring::compression_params;
+using spring::kIntegrityManifestName;
+using spring::lossless_digest_check;
+using spring::read_compression_params;
+using spring::read_files_from_tar_memory;
+using spring::ReadRecord;
+using spring::serialize_integrity_manifest;
+using spring::SpringReader;
+using spring::SpringReaderLane;
+using spring::write_compression_params;
 
 namespace {
 
@@ -864,8 +888,6 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
 // --- from reader_integration_tests.cpp ---
 
 namespace fs = std::filesystem;
-using namespace spring;
-using namespace integration_test_support;
 
 namespace {
 

@@ -21,8 +21,9 @@ extern const std::array<char, 128> chartorevchar;
 // and reject high-bit bytes that would OOB the 128-entry chartorevchar table.
 [[nodiscard]] inline char complement_base(char base) {
   const unsigned char upper = static_cast<unsigned char>(dna_ascii_upper(base));
-  if (upper >= chartorevchar.size())
+  if (upper >= chartorevchar.size()) {
     return 'N';
+  }
   const char complemented = chartorevchar.at(upper);
   return complemented != '\0' ? complemented : 'N';
 }

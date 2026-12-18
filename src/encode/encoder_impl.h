@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,12 +35,13 @@ template <size_t bitset_size> struct encoder_global_b {
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   int max_readlen;
   std::bitset<bitset_size> mask63;
-  encoder_global_b(int max_readlen_param)
+  explicit encoder_global_b(int max_readlen_param)
       : basemask(), max_readlen(max_readlen_param) {
     basemask.resize(static_cast<size_t>(max_readlen_param));
     basemask_ptrs.resize(static_cast<size_t>(max_readlen_param));
-    for (int i = 0; i < max_readlen_param; i++)
+    for (int i = 0; i < max_readlen_param; i++) {
       basemask_ptrs[i] = basemask[static_cast<size_t>(i)].data();
+    }
   }
   encoder_global_b(const encoder_global_b &) = delete;
   encoder_global_b &operator=(const encoder_global_b &) = delete;
@@ -111,8 +113,9 @@ uint32_t write_unaligned_range(
   uint32_t remaining_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!is_remaining_read(remaining_reads, read_index))
+    if (!is_remaining_read(remaining_reads, read_index)) {
       continue;
+    }
 
     remaining_read_count++;
     const std::string unaligned_read = bitsettostring<bitset_size>(
@@ -161,8 +164,9 @@ uint32_t write_unaligned_range_streaming(
   uint32_t unaligned_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!is_remaining_read(remaining_reads, read_index))
+    if (!is_remaining_read(remaining_reads, read_index)) {
       continue;
+    }
     unaligned_read_count++;
     const std::string seq = bitsettostring<bitset_size>(
         reads[read_index], read_lengths[read_index], encoder_bits);
@@ -174,8 +178,9 @@ uint32_t write_unaligned_range_streaming(
     const uint32_t seq_size = static_cast<uint32_t>(seq.size());
     unaligned_out.write(reinterpret_cast<const char *>(&seq_size),
                         sizeof(uint32_t));
-    if (!seq.empty())
+    if (!seq.empty()) {
       unaligned_out.write(seq.data(), static_cast<std::streamsize>(seq.size()));
+    }
     unaligned_length += read_lengths[read_index];
   }
   return unaligned_read_count;
@@ -274,7 +279,7 @@ std::string bitsettostring(std::bitset<bitset_size> encoded_bases,
   static const char reverse_base_lookup[8] = {'A', 'N', 'G', 0, 'C', 0, 'T', 0};
   std::string read_string;
   read_string.resize(readlen);
-  unsigned long long packed_bases;
+  std::uint64_t packed_bases;
   for (int block_index = 0; block_index < 3 * readlen / 63 + 1; block_index++) {
     packed_bases = (encoded_bases & egb.mask63).to_ullong();
     encoded_bases >>= 63;
@@ -320,8 +325,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                           static_cast<size_t>(eg.max_readlen) + 1));
   std::vector<std::bitset<bitset_size> *> length_masks_ptrs;
   length_masks_ptrs.reserve(static_cast<size_t>(eg.max_readlen) + 1);
-  for (int i = 0; i <= eg.max_readlen; ++i)
+  for (int i = 0; i <= eg.max_readlen; ++i) {
     length_masks_ptrs.push_back(length_masks[static_cast<size_t>(i)].data());
+  }
   generatemasks<bitset_size>(length_masks_ptrs.data(), eg.max_readlen, 3);
 
   SPRING_LOG_INFO("Encoding reads");
@@ -553,8 +559,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
 
         if (read_flag == '0' || done || current_contig.size() > 10000000 ||
             excessive_growth) {
-          if (!done)
+          if (!done) {
             thread_contig_flush_count++;
+          }
           if (excessive_growth && !done && read_flag != '0') {
             thread_forced_break_count++;
             std::cerr
@@ -569,12 +576,14 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                 });
             auto contig_it = current_contig.begin();
             int64_t first_pos = (*contig_it).pos;
-            for (; contig_it != current_contig.end(); ++contig_it)
+            for (; contig_it != current_contig.end(); ++contig_it) {
               (*contig_it).pos -= first_pos;
+            }
 
             reference_contig = buildcontig(
                 current_contig, static_cast<uint32_t>(current_contig.size()));
-            if ((int64_t)reference_contig.size() >= eg.max_readlen &&
+            if (static_cast<int64_t>(reference_contig.size()) >=
+                    eg.max_readlen &&
                 (eg.numreads_s + eg.numreads_N > 0)) {
               // Scan each contig window for singleton reads that can be folded
               // in.
@@ -591,28 +600,31 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                   static_cast<uint16_t>(eg.max_readlen), reverse_bitset,
                   const_cast<std::bitset<bitset_size> **>(
                       egb.basemask_ptrs.data()));
-              for (long window_start = 0;
+              for (std::int64_t window_start = 0;
                    window_start <
-                   (int64_t)reference_contig.size() - eg.max_readlen + 1;
+                   static_cast<int64_t>(reference_contig.size()) -
+                       eg.max_readlen + 1;
                    window_start++) {
                 for (int orientation_index = 0; orientation_index < 2;
                      orientation_index++) {
                   for (int dictionary_index = 0;
                        dictionary_index < eg.numdict_s; dictionary_index++) {
-                    if (!orientation_index)
+                    if (!orientation_index) {
                       masked_window_bits =
                           forward_bitset & index_masks_data[dictionary_index];
-                    else
+                    } else {
                       masked_window_bits =
                           reverse_bitset & index_masks_data[dictionary_index];
+                    }
                     lookup_key = (masked_window_bits >>
                                   3 * dictionaries[dictionary_index].start)
                                      .to_ullong();
                     bucket_start_index =
                         (*dictionaries[dictionary_index].bphf)(lookup_key);
                     if (bucket_start_index >=
-                        dictionaries[dictionary_index].numkeys)
+                        dictionaries[dictionary_index].numkeys) {
                       continue;
+                    }
                     // Brief dict lock: validate + snapshot range, then drop
                     // before Hamming (same pattern as reorder search_match).
                     if (mutate_singleton_dict) {
@@ -681,10 +693,13 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     const auto &probe_ref =
                         orientation_index ? reverse_bitset : forward_bitset;
                     for (const uint32_t read_id : candidates) {
-                      if (considered >= maxsearch)
+                      if (considered >= maxsearch) {
                         break;
-                      if (!detail::is_remaining_read(remaining_reads, read_id))
+                      }
+                      if (!detail::is_remaining_read(remaining_reads,
+                                                     read_id)) {
                         continue;
+                      }
                       ++considered;
                       if (detail::masked_hamming_dna(
                               probe_ref, reads[read_id],
@@ -716,7 +731,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         contig_read_count++;
                         char matched_orientation =
                             orientation_index ? 'r' : 'd';
-                        long matched_position =
+                        std::int64_t matched_position =
                             orientation_index ? (window_start + eg.max_readlen -
                                                  read_lengths[read_id])
                                               : window_start;
@@ -738,9 +753,10 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                delete_dict_index < eg.numdict_s;
                                delete_dict_index++) {
                             if (read_lengths[read_id] >
-                                dictionaries[delete_dict_index].end)
+                                dictionaries[delete_dict_index].end) {
                               deleted_rids[delete_dict_index].push_back(
                                   read_id);
+                            }
                           }
                         }
                       }
@@ -748,7 +764,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     if (mutate_singleton_dict) {
                       for (int delete_dict_index = 0;
                            delete_dict_index < eg.numdict_s;
-                           delete_dict_index++)
+                           delete_dict_index++) {
                         for (auto deleted_it =
                                  deleted_rids[delete_dict_index].begin();
                              deleted_it !=
@@ -778,11 +794,13 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                                bucket_start_index)]
                               .unlock();
                         }
+                      }
                     }
                   }
                 }
                 if (window_start !=
-                    (int64_t)reference_contig.size() - eg.max_readlen) {
+                    static_cast<int64_t>(reference_contig.size()) -
+                        eg.max_readlen) {
                   forward_bitset >>= 3;
                   forward_bitset = forward_bitset & length_masks_row0[0];
                   const unsigned char next_base =
@@ -888,48 +906,49 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
 
 template <size_t bitset_size>
 void setglobalarrays(encoder_global &eg, encoder_global_b<bitset_size> &egb) {
-  for (int i = 0; i < 63; i++)
+  for (int i = 0; i < 63; i++) {
     egb.mask63[i] = 1;
+  }
   for (int i = 0; i < eg.max_readlen; i++) {
-    egb.basemask[i][(uint8_t)'A'][3 * i] = 0;
-    egb.basemask[i][(uint8_t)'A'][3 * i + 1] = 0;
-    egb.basemask[i][(uint8_t)'A'][3 * i + 2] = 0;
-    egb.basemask[i][(uint8_t)'C'][3 * i] = 0;
-    egb.basemask[i][(uint8_t)'C'][3 * i + 1] = 0;
-    egb.basemask[i][(uint8_t)'C'][3 * i + 2] = 1;
+    egb.basemask[i][static_cast<uint8_t>('A')][3 * i] = 0;
+    egb.basemask[i][static_cast<uint8_t>('A')][3 * i + 1] = 0;
+    egb.basemask[i][static_cast<uint8_t>('A')][3 * i + 2] = 0;
+    egb.basemask[i][static_cast<uint8_t>('C')][3 * i] = 0;
+    egb.basemask[i][static_cast<uint8_t>('C')][3 * i + 1] = 0;
+    egb.basemask[i][static_cast<uint8_t>('C')][3 * i + 2] = 1;
     // G encodes as bits 0,1,0 (value 2 in the 3-bit DNA packing).
-    egb.basemask[i][(uint8_t)'G'][3 * i] = 0;
-    egb.basemask[i][(uint8_t)'G'][3 * i + 1] = 1;
-    egb.basemask[i][(uint8_t)'G'][3 * i + 2] = 0;
-    egb.basemask[i][(uint8_t)'T'][3 * i] = 0;
-    egb.basemask[i][(uint8_t)'T'][3 * i + 1] = 1;
-    egb.basemask[i][(uint8_t)'T'][3 * i + 2] = 1;
-    egb.basemask[i][(uint8_t)'N'][3 * i] = 1;
-    egb.basemask[i][(uint8_t)'N'][3 * i + 1] = 0;
-    egb.basemask[i][(uint8_t)'N'][3 * i + 2] = 0;
+    egb.basemask[i][static_cast<uint8_t>('G')][3 * i] = 0;
+    egb.basemask[i][static_cast<uint8_t>('G')][3 * i + 1] = 1;
+    egb.basemask[i][static_cast<uint8_t>('G')][3 * i + 2] = 0;
+    egb.basemask[i][static_cast<uint8_t>('T')][3 * i] = 0;
+    egb.basemask[i][static_cast<uint8_t>('T')][3 * i + 1] = 1;
+    egb.basemask[i][static_cast<uint8_t>('T')][3 * i + 2] = 1;
+    egb.basemask[i][static_cast<uint8_t>('N')][3 * i] = 1;
+    egb.basemask[i][static_cast<uint8_t>('N')][3 * i + 1] = 0;
+    egb.basemask[i][static_cast<uint8_t>('N')][3 * i + 2] = 0;
   }
 
   // enc_noise uses substitution statistics from Minoche et al.
-  eg.enc_noise[(uint8_t)'A'][(uint8_t)'C'] = '0';
-  eg.enc_noise[(uint8_t)'A'][(uint8_t)'G'] = '1';
-  eg.enc_noise[(uint8_t)'A'][(uint8_t)'T'] = '2';
-  eg.enc_noise[(uint8_t)'A'][(uint8_t)'N'] = '3';
-  eg.enc_noise[(uint8_t)'C'][(uint8_t)'A'] = '0';
-  eg.enc_noise[(uint8_t)'C'][(uint8_t)'G'] = '1';
-  eg.enc_noise[(uint8_t)'C'][(uint8_t)'T'] = '2';
-  eg.enc_noise[(uint8_t)'C'][(uint8_t)'N'] = '3';
-  eg.enc_noise[(uint8_t)'G'][(uint8_t)'T'] = '0';
-  eg.enc_noise[(uint8_t)'G'][(uint8_t)'A'] = '1';
-  eg.enc_noise[(uint8_t)'G'][(uint8_t)'C'] = '2';
-  eg.enc_noise[(uint8_t)'G'][(uint8_t)'N'] = '3';
-  eg.enc_noise[(uint8_t)'T'][(uint8_t)'G'] = '0';
-  eg.enc_noise[(uint8_t)'T'][(uint8_t)'C'] = '1';
-  eg.enc_noise[(uint8_t)'T'][(uint8_t)'A'] = '2';
-  eg.enc_noise[(uint8_t)'T'][(uint8_t)'N'] = '3';
-  eg.enc_noise[(uint8_t)'N'][(uint8_t)'A'] = '0';
-  eg.enc_noise[(uint8_t)'N'][(uint8_t)'G'] = '1';
-  eg.enc_noise[(uint8_t)'N'][(uint8_t)'C'] = '2';
-  eg.enc_noise[(uint8_t)'N'][(uint8_t)'T'] = '3';
+  eg.enc_noise[static_cast<uint8_t>('A')][static_cast<uint8_t>('C')] = '0';
+  eg.enc_noise[static_cast<uint8_t>('A')][static_cast<uint8_t>('G')] = '1';
+  eg.enc_noise[static_cast<uint8_t>('A')][static_cast<uint8_t>('T')] = '2';
+  eg.enc_noise[static_cast<uint8_t>('A')][static_cast<uint8_t>('N')] = '3';
+  eg.enc_noise[static_cast<uint8_t>('C')][static_cast<uint8_t>('A')] = '0';
+  eg.enc_noise[static_cast<uint8_t>('C')][static_cast<uint8_t>('G')] = '1';
+  eg.enc_noise[static_cast<uint8_t>('C')][static_cast<uint8_t>('T')] = '2';
+  eg.enc_noise[static_cast<uint8_t>('C')][static_cast<uint8_t>('N')] = '3';
+  eg.enc_noise[static_cast<uint8_t>('G')][static_cast<uint8_t>('T')] = '0';
+  eg.enc_noise[static_cast<uint8_t>('G')][static_cast<uint8_t>('A')] = '1';
+  eg.enc_noise[static_cast<uint8_t>('G')][static_cast<uint8_t>('C')] = '2';
+  eg.enc_noise[static_cast<uint8_t>('G')][static_cast<uint8_t>('N')] = '3';
+  eg.enc_noise[static_cast<uint8_t>('T')][static_cast<uint8_t>('G')] = '0';
+  eg.enc_noise[static_cast<uint8_t>('T')][static_cast<uint8_t>('C')] = '1';
+  eg.enc_noise[static_cast<uint8_t>('T')][static_cast<uint8_t>('A')] = '2';
+  eg.enc_noise[static_cast<uint8_t>('T')][static_cast<uint8_t>('N')] = '3';
+  eg.enc_noise[static_cast<uint8_t>('N')][static_cast<uint8_t>('A')] = '0';
+  eg.enc_noise[static_cast<uint8_t>('N')][static_cast<uint8_t>('G')] = '1';
+  eg.enc_noise[static_cast<uint8_t>('N')][static_cast<uint8_t>('C')] = '2';
+  eg.enc_noise[static_cast<uint8_t>('N')][static_cast<uint8_t>('T')] = '3';
   return;
 }
 
@@ -1231,9 +1250,10 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
       std::error_code ec;
       std::filesystem::create_directories(p.parent_path(), ec);
       std::ofstream f(p, std::ios::binary | std::ios::trunc);
-      if (!f)
+      if (!f) {
         throw std::runtime_error("encoder_main: cannot open output file: " +
                                  p.string());
+      }
       return f;
     };
     // Helper: stream-copy one binary file's content into an output stream.
@@ -1261,8 +1281,9 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
         throw std::runtime_error("encoder_main: failed reading merge input '" +
                                  path + "'");
       }
-      if (out.fail() && !out.bad())
+      if (out.fail() && !out.bad()) {
         out.clear(); // empty source: clear harmless failbit, preserve badbit
+      }
     };
 
     auto pos_out = open_bin_out("position_entries.bin");
@@ -1353,17 +1374,19 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
 
     for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
       if (static_cast<size_t>(tid) >=
-          compression_params::ReadMetadata::kFileLenThrSize)
+          compression_params::ReadMetadata::kFileLenThrSize) {
         throw std::runtime_error(
             std::string("Exceeded maximum supported thread count (") +
             std::to_string(compression_params::ReadMetadata::kFileLenThrSize) +
             "). Increase array size in params.h.");
+      }
       cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
     }
 
     uint64_t total_seq_bases_disk = 0;
-    for (int tid = 0; tid < cp.encoding.num_thr; tid++)
+    for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
       total_seq_bases_disk += file_len_seq_thr[tid];
+    }
     SPRING_LOG_DEBUG(
         "block_id=enc-main, Encoder sequence packing summary: threads=" +
         std::to_string(cp.encoding.num_thr) +
@@ -1379,8 +1402,9 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
                                 pack_compress_seq(eg, thread_metadata_outputs,
                                                   file_len_seq_thr.data()));
     }
-    for (int tid = 0; tid < cp.encoding.num_thr; tid++)
+    for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
       cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
+    }
 
     return artifact; // vectors empty; all data written to spill dir
   }

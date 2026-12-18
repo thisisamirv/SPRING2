@@ -25,7 +25,7 @@ namespace {
 
 #pragma pack(push, 1)
 struct OffsetBlockHeader {
-  long long block_offset;
+  std::int64_t block_offset;
   signed char record_size;
   signed char sorting_contexts;
 };
@@ -90,7 +90,7 @@ void write_object(std::ofstream &output, const T &object) {
 
 void write_offset_archive(
     const std::filesystem::path &path, int declared_blocks,
-    const std::vector<std::pair<long long, std::vector<unsigned char>>>
+    const std::vector<std::pair<std::int64_t, std::vector<unsigned char>>>
         &blocks) {
   std::ofstream output(path, std::ios::binary);
   write_object(output, declared_blocks);
