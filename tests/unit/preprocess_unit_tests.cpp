@@ -103,10 +103,10 @@ TEST_CASE("build_raw_string_block_bytes rejects length past string size") {
 }
 
 TEST_CASE("build_raw_string_block_bytes copies prefix by length") {
-  std::array<std::string, 2> values{"ACGTAAAA", "TT"};
-  std::array<uint32_t, 2> lengths{4, 2};
+  std::array<std::string, 3> values{"ACGTAAAA", "ignored", "TT"};
+  std::array<uint32_t, 3> lengths{4, 0, 2};
   const std::vector<char> bytes =
-      build_raw_string_block_bytes(values.data(), 2, lengths.data());
+      build_raw_string_block_bytes(values.data(), 3, lengths.data());
   CHECK(std::string(bytes.begin(), bytes.end()) == "ACGTTT");
 }
 
@@ -169,12 +169,13 @@ auto make_test_directory() -> std::filesystem::path {
   return path;
 }
 
-auto write_gzip_fastq(const std::filesystem::path &path, int read_count)
-    -> void {
+auto write_gzip_fastq(const std::filesystem::path &path, int read_count,
+                      bool mismatch_last_id = false) -> void {
   std::string fastq;
   fastq.reserve(static_cast<size_t>(read_count) * 32);
   for (int i = 0; i < read_count; ++i) {
-    fastq.append("@read_");
+    fastq.append(mismatch_last_id && i == read_count - 1 ? "@other_"
+                                                         : "@read_");
     fastq.append(std::to_string(i));
     fastq.push_back('\n');
     fastq.append("ACGTACGT\n");
@@ -216,6 +217,52 @@ auto make_test_params() -> compression_params {
   cp.read_info.note.clear();
 
   return cp;
+}
+
+TEST_CASE("Single-block parallel preprocessing matches serial output") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path mate1 = test_dir / "mate1.fastq.gz";
+  const std::filesystem::path mate2 = test_dir / "mate2.fastq.gz";
+  int read_count = 3;
+  int thread_count = 2;
+  bool bin_quality = false;
+  bool mismatch_last_id = false;
+  SUBCASE("partial block") {}
+  SUBCASE("full block with quality binning") {
+    read_count = 4;
+    bin_quality = true;
+  }
+  SUBCASE("partial block with mismatched mate IDs and extra worker") {
+    thread_count = 3;
+    mismatch_last_id = true;
+  }
+  write_gzip_fastq(mate1, read_count);
+  write_gzip_fastq(mate2, read_count, mismatch_last_id);
+  {
+    const scoped_current_path cwd_guard(test_dir);
+    compression_params serial_cp = make_test_params();
+    serial_cp.encoding.paired_end = true;
+    serial_cp.encoding.preserve_order = true;
+    serial_cp.encoding.num_reads_per_block = 4;
+    serial_cp.quality.ill_bin_flag = bin_quality;
+    compression_params parallel_cp = serial_cp;
+    parallel_cp.encoding.num_thr = thread_count;
+    const auto serial =
+        preprocess(mate1.string(), mate2.string(), serial_cp, false);
+    const auto parallel =
+        preprocess(mate1.string(), mate2.string(), parallel_cp, false);
+    CHECK(parallel.archive_members == serial.archive_members);
+    CHECK(parallel.reorder_inputs.clean_read_streams ==
+          serial.reorder_inputs.clean_read_streams);
+    CHECK(parallel.reorder_inputs.n_read_bytes ==
+          serial.reorder_inputs.n_read_bytes);
+    CHECK(parallel_cp.read_info.paired_id_match ==
+          serial_cp.read_info.paired_id_match);
+    CHECK(parallel_cp.read_info.paired_id_match == !mismatch_last_id);
+    CHECK(parallel_cp.read_info.paired_id_code ==
+          serial_cp.read_info.paired_id_code);
+  }
+  std::filesystem::remove_all(test_dir);
 }
 
 auto extract_percentages(const std::string &progress_output)

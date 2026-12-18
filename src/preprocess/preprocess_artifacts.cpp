@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -203,7 +204,8 @@ auto build_raw_string_block_bytes(std::string *strings,
   output_bytes.reserve(total_size);
   for (uint32_t index = 0; index < string_count; index++) {
     const std::string &value = spring::at(string_span, index);
-    const std::string prefix = value.substr(0, spring::at(length_span, index));
+    const auto prefix =
+        std::string_view(value).substr(0, spring::at(length_span, index));
     output_bytes.insert(output_bytes.end(), prefix.begin(), prefix.end());
   }
   return output_bytes;
