@@ -49,14 +49,18 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "vendor" / "scripts",
 )
 TIDY_CHECKS = (
-    # Enable everything except ecosystems we do not use.
-    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-google-*,-cert-*,-llvm-*"
+    # Enable all checks except the excluded policy and ecosystem families.
+    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-google-*,-cert-*"
     ",-android-*,-abseil-*,-boost-*"
+    # Keep the existing anonymous-namespace policy enforced by misc-use-anonymous-namespace.
+    ",-llvm-prefer-static-over-anonymous-namespace"
+    # LLVM derives these names from absolute checkout paths, including Windows drive letters.
+    ",-llvm-header-guard"
     # MSVC STL _BITMASK_OPS macro OR-combines enum flags; known false positive
     # in <filesystem> / <xfilesystem_abi.h>.
     ",-clang-analyzer-optin.core.EnumCastOutOfRange"
 )
-VENDOR_TIDY_CHECKS = ("bugprone-unhandled-code-paths",)
+VENDOR_TIDY_CHECKS: tuple[str, ...] = ()
 VENDOR_FILE_TIDY_EXCLUSIONS = {
     # Annex K _s replacements are optional and unavailable on supported Unix C libraries.
     "vendor/scripts/libdeflate.c": (

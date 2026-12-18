@@ -1383,94 +1383,91 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
       cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
 
     return artifact; // vectors empty; all data written to spill dir
-
-  } else {
-    // ------------------------------------------------------------------
-    // In-memory path: merge all per-thread metadata into the artifact.
-    // ------------------------------------------------------------------
-    for (int tid = 0; tid < eg.num_thr; tid++) {
-      const encoded_metadata_buffer &thread_output =
-          thread_metadata_outputs[static_cast<size_t>(tid)];
-      const uint64_t thread_base =
-          thread_sequence_bases[static_cast<size_t>(tid)];
-      for (const uint64_t position : thread_output.position_entries) {
-        artifact.position_entries.push_back(position + thread_base);
-      }
-      artifact.noise_serialized.insert(artifact.noise_serialized.end(),
-                                       thread_output.noise_serialized.begin(),
-                                       thread_output.noise_serialized.end());
-      artifact.noise_positions.insert(artifact.noise_positions.end(),
-                                      thread_output.noise_positions.begin(),
-                                      thread_output.noise_positions.end());
-      artifact.orientation_entries.insert(
-          artifact.orientation_entries.end(),
-          thread_output.orientation_entries.begin(),
-          thread_output.orientation_entries.end());
-      artifact.read_length_entries.insert(
-          artifact.read_length_entries.end(),
-          thread_output.read_length_entries.begin(),
-          thread_output.read_length_entries.end());
-      artifact.read_order_entries.insert(
-          artifact.read_order_entries.end(),
-          thread_output.read_order_entries.begin(),
-          thread_output.read_order_entries.end());
+  }
+  // ------------------------------------------------------------------
+  // In-memory path: merge all per-thread metadata into the artifact.
+  // ------------------------------------------------------------------
+  for (int tid = 0; tid < eg.num_thr; tid++) {
+    const encoded_metadata_buffer &thread_output =
+        thread_metadata_outputs[static_cast<size_t>(tid)];
+    const uint64_t thread_base =
+        thread_sequence_bases[static_cast<size_t>(tid)];
+    for (const uint64_t position : thread_output.position_entries) {
+      artifact.position_entries.push_back(position + thread_base);
     }
+    artifact.noise_serialized.insert(artifact.noise_serialized.end(),
+                                     thread_output.noise_serialized.begin(),
+                                     thread_output.noise_serialized.end());
+    artifact.noise_positions.insert(artifact.noise_positions.end(),
+                                    thread_output.noise_positions.begin(),
+                                    thread_output.noise_positions.end());
+    artifact.orientation_entries.insert(
+        artifact.orientation_entries.end(),
+        thread_output.orientation_entries.begin(),
+        thread_output.orientation_entries.end());
+    artifact.read_length_entries.insert(
+        artifact.read_length_entries.end(),
+        thread_output.read_length_entries.begin(),
+        thread_output.read_length_entries.end());
+    artifact.read_order_entries.insert(artifact.read_order_entries.end(),
+                                       thread_output.read_order_entries.begin(),
+                                       thread_output.read_order_entries.end());
+  }
 
-    uint64_t len_unaligned = 0;
+  uint64_t len_unaligned = 0;
 
-    const uint32_t remaining_singleton_reads = detail::write_unaligned_range(
-        artifact, read.data(), order_s.data(), read_lengths_s.data(),
-        remaining_reads, egb, 0, eg.numreads_s, len_unaligned);
-    const uint32_t remaining_n_reads = detail::write_unaligned_range(
-        artifact, read.data(), order_s.data(), read_lengths_s.data(),
-        remaining_reads, egb, eg.numreads_s, eg.numreads_s + eg.numreads_N,
-        len_unaligned);
-    artifact.unaligned_char_count = len_unaligned;
-    SPRING_LOG_DEBUG("block_id=enc-main, Encoder residual unaligned writes: "
-                     "singleton_reads=" +
-                     std::to_string(remaining_singleton_reads) +
-                     ", N_reads=" + std::to_string(remaining_n_reads) +
-                     ", unaligned_bases=" + std::to_string(len_unaligned));
-    for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
-      if (static_cast<size_t>(tid) >=
-          compression_params::ReadMetadata::kFileLenThrSize) {
-        throw std::runtime_error(
-            std::string("Exceeded maximum supported thread count (") +
-            std::to_string(compression_params::ReadMetadata::kFileLenThrSize) +
-            "). Increase array size in params.h.");
-      }
-      cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
+  const uint32_t remaining_singleton_reads = detail::write_unaligned_range(
+      artifact, read.data(), order_s.data(), read_lengths_s.data(),
+      remaining_reads, egb, 0, eg.numreads_s, len_unaligned);
+  const uint32_t remaining_n_reads = detail::write_unaligned_range(
+      artifact, read.data(), order_s.data(), read_lengths_s.data(),
+      remaining_reads, egb, eg.numreads_s, eg.numreads_s + eg.numreads_N,
+      len_unaligned);
+  artifact.unaligned_char_count = len_unaligned;
+  SPRING_LOG_DEBUG("block_id=enc-main, Encoder residual unaligned writes: "
+                   "singleton_reads=" +
+                   std::to_string(remaining_singleton_reads) +
+                   ", N_reads=" + std::to_string(remaining_n_reads) +
+                   ", unaligned_bases=" + std::to_string(len_unaligned));
+  for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
+    if (static_cast<size_t>(tid) >=
+        compression_params::ReadMetadata::kFileLenThrSize) {
+      throw std::runtime_error(
+          std::string("Exceeded maximum supported thread count (") +
+          std::to_string(compression_params::ReadMetadata::kFileLenThrSize) +
+          "). Increase array size in params.h.");
     }
+    cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
+  }
 
-    uint64_t total_seq_bases = 0;
-    for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
-      total_seq_bases += file_len_seq_thr[tid];
-    }
-    SPRING_LOG_DEBUG(
-        "block_id=enc-main, Encoder sequence packing summary: threads=" +
-        std::to_string(cp.encoding.num_thr) +
-        ", total_seq_bases=" + std::to_string(total_seq_bases));
+  uint64_t total_seq_bases = 0;
+  for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
+    total_seq_bases += file_len_seq_thr[tid];
+  }
+  SPRING_LOG_DEBUG(
+      "block_id=enc-main, Encoder sequence packing summary: threads=" +
+      std::to_string(cp.encoding.num_thr) +
+      ", total_seq_bases=" + std::to_string(total_seq_bases));
 
-    if (total_seq_bases == 0) {
-      SPRING_LOG_DEBUG("block_id=enc-main, Skipping sequence packing: no "
-                       "sequence bases to compress.");
-      artifact.archive_members["read_seq.bin.bsc"] = std::string();
-      return artifact;
-    }
-
-    // Generate per-thread .bsc sequence blocks as expected by the
-    // decompressor.
-    artifact.archive_members["read_seq.bin.bsc"] =
-        pack_compress_seq(eg, thread_metadata_outputs, file_len_seq_thr.data());
-
-    // Update metadata with final exact base counts after packing.
-    for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
-      cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
-    }
-
-    // read/order_s/read_lengths_s are RAII-managed (std::vector)
+  if (total_seq_bases == 0) {
+    SPRING_LOG_DEBUG("block_id=enc-main, Skipping sequence packing: no "
+                     "sequence bases to compress.");
+    artifact.archive_members["read_seq.bin.bsc"] = std::string();
     return artifact;
   }
+
+  // Generate per-thread .bsc sequence blocks as expected by the
+  // decompressor.
+  artifact.archive_members["read_seq.bin.bsc"] =
+      pack_compress_seq(eg, thread_metadata_outputs, file_len_seq_thr.data());
+
+  // Update metadata with final exact base counts after packing.
+  for (int tid = 0; tid < cp.encoding.num_thr; tid++) {
+    cp.read_info.file_len_seq_thr[tid] = file_len_seq_thr[tid];
+  }
+
+  // read/order_s/read_lengths_s are RAII-managed (std::vector)
+  return artifact;
 }
 
 } // namespace spring

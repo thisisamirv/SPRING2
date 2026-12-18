@@ -300,7 +300,7 @@ void run_disk_path_variant(const std::string &test_dir,
     const std::string original = read_file_binary(input);
     const std::string result = read_file_binary(output);
     const auto count_lines = [](const std::string &text) {
-      return std::count(text.begin(), text.end(), '\n');
+      return std::ranges::count(text, '\n');
     };
     CHECK(count_lines(result) == count_lines(original));
     CHECK(result.size() > 0);

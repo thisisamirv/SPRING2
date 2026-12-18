@@ -1304,11 +1304,7 @@ private:
   struct temporary_files_manager {
     temporary_files_manager(std::string dir_name, uint64_t run_identifier)
         : m_dir_name(std::move(dir_name)), m_run_identifier(run_identifier),
-          m_used_bucket_sizes(MAX_BUCKET_SIZE) {
-      // vector<bool>'s proxy iterator is not a C++20 ranges output iterator.
-      // NOLINTNEXTLINE(modernize-use-ranges)
-      std::fill(m_used_bucket_sizes.begin(), m_used_bucket_sizes.end(), false);
-    }
+          m_used_bucket_sizes(MAX_BUCKET_SIZE) {}
 
     auto get_multifile_pairs_writer(uint64_t num_pairs, uint64_t ram)
         -> multifile_pairs_writer {

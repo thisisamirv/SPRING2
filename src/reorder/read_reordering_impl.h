@@ -1103,7 +1103,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   artifact.singleton_count = static_cast<uint32_t>(
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
   SPRING_LOG_INFO("Reordering done, " +
-                  format_uint_with_commas(std::accumulate(
+                  format_uint_with_commas(std::reduce(
                       unmatched_counts.begin(), unmatched_counts.end(), 0U)) +
                   " were unmatched");
   return;

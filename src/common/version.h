@@ -6,6 +6,6 @@
 
 namespace spring {
 constexpr char VERSION[] = "1.5.0";
-}
+} // namespace spring
 
 #endif // SPRING_VERSION_H_

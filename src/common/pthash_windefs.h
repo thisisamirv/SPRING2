@@ -125,7 +125,8 @@ inline long sysconf(int name) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     return si.dwPageSize;
-  } else if (name == _SC_PHYS_PAGES) {
+  }
+  if (name == _SC_PHYS_PAGES) {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
     if (GlobalMemoryStatusEx(&ms)) {

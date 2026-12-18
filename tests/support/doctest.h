@@ -548,7 +548,7 @@ DOCTEST_GCC_SUPPRESS_WARNING_POP
 namespace doctest {
 namespace detail {
 DOCTEST_INTERFACE bool isDebuggerActive();
-}
+} // namespace detail
 } // namespace doctest
 
 #endif
@@ -604,7 +604,7 @@ DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
 namespace doctest {
 using std::size_t;
-}
+} // namespace doctest
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -1311,7 +1311,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 namespace doctest {
 namespace detail {
 struct DOCTEST_INTERFACE TestCase;
-}
+} // namespace detail
 
 struct ContextOptions {
   std::ostream *cout = nullptr;
@@ -1458,7 +1458,7 @@ enum Enum {
   DT_CHECK_UNARY_FALSE = is_normal | is_false | is_unary | is_check,
   DT_REQUIRE_UNARY_FALSE = is_normal | is_false | is_unary | is_require,
 };
-}
+} // namespace assertType
 
 DOCTEST_INTERFACE const char *assertString(assertType::Enum at);
 DOCTEST_INTERFACE const char *failureString(assertType::Enum at);
@@ -1640,7 +1640,7 @@ DOCTEST_RELATIONAL_OP(ge, >=)
 
 namespace binaryAssertComparison {
 enum Enum { eq = 0, ne, gt, lt, ge, le };
-}
+} // namespace binaryAssertComparison
 
 template <int, class L, class R> struct RelationalComparator {
   bool operator()(const DOCTEST_REF_WRAP(L), const DOCTEST_REF_WRAP(R)) const {
@@ -2354,7 +2354,7 @@ namespace doctest {
 
 DOCTEST_INTERFACE const char *skipPathFromFilename(const char *file);
 
-}
+} // namespace doctest
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -2536,7 +2536,7 @@ enum Enum {
   FailedExactlyNumTimes = 256,
   CouldHaveFailedAndDid = 512
 };
-}
+} // namespace TestCaseFailureReason
 
 struct DOCTEST_INTERFACE CurrentTestCaseStats {
   int numAssertsCurrentTest = 0;

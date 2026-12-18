@@ -37,6 +37,12 @@ Run clang-tidy through the cross-platform driver:
 python tools/dev/lint/clang_tidy.py
 ```
 
+LLVM checks are enabled except `llvm-prefer-static-over-anonymous-namespace`,
+which conflicts with the existing `misc-use-anonymous-namespace` policy, and
+`llvm-header-guard`, which derives nonportable guard names from absolute checkout
+paths. Use standard-library equivalents rather than adding an LLVM library
+dependency solely to satisfy an algorithm recommendation.
+
 Explicit header paths are also supported, including header-only vendor libraries:
 
 ```bash
