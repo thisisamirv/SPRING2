@@ -88,6 +88,8 @@ SPRING2's own logging/timing and application-level parallelism are unchanged; re
 
 CRC templates and the hash-table match finder are specialized to their fixed amalgamation parameters. Unused template fallbacks, generated helpers, constants, CPU-feature probes, and standalone-header scaffolding have been removed without removing the retained compression strategies or platform implementations. Byte-at-a-time CRC uses the first 256 entries of the slicing-by-eight table instead of a duplicate table.
 
+CPU feature probing and accelerated ARM operations use compiler intrinsics instead of local inline assembly, retaining runtime dispatch and portable software fallbacks.
+
 ### Cloudflare zlib
 
 [zlib.c](scripts/zlib.c) and [zlib.h](scripts/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.

@@ -61,8 +61,6 @@ VENDOR_TIDY_CHECKS = (
     "readability-trivial-switch",
     "bugprone-unhandled-code-paths",
     "clang-analyzer-unix.cstring.UninitializedRead",
-    "modernize-use-std-bit",
-    "portability-no-assembler",
 )
 VENDOR_FILE_TIDY_EXCLUSIONS = {
     # Annex K _s replacements are optional and unavailable on supported Unix C libraries.

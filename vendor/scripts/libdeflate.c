@@ -143,6 +143,9 @@
      defined(_M_IX86)) &&                                                      \
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
 #include <immintrin.h>
+#ifndef _MSC_VER
+#include <cpuid.h>
+#endif
 #endif
 
 #if defined(__arm__) || defined(__aarch64__)
@@ -559,18 +562,22 @@ static forceinline unsigned bsfw(machine_word_t value) {
 }
 
 #undef rbit32
-#if (defined(__GNUC__) || defined(__clang__)) && defined(ARCH_ARM32) &&        \
-    (__ARM_ARCH >= 7 || (__ARM_ARCH == 6 && defined(__ARM_ARCH_6T2__)))
+#if __has_builtin(__builtin_bitreverse32) &&                                   \
+    (defined(ARCH_ARM64) ||                                                    \
+     (defined(ARCH_ARM32) &&                                                   \
+      (__ARM_ARCH >= 7 || (__ARM_ARCH == 6 && defined(__ARM_ARCH_6T2__)))))
 static forceinline u32 rbit32(u32 value) {
-  __asm__("rbit %0, %1" : "=r"(value) : "r"(value));
-  return value;
+  return __builtin_bitreverse32(value);
 }
 #define rbit32 rbit32
-#elif (defined(__GNUC__) || defined(__clang__)) && defined(ARCH_ARM64)
+#elif defined(ARCH_ARM64) && __has_builtin(__builtin_aarch64_rbit)
 static forceinline u32 rbit32(u32 value) {
-  __asm__("rbit %w0, %w1" : "=r"(value) : "r"(value));
-  return value;
+  return __builtin_aarch64_rbit(value);
 }
+#define rbit32 rbit32
+#elif defined(ARCH_ARM32) && __has_builtin(__builtin_arm_rbit) &&              \
+    (__ARM_ARCH >= 7 || (__ARM_ARCH == 6 && defined(__ARM_ARCH_6T2__)))
+static forceinline u32 rbit32(u32 value) { return __builtin_arm_rbit(value); }
 #define rbit32 rbit32
 #endif
 
@@ -725,34 +732,13 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #if defined(__clang__) && !CLANG_PREREQ(16, 0, 16000000) &&                    \
     !defined(__ARM_FEATURE_CRC32)
 #undef __crc32b
-#define __crc32b(a, b)                                                         \
-  ({                                                                           \
-    uint32_t res;                                                              \
-    __asm__("crc32b %w0, %w1, %w2" : "=r"(res) : "r"(a), "r"(b));              \
-    res;                                                                       \
-  })
+#define __crc32b(a, b) __builtin_arm_crc32b((a), (b))
 #undef __crc32h
-#define __crc32h(a, b)                                                         \
-  ({                                                                           \
-    uint32_t res;                                                              \
-    __asm__("crc32h %w0, %w1, %w2" : "=r"(res) : "r"(a), "r"(b));              \
-    res;                                                                       \
-  })
+#define __crc32h(a, b) __builtin_arm_crc32h((a), (b))
 #undef __crc32w
-#define __crc32w(a, b)                                                         \
-  ({                                                                           \
-    uint32_t res;                                                              \
-    __asm__("crc32w %w0, %w1, %w2" : "=r"(res) : "r"(a), "r"(b));              \
-    res;                                                                       \
-  })
+#define __crc32w(a, b) __builtin_arm_crc32w((a), (b))
 #undef __crc32d
-#define __crc32d(a, b)                                                         \
-  ({                                                                           \
-    uint32_t res;                                                              \
-    __asm__("crc32x %w0, %w1, %2" : "=r"(res) : "r"(a), "r"(b));               \
-    res;                                                                       \
-  })
-#pragma clang diagnostic ignored "-Wgnu-statement-expression"
+#define __crc32d(a, b) __builtin_arm_crc32d((a), (b))
 #endif
 #else
 #define HAVE_CRC32_INTRIN 0
@@ -770,15 +756,7 @@ static inline u32 get_arm_cpu_features(void) { return 0; }
 #if defined(__clang__) && !CLANG_PREREQ(16, 0, 16000000) &&                    \
     !defined(__ARM_FEATURE_SHA3)
 #undef veor3q_u8
-#define veor3q_u8(a, b, c)                                                     \
-  ({                                                                           \
-    uint8x16_t res;                                                            \
-    __asm__("eor3 %0.16b, %1.16b, %2.16b, %3.16b"                              \
-            : "=w"(res)                                                        \
-            : "w"(a), "w"(b), "w"(c));                                         \
-    res;                                                                       \
-  })
-#pragma clang diagnostic ignored "-Wgnu-statement-expression"
+#define veor3q_u8(a, b, c) veorq_u8(veorq_u8((a), (b)), (c))
 #endif
 #else
 #define HAVE_SHA3_INTRIN 0
@@ -1004,28 +982,12 @@ static inline void cpuid(u32 leaf, u32 subleaf, struct cpuid_registers *regs) {
   regs->ecx = result[2];
   regs->edx = result[3];
 #else
-  // NOLINTNEXTLINE(hicpp-no-assembler)
-  __asm__ volatile("cpuid"
-                   : "=a"(regs->eax), "=b"(regs->ebx), "=c"(regs->ecx),
-                     "=d"(regs->edx)
-                   : "a"(leaf), "c"(subleaf));
+  __cpuid_count(leaf, subleaf, regs->eax, regs->ebx, regs->ecx, regs->edx);
 #endif
 }
 
-static inline u64 read_xcr(u32 index) {
-#ifdef _MSC_VER
+static inline _target_attribute("xsave") u64 read_xcr(u32 index) {
   return _xgetbv(index);
-#else
-  u32 edx = 0;
-  u32 eax = 0;
-
-  // NOLINTNEXTLINE(hicpp-no-assembler)
-  __asm__ volatile(".byte 0x0f, 0x01, 0xd0"
-                   : "=d"(edx), "=a"(eax)
-                   : "c"(index));
-
-  return ((u64)edx << 32U) | eax;
-#endif
 }
 
 static volatile u32 *x86_cpu_features_storage(void) {
@@ -4335,15 +4297,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_low)(uint8x16_t a,
 #undef clmul_high
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
                                                                 poly64x2_t b) {
-#ifdef __clang__
-
-  uint8x16_t res;
-
-  __asm__("pmull2 %0.1q, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b));
-  return res;
-#else
   return vreinterpretq_u8_p128(vmull_high_p64(vreinterpretq_p64_u8(a), b));
-#endif
 }
 #define clmul_high ADD_SUFFIX(clmul_high)
 
@@ -4527,15 +4481,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_low)(uint8x16_t a,
 #undef clmul_high
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
                                                                 poly64x2_t b) {
-#ifdef __clang__
-
-  uint8x16_t res;
-
-  __asm__("pmull2 %0.1q, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b));
-  return res;
-#else
   return vreinterpretq_u8_p128(vmull_high_p64(vreinterpretq_p64_u8(a), b));
-#endif
 }
 #define clmul_high ADD_SUFFIX(clmul_high)
 
@@ -4790,15 +4736,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_low)(uint8x16_t a,
 #undef clmul_high
 static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(clmul_high)(uint8x16_t a,
                                                                 poly64x2_t b) {
-#ifdef __clang__
-
-  uint8x16_t res;
-
-  __asm__("pmull2 %0.1q, %1.2d, %2.2d" : "=w"(res) : "w"(a), "w"(b));
-  return res;
-#else
   return vreinterpretq_u8_p128(vmull_high_p64(vreinterpretq_p64_u8(a), b));
-#endif
 }
 #define clmul_high ADD_SUFFIX(clmul_high)
 
