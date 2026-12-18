@@ -17,6 +17,13 @@
 #include <utility>
 #include <vector>
 
+#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)) ||        \
+    (defined(__i386__) && defined(__SSE2__)) ||                                \
+    (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define SPRING_BITS_SSE2
+#endif
+
 #if (defined(__x86_64__) || defined(__i386__)) &&                              \
     (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
 #include <immintrin.h>
@@ -51,6 +58,42 @@ inline void write_packed_group(std::vector<uint64_t> &data, uint64_t value,
   }
   position += width;
 }
+
+#ifdef SPRING_BITS_SSE2
+inline auto pack_sse2(const uint64_t *values, uint64_t size,
+                      std::vector<uint64_t> &data, uint64_t width) -> uint64_t {
+  const std::span<const uint64_t> input(values, static_cast<size_t>(size));
+  const auto shift1 = _mm_cvtsi32_si128(static_cast<int>(width));
+  const auto shift2 = _mm_cvtsi32_si128(static_cast<int>(2 * width));
+  const auto shift3 = _mm_cvtsi32_si128(static_cast<int>(3 * width));
+  uint64_t index = 0;
+  uint64_t position = 0;
+  for (; size - index >= 8; index += 8) {
+    __m128i chunk0;
+    __m128i chunk1;
+    __m128i chunk2;
+    __m128i chunk3;
+    const auto chunk = input.subspan(static_cast<size_t>(index), 8);
+    std::memcpy(&chunk0, chunk.data(), sizeof(chunk0));
+    std::memcpy(&chunk1, chunk.subspan(2).data(), sizeof(chunk1));
+    std::memcpy(&chunk2, chunk.subspan(4).data(), sizeof(chunk2));
+    std::memcpy(&chunk3, chunk.subspan(6).data(), sizeof(chunk3));
+    const auto v0 = _mm_unpacklo_epi64(chunk0, chunk2);
+    const auto v1 = _mm_unpackhi_epi64(chunk0, chunk2);
+    const auto v2 = _mm_unpacklo_epi64(chunk1, chunk3);
+    const auto v3 = _mm_unpackhi_epi64(chunk1, chunk3);
+    const auto packed = _mm_or_si128(
+        _mm_or_si128(v0, _mm_sll_epi64(v1, shift1)),
+        _mm_or_si128(_mm_sll_epi64(v2, shift2), _mm_sll_epi64(v3, shift3)));
+    std::array<uint64_t, 2> groups{};
+    std::memcpy(groups.data(), &packed, sizeof(packed));
+    for (const uint64_t group : groups) {
+      write_packed_group(data, group, position, 4 * width);
+    }
+  }
+  return index;
+}
+#endif
 
 #ifdef SPRING_BITS_RUNTIME_AVX2
 __attribute__((target("avx2"))) inline auto
@@ -151,16 +194,24 @@ private:
       }
       if (m_width <= 16) {
         uint64_t index = 0;
-#ifdef SPRING_BITS_RUNTIME_AVX2
+#if defined(SPRING_BITS_RUNTIME_AVX2) || defined(SPRING_BITS_SSE2)
         if constexpr (std::contiguous_iterator<Iterator> &&
                       std::same_as<
                           std::remove_cv_t<std::iter_value_t<Iterator>>,
                           uint64_t>) {
+#ifdef SPRING_BITS_RUNTIME_AVX2
           if (m_size >= 16 && __builtin_cpu_supports("avx2")) {
             index = detail::pack_avx2(std::to_address(begin), m_size, m_data,
                                       m_width);
-            begin += static_cast<std::iter_difference_t<Iterator>>(index);
           }
+#endif
+#ifdef SPRING_BITS_SSE2
+          if (index == 0 && m_size >= 16) {
+            index = detail::pack_sse2(std::to_address(begin), m_size, m_data,
+                                      m_width);
+          }
+#endif
+          begin += static_cast<std::iter_difference_t<Iterator>>(index);
         }
 #endif
         uint64_t position = index * m_width;
@@ -250,5 +301,6 @@ private:
 } // namespace bits
 
 #undef SPRING_BITS_RUNTIME_AVX2
+#undef SPRING_BITS_SSE2
 
 #endif

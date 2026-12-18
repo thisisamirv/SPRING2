@@ -73,6 +73,11 @@ program. The shared [timing header](benchmark.hpp) and
 | bits | Zero-initialized bit builder, set/get, compact packing and access, including observed 11–13-bit pilot widths. |
 | xxHash | Specialized uint64 hashing on independent keys and a dependent hash chain. |
 
+Compact packing uses runtime-dispatched AVX2 on supported GNU-style x86
+compilers, SSE2 on supported x86 targets, and grouped scalar code elsewhere.
+The pthash multiply-high operation uses native wide multiplication where the
+compiler exposes it, with a portable fallback.
+
 Compression/transform inputs are deterministic synthetic DNA (`ACGT`),
 quality-like bytes, and pseudorandom bytes. Quality-like bytes favor seven high
 Phred scores, with occasional values over a broader range. They are **not a real

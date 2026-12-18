@@ -814,6 +814,77 @@ TEST_CASE("compact vector packs grouped values across word boundaries") {
   }
 }
 
+#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)) ||        \
+    (defined(__i386__) && defined(__SSE2__)) ||                                \
+    (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+TEST_CASE("SSE2 packing matches scalar packing including partial blocks") {
+  for (uint64_t width = 1; width <= 16; ++width) {
+    const uint64_t mask = (uint64_t{1} << width) - 1;
+    for (const size_t size : {
+             size_t{0},
+             size_t{7},
+             size_t{8},
+             size_t{9},
+             size_t{15},
+             size_t{16},
+             size_t{17},
+             size_t{65},
+         }) {
+      CAPTURE(width);
+      CAPTURE(size);
+      std::vector<uint64_t> values(size);
+      for (size_t index = 0; index < size; ++index) {
+        values.at(index) = (index * UINT64_C(0x9e3779b97f4a7c15)) & mask;
+      }
+      std::vector<uint64_t> actual(essentials::words_for(size * width) + 1, 0);
+      std::vector<uint64_t> expected(actual.size(), 0);
+      const auto count =
+          bits::detail::pack_sse2(values.data(), size, actual, width);
+      CHECK(count == size - (size % 8));
+      uint64_t position = 0;
+      for (uint64_t index = 0; index < count; ++index) {
+        bits::detail::write_packed_group(expected, values.at(index), position,
+                                         width);
+      }
+      CHECK(actual == expected);
+    }
+  }
+}
+#endif
+
+TEST_CASE("pthash multiply-high handles boundary and mixed-bit values") {
+  struct Product {
+    uint64_t left;
+    uint64_t right;
+    uint64_t high;
+  };
+  constexpr std::array<Product, 7> products = {
+      Product{.left = 0, .right = 0, .high = 0},
+      Product{.left = 1, .right = UINT64_MAX, .high = 0},
+      Product{.left = UINT64_MAX, .right = UINT64_MAX, .high = UINT64_MAX - 1},
+      Product{.left = UINT64_C(0x8000000000000000), .right = 2, .high = 1},
+      Product{
+          .left = UINT64_C(0x123456789abcdef0),
+          .right = UINT64_C(0xfedcba9876543210),
+          .high = UINT64_C(0x121fa00ad77d7422),
+      },
+      Product{
+          .left = UINT64_C(0xffffffff),
+          .right = UINT64_MAX,
+          .high = UINT64_C(0xfffffffe),
+      },
+      Product{
+          .left = UINT64_MAX,
+          .right = UINT64_C(0x100000001),
+          .high = UINT64_C(0x100000000),
+      },
+  };
+  for (const auto &product : products) {
+    CHECK(pthash::mul_high(product.left, product.right) == product.high);
+    CHECK(pthash::mul_high(product.right, product.left) == product.high);
+  }
+}
+
 TEST_CASE("pthash merge skips an empty single pair block") {
   const std::vector<std::vector<pthash::bucket_payload_pair>> pair_blocks(1);
   pthash_counting_merger merger;

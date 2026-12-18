@@ -20,6 +20,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+#include <intrin.h>
+#endif
+
 #ifdef _WIN32
 #include "pthash_windefs.h"
 // Public CRT header is needed for the Windows descriptor wrappers.
@@ -72,6 +76,12 @@ static constexpr double average_bucket_size = 4.5;
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static inline auto mul_high(const uint64_t multiplicand,
                             const uint64_t multiplier) -> uint64_t {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
+  return __umulh(multiplier, multiplicand);
+#elif defined(__SIZEOF_INT128__)
+  return static_cast<uint64_t>(
+      (static_cast<__uint128_t>(multiplicand) * multiplier) >> 64U);
+#else
   const uint64_t multiplicand_low = static_cast<uint32_t>(multiplicand);
   const uint64_t multiplicand_high = multiplicand >> 32U;
   const uint64_t multiplier_low = static_cast<uint32_t>(multiplier);
@@ -86,6 +96,7 @@ static inline auto mul_high(const uint64_t multiplicand,
                          static_cast<uint32_t>(high_low);
 
   return high_high + (low_high >> 32U) + (high_low >> 32U) + (cross >> 32U);
+#endif
 }
 
 static inline auto remap128(const uint64_t hash, const uint64_t table_size)
