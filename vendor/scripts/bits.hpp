@@ -2,15 +2,26 @@
 #define SPRING_BITS_HPP
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+#if (defined(__x86_64__) || defined(__i386__)) &&                              \
+    (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+#include <immintrin.h>
+#define SPRING_BITS_RUNTIME_AVX2
+#endif
 
 /* SPRING2: essentials slimmed to symbols used by pthash builders. */
 
@@ -27,6 +38,64 @@ static auto words_for(uint64_t bits) -> uint64_t {
 /* SPRING2: builder-only bit vector for MPHF search (Minimal=false). */
 
 namespace bits {
+
+namespace detail {
+
+inline void write_packed_group(std::vector<uint64_t> &data, uint64_t value,
+                               uint64_t &position, uint64_t width) {
+  const uint64_t block = position / essentials::word_bits;
+  const uint64_t shift = position % essentials::word_bits;
+  data.at(block) |= value << shift;
+  if (shift > essentials::word_bits - width) {
+    data.at(block + 1) |= value >> (essentials::word_bits - shift);
+  }
+  position += width;
+}
+
+#ifdef SPRING_BITS_RUNTIME_AVX2
+__attribute__((target("avx2"))) inline auto
+pack_avx2(const uint64_t *values, uint64_t size, std::vector<uint64_t> &data,
+          uint64_t width) -> uint64_t {
+  const std::span<const uint64_t> input(values, static_cast<size_t>(size));
+  const auto shift1 = _mm_cvtsi64_si128(static_cast<int64_t>(width));
+  const auto shift2 = _mm_cvtsi64_si128(static_cast<int64_t>(2 * width));
+  const auto shift3 = _mm_cvtsi64_si128(static_cast<int64_t>(3 * width));
+  uint64_t index = 0;
+  uint64_t position = 0;
+  for (; size - index >= 16; index += 16) {
+    __m256i chunk0;
+    __m256i chunk1;
+    __m256i chunk2;
+    __m256i chunk3;
+    const auto chunk = input.subspan(static_cast<size_t>(index), 16);
+    std::memcpy(&chunk0, chunk.data(), sizeof(chunk0));
+    std::memcpy(&chunk1, chunk.subspan(4).data(), sizeof(chunk1));
+    std::memcpy(&chunk2, chunk.subspan(8).data(), sizeof(chunk2));
+    std::memcpy(&chunk3, chunk.subspan(12).data(), sizeof(chunk3));
+    // Transpose 16 values into four independent groups of four.
+    const auto ab0 = _mm256_unpacklo_epi64(chunk0, chunk1);
+    const auto ab1 = _mm256_unpackhi_epi64(chunk0, chunk1);
+    const auto cd0 = _mm256_unpacklo_epi64(chunk2, chunk3);
+    const auto cd1 = _mm256_unpackhi_epi64(chunk2, chunk3);
+    const auto v0 = _mm256_permute2x128_si256(ab0, cd0, 0x20);
+    const auto v1 = _mm256_permute2x128_si256(ab1, cd1, 0x20);
+    const auto v2 = _mm256_permute2x128_si256(ab0, cd0, 0x31);
+    const auto v3 = _mm256_permute2x128_si256(ab1, cd1, 0x31);
+    const auto packed =
+        _mm256_or_si256(_mm256_or_si256(v0, _mm256_sll_epi64(v1, shift1)),
+                        _mm256_or_si256(_mm256_sll_epi64(v2, shift2),
+                                        _mm256_sll_epi64(v3, shift3)));
+    std::array<uint64_t, 4> groups{};
+    std::memcpy(groups.data(), &packed, sizeof(packed));
+    for (const uint64_t group : groups) {
+      write_packed_group(data, group, position, 4 * width);
+    }
+  }
+  return index;
+}
+#endif
+
+} // namespace detail
 
 struct bit_vector {
   struct builder {
@@ -79,6 +148,37 @@ private:
           m_data(essentials::words_for(m_size * m_width) + 1, 0) {
       if (m_width == 0) {
         throw std::runtime_error("width must be > 0");
+      }
+      if (m_width <= 16) {
+        uint64_t index = 0;
+#ifdef SPRING_BITS_RUNTIME_AVX2
+        if constexpr (std::contiguous_iterator<Iterator> &&
+                      std::same_as<
+                          std::remove_cv_t<std::iter_value_t<Iterator>>,
+                          uint64_t>) {
+          if (m_size >= 16 && __builtin_cpu_supports("avx2")) {
+            index = detail::pack_avx2(std::to_address(begin), m_size, m_data,
+                                      m_width);
+            begin += static_cast<std::iter_difference_t<Iterator>>(index);
+          }
+        }
+#endif
+        uint64_t position = index * m_width;
+        while (m_size - index >= 4) {
+          const uint64_t first = *begin++;
+          const uint64_t second = *begin++;
+          const uint64_t third = *begin++;
+          const uint64_t fourth = *begin++;
+          const uint64_t group = first | (second << m_width) |
+                                 (third << (2 * m_width)) |
+                                 (fourth << (3 * m_width));
+          detail::write_packed_group(m_data, group, position, 4 * m_width);
+          index += 4;
+        }
+        for (; index != m_size; ++index, ++begin) {
+          detail::write_packed_group(m_data, *begin, position, m_width);
+        }
+        return;
       }
       for (uint64_t index = 0; index != m_size; ++index, ++begin) {
         set({index, *begin});
@@ -148,5 +248,7 @@ private:
 };
 
 } // namespace bits
+
+#undef SPRING_BITS_RUNTIME_AVX2
 
 #endif

@@ -70,7 +70,7 @@ program. The shared [timing header](benchmark.hpp) and
 | libdeflate | Raw and gzip compression at every level 1-9, plus CRC32. |
 | Cloudflare zlib | Inflate/gzip-input and checksum operations retained by SPRING2. |
 | pthash | Serial internal/external construction and lookup. |
-| bits | Zero-initialized bit builder, set/get, compact packing and access at retained practical widths. |
+| bits | Zero-initialized bit builder, set/get, compact packing and access, including observed 11–13-bit pilot widths. |
 | xxHash | Specialized uint64 hashing on independent keys and a dependent hash chain. |
 
 Compression/transform inputs are deterministic synthetic DNA (`ACGT`),

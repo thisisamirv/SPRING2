@@ -13,7 +13,7 @@ namespace {
 
 constexpr double kPerMillion = 1'000'000.0;
 constexpr std::size_t kMaxRandomQueries = 1U << 20U;
-constexpr std::array<std::uint64_t, 6> kWidths = {4, 8, 12, 16, 24, 32};
+constexpr std::array<std::uint64_t, 8> kWidths = {4, 8, 11, 12, 13, 16, 24, 32};
 constexpr std::array<std::uint64_t, 4> kBoundaryPositions = {0, 1, 62, 63};
 constexpr std::uint64_t kBitCountBeyondWord = 65;
 

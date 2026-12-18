@@ -76,7 +76,7 @@ use the `_serial` suffix.
 
 [pthash.hpp](scripts/pthash.hpp) retains both in-memory and disk-backed builders. They are serial and non-minimal, specialized to 64-bit keys, the range bucketer, compact pilots, load factor 0.94, and average bucket size 4.5. Only disk-backed RAM/temp-directory configuration remains. Unused template/configuration plumbing, internal verbose/progress logging, and timing reports have been removed; seed retries and their failure notices remain.
 
-[bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders.
+[bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on x86 GCC/Clang targets outside the MSVC ABI and a portable scalar path elsewhere.
 
 [xxhash.h](scripts/xxhash.h) retains only `XXH64_uint64(value, seed)`, equivalent to hashing one native-representation 64-bit key with XXH64 on little- and big-endian platforms. Arbitrary-length hashing, unaligned memory access, unused hash algorithms, streaming APIs, and export scaffolding have been removed.
 

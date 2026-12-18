@@ -6,6 +6,7 @@
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/thread_pool.h"
+#include "../../vendor/scripts/bits.hpp"
 #include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
 #include "dna_utils.h"
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -774,6 +776,42 @@ TEST_CASE("is_cli_option_token treats numeric literals as values") {
   CHECK_FALSE(is_cli_option_token("+3"));
   CHECK(is_cli_option_token("-out.sp"));
   CHECK(is_cli_option_token("--5"));
+}
+
+TEST_CASE("compact vector packs grouped values across word boundaries") {
+  constexpr std::array<std::size_t, 15> sizes = {
+      1, 2, 3, 4, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129,
+  };
+  for (const unsigned width : {
+           1U,  2U,  3U,  4U,  5U,  6U,  7U,  8U,  9U,  10U,
+           11U, 12U, 13U, 14U, 15U, 16U, 17U, 32U, 48U,
+       }) {
+    const uint64_t mask = (uint64_t{1} << width) - 1;
+    for (const std::size_t size : sizes) {
+      CAPTURE(width);
+      CAPTURE(size);
+      std::vector<uint64_t> values(size);
+      for (std::size_t index = 0; index < size; ++index) {
+        values.at(index) = (index * UINT64_C(0x9e3779b97f4a7c15)) & mask;
+      }
+      values.front() = mask;
+      bits::compact_vector packed;
+      packed.build(values.begin(), values.size());
+      const std::deque<uint64_t> noncontiguous(values.begin(), values.end());
+      bits::compact_vector scalar_packed;
+      scalar_packed.build(noncontiguous.begin(), noncontiguous.size());
+      for (std::size_t index = 0; index < size; ++index) {
+        CHECK(packed.access(index) == values.at(index));
+        CHECK(scalar_packed.access(index) == values.at(index));
+      }
+    }
+  }
+  const std::vector<uint64_t> zeros(33, 0);
+  bits::compact_vector packed_zeros;
+  packed_zeros.build(zeros.begin(), zeros.size());
+  for (std::size_t index = 0; index < zeros.size(); ++index) {
+    CHECK(packed_zeros.access(index) == 0);
+  }
 }
 
 TEST_CASE("pthash merge skips an empty single pair block") {
