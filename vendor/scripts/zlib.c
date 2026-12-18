@@ -2396,12 +2396,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     strm->avail_in = work.have;
     state->hold = work.hold;
     state->bits = work.bits;
-    if (state->wsize || (work.out != strm->avail_out && state->mode < BAD &&
-                         (state->mode < CHECK || flush != Z_FINISH))) {
-      if (updatewindow(strm, strm->next_out, work.out - strm->avail_out)) {
-        state->mode = MEM;
-        return Z_MEM_ERROR;
-      }
+    if ((state->wsize || (work.out != strm->avail_out && state->mode < BAD &&
+                          (state->mode < CHECK || flush != Z_FINISH))) &&
+        updatewindow(strm, strm->next_out, work.out - strm->avail_out)) {
+      state->mode = MEM;
+      return Z_MEM_ERROR;
     }
     work.in -= strm->avail_in;
     work.out -= strm->avail_out;

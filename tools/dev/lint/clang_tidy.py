@@ -56,12 +56,7 @@ TIDY_CHECKS = (
     # in <filesystem> / <xfilesystem_abi.h>.
     ",-clang-analyzer-optin.core.EnumCastOutOfRange"
 )
-VENDOR_TIDY_CHECKS = (
-    "readability-redundant-nested-if",
-    "readability-trivial-switch",
-    "bugprone-unhandled-code-paths",
-    "clang-analyzer-unix.cstring.UninitializedRead",
-)
+VENDOR_TIDY_CHECKS = ("bugprone-unhandled-code-paths",)
 VENDOR_FILE_TIDY_EXCLUSIONS = {
     # Annex K _s replacements are optional and unavailable on supported Unix C libraries.
     "vendor/scripts/libdeflate.c": (

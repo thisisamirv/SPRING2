@@ -4137,20 +4137,19 @@ auto encode_mtf_header(RangeCoder &coder,
       bool bit1 = false;
 
       for (int c = 0; c < ALPHABET_SIZE; ++c) {
-        if (c == prevChar || usedChar.at(c) == 0) {
-          if ((static_cast<unsigned int>(currentChar) >>
-               static_cast<unsigned int>(bit + 1)) ==
-              (static_cast<unsigned int>(c) >>
-               static_cast<unsigned int>(bit + 1))) {
-            if ((static_cast<unsigned int>(c) &
-                 (1U << static_cast<unsigned int>(bit))) != 0U) {
-              bit1 = true;
-            } else {
-              bit0 = true;
-            }
-            if (bit0 && bit1) {
-              break;
-            }
+        if ((c == prevChar || usedChar.at(c) == 0) &&
+            (static_cast<unsigned int>(currentChar) >>
+             static_cast<unsigned int>(bit + 1)) ==
+                (static_cast<unsigned int>(c) >>
+                 static_cast<unsigned int>(bit + 1))) {
+          if ((static_cast<unsigned int>(c) &
+               (1U << static_cast<unsigned int>(bit))) != 0U) {
+            bit1 = true;
+          } else {
+            bit0 = true;
+          }
+          if (bit0 && bit1) {
+            break;
           }
         }
       }
@@ -4338,19 +4337,18 @@ auto decode_mtf_header(RangeCoder &coder,
       bool bit1 = false;
 
       for (int c = 0; c < ALPHABET_SIZE; ++c) {
-        if (c == prevChar || usedChar.at(c) == 0) {
-          if (static_cast<unsigned int>(currentChar) ==
-              (static_cast<unsigned int>(c) >>
-               static_cast<unsigned int>(bit + 1))) {
-            if ((static_cast<unsigned int>(c) &
-                 (1U << static_cast<unsigned int>(bit))) != 0U) {
-              bit1 = true;
-            } else {
-              bit0 = true;
-            }
-            if (bit0 && bit1) {
-              break;
-            }
+        if ((c == prevChar || usedChar.at(c) == 0) &&
+            static_cast<unsigned int>(currentChar) ==
+                (static_cast<unsigned int>(c) >>
+                 static_cast<unsigned int>(bit + 1))) {
+          if ((static_cast<unsigned int>(c) &
+               (1U << static_cast<unsigned int>(bit))) != 0U) {
+            bit1 = true;
+          } else {
+            bit0 = true;
+          }
+          if (bit0 && bit1) {
+            break;
           }
         }
       }
