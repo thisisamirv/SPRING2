@@ -5,6 +5,7 @@
 #include "io_utils.h"
 #include "preprocess_artifacts.h"
 #include "progress.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -47,6 +48,29 @@ TEST_CASE("append_encoded_dna_n_bits uppercases lowercase and encodes N") {
   append_encoded_dna_n_bits(upper_buf, "ACGTN");
   append_encoded_dna_n_bits(lower_buf, "acgtn");
   CHECK(upper_buf == lower_buf);
+}
+
+TEST_CASE("DNA packing preserves mixed case and incomplete byte groups") {
+  const std::string clean = "aCgTaCg";
+  const std::array<unsigned char, 2> clean_bytes{0xD8, 0xD8};
+  for (std::size_t length = 0; length <= clean.size(); ++length) {
+    std::string packed;
+    append_encoded_dna_bits(packed, clean.substr(0, length));
+    REQUIRE(packed.size() == sizeof(uint16_t) + ((length + 3U) / 4U));
+    for (std::size_t index = 0; index < (length + 3U) / 4U; ++index) {
+      const auto bases = std::min<std::size_t>(4U, length - (4U * index));
+      const auto mask = (1U << (2U * bases)) - 1U;
+      CHECK(static_cast<unsigned char>(packed.at(sizeof(uint16_t) + index)) ==
+            (clean_bytes.at(index) & mask));
+    }
+  }
+
+  std::string n_packed;
+  append_encoded_dna_n_bits(n_packed, "aCgTn");
+  REQUIRE(n_packed.size() == sizeof(uint16_t) + 3U);
+  CHECK(static_cast<unsigned char>(n_packed.at(sizeof(uint16_t))) == 0x20);
+  CHECK(static_cast<unsigned char>(n_packed.at(sizeof(uint16_t) + 1U)) == 0x31);
+  CHECK(static_cast<unsigned char>(n_packed.at(sizeof(uint16_t) + 2U)) == 0x04);
 }
 
 TEST_CASE("append_encoded_dna_bits rejects non-ACGT") {

@@ -4,7 +4,6 @@
 #include "preprocess_artifacts.h"
 
 #include "bounded_access.h"
-#include "dna_utils.h"
 
 #include <array>
 #include <cstddef>
@@ -27,7 +26,7 @@ constexpr std::uint32_t kBasesPerNByte = 2U;
 constexpr unsigned kCleanBaseMask = 0x03U;
 constexpr unsigned kNBaseMask = 0x0FU;
 
-// 256-wide so high-bit bytes never index OOB; 255 = invalid after uppercasing.
+// 256-wide so high-bit bytes never index OOB; 255 = invalid.
 auto dna_acgt_table() -> const std::array<std::uint8_t, 256> & {
   static const std::array<std::uint8_t, 256> table =
       []() -> std::array<std::uint8_t, 256> {
@@ -37,6 +36,10 @@ auto dna_acgt_table() -> const std::array<std::uint8_t, 256> & {
     bases.at(static_cast<std::uint8_t>('C')) = 2;
     bases.at(static_cast<std::uint8_t>('G')) = 1;
     bases.at(static_cast<std::uint8_t>('T')) = 3;
+    bases.at(static_cast<std::uint8_t>('a')) = 0;
+    bases.at(static_cast<std::uint8_t>('c')) = 2;
+    bases.at(static_cast<std::uint8_t>('g')) = 1;
+    bases.at(static_cast<std::uint8_t>('t')) = 3;
     return bases;
   }();
   return table;
@@ -47,6 +50,7 @@ auto dna_acgtn_table() -> const std::array<std::uint8_t, 256> & {
       []() -> std::array<std::uint8_t, 256> {
     std::array<std::uint8_t, 256> bases = dna_acgt_table();
     bases.at(static_cast<std::uint8_t>('N')) = 4;
+    bases.at(static_cast<std::uint8_t>('n')) = 4;
     return bases;
   }();
   return table;
@@ -54,8 +58,7 @@ auto dna_acgtn_table() -> const std::array<std::uint8_t, 256> & {
 
 auto encode_dna_base(char base, const std::array<std::uint8_t, 256> &table,
                      const char *context) -> std::uint8_t {
-  const char upper = dna_ascii_upper(base);
-  const std::uint8_t encoded = table.at(static_cast<std::uint8_t>(upper));
+  const std::uint8_t encoded = table.at(static_cast<std::uint8_t>(base));
   if (encoded == kInvalidBase) {
     throw std::runtime_error(std::string("Invalid DNA base '") + base +
                              "' in " + context);
