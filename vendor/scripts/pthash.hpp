@@ -1446,6 +1446,11 @@ private:
 /* SPRING2: single_phf with no free-slot / elias-fano mapper. */
 
 struct single_phf {
+  struct lookup_result {
+    uint64_t position;
+    uint8_t fingerprint;
+  };
+
   template <typename Iterator>
   void build_in_internal_memory(Iterator keys, const uint64_t num_keys) {
     internal_memory_builder_single_phf builder;
@@ -1468,12 +1473,17 @@ struct single_phf {
     m_pilots.encode(builder.pilots().data(), m_bucketer.num_buckets());
   }
 
-  auto operator()(uint64_t key) const -> uint64_t {
+  [[nodiscard]] auto lookup(uint64_t key) const -> lookup_result {
     const uint64_t hash = xxhash_64::hash(key, m_seed);
     const uint64_t bucket = m_bucketer.bucket(hash);
     const uint64_t pilot = m_pilots.access(bucket);
     const uint64_t hashed_pilot = mix(pilot);
-    return remap128(mix(hash ^ hashed_pilot), m_table_size);
+    return {.position = remap128(mix(hash ^ hashed_pilot), m_table_size),
+            .fingerprint = static_cast<uint8_t>(hash)};
+  }
+
+  auto operator()(uint64_t key) const -> uint64_t {
+    return lookup(key).position;
   }
 
   [[nodiscard]] auto table_size() const -> uint64_t { return m_table_size; }

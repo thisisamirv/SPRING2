@@ -34,6 +34,18 @@ public:
   uint32_t dict_numreads; // Number of reads long enough to participate here.
   std::unique_ptr<uint32_t[]> startpos;
   std::unique_ptr<uint32_t[]> read_id;
+  // Immutable after construction; rejects most non-member probes before locks.
+  std::vector<uint8_t> key_fingerprints;
+
+  [[nodiscard]] auto lookup(uint64_t key) const -> uint64_t {
+    const auto result = bphf->lookup(key);
+    if (result.position >= numkeys ||
+        key_fingerprints[result.position] != result.fingerprint) {
+      return numkeys;
+    }
+    return result.position;
+  }
+
   // std::vector<bool> packs bits into shared words which is not safe for
   // concurrent read/write on different elements (they share the same byte).
   // Use uint8_t so each element has its own byte and threads can safely
@@ -484,6 +496,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                     std::to_string(numdict) + ": Building MPHF for " +
                     format_uint_with_commas(current_dict.numkeys) + " keys...");
     current_dict.bphf = std::make_unique<boophf_t>();
+    const uint32_t unique_key_count = current_dict.numkeys;
     SPRING_LOG_INFO("  Building MPHF...");
     // The pthash external-memory builder is designed for large key sets.
     // For small sets, the internal builder is both faster and more reliable.
@@ -503,6 +516,13 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     const auto mphf_build_end = std::chrono::steady_clock::now();
     current_dict.numkeys =
         static_cast<uint32_t>(current_dict.bphf->table_size());
+    current_dict.key_fingerprints.assign(current_dict.numkeys, 0);
+    parallel_for(
+        0, static_cast<int64_t>(unique_key_count), [&](int64_t key_index) {
+          const auto result =
+              current_dict.bphf->lookup(dictionary_keys_data[key_index]);
+          current_dict.key_fingerprints[result.position] = result.fingerprint;
+        });
     // table_size() is MPHF bucket slots (often slightly above key count), not
     // a wall-clock — older "Done. (T=…)" wording looked like a multi-million
     // second timer.

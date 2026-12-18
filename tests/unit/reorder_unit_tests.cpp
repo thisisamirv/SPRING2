@@ -10,6 +10,7 @@
 #include "params.h"
 #include "quality_id_reordering.h"
 #include "read_reordering_impl.h"
+#include "thread_pool.h"
 #include <array>
 #include <bitset>
 #include <chrono>
@@ -21,6 +22,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // --- from reorder_performance_unit_tests.cpp ---
@@ -82,6 +84,53 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   }
   CHECK(std::filesystem::is_empty(dir));
   CHECK(std::filesystem::remove(dir));
+}
+
+TEST_CASE(
+    "dictionary fingerprints retain eligible keys and reject absent probes") {
+  const spring::ScopedParallelThreadBudget budget(2);
+  constexpr uint32_t kReadCount = 4096;
+  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<uint16_t> lengths(kReadCount, 32);
+  for (uint32_t index = 0; index < kReadCount; ++index) {
+    reads.at(index) = std::bitset<64>(
+        (static_cast<uint64_t>(index / 2) * UINT64_C(0x9e3779b97f4a7c15)));
+    if (index % 7 == 0) {
+      lengths.at(index) = 8;
+    }
+  }
+  std::array<char, 2> depleted{};
+  SUBCASE("DNA") {}
+  SUBCASE("bisulfite streams") { depleted = {'C', 'G'}; }
+  spring::bbhashdict dictionary;
+  dictionary.start = 0;
+  dictionary.end = 15;
+  spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
+                              kReadCount, 2, depleted.data(), kReadCount / 2);
+  for (uint32_t index = 0; index < kReadCount; ++index) {
+    if (std::cmp_less_equal(lengths.at(index), dictionary.end)) {
+      continue;
+    }
+    uint64_t key = reads.at(index).to_ullong() & UINT64_C(0xffffffff);
+    spring::detail::apply_bisulfite_depleted_key_mask(
+        key, depleted.at(index < kReadCount / 2 ? 0 : 1));
+    const auto slot = (*dictionary.bphf)(key);
+    CHECK(dictionary.lookup(key) == slot);
+    dictionary.mark_empty_bin(slot);
+    CHECK(dictionary.lookup(key) == slot);
+  }
+  size_t rejected = 0;
+  for (uint64_t key = UINT64_C(1) << 32U; key < (UINT64_C(1) << 32U) + 4096;
+       ++key) {
+    const auto slot = dictionary.lookup(key);
+    if (slot == dictionary.numkeys) {
+      ++rejected;
+    } else {
+      // Fingerprint collisions still require the caller's exact-key check.
+      CHECK(slot == (*dictionary.bphf)(key));
+    }
+  }
+  CHECK(rejected > 0);
 }
 
 // ---------------------------------------------------------------------------

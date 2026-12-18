@@ -501,7 +501,7 @@ bool search_match(
     lookup_key =
         (masked_ref_bits >> 2 * dict[dictionary_index].start).to_ullong();
     apply_bisulfite_depleted_key_mask(lookup_key, ref_depleted);
-    bucket_start_index = (*dict[dictionary_index].bphf)(lookup_key);
+    bucket_start_index = dict[dictionary_index].lookup(lookup_key);
     if (bucket_start_index >= dict[dictionary_index].numkeys) {
       continue;
     }

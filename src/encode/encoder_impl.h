@@ -620,7 +620,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                                   3 * dictionaries[dictionary_index].start)
                                      .to_ullong();
                     bucket_start_index =
-                        (*dictionaries[dictionary_index].bphf)(lookup_key);
+                        dictionaries[dictionary_index].lookup(lookup_key);
                     if (bucket_start_index >=
                         dictionaries[dictionary_index].numkeys) {
                       continue;
