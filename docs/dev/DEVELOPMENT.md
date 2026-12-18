@@ -32,6 +32,9 @@ taking a dictionary lock or fetching a candidate read. Matches still go through
 the exact packed-key comparison: fingerprints are not a membership proof and
 are not changed when reads are removed. This adds approximately 1.06 bytes per
 unique key per dictionary, without changing archive formats or the MPHF mapping.
+Reordering also checks the monotonic empty-bin flag before locking and checks it
+again under the lock. Its forward and reverse reference bitsets advance by the
+configured shift step, preserving the existing probe and first-match order.
 
 ## Quality Control
 

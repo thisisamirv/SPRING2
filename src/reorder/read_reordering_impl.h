@@ -502,7 +502,9 @@ bool search_match(
         (masked_ref_bits >> 2 * dict[dictionary_index].start).to_ullong();
     apply_bisulfite_depleted_key_mask(lookup_key, ref_depleted);
     bucket_start_index = dict[dictionary_index].lookup(lookup_key);
-    if (bucket_start_index >= dict[dictionary_index].numkeys) {
+    // Empty flags only transition to set during reordering; recheck after lock.
+    if (bucket_start_index >= dict[dictionary_index].numkeys ||
+        dict[dictionary_index].is_empty_bin(bucket_start_index)) {
       continue;
     }
 
@@ -932,20 +934,14 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
           rg.shift_step > 0) {
         // Historical early-exit shift loop: first (shift, forward-then-reverse)
         // hit wins. Probe+claim in one pass — faster than scoring every shift.
-        const std::bitset<bitset_size> initial_fwd = reference_read;
-        const std::bitset<bitset_size> initial_rev = reverse_reference_read;
+        std::bitset<bitset_size> fwd = reference_read;
+        std::bitset<bitset_size> rev = reverse_reference_read;
         const int shift_step = rg.shift_step;
         const int num_steps = (rg.maxshift + shift_step - 1) / shift_step;
         for (int step_index = 0; step_index < num_steps; ++step_index) {
           const int shift = step_index * shift_step;
           if (shift >= rg.maxshift) {
             break;
-          }
-          std::bitset<bitset_size> fwd = initial_fwd;
-          std::bitset<bitset_size> rev = initial_rev;
-          if (shift > 0) {
-            fwd >>= 2 * shift;
-            rev <<= 2 * shift;
           }
           uint32_t probe_id = 0;
           if (detail::search_match<bitset_size>(
@@ -972,6 +968,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             found_match = 1;
             break;
           }
+          fwd >>= 2 * shift_step;
+          rev <<= 2 * shift_step;
         }
 
         if (found_match == 1) {
