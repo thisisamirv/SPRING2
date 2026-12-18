@@ -498,12 +498,13 @@ auto mmap(int fd, size_t size, int prot) -> Pointer {
   auto mapped_pointer =
       static_cast<Pointer>(::mmap(nullptr, size, prot, MAP_SHARED, fd, offset));
   // MAP_FAILED is the POSIX failure sentinel.
-  // Cppcheck 2.7 conflates the pointer sentinel with mmap's return value.
+  // Cppcheck conflates the pointer sentinel with mmap's return value.
   // cppcheck-suppress identicalConditionAfterEarlyExit
   // NOLINTNEXTLINE(performance-no-int-to-ptr)
   if (mapped_pointer == MAP_FAILED) {
     throw std::runtime_error("mmap failed");
   }
+  // cppcheck-suppress identicalConditionAfterEarlyExit
   return mapped_pointer;
 }
 

@@ -1510,6 +1510,8 @@ struct DOCTEST_INTERFACE AssertData {
   public:
     StringContains(const String &str) : content(str), isContains(false) {}
 
+    // Passed by value so temporary matchers can be moved into content.
+    // cppcheck-suppress passedByValue
     StringContains(Contains cntn)
         : content(static_cast<Contains &&>(cntn)), isContains(true) {}
 
