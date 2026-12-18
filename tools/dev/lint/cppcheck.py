@@ -106,6 +106,7 @@ def build_cppcheck_command(cppcheck_bin: str, targets: list[pathlib.Path]) -> li
     command = [
         cppcheck_bin,
         "--error-exitcode=1",
+        "--inline-suppr",
         "--enable=warning,performance,portability,missingInclude",
         # cppcheck ships std/posix/windows models; do not feed real MSVC/Clang
         # system headers (their preprocessor constructs are not supported).

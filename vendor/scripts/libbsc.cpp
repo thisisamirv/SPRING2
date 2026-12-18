@@ -307,9 +307,11 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     v_s2 = vmlal_u16(v_s2, vget_high_u16(v_column_sum_4),
                      make_uint16x4(4, 3, 2, 1));
 
-    uint32x2_t v_sum1 = vpadd_u32(vget_low_u32(v_s1), vget_high_u32(v_s1));
-    uint32x2_t v_sum2 = vpadd_u32(vget_low_u32(v_s2), vget_high_u32(v_s2));
-    uint32x2_t v_s1s2 = vpadd_u32(v_sum1, v_sum2);
+    const uint32x2_t v_sum1 =
+        vpadd_u32(vget_low_u32(v_s1), vget_high_u32(v_s1));
+    const uint32x2_t v_sum2 =
+        vpadd_u32(vget_low_u32(v_s2), vget_high_u32(v_s2));
+    const uint32x2_t v_s1s2 = vpadd_u32(v_sum1, v_sum2);
 
     sum1 += vget_lane_u32(v_s1s2, 0);
     sum2 += vget_lane_u32(v_s1s2, 1);
@@ -2415,6 +2417,9 @@ auto bsc_malloc(size_t size) -> void * {
   return VirtualAlloc(nullptr, size, MEM_COMMIT,
                       PAGE_READWRITE); // NOLINT(misc-include-cleaner)
 #else
+  // Preserve the allocator ABI: a zero-size allocation may return null or
+  // unique storage.
+  // NOLINTNEXTLINE(clang-analyzer-optin.portability.UnixAPI)
   return malloc(size);
 #endif
 }
@@ -3014,9 +3019,9 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
   }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
   unsigned long long value = currentChar;
-  value |= (value << 8);
-  value |= (value << 16);
-  value |= (value << 32);
+  value |= (value << 8U);
+  value |= (value << 16U);
+  value |= (value << 32U);
 
   while (index >= 8) {
     index -= 8;
@@ -3024,7 +3029,7 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
     unsigned long long const mask =
         load_simd<unsigned long long>(inputBlock) ^ value;
     if (mask != 0) {
-      return index + (bsc_bit_scan_reverse64(mask) / 8);
+      return index + (bsc_bit_scan_reverse64(mask) / 8U);
     }
   }
 #endif
@@ -3284,8 +3289,10 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-    int8x16_t rank1_vector = vdupq_n_s8(rank1),
-              rank2_vector = vdupq_n_s8(rank2), first_vector, second_vector;
+    const int8x16_t rank1_vector = vdupq_n_s8(rank1);
+    const int8x16_t rank2_vector = vdupq_n_s8(rank2);
+    int8x16_t first_vector;
+    int8x16_t second_vector;
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
@@ -3557,7 +3564,9 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
     store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-    int8x16_t rank_vector = vdupq_n_s8(rank), first_vector, second_vector;
+    const int8x16_t rank_vector = vdupq_n_s8(rank);
+    int8x16_t first_vector;
+    int8x16_t second_vector;
 
     first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
     second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
@@ -4230,9 +4239,9 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
         }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
         unsigned long long value = currentChar;
-        value |= (value << 8);
-        value |= (value << 16);
-        value |= (value << 32);
+        value |= (value << 8U);
+        value |= (value << 16U);
+        value |= (value << 32U);
 
         while (true) {
           auto const inputBlock = inputSpan.subspan(inputOffset, 8);
@@ -4572,7 +4581,7 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
   std::size_t const rankBlock =
       static_cast<std::size_t>(rank) & ~std::size_t{15};
   auto const tableBlock = MTFTableSpan.subspan(rankBlock);
-  uint8x16_t vector_value = load_simd<uint8x16_t>(tableBlock);
+  auto vector_value = load_simd<uint8x16_t>(tableBlock);
   std::size_t const shuffleIndex =
       static_cast<std::size_t>(rank) & std::size_t{15};
   std::span<const unsigned char, 16> const shuffleRow{
@@ -4584,7 +4593,7 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
 
   for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
     auto const previousBlock = MTFTableSpan.subspan(offset - 16);
-    uint8x16_t const previous_vector = load_simd<uint8x16_t>(previousBlock);
+    auto const previous_vector = load_simd<uint8x16_t>(previousBlock);
     store_simd(previousBlock, vextq_u8(previous_vector, vector_value, 1));
     vector_value = previous_vector;
   }

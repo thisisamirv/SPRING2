@@ -49,8 +49,8 @@ constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
     static_cast<unsigned int>(std::ios::trunc));
 
 struct pthash_counting_merger {
-  template <typename... Args> void add(Args... args) {
-    calls += static_cast<uint64_t>(sizeof...(args) == 3);
+  template <typename... Args> void add(Args... /*unused*/) {
+    calls += static_cast<uint64_t>(sizeof...(Args) == 3);
   }
 
   uint64_t calls = 0;

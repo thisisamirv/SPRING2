@@ -83,8 +83,12 @@ The driver removes generated PCH inputs and GCC-only module-scanning flags from
 its analysis database; production compile commands are left unchanged.
 Discovered system include directories follow the build's include directories,
 preventing installed zlib/libdeflate headers from shadowing the vendored APIs.
+For MSVC targets, system paths are passed directly to Clang's frontend so both
+Clang and ClangCL drivers accept SDK paths containing spaces.
 C translation units omit the C++ cast-through-void recommendation, which
-requires `reinterpret_cast`; other checks remain enabled.
+requires `reinterpret_cast`. Vendored libdeflate also retains portable C library
+calls rather than optional Annex K `_s` replacements. Cppcheck honors inline
+suppressions for documented old-version false positives.
 
 ### Compiler Cache (Faster Rebuilds)
 

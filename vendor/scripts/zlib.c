@@ -77,8 +77,6 @@ typedef struct {
 
 #ifdef _MSC_VER
 #include <corecrt_io.h>
-#else
-#include <unistd.h>
 #endif
 
 #ifdef UNDER_CE
@@ -318,12 +316,13 @@ static void zcfree(voidpf opaque, voidpf ptr);
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)
 
 uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
-  if (buf == Z_NULL)
+  if (buf == Z_NULL) {
     return 0;
+  }
   uint32_t crc_value = ~(uint32_t)crc;
 
   while (len >= 8) {
-    uint64_t word;
+    uint64_t word = 0;
     memcpy(&word, buf, sizeof(word));
     crc_value = __crc32d(crc_value, word);
     len -= 8;
@@ -331,13 +330,13 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
   }
 
   if (len & 4U) {
-    uint32_t word;
+    uint32_t word = 0;
     memcpy(&word, buf, sizeof(word));
     crc_value = __crc32w(crc_value, word);
     buf += 4;
   }
   if (len & 2U) {
-    uint16_t word;
+    uint16_t word = 0;
     memcpy(&word, buf, sizeof(word));
     crc_value = __crc32h(crc_value, word);
     buf += 2;
@@ -346,7 +345,7 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
     crc_value = __crc32b(crc_value, *buf);
   }
 
-  return (uint32_t)~crc_value;
+  return ~crc_value;
 }
 
 #else
@@ -2543,6 +2542,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     buffer[index] = '\0';
   }
 #else
+  // POSIX strerror_r is supplied by the direct string.h include.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   if (strerror_r(error, buffer, size) != 0 && size != 0) {
     buffer[0] = '\0';
   }
@@ -2656,8 +2657,12 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #ifdef O_BINARY
         (unsigned)O_BINARY |
 #endif
+        // Darwin exposes these flags through the public fcntl.h header.
+        // NOLINTNEXTLINE(misc-include-cleaner)
         (unsigned)O_RDONLY;
 
+    // Darwin exposes open through the public fcntl.h header.
+    // NOLINTNEXTLINE(misc-include-cleaner)
     state->fd = open(path, (int)oflag);
     if (state->fd == -1) {
       free(state->path);
@@ -2685,7 +2690,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     if (offset == -1) {
       return -1;
     }
-    offset -= state->strm.avail_in;
+    offset -= (z_off64_t)state->strm.avail_in;
     return offset;
   }
 
@@ -2694,7 +2699,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     ret = gzoffset64(file);
     // Required when z_off_t is narrower than z_off64_t.
-    // NOLINTNEXTLINE(readability-redundant-casting)
+    // NOLINTNEXTLINE(readability-redundant-casting,modernize-avoid-c-style-cast)
     return ret == (z_off_t)ret ? (z_off_t)ret : -1;
   }
 
@@ -3032,7 +3037,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       len -= length;
       buf = (char *)buf + length;
       got += length;
-      state->x.pos += length;
+      state->x.pos += (z_off64_t)length;
     } while (len);
 
     return (int)got;

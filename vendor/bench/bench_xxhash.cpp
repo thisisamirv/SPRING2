@@ -2,9 +2,9 @@
 #include "benchmark.hpp"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <vector>
 
 namespace {
@@ -54,8 +54,8 @@ auto validate() -> void {
   };
   constexpr std::array<std::uint64_t, 4> seeds{0, 1, seed, UINT64_MAX};
   const auto check = [](std::uint64_t value, std::uint64_t hash_seed) {
-    std::array<unsigned char, kBytesPerWord> bytes{};
-    std::memcpy(bytes.data(), &value, sizeof(bytes));
+    const auto bytes =
+        std::bit_cast<std::array<unsigned char, kBytesPerWord>>(value);
     benchmark::require(
         XXH64_uint64(value, hash_seed) == reference_hash(bytes, hash_seed),
         "XXH64_uint64 differs from scalar byte-buffer reference");

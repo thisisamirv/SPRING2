@@ -65,6 +65,10 @@ VENDOR_TIDY_CHECKS = (
     "portability-no-assembler",
 )
 VENDOR_FILE_TIDY_EXCLUSIONS = {
+    # Annex K _s replacements are optional and unavailable on supported Unix C libraries.
+    "vendor/scripts/libdeflate.c": (
+        "clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling",
+    ),
     # zcfree must retain zlib's two-pointer allocator callback signature.
     "vendor/scripts/zlib.c": ("bugprone-easily-swappable-parameters",),
     # These public libbsc functions retain their established parameter types.
@@ -601,12 +605,24 @@ def build_clang_tidy_common_args() -> list[str]:
             for define in arch_defines:
                 args.append(f"--extra-arg=-D{define}")
         for include_dir in system_includes:
-            args.extend(
-                [
-                    "--extra-arg=-isystem",
-                    f"--extra-arg={include_dir}",
-                ]
-            )
+            if "windows-msvc" in target:
+                # Pass directly to cc1: both clang and clang-cl consume this,
+                # without interpreting a spaced SDK path as another input file.
+                args.extend(
+                    [
+                        "--extra-arg=-Xclang",
+                        "--extra-arg=-internal-isystem",
+                        "--extra-arg=-Xclang",
+                        f"--extra-arg={include_dir}",
+                    ]
+                )
+            else:
+                args.extend(
+                    [
+                        "--extra-arg=-isystem",
+                        f"--extra-arg={include_dir}",
+                    ]
+                )
         # MSYS2 CLANG64 uses libc++ whose headers live under clang64/include/c++/v1/.
         clangxx_path = shutil.which("clang++") or shutil.which("clang")
         if clangxx_path:

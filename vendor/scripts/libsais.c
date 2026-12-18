@@ -28,10 +28,6 @@ Please see the file LICENSE for full copyright information.
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef _MSC_VER
-#include <vcruntime.h>
-#endif
-
 /* SPRING2: serial BWT/unbwt only; unused SA/GSA/int/ctx paths removed. */
 #include "libsais.h"
 #define LIBBSC_INTERNAL

@@ -31,6 +31,8 @@
 #ifdef __APPLE__
 #undef _ANSI_SOURCE
 #undef _DARWIN_C_SOURCE
+// Required Darwin feature-test macro, before any system header.
+// NOLINTNEXTLINE(bugprone-reserved-identifier)
 #define _DARWIN_C_SOURCE
 #endif
 
@@ -155,16 +157,18 @@
 #if defined(__GNUC__) || defined(__clang__)
 #include <arm_acle.h>
 #endif
-#if defined(__linux__)
+#ifdef __linux__
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #elif defined(__APPLE__)
-#include <TargetConditionals.h>
+#include <TargetConditionals.h> // IWYU pragma: keep
 #include <sys/sysctl.h>
-#include <sys/types.h>
 #elif defined(_WIN32)
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
+#include <processthreadsapi.h>
+#include <winnt.h>
 #endif
 #endif
 #endif
@@ -557,15 +561,15 @@ static forceinline unsigned bsfw(machine_word_t value) {
 #undef rbit32
 #if (defined(__GNUC__) || defined(__clang__)) && defined(ARCH_ARM32) &&        \
     (__ARM_ARCH >= 7 || (__ARM_ARCH == 6 && defined(__ARM_ARCH_6T2__)))
-static forceinline u32 rbit32(u32 v) {
-  __asm__("rbit %0, %1" : "=r"(v) : "r"(v));
-  return v;
+static forceinline u32 rbit32(u32 value) {
+  __asm__("rbit %0, %1" : "=r"(value) : "r"(value));
+  return value;
 }
 #define rbit32 rbit32
 #elif (defined(__GNUC__) || defined(__clang__)) && defined(ARCH_ARM64)
-static forceinline u32 rbit32(u32 v) {
-  __asm__("rbit %w0, %w1" : "=r"(v) : "r"(v));
-  return v;
+static forceinline u32 rbit32(u32 value) {
+  __asm__("rbit %w0, %w1" : "=r"(value) : "r"(value));
+  return value;
 }
 #define rbit32 rbit32
 #endif
@@ -647,19 +651,19 @@ enum {
 
 #if defined(__arm__) || defined(__aarch64__)
 
-#if defined(__arm__) || defined(__aarch64__)
+#define ARM_CPU_FEATURE_PMULL (1U << 1U)
 
-#define ARM_CPU_FEATURE_PMULL (1 << 1)
-
-#define ARM_CPU_FEATURE_PREFER_PMULL (1 << 2)
-#define ARM_CPU_FEATURE_CRC32 (1 << 3)
-#define ARM_CPU_FEATURE_SHA3 (1 << 4)
+#define ARM_CPU_FEATURE_PREFER_PMULL (1U << 2U)
+#define ARM_CPU_FEATURE_CRC32 (1U << 3U)
+#define ARM_CPU_FEATURE_SHA3 (1U << 4U)
 
 #if defined(ARCH_ARM64) &&                                                     \
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)) &&          \
     (defined(__linux__) || defined(__APPLE__) || defined(_WIN32))
 
-#define ARM_CPU_FEATURES_KNOWN (1U << 31)
+#define ARM_CPU_FEATURES_KNOWN (1U << 31U)
+// Accessed only through the atomic dispatch helpers.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static volatile u32 libdeflate_arm_cpu_features;
 
 static void libdeflate_init_arm_cpu_features(void);
@@ -856,16 +860,16 @@ static const struct {
 
 static u32 query_arm_cpu_features(void) {
   u32 features = 0;
-  size_t i;
-
-  for (i = 0; i < ARRAY_LEN(feature_sysctls); i++) {
-    const char *name = feature_sysctls[i].name;
+  for (size_t feature_index = 0; feature_index < ARRAY_LEN(feature_sysctls);
+       feature_index++) {
+    const char *name = feature_sysctls[feature_index].name;
     u32 val = 0;
     size_t valsize = sizeof(val);
 
     if (sysctlbyname(name, &val, &valsize, NULL, 0) == 0 &&
-        valsize == sizeof(val) && val == 1)
-      features |= feature_sysctls[i].feature;
+        valsize == sizeof(val) && val == 1) {
+      features |= feature_sysctls[feature_index].feature;
+    }
   }
   return features;
 }
@@ -874,10 +878,12 @@ static u32 query_arm_cpu_features(void) {
 static u32 query_arm_cpu_features(void) {
   u32 features = 0;
 
-  if (IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE))
+  if (IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)) {
     features |= ARM_CPU_FEATURE_PMULL;
-  if (IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE))
+  }
+  if (IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE)) {
     features |= ARM_CPU_FEATURE_CRC32;
+  }
 
   return features;
 }
@@ -896,7 +902,6 @@ static void libdeflate_init_arm_cpu_features(void) {
                               features | ARM_CPU_FEATURES_KNOWN);
 }
 
-#endif
 #endif
 
 /*
@@ -1179,6 +1184,8 @@ static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 static NORETURN void libdeflate_assertion_failed(const char *expr,
                                                  const char *file, int line) {
   fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
+  // abort is provided by the direct, portable stdlib.h include.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   abort();
 }
 #endif
@@ -1500,6 +1507,8 @@ static forceinline void matchfinder_init(mf_pos_t *data, size_t size) {
   size_t i;
 
   for (i = 0; i < num_entries; i++)
+    // The caller supplies the complete contiguous matchfinder allocation.
+    // cppcheck-suppress objectIndex
     data[i] = MATCHFINDER_INITVAL;
 }
 #endif
@@ -1511,6 +1520,8 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
 
   STATIC_ASSERT(MATCHFINDER_WINDOW_SIZE == 32768);
   for (i = 0; i < num_entries; i++)
+    // The caller supplies the complete contiguous matchfinder allocation.
+    // cppcheck-suppress objectIndex
     data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
 }
 #endif
@@ -2321,7 +2332,7 @@ static void compute_length_counts(u32 nodes[], unsigned root_idx,
 
 #ifdef rbit32
 static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
-  return rbit32(codeword) >> ((32 - len) & 31);
+  return rbit32(codeword) >> ((32U - len) & 31U);
 }
 #else
 
@@ -3954,6 +3965,10 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /*
  * ARM implementations of the gzip CRC-32 algorithm
  */
+/* Keep upstream's fixed-width polynomial algebra, register names, and tuned
+ * unrolling together; these constants and parameter roles are codec-specific.
+ */
+// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -3967,16 +3982,21 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 
 static forceinline ATTRIBUTES u32 combine_crcs_slow(u32 crc0, u32 crc1,
                                                     u32 crc2, u32 crc3) {
-  u64 res0 = 0, res1 = 0, res2 = 0;
-  int i;
+  u64 res0 = 0;
+  u64 res1 = 0;
+  u64 res2 = 0;
+  int i = 0;
 
   for (i = 0; i < 32; i++) {
-    if (CRC32_FIXED_CHUNK_MULT_3 & (1U << i))
+    if (CRC32_FIXED_CHUNK_MULT_3 & (1U << i)) {
       res0 ^= (u64)crc0 << i;
-    if (CRC32_FIXED_CHUNK_MULT_2 & (1U << i))
+    }
+    if (CRC32_FIXED_CHUNK_MULT_2 & (1U << i)) {
       res1 ^= (u64)crc1 << i;
-    if (CRC32_FIXED_CHUNK_MULT_1 & (1U << i))
+    }
+    if (CRC32_FIXED_CHUNK_MULT_1 & (1U << i)) {
       res2 ^= (u64)crc2 << i;
+    }
   }
 
   return __crc32d(0, res0 ^ res1 ^ res2) ^ crc3;
@@ -3988,8 +4008,9 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
     const size_t align = -(uintptr_t)p & 7;
 
     if (align) {
-      if (align & 1)
+      if (align & 1) {
         crc = __crc32b(crc, *p++);
+      }
       if (align & 2) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
         p += 2;
@@ -4004,7 +4025,9 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
     while (len >= CRC32_NUM_CHUNKS * CRC32_FIXED_CHUNK_LEN) {
       const u64 *wp0 = (const u64 *)p;
       const u64 *const wp0_end = (const u64 *)(p + CRC32_FIXED_CHUNK_LEN);
-      u32 crc1 = 0, crc2 = 0, crc3 = 0;
+      u32 crc1 = 0;
+      u32 crc2 = 0;
+      u32 crc3 = 0;
 
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_FIXED_CHUNK_LEN % (4 * 8) == 0);
@@ -4076,8 +4099,9 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
     crc = __crc32h(crc, get_unaligned_le16(p));
     p += 2;
   }
-  if (len & 1)
+  if (len & 1) {
     crc = __crc32b(crc, *p);
+  }
   return crc;
 }
 #undef ATTRIBUTES
@@ -4114,11 +4138,12 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
                                                  size_t len) {
   const size_t align = -(uintptr_t)p & 7;
 
-  if (len >= align + CRC32_NUM_CHUNKS * CRC32_MIN_VARIABLE_CHUNK_LEN) {
+  if (len >= align + (CRC32_NUM_CHUNKS * CRC32_MIN_VARIABLE_CHUNK_LEN)) {
 
     if (align) {
-      if (align & 1)
+      if (align & 1) {
         crc = __crc32b(crc, *p++);
+      }
       if (align & 2) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
         p += 2;
@@ -4134,7 +4159,9 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
       const u64 *wp0 = (const u64 *)p;
       const u64 *const wp0_end =
           (const u64 *)(p + CRC32_MAX_VARIABLE_CHUNK_LEN);
-      u32 crc1 = 0, crc2 = 0, crc3 = 0;
+      u32 crc1 = 0;
+      u32 crc2 = 0;
+      u32 crc3 = 0;
 
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_MAX_VARIABLE_CHUNK_LEN % (4 * 8) == 0);
@@ -4189,12 +4216,14 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
     if (len >= CRC32_NUM_CHUNKS * CRC32_MIN_VARIABLE_CHUNK_LEN) {
       const size_t i = len / (CRC32_NUM_CHUNKS * CRC32_MIN_VARIABLE_CHUNK_LEN);
       const size_t chunk_len = i * CRC32_MIN_VARIABLE_CHUNK_LEN;
-      const u64 *wp0 = (const u64 *)(p + 0 * chunk_len);
-      const u64 *wp1 = (const u64 *)(p + 1 * chunk_len);
-      const u64 *wp2 = (const u64 *)(p + 2 * chunk_len);
-      const u64 *wp3 = (const u64 *)(p + 3 * chunk_len);
+      const u64 *wp0 = (const u64 *)(p + (0 * chunk_len));
+      const u64 *wp1 = (const u64 *)(p + (1 * chunk_len));
+      const u64 *wp2 = (const u64 *)(p + (2 * chunk_len));
+      const u64 *wp3 = (const u64 *)(p + (3 * chunk_len));
       const u64 *const wp0_end = wp1;
-      u32 crc1 = 0, crc2 = 0, crc3 = 0;
+      u32 crc1 = 0;
+      u32 crc2 = 0;
+      u32 crc3 = 0;
 
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_MIN_VARIABLE_CHUNK_LEN % (4 * 8) == 0);
@@ -4260,8 +4289,9 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
     crc = __crc32h(crc, get_unaligned_le16(p));
     p += 2;
   }
-  if (len & 1)
+  if (len & 1) {
     crc = __crc32b(crc, *p);
+  }
   return crc;
 }
 #undef ATTRIBUTES
@@ -4348,7 +4378,9 @@ ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
   };
   const uint8x16_t lshift = vld1q_u8(&shift_tab[len]);
   const uint8x16_t rshift = vld1q_u8(&shift_tab[len + 16]);
-  uint8x16_t x0, x1, bsl_mask;
+  uint8x16_t x0;
+  uint8x16_t x1;
+  uint8x16_t bsl_mask;
 
   x0 = vqtbl1q_u8(v, lshift);
 
@@ -4385,11 +4417,15 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
       },
   };
   const poly64x2_t multipliers_1 = load_multipliers(mults[0]);
-  uint8x16_t v0, v1, v2, v3;
+  uint8x16_t v0;
+  uint8x16_t v1;
+  uint8x16_t v2;
+  uint8x16_t v3;
 
   if (len < 64 + 15) {
-    if (len < 16)
+    if (len < 16) {
       return crc32_slice1(crc, p, len);
+    }
     v0 = veorq_u8(vld1q_u8(p), u32_to_bytevec(crc));
     p += 16;
     len -= 16;
@@ -4402,7 +4438,7 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
     const poly64x2_t multipliers_4 = load_multipliers(mults[1]);
     const poly64x2_t multipliers_2 = load_multipliers(mults[2]);
     const size_t align = -(uintptr_t)p & 15;
-    const uint8x16_t *vp;
+    const uint8x16_t *vp = NULL;
 
     v0 = veorq_u8(vld1q_u8(p), u32_to_bytevec(crc));
     p += 16;
@@ -4430,14 +4466,16 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
       v1 = fold_vec(v1, *vp++, multipliers_2);
     }
     v0 = fold_vec(v0, v1, multipliers_1);
-    if (len & (size_t)16)
+    if (len & (size_t)16) {
       v0 = fold_vec(v0, *vp++, multipliers_1);
+    }
     p = (const u8 *)vp;
     len &= (size_t)15;
   }
 
-  if (len)
+  if (len) {
     v0 = fold_partial_vec(v0, p, len, multipliers_1);
+  }
 
   v0 = veorq_u8(clmul_low(v0, load_multipliers(barrett_consts[0])),
                 vextq_u8(v0, vdupq_n_u8(0), 8));
@@ -4522,7 +4560,18 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 #endif
 
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
-  uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
+  uint8x16_t v0;
+  uint8x16_t v1;
+  uint8x16_t v2;
+  uint8x16_t v3;
+  uint8x16_t v4;
+  uint8x16_t v5;
+  uint8x16_t v6;
+  uint8x16_t v7;
+  uint8x16_t v8;
+  uint8x16_t v9;
+  uint8x16_t v10;
+  uint8x16_t v11;
 
   if (len < 3 * 192) {
     static const u64 _aligned_attribute(16) mults[3][2] = {
@@ -4530,10 +4579,13 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
         {CRC32_X287_MODG, CRC32_X223_MODG},
         {CRC32_X159_MODG, CRC32_X95_MODG},
     };
-    poly64x2_t multipliers_4, multipliers_2, multipliers_1;
+    poly64x2_t multipliers_4;
+    poly64x2_t multipliers_2;
+    poly64x2_t multipliers_1;
 
-    if (len < 64)
+    if (len < 64) {
       goto tail;
+    }
     multipliers_4 = load_multipliers(mults[0]);
     multipliers_2 = load_multipliers(mults[1]);
     multipliers_1 = load_multipliers(mults[2]);
@@ -4573,11 +4625,12 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     const poly64x2_t multipliers_3 = load_multipliers(mults[2]);
     const poly64x2_t multipliers_1 = load_multipliers(mults[3]);
     const size_t align = -(uintptr_t)p & 15;
-    const uint8x16_t *vp;
+    const uint8x16_t *vp = NULL;
 
     if (align) {
-      if (align & 1)
+      if (align & 1) {
         crc = __crc32b(crc, *p++);
+      }
       if (align & 2) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
         p += 2;
@@ -4680,8 +4733,9 @@ tail:
     crc = __crc32h(crc, get_unaligned_le16(p));
     p += 2;
   }
-  if (len & 1)
+  if (len & 1) {
     crc = __crc32b(crc, *p);
+  }
   return crc;
 }
 
@@ -4770,7 +4824,18 @@ ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
 #endif
 
 static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
-  uint8x16_t v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11;
+  uint8x16_t v0;
+  uint8x16_t v1;
+  uint8x16_t v2;
+  uint8x16_t v3;
+  uint8x16_t v4;
+  uint8x16_t v5;
+  uint8x16_t v6;
+  uint8x16_t v7;
+  uint8x16_t v8;
+  uint8x16_t v9;
+  uint8x16_t v10;
+  uint8x16_t v11;
 
   if (len < 3 * 192) {
     static const u64 _aligned_attribute(16) mults[3][2] = {
@@ -4778,10 +4843,13 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
         {CRC32_X287_MODG, CRC32_X223_MODG},
         {CRC32_X159_MODG, CRC32_X95_MODG},
     };
-    poly64x2_t multipliers_4, multipliers_2, multipliers_1;
+    poly64x2_t multipliers_4;
+    poly64x2_t multipliers_2;
+    poly64x2_t multipliers_1;
 
-    if (len < 64)
+    if (len < 64) {
       goto tail;
+    }
     multipliers_4 = load_multipliers(mults[0]);
     multipliers_2 = load_multipliers(mults[1]);
     multipliers_1 = load_multipliers(mults[2]);
@@ -4821,11 +4889,12 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     const poly64x2_t multipliers_3 = load_multipliers(mults[2]);
     const poly64x2_t multipliers_1 = load_multipliers(mults[3]);
     const size_t align = -(uintptr_t)p & 15;
-    const uint8x16_t *vp;
+    const uint8x16_t *vp = NULL;
 
     if (align) {
-      if (align & 1)
+      if (align & 1) {
         crc = __crc32b(crc, *p++);
+      }
       if (align & 2) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
         p += 2;
@@ -4928,8 +4997,9 @@ tail:
     crc = __crc32h(crc, get_unaligned_le16(p));
     p += 2;
   }
-  if (len & 1)
+  if (len & 1) {
     crc = __crc32b(crc, *p);
+  }
   return crc;
 }
 
@@ -4944,25 +5014,30 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #ifdef crc32_arm_pmullx12_crc_eor3
   if ((features & ARM_CPU_FEATURE_PREFER_PMULL) && HAVE_PMULL(features) &&
-      HAVE_CRC32(features) && HAVE_SHA3(features))
+      HAVE_CRC32(features) && HAVE_SHA3(features)) {
     return crc32_arm_pmullx12_crc_eor3;
+  }
 #endif
 #ifdef crc32_arm_pmullx12_crc
   if ((features & ARM_CPU_FEATURE_PREFER_PMULL) && HAVE_PMULL(features) &&
-      HAVE_CRC32(features))
+      HAVE_CRC32(features)) {
     return crc32_arm_pmullx12_crc;
+  }
 #endif
 #ifdef crc32_arm_crc_pmullcombine
-  if (HAVE_CRC32(features) && HAVE_PMULL(features))
+  if (HAVE_CRC32(features) && HAVE_PMULL(features)) {
     return crc32_arm_crc_pmullcombine;
+  }
 #endif
 #ifdef crc32_arm_crc
-  if (HAVE_CRC32(features))
+  if (HAVE_CRC32(features)) {
     return crc32_arm_crc;
+  }
 #endif
 #ifdef crc32_arm_pmullx4
-  if (HAVE_PMULL(features))
+  if (HAVE_PMULL(features)) {
     return crc32_arm_pmullx4;
+  }
 #endif
   // C NULL is provided by the direct <stddef.h> include; include-cleaner misses
   // it. NOLINTNEXTLINE(misc-include-cleaner)
@@ -4972,6 +5047,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
+// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*

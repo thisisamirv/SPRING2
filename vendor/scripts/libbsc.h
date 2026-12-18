@@ -168,7 +168,7 @@ int bsc_decompress(const unsigned char *input, int inputSize,
 #if defined(__GNUC__) || defined(__clang__)
 #define bsc_byteswap_uint64(x) (__builtin_bswap64(x))
 #define bsc_bit_scan_reverse(x) (__builtin_clz(x) ^ 31)
-#define bsc_bit_scan_reverse64(x) (__builtin_clzll(x) ^ 63)
+#define bsc_bit_scan_reverse64(x) (63 - __builtin_clzll(x))
 #define bsc_bit_scan_forward(x) (__builtin_ctz(x))
 #define bsc_bit_scan_forward64(x) (__builtin_ctzll(x))
 #elif defined(_MSC_VER)
