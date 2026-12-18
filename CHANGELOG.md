@@ -4,10 +4,22 @@
 
 ## V1.5.0
 
+### Highlights
+
+This update brings a much faster compression to SPRING2 (~30% faster than legacy SPRING now, ~40% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
+
+- Dropped the [fragile bug-prone] OpenMP dependency completely.
+- Vendored libraries were pruned extensively (61,873 lines (71.7%) removed), reducing the vendored source footprint and build overhead.
+- Preprocessing, short-read reordering, DNA packing, and dictionary lookups are optimized, resulting in much better performance. SPRING2 is now ~30% faster in compression and ~50% in decompression compared to the legacy SPRING.
+- Restored shared-dictionary parallel reorder and encode, with automatic shift-search tuning for read length and compression level.
+- Preserve wrapped FASTA layout and blank lines when keeping read order.
+- Improved reliability for corrupt or truncated archives, gzip input errors, and multi-threaded compression.
+- Simplified builds and dependencies with a purpose-built tar codec, pruned compression libraries, and optional test builds.
+
 ### Added
 
 - Preserve dirty FASTA line layout on compress/decompress when `preserve_order` is on: optional BSC archive members `fasta_layout_1.*` / `fasta_layout_2.*` store per-record segment lengths (including empty lines), DNA stays clean, and writers restore the original wrapping/blank lines. Archives without those members keep the previous single-line FASTA write-back.
-- Added in-tree `VERSION.txt` pins for vendored libraries, host tools, and doctest, plus a monthly `vendor-updates` check so those revisions stay current.
+- Added in-tree `VERSION.txt` pins for host tools and doctest, plus a monthly `vendor-updates` check so those revisions stay current.
 - Add optional `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` environment overrides on top of the auto `--level` / read-length shift policy. Unset keeps auto defaults; `SPRING2_MAX_REORDER_SHIFT=0` uncapped at `readlen/2`. Invalid values are ignored and logged.
 
 ### Changed
