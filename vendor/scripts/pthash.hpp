@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -345,6 +346,12 @@ private:
 /* SPRING2: only xxhash_64 over uint64_t keys is used. */
 
 namespace util {
+
+static inline void remove_temporary_file(const std::string &filename) noexcept {
+  if (std::remove(filename.c_str()) != 0 && errno != ENOENT) {
+    std::perror(filename.c_str());
+  }
+}
 
 struct high_collision_probability_runtime_error : public std::runtime_error {
   high_collision_probability_runtime_error()
@@ -823,7 +830,7 @@ struct external_memory_builder_single_phf {
 
   ~external_memory_builder_single_phf() {
     if (!m_pilots_filename.empty()) {
-      std::remove(m_pilots_filename.c_str());
+      util::remove_temporary_file(m_pilots_filename);
     }
   }
 
@@ -902,7 +909,7 @@ struct external_memory_builder_single_phf {
         pilots_merger.finalize_and_close(m_num_buckets);
 
         if (!m_pilots_filename.empty()) {
-          std::remove(m_pilots_filename.c_str());
+          util::remove_temporary_file(m_pilots_filename);
         }
         m_pilots_filename = tfm.get_pilots_filename();
 
@@ -1326,14 +1333,14 @@ private:
 
     void remove_all_pairs_files() {
       while (m_num_pairs_files > 0) {
-        std::remove(get_pairs_filename(--m_num_pairs_files).c_str());
+        util::remove_temporary_file(get_pairs_filename(--m_num_pairs_files));
       }
     }
 
     void remove_all_merge_files() {
       for (uint64_t i = 0; i != MAX_BUCKET_SIZE; ++i) {
         if (m_used_bucket_sizes.at(i)) {
-          std::remove(get_buckets_filename(i + 1).c_str());
+          util::remove_temporary_file(get_buckets_filename(i + 1));
           m_used_bucket_sizes.at(i) = false;
         }
       }

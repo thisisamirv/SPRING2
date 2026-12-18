@@ -71,7 +71,7 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
   static constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
   std::mt19937 rng(kChunkOrderSeed + static_cast<uint32_t>(mate));
   // Both mates must share one deterministic aligned template.
-  // NOLINTNEXTLINE(bugprone-random-generator-seed)
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 template_rng(kAlignedTemplateSeed);
   std::uniform_int_distribution<int> base_distribution(0, 3);
 

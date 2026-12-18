@@ -488,7 +488,7 @@ auto spring_command(const std::vector<std::string> &args) -> std::string {
 
 auto system_status(const std::string &cmd) -> int {
   // Integration tests intentionally invoke the platform command processor.
-  // NOLINTNEXTLINE(bugprone-command-processor, concurrency-mt-unsafe)
+  // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
   const int status = std::system(cmd.c_str());
 #ifdef _WIN32
   return status;

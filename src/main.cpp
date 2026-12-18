@@ -1075,8 +1075,9 @@ auto handle_run_exception(const std::exception &error) -> int {
 // default handler and re-raises so the process can be force-killed.
 void signal_handler(int signum) {
   if (spring::interrupt_requested()) {
-    std::signal(signum, SIG_DFL);
-    std::raise(signum);
+    if (std::signal(signum, SIG_DFL) == SIG_ERR || std::raise(signum) != 0) {
+      std::_Exit(kInterruptExitCode);
+    }
     return;
   }
   spring::request_interrupt();
@@ -1089,18 +1090,30 @@ auto run_command_line(int argc, char **argv) -> int {
   }
 
   spring::clear_interrupt();
-  std::signal(SIGINT, signal_handler);
+  if (std::signal(SIGINT, signal_handler) == SIG_ERR) {
+    return print_unexpected_error_and_exit("Cannot install SIGINT handler");
+  }
 #ifdef _WIN32
-  std::signal(SIGBREAK, signal_handler);
+  if (std::signal(SIGBREAK, signal_handler) == SIG_ERR) {
+    return print_unexpected_error_and_exit("Cannot install SIGBREAK handler");
+  }
 #else
-  std::signal(SIGTERM, signal_handler);
+  if (std::signal(SIGTERM, signal_handler) == SIG_ERR) {
+    return print_unexpected_error_and_exit("Cannot install SIGTERM handler");
+  }
 #endif
 
 #ifdef _WIN32
   // Make stdout/stderr fully unbuffered so every write is immediately
   // committed to the file handle before any potential crash.
-  setvbuf(stdout, nullptr, _IONBF, 0);
-  setvbuf(stderr, nullptr, _IONBF, 0);
+  const int stdout_status = setvbuf(stdout, nullptr, _IONBF, 0);
+  const int stderr_status = setvbuf(stderr, nullptr, _IONBF, 0);
+  if (stdout_status != 0) {
+    std::cerr << "Warning: cannot disable stdout buffering.\n";
+  }
+  if (stderr_status != 0) {
+    std::cerr << "Warning: cannot disable stderr buffering.\n";
+  }
   std::cout << std::unitbuf;
   std::cerr << std::unitbuf;
   // Prefer UTF-8 console I/O; the embedded UTF-8 activeCodePage manifest

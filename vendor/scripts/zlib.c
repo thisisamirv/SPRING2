@@ -23,7 +23,7 @@
 #endif
 #ifndef _POSIX_C_SOURCE
 /* POSIX feature-test macro required before system headers. */
-/* NOLINTNEXTLINE(bugprone-reserved-identifier) */
+/* NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"

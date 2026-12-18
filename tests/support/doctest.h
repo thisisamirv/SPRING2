@@ -10,6 +10,11 @@
 #ifndef DOCTEST_LIBRARY_INCLUDED
 #define DOCTEST_LIBRARY_INCLUDED
 
+// Use upstream's standard-header mode instead of forward declarations in std.
+#ifndef DOCTEST_CONFIG_USE_STD_HEADERS
+#define DOCTEST_CONFIG_USE_STD_HEADERS
+#endif
+
 // Preserve doctest's implicit assertion conversions and native-type overloads.
 // NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float)
 
@@ -1936,13 +1941,13 @@ namespace doctest {
 namespace Color {
 enum Enum {
   None = 0,
-  White,
-  Red,
-  Green,
-  Blue,
-  Cyan,
-  Yellow,
-  Grey,
+  White = 1,
+  Red = 2,
+  Green = 3,
+  Blue = 4,
+  Cyan = 5,
+  Yellow = 6,
+  Grey = 7,
 
   Bright = 0x10,
 

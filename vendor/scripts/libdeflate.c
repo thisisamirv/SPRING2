@@ -1145,7 +1145,8 @@ static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 static NORETURN void libdeflate_assertion_failed(const char *expr,
                                                  const char *file, int line) {
-  fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
+  /* The diagnostic is best-effort; abort even when stderr is unwritable. */
+  (void)fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
   // abort is provided by the direct, portable stdlib.h include.
   // NOLINTNEXTLINE(misc-include-cleaner)
   abort();

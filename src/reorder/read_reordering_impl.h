@@ -1472,9 +1472,15 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     }
   };
 
-  // FILE* handles for reading spilled streams; non-null only in use_spill mode.
-  std::FILE *stream_file0 = nullptr;
-  std::FILE *stream_file1 = nullptr;
+  struct stream_closer {
+    void operator()(std::FILE *stream) const noexcept {
+      if (std::fclose(stream) != 0) {
+        std::perror("Failed to close spilled read stream");
+      }
+    }
+  };
+  std::unique_ptr<std::FILE, stream_closer> stream_file0;
+  std::unique_ptr<std::FILE, stream_closer> stream_file1;
 
   if (use_spill) {
     namespace fs = std::filesystem;
@@ -1506,17 +1512,9 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
                       std::to_string(fs::file_size(s1) >> 20) +
                       " MiB) to disk; freed from RAM");
     }
-    stream_file0 = std::fopen(s0.c_str(), "rb");
-    stream_file1 = std::fopen(s1.c_str(), "rb");
+    stream_file0.reset(std::fopen(s0.c_str(), "rb"));
+    stream_file1.reset(std::fopen(s1.c_str(), "rb"));
     if (!stream_file0 || !stream_file1) {
-      if (stream_file0) {
-        std::fclose(stream_file0);
-        stream_file0 = nullptr;
-      }
-      if (stream_file1) {
-        std::fclose(stream_file1);
-        stream_file1 = nullptr;
-      }
       throw std::runtime_error(
           "Failed to open spilled stream files for reading.");
     }
@@ -1564,9 +1562,9 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
     std::vector<uint16_t> chunk_read_lengths(rg.numreads);
 
     if (use_spill) {
-      readDnaFileChunkFromFile<bitset_size>(chunk_read.data(),
-                                            chunk_read_lengths.data(),
-                                            stream_file0, stream_file1, rg);
+      readDnaFileChunkFromFile<bitset_size>(
+          chunk_read.data(), chunk_read_lengths.data(), stream_file0.get(),
+          stream_file1.get(), rg);
     } else if (use_chunked) {
       readDnaFileChunk<bitset_size>(chunk_read.data(),
                                     chunk_read_lengths.data(), input_artifact,
@@ -1676,12 +1674,8 @@ reorder_encoder_artifact reorder_main(reorder_input_artifact input_artifact,
   }
 
   if (use_spill) {
-    if (stream_file0) {
-      std::fclose(stream_file0);
-    }
-    if (stream_file1) {
-      std::fclose(stream_file1);
-    }
+    stream_file0.reset();
+    stream_file1.reset();
     // Remove the temp stream files now that all chunks are read.
     std::error_code ec;
     std::filesystem::remove(

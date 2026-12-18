@@ -32,6 +32,8 @@
 
 #if !defined(_MODE_T_DECLARED) && !defined(_MODE_T_)
 typedef int mode_t;
+// Match the CRT's declaration guard.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _MODE_T_DECLARED
 #endif
 
@@ -121,7 +123,10 @@ inline int ftruncate(int fd, std::int64_t length) {
 #endif
 
 // System configuration
+// Retain the POSIX sysconf constants expected by PTHash.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _SC_PAGESIZE 0
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _SC_PHYS_PAGES 1
 
 inline LONG sysconf(int name) {

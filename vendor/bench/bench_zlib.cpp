@@ -209,13 +209,16 @@ public:
       std::error_code ignored;
       std::filesystem::remove(path_, ignored);
     } catch (...) {
-      std::fputs("could not remove temporary gzip fixture\n", stderr);
+      // Best-effort diagnostic from noexcept cleanup.
+      static_cast<void>(
+          std::fputs("could not remove temporary gzip fixture\n", stderr));
     }
     try {
       std::error_code ignored;
       std::filesystem::remove(lock_path_, ignored);
     } catch (...) {
-      std::fputs("could not remove temporary gzip lock\n", stderr);
+      static_cast<void>(
+          std::fputs("could not remove temporary gzip lock\n", stderr));
     }
   }
   TemporaryFile(const TemporaryFile &) = delete;

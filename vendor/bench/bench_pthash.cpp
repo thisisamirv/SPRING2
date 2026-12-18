@@ -55,7 +55,9 @@ public:
         std::filesystem::remove_all(path_, ignored);
       }
     } catch (...) {
-      std::fputs("could not remove temporary pthash directory\n", stderr);
+      // Best-effort diagnostic from noexcept cleanup.
+      static_cast<void>(
+          std::fputs("could not remove temporary pthash directory\n", stderr));
     }
   }
 
@@ -81,7 +83,8 @@ public:
     try {
       std::cout.rdbuf(previous_);
     } catch (...) {
-      std::fputs("could not restore pthash builder output\n", stderr);
+      static_cast<void>(
+          std::fputs("could not restore pthash builder output\n", stderr));
     }
   }
 
