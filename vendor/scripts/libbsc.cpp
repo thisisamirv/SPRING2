@@ -29,7 +29,7 @@ See also the bsc and libbsc web site:
 
 /* License: ../LICENSE (libbsc). */
 #ifndef _CRT_SECURE_NO_WARNINGS
-// NOLINTNEXTLINE(bugprone-reserved-identifier)
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #define LIBBSC_INTERNAL

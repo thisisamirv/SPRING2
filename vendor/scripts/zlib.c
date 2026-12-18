@@ -2694,12 +2694,16 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   }
 
   z_off_t ZEXPORT gzoffset(gzFile file) {
+#if defined(_WIN32) && !defined(__GNUC__)
     z_off64_t ret = 0;
 
     ret = gzoffset64(file);
     // Required when z_off_t is narrower than z_off64_t.
     // NOLINTNEXTLINE(readability-redundant-casting,modernize-avoid-c-style-cast)
     return ret == (z_off_t)ret ? (z_off_t)ret : -1;
+#else
+  return gzoffset64(file);
+#endif
   }
 
   const char *ZEXPORT gzerror(gzFile file, int *errnum) {

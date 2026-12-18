@@ -32,7 +32,7 @@
 #undef _ANSI_SOURCE
 #undef _DARWIN_C_SOURCE
 // Required Darwin feature-test macro, before any system header.
-// NOLINTNEXTLINE(bugprone-reserved-identifier)
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _DARWIN_C_SOURCE
 #endif
 
@@ -4955,6 +4955,8 @@ tail:
 static inline crc32_func_t arch_select_crc32_func(void) {
   const u32 features MAYBE_UNUSED = get_arm_cpu_features();
 
+  // Feature macros can expand to 1 when the target guarantees the feature.
+  // NOLINTBEGIN(misc-redundant-expression)
 #ifdef crc32_arm_pmullx12_crc_eor3
   if ((features & ARM_CPU_FEATURE_PREFER_PMULL) && HAVE_PMULL(features) &&
       HAVE_CRC32(features) && HAVE_SHA3(features)) {
@@ -4967,6 +4969,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
     return crc32_arm_pmullx12_crc;
   }
 #endif
+  // NOLINTEND(misc-redundant-expression)
 #ifdef crc32_arm_crc_pmullcombine
   if (HAVE_CRC32(features) && HAVE_PMULL(features)) {
     return crc32_arm_crc_pmullcombine;
