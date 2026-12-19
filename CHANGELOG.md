@@ -24,6 +24,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Changed
 
+- Compile the shared application core once for the executable and test targets.
 - Restored Release optimization for ClangCL x86/x64 and MSVC ARM64 application code and libdeflate while retaining the targeted libbsc, libsais, and zlib workarounds.
 - Parallelized ordered short-read ID and quality compression across spare workers for partially filled multi-block preprocessing steps.
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.

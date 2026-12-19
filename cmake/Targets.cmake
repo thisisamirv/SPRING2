@@ -13,12 +13,7 @@ endif()
 # Main application target
 # =============================================================================
 
-add_executable(
-    spring2
-    ${source_dir}/main.cpp
-    ${core_source_files}
-    ${win_resources}
-)
+add_executable(spring2 ${source_dir}/main.cpp ${win_resources})
 
 # Shared target configuration helpers.
 option(
@@ -92,6 +87,13 @@ if(MSVC)
     )
 endif()
 
+# Compile the application core once for the executable and test targets.
+add_library(spring_core OBJECT ${core_source_files})
+spring_enable_precompiled_headers_if_requested(spring_core)
+target_include_directories(spring_core PRIVATE ${spring_app_include_dirs})
+spring_apply_common_target_settings(spring_core)
+spring_link_project_libraries(spring_core PRIVATE)
+
 # Application target.
 spring_enable_precompiled_headers_if_requested(spring2)
 
@@ -99,6 +101,7 @@ spring_enable_precompiled_headers_if_requested(spring2)
 # as libbsc, pthash, and the vendored libdeflate sources.
 target_include_directories(spring2 PRIVATE ${spring_app_include_dirs})
 spring_apply_common_target_settings(spring2)
+target_link_libraries(spring2 PRIVATE spring_core)
 spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)
 

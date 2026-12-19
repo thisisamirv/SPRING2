@@ -154,7 +154,7 @@ cmake --build out/build --parallel --target unit-tests integration-tests smoke-t
 ctest --test-dir out/build -C Debug --output-on-failure
 ```
 
-Test executables are off by default (`SPRING_BUILD_TESTS=OFF`). If you already configured without them, reconfigure with `-DSPRING_BUILD_TESTS=ON`, then rebuild the test targets before invoking `ctest`:
+The application and test executables share a single compilation of the core sources. Test executables are off by default (`SPRING_BUILD_TESTS=OFF`). If you already configured without them, reconfigure with `-DSPRING_BUILD_TESTS=ON`, then rebuild the test targets before invoking `ctest`:
 
 ```bash
 cmake -S . -B out/build -DSPRING_BUILD_TESTS=ON
