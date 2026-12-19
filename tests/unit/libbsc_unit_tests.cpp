@@ -5,6 +5,7 @@
 #include "../support/doctest.h"
 #include <libbsc.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -63,6 +65,36 @@ auto store_block(const std::array<unsigned char, 4> &data)
     throw std::runtime_error("Unable to create libbsc test block.");
   }
   block.resize(static_cast<std::size_t>(block_size));
+  return block;
+}
+
+constexpr std::size_t kMalformedDataSize = 100;
+
+auto checksum(std::span<const unsigned char> data) -> uint32_t {
+  constexpr uint32_t kAdlerBase = 65521;
+  uint32_t sum1 = 1;
+  uint32_t sum2 = 0;
+  for (const auto byte : data) {
+    sum1 = (sum1 + byte) % kAdlerBase;
+    sum2 = (sum2 + sum1) % kAdlerBase;
+  }
+  return (sum2 << 16U) | sum1;
+}
+
+void set_header_word(std::vector<unsigned char> &block, std::size_t offset,
+                     uint32_t value) {
+  std::memcpy(std::span(block).subspan(offset).data(), &value, sizeof(value));
+}
+
+auto malformed_block(const std::vector<unsigned char> &payload, uint32_t mode)
+    -> std::vector<unsigned char> {
+  std::vector<unsigned char> block(LIBBSC_HEADER_SIZE + payload.size());
+  std::ranges::copy(payload, block.begin() + LIBBSC_HEADER_SIZE);
+  set_header_word(block, 0, static_cast<uint32_t>(block.size()));
+  set_header_word(block, 4, kMalformedDataSize);
+  set_header_word(block, 8, mode);
+  set_header_word(block, 20, checksum(payload));
+  set_header_word(block, 24, checksum(std::span(block).first(24)));
   return block;
 }
 
@@ -127,6 +159,34 @@ void write_string_array_archive(
 }
 
 } // namespace
+
+TEST_CASE("libbsc rejects malformed stored and compressed blocks") {
+  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+  std::vector<std::vector<unsigned char>> blocks;
+  blocks.push_back(malformed_block({}, 0));
+  blocks.push_back(malformed_block({255, 0}, 33));
+  blocks.push_back(malformed_block({1, 0}, 33));
+  blocks.push_back(malformed_block({1, 0, 0, 0, 0, 0, 0, 0}, 33));
+  blocks.push_back(malformed_block({1, 255}, 33));
+  blocks.push_back(malformed_block({2, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 33));
+  std::vector<unsigned char> oversized_table(19, 0);
+  oversized_table.at(0) = 2;
+  set_header_word(oversized_table, 1, kMalformedDataSize + 1);
+  set_header_word(oversized_table, 5, 1);
+  blocks.push_back(malformed_block(oversized_table, 33));
+
+  for (const auto &block : blocks) {
+    std::array<unsigned char, kMalformedDataSize> output{};
+    CHECK(bsc_decompress(block.data(), static_cast<int>(block.size()),
+                         output.data(), static_cast<int>(output.size())) ==
+          LIBBSC_DATA_CORRUPT);
+    std::array<unsigned char, kMalformedDataSize> inplace{};
+    std::ranges::copy(block, inplace.begin());
+    CHECK(bsc_decompress(inplace.data(), static_cast<int>(block.size()),
+                         inplace.data(), static_cast<int>(inplace.size())) ==
+          LIBBSC_DATA_CORRUPT);
+  }
+}
 
 TEST_CASE("libbsc legacy readers reject missing complete final blocks") {
   const std::array<unsigned char, 4> first = {'A', 'C', 'G', 'T'};

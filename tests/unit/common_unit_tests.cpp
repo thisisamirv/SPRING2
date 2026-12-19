@@ -25,6 +25,7 @@
 #include <libbsc.h>
 #include <libdeflate.h>
 #include <libsais.h>
+#include <limits>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -514,6 +515,52 @@ TEST_CASE("extract_gzip_detailed_info counts concatenated gzip members") {
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("gzip size probe rejects truncated members") {
+  const auto dir = make_test_directory("truncated-gzip");
+  const auto path = dir / "truncated.gz";
+  const std::string compressed =
+      gzip_compress_string(std::string(4096, 'A'), 1);
+  for (const std::size_t length : {
+           std::size_t{10},
+           10 + ((compressed.size() - 18) / 2),
+           compressed.size() - 8,
+           compressed.size() - 1,
+       }) {
+    CAPTURE(length);
+    {
+      std::ofstream out(path, std::ios::binary);
+      out.write(compressed.data(), static_cast<std::streamsize>(length));
+    }
+    bool is_gzipped = false;
+    bool is_bgzf = false;
+    uint8_t flg = 0;
+    uint32_t mtime = 0;
+    uint8_t xfl = 0;
+    uint8_t os = 0;
+    std::string name;
+    uint16_t bgzf_block_size = 0;
+    uint64_t uncompressed_size = 0;
+    uint64_t compressed_size = 0;
+    uint32_t member_count = 0;
+    CHECK_THROWS_AS(extract_gzip_detailed_info(
+                        path.string(), is_gzipped, flg, mtime, xfl, os, name,
+                        is_bgzf, bgzf_block_size, uncompressed_size,
+                        compressed_size, member_count),
+                    std::runtime_error);
+  }
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("pthash temporary file writes and closes report failure") {
+  std::ostringstream failed;
+  failed.setstate(std::ios::badbit);
+  CHECK_THROWS_AS(pthash::util::write_temporary_file(failed, "x", 1),
+                  std::runtime_error);
+  std::ofstream unopened;
+  CHECK_THROWS_AS(pthash::util::close_temporary_file(unopened),
+                  std::runtime_error);
+}
+
 TEST_CASE("quality binning tables cover full uint8_t range") {
   std::array<char, 256> illumina{};
   generate_illumina_binning_table(illumina.data());
@@ -813,8 +860,8 @@ TEST_CASE("compact vector packs grouped values across word boundaries") {
       1, 2, 3, 4, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 129,
   };
   for (const unsigned width : {
-           1U,  2U,  3U,  4U,  5U,  6U,  7U,  8U,  9U,  10U,
-           11U, 12U, 13U, 14U, 15U, 16U, 17U, 32U, 48U,
+           1U,  2U,  3U,  4U,  5U,  6U,  7U,  8U,  9U,  10U, 11U,
+           12U, 13U, 14U, 15U, 16U, 17U, 32U, 48U, 53U, 63U,
        }) {
     const uint64_t mask = (uint64_t{1} << width) - 1;
     for (const std::size_t size : sizes) {
@@ -841,6 +888,19 @@ TEST_CASE("compact vector packs grouped values across word boundaries") {
   packed_zeros.build(zeros.begin(), zeros.size());
   for (std::size_t index = 0; index < zeros.size(); ++index) {
     CHECK(packed_zeros.access(index) == 0);
+  }
+}
+
+TEST_CASE("compact vector retains full-width values") {
+  for (const auto &values : {
+           std::vector<uint64_t>{uint64_t{1} << 63U, 1, 0},
+           std::vector<uint64_t>{std::numeric_limits<uint64_t>::max(), 42, 0},
+       }) {
+    bits::compact_vector packed;
+    packed.build(values.begin(), values.size());
+    for (std::size_t index = 0; index < values.size(); ++index) {
+      CHECK(packed.access(index) == values.at(index));
+    }
   }
 }
 

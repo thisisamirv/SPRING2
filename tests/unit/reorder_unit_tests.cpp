@@ -86,6 +86,22 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   CHECK(std::filesystem::remove(dir));
 }
 
+TEST_CASE("dictionary without eligible reads rejects lookups") {
+  std::array<std::bitset<64>, 2> reads{};
+  std::array<uint16_t, 2> lengths{8, 15};
+  spring::bbhashdict dictionary;
+  dictionary.start = 0;
+  dictionary.end = 15;
+  const std::array<char, 2> depleted{};
+  spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
+                              reads.size(), 2, depleted.data(), reads.size());
+  CHECK(dictionary.numkeys == 0);
+  CHECK(dictionary.dict_numreads == 0);
+  CHECK(dictionary.lookup(42) == 0);
+  REQUIRE(dictionary.startpos != nullptr);
+  CHECK(std::span(dictionary.startpos.get(), 1).front() == 0);
+}
+
 TEST_CASE(
     "dictionary fingerprints retain eligible keys and reject absent probes") {
   const spring::ScopedParallelThreadBudget budget(2);

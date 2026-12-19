@@ -119,7 +119,9 @@ auto count_gzip_uncompressed_bytes(const std::string &path) -> uint64_t {
       total_uncompressed_bytes += static_cast<uint64_t>(bytes_read);
       continue;
     }
-    if (bytes_read == 0) {
+    int error_code = Z_OK;
+    gzerror(file_handle, &error_code);
+    if (bytes_read == 0 && error_code == Z_OK) {
       break;
     }
 
@@ -131,7 +133,9 @@ auto count_gzip_uncompressed_bytes(const std::string &path) -> uint64_t {
     throw std::runtime_error(message);
   }
 
-  gzclose(file_handle);
+  if (gzclose(file_handle) != Z_OK) {
+    throw std::runtime_error("Failed closing gzip size probe for " + path);
+  }
   return total_uncompressed_bytes;
 }
 

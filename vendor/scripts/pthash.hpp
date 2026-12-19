@@ -358,6 +358,21 @@ private:
 
 namespace util {
 
+inline void write_temporary_file(std::ostream &out, const char *data,
+                                 std::streamsize size) {
+  out.write(data, size);
+  if (!out) {
+    throw std::runtime_error("cannot write temporary file");
+  }
+}
+
+inline void close_temporary_file(std::ofstream &out) {
+  out.close();
+  if (!out) {
+    throw std::runtime_error("cannot close temporary file");
+  }
+}
+
 static inline void remove_temporary_file(const std::string &filename) noexcept {
   if (std::remove(filename.c_str()) != 0 && errno != ENOENT) {
     std::perror(filename.c_str());
@@ -1004,12 +1019,13 @@ private:
 
     void close() {
       buffer_t<T>::flush();
-      m_out.close();
+      util::close_temporary_file(m_out);
     }
 
   protected:
     void flush_impl(std::vector<T> &buffer) override {
-      m_out.write(
+      util::write_temporary_file(
+          m_out,
           // Serialize the object's byte representation.
           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
           reinterpret_cast<char const *>(buffer.data()),
@@ -1108,6 +1124,11 @@ private:
       for (uint64_t i = 0; i != m_buffers.size(); ++i) {
         flush_i(i);
       }
+      for (auto &out : m_outs) {
+        if (out.is_open()) {
+          util::close_temporary_file(out);
+        }
+      }
       m_non_empty_buckets.clear();
     }
 
@@ -1142,7 +1163,8 @@ private:
         }
         m_used_bucket_sizes->at(index) = true;
       }
-      m_outs.at(index).write(
+      util::write_temporary_file(
+          m_outs.at(index),
           // Serialize the uint64_t object bytes.
           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
           reinterpret_cast<char const *>(m_buffers.at(index).data()),
@@ -1274,12 +1296,13 @@ private:
       std::ranges::sort(buffer, [](auto const &left, auto const &right) {
         return left < right;
       });
-      out.write(
+      util::write_temporary_file(
+          out,
           // Serialize the packed record bytes.
           // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
           reinterpret_cast<char const *>(buffer.data()),
           static_cast<std::streamsize>(size * sizeof(bucket_payload_pair)));
-      out.close();
+      util::close_temporary_file(out);
     }
 
   private:

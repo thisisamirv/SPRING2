@@ -44,6 +44,11 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Fixed
 
+- Fixed a crash when a reorder chunk has no reads long enough for a dictionary window.
+- Hardened libbsc against malformed stored blocks, compressed-block tables, index trailers, and truncated QLFC streams.
+- Fixed pthash external-memory builds to report temporary-file write and close failures.
+- Fixed pthash compact vectors to preserve full-width 64-bit values, including values spanning word boundaries.
+- Fixed gzip size probing to reject truncated members instead of returning a partial uncompressed size.
 - Encode singleton absorption no longer holds dictionary locks across Hamming: brief try_lock snapshot, unlocked score, try_lock claim, then remove (matches reorder; cuts MT lock convoy).
 - Fixed `-t > 1` encode SIGSEGV after restoring shared-dict singleton absorption: allocate dictionary/read locks for every thread count, not only `-t 1`.
 - Restored early-accept Hamming in reorder/encode match search (avoid scoring up to 1000 candidates per probe) and dropped all-shift parallel probing so dense Illumina `-t > 1` no longer burns CPU on non-winning work.

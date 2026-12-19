@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <concepts>
@@ -276,8 +277,7 @@ public:
   template <typename Iterator> void build(Iterator begin, uint64_t size) {
     assert(size > 0);
     const uint64_t max = *std::max_element(begin, begin + size);
-    const uint64_t width =
-        max == 0 ? 1 : static_cast<uint64_t>(std::ceil(std::log2(max + 1)));
+    const uint64_t width = std::max<uint64_t>(1, std::bit_width(max));
     compact_vector::builder builder(begin, {size, width});
     builder.build(*this);
   }
@@ -285,10 +285,13 @@ public:
   [[nodiscard]] auto access(uint64_t index) const -> uint64_t {
     assert(index < m_size);
     const uint64_t pos = index * m_width;
-    const auto bytes = std::as_bytes(std::span{m_data});
-    uint64_t word = 0;
-    std::memcpy(&word, bytes.subspan(pos / 8).data(), sizeof(uint64_t));
-    return (word >> (pos % 8)) & m_mask;
+    const uint64_t block = pos / essentials::word_bits;
+    const uint64_t shift = pos % essentials::word_bits;
+    uint64_t value = m_data.at(block) >> shift;
+    if (shift != 0 && m_width > essentials::word_bits - shift) {
+      value |= m_data.at(block + 1) << (essentials::word_bits - shift);
+    }
+    return value & m_mask;
   }
 
 private:

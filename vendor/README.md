@@ -67,6 +67,9 @@ changes in this backport set.
 
 Unused sorter/coder selection, inert feature arguments, adaptive QLFC mixers, custom allocator hooks, DLL exports, and unused runtime CPU dispatch have been removed. The tables needed by static coding, compile-time SIMD paths, and sanitizer-safe paths remain.
 
+Local decoder hardening validates stored-block sizes, compressed-block tables,
+index trailers, and QLFC input and output bounds before accessing them.
+
 [libsais.c](scripts/libsais.c) and [libsais.h](scripts/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
 
 Both libraries use serial implementations; retained internal libsais helpers
@@ -79,8 +82,13 @@ use the `_serial` suffix.
 The lookup API can return the table position and a fingerprint from the same
 seeded xxHash calculation. SPRING2 dictionaries use this to filter absent probes
 before locking; the position-only call operator keeps its existing mapping.
+Disk-backed builders report temporary-file write and close failures. SPRING2's
+[dictionary caller](../src/common/bitset_dictionary.h) handles empty key sets
+without invoking pthash.
 
 [bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on x86 GCC/Clang targets outside the MSVC ABI and a portable scalar path elsewhere.
+Compact-vector widths use exact integer bit widths and support values through
+`UINT64_MAX`, including fields crossing word boundaries.
 
 [xxhash.h](scripts/xxhash.h) retains only `XXH64_uint64(value, seed)`, equivalent to hashing one native-representation 64-bit key with XXH64 on little- and big-endian platforms. Arbitrary-length hashing, unaligned memory access, unused hash algorithms, streaming APIs, and export scaffolding have been removed.
 
@@ -99,6 +107,8 @@ CPU feature probing and accelerated ARM operations use compiler intrinsics inste
 [zlib.c](scripts/zlib.c) and [zlib.h](scripts/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
 
 Unused utility/configuration scaffolding, write-only inflate state, and unread public stream fields have been removed. Dictionary-required streams still return `Z_NEED_DICT`, and invalid distances remain errors.
+SPRING2's [gzip size probe](../src/common/io_utils.cpp) checks zlib errors at
+end-of-input so truncated members do not produce partial size estimates.
 
 ## Maintenance and Licensing
 

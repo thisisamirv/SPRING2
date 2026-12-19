@@ -525,6 +525,36 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
   fs::remove_all(test_dir);
 }
 
+TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
+  const std::string test_dir = "chunked_short_dictionary_test_tmp";
+  const std::string input = test_dir + "/reads.fastq";
+  const std::string archive = test_dir + "/out.sp";
+  const std::string restored = test_dir + "/restored.fastq";
+  const std::string log = test_dir + "/out.log";
+  fs::create_directories(test_dir);
+  constexpr int kShortRecords = 100;
+  constexpr int kShortLength = 20;
+  constexpr int kLongLength = 100;
+  create_late_long_fastq(input, kShortRecords, kShortRecords + 1, kShortLength,
+                         kLongLength);
+  const integration_test_support::ScopedEnvVar chunk_size(
+      "SPRING2_REORDER_CHUNK_SIZE", "100");
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input) +
+                                   " -o " + q(archive) + " -t 1 -v info > " +
+                                   q(log) + " 2>&1";
+  REQUIRE(system_status(compress_cmd) == 0);
+  const std::string log_contents = read_file_binary(log);
+  CHECK(log_contents.find("chunks of up to 100 reads") != std::string::npos);
+  CHECK(log_contents.find("Reorder chunk 1") != std::string::npos);
+  const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
+                                     " -o " + q(restored) + " -t 1 > " +
+                                     q(log) + " 2>&1";
+  REQUIRE(system_status(decompress_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "mixed-length chunk round-trip");
+  fs::remove_all(test_dir);
+}
+
 TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
   struct Variant {
     const char *name;

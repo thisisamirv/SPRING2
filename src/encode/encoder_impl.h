@@ -752,6 +752,9 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                           for (int delete_dict_index = 0;
                                delete_dict_index < eg.numdict_s;
                                delete_dict_index++) {
+                            if (dictionaries[delete_dict_index].numkeys == 0) {
+                              continue;
+                            }
                             if (read_lengths[read_id] >
                                 dictionaries[delete_dict_index].end) {
                               deleted_rids[delete_dict_index].push_back(

@@ -38,6 +38,9 @@ public:
   std::vector<uint8_t> key_fingerprints;
 
   [[nodiscard]] auto lookup(uint64_t key) const -> uint64_t {
+    if (numkeys == 0) {
+      return numkeys;
+    }
     const auto result = bphf->lookup(key);
     if (result.position >= numkeys ||
         key_fingerprints[result.position] != result.fingerprint) {
@@ -490,6 +493,15 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
 
     current_dict.numkeys = detail::sort_and_deduplicate_keys(
         dictionary_keys_data, current_dict.dict_numreads);
+
+    if (current_dict.numkeys == 0) {
+      current_dict.bphf.reset();
+      current_dict.key_fingerprints.clear();
+      current_dict.startpos = std::make_unique<uint32_t[]>(1);
+      current_dict.startpos[0] = 0;
+      current_dict.read_id.reset();
+      continue;
+    }
 
     SPRING_LOG_INFO(std::string("Dictionary ") +
                     std::to_string(dict_index + 1) + " of " +

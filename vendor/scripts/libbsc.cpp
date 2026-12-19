@@ -90,8 +90,9 @@ static auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
     -> int; // NOLINT(misc-use-anonymous-namespace)
 
 // NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_coder_decompress(const unsigned char *input,
-                                 unsigned char *output, int coder)
+static auto bsc_coder_decompress(const unsigned char *input, int inputSize,
+                                 unsigned char *output, int outputSize,
+                                 int coder)
     -> int; // NOLINT(misc-use-anonymous-namespace)
 
 // NOLINTNEXTLINE(misc-use-anonymous-namespace)
@@ -102,7 +103,8 @@ static auto bsc_qlfc_static_encode_block(const unsigned char *input,
 
 // NOLINTNEXTLINE(misc-use-anonymous-namespace)
 static auto bsc_qlfc_static_decode_block(const unsigned char *input,
-                                         unsigned char *output)
+                                         int inputSize, unsigned char *output,
+                                         int outputSize)
     -> int; // NOLINT(misc-use-anonymous-namespace)
 
 // NOLINTNEXTLINE(misc-use-anonymous-namespace)
@@ -918,8 +920,11 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
       std::array<int, 256> indexes{};
       indexes.front() = primary_index;
       for (int sample = 0; std::cmp_less(sample, index_count); ++sample) {
-        *std::next(indexes.begin(), sample + 1) =
-            *std::next(sample_indexes, sample) + 1;
+        const int sample_index = *std::next(sample_indexes, sample);
+        if (sample_index < 0 || sample_index >= length) {
+          return LIBBSC_DATA_CORRUPT;
+        }
+        *std::next(indexes.begin(), sample + 1) = sample_index + 1;
       }
 
       primary_index = libsais_unbwt_aux(data, data, workspace.get(), length,
@@ -1077,17 +1082,45 @@ auto bsc_coder_compress_serial(const unsigned char *input,
 
 } // namespace
 
-auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
-                          int coder) -> int {
+auto bsc_coder_decompress(const unsigned char *input, int inputSize,
+                          unsigned char *output, int outputSize, int coder)
+    -> int {
   if (coder != LIBBSC_CODER_QLFC_STATIC) {
     return LIBBSC_BAD_PARAMETER;
   }
 
+  if (inputSize < 1 || outputSize < 0) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   int const nBlocks = *input;
   if (nBlocks == 1) {
-    return bsc_qlfc_static_decode_block(std::next(input, 1), output);
+    return bsc_qlfc_static_decode_block(std::next(input, 1), inputSize - 1,
+                                        output, outputSize);
   }
 
+  const int tableSize = 1 + (8 * nBlocks);
+  if (nBlocks == 0 || tableSize > inputSize) {
+    return LIBBSC_DATA_CORRUPT;
+  }
+  int remainingInput = inputSize - tableSize;
+  int remainingOutput = outputSize;
+  for (int blockId = 0; blockId < nBlocks; ++blockId) {
+    int blockInputSize = 0;
+    int blockOutputSize = 0;
+    const int tableOffset = 1 + (8 * blockId);
+    std::memcpy(&blockOutputSize, std::next(input, tableOffset), sizeof(int));
+    std::memcpy(&blockInputSize, std::next(input, tableOffset + 4),
+                sizeof(int));
+    if (blockInputSize < 0 || blockOutputSize < 0 ||
+        blockInputSize > remainingInput || blockOutputSize > remainingOutput) {
+      return LIBBSC_DATA_CORRUPT;
+    }
+    remainingInput -= blockInputSize;
+    remainingOutput -= blockOutputSize;
+  }
+  if (remainingInput != 0) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   std::array<int, ALPHABET_SIZE> decompressionResult{};
 
   {
@@ -1128,7 +1161,14 @@ auto bsc_coder_decompress(const unsigned char *input, unsigned char *output,
         decompressionResult.at(static_cast<std::size_t>(blockId)) =
             bsc_qlfc_static_decode_block(
                 std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
-                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)));
+                inputSize,
+                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
+                outputSize);
+        if (decompressionResult.at(static_cast<std::size_t>(blockId)) >= 0 &&
+            decompressionResult.at(static_cast<std::size_t>(blockId)) !=
+                outputSize) {
+          return LIBBSC_DATA_CORRUPT;
+        }
       } else {
         decompressionResult.at(static_cast<std::size_t>(blockId)) = inputSize;
         std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
@@ -1443,8 +1483,9 @@ auto bsc_block_info(const unsigned char *blockHeader, int headerSize,
     return LIBBSC_DATA_CORRUPT;
   }
 
-  if (blockSize < LIBBSC_HEADER_SIZE ||
-      blockSize > LIBBSC_HEADER_SIZE + dataSize) {
+  if (blockSize < LIBBSC_HEADER_SIZE || dataSize < 0 ||
+      blockSize - LIBBSC_HEADER_SIZE > dataSize ||
+      (mode == 0 && blockSize - LIBBSC_HEADER_SIZE != dataSize)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
@@ -1495,7 +1536,14 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
   auto const adler32_data =
       static_cast<unsigned int>(bsc_load32(offset_pointer(data, 16)));
 
+  if (blockSize <= LIBBSC_HEADER_SIZE) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   const unsigned char index_count = *offset_pointer(data, blockSize - 1);
+  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - 1 - (4 * index_count);
+  if (coderSize < 1) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   if (index_count > 0) {
     std::memcpy(indexes.data(),
                 offset_pointer(data, blockSize - 1 - (4 * index_count)),
@@ -1518,7 +1566,7 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
     std::memcpy(buffer, data, blockSize);
 
     lzSize = bsc_coder_decompress(offset_pointer(buffer, LIBBSC_HEADER_SIZE),
-                                  data, coder);
+                                  coderSize, data, dataSize, coder);
 
     bsc_free(buffer);
   }
@@ -1596,7 +1644,14 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
   auto const adler32_data =
       static_cast<unsigned int>(bsc_load32(offset_pointer(input, 16)));
 
+  if (blockSize <= LIBBSC_HEADER_SIZE) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   const unsigned char index_count = *offset_pointer(input, blockSize - 1);
+  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - 1 - (4 * index_count);
+  if (coderSize < 1) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   if (index_count > 0) {
     std::memcpy(indexes.data(),
                 offset_pointer(input, blockSize - 1 - (4 * index_count)),
@@ -1609,8 +1664,9 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
   int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
   int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
 
-  int const lzSize = bsc_coder_decompress(
-      offset_pointer(input, LIBBSC_HEADER_SIZE), output, coder);
+  int const lzSize =
+      bsc_coder_decompress(offset_pointer(input, LIBBSC_HEADER_SIZE), coderSize,
+                           output, dataSize, coder);
   if (lzSize < LIBBSC_NO_ERROR) {
     return lzSize;
   }
@@ -2768,6 +2824,7 @@ private:
   unsigned int ari_range = 0U;
 
   const unsigned char *RESTRICT ari_input = nullptr;
+  std::size_t ari_input_remaining = 0;
   unsigned char *RESTRICT ari_output = nullptr;
   unsigned char *RESTRICT ari_outputEOB = nullptr;
   unsigned char *RESTRICT ari_outputStart = nullptr;
@@ -2778,9 +2835,13 @@ private:
   };
 
   INLINE auto InputShort() -> std::uint16_t {
+    if (ari_input_remaining < sizeof(std::uint16_t)) {
+      throw std::out_of_range("Truncated QLFC stream");
+    }
     std::uint16_t value = 0;
     std::memcpy(&value, ari_input, sizeof(value));
     ari_input = std::next(ari_input, sizeof(value));
+    ari_input_remaining -= sizeof(value);
     return value;
   };
 
@@ -2890,8 +2951,9 @@ public:
     }
   };
 
-  INLINE auto InitDecoder(const unsigned char *input) -> void {
+  INLINE auto InitDecoder(const unsigned char *input, int inputSize) -> void {
     ari_input = input;
+    ari_input_remaining = static_cast<std::size_t>(inputSize);
     ari_code = 0;
     ari_range = kRangeInitial;
     ari_code = (ari_code << 16U) | InputShort();
@@ -4419,6 +4481,9 @@ auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
         if (bitRankSize == maxRank) {
           break;
         }
+        if (bitRankSize >= 8) {
+          throw std::out_of_range("Invalid QLFC rank");
+        }
         if (coder.DecodeBit(weighted_probability(
                 *charPredictor, *statePredictor, *staticPredictor,
                 F_RANK_EM_LR0, F_RANK_EM_LR1, F_RANK_EM_LR2)) != 0) {
@@ -4646,6 +4711,9 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     int runSize = 1;
     int bitRunSize = 1;
     while (true) {
+      if (bitRunSize >= 31) {
+        throw std::out_of_range("Invalid QLFC run length");
+      }
       if (coder.DecodeBit(weighted_probability(
               *charPredictor, *statePredictor, *staticPredictor, F_RUN_EM_LR0,
               F_RUN_EM_LR1, F_RUN_EM_LR2)) != 0) {
@@ -4721,6 +4789,9 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
     contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
 
+    if (runSize > decoded_size - output_index) {
+      throw std::out_of_range("QLFC run exceeds output");
+    }
     for (; runSize > 0; --runSize) {
       std::span<unsigned char>{output, static_cast<std::size_t>(decoded_size)}
           .subspan(static_cast<std::size_t>(output_index++))
@@ -4743,7 +4814,8 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   }
 }
 
-auto bsc_qlfc_static_decode(const unsigned char *input, unsigned char *output,
+auto bsc_qlfc_static_decode(const unsigned char *input, int inputSize,
+                            unsigned char *output, int outputSize,
                             QlfcStatisticalModel1 *model) -> int {
   RangeCoder coder{};
 
@@ -4757,8 +4829,12 @@ auto bsc_qlfc_static_decode(const unsigned char *input, unsigned char *output,
     rankHistory.at(i) = runHistory.at(i) = 0;
   }
 
-  coder.InitDecoder(input);
-  int const decoded_size = static_cast<int>(coder.DecodeWord());
+  coder.InitDecoder(input, inputSize);
+  const unsigned int decoded_word = coder.DecodeWord();
+  if (std::cmp_greater(decoded_word, outputSize)) {
+    return LIBBSC_DATA_CORRUPT;
+  }
+  int const decoded_size = static_cast<int>(decoded_word);
 
   int const maxRank = decode_mtf_header(coder, MTFTable);
   QlfcAdaptiveState decoder_state{
@@ -4778,6 +4854,9 @@ auto bsc_qlfc_static_decode(const unsigned char *input, unsigned char *output,
     int const currentChar = MTFTable.at(0);
     int const rank =
         decode_rank_code(coder, model, currentChar, decoder_state, rankHistory);
+    if (rank < 0 || rank >= ALPHABET_SIZE) {
+      return LIBBSC_DATA_CORRUPT;
+    }
 
     update_mtf_table(MTFTable, {.currentChar = currentChar, .rank = rank});
 
@@ -4810,11 +4889,18 @@ auto bsc_qlfc_static_encode_block(const unsigned char *input,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-auto bsc_qlfc_static_decode_block(const unsigned char *input,
-                                  unsigned char *output) -> int {
+auto bsc_qlfc_static_decode_block(const unsigned char *input, int inputSize,
+                                  unsigned char *output, int outputSize)
+    -> int {
   if (auto *model = static_cast<QlfcStatisticalModel1 *>(
           bsc_malloc(sizeof(QlfcStatisticalModel1)))) {
-    int const result = bsc_qlfc_static_decode(input, output, model);
+    int result = LIBBSC_DATA_CORRUPT;
+    try {
+      result =
+          bsc_qlfc_static_decode(input, inputSize, output, outputSize, model);
+    } catch (const std::out_of_range &) {
+      result = LIBBSC_DATA_CORRUPT;
+    }
 
     bsc_free(model);
 

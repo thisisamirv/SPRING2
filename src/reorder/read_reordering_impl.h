@@ -887,7 +887,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         if (mutate_dict) {
           for (int dictionary_index = 0; dictionary_index < rg.numdict;
                dictionary_index++) {
-            if (read_lengths[current_read_id] <= dict[dictionary_index].end) {
+            if (dict[dictionary_index].numkeys == 0 ||
+                read_lengths[current_read_id] <= dict[dictionary_index].end) {
               continue;
             }
             masked_read_bits =
