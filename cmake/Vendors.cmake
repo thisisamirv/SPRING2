@@ -56,18 +56,13 @@ set(include_dir ${CMAKE_SOURCE_DIR}/src)
 # Toolchain miscompilation workarounds
 # =============================================================================
 
-# Workaround for ClangCL x64 miscompilation on Windows.
-# ClangCL with /O2 miscompiles various code paths for complex real-world inputs
-# (e.g., reads >80bp, varied quality, complex IDs), causing access violations
-# (0xC0000005). The issue affects both vendor libraries and the main application.
-# We override the Release-build optimization flags globally in this scope so
-# that all targets -- including spring2.exe and the test executables -- compile
-# with /Od. Vendor subdirectories that already apply this override locally
-# (libbsc, cloudflare_zlib) will continue to work correctly.
+# Keep the existing ClangCL workaround for non-x64 targets; only x64 has been
+# validated with optimized application code.
 if(
     WIN32
     AND SPRING_MSVC_FRONTEND
     AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+    AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64"
     AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
 )
     get_filename_component(
@@ -89,7 +84,6 @@ if(
                 CMAKE_CXX_FLAGS_${cfg}
                 "${CMAKE_CXX_FLAGS_${cfg}}"
             )
-            # Also remove /Ob[0-9] (inline expansion control) that appears in RelWithDebInfo
             string(
                 REGEX REPLACE "/Ob[0-9]"
                 ""
@@ -105,7 +99,7 @@ if(
         endforeach()
         message(
             NOTICE
-            "Using /Od (no optimization) globally for ClangCL x64 to avoid access violations"
+            "Using /Od (no optimization) globally for non-x64 ClangCL to avoid access violations"
         )
     endif()
 endif()

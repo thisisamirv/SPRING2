@@ -25,11 +25,11 @@ if(MSVC)
         # try_compile probes do not see a config genex that some ClangCL
         # C ABI checks mishandle.
         # Multi-config generators (Visual Studio): must use a genex so Debug
-        # configs actually get MultiThreadedDLLDebug.
+        # configs actually get MultiThreadedDebugDLL.
         if(CMAKE_CONFIGURATION_TYPES)
-            set(_spring_dynamic_crt "MultiThreadedDLL$<$<CONFIG:Debug>:Debug>")
+            set(_spring_dynamic_crt "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
         elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_spring_dynamic_crt "MultiThreadedDLLDebug")
+            set(_spring_dynamic_crt "MultiThreadedDebugDLL")
         else()
             set(_spring_dynamic_crt "MultiThreadedDLL")
         endif()

@@ -66,7 +66,8 @@ auto random_base(std::mt19937 &generator,
 
 void create_chunk_order_fastq(const std::string &path, const int mate,
                               const ChunkOrderFixture fixture,
-                              const int num_records = kChunkOrderRecords) {
+                              const int num_records = kChunkOrderRecords,
+                              const bool complex_ids = false) {
   static constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
   std::mt19937 rng(kChunkOrderSeed + static_cast<uint32_t>(mate));
   // Both mates must share one deterministic aligned template.
@@ -109,11 +110,42 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
       quality.at(static_cast<std::size_t>(base_index)) =
           static_cast<char>(kQualityBias + quality_offset);
     }
-    write_fastq_record(output,
-                       "@pair" + std::to_string(record + 1) + "/" +
-                           std::to_string(mate),
-                       sequence, quality, false, false);
+    const std::string id =
+        complex_ids
+            ? "@A00123:42:HGLX:1:1101:1234:" + std::to_string(record + 1) +
+                  " " + std::to_string(mate) + ":N:0:ACGT+TGCA"
+            : "@pair" + std::to_string(record + 1) + "/" + std::to_string(mate);
+    write_fastq_record(output, id, sequence, quality, false, false);
   }
+}
+
+TEST_CASE(
+    "Paired gzip reads with varied qualities and complex IDs round-trip") {
+  const std::string test_dir = "paired_complex_gzip_test_tmp";
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string gz1 = r1 + ".gz";
+  const std::string gz2 = r2 + ".gz";
+  const std::string archive = test_dir + "/archive.sp";
+  const std::string out1 = test_dir + "/output_R1.fastq";
+  const std::string out2 = test_dir + "/output_R2.fastq";
+
+  fs::create_directories(test_dir);
+  constexpr int kRecords = 512;
+  create_chunk_order_fastq(r1, 1, ChunkOrderFixture::Aligned, kRecords, true);
+  create_chunk_order_fastq(r2, 2, ChunkOrderFixture::Aligned, kRecords, true);
+  create_gzip_copy(r1, gz1, 1);
+  create_gzip_copy(r2, gz2, 9);
+
+  run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
+             q(archive) + " -t 4 --assay dna -r memory -q lossless --audit");
+  run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(out1) + " " +
+             q(out2) + " -t 4 --audit");
+  check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
+                    "complex gzip R1 round-trip");
+  check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
+                    "complex gzip R2 round-trip");
+  fs::remove_all(test_dir);
 }
 
 TEST_CASE("Single-end sample matches for memory_path and disk_path") {

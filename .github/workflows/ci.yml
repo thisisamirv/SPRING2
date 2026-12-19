@@ -593,6 +593,27 @@ jobs:
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check Windows Debug and multi-config configuration
+        if: matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64'
+        shell: powershell
+        run: |
+          $vsDevCmd = $env:SPRING_VSDEVCMD
+          $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
+          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
+            " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
+          } else { '' }
+          $configs = @(
+            @{ Name = 'debug'; Generator = 'Ninja'; Extra = '-DCMAKE_BUILD_TYPE=Debug' },
+            @{ Name = 'multi'; Generator = 'Ninja Multi-Config'; Extra = '' }
+          )
+          foreach ($config in $configs) {
+            $buildDir = Join-Path $env:RUNNER_TEMP ("spring2-" + $config.Name)
+            $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B `"$buildDir`" -G `"$($config.Generator)`" -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$compilerArgs $($config.Extra) -DSPRING_BUILD_TESTS=OFF -DSPRING_WRITE_CLANGD=OFF"
+            cmd /c $configureCommand
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
       - name: Check libdeflate BMI2 build variants
         if: matrix.name == 'Linux x64 GCC'
         run: |

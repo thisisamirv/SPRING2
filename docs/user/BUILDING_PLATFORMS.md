@@ -107,6 +107,9 @@ cmake --build out/build-clangcl --config Release --parallel
 cmake --install out/build-clangcl --config Release --prefix out
 ```
 
+ClangCL x64 Release builds optimize application code. The bundled libbsc and
+zlib retain their targeted optimization workarounds.
+
 ## Notes
 
 - CMake 3.31 or newer is required.
