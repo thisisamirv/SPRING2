@@ -6,7 +6,7 @@
 
 ### Highlights
 
-This update brings a much faster compression to SPRING2 (~30% faster than legacy SPRING now, ~40% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
+This update brings a much faster compression to SPRING2 (~20-30% faster than legacy SPRING now, ~40-50% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
 
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
 - Vendored libraries were pruned extensively (61,873 lines (71.7%) removed), reducing the vendored source footprint and build overhead.

@@ -293,9 +293,8 @@ TEST_CASE("Split-block parallel preprocessing matches serial output") {
           serial_cp.read_info.paired_id_code);
     CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
           serial_cp.encoding.index_id_suffix_reconstructed);
-    if (grouped_index_id) {
-      CHECK(parallel_cp.encoding.index_id_suffix_reconstructed);
-    }
+    CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
+          grouped_index_id);
   }
   std::filesystem::remove_all(test_dir);
 }
