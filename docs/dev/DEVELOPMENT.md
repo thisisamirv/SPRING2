@@ -23,19 +23,6 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 
 See [vendor/README.md](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md) for the vendor directory structure, original library versions, extensive SPRING2-specific pruning and API changes, compatibility requirements, and licensing.
 
-### Dictionary probe filtering
-
-Reordering and singleton encoding store an immutable one-byte fingerprint per
-MPHF table slot. The fingerprint reuses the low bits of the seeded xxHash value
-already computed during pthash lookup. A mismatch rejects an absent key before
-taking a dictionary lock or fetching a candidate read. Matches still go through
-the exact packed-key comparison: fingerprints are not a membership proof and
-are not changed when reads are removed. This adds approximately 1.06 bytes per
-unique key per dictionary, without changing archive formats or the MPHF mapping.
-Reordering also checks the monotonic empty-bin flag before locking and checks it
-again under the lock. Its forward and reverse reference bitsets advance by the
-configured shift step, preserving the existing probe and first-match order.
-
 ## Quality Control
 
 ### Static Analysis

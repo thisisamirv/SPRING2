@@ -1,6 +1,4 @@
 // Fast masked Hamming distance helpers for reorder/encode bitset kernels.
-// Portable x86 builds use -msse4.2 -mpopcnt so limb popcounts hit hardware
-// POPCNT.
 
 #ifndef SPRING_HAMMING_BITSET_H_
 #define SPRING_HAMMING_BITSET_H_
@@ -40,7 +38,7 @@ inline void load_bitset_limbs(const std::bitset<N> &bits,
 }
 
 template <size_t NLimbs>
-inline size_t popcount_limbs(const uint64_t *limbs) noexcept {
+inline size_t popcount_limbs_scalar(const uint64_t *limbs) noexcept {
   size_t total = 0;
   size_t index = 0;
 #if defined(__AVX2__)
@@ -59,6 +57,30 @@ inline size_t popcount_limbs(const uint64_t *limbs) noexcept {
     total += popcount_u64(limbs[index]);
   }
   return total;
+}
+
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) &&         \
+    (defined(__x86_64__) || defined(__i386__)) && !defined(__POPCNT__)
+template <size_t NLimbs>
+__attribute__((target("popcnt"))) inline size_t
+popcount_limbs_hardware(const uint64_t *limbs) noexcept {
+  size_t total = 0;
+  for (size_t index = 0; index < NLimbs; ++index) {
+    total += static_cast<size_t>(std::popcount(limbs[index]));
+  }
+  return total;
+}
+#endif
+
+template <size_t NLimbs>
+inline size_t popcount_limbs(const uint64_t *limbs) noexcept {
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) &&         \
+    (defined(__x86_64__) || defined(__i386__)) && !defined(__POPCNT__)
+  if (__builtin_cpu_supports("popcnt")) {
+    return popcount_limbs_hardware<NLimbs>(limbs);
+  }
+#endif
+  return popcount_limbs_scalar<NLimbs>(limbs);
 }
 
 template <size_t N>
@@ -87,7 +109,7 @@ inline size_t masked_hamming_limbs(const uint64_t *ref_limbs,
   return popcount_limbs<storage>(diff);
 }
 
-// DNA (non-bisulfite) masked Hamming via limb XOR + POPCNT.
+// DNA (non-bisulfite) masked Hamming via limb XOR and popcount.
 template <size_t N>
 inline size_t masked_hamming_dna(const std::bitset<N> &ref,
                                  const std::bitset<N> &read,
@@ -116,7 +138,12 @@ inline size_t masked_hamming_bisulfite(const std::bitset<N> &ref,
   } else if (depleted_base == 'G') {
     diff &= ~((~ref >> 1) & (~read >> 1) & mask_lsb);
   }
-  return (diff & length_mask).count();
+  diff &= length_mask;
+  constexpr size_t nlimbs = bitset_limb_count<N>();
+  constexpr size_t storage = nlimbs == 0 ? 1 : nlimbs;
+  uint64_t limbs[storage];
+  load_bitset_limbs(diff, limbs);
+  return popcount_limbs<storage>(limbs);
 }
 
 template <size_t N>

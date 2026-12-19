@@ -106,20 +106,18 @@ endif()
 # Optimization and compiler flags
 # =============================================================================
 
-# Native tuning is optional; portability mode targets SSE4.2 + POPCNT so
-# std::bitset::count() and explicit limb popcounts use the hardware instruction
-# while remaining widely deployable on post-~2008 x86_64 hosts.
+# Native tuning is optional; portability mode retains an SSE4.1 baseline.
 option(spring_optimize_for_native "Build with -march=native" OFF)
 option(
     spring_optimize_for_portability
-    "Build with -msse4.2 -mpopcnt (portable x86_64 with hardware popcount)"
+    "Build with -msse4.1 (portable x86_64)"
     ON
 )
 if(spring_optimize_for_portability AND spring_optimize_for_native)
     message(
         WARNING
         "Both spring_optimize_for_portability and spring_optimize_for_native are ON; "
-        "using portability (-msse4.2 -mpopcnt). Set -Dspring_optimize_for_portability=OFF to enable -march=native."
+        "using portability (-msse4.1). Set -Dspring_optimize_for_portability=OFF to enable -march=native."
     )
 endif()
 
@@ -141,20 +139,17 @@ endif()
 if(spring_optimize_for_portability)
     if(SPRING_X86_FAMILY)
         if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
-            # SSE4.2 + explicit popcnt: bitset::count and hamming helpers.
-            set(FLAGS "${FLAGS} -msse4.2 -mpopcnt")
+            set(FLAGS "${FLAGS} -msse4.1")
         else()
-            # MSVC/Clang-CL x64 STL bitset::count already uses hardware POPCNT;
-            # no extra ISA flag required for the portable popcount path.
             message(
                 NOTICE
-                "spring_optimize_for_portability: MSVC-compatible x64 uses STL POPCNT by default"
+                "spring_optimize_for_portability: using MSVC-compatible frontend defaults"
             )
         endif()
     else()
         message(
             NOTICE
-            "spring_optimize_for_portability requested on non-x86 target ${CMAKE_SYSTEM_PROCESSOR}; skipping -msse4.2 -mpopcnt"
+            "spring_optimize_for_portability requested on non-x86 target ${CMAKE_SYSTEM_PROCESSOR}; skipping -msse4.1"
         )
     endif()
 elseif(spring_optimize_for_native)

@@ -11,7 +11,7 @@ This update brings a much faster compression to SPRING2 (~30% faster than legacy
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
 - Vendored libraries were pruned extensively (61,873 lines (71.7%) removed), reducing the vendored source footprint and build overhead.
 - Preprocessing, short-read reordering, DNA packing, and dictionary lookups are optimized, resulting in much better performance. SPRING2 is now ~30% faster in compression and ~50% in decompression compared to the legacy SPRING.
-- Restored shared-dictionary parallel reorder and encode, with automatic shift-search tuning for read length and compression level.
+Restored shared-dictionary parallel reordering and encoding, with shift-search tuning based on read length and compression level. Multi-threaded archives may differ slightly between runs, but lossless decompression preserves the original read data and order when order preservation is enabled.
 - Preserve wrapped FASTA layout and blank lines when keeping read order.
 - Improved reliability for corrupt or truncated archives, gzip input errors, and multi-threaded compression.
 - Simplified builds and dependencies with a purpose-built tar codec, pruned compression libraries, and optional test builds.
@@ -27,7 +27,7 @@ This update brings a much faster compression to SPRING2 (~30% faster than legacy
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
 - Application parallelism now uses a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`); vendored libbsc/libsais use serial implementations. Removed obsolete runtime configuration, compatibility aliases, and sanitizer suppressions.
 - Short-read `-t > 1` reorder/encode again uses a shared mutable dictionary (strided seeds, any thread may claim/remove any remaining read) for match density and speed; `-t 1` stays bit-identical. Multi-thread archive bytes may vary across runs due to lock timing; decompressed `-u` output stays consistent.
-- Portable x86 builds now target SSE4.2 + POPCNT; reorder/encode Hamming uses limb XOR + hardware popcount (`hamming_bitset.h`, AVX2 limb XOR when built with AVX2) with early-accept scoring.
+- Portable x86 builds retain an SSE4.1 baseline; reorder/encode Hamming uses limb XOR and hardware popcount when available (`hamming_bitset.h`, AVX2 limb XOR when built with AVX2), with a portable fallback and early-accept scoring.
 - Read-reordering shift search is chosen automatically from `--level` and read length. Default level 6 uses dense 1 bp search for Illumina-scale reads (≤300 bp), including 151 bp; levels 1–5 keep the faster coarse path for reads >100 bp; level 9 is always dense.
 - Accelerated pthash compact-pilot packing for widths up to 16 bits with grouped scalar packing, runtime-dispatched AVX2 on supported x86 GCC/Clang builds, and SSE2 on supported x86 targets; other platforms retain the scalar path.
 - Accelerated pthash construction and lookup with native multiply-high instructions where supported, retaining the portable fallback.

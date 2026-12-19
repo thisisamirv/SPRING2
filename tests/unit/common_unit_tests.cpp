@@ -693,6 +693,36 @@ TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
             limbs.data()) == mask.count());
 }
 
+TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
+  constexpr size_t kBits = 130;
+  constexpr size_t kLimbs = detail::bitset_limb_count<kBits>();
+  std::bitset<kBits> ref;
+  std::bitset<kBits> read;
+  std::bitset<kBits> length_mask;
+  std::bitset<kBits> mask_lsb;
+  for (size_t bit = 0; bit < kBits; ++bit) {
+    spring::at(ref, bit) = bit % 3 == 0;
+    spring::at(read, bit) = bit % 5 == 0;
+    spring::at(length_mask, bit) = bit % 7 != 0;
+    spring::at(mask_lsb, bit) = bit % 2 == 0;
+  }
+  const auto diff = (ref ^ read) & length_mask;
+  std::array<uint64_t, kLimbs> limbs{};
+  detail::load_bitset_limbs(diff, limbs.data());
+  CHECK(detail::popcount_limbs_scalar<kLimbs>(limbs.data()) == diff.count());
+  CHECK(detail::popcount_limbs<kLimbs>(limbs.data()) == diff.count());
+  CHECK(detail::masked_hamming_dna(ref, read, length_mask) == diff.count());
+
+  const auto c_diff =
+      ((ref ^ read) & ~((ref >> 1) & (read >> 1) & mask_lsb)) & length_mask;
+  const auto g_diff =
+      ((ref ^ read) & ~((~ref >> 1) & (~read >> 1) & mask_lsb)) & length_mask;
+  CHECK(detail::masked_hamming_bisulfite(ref, read, length_mask, mask_lsb,
+                                         'C') == c_diff.count());
+  CHECK(detail::masked_hamming_bisulfite(ref, read, length_mask, mask_lsb,
+                                         'G') == g_diff.count());
+}
+
 TEST_CASE("first_hamming_accept picks earliest below threshold") {
   const std::array<size_t, 4> hamm{9, 5, 3, 4};
   CHECK(detail::first_hamming_accept(hamm.data(), hamm.size(), 4) == 2);

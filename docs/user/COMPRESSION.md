@@ -77,7 +77,7 @@ spring2 -c --R1 reads.fastq -o reads.sp --threads 8
 
 The default thread count is `min(max(1, hw_threads - 1), 16)` (explicit `--threads` must be in `1..512`).
 
-`-t 1` short-read compress is bit-deterministic (two runs with the same inputs produce identical `.sp` archives). `-t > 1` uses a Spring v1-style shared mutable reorder/encode dictionary with strided seeds so any thread can extend any chain; that is much faster and typically smaller than ownership sharding, but archive bytes can vary slightly across runs due to lock timing. Decompressed output with `-u` still matches. Reorder/encode Hamming uses limb XOR + hardware POPCNT (portable SSE4.2 builds) with early-accept scoring. Long-read block compression writes fixed per-thread block slots. Archive packaging still embeds the requested thread count, so `-t 1` and `-t 8` archives are not required to be byte-identical to each other.
+`-t 1` short-read compress is bit-deterministic (two runs with the same inputs produce identical `.sp` archives). `-t > 1` uses a Spring v1-style shared mutable reorder/encode dictionary with strided seeds so any thread can extend any chain; that is much faster and typically smaller than ownership sharding, but archive bytes can vary slightly across runs due to lock timing. Decompressed output with `-u` still matches. Reorder/encode Hamming uses limb XOR and hardware POPCNT when available, with a portable fallback and early-accept scoring. Long-read block compression writes fixed per-thread block slots. Archive packaging still embeds the requested thread count, so `-t 1` and `-t 8` archives are not required to be byte-identical to each other.
 
 ### Memory Budget
 

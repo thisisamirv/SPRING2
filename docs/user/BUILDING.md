@@ -28,7 +28,7 @@ cd SPRING2
 
 ## Choose a Build Style
 
-By default, SPRING2 builds for portability on x86_64 with SSE4.2 + POPCNT (`-msse4.2 -mpopcnt`) so Hamming/`bitset::count` hot paths use hardware popcount while staying deployable on post-~2008 hosts:
+By default, SPRING2 builds for portability on x86_64 with an SSE4.1 baseline (`-msse4.1`). Hamming kernels use hardware POPCNT when available and a portable fallback otherwise:
 
 ```text
 -Dspring_optimize_for_native=OFF
