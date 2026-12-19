@@ -24,6 +24,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Changed
 
+- Parallelized ordered short-read ID and quality compression across spare workers for partially filled multi-block preprocessing steps.
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
 - Application parallelism now uses a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`); vendored libbsc/libsais use serial implementations. Removed obsolete runtime configuration, compatibility aliases, and sanitizer suppressions.
 - Short-read `-t > 1` reorder/encode again uses a shared mutable dictionary (strided seeds, any thread may claim/remove any remaining read) for match density and speed; `-t 1` stays bit-identical. Multi-thread archive bytes may vary across runs due to lock timing; decompressed `-u` output stays consistent.

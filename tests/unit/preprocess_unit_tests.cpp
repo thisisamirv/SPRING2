@@ -170,13 +170,17 @@ auto make_test_directory() -> std::filesystem::path {
 }
 
 auto write_gzip_fastq(const std::filesystem::path &path, int read_count,
-                      bool mismatch_last_id = false) -> void {
+                      bool mismatch_last_id = false,
+                      bool grouped_index_id = false) -> void {
   std::string fastq;
   fastq.reserve(static_cast<size_t>(read_count) * 32);
   for (int i = 0; i < read_count; ++i) {
     fastq.append(mismatch_last_id && i == read_count - 1 ? "@other_"
                                                          : "@read_");
     fastq.append(std::to_string(i));
+    if (grouped_index_id) {
+      fastq.append(":ACGTACGT+ACGTACGT");
+    }
     fastq.push_back('\n');
     fastq.append("ACGTACGT\n");
     fastq.append("+\n");
@@ -219,7 +223,7 @@ auto make_test_params() -> compression_params {
   return cp;
 }
 
-TEST_CASE("Single-block parallel preprocessing matches serial output") {
+TEST_CASE("Split-block parallel preprocessing matches serial output") {
   const std::filesystem::path test_dir = make_test_directory();
   const std::filesystem::path mate1 = test_dir / "mate1.fastq.gz";
   const std::filesystem::path mate2 = test_dir / "mate2.fastq.gz";
@@ -227,6 +231,7 @@ TEST_CASE("Single-block parallel preprocessing matches serial output") {
   int thread_count = 2;
   bool bin_quality = false;
   bool mismatch_last_id = false;
+  bool grouped_index_id = false;
   SUBCASE("partial block") {}
   SUBCASE("full block with quality binning") {
     read_count = 4;
@@ -236,8 +241,29 @@ TEST_CASE("Single-block parallel preprocessing matches serial output") {
     thread_count = 3;
     mismatch_last_id = true;
   }
-  write_gzip_fastq(mate1, read_count);
-  write_gzip_fastq(mate2, read_count, mismatch_last_id);
+  SUBCASE("two full blocks with two spare workers") {
+    read_count = 8;
+    thread_count = 4;
+  }
+  SUBCASE("partial third block with one spare worker and quality binning") {
+    read_count = 9;
+    thread_count = 4;
+    bin_quality = true;
+    mismatch_last_id = true;
+  }
+  SUBCASE("partial final step after a full step") {
+    read_count = 23;
+    thread_count = 4;
+    bin_quality = true;
+    mismatch_last_id = true;
+  }
+  SUBCASE("deferred paired index IDs across split blocks") {
+    read_count = 7;
+    thread_count = 4;
+    grouped_index_id = true;
+  }
+  write_gzip_fastq(mate1, read_count, false, grouped_index_id);
+  write_gzip_fastq(mate2, read_count, mismatch_last_id, grouped_index_id);
   {
     const scoped_current_path cwd_guard(test_dir);
     compression_params serial_cp = make_test_params();
@@ -245,6 +271,10 @@ TEST_CASE("Single-block parallel preprocessing matches serial output") {
     serial_cp.encoding.preserve_order = true;
     serial_cp.encoding.num_reads_per_block = 4;
     serial_cp.quality.ill_bin_flag = bin_quality;
+    if (grouped_index_id) {
+      serial_cp.read_info.assay = "sc-rna";
+      serial_cp.read_info.note = "index-group";
+    }
     compression_params parallel_cp = serial_cp;
     parallel_cp.encoding.num_thr = thread_count;
     const auto serial =
@@ -261,6 +291,11 @@ TEST_CASE("Single-block parallel preprocessing matches serial output") {
     CHECK(parallel_cp.read_info.paired_id_match == !mismatch_last_id);
     CHECK(parallel_cp.read_info.paired_id_code ==
           serial_cp.read_info.paired_id_code);
+    CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
+          serial_cp.encoding.index_id_suffix_reconstructed);
+    if (grouped_index_id) {
+      CHECK(parallel_cp.encoding.index_id_suffix_reconstructed);
+    }
   }
   std::filesystem::remove_all(test_dir);
 }

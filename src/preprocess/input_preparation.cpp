@@ -1368,11 +1368,14 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
       static_cast<size_t>(cp.encoding.num_thr));
   auto *const parallel_step_errors_data = parallel_step_errors.data();
   const auto worker_count = static_cast<std::size_t>(cp.encoding.num_thr);
-  const bool split_single_block =
-      cp.encoding.num_thr > 1 && !cp.encoding.long_flag &&
-      cp.encoding.preserve_order && cp.encoding.preserve_id &&
-      cp.encoding.preserve_quality &&
-      reads_in_step <= *state.num_reads_per_block;
+  const uint32_t active_blocks =
+      block_count(reads_in_step, *state.num_reads_per_block);
+  const uint32_t split_blocks =
+      !cp.encoding.long_flag && cp.encoding.preserve_order &&
+              cp.encoding.preserve_id && cp.encoding.preserve_quality
+          ? std::min(active_blocks,
+                     static_cast<uint32_t>(cp.encoding.num_thr) - active_blocks)
+          : 0;
   encode_worker_env worker_env{
       .stream_index = stream_index,
       .reads_in_step = reads_in_step,
@@ -1388,27 +1391,35 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
       0, cp.encoding.num_thr, cp.encoding.num_thr,
       [&](int64_t thread_id_int) -> void {
         try {
-          if (split_single_block && thread_id_int == 1) {
+          const auto task_index = static_cast<uint32_t>(thread_id_int);
+          if (task_index >= active_blocks &&
+              task_index < active_blocks + split_blocks) {
+            const uint32_t block_index = task_index - active_blocks;
             if (stream_index == 1) {
               // This idle slice still participates in paired-ID reduction.
-              paired_id_match_array.at(1) = paired_id_match ? 1 : 0;
+              paired_id_match_array.at(task_index) = paired_id_match ? 1 : 0;
             }
+            const uint32_t block_reads = reads_for_thread_step(
+                reads_in_step, *state.num_reads_per_block, block_index);
             if (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag) {
-              quantize_quality(state.quality_array->data(), reads_in_step,
+              quantize_quality(thread_block_data(
+                                   std::span<std::string>(*state.quality_array),
+                                   block_index, *state.num_reads_per_block),
+                               block_reads,
                                state.quality_binning_table->data());
             }
             const worker_slice slice{
-                .thread_id = 0,
-                .block_num = num_blocks_done,
-                .thread_read_count = reads_in_step,
+                .thread_id = block_index,
+                .block_num = num_blocks_done + block_index,
+                .thread_read_count = block_reads,
             };
             archive_ordered_blocks(state, worker_env,
-                                   thread_archive_members.at(1), slice, false,
-                                   true);
+                                   thread_archive_members.at(task_index), slice,
+                                   false, true);
           } else {
             encode_preprocess_worker(state, worker_env,
                                      static_cast<uint64_t>(thread_id_int),
-                                     split_single_block && thread_id_int == 0);
+                                     task_index < split_blocks);
           }
         } catch (const std::exception &ex) {
           at(std::span<std::string>(parallel_step_errors_data, worker_count),
