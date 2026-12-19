@@ -86,7 +86,7 @@ Disk-backed builders report temporary-file write and close failures. SPRING2's
 [dictionary caller](../src/common/bitset_dictionary.h) handles empty key sets
 without invoking pthash.
 
-[bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on x86 GCC/Clang targets outside the MSVC ABI and a portable scalar path elsewhere.
+[bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on supported x86 GCC/Clang targets outside the MSVC ABI, SSE2 on supported x86 targets, NEON on supported ARM64 targets, and a portable scalar fallback.
 Compact-vector widths use exact integer bit widths and support values through
 `UINT64_MAX`, including fields crossing word boundaries.
 

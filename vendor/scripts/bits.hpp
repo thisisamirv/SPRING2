@@ -31,6 +31,12 @@
 #define SPRING_BITS_RUNTIME_AVX2
 #endif
 
+#if !defined(_M_ARM64EC) &&                                                    \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64))
+#include <arm_neon.h>
+#define SPRING_BITS_NEON
+#endif
+
 /* SPRING2: essentials slimmed to symbols used by pthash builders. */
 
 namespace essentials {
@@ -88,6 +94,38 @@ inline auto pack_sse2(const uint64_t *values, uint64_t size,
         _mm_or_si128(_mm_sll_epi64(v2, shift2), _mm_sll_epi64(v3, shift3)));
     std::array<uint64_t, 2> groups{};
     std::memcpy(groups.data(), &packed, sizeof(packed));
+    for (const uint64_t group : groups) {
+      write_packed_group(data, group, position, 4 * width);
+    }
+  }
+  return index;
+}
+#endif
+
+#ifdef SPRING_BITS_NEON
+inline auto pack_neon(const uint64_t *values, uint64_t size,
+                      std::vector<uint64_t> &data, uint64_t width) -> uint64_t {
+  const std::span<const uint64_t> input(values, static_cast<size_t>(size));
+  const auto shift1 = vdupq_n_s64(static_cast<int64_t>(width));
+  const auto shift2 = vdupq_n_s64(static_cast<int64_t>(2 * width));
+  const auto shift3 = vdupq_n_s64(static_cast<int64_t>(3 * width));
+  uint64_t index = 0;
+  uint64_t position = 0;
+  for (; size - index >= 8; index += 8) {
+    const auto chunk = input.subspan(static_cast<size_t>(index), 8);
+    const auto chunk0 = vld1q_u64(chunk.data());
+    const auto chunk1 = vld1q_u64(chunk.subspan(2).data());
+    const auto chunk2 = vld1q_u64(chunk.subspan(4).data());
+    const auto chunk3 = vld1q_u64(chunk.subspan(6).data());
+    const auto v0 = vuzp1q_u64(chunk0, chunk2);
+    const auto v1 = vuzp2q_u64(chunk0, chunk2);
+    const auto v2 = vuzp1q_u64(chunk1, chunk3);
+    const auto v3 = vuzp2q_u64(chunk1, chunk3);
+    const auto packed =
+        vorrq_u64(vorrq_u64(v0, vshlq_u64(v1, shift1)),
+                  vorrq_u64(vshlq_u64(v2, shift2), vshlq_u64(v3, shift3)));
+    std::array<uint64_t, 2> groups{};
+    vst1q_u64(groups.data(), packed);
     for (const uint64_t group : groups) {
       write_packed_group(data, group, position, 4 * width);
     }
@@ -195,7 +233,8 @@ private:
       }
       if (m_width <= 16) {
         uint64_t index = 0;
-#if defined(SPRING_BITS_RUNTIME_AVX2) || defined(SPRING_BITS_SSE2)
+#if defined(SPRING_BITS_RUNTIME_AVX2) || defined(SPRING_BITS_SSE2) ||          \
+    defined(SPRING_BITS_NEON)
         if constexpr (std::contiguous_iterator<Iterator> &&
                       std::same_as<
                           std::remove_cv_t<std::iter_value_t<Iterator>>,
@@ -209,6 +248,12 @@ private:
 #ifdef SPRING_BITS_SSE2
           if (index == 0 && m_size >= 16) {
             index = detail::pack_sse2(std::to_address(begin), m_size, m_data,
+                                      m_width);
+          }
+#endif
+#ifdef SPRING_BITS_NEON
+          if (m_size >= 16) {
+            index = detail::pack_neon(std::to_address(begin), m_size, m_data,
                                       m_width);
           }
 #endif
@@ -305,5 +350,6 @@ private:
 
 #undef SPRING_BITS_RUNTIME_AVX2
 #undef SPRING_BITS_SSE2
+#undef SPRING_BITS_NEON
 
 #endif

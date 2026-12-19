@@ -917,10 +917,15 @@ TEST_CASE("compact vector retains full-width values") {
   }
 }
 
-#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)) ||        \
+#if (!defined(_M_ARM64EC) &&                                                   \
+     ((defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64))) ||  \
+    defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)) ||        \
     (defined(__i386__) && defined(__SSE2__)) ||                                \
     (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
-TEST_CASE("SSE2 packing matches scalar packing including partial blocks") {
+namespace {
+auto check_simd_packing(uint64_t (*pack)(const uint64_t *, uint64_t,
+                                         std::vector<uint64_t> &, uint64_t))
+    -> void {
   for (uint64_t width = 1; width <= 16; ++width) {
     const uint64_t mask = (uint64_t{1} << width) - 1;
     for (const size_t size : {
@@ -941,8 +946,7 @@ TEST_CASE("SSE2 packing matches scalar packing including partial blocks") {
       }
       std::vector<uint64_t> actual(essentials::words_for(size * width) + 1, 0);
       std::vector<uint64_t> expected(actual.size(), 0);
-      const auto count =
-          bits::detail::pack_sse2(values.data(), size, actual, width);
+      const auto count = pack(values.data(), size, actual, width);
       CHECK(count == size - (size % 8));
       uint64_t position = 0;
       for (uint64_t index = 0; index < count; ++index) {
@@ -952,6 +956,22 @@ TEST_CASE("SSE2 packing matches scalar packing including partial blocks") {
       CHECK(actual == expected);
     }
   }
+}
+} // namespace
+#endif
+
+#if defined(__x86_64__) || (defined(_M_X64) && !defined(_M_ARM64EC)) ||        \
+    (defined(__i386__) && defined(__SSE2__)) ||                                \
+    (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+TEST_CASE("SSE2 packing matches scalar packing including partial blocks") {
+  check_simd_packing(bits::detail::pack_sse2);
+}
+#endif
+
+#if !defined(_M_ARM64EC) &&                                                    \
+    ((defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64))
+TEST_CASE("NEON packing matches scalar packing including partial blocks") {
+  check_simd_packing(bits::detail::pack_neon);
 }
 #endif
 

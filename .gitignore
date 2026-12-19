@@ -28,6 +28,7 @@
 .project
 .settings/
 .cproject
+*.TODO
 
 # Local build outputs and tool state
 out/
