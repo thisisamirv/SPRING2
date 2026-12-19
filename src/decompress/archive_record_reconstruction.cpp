@@ -143,6 +143,18 @@ FileDecompressionSink::~FileDecompressionSink() {
   }
 }
 
+void FileDecompressionSink::close() {
+  for (auto &output_stream : output_streams) {
+    if (!output_stream.is_open()) {
+      continue;
+    }
+    output_stream.close();
+    if (!output_stream) {
+      throw std::runtime_error("Failed to close decompressed output file.");
+    }
+  }
+}
+
 void FileDecompressionSink::consume_step(std::string *id_buffer,
                                          int stream_index,
                                          std::string *read_buffer,

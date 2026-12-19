@@ -364,13 +364,21 @@ auto normalized_path_key(const std::string &path) -> std::string {
 void validate_output_targets(const std::string &archive_path,
                              const std::vector<std::string> &output_paths) {
   std::unordered_set<std::string> seen_outputs;
+  std::vector<std::string> checked_outputs;
   const std::string archive_key = normalized_path_key(archive_path);
   for (const std::string &output_path : output_paths) {
     const std::string output_key = normalized_path_key(output_path);
     if (!seen_outputs.insert(output_key).second) {
       throw std::runtime_error("Output paths must be distinct.");
     }
-    if (output_key == archive_key) {
+    for (const auto &previous : checked_outputs) {
+      if (paths_refer_to_same_file(previous, output_path)) {
+        throw std::runtime_error("Output paths must be distinct.");
+      }
+    }
+    checked_outputs.push_back(output_path);
+    if (output_key == archive_key ||
+        paths_refer_to_same_file(output_path, archive_path)) {
       throw std::runtime_error(
           "Output path must not overwrite the input archive.");
     }

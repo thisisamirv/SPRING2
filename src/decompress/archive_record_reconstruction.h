@@ -113,6 +113,8 @@ public:
                         const std::array<bool, 2> &write_enabled);
   ~FileDecompressionSink() override;
 
+  void close();
+
   void consume_step(std::string *id_buffer, int stream_index,
                     std::string *read_buffer, uint32_t count,
                     const std::string *quality_buffer) override;

@@ -551,6 +551,19 @@ TEST_CASE("gzip size probe rejects truncated members") {
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("sequence lengths reject values beyond uint32 range") {
+  const auto max_length = std::numeric_limits<uint32_t>::max();
+  CHECK(spring::detail::checked_sequence_length(max_length, "FASTQ") ==
+        max_length);
+  if constexpr (sizeof(std::size_t) > sizeof(uint32_t)) {
+    const auto too_long = static_cast<std::size_t>(max_length) + 1;
+    CHECK_THROWS_AS(spring::detail::checked_sequence_length(too_long, "FASTQ"),
+                    std::runtime_error);
+    CHECK_THROWS_AS(spring::detail::checked_sequence_length(too_long, "FASTA"),
+                    std::runtime_error);
+  }
+}
+
 TEST_CASE("pthash temporary file writes and closes report failure") {
   std::ostringstream failed;
   failed.setstate(std::ios::badbit);

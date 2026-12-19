@@ -13,22 +13,159 @@
 #include "workflow_internal.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 namespace spring {
 
 namespace {
+
+class StagedOutputs {
+public:
+  StagedOutputs() = default;
+  StagedOutputs(const StagedOutputs &) = delete;
+  auto operator=(const StagedOutputs &) -> StagedOutputs & = delete;
+  StagedOutputs(StagedOutputs &&) = delete;
+  auto operator=(StagedOutputs &&) -> StagedOutputs & = delete;
+
+  ~StagedOutputs() {
+    for (const auto &entry : entries_) {
+      std::error_code ec;
+      std::filesystem::remove(entry.staged, ec);
+      if (ec) {
+        static_cast<void>(
+            std::fputs("Warning: failed to remove staged output.\n", stderr));
+      }
+      ec.clear();
+      std::filesystem::remove(entry.directory, ec);
+      if (ec) {
+        static_cast<void>(
+            std::fputs("Warning: failed to remove staging directory; it may "
+                       "contain an output backup.\n",
+                       stderr));
+      }
+    }
+  }
+
+  auto add(const std::string &output) -> std::string {
+    namespace fs = std::filesystem;
+    fs::path target = fs::absolute(fs::path(output));
+    std::error_code ec;
+    const auto link_status = fs::symlink_status(target, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory) {
+      throw std::runtime_error("Failed to inspect output path: " + output +
+                               ": " + ec.message());
+    }
+    if (fs::is_symlink(link_status)) {
+      target = fs::canonical(target);
+    }
+    if (fs::exists(target) && !fs::is_regular_file(target)) {
+      throw std::runtime_error("Output path is not a regular file: " + output);
+    }
+
+    static std::atomic<uint64_t> next_id{0};
+    const auto tick =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    fs::path directory;
+    constexpr int kMaxStagingAttempts = 100;
+    for (int attempt = 0; attempt < kMaxStagingAttempts; ++attempt) {
+      directory =
+          target.parent_path() / (".spring2-output-" + std::to_string(tick) +
+                                  "-" + std::to_string(next_id.fetch_add(1)));
+      ec.clear();
+      if (fs::create_directory(directory, ec)) {
+        break;
+      }
+      if (ec) {
+        throw std::runtime_error("Failed to create output staging directory: " +
+                                 ec.message());
+      }
+      directory.clear();
+    }
+    if (directory.empty()) {
+      throw std::runtime_error("Failed to allocate output staging directory.");
+    }
+    Entry entry{
+        .target = std::move(target),
+        .directory = std::move(directory),
+        .staged = {},
+        .backup = {},
+    };
+    entry.staged = entry.directory / fs::path(output).filename();
+    entry.backup = entry.staged;
+    entry.backup += ".spring2-backup";
+    entries_.push_back(std::move(entry));
+    return entries_.back().staged.string();
+  }
+
+  void commit() {
+    namespace fs = std::filesystem;
+    try {
+      for (auto &entry : entries_) {
+        if (fs::exists(entry.target)) {
+          fs::permissions(entry.staged, fs::status(entry.target).permissions());
+          fs::rename(entry.target, entry.backup);
+          entry.backed_up = true;
+        }
+        fs::rename(entry.staged, entry.target);
+        entry.installed = true;
+      }
+    } catch (const fs::filesystem_error &failure) {
+      std::string message = "Failed to install decompressed outputs: ";
+      message += failure.what();
+      for (const auto &entry : std::views::reverse(entries_)) {
+        std::error_code ec;
+        if (entry.installed) {
+          fs::remove(entry.target, ec);
+          if (ec) {
+            message += "; failed to remove output " + entry.target.string() +
+                       ": " + ec.message();
+            continue;
+          }
+        }
+        if (entry.backed_up) {
+          fs::rename(entry.backup, entry.target, ec);
+          if (ec) {
+            message += "; original retained at " + entry.backup.string() +
+                       ": " + ec.message();
+          }
+        }
+      }
+      throw std::runtime_error(message);
+    }
+    for (const auto &entry : entries_) {
+      if (entry.backed_up) {
+        fs::remove(entry.backup);
+      }
+    }
+  }
+
+private:
+  struct Entry {
+    std::filesystem::path target;
+    std::filesystem::path directory;
+    std::filesystem::path staged;
+    std::filesystem::path backup;
+    bool backed_up = false;
+    bool installed = false;
+  };
+  std::vector<Entry> entries_;
+};
 
 auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
                                     const int stream_index) -> bool {
@@ -196,10 +333,13 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
   }
 
   const std::array<bool, 2> write_enabled{true, true};
-  const std::unique_ptr<DecompressionSink> sink =
-      std::make_unique<FileDecompressionSink>(
-          io_config.output_path_1, io_config.output_path_2, cp, num_thr,
-          compression_levels, should_gzip, should_bgzf, write_enabled);
+  StagedOutputs staged;
+  const std::string staged_output_1 = staged.add(io_config.output_path_1);
+  const std::string staged_output_2 =
+      paired_end ? staged.add(io_config.output_path_2) : std::string();
+  const auto sink = std::make_unique<FileDecompressionSink>(
+      staged_output_1, staged_output_2, cp, num_thr, compression_levels,
+      should_gzip, should_bgzf, write_enabled);
 
   execute_archive_decompression_plan(artifact, *sink, cp, decompression_plan,
                                      num_thr);
@@ -209,6 +349,8 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
   verify_decompression_digests(*sink, cp, channels);
+  sink->close();
+  staged.commit();
 
   const auto decompression_end = clock_type::now();
   if (Logger::is_info_enabled()) {
@@ -280,9 +422,12 @@ void materialize_aliased_group_output_from_memory(
       (selected_stream == 0) ? alias_output_path : std::string();
   const std::string output_path_2 =
       (selected_stream == 1) ? alias_output_path : std::string();
-  FileDecompressionSink sink(output_path_1, output_path_2, cp, num_thr,
-                             compression_levels, should_gzip, should_bgzf,
-                             write_enabled);
+  StagedOutputs staged;
+  const std::string staged_output = staged.add(alias_output_path);
+  FileDecompressionSink sink(
+      selected_stream == 0 ? staged_output : output_path_1,
+      selected_stream == 1 ? staged_output : output_path_2, cp, num_thr,
+      compression_levels, should_gzip, should_bgzf, write_enabled);
   require_archive_integrity(artifact.files, alias_output_path,
                             /*warn_if_absent=*/true);
   execute_archive_decompression_plan(artifact, sink, cp, decompression_plan,
@@ -337,6 +482,8 @@ void materialize_aliased_group_output_from_memory(
         "ARCHIVE INTEGRITY CHECK FAILED: Reconstructed data does not match "
         "original digests. The archive may be corrupted.");
   }
+  sink.close();
+  staged.commit();
 }
 
 void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
@@ -438,10 +585,16 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
   }
 
   validate_output_targets(input_paths.at(0), resolved_outputs);
+  StagedOutputs grouped_staged;
+  std::vector<std::string> staged_outputs;
+  staged_outputs.reserve(resolved_outputs.size());
+  for (const auto &output : resolved_outputs) {
+    staged_outputs.push_back(grouped_staged.add(output));
+  }
 
   std::vector<std::string> const read_outputs = {
-      resolved_outputs.at(0),
-      resolved_outputs.at(1),
+      staged_outputs.at(0),
+      staged_outputs.at(1),
   };
   decompress_standard_from_memory(require_member(manifest.read_archive_name),
                                   manifest.read_archive_name, read_outputs,
@@ -456,27 +609,28 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
                                  /*require_digests=*/false);
       materialize_aliased_group_output_from_memory(
           read_member, manifest.read3_alias_source,
-          resolved_outputs.at(next_output++), num_thr, unzip_flag);
+          staged_outputs.at(next_output++), num_thr, unzip_flag);
     } else {
       decompress_standard_from_memory(
           require_member(manifest.read3_archive_name),
-          manifest.read3_archive_name, {resolved_outputs.at(next_output++)},
+          manifest.read3_archive_name, {staged_outputs.at(next_output++)},
           num_thr, unzip_flag);
     }
   }
 
   if (manifest.has_index) {
     std::vector<std::string> index_outputs = {
-        resolved_outputs.at(next_output++),
+        staged_outputs.at(next_output++),
     };
     if (manifest.has_i2) {
-      index_outputs.push_back(resolved_outputs.at(next_output++));
+      index_outputs.push_back(staged_outputs.at(next_output++));
     }
     decompress_standard_from_memory(require_member(manifest.index_archive_name),
                                     manifest.index_archive_name, index_outputs,
                                     num_thr, unzip_flag);
   }
 
+  grouped_staged.commit();
   ProgressBar::SetGlobalInstance(nullptr);
 }
 

@@ -81,6 +81,18 @@ template <typename T> inline bool read_file_value(std::istream &in, T &value) {
       in.read(reinterpret_cast<char *>(&value), sizeof(T)));
 }
 
+inline void merge_position_entries(std::istream &in, std::ostream &out,
+                                   uint64_t base) {
+  uint64_t position = 0;
+  while (read_file_value(in, position)) {
+    position += base;
+    out.write(reinterpret_cast<const char *>(&position), sizeof(position));
+  }
+  if (in.bad() || !in.eof() || in.gcount() != 0) {
+    throw std::runtime_error("encoder_main: failed reading position entries");
+  }
+}
+
 inline bool read_file_record(std::istream &in, std::string &value) {
   uint32_t record_size = 0;
   if (!read_file_value(in, record_size)) {
@@ -1310,11 +1322,21 @@ encoder_main(const reorder_encoder_artifact &reorder_artifact,
       const std::string tdir = spill + "/threads/" + std::to_string(tid) + "/";
       // Positions: read thread-local values, add base offset, write.
       {
-        std::ifstream in(tdir + "position_entries.bin", std::ios::binary);
-        uint64_t pos;
-        while (detail::read_file_value(in, pos)) {
-          pos += thread_base;
-          pos_out.write(reinterpret_cast<const char *>(&pos), sizeof(uint64_t));
+        const std::string path = tdir + "position_entries.bin";
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(path, ec);
+        if (ec) {
+          throw std::runtime_error(
+              "encoder_main: failed stating merge input '" + path +
+              "': " + ec.message());
+        }
+        if (exists) {
+          std::ifstream in(path, std::ios::binary);
+          if (!in) {
+            throw std::runtime_error(
+                "encoder_main: failed opening merge input '" + path + "'");
+          }
+          detail::merge_position_entries(in, pos_out, thread_base);
         }
       }
       require_merge_ok(pos_out, "position_entries.bin");

@@ -1,6 +1,8 @@
 // Merged archive / compat / grouped integration tests.
+#include "common/bundle_manifest.h"
 #include "common/fs_utils.h"
 #include "common/io_utils.h"
+#include "common/params.h"
 #include "common/progress.h"
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
@@ -8,6 +10,7 @@
 #include "workflow/archive_preview.h"
 #include "workflow/workflow_api.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -18,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -51,6 +55,57 @@ using spring::SpringReader;
 namespace {
 
 constexpr int kIntegrityRecords = 100;
+
+void corrupt_sequence_digest(
+    std::unordered_map<std::string, std::string> &members) {
+  REQUIRE(members.contains("cp.bin"));
+  spring::compression_params cp{};
+  std::istringstream cp_input(members.at("cp.bin"), std::ios::binary);
+  spring::read_compression_params(cp_input, cp);
+  REQUIRE(cp.read_info.digests_present);
+  cp.read_info.sequence_crc[0] ^= 1U;
+  std::ostringstream cp_output(std::ios::binary);
+  spring::write_compression_params(cp_output, cp);
+  members.at("cp.bin") = cp_output.str();
+  members.erase("integrity.meta");
+}
+
+auto memory_tar_sources(
+    const std::unordered_map<std::string, std::string> &members)
+    -> std::vector<spring::tar_archive_source> {
+  std::vector<spring::tar_archive_source> sources;
+  sources.reserve(members.size());
+  for (const auto &[name, contents] : members) {
+    sources.push_back({
+        .archive_path = name,
+        .disk_path = {},
+        .contents = contents,
+        .from_memory = true,
+    });
+  }
+  return sources;
+}
+
+void check_successful_replacement(const std::string &archive,
+                                  const std::array<std::string, 4> &paths) {
+  const auto &out1 = paths.at(0);
+  const auto &out2 = paths.at(1);
+  REQUIRE(fs::remove(out2));
+  {
+    std::ofstream second(out2, std::ios::binary);
+    second << "second sentinel";
+  }
+  CHECK_NOTHROW(decompress({archive}, {out1, out2}, 1));
+  check_bytes_equal(read_file_binary(out1), read_file_binary(paths.at(2)),
+                    "replacement R1");
+  check_bytes_equal(read_file_binary(out2), read_file_binary(paths.at(3)),
+                    "replacement R2");
+  for (const auto &entry :
+       fs::directory_iterator(fs::path(out1).parent_path())) {
+    CHECK_FALSE(
+        entry.path().filename().string().starts_with(".spring2-output-"));
+  }
+}
 
 TEST_CASE("Archive Integrity Verification Test") {
   const std::string test_dir = "integrity_test_tmp";
@@ -106,6 +161,98 @@ TEST_CASE("Archive Integrity Verification Test") {
   }
   CHECK(audit_detected_corruption);
 
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Failed decompression preserves existing output files") {
+  const std::string test_dir = "decompression_output_safety_test_tmp";
+  fs::create_directories(test_dir);
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string archive = test_dir + "/paired.sp";
+  const std::string corrupted = test_dir + "/corrupted.sp";
+  const std::string out1 = test_dir + "/output_R1.fastq";
+  const std::string out2 = test_dir + "/output_R2.fastq";
+  create_custom_paired_fastqs(r1, r2, kIntegrityRecords, false, false, false,
+                              false);
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+             q(archive) + " -t 1");
+
+  auto members = spring::read_all_files_from_tar_memory(archive);
+  corrupt_sequence_digest(members);
+  spring::create_tar_archive_from_sources(corrupted,
+                                          memory_tar_sources(members));
+
+  {
+    std::ofstream first(out1, std::ios::binary);
+    first << "first sentinel";
+    std::ofstream second(out2, std::ios::binary);
+    second << "second sentinel";
+  }
+  CHECK_THROWS_AS(decompress({corrupted}, {out1, out2}, 1), std::runtime_error);
+  CHECK(read_file_binary(out1) == "first sentinel");
+  CHECK(read_file_binary(out2) == "second sentinel");
+
+  fs::remove(out1);
+  fs::remove(out2);
+  CHECK_THROWS_AS(decompress({corrupted}, {out1, out2}, 1), std::runtime_error);
+  CHECK_FALSE(fs::exists(out1));
+  CHECK_FALSE(fs::exists(out2));
+
+  {
+    std::ofstream first(out1, std::ios::binary);
+    first << "first sentinel";
+  }
+  fs::create_directory(out2);
+  CHECK_THROWS_AS(decompress({archive}, {out1, out2}, 1), std::runtime_error);
+  CHECK(read_file_binary(out1) == "first sentinel");
+  CHECK(fs::is_directory(out2));
+  check_successful_replacement(archive, {out1, out2, r1, r2});
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Grouped decompression preserves all outputs on later failure") {
+  const std::string test_dir = "grouped_output_safety_test_tmp";
+  fs::create_directories(test_dir);
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string i1 = test_dir + "/input_I1.fastq";
+  const std::string archive = test_dir + "/grouped.sp";
+  const std::string corrupted = test_dir + "/corrupted.sp";
+  const std::array<std::string, 3> outputs{
+      test_dir + "/out_R1.fastq",
+      test_dir + "/out_R2.fastq",
+      test_dir + "/out_I1.fastq",
+  };
+  create_custom_paired_fastqs(r1, r2, kIntegrityRecords, false, false, false,
+                              false);
+  create_dummy_fastq(i1, kIntegrityRecords);
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
+             q(i1) + " -o " + q(archive) + " -t 1");
+  auto outer = spring::read_all_files_from_tar_memory(archive);
+  REQUIRE(outer.contains("bundle.meta"));
+  const auto manifest =
+      spring::read_bundle_manifest_from_string(outer.at("bundle.meta"));
+  REQUIRE(manifest.has_index);
+  REQUIRE(outer.contains(manifest.index_archive_name));
+  auto index_members = spring::read_all_files_from_tar_bytes(
+      outer.at(manifest.index_archive_name));
+  corrupt_sequence_digest(index_members);
+  outer.at(manifest.index_archive_name) =
+      spring::create_tar_archive_from_sources_bytes(
+          memory_tar_sources(index_members));
+  outer.erase("integrity.meta");
+  spring::create_tar_archive_from_sources(corrupted, memory_tar_sources(outer));
+  for (const auto &output : outputs) {
+    std::ofstream file(output, std::ios::binary);
+    file << "sentinel";
+  }
+  CHECK_THROWS_AS(
+      decompress({corrupted}, {outputs.at(0), outputs.at(1), outputs.at(2)}, 1),
+      std::runtime_error);
+  for (const auto &output : outputs) {
+    CHECK(read_file_binary(output) == "sentinel");
+  }
   fs::remove_all(test_dir);
 }
 

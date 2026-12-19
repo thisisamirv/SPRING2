@@ -15,6 +15,10 @@
 
 namespace spring {
 
+namespace detail {
+uint32_t checked_sequence_length(std::size_t length, std::string_view format);
+}
+
 // Gzip stream wrappers.
 class gzip_istreambuf : public std::streambuf {
 public:

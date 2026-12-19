@@ -86,6 +86,10 @@ Decompression checks two layers:
 Quality binning is lossy, so quality digests are not stored or checked for `-q ill_bin` / `-q binary` archives; sequence and id checks still run. Archives that strip order skip record digest verification entirely.
 
 If a compared digest mismatches, decompression aborts with an integrity error.
+Outputs are staged alongside their destinations and installed only after
+successful reconstruction and verification, preserving existing files if either
+step fails. Staging requires free space on the output filesystem; existing
+output targets must be regular files or symlinks to regular files.
 
 Use `-a` / `--audit` with decompress to run a full in-memory archive audit before any outputs are written:
 

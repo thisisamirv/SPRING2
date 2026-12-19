@@ -41,6 +41,15 @@
 
 namespace spring {
 
+auto detail::checked_sequence_length(std::size_t length,
+                                     std::string_view format) -> uint32_t {
+  if (length > std::numeric_limits<uint32_t>::max()) {
+    throw std::runtime_error(std::string(format) +
+                             " sequence exceeds supported length.");
+  }
+  return static_cast<uint32_t>(length);
+}
+
 namespace {
 
 const char *const kInvalidFastqError =
@@ -457,11 +466,8 @@ auto read_fasta_sequence(std::istream &input, std::string &sequence,
     update_record_crc(*digests.sequence, sequence);
   }
   if (read_lengths != nullptr) {
-    if (sequence.size() > std::numeric_limits<uint32_t>::max()) {
-      throw std::runtime_error("FASTA sequence exceeds supported length.");
-    }
     nth(read_lengths, num_reads, record_index) =
-        static_cast<uint32_t>(sequence.size());
+        detail::checked_sequence_length(sequence.size(), "FASTA");
   }
   if (read_contains_n != nullptr) {
     nth(read_contains_n, num_reads, record_index) =
@@ -484,12 +490,13 @@ auto read_fastq_record(std::istream &input, std::string &sequence,
   }
   note_crlf(saw_crlf, sequence);
   remove_CR_from_end(sequence);
+  const uint32_t sequence_length =
+      detail::checked_sequence_length(sequence.size(), "FASTQ");
   if (digests.sequence != nullptr) {
     update_record_crc(*digests.sequence, sequence);
   }
   if (read_lengths != nullptr) {
-    nth(read_lengths, num_reads, record_index) =
-        static_cast<uint32_t>(sequence.size());
+    nth(read_lengths, num_reads, record_index) = sequence_length;
   }
   if (read_contains_n != nullptr) {
     nth(read_contains_n, num_reads, record_index) =

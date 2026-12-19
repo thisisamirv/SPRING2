@@ -44,6 +44,9 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Fixed
 
+- Stage decompressed outputs until reconstruction and integrity verification succeed, preserving existing files on failures.
+- Reject truncated position records when merging disk-backed encoder streams.
+- Reject FASTQ sequences whose lengths exceed the supported 32-bit range.
 - Fixed a crash when a reorder chunk has no reads long enough for a dictionary window.
 - Hardened libbsc against malformed stored blocks, compressed-block tables, index trailers, and truncated QLFC streams.
 - Fixed pthash external-memory builds to report temporary-file write and close failures.
