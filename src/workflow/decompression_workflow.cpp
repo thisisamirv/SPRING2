@@ -101,8 +101,8 @@ public:
       throw std::runtime_error("Failed to allocate output staging directory.");
     }
     Entry entry{
-        .target = std::move(target),
-        .directory = std::move(directory),
+        .target = target,
+        .directory = directory,
         .staged = {},
         .backup = {},
     };

@@ -87,14 +87,15 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
 }
 
 TEST_CASE("dictionary without eligible reads rejects lookups") {
-  std::array<std::bitset<64>, 2> reads{};
-  std::array<uint16_t, 2> lengths{8, 15};
+  constexpr uint32_t kReadCount = 2;
+  std::array<std::bitset<64>, kReadCount> reads{};
+  std::array<uint16_t, kReadCount> lengths{8, 15};
   spring::bbhashdict dictionary;
   dictionary.start = 0;
   dictionary.end = 15;
   const std::array<char, 2> depleted{};
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
-                              reads.size(), 2, depleted.data(), reads.size());
+                              kReadCount, 2, depleted.data(), kReadCount);
   CHECK(dictionary.numkeys == 0);
   CHECK(dictionary.dict_numreads == 0);
   CHECK(dictionary.lookup(42) == 0);
