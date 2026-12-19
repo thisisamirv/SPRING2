@@ -24,6 +24,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Changed
 
+- Grow and reuse preprocessing input buffers as records arrive instead of allocating a full thread-sized step for small inputs, without changing archive block boundaries.
 - Compile the shared application core once for the executable and test targets.
 - Restored Release optimization for ClangCL x86/x64 and MSVC ARM64 application code and libdeflate while retaining the targeted libbsc, libsais, and zlib workarounds.
 - Parallelized ordered short-read ID and quality compression across spare workers for partially filled multi-block preprocessing steps.

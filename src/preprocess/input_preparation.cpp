@@ -551,6 +551,27 @@ struct stream_step_data {
   std::vector<uint8_t> step_atac_adapter_info;
 };
 
+auto grow_input_buffers(const prep_state &state, std::size_t required) -> void {
+  auto &reads = *state.read_array;
+  if (reads.size() >= required) {
+    return;
+  }
+  const auto max_size = static_cast<std::size_t>(*state.num_reads_per_step);
+  const auto doubled =
+      reads.size() > max_size / 2 ? max_size : reads.size() * 2;
+  const auto new_size = std::max(required, doubled);
+  reads.resize(new_size);
+  state.id_array_1->resize(new_size);
+  if (state.cp->encoding.paired_end) {
+    state.id_array_2->resize(new_size);
+  }
+  if (!*state.fasta_input) {
+    state.quality_array->resize(new_size);
+  }
+  state.read_contains_N_array->resize(new_size);
+  state.read_lengths_array->resize(new_size);
+}
+
 auto load_stream_block(const prep_state &state, int stream_index,
                        stream_step_data &step) -> void {
   auto &cp = *state.cp;
@@ -566,9 +587,6 @@ auto load_stream_block(const prep_state &state, int stream_index,
   auto &read_contains_N_array = *state.read_contains_N_array;
   auto &read_lengths_array = *state.read_lengths_array;
 
-  step.id_array = (stream_index == 0) ? id_array_1.data() : id_array_2.data();
-  uint8_t *contains_n_output =
-      cp.encoding.long_flag ? nullptr : read_contains_N_array.data();
   const bool quality_binning =
       cp.quality.ill_bin_flag || cp.quality.bin_thr_flag;
   uint32_t *quality_crc_output =
@@ -582,22 +600,44 @@ auto load_stream_block(const prep_state &state, int stream_index,
                                 : nullptr;
   uint32_t *sequence_crc_output = &c_at(std::span(cp.read_info.sequence_crc),
                                         static_cast<std::size_t>(stream_index));
-  bool block_saw_crlf = false;
-  FastaLineSegments *fasta_segments_out =
-      (fasta_input && cp.encoding.preserve_order) ? &step.fasta_line_segments
-                                                  : nullptr;
-  step.reads_in_step = read_fastq_block(
-      input_streams.at(stream_index), step.id_array, read_array.data(),
-      quality_array.empty() ? nullptr : quality_array.data(),
-      static_cast<uint32_t>(num_reads_per_step), fasta_input,
-      read_lengths_array.data(), contains_n_output, sequence_crc_output,
-      quality_crc_output, id_crc_output, cp.encoding.preserve_quality,
-      &block_saw_crlf, fasta_segments_out);
-  if (fasta_segments_out != nullptr) {
-    step.fasta_line_segments.resize(step.reads_in_step);
+  // Grow within the logical step so archive blocks and mate IDs stay aligned.
+  constexpr uint32_t kReadBatchSize = 4096;
+  while (step.reads_in_step < num_reads_per_step) {
+    const auto batch_size = static_cast<uint32_t>(std::min<uint64_t>(
+        kReadBatchSize, num_reads_per_step - step.reads_in_step));
+    const auto offset = static_cast<std::size_t>(step.reads_in_step);
+    grow_input_buffers(state, offset + batch_size);
+    auto &ids = (stream_index == 0) ? id_array_1 : id_array_2;
+    bool batch_saw_crlf = false;
+    FastaLineSegments batch_segments;
+    FastaLineSegments *segments_out =
+        (fasta_input && cp.encoding.preserve_order) ? &batch_segments : nullptr;
+    const uint32_t batch_reads = read_fastq_block(
+        input_streams.at(stream_index), std::span(ids).subspan(offset).data(),
+        std::span(read_array).subspan(offset).data(),
+        fasta_input ? nullptr : std::span(quality_array).subspan(offset).data(),
+        batch_size, fasta_input,
+        std::span(read_lengths_array).subspan(offset).data(),
+        cp.encoding.long_flag
+            ? nullptr
+            : std::span(read_contains_N_array).subspan(offset).data(),
+        sequence_crc_output, quality_crc_output, id_crc_output,
+        cp.encoding.preserve_quality, &batch_saw_crlf, segments_out);
+    if (segments_out != nullptr) {
+      batch_segments.resize(batch_reads);
+      step.fasta_line_segments.insert(
+          step.fasta_line_segments.end(),
+          std::make_move_iterator(batch_segments.begin()),
+          std::make_move_iterator(batch_segments.end()));
+    }
+    observed_summary.use_crlf_by_stream.at(stream_index) =
+        observed_summary.use_crlf_by_stream.at(stream_index) || batch_saw_crlf;
+    step.reads_in_step += batch_reads;
+    if (batch_reads < batch_size) {
+      break;
+    }
   }
-  observed_summary.use_crlf_by_stream.at(stream_index) =
-      observed_summary.use_crlf_by_stream.at(stream_index) || block_saw_crlf;
+  step.id_array = (stream_index == 0) ? id_array_1.data() : id_array_2.data();
   observed_summary.sampled_fragments += step.reads_in_step;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
     if (!observed_summary.contains_non_acgtn_symbols &&
@@ -834,7 +874,6 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
   auto &index_id_strip_i1_seqs = *state.index_id_strip_i1_seqs;
   auto &deferred_stream0_id_reads_in_step =
       *state.deferred_stream0_id_reads_in_step;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
   auto &read_array = *state.read_array;
   auto &id_array_1 = *state.id_array_1;
   if (!maybe_strip_grouped_index_id_suffix || step.reads_in_step == 0) {
@@ -855,8 +894,7 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
   const std::span<std::string> strip_id_span =
       (stream_index == 1)
           ? std::span<std::string>(id_array_1)
-          : std::span<std::string>(
-                step.id_array, static_cast<std::size_t>(num_reads_per_step));
+          : std::span<std::string>(step.id_array, step.reads_in_step);
   const std::vector<std::string> *i1_seqs =
       (stream_index == 1) ? &index_id_strip_i1_seqs : nullptr;
   if (stream_index == 1 &&
@@ -1081,7 +1119,6 @@ auto archive_ordered_blocks(
   const auto &deferred_stream0_id_reads_in_step =
       *state.deferred_stream0_id_reads_in_step;
   const auto &num_reads_per_block = *state.num_reads_per_block;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
   auto &read_array = *state.read_array;
   auto &id_array_1 = *state.id_array_1;
   auto &quality_array = *state.quality_array;
@@ -1104,8 +1141,7 @@ auto archive_ordered_blocks(
               .string(),
           compress_id_block_bytes(
               thread_block_data(
-                  std::span<std::string>(
-                      id_array, static_cast<std::size_t>(num_reads_per_step)),
+                  std::span<std::string>(id_array, env.reads_in_step),
                   thread_id, num_reads_per_block),
               thread_read_count));
     }
@@ -1179,7 +1215,6 @@ auto archive_long_blocks(
   const auto &cp = *state.cp;
   const auto &paths = *state.paths;
   const auto &num_reads_per_block = *state.num_reads_per_block;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
   auto &read_array = *state.read_array;
   auto &quality_array = *state.quality_array;
   auto &read_lengths_array = *state.read_lengths_array;
@@ -1209,9 +1244,8 @@ auto archive_long_blocks(
             .string(),
         compress_id_block_bytes(
             thread_block_data(
-                std::span<std::string>(
-                    id_array, static_cast<std::size_t>(num_reads_per_step)),
-                thread_id, num_reads_per_block),
+                std::span<std::string>(id_array, env.reads_in_step), thread_id,
+                num_reads_per_block),
             thread_read_count));
   }
   if (cp.encoding.preserve_quality) {
@@ -1462,7 +1496,6 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   auto &num_reads = *state.num_reads;
   auto &num_reads_clean = *state.num_reads_clean;
   auto &num_reads_per_block = *state.num_reads_per_block;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
   auto &read_array = *state.read_array;
   auto &quality_array = *state.quality_array;
   auto &read_contains_N_array = *state.read_contains_N_array;
@@ -1568,9 +1601,7 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
 
     for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
       id_chunk.append(
-          at(std::span<std::string>(
-                 id_array, static_cast<std::size_t>(num_reads_per_step)),
-             read_index));
+          at(std::span<std::string>(id_array, reads_in_step), read_index));
       id_chunk.push_back('\n');
     }
     output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
@@ -2026,20 +2057,16 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
 
   uint64_t num_reads_per_step = static_cast<uint64_t>(cp.encoding.num_thr) *
                                 static_cast<uint64_t>(num_reads_per_block);
-  std::vector<std::string> read_array(num_reads_per_step);
-  std::vector<std::string> id_array_1(num_reads_per_step);
+  if (num_reads_per_step == 0 ||
+      num_reads_per_step > std::numeric_limits<uint32_t>::max()) {
+    throw std::runtime_error("Invalid number of reads per preprocessing step.");
+  }
+  std::vector<std::string> read_array;
+  std::vector<std::string> id_array_1;
   std::vector<std::string> id_array_2;
-  if (cp.encoding.paired_end) {
-    id_array_2.resize(num_reads_per_step);
-  }
-
   std::vector<std::string> quality_array;
-  if (!fasta_input) {
-    quality_array.resize(num_reads_per_step);
-  }
-
-  std::vector<uint8_t> read_contains_N_array(num_reads_per_step, 0);
-  std::vector<uint32_t> read_lengths_array(num_reads_per_step);
+  std::vector<uint8_t> read_contains_N_array;
+  std::vector<uint32_t> read_lengths_array;
   std::vector<uint8_t> paired_id_match_array(
       static_cast<size_t>(cp.encoding.num_thr), 0);
 

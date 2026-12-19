@@ -223,60 +223,47 @@ auto make_test_params() -> compression_params {
   return cp;
 }
 
-TEST_CASE("Split-block parallel preprocessing matches serial output") {
-  const std::filesystem::path test_dir = make_test_directory();
-  const std::filesystem::path mate1 = test_dir / "mate1.fastq.gz";
-  const std::filesystem::path mate2 = test_dir / "mate2.fastq.gz";
+constexpr int kInputBatchSize = 4096;
+constexpr int kGrowthTestBlockSize = 3072;
+
+struct paired_preprocess_case {
   int read_count = 3;
   int thread_count = 2;
+  int block_size = 4;
   bool bin_quality = false;
   bool mismatch_last_id = false;
   bool grouped_index_id = false;
-  SUBCASE("partial block") {}
-  SUBCASE("full block with quality binning") {
-    read_count = 4;
-    bin_quality = true;
-  }
-  SUBCASE("partial block with mismatched mate IDs and extra worker") {
-    thread_count = 3;
-    mismatch_last_id = true;
-  }
-  SUBCASE("two full blocks with two spare workers") {
-    read_count = 8;
-    thread_count = 4;
-  }
-  SUBCASE("partial third block with one spare worker and quality binning") {
-    read_count = 9;
-    thread_count = 4;
-    bin_quality = true;
-    mismatch_last_id = true;
-  }
-  SUBCASE("partial final step after a full step") {
-    read_count = 23;
-    thread_count = 4;
-    bin_quality = true;
-    mismatch_last_id = true;
-  }
-  SUBCASE("deferred paired index IDs across split blocks") {
-    read_count = 7;
-    thread_count = 4;
-    grouped_index_id = true;
-  }
-  write_gzip_fastq(mate1, read_count, false, grouped_index_id);
-  write_gzip_fastq(mate2, read_count, mismatch_last_id, grouped_index_id);
+};
+
+auto check_paired_digests(const compression_params &serial,
+                          const compression_params &parallel) -> void {
+  CHECK(std::ranges::equal(parallel.read_info.sequence_crc,
+                           serial.read_info.sequence_crc));
+  CHECK(std::ranges::equal(parallel.read_info.quality_crc,
+                           serial.read_info.quality_crc));
+  CHECK(std::ranges::equal(parallel.read_info.id_crc, serial.read_info.id_crc));
+}
+
+auto check_paired_preprocessing(const paired_preprocess_case &test) -> void {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path mate1 = test_dir / "mate1.fastq.gz";
+  const std::filesystem::path mate2 = test_dir / "mate2.fastq.gz";
+  write_gzip_fastq(mate1, test.read_count, false, test.grouped_index_id);
+  write_gzip_fastq(mate2, test.read_count, test.mismatch_last_id,
+                   test.grouped_index_id);
   {
     const scoped_current_path cwd_guard(test_dir);
     compression_params serial_cp = make_test_params();
     serial_cp.encoding.paired_end = true;
     serial_cp.encoding.preserve_order = true;
-    serial_cp.encoding.num_reads_per_block = 4;
-    serial_cp.quality.ill_bin_flag = bin_quality;
-    if (grouped_index_id) {
+    serial_cp.encoding.num_reads_per_block = test.block_size;
+    serial_cp.quality.ill_bin_flag = test.bin_quality;
+    if (test.grouped_index_id) {
       serial_cp.read_info.assay = "sc-rna";
       serial_cp.read_info.note = "index-group";
     }
     compression_params parallel_cp = serial_cp;
-    parallel_cp.encoding.num_thr = thread_count;
+    parallel_cp.encoding.num_thr = test.thread_count;
     const auto serial =
         preprocess(mate1.string(), mate2.string(), serial_cp, false);
     const auto parallel =
@@ -288,13 +275,171 @@ TEST_CASE("Split-block parallel preprocessing matches serial output") {
           serial.reorder_inputs.n_read_bytes);
     CHECK(parallel_cp.read_info.paired_id_match ==
           serial_cp.read_info.paired_id_match);
-    CHECK(parallel_cp.read_info.paired_id_match == !mismatch_last_id);
+    CHECK(parallel_cp.read_info.paired_id_match == !test.mismatch_last_id);
     CHECK(parallel_cp.read_info.paired_id_code ==
           serial_cp.read_info.paired_id_code);
+    check_paired_digests(serial_cp, parallel_cp);
     CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
           serial_cp.encoding.index_id_suffix_reconstructed);
     CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
-          grouped_index_id);
+          test.grouped_index_id);
+  }
+  std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("Split-block parallel preprocessing matches serial output") {
+  paired_preprocess_case test;
+  SUBCASE("partial block") {}
+  SUBCASE("full block with quality binning") {
+    test.read_count = 4;
+    test.bin_quality = true;
+  }
+  SUBCASE("partial block with mismatched mate IDs and extra worker") {
+    test.thread_count = 3;
+    test.mismatch_last_id = true;
+  }
+  SUBCASE("two full blocks with two spare workers") {
+    test.read_count = 8;
+    test.thread_count = 4;
+  }
+  SUBCASE("partial third block with one spare worker and quality binning") {
+    test.read_count = 9;
+    test.thread_count = 4;
+    test.bin_quality = true;
+    test.mismatch_last_id = true;
+  }
+  SUBCASE("partial final step after a full step") {
+    test.read_count = 23;
+    test.thread_count = 4;
+    test.bin_quality = true;
+    test.mismatch_last_id = true;
+  }
+  SUBCASE("deferred paired index IDs across split blocks") {
+    test.read_count = 7;
+    test.thread_count = 4;
+    test.grouped_index_id = true;
+  }
+  check_paired_preprocessing(test);
+}
+
+TEST_CASE("Paired preprocessing preserves input growth boundaries") {
+  paired_preprocess_case test;
+  test.thread_count = 4;
+  test.block_size = kGrowthTestBlockSize;
+  SUBCASE("EOF immediately before a growth boundary") {
+    test.read_count = kInputBatchSize - 1;
+  }
+  SUBCASE("EOF on a growth boundary") { test.read_count = kInputBatchSize; }
+  SUBCASE("EOF immediately after a growth boundary") {
+    test.read_count = kInputBatchSize + 1;
+    test.mismatch_last_id = true;
+  }
+  SUBCASE("multiple grown steps with deferred paired index IDs") {
+    test.read_count = (3 * kInputBatchSize) + 1;
+    test.grouped_index_id = true;
+  }
+  check_paired_preprocessing(test);
+}
+
+TEST_CASE("Grown FASTA input preserves wrapped layouts") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path input = test_dir / "reads.fasta";
+  {
+    std::ofstream output(input, std::ios::binary);
+    REQUIRE(output.is_open());
+    for (int i = 0; i < (2 * kInputBatchSize) + 1; ++i) {
+      output << ">read_" << i << "\r\nACGT\r\n\r\nACGT\r\n";
+    }
+    REQUIRE(output.good());
+  }
+  bool long_mode = false;
+  SUBCASE("short mode") {}
+  SUBCASE("long mode") { long_mode = true; }
+  {
+    const scoped_current_path cwd_guard(test_dir);
+    compression_params serial_cp = make_test_params();
+    serial_cp.encoding.preserve_order = true;
+    serial_cp.encoding.preserve_quality = false;
+    serial_cp.encoding.fasta_mode = true;
+    serial_cp.encoding.long_flag = long_mode;
+    serial_cp.encoding.num_reads_per_block = kGrowthTestBlockSize;
+    serial_cp.encoding.num_reads_per_block_long = kGrowthTestBlockSize;
+    compression_params parallel_cp = serial_cp;
+    parallel_cp.encoding.num_thr = 4;
+    const auto serial = preprocess(input.string(), "", serial_cp, true);
+    const auto parallel = preprocess(input.string(), "", parallel_cp, true);
+    CHECK(parallel.archive_members == serial.archive_members);
+    CHECK(parallel.reorder_inputs.clean_read_streams ==
+          serial.reorder_inputs.clean_read_streams);
+    CHECK(std::ranges::equal(parallel_cp.read_info.sequence_crc,
+                             serial_cp.read_info.sequence_crc));
+  }
+  std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("Grown paired input rejects unequal read counts") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path mate1 = test_dir / "mate1.fastq.gz";
+  const std::filesystem::path mate2 = test_dir / "mate2.fastq.gz";
+  int first_count = kInputBatchSize - 1;
+  int second_count = (2 * kInputBatchSize) + 1;
+  SUBCASE("second mate is longer") {}
+  SUBCASE("first mate is longer") { std::swap(first_count, second_count); }
+  write_gzip_fastq(mate1, first_count);
+  write_gzip_fastq(mate2, second_count);
+  {
+    const scoped_current_path cwd_guard(test_dir);
+    compression_params cp = make_test_params();
+    cp.encoding.paired_end = true;
+    cp.encoding.preserve_order = true;
+    cp.encoding.num_thr = 4;
+    cp.encoding.num_reads_per_block = kGrowthTestBlockSize;
+    CHECK_THROWS_WITH(preprocess(mate1.string(), mate2.string(), cp, false),
+                      "Number of reads in paired files do not match.");
+  }
+  std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("Empty input is rejected with lazy preprocessing buffers") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path input = test_dir / "empty.fastq.gz";
+  write_gzip_fastq(input, 0);
+  bool paired = false;
+  SUBCASE("single") {}
+  SUBCASE("paired") { paired = true; }
+  {
+    const scoped_current_path cwd_guard(test_dir);
+    compression_params cp = make_test_params();
+    cp.encoding.paired_end = paired;
+    cp.encoding.preserve_order = true;
+    cp.encoding.num_thr = 4;
+    cp.encoding.num_reads_per_block = kGrowthTestBlockSize;
+    CHECK_THROWS_WITH(
+        preprocess(input.string(), paired ? input.string() : "", cp, false),
+        "No reads found.");
+  }
+  std::filesystem::remove_all(test_dir);
+}
+
+TEST_CASE("Invalid quality after an input growth boundary is rejected") {
+  const std::filesystem::path test_dir = make_test_directory();
+  const std::filesystem::path input = test_dir / "invalid.fastq";
+  {
+    std::ofstream output(input, std::ios::binary);
+    REQUIRE(output.is_open());
+    for (int i = 0; i < kInputBatchSize; ++i) {
+      output << "@read_" << i << "\nACGT\n+\nIIII\n";
+    }
+    output << "@invalid\nACGT\n+\nIII\n";
+    REQUIRE(output.good());
+  }
+  {
+    const scoped_current_path cwd_guard(test_dir);
+    compression_params cp = make_test_params();
+    cp.encoding.num_thr = 4;
+    cp.encoding.num_reads_per_block = kGrowthTestBlockSize;
+    CHECK_THROWS_WITH(preprocess(input.string(), "", cp, false),
+                      "Read length does not match quality length.");
   }
   std::filesystem::remove_all(test_dir);
 }
