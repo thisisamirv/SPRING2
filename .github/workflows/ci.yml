@@ -114,6 +114,14 @@ jobs:
             build_dir: out/build-windows-clangcl
             windows_toolchain: clangcl
 
+          - os: windows-latest
+            name: Windows x86 ClangCL
+            cc: clang-cl
+            cxx: clang-cl
+            build_dir: out/build-windows-x86-clangcl
+            windows_toolchain: clangcl
+            target_arch: x86
+
           - os: windows-11-arm
             name: Windows ARM64 MSVC
             cc: cl
@@ -579,17 +587,21 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $buildType = 'Release'
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
+          if ($arch -eq 'x86') {
+            $compilerArgs += ' -DCMAKE_C_COMPILER_TARGET=i686-pc-windows-msvc -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc'
+          }
           $nasmArgs = ''
           if ($env:SPRING_WINDOWS_NASM) {
             $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
             $nasmArgs = " -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
           }
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs -DSPRING_BUILD_TESTS=ON"
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs -DSPRING_BUILD_TESTS=ON"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -599,17 +611,21 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
+          if ($arch -eq 'x86') {
+            $compilerArgs += ' -DCMAKE_C_COMPILER_TARGET=i686-pc-windows-msvc -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc'
+          }
           $configs = @(
             @{ Name = 'debug'; Generator = 'Ninja'; Extra = '-DCMAKE_BUILD_TYPE=Debug' },
             @{ Name = 'multi'; Generator = 'Ninja Multi-Config'; Extra = '' }
           )
           foreach ($config in $configs) {
             $buildDir = Join-Path $env:RUNNER_TEMP ("spring2-" + $config.Name)
-            $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B `"$buildDir`" -G `"$($config.Generator)`" -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$compilerArgs $($config.Extra) -DSPRING_BUILD_TESTS=OFF -DSPRING_WRITE_CLANGD=OFF"
+            $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B `"$buildDir`" -G `"$($config.Generator)`" -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$compilerArgs $($config.Extra) -DSPRING_BUILD_TESTS=OFF -DSPRING_WRITE_CLANGD=OFF"
             cmd /c $configureCommand
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -661,8 +677,9 @@ jobs:
             }
           }
           $vsDevCmd = $env:SPRING_VSDEVCMD
-          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
-          $buildCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && cmake --build ${{ matrix.build_dir }} --parallel"
+          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+          $buildCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && cmake --build ${{ matrix.build_dir }} --parallel"
           cmd /c $buildCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -685,8 +702,9 @@ jobs:
         # full job budget.
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
-          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
-          $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$arch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose --timeout 3600"
+          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+          $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose --timeout 3600"
           cmd /c $testCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -710,7 +728,7 @@ jobs:
           python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
 
       - name: Run clang-tidy on Windows
-        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc'
+        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc' && matrix.target_arch != 'x86'
         shell: powershell
         run: |
           if ('${{ matrix.windows_toolchain }}' -eq 'msys2-clang') {
@@ -738,7 +756,7 @@ jobs:
           python3 tools/dev/lint/cppcheck.py
 
       - name: Run cppcheck on Windows
-        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64'
+        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.target_arch != 'x86'
         shell: powershell
         run: |
           # Search the MSYS2 root detected during setup (saved to SPRING_MSYS2_ROOT),

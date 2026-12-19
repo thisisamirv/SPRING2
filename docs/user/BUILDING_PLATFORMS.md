@@ -107,8 +107,10 @@ cmake --build out/build-clangcl --config Release --parallel
 cmake --install out/build-clangcl --config Release --prefix out
 ```
 
-ClangCL x64 Release builds optimize application code. The bundled libbsc and
-zlib retain their targeted optimization workarounds.
+For 32-bit x86, use `-A Win32` instead of `-A x64`.
+ClangCL x86/x64 and MSVC ARM64 Release builds optimize application code. The
+bundled libbsc, libsais, and zlib retain their targeted optimization
+workarounds.
 
 ## Notes
 

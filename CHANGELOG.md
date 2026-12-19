@@ -24,7 +24,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Changed
 
-- Restored Release optimization for ClangCL x64 application code and libdeflate while retaining the existing libbsc and zlib workarounds.
+- Restored Release optimization for ClangCL x86/x64 and MSVC ARM64 application code and libdeflate while retaining the targeted libbsc, libsais, and zlib workarounds.
 - Parallelized ordered short-read ID and quality compression across spare workers for partially filled multi-block preprocessing steps.
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
 - Application parallelism now uses a `std::jthread` work-queue `parallel_for` (`src/common/thread_pool.*`); vendored libbsc/libsais use serial implementations. Removed obsolete runtime configuration, compatibility aliases, and sanitizer suppressions.
