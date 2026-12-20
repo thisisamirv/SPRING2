@@ -1,6 +1,10 @@
 // Merged smoke CLI / determinism tests.
 #include "smoke_test_support.h"
 
+#include <cstddef>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -13,6 +17,7 @@ using smoke_test_support::expect_sorted_match;
 using smoke_test_support::expect_text_match;
 using smoke_test_support::run_preview_capture;
 using smoke_test_support::run_spring;
+using smoke_test_support::run_spring_capture;
 using smoke_test_support::run_spring_exit_code;
 using smoke_test_support::smoke_compress_threads;
 using smoke_test_support::smoke_decompress_threads;
@@ -336,6 +341,93 @@ TEST_CASE("Smoke decompress with --audit runs audit then restores") {
   });
   run_spring({"-d", "-a", "-i", archive, "-o", output});
   expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+}
+
+TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
+  const SmokeWorkspace workspace("preview_audit_verified");
+  const auto archive = workspace.path("archive.sp");
+
+  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+
+  const auto text = run_spring_capture({"--preview", "--audit", archive});
+  CHECK(text.status == 0);
+  CHECK(text.output.find("Result: VERIFIED") != std::string::npos);
+
+  const auto json = run_spring_capture({"-p", "-a", "--json", archive});
+  CHECK(json.status == 0);
+  CHECK(json.output.rfind("{\n", 0) == 0);
+  CHECK(json.output.find("\"command\": \"audit\"") != std::string::npos);
+  CHECK(json.output.find("\"status\": \"verified\"") != std::string::npos);
+}
+
+TEST_CASE("Smoke preview --audit reports failure on a corrupted archive") {
+  const SmokeWorkspace workspace("preview_audit_corrupt");
+  const auto archive = workspace.path("archive.sp");
+  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+
+  {
+    // Overwrite one byte inside the first member payload (cp.bin).
+    std::string bytes;
+    {
+      std::ifstream in(archive, std::ios::binary);
+      REQUIRE(in.is_open());
+      bytes.assign(std::istreambuf_iterator<char>(in),
+                   std::istreambuf_iterator<char>());
+    }
+    constexpr std::size_t kCpPayloadOffset = 512 + 8;
+    REQUIRE(bytes.size() > kCpPayloadOffset);
+    bytes.at(kCpPayloadOffset) = bytes.at(kCpPayloadOffset) == 'X' ? 'Y' : 'X';
+    std::ofstream out(archive, std::ios::binary);
+    REQUIRE(out.is_open());
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+
+  const auto text = run_spring_capture({"-p", "-a", archive});
+  CHECK(text.status == 1);
+  CHECK(text.output.find("FAILED") != std::string::npos);
+
+  const auto json = run_spring_capture({"-p", "-a", "--json", archive});
+  CHECK(json.status == 1);
+  CHECK(json.output.find("\"status\": \"failed\"") != std::string::npos);
+}
+
+TEST_CASE("Smoke preview --json emits a single JSON document") {
+  const SmokeWorkspace workspace("preview_json");
+  const auto archive = workspace.path("archive.sp");
+  run_spring({
+      "-c",
+      "--R1",
+      asset_path("test_1.fastq"),
+      "-n",
+      "JSON_NOTE",
+      "-o",
+      archive,
+  });
+
+  const auto result = run_spring_capture({"-p", "--json", archive});
+  CHECK(result.status == 0);
+  CHECK(result.output.rfind("{\n", 0) == 0);
+  CHECK(result.output.find("\"command\": \"preview\"") != std::string::npos);
+  CHECK(result.output.find("JSON_NOTE") != std::string::npos);
+  CHECK(result.output.find("\"archive_format_version\": 2") !=
+        std::string::npos);
+}
+
+TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {
+  const SmokeWorkspace workspace("inspection_json_errors");
+  const auto missing = workspace.path("missing.sp");
+  const auto archive = workspace.path("archive.sp");
+  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+
+  const auto error = run_spring_capture({"-p", "--json", missing});
+  CHECK(error.status == 1);
+  CHECK(error.output.find("\"status\": \"error\"") != std::string::npos);
+
+  CHECK(run_spring_exit_code(
+            {"-c", "--json", "--R1", asset_path("test_1.fastq")}) != 0);
+  CHECK(run_spring_exit_code({"-T", archive}) != 0);
+  CHECK(run_spring_exit_code({"--test", archive}) != 0);
+  CHECK(run_spring_exit_code({"-p", "-d", archive}) != 0);
 }
 
 TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {

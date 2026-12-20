@@ -724,6 +724,11 @@ auto run_preview_capture(const std::string &archive_path) -> std::string {
   return read_file_binary(capture_path);
 }
 
+auto run_spring_capture(const std::vector<std::string> &args) -> CapturedRun {
+  CommandRunResult result = run_command_result(spring_binary_path(), args);
+  return {.status = result.status, .output = std::move(result.captured)};
+}
+
 void expect_text_match(const ComparedPaths &paths) {
   const std::string actual = normalize_text(read_file_binary(paths.actual));
   const std::string expected = normalize_text(read_file_binary(paths.expected));

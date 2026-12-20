@@ -4,15 +4,19 @@
 #ifndef SPRING_WORKFLOW_INTERNAL_H_
 #define SPRING_WORKFLOW_INTERNAL_H_
 
+#include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
+#include "integrity_utils.h"
 #include "params.h"
 #include "progress.h"
 #include "workflow_api.h"
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -205,6 +209,47 @@ auto apply_generated_decompress_output_name(std::string path, bool was_gzipped,
                                             bool unzip_flag) -> std::string;
 
 void perform_audit_standard(const std::string &archive_path);
+
+// Actual per-stream record CRCs reconstructed while auditing one archive.
+struct reconstructed_stream_digests {
+  std::array<std::uint32_t, 2> sequence{};
+  std::array<std::uint32_t, 2> quality{};
+  std::array<std::uint32_t, 2> id{};
+};
+
+// Outcome of auditing one standard archive, or the aliased R3 lane binding of
+// a grouped archive (is_alias_binding).
+struct audit_member_report {
+  std::string label;
+  archive_integrity_result container;
+  // False when a container mismatch prevented decoding (non-throwing policy).
+  bool decoded = false;
+  bool is_alias_binding = false;
+  std::string alias_source;
+  compression_params cp{};
+  reconstructed_stream_digests actual_digests{};
+  digest_verification_result verification{};
+};
+
+struct audit_policy {
+  bool warn_if_absent = true;
+  // When false, a container mismatch is reported through the events and the
+  // audit stops, instead of throwing.
+  bool throw_on_container_mismatch = true;
+};
+
+struct audit_events {
+  // Called once with the outer container's integrity state, before members.
+  std::function<void(const archive_integrity_result &, bool grouped)>
+      on_container;
+  // Called after each member is audited, in archive order. May throw to stop.
+  std::function<void(const audit_member_report &)> on_member;
+};
+
+// Shared audit core behind --audit (decompress/compress) and the
+// `--preview --audit` report.
+void audit_archive(const std::string &archive_path, const audit_policy &policy,
+                   const audit_events &events);
 
 } // namespace spring
 

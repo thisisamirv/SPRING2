@@ -44,6 +44,7 @@ using integration_test_support::ScopedCurrentPath;
 using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
+using spring::ArchiveAuditStatus;
 using spring::decompress;
 using spring::extract_gzip_detailed_info;
 using spring::extract_tar_archive;
@@ -51,6 +52,7 @@ using spring::log_level;
 using spring::Logger;
 using spring::preview;
 using spring::ReadRecord;
+using spring::report_archive_audit;
 using spring::SpringReader;
 
 namespace {
@@ -755,7 +757,7 @@ void check_preview(const CompatFixture &fixture) {
   std::ostringstream preview_output;
   {
     const CoutCapture capture(preview_output);
-    CHECK_NOTHROW(preview(archive_path, false));
+    CHECK_NOTHROW(preview(archive_path));
   }
 
   const std::string output = preview_output.str();
@@ -784,12 +786,15 @@ void check_preview(const CompatFixture &fixture) {
 void check_audit(const CompatFixture &fixture) {
   const std::string archive_path = asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
-  // Discard audit chatter (integrity.meta warnings, "Audit verified…") from
-  // CTest logs; failures still throw into CHECK_NOTHROW.
+  // Discard the audit report from CTest logs; failures surface as a failed
+  // status.
   std::ostringstream discarded;
-  const CoutCapture capture(discarded);
   Logger::set_level(log_level::quiet);
-  CHECK_NOTHROW(preview(archive_path, true));
+  const ArchiveAuditStatus status =
+      report_archive_audit(archive_path, discarded, false);
+  CHECK_MESSAGE(status != ArchiveAuditStatus::failed, "Audit failed for "
+                                                          << fixture.id << "\n"
+                                                          << discarded.str());
 }
 
 auto next_fastq_record(std::istringstream &stream, ReadRecord &record) -> bool {

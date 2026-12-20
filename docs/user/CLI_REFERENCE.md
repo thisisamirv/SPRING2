@@ -20,8 +20,8 @@ spring2 -d -i <archive.sp> [-o <outputs...>] [--unzip]
 Preview:
 
 ```bash
-spring2 --preview -i <archive.sp> [--audit]
-# or: spring2 --preview <archive.sp> [--audit]
+spring2 --preview -i <archive.sp> [--audit] [--json]
+# or: spring2 --preview <archive.sp> [--audit] [--json]
 ```
 
 ## General Options
@@ -62,7 +62,8 @@ spring2 --preview -i <archive.sp> [--audit]
 
 - `-p`, `--preview`: inspect archive metadata without writing outputs
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
-- `-a`, `--audit`: perform full in-memory archive integrity audit
+- `-a`, `--audit`: verify the archive instead of printing metadata: container integrity plus record digests, reported as `VERIFIED`, `SKIPPED` or `FAILED` (exit code 1 on `FAILED`)
+- `--json`: print the metadata (or, with `--audit`, the audit result) as one JSON document on stdout; `-v` logging is ignored so stdout stays a single document. See [Archive Inspection](ARCHIVE_INSPECTION.md#machine-readable-output)
 
 ## Quality Mode Forms
 

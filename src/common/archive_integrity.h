@@ -73,6 +73,13 @@ void require_archive_integrity(
     const std::unordered_map<std::string, std::string> &files,
     const std::string &archive_label, bool warn_if_absent = true);
 
+// Same checks and messages as require_archive_integrity, but returns the
+// verification result so callers can report which state applied.
+auto require_archive_integrity_result(
+    const std::unordered_map<std::string, std::string> &files,
+    const std::string &archive_label, bool warn_if_absent = true)
+    -> archive_integrity_result;
+
 } // namespace spring
 
 #endif // SPRING_ARCHIVE_INTEGRITY_H_

@@ -2,6 +2,7 @@
 // including option parsing and dispatch to compress/decompress modes.
 
 #include "bounded_access.h"
+#include "json_writer.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
@@ -73,6 +74,7 @@ struct command_line_options {
   bool help_flag = false;
   bool version_flag = false;
   bool preview_flag = false;
+  bool json_flag = false;
   bool compress_flag = false;
   bool decompress_flag = false;
   bool pairing_only_flag = false;
@@ -108,8 +110,8 @@ struct command_line_options {
 
 auto print_invalid_mode_and_exit(const std::string &options_description)
     -> int {
-  std::cout << "Exactly one of compress, decompress, or preview needs to be "
-               "specified \n";
+  std::cout << "Exactly one of compress, decompress, or preview needs to "
+               "be specified \n";
   std::cout << options_description << "\n";
   return 1;
 }
@@ -223,8 +225,16 @@ auto build_options_description() -> std::string {
       << "                                  decompression\n"
       << "  -i [ --input ] arg              input archive file (.sp)\n"
       << "                                  or pass <archive.sp> positionally\n"
-      << "  -a [ --audit ]                  perform full archive integrity\n"
-      << "                                  check without decompression\n\n"
+      << "  -a [ --audit ]                  verify the archive without "
+         "writing\n"
+      << "                                  output (container integrity plus\n"
+      << "                                  record digests) instead of\n"
+      << "                                  printing metadata; reports\n"
+      << "                                  VERIFIED, SKIPPED or FAILED and\n"
+      << "                                  exits non-zero on FAILED\n"
+      << "  --json                          print the metadata (or, with\n"
+      << "                                  --audit, the audit result) as one\n"
+      << "                                  JSON document on stdout\n\n"
       << "For full documentation and examples see: "
          "https://spring2.readthedocs.io/";
   return options.str();
@@ -314,6 +324,10 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
   }
   if (matches_option(arg, "-p", "--preview")) {
     options.preview_flag = true;
+    return true;
+  }
+  if (arg == "--json") {
+    options.json_flag = true;
     return true;
   }
   if (matches_option(arg, "-c", "--compress")) {
@@ -715,10 +729,16 @@ void validate_mode_specific_flags(const command_line_options &options) {
     if (options.unzip_flag) {
       reject_flag("--unzip/-u", "compress");
     }
+    if (options.json_flag) {
+      reject_flag("--json", "compress");
+    }
     return;
   }
 
   if (options.decompress_flag) {
+    if (options.json_flag) {
+      reject_flag("--json", "decompress");
+    }
     if (options.pairing_only_flag || options.no_quality_flag ||
         options.no_ids_flag) {
       reject_flag("--strip/-s", "decompress");
@@ -747,34 +767,35 @@ void validate_mode_specific_flags(const command_line_options &options) {
     return;
   }
 
-  // Preview mode.
+  // Preview mode (with or without --audit) is read-only.
+  const char *const inspection_mode = "preview";
   if (options.unzip_flag) {
-    reject_flag("--unzip/-u", "preview");
+    reject_flag("--unzip/-u", inspection_mode);
   }
   if (options.pairing_only_flag || options.no_quality_flag ||
       options.no_ids_flag) {
-    reject_flag("--strip/-s", "preview");
+    reject_flag("--strip/-s", inspection_mode);
   }
   if (!options.quality_options.empty()) {
-    reject_flag("--qmod/-q", "preview");
+    reject_flag("--qmod/-q", inspection_mode);
   }
   if (!options.note.empty()) {
-    reject_flag("--note/-n", "preview");
+    reject_flag("--note/-n", inspection_mode);
   }
   if (options.compression_level_was_explicit) {
-    reject_flag("--level/-l", "preview");
+    reject_flag("--level/-l", inspection_mode);
   }
   if (options.assay_was_explicit) {
-    reject_flag("--assay/-y", "preview");
+    reject_flag("--assay/-y", inspection_mode);
   }
   if (options.cb_len_was_explicit) {
-    reject_flag("--cb-len/-b", "preview");
+    reject_flag("--cb-len/-b", inspection_mode);
   }
   if (options.compression_route_was_explicit) {
-    reject_flag("--compression-route/-r", "preview");
+    reject_flag("--compression-route/-r", inspection_mode);
   }
   if (!options.temp_dir.empty()) {
-    reject_flag("--tmp-dir/-w", "preview");
+    reject_flag("--tmp-dir/-w", inspection_mode);
   }
 }
 
@@ -782,16 +803,19 @@ void normalize_mode_specific_inputs(command_line_options &options) {
   validate_mode_specific_flags(options);
 
   if (options.preview_flag) {
+    const char *const mode_title = "Preview";
     if (!options.r1_path.empty() || !options.r2_path.empty() ||
         !options.r3_path.empty() || !options.i1_path.empty() ||
         !options.i2_path.empty()) {
       throw std::runtime_error(
-          "Preview mode does not use --R1/--R2/--R3/--I1/--I2. Use --input "
+          std::string(mode_title) +
+          " mode does not use --R1/--R2/--R3/--I1/--I2. Use --input "
           "<archive.sp> or pass the archive path positionally.");
     }
     if (!options.output_paths.empty()) {
-      throw std::runtime_error(
-          "Preview mode does not produce output files. Omit --output.");
+      throw std::runtime_error(std::string(mode_title) +
+                               " mode does not produce output files. Omit "
+                               "--output.");
     }
     return;
   }
@@ -974,11 +998,6 @@ auto print_unexpected_error_and_exit(const std::string &error_message) -> int {
 }
 
 void run_requested_mode(const command_line_options &options) {
-  if (options.preview_flag) {
-    spring::preview(options.input_paths.front(), options.audit_flag);
-    return;
-  }
-
   if (options.compress_flag) {
     spring::compress({
         .input_paths = options.input_paths,
@@ -1026,7 +1045,7 @@ void log_options_for_debugging(const command_line_options &options) {
   SPRING_LOG_DEBUG("CLI mode: " + std::string(options.compress_flag ? "compress"
                                               : options.decompress_flag
                                                   ? "decompress"
-                                                  : "preview"));
+                                                  : "preview/test"));
   const char *compression_route_name = "auto";
   if (options.compression_route == spring::CompressionStorageRoute::memory) {
     compression_route_name = "memory";
@@ -1069,6 +1088,62 @@ auto handle_run_exception(const std::exception &error) -> int {
   return print_unexpected_error_and_exit(
       std::string("Program terminated unexpectedly with error: ") +
       error.what());
+}
+
+constexpr int kJsonSchemaVersion = 1;
+
+// In JSON mode stdout must stay one valid document, so failures are reported
+// as a JSON error object there and as plain text on stderr.
+auto report_inspection_error(const command_line_options &options,
+                             const std::string &message) -> int {
+  if (!options.json_flag) {
+    return print_unexpected_error_and_exit(message);
+  }
+  spring::json_writer writer(std::cout);
+  writer.begin_object();
+  writer.field("schema_version", kJsonSchemaVersion);
+  writer.field("command", options.audit_flag ? "audit" : "preview");
+  writer.field("status", "error");
+  writer.field("error", message);
+  writer.end_object();
+  writer.finish();
+  std::cerr << message << '\n';
+  return 1;
+}
+
+// Runs preview mode. Returns the process exit code: 0 on success (or an audit
+// that verified or had nothing to verify), 1 on any error or failed audit.
+auto run_inspection_mode(const command_line_options &options) -> int {
+  const std::string &archive_path = options.input_paths.front();
+  try {
+    spring::clear_interrupt();
+    int exit_code = 0;
+    if (options.audit_flag) {
+      const spring::ArchiveAuditStatus status = spring::report_archive_audit(
+          archive_path, std::cout, options.json_flag);
+      exit_code = status == spring::ArchiveAuditStatus::failed ? 1 : 0;
+    } else if (options.json_flag) {
+      spring::preview_json(archive_path, std::cout);
+    } else {
+      spring::preview(archive_path);
+    }
+    if (spring::interrupt_requested()) {
+      return print_interrupt_and_exit();
+    }
+    return exit_code;
+  } catch (const std::exception &error) {
+    if (spring::interrupt_requested()) {
+      return print_interrupt_and_exit();
+    }
+    return report_inspection_error(
+        options, std::string("Program terminated unexpectedly with error: ") +
+                     error.what());
+  } catch (...) {
+    if (spring::interrupt_requested()) {
+      return print_interrupt_and_exit();
+    }
+    return report_inspection_error(options, "Program terminated unexpectedly");
+  }
 }
 
 // Async-signal-safe: only touch an atomic flag. A second Ctrl+C restores the
@@ -1127,7 +1202,9 @@ auto run_command_line(int argc, char **argv) -> int {
 
   try {
     parse_command_line(argc, argv, options);
-    spring::Logger::set_level(options.log_level);
+    // JSON mode keeps stdout a single document, so -v logging is ignored.
+    spring::Logger::set_level(options.json_flag ? spring::log_level::quiet
+                                                : options.log_level);
   } catch (const std::exception &e) {
     std::cout << e.what() << "\n";
     std::cout << options_description << "\n";
@@ -1172,27 +1249,16 @@ auto run_command_line(int argc, char **argv) -> int {
   try {
     validate_io_parameters(options);
   } catch (const std::exception &e) {
+    if (options.json_flag && options.preview_flag) {
+      return report_inspection_error(options, e.what());
+    }
     std::cout << e.what() << "\n";
     std::cout << options_description << "\n";
     return 1;
   }
 
   if (options.preview_flag) {
-    try {
-      spring::clear_interrupt();
-      run_requested_mode(options);
-      if (spring::interrupt_requested()) {
-        return print_interrupt_and_exit();
-      }
-    } catch (const std::exception &e) {
-      return handle_run_exception(e);
-    } catch (...) {
-      if (spring::interrupt_requested()) {
-        return print_interrupt_and_exit();
-      }
-      return print_unexpected_error_and_exit("Program terminated unexpectedly");
-    }
-    return 0;
+    return run_inspection_mode(options);
   }
 
   apply_memory_cap(options);

@@ -195,3 +195,14 @@ spring_add_doctest_source_groups(
     240
 )
 set_tests_properties(smoke_cli PROPERTIES TIMEOUT 360)
+
+# Independent Python reader for docs/spec/ARCHIVE_FORMAT.md: parses every
+# frozen compat fixture and cross-checks cp.bin against `spring2 -p --json`.
+add_test(
+    NAME spec_reader
+    COMMAND
+        ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/tools/dev/check_archive_spec.py" --spring2
+        $<TARGET_FILE:spring2> "${CMAKE_SOURCE_DIR}/tests/data/compat"
+)
+set_tests_properties(spec_reader PROPERTIES TIMEOUT 600)

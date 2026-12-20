@@ -8,7 +8,7 @@
 
 namespace spring {
 
-void preview(const std::string &archive_path, bool audit_only);
+void preview(const std::string &archive_path);
 
 } // namespace spring
 

@@ -7,6 +7,7 @@
 #include "params.h"
 #include "progress.h"
 #include <cstdint>
+#include <iosfwd>
 #include <string>
 #include <vector>
 
@@ -15,7 +16,26 @@ namespace spring {
 using string_list = std::vector<std::string>;
 using read_range = std::vector<uint64_t>;
 
-void preview(const std::string &archive_path, bool audit_only);
+// Prints the archive metadata preview as text. Throws on unreadable archives.
+void preview(const std::string &archive_path);
+
+// Archive metadata as one JSON document on `out` (schema_version 1; see
+// docs/user/ARCHIVE_INSPECTION.md). Throws on unreadable or corrupt archives.
+void preview_json(const std::string &archive_path, std::ostream &out);
+
+// Overall result of report_archive_audit().
+enum class ArchiveAuditStatus : uint8_t {
+  verified, // every verifiable channel matched its stored digest
+  skipped,  // nothing could be verified (e.g. order not preserved)
+  failed,   // mismatch, missing digests, container damage, or decode error
+};
+
+// Backs `--preview --audit`: verifies container integrity and record digests
+// without writing outputs and reports the result as text, or as JSON when
+// `json` is true. Archive problems are reported as ArchiveAuditStatus::failed
+// rather than thrown.
+auto report_archive_audit(const std::string &archive_path, std::ostream &out,
+                          bool json) -> ArchiveAuditStatus;
 
 // Advanced override for adaptive memory vs disk compression routing.
 // automatic keeps the default planner decision; memory/disk force a route.

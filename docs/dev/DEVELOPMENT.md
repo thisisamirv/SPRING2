@@ -263,6 +263,8 @@ failure.
 
 ### Archive Metadata Version Compatibility
 
+The normative description of the on-disk format, including the `cp.bin` byte layout, `integrity.meta`, `bundle.meta`, record digests, the versioning guarantees and a checklist for format changes, lives in the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md). Any change to archive members, `cp.bin`, side-car manifests or version gating MUST update that document and `tools/dev/check_archive_spec.py`, an independent Python reader that CI (`ctest -R spec_reader`) runs against every frozen compat fixture and cross-checks with `spring2 --preview --json`.
+
 SPRING2 treats archive creator versioning as part of the compatibility contract:
 
 - New archives write a metadata header version and preserve the exact creator version string in `cp.bin`.

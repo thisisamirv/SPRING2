@@ -78,5 +78,6 @@ nav:
       - CLI Reference: user/CLI_REFERENCE.md
   - Developer Docs:
       - Development Guide: dev/DEVELOPMENT.md
+      - Archive Format Specification: spec/ARCHIVE_FORMAT.md
   - Assay Docs:
       - Assay Reference: assays/ASSAY_REFERENCE.md

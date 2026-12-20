@@ -60,6 +60,7 @@ set(core_source_files
     ${source_dir}/decompress/decompress_archive_io.cpp
     # Workflow
     ${source_dir}/workflow/archive_preview.cpp
+    ${source_dir}/workflow/archive_audit_report.cpp
     ${source_dir}/workflow/compression_dispatch.cpp
     ${source_dir}/workflow/compression_workflow.cpp
     ${source_dir}/workflow/decompression_workflow.cpp

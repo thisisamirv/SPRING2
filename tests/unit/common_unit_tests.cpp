@@ -5,6 +5,7 @@
 #include "../../src/common/bundle_manifest.h"
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
+#include "../../src/common/json_writer.h"
 #include "../../src/common/thread_pool.h"
 #include "../../vendor/scripts/bits.hpp"
 #include "../../vendor/scripts/libbsc.h"
@@ -24,6 +25,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <latch>
 #include <libdeflate.h>
@@ -1133,6 +1135,123 @@ TEST_CASE("pthash external build rejects insufficient pilot pair buffer and "
       "not enough RAM available for a pair buffer");
   CHECK(std::filesystem::is_empty(dir));
   CHECK(std::filesystem::remove(dir));
+}
+
+auto render_json(const std::function<void(spring::json_writer &)> &build)
+    -> std::string {
+  std::ostringstream out;
+  spring::json_writer writer(out);
+  build(writer);
+  writer.finish();
+  return out.str();
+}
+
+TEST_CASE("json_writer emits nested objects and arrays deterministically") {
+  const std::string json = render_json([](spring::json_writer &writer) -> void {
+    writer.begin_object();
+    writer.field("name", "spring2");
+    writer.field("count", 3);
+    writer.field("big", std::numeric_limits<uint64_t>::max());
+    writer.field("flag", true);
+    writer.field_null("missing");
+    writer.key("items");
+    writer.begin_array();
+    writer.value(1);
+    writer.value("two");
+    writer.begin_object();
+    writer.end_object();
+    writer.end_array();
+    writer.key("empty");
+    writer.begin_array();
+    writer.end_array();
+    writer.end_object();
+  });
+  CHECK(json == "{\n"
+                "  \"name\": \"spring2\",\n"
+                "  \"count\": 3,\n"
+                "  \"big\": 18446744073709551615,\n"
+                "  \"flag\": true,\n"
+                "  \"missing\": null,\n"
+                "  \"items\": [\n"
+                "    1,\n"
+                "    \"two\",\n"
+                "    {}\n"
+                "  ],\n"
+                "  \"empty\": []\n"
+                "}\n");
+}
+
+TEST_CASE("json_writer escapes control characters, quotes and backslashes") {
+  const std::string json = render_json([](spring::json_writer &writer) -> void {
+    writer.value(std::string_view("a\"b\\c\n\r\t\b\f\x01\x1f/", 13));
+  });
+  CHECK(json == "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u0001\\u001f/\"\n");
+}
+
+TEST_CASE("json_writer keeps valid UTF-8 and replaces invalid bytes") {
+  // U+00E9 (2 bytes), U+20AC (3 bytes), U+1F600 (4 bytes) pass through.
+  const std::string valid = "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80";
+  CHECK(render_json([&](spring::json_writer &writer) -> void {
+          writer.value(valid);
+        }) == "\"" + valid + "\"\n");
+
+  const std::array<std::string_view, 6> invalid = {
+      std::string_view("\xFF", 1),             // not a lead byte
+      std::string_view("\xC3", 1),             // truncated 2-byte sequence
+      std::string_view("\xC0\xAF", 2),         // overlong '/'
+      std::string_view("\xED\xA0\x80", 3),     // UTF-16 surrogate
+      std::string_view("\xF4\x90\x80\x80", 4), // above U+10FFFF
+      std::string_view("\xE2\x82", 2),         // truncated 3-byte sequence
+  };
+  for (const std::string_view bytes : invalid) {
+    const std::string json = render_json(
+        [&](spring::json_writer &writer) -> void { writer.value(bytes); });
+    CAPTURE(bytes.size());
+    CHECK(json.find("\\ufffd") != std::string::npos);
+    // Only ASCII remains, so the document is valid UTF-8 by construction.
+    for (const char character : json) {
+      CHECK(static_cast<unsigned char>(character) < 0x80);
+    }
+  }
+}
+
+TEST_CASE("json_writer writes finite doubles and nulls for non-finite") {
+  constexpr double kHalfAndQuarter = 2.5;
+  constexpr double kNegativeEighth = -0.125;
+  const std::string json =
+      render_json([&](spring::json_writer &writer) -> void {
+        writer.begin_array();
+        writer.value(kHalfAndQuarter);
+        writer.value(kNegativeEighth);
+        writer.value(std::numeric_limits<double>::quiet_NaN());
+        writer.value(std::numeric_limits<double>::infinity());
+        writer.end_array();
+      });
+  CHECK(json == "[\n  2.5,\n  -0.125,\n  null,\n  null\n]\n");
+}
+
+TEST_CASE("json_writer rejects structural misuse") {
+  std::ostringstream out;
+  {
+    spring::json_writer writer(out);
+    writer.begin_object();
+    CHECK_THROWS_AS(writer.value(1), std::logic_error);
+    CHECK_THROWS_AS(writer.end_array(), std::logic_error);
+    writer.key("k");
+    CHECK_THROWS_AS(writer.key("again"), std::logic_error);
+    CHECK_THROWS_AS(writer.end_object(), std::logic_error);
+    writer.value(1);
+    writer.end_object();
+    CHECK_THROWS_AS(writer.value(2), std::logic_error);
+    writer.finish();
+  }
+  {
+    spring::json_writer writer(out);
+    CHECK_THROWS_AS(writer.finish(), std::logic_error);
+    writer.begin_array();
+    CHECK_THROWS_AS(writer.key("x"), std::logic_error);
+    CHECK_THROWS_AS(writer.finish(), std::logic_error);
+  }
 }
 
 } // namespace

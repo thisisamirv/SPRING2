@@ -157,8 +157,15 @@ Allowed options:
                                   decompression
   -i [ --input ] arg              input archive file (.sp)
                                   or pass <archive.sp> positionally
-  -a [ --audit ]                  perform full archive integrity
-                                  check without decompression
+  -a [ --audit ]                  verify the archive without writing
+                                  output (container integrity plus
+                                  record digests) instead of
+                                  printing metadata; reports
+                                  VERIFIED, SKIPPED or FAILED and
+                                  exits non-zero on FAILED
+  --json                          print the metadata (or, with
+                                  --audit, the audit result) as one
+                                  JSON document on stdout
 
 For full documentation and examples see: https://spring2.readthedocs.io/
 ```
@@ -171,8 +178,12 @@ You can use `spring2 --preview` to quickly inspect archive metadata, original fi
 # Display metadata preview
 spring2 --preview archive.sp
 
-# Perform a high-speed integrity audit (dry-run)
+# Perform a high-speed integrity audit (dry-run); exits 1 if verification fails
 spring2 --preview --audit archive.sp
+
+# Machine-readable output for scripts
+spring2 --preview --json archive.sp
+spring2 --preview --audit --json archive.sp
 ```
 
 Example:

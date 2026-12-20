@@ -20,16 +20,11 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 
 namespace spring {
 
 namespace {
-
-struct reconstructed_stream_digests {
-  std::array<std::uint32_t, 2> sequence{};
-  std::array<std::uint32_t, 2> quality{};
-  std::array<std::uint32_t, 2> id{};
-};
 
 auto copy_digest_array(std::span<const std::uint32_t, 2> values)
     -> std::array<std::uint32_t, 2> {
@@ -46,13 +41,13 @@ void fill_reconstructed_digests(const NullDecompressionSink &sink,
 }
 
 auto verify_sink_digests(const NullDecompressionSink &sink,
-                         const compression_params &cp)
+                         const compression_params &cp,
+                         reconstructed_stream_digests &digests)
     -> digest_verification_result {
   const digest_channel_mask channels = digest_channels_for_archive(
       cp.encoding.preserve_order, cp.encoding.preserve_quality,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
-  reconstructed_stream_digests digests;
   if (channels.any()) {
     fill_reconstructed_digests(sink, digests);
   }
@@ -113,12 +108,14 @@ void report_digest_mismatches(const compression_params &cp,
   }
 }
 
-void finish_audit_digest_outcome(std::string_view archive_label,
-                                 const compression_params &cp,
-                                 const NullDecompressionSink &sink,
-                                 const digest_verification_result &result) {
-  const std::string label(archive_label);
-  switch (result.status) {
+void print_audit_member(const audit_member_report &report) {
+  if (report.is_alias_binding) {
+    std::cout << "Audit verified aliased R3 binding to " << report.alias_source
+              << ".\n";
+    return;
+  }
+  const std::string &label = report.label;
+  switch (report.verification.status) {
   case digest_check_status::verified:
     std::cout << "Audit verified digests: " << label << " is valid.\n";
     return;
@@ -131,45 +128,67 @@ void finish_audit_digest_outcome(std::string_view archive_label,
     throw std::runtime_error("Audit failed: archive has verifiable channels "
                              "but no stored digests (" +
                              label + ").");
-  case digest_check_status::mismatch: {
-    reconstructed_stream_digests digests;
-    fill_reconstructed_digests(sink, digests);
-    report_digest_mismatches(cp, digests, result.check);
+  case digest_check_status::mismatch:
+    report_digest_mismatches(report.cp, report.actual_digests,
+                             report.verification.check);
     throw std::runtime_error("Archive integrity audit failed!");
-  }
   }
 }
 
-void perform_audit_standard_artifact(
+auto check_container_integrity(
+    const std::unordered_map<std::string, std::string> &files,
+    const std::string &label, const audit_policy &policy)
+    -> archive_integrity_result {
+  if (policy.throw_on_container_mismatch) {
+    return require_archive_integrity_result(files, label,
+                                            policy.warn_if_absent);
+  }
+  return verify_archive_integrity(files);
+}
+
+// precomputed_container lets callers that already verified the same file map
+// (the outer archive of a non-grouped audit) avoid hashing it twice.
+auto audit_standard_artifact(
     const decompression_archive_artifact &artifact,
-    std::string_view archive_label) {
-  const std::string label(archive_label);
-  SPRING_LOG_DEBUG("Audit (standard) started for archive: " + label +
+    std::string_view archive_label, const audit_policy &policy,
+    const archive_integrity_result *precomputed_container)
+    -> audit_member_report {
+  audit_member_report report;
+  report.label = std::string(archive_label);
+  SPRING_LOG_DEBUG("Audit (standard) started for archive: " + report.label +
                    " (in-memory)");
 
-  require_archive_integrity(artifact.files, label,
-                            /*warn_if_absent=*/true);
+  report.container =
+      precomputed_container != nullptr
+          ? *precomputed_container
+          : check_container_integrity(artifact.files, report.label, policy);
+  if (report.container.status == archive_integrity_status::mismatch) {
+    return report;
+  }
 
-  compression_params cp{};
-  read_archive_compression_params(artifact, cp);
+  read_archive_compression_params(artifact, report.cp);
   const archive_decompression_plan decompression_plan =
-      build_archive_decompression_plan(cp);
+      build_archive_decompression_plan(report.cp);
   ensure_archive_decompression_plan_supported(decompression_plan);
 
   NullDecompressionSink sink;
-  sink.set_digest_length_framed(cp.read_info.digest_length_framed);
-  execute_archive_decompression_plan(artifact, sink, cp, decompression_plan);
+  sink.set_digest_length_framed(report.cp.read_info.digest_length_framed);
+  execute_archive_decompression_plan(artifact, sink, report.cp,
+                                     decompression_plan);
 
-  const digest_verification_result result = verify_sink_digests(sink, cp);
-  finish_audit_digest_outcome(label, cp, sink, result);
+  report.decoded = true;
+  report.verification =
+      verify_sink_digests(sink, report.cp, report.actual_digests);
+  return report;
 }
 
-void perform_audit_standard_bytes(const std::string &archive_contents,
-                                  std::string_view archive_label) {
+auto audit_standard_bytes(const std::string &archive_contents,
+                          std::string_view archive_label,
+                          const audit_policy &policy) -> audit_member_report {
   decompression_archive_artifact artifact;
   artifact.files = read_all_files_from_tar_bytes(archive_contents);
   artifact.scratch_dir.clear();
-  perform_audit_standard_artifact(artifact, archive_label);
+  return audit_standard_artifact(artifact, archive_label, policy, nullptr);
 }
 
 } // namespace
@@ -178,59 +197,93 @@ void perform_audit_standard(const std::string &archive_path) {
   decompression_archive_artifact artifact;
   artifact.files = read_all_files_from_tar_memory(archive_path);
   artifact.scratch_dir.clear();
-  perform_audit_standard_artifact(artifact, archive_path);
+  print_audit_member(
+      audit_standard_artifact(artifact, archive_path, audit_policy{}, nullptr));
 }
 
-void perform_audit(const std::string &archive_path) {
+void audit_archive(const std::string &archive_path, const audit_policy &policy,
+                   const audit_events &events) {
   SPRING_LOG_DEBUG("Audit started for archive: " + archive_path +
                    " (in-memory)");
 
-  const std::unordered_map<std::string, std::string> top_level_files =
+  std::unordered_map<std::string, std::string> top_level_files =
       read_all_files_from_tar_memory(archive_path);
-  require_archive_integrity(top_level_files, archive_path,
-                            /*warn_if_absent=*/true);
-  const auto manifest_it = top_level_files.find(kBundleManifestName);
-  if (manifest_it != top_level_files.end()) {
-    const bundle_manifest manifest =
-        read_bundle_manifest_from_string(manifest_it->second);
-
-    const auto require_member =
-        [&](const std::string &member_name) -> const std::string & {
-      const auto member_it = top_level_files.find(member_name);
-      if (member_it == top_level_files.end()) {
-        throw std::runtime_error(
-            "Grouped archive is missing required member: " + member_name);
-      }
-      return member_it->second;
-    };
-
-    const std::string &read_member = require_member(manifest.read_archive_name);
-    perform_audit_standard_bytes(read_member, manifest.read_archive_name);
-    if (manifest.has_r3) {
-      if (!manifest.read3_alias_source.empty()) {
-        verify_read3_alias_binding(manifest, read_member,
-                                   /*require_digests=*/true);
-        std::cout << "Audit verified aliased R3 binding to "
-                  << manifest.read3_alias_source << ".\n";
-      } else {
-        perform_audit_standard_bytes(
-            require_member(manifest.read3_archive_name),
-            manifest.read3_archive_name);
-      }
-    }
-    if (manifest.has_index) {
-      perform_audit_standard_bytes(require_member(manifest.index_archive_name),
-                                   manifest.index_archive_name);
-    }
-
-    std::cout << "Audit finished: all grouped archive members processed.\n";
+  const bool grouped = top_level_files.contains(kBundleManifestName);
+  const archive_integrity_result container =
+      check_container_integrity(top_level_files, archive_path, policy);
+  if (events.on_container) {
+    events.on_container(container, grouped);
+  }
+  if (container.status == archive_integrity_status::mismatch) {
     return;
   }
 
-  decompression_archive_artifact artifact;
-  artifact.files = top_level_files;
-  artifact.scratch_dir.clear();
-  perform_audit_standard_artifact(artifact, archive_path);
+  const auto report_member = [&](const audit_member_report &report) -> bool {
+    if (events.on_member) {
+      events.on_member(report);
+    }
+    return report.decoded || report.is_alias_binding;
+  };
+
+  if (!grouped) {
+    decompression_archive_artifact artifact;
+    artifact.files = std::move(top_level_files);
+    artifact.scratch_dir.clear();
+    report_member(
+        audit_standard_artifact(artifact, archive_path, policy, &container));
+    return;
+  }
+
+  const bundle_manifest manifest =
+      read_bundle_manifest_from_string(top_level_files.at(kBundleManifestName));
+
+  const auto require_member =
+      [&](const std::string &member_name) -> const std::string & {
+    const auto member_it = top_level_files.find(member_name);
+    if (member_it == top_level_files.end()) {
+      throw std::runtime_error("Grouped archive is missing required member: " +
+                               member_name);
+    }
+    return member_it->second;
+  };
+
+  const std::string &read_member = require_member(manifest.read_archive_name);
+  if (!report_member(audit_standard_bytes(
+          read_member, manifest.read_archive_name, policy))) {
+    return;
+  }
+  if (manifest.has_r3) {
+    if (!manifest.read3_alias_source.empty()) {
+      verify_read3_alias_binding(manifest, read_member,
+                                 /*require_digests=*/true);
+      audit_member_report alias;
+      alias.label = manifest.r3_name;
+      alias.is_alias_binding = true;
+      alias.alias_source = manifest.read3_alias_source;
+      report_member(alias);
+    } else if (!report_member(audit_standard_bytes(
+                   require_member(manifest.read3_archive_name),
+                   manifest.read3_archive_name, policy))) {
+      return;
+    }
+  }
+  if (manifest.has_index) {
+    report_member(
+        audit_standard_bytes(require_member(manifest.index_archive_name),
+                             manifest.index_archive_name, policy));
+  }
+}
+
+void perform_audit(const std::string &archive_path) {
+  bool grouped = false;
+  audit_events events;
+  events.on_container = [&](const archive_integrity_result &,
+                            bool is_grouped) -> void { grouped = is_grouped; };
+  events.on_member = print_audit_member;
+  audit_archive(archive_path, audit_policy{}, events);
+  if (grouped) {
+    std::cout << "Audit finished: all grouped archive members processed.\n";
+  }
 }
 
 } // namespace spring

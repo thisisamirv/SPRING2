@@ -2,18 +2,24 @@
 
 #include "archive_preview.h"
 #include "archive_record_reconstruction.h"
+#include "bounded_access.h"
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
+#include "json_writer.h"
 #include "params.h"
+#include "version.h"
 #include "workflow_api.h"
 #include "workflow_internal.h"
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <unordered_map>
 #include <utility>
@@ -122,12 +128,8 @@ void print_gzip_compression_info(
   std::cout << "  Likely Origin:   " << origin << "\n";
 }
 
-void preview_single(const std::string &archive_path, bool audit_only) {
-  if (audit_only) {
-    perform_audit(archive_path);
-    return;
-  }
-
+auto read_single_archive_params(const std::string &archive_path)
+    -> compression_params {
   auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
 
   if (!contents.contains("cp.bin")) {
@@ -145,6 +147,11 @@ void preview_single(const std::string &archive_path, bool audit_only) {
     throw std::runtime_error("Could not parse cp.bin from the archive.");
   }
   build_archive_decompression_plan(cp);
+  return cp;
+}
+
+void preview_single(const std::string &archive_path) {
+  const compression_params cp = read_single_archive_params(archive_path);
 
   std::cout << "SPRING2 Archive Metadata Preview:\n";
   std::cout << "--------------------------------\n";
@@ -434,9 +441,16 @@ void print_grouped_encoding_summary(const bundle_manifest &manifest,
   }
 }
 
-void preview_grouped(const std::string &archive_path,
-                     const bundle_manifest &manifest) {
+struct grouped_archive_params {
+  compression_params reads{};
+  compression_params r3{};
+  compression_params index{};
+};
 
+// Loads the cp.bin metadata of every real member archive of a grouped bundle.
+auto read_grouped_archive_params(const std::string &archive_path,
+                                 const bundle_manifest &manifest)
+    -> grouped_archive_params {
   // Extract only cp.bin from each member archive via nested-tar streaming.
   // read_files_from_nested_tars streams the outer archive from disk without
   // buffering any member archive in RAM; each member is opened on-the-fly
@@ -462,22 +476,22 @@ void preview_grouped(const std::string &archive_path,
     return it->second;
   };
 
+  grouped_archive_params params;
+
   // Parse compression params from the main reads archive cp.bin
   decompression_archive_artifact reads_artifact;
   reads_artifact.files.emplace("cp.bin",
                                get_cp_bin(manifest.read_archive_name));
   reads_artifact.scratch_dir.clear();
-  compression_params cp_reads{};
   try {
-    read_archive_compression_params(reads_artifact, cp_reads);
+    read_archive_compression_params(reads_artifact, params.reads);
   } catch (const std::exception &) {
     throw std::runtime_error("Could not parse cp.bin in reads archive.");
   }
-  build_archive_decompression_plan(cp_reads);
+  build_archive_decompression_plan(params.reads);
 
   // Parse compression params from R3 archive cp.bin when the lane is real
   // (not an R1/R2 alias).
-  compression_params cp_r3{};
   if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
     auto const r3_it = cp_bin_map.find(manifest.read3_archive_name + "/cp.bin");
     if (r3_it == cp_bin_map.end()) {
@@ -489,14 +503,13 @@ void preview_grouped(const std::string &archive_path,
     r3_artifact.files.emplace("cp.bin", r3_it->second);
     r3_artifact.scratch_dir.clear();
     try {
-      read_archive_compression_params(r3_artifact, cp_r3);
+      read_archive_compression_params(r3_artifact, params.r3);
     } catch (const std::exception &) {
       throw std::runtime_error("Could not parse cp.bin in read3 archive.");
     }
   }
 
   // Parse compression params from index archive cp.bin when present.
-  compression_params cp_index{};
   if (manifest.has_index) {
     auto const idx_it =
         cp_bin_map.find(manifest.index_archive_name + "/cp.bin");
@@ -509,25 +522,442 @@ void preview_grouped(const std::string &archive_path,
     index_artifact.files.emplace("cp.bin", idx_it->second);
     index_artifact.scratch_dir.clear();
     try {
-      read_archive_compression_params(index_artifact, cp_index);
+      read_archive_compression_params(index_artifact, params.index);
     } catch (const std::exception &) {
       throw std::runtime_error("Could not parse cp.bin in index archive.");
     }
   }
+  return params;
+}
 
-  print_grouped_input_summary(archive_path, manifest, cp_reads, cp_r3,
-                              cp_index);
-  print_grouped_encoding_summary(manifest, cp_reads, cp_r3, cp_index);
+void preview_grouped(const std::string &archive_path,
+                     const bundle_manifest &manifest) {
+  const grouped_archive_params params =
+      read_grouped_archive_params(archive_path, manifest);
+  print_grouped_input_summary(archive_path, manifest, params.reads, params.r3,
+                              params.index);
+  print_grouped_encoding_summary(manifest, params.reads, params.r3,
+                                 params.index);
+}
+
+struct preview_lane {
+  std::string_view role;
+  std::string name;
+  const compression_params::GzipMetadata::Stream *gzip = nullptr;
+  std::string alias_of;
+};
+
+struct preview_json_context {
+  std::string archive_path;
+  std::uint64_t archive_size = 0;
+  bool grouped = false;
+  const compression_params *primary = nullptr;
+  // Parameters of the index archive of a grouped bundle (else the primary).
+  const compression_params *index = nullptr;
+  bool inputs_available = true;
+  std::vector<preview_lane> lanes;
+  std::uint64_t original_compressed_bytes = 0;
+};
+
+// Stable machine-readable tokens; the text preview keeps its human wording.
+constexpr unsigned kGzipXflMax = 2U;
+constexpr unsigned kGzipXflFast = 4U;
+constexpr unsigned kGzipOsUnknown = 255U;
+constexpr int kPreviewJsonSchemaVersion = 1;
+
+auto gzip_profile_token(const compression_params::GzipMetadata::Stream &stream)
+    -> std::string_view {
+  if (stream.is_bgzf) {
+    return "bgzf";
+  }
+  if (stream.xfl == kGzipXflMax) {
+    return "max";
+  }
+  if (stream.xfl == kGzipXflFast) {
+    return "fast";
+  }
+  return "default_or_other";
+}
+
+auto gzip_origin_token(const compression_params::GzipMetadata::Stream &stream)
+    -> std::string_view {
+  if (stream.is_bgzf) {
+    return "htslib_samtools";
+  }
+  if (stream.mtime == 0 && stream.os == kGzipOsUnknown) {
+    return "modern_pipeline";
+  }
+  if ((static_cast<unsigned>(stream.flg) & kGzipFnameFlag) == 0U) {
+    return "programmatic_no_filename";
+  }
+  return "unknown";
+}
+
+void write_gzip_json(json_writer &writer,
+                     const compression_params::GzipMetadata::Stream &stream) {
+  writer.begin_object();
+  writer.field("format", stream.is_bgzf ? "bgzf" : "gzip");
+  writer.field("profile", gzip_profile_token(stream));
+  if (stream.is_bgzf) {
+    writer.field("bgzf_block_size", stream.bgzf_block_size);
+  } else {
+    writer.field_null("bgzf_block_size");
+  }
+  if (stream.name.empty()) {
+    writer.field_null("embedded_name");
+  } else {
+    writer.field("embedded_name", stream.name);
+  }
+  writer.key("header");
+  writer.begin_object();
+  writer.field("flags", stream.flg);
+  writer.field("mtime", stream.mtime);
+  writer.field("xfl", stream.xfl);
+  writer.field("os", stream.os);
+  writer.end_object();
+  writer.field("member_count", stream.member_count);
+  writer.field("compressed_bytes", stream.compressed_size);
+  writer.field("uncompressed_bytes", stream.uncompressed_size);
+  if (stream.compressed_size > 0) {
+    writer.field("original_ratio",
+                 static_cast<double>(stream.uncompressed_size) /
+                     static_cast<double>(stream.compressed_size));
+  } else {
+    writer.field_null("original_ratio");
+  }
+  writer.field("likely_origin", gzip_origin_token(stream));
+  writer.end_object();
+}
+
+void write_lanes_json(json_writer &writer,
+                      const preview_json_context &context) {
+  writer.key("inputs");
+  if (!context.inputs_available) {
+    writer.null_value();
+    return;
+  }
+  writer.begin_array();
+  for (const preview_lane &lane : context.lanes) {
+    writer.begin_object();
+    writer.field("role", lane.role);
+    writer.field("name", lane.name);
+    if (lane.alias_of.empty()) {
+      writer.field_null("alias_of");
+    } else {
+      writer.field("alias_of", lane.alias_of);
+    }
+    writer.key("gzip");
+    if (lane.gzip != nullptr && lane.gzip->was_gzipped) {
+      write_gzip_json(writer, *lane.gzip);
+    } else {
+      writer.null_value();
+    }
+    writer.end_object();
+  }
+  writer.end_array();
+}
+
+auto quality_mode_token(const compression_params &cp) -> std::string_view {
+  if (!cp.encoding.preserve_quality) {
+    return "not_stored";
+  }
+  if (cp.quality.ill_bin_flag) {
+    return "illumina_8_level";
+  }
+  return cp.quality.bin_thr_flag ? "binary" : "lossless";
+}
+
+auto gzip_stream_of(const compression_params &cp, const std::size_t stream)
+    -> const compression_params::GzipMetadata::Stream & {
+  return spring::at(cp.gzip.streams, stream);
+}
+
+auto clean_reads_of(const compression_params &cp, const std::size_t stream)
+    -> uint32_t {
+  return spring::at(cp.read_info.num_reads_clean, stream);
+}
+
+void write_read_counts_json(json_writer &writer, const compression_params &cp) {
+  const bool paired = cp.encoding.paired_end;
+  const uint32_t input_1_total =
+      paired ? cp.read_info.num_reads / 2 : cp.read_info.num_reads;
+  const uint32_t input_2_total = paired ? cp.read_info.num_reads / 2 : 0;
+  const auto non_clean = [](uint32_t total, uint32_t clean) -> uint32_t {
+    return total >= clean ? total - clean : 0;
+  };
+  writer.key("reads");
+  writer.begin_object();
+  writer.field("total_records", cp.read_info.num_reads);
+  writer.field("max_read_length", cp.read_info.max_readlen);
+  writer.key("clean");
+  writer.begin_array();
+  writer.value(clean_reads_of(cp, 0));
+  if (paired) {
+    writer.value(clean_reads_of(cp, 1));
+  }
+  writer.end_array();
+  writer.key("non_clean");
+  writer.begin_array();
+  writer.value(non_clean(input_1_total, clean_reads_of(cp, 0)));
+  if (paired) {
+    writer.value(non_clean(input_2_total, clean_reads_of(cp, 1)));
+  }
+  writer.end_array();
+  writer.end_object();
+}
+
+void write_transforms_json(json_writer &writer, const compression_params &cp,
+                           const compression_params &index) {
+  writer.key("transforms");
+  writer.begin_object();
+  writer.key("cb_prefix");
+  writer.begin_object();
+  writer.field("extracted", cp.encoding.cb_prefix_stripped);
+  writer.field("length", cp.encoding.cb_prefix_len);
+  writer.end_object();
+  writer.field("index_id_suffix_reconstructed",
+               index.encoding.index_id_suffix_reconstructed);
+  writer.field("atac_adapters_stripped", cp.encoding.atac_adapter_stripped);
+  writer.field("poly_at_stripped", cp.encoding.poly_at_stripped);
+  writer.field("barcode_sort_legacy", cp.encoding.barcode_sort);
+  writer.end_object();
+}
+
+void write_preview_json(std::ostream &out,
+                        const preview_json_context &context) {
+  const compression_params &cp = *context.primary;
+  const bool legacy = cp.read_info.legacy_spring;
+  json_writer writer(out);
+  writer.begin_object();
+  writer.field("schema_version", kPreviewJsonSchemaVersion);
+  writer.field("command", "preview");
+  writer.key("tool");
+  writer.begin_object();
+  writer.field("name", "spring2");
+  writer.field("version", VERSION);
+  writer.end_object();
+  writer.key("archive");
+  writer.begin_object();
+  writer.field("path", context.archive_path);
+  writer.field("size_bytes", context.archive_size);
+  writer.field("layout", context.grouped ? "grouped" : "standard");
+  writer.end_object();
+
+  writer.key("format");
+  writer.begin_object();
+  writer.field("archive_format_version", cp.read_info.archive_format_version);
+  if (legacy) {
+    writer.field_null("compressor_version");
+  } else {
+    writer.field("compressor_version", preview_archive_version(cp));
+  }
+  writer.field("legacy_spring", legacy);
+  writer.field("digests_present", cp.read_info.digests_present);
+  writer.field("digest_length_framed", cp.read_info.digest_length_framed);
+  writer.end_object();
+
+  if (cp.read_info.note.empty()) {
+    writer.field_null("note");
+  } else {
+    writer.field("note", cp.read_info.note);
+  }
+
+  writer.key("assay");
+  writer.begin_object();
+  if (legacy) {
+    writer.field_null("type");
+  } else {
+    writer.field("type", cp.read_info.assay.empty() ? std::string("auto")
+                                                    : cp.read_info.assay);
+  }
+  if (legacy || cp.read_info.assay_confidence.empty() ||
+      cp.read_info.assay_confidence == "N/A") {
+    writer.field_null("confidence");
+  } else {
+    writer.field("confidence", cp.read_info.assay_confidence);
+  }
+  writer.end_object();
+
+  writer.key("mode");
+  writer.begin_object();
+  writer.field("paired_end", cp.encoding.paired_end);
+  writer.field("grouped", context.grouped);
+  writer.field("fasta", cp.encoding.fasta_mode);
+  writer.field("encoder", cp.encoding.long_flag ? "long" : "short");
+  writer.end_object();
+
+  write_read_counts_json(writer, cp);
+
+  writer.key("preserve");
+  writer.begin_object();
+  writer.field("order", cp.encoding.preserve_order);
+  writer.field("ids", cp.encoding.preserve_id);
+  writer.field("quality", cp.encoding.preserve_quality);
+  writer.end_object();
+
+  writer.key("quality");
+  writer.begin_object();
+  writer.field("mode", quality_mode_token(cp));
+  if (cp.encoding.preserve_quality && cp.quality.bin_thr_flag &&
+      !cp.quality.ill_bin_flag) {
+    writer.key("binary");
+    writer.begin_object();
+    writer.field("threshold", cp.quality.bin_thr_thr);
+    writer.field("high", cp.quality.bin_thr_high);
+    writer.field("low", cp.quality.bin_thr_low);
+    writer.end_object();
+  } else {
+    writer.field_null("binary");
+  }
+  writer.end_object();
+
+  writer.field("compression_level", cp.encoding.compression_level);
+  writer.key("line_endings");
+  writer.begin_object();
+  writer.field("crlf", cp.encoding.use_crlf);
+  writer.end_object();
+
+  write_transforms_json(writer, cp, *context.index);
+  write_lanes_json(writer, context);
+
+  writer.key("compression");
+  writer.begin_object();
+  writer.field("archive_bytes", context.archive_size);
+  if (context.original_compressed_bytes > 0 && context.archive_size > 0) {
+    writer.field("original_compressed_bytes",
+                 context.original_compressed_bytes);
+    writer.field("ratio",
+                 static_cast<double>(context.original_compressed_bytes) /
+                     static_cast<double>(context.archive_size));
+  } else {
+    writer.field_null("original_compressed_bytes");
+    writer.field_null("ratio");
+  }
+  writer.end_object();
+
+  writer.end_object();
+  writer.finish();
+}
+
+auto build_single_context(const std::string &archive_path,
+                          const compression_params &cp)
+    -> preview_json_context {
+  preview_json_context context;
+  context.archive_path = archive_path;
+  context.archive_size = archive_file_size_or_throw(archive_path);
+  context.primary = &cp;
+  context.index = &cp;
+  context.inputs_available = !cp.read_info.legacy_spring;
+  context.lanes.push_back({
+      .role = "R1",
+      .name = cp.read_info.input_filename_1,
+      .gzip = &gzip_stream_of(cp, 0),
+      .alias_of = {},
+  });
+  context.original_compressed_bytes = gzip_stream_of(cp, 0).compressed_size;
+  if (cp.encoding.paired_end) {
+    context.lanes.push_back({
+        .role = "R2",
+        .name = cp.read_info.input_filename_2,
+        .gzip = &gzip_stream_of(cp, 1),
+        .alias_of = {},
+    });
+    context.original_compressed_bytes += gzip_stream_of(cp, 1).compressed_size;
+  }
+  return context;
+}
+
+auto build_grouped_context(const std::string &archive_path,
+                           const bundle_manifest &manifest,
+                           const grouped_archive_params &params)
+    -> preview_json_context {
+  const compression_params &reads = params.reads;
+  preview_json_context context;
+  context.archive_path = archive_path;
+  context.archive_size = archive_file_size_or_throw(archive_path);
+  context.grouped = true;
+  context.primary = &reads;
+  context.index = manifest.has_index ? &params.index : &reads;
+  context.lanes.push_back({
+      .role = "R1",
+      .name = manifest.r1_name,
+      .gzip = &gzip_stream_of(reads, 0),
+      .alias_of = {},
+  });
+  context.lanes.push_back({
+      .role = "R2",
+      .name = manifest.r2_name,
+      .gzip = &gzip_stream_of(reads, 1),
+      .alias_of = {},
+  });
+  context.original_compressed_bytes = gzip_stream_of(reads, 0).compressed_size;
+  if (reads.encoding.paired_end) {
+    context.original_compressed_bytes +=
+        gzip_stream_of(reads, 1).compressed_size;
+  }
+  if (manifest.has_r3) {
+    const bool aliased = !manifest.read3_alias_source.empty();
+    context.lanes.push_back({
+        .role = "R3",
+        .name = manifest.r3_name,
+        .gzip = aliased ? nullptr : &gzip_stream_of(params.r3, 0),
+        .alias_of = manifest.read3_alias_source,
+    });
+    if (!aliased) {
+      context.original_compressed_bytes +=
+          gzip_stream_of(params.r3, 0).compressed_size;
+    }
+  }
+  if (manifest.has_index) {
+    context.lanes.push_back({
+        .role = "I1",
+        .name = manifest.i1_name,
+        .gzip = &gzip_stream_of(params.index, 0),
+        .alias_of = {},
+    });
+    context.original_compressed_bytes +=
+        gzip_stream_of(params.index, 0).compressed_size;
+    if (manifest.has_i2) {
+      const bool index_paired = params.index.encoding.paired_end;
+      context.lanes.push_back({
+          .role = "I2",
+          .name = manifest.i2_name,
+          .gzip = index_paired ? &gzip_stream_of(params.index, 1) : nullptr,
+          .alias_of = {},
+      });
+      if (index_paired) {
+        context.original_compressed_bytes +=
+            gzip_stream_of(params.index, 1).compressed_size;
+      }
+    }
+  }
+  return context;
 }
 
 } // namespace
 
-void preview(const std::string &archive_path, bool audit_only) {
-  if (audit_only) {
-    preview_single(archive_path, true);
-    return;
-  }
+void preview_json(const std::string &archive_path, std::ostream &out) {
+  const auto contents =
+      read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
+  // Render into a buffer so a failure can never leave a partial document.
+  std::ostringstream buffer;
+  if (contents.contains(kBundleManifestName)) {
+    const bundle_manifest manifest =
+        read_bundle_manifest_from_string(contents.at(kBundleManifestName));
+    const grouped_archive_params params =
+        read_grouped_archive_params(archive_path, manifest);
+    write_preview_json(buffer,
+                       build_grouped_context(archive_path, manifest, params));
+  } else {
+    const compression_params cp = read_single_archive_params(archive_path);
+    write_preview_json(buffer, build_single_context(archive_path, cp));
+  }
+  out << buffer.str();
+  out.flush();
+}
+
+void preview(const std::string &archive_path) {
   const auto contents =
       read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
@@ -537,7 +967,7 @@ void preview(const std::string &archive_path, bool audit_only) {
     return;
   }
 
-  preview_single(archive_path, audit_only);
+  preview_single(archive_path);
 }
 
 } // namespace spring

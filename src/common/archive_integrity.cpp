@@ -287,28 +287,37 @@ auto verify_archive_integrity(
   }
 }
 
-void require_archive_integrity(
+auto require_archive_integrity_result(
     const std::unordered_map<std::string, std::string> &files,
-    const std::string &archive_label, bool warn_if_absent) {
+    const std::string &archive_label, bool warn_if_absent)
+    -> archive_integrity_result {
   const archive_integrity_result result = verify_archive_integrity(files);
   switch (result.status) {
   case archive_integrity_status::verified:
     SPRING_LOG_DEBUG("Container integrity verified for " + archive_label +
                      " (" + result.detail + ")");
-    return;
+    return result;
   case archive_integrity_status::skipped_absent:
     if (warn_if_absent) {
       Logger::log_warning("Archive has no integrity.meta; container SHA-256 "
                           "was not verified (" +
                           archive_label + ").");
     }
-    return;
+    return result;
   case archive_integrity_status::mismatch:
     Logger::log_error("Container integrity check failed for " + archive_label +
                       ": " + result.detail);
     throw std::runtime_error("ARCHIVE CONTAINER INTEGRITY CHECK FAILED: " +
                              result.detail + " (" + archive_label + ")");
   }
+  return result;
+}
+
+void require_archive_integrity(
+    const std::unordered_map<std::string, std::string> &files,
+    const std::string &archive_label, bool warn_if_absent) {
+  static_cast<void>(
+      require_archive_integrity_result(files, archive_label, warn_if_absent));
 }
 
 } // namespace spring

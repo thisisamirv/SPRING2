@@ -30,6 +30,15 @@ void run_spring(const std::vector<std::string> &args);
 auto run_spring_exit_code(const std::vector<std::string> &args) -> int;
 auto run_preview_capture(const std::string &archive_path) -> std::string;
 
+struct CapturedRun {
+  int status = 0;
+  // Combined stdout and stderr of the process.
+  std::string output;
+};
+// Runs spring2 and returns its exit code and output without REQUIRE-ing
+// success, so failure modes can be asserted.
+auto run_spring_capture(const std::vector<std::string> &args) -> CapturedRun;
+
 // Named fields so actual/expected paths cannot be swapped at the call site.
 struct ComparedPaths {
   std::string_view actual;

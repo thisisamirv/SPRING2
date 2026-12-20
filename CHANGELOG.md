@@ -18,6 +18,9 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Added
 
+- Make `spring2 --preview --audit` verify without restoring and report the result instead of throwing: it checks `integrity.meta` and the stored record CRCs, prints `VERIFIED`, `SKIPPED` or `FAILED`, and exits non-zero on `FAILED`. The audit no longer prints metadata.
+- Add `--json` for `--preview` (with or without `--audit`), emitting one versioned JSON document on stdout (errors become a JSON error object) for scripting and pipelines.
+- Add the normative [Archive Format Specification](docs/spec/ARCHIVE_FORMAT.md) (container, `cp.bin` layout for format versions 0–2, `integrity.meta`, `bundle.meta`, digest scheme, compatibility guarantees and a format-change checklist) and `tools/dev/check_archive_spec.py`, an independent reader run in CI against all compat fixtures. No archive bytes change.
 - Add deterministic resource-routing boundary tests for unknown/zero memory, safety margins, explicit memory/disk choices, and saturated input-size estimates.
 - Preserve dirty FASTA line layout on compress/decompress when `preserve_order` is on: optional BSC archive members `fasta_layout_1.*` / `fasta_layout_2.*` store per-record segment lengths (including empty lines), DNA stays clean, and writers restore the original wrapping/blank lines. Archives without those members keep the previous single-line FASTA write-back.
 - Added in-tree `VERSION.txt` pins for host tools and doctest, plus a monthly `vendor-updates` check so those revisions stay current.

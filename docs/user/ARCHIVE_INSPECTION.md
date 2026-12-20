@@ -26,13 +26,111 @@ For grouped archives, preview also reports additional lanes such as `R3`, `I1`, 
 
 ## Audit Mode
 
-Preview mode can run a full archive audit without writing restored FASTQ files:
+Adding `--audit` to preview mode verifies the archive without writing any restored output, instead of printing metadata. It is the quickest way to check archive health after a transfer or in a pipeline:
 
 ```bash
-spring2 --preview --audit -i archive.sp
+spring2 --preview --audit -i archive.sp     # or: spring2 -p -a archive.sp
 ```
 
-This verifies the container `integrity.meta` SHA-256 digests (when present), then reconstructs records in memory and checks stored CRC32 digests. It is useful for checking archive health after transfer or long-term storage.
+It checks the container `integrity.meta` SHA-256 digests (when present), then reconstructs records in memory and compares them with the CRC32 digests stored in the archive. Grouped archives are checked lane by lane. The result is reported rather than thrown, and the final line is one of:
+
+| Result | Meaning | Exit code |
+| --- | --- | --- |
+| `VERIFIED` | every verifiable channel matches its stored digest | 0 |
+| `SKIPPED` | nothing could be verified by design (for example read order was stripped with `-s o`) | 0 |
+| `FAILED` | a container or record digest mismatched, an archive has verifiable channels but no stored digests (archives written before digests existed), or the archive is unreadable | 1 |
+
+(`--audit` with `--decompress` or `--compress` is unchanged: it still stops with an error if verification fails.)
+
+## Machine-Readable Output
+
+Add `--json` to `--preview` (with or without `--audit`) to get one JSON document on stdout, suitable for `jq` or scripts:
+
+```bash
+spring2 --preview --json archive.sp | jq '.reads.total_records'
+spring2 --preview --audit --json archive.sp | jq -e '.status == "verified"'
+```
+
+Rules that make the output safe to parse:
+
+- stdout holds exactly one JSON document (pretty-printed, UTF-8). Logging (`-v`) is ignored in JSON mode.
+- Every document has `schema_version` (currently `1`) and `command` (`"preview"` or `"audit"`). Fields are only ever added within a schema version; a change to the meaning or removal of a field bumps `schema_version`.
+- Failures produce an object with `"status": "error"` and an `error` message on stdout, the plain message on stderr, and exit code 1. A failed *verification* (`--preview --audit`) produces the normal audit document with `"status": "failed"`.
+- Fields that do not apply are `null` rather than omitted.
+
+### Preview document
+
+```json
+{
+  "schema_version": 1,
+  "command": "preview",
+  "tool": {"name": "spring2", "version": "1.5.0"},
+  "archive": {"path": "archive.sp", "size_bytes": 446464, "layout": "standard"},
+  "format": {
+    "archive_format_version": 2,
+    "compressor_version": "1.5.0",
+    "legacy_spring": false,
+    "digests_present": true,
+    "digest_length_framed": true
+  },
+  "note": null,
+  "assay": {"type": "bisulfite", "confidence": "high"},
+  "mode": {"paired_end": true, "grouped": false, "fasta": false, "encoder": "short"},
+  "reads": {"total_records": 20000, "max_read_length": 94, "clean": [10000, 9997], "non_clean": [0, 3]},
+  "preserve": {"order": true, "ids": true, "quality": true},
+  "quality": {"mode": "lossless", "binary": null},
+  "compression_level": 6,
+  "line_endings": {"crlf": false},
+  "transforms": {
+    "cb_prefix": {"extracted": false, "length": 0},
+    "index_id_suffix_reconstructed": false,
+    "atac_adapters_stripped": false,
+    "poly_at_stripped": false,
+    "barcode_sort_legacy": false
+  },
+  "inputs": [{"role": "R1", "name": "R1.fastq.gz", "alias_of": null, "gzip": {"format": "gzip", "member_count": 1}}],
+  "compression": {"archive_bytes": 446464, "original_compressed_bytes": 857594, "ratio": 1.92}
+}
+```
+
+`inputs[].gzip` is `null` for inputs that were not compressed and also carries the header fields, BGZF block size, sizes and the likely origin shown by the text preview. `layout` is `standard` or `grouped`.
+
+### Audit document
+
+```json
+{
+  "schema_version": 1,
+  "command": "audit",
+  "archive": {"path": "archive.sp", "layout": "standard"},
+  "status": "verified",
+  "container": {"integrity": "verified", "detail": "root=…, members=14"},
+  "members": [
+    {
+      "name": "archive.sp",
+      "kind": "archive",
+      "status": "verified",
+      "container_integrity": "verified",
+      "paired_end": true,
+      "digests_stored": true,
+      "channels": {
+        "sequence": {"status": "verified", "streams": ["match", "match"]},
+        "quality": {"status": "verified", "streams": ["match", "match"]},
+        "ids": {"status": "verified", "streams": ["match", "match"]}
+      }
+    }
+  ],
+  "error": null
+}
+```
+
+- `status` is `verified`, `skipped` or `failed`.
+- `members` has one entry for a standard archive and one per lane (`reads_group.sp`, `read3_group.sp`, `index_group.sp`) for a grouped archive; `kind` is `archive`, or `aliased_lane` with `alias_of` when R3 duplicates R1/R2.
+- A channel `status` is `verified`, `mismatch`, `not_checked` (not stored or not verifiable, with a `reason`) or `unverifiable`; `streams` lists `match`/`mismatch` per read stream.
+- `container.integrity` is `verified`, `absent` (no `integrity.meta`, older archives) or `mismatch`; `container` is `null` only when the archive could not be read far enough to check it.
+
+## Archive Format
+
+The on-disk format is specified in the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md).
 
 ## What Metadata Can Indicate
 
