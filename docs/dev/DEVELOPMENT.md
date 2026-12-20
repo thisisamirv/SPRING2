@@ -144,24 +144,50 @@ Disable precompiled headers explicitly (if needed):
 cmake -S . -B out/build -G Ninja -DSPRING_ENABLE_PRECOMPILED_HEADERS=OFF
 ```
 
+### CMake Presets
+
+The checked-in presets use Ninja and keep independent build trees under
+`out/build/`: development uses `out/build/dev`, tests use `out/build`, and
+fuzzing uses `out/build/fuzz`. Make Ninja available to CMake; CI explicitly
+selects the matching vendored Ninja binary.
+
+```bash
+cmake --preset dev
+cmake --build --preset dev
+
+cmake --preset tests
+cmake --build --preset tests
+ctest --preset tests
+```
+
+The `dev` preset configures a Debug build without tests. The `tests` preset
+enables unit, integration, and smoke tests. The `fuzz` preset is for Linux with
+Clang and libFuzzer:
+
+```bash
+cmake --preset fuzz
+cmake --build --preset fuzz
+```
+
 ### Unit and Integration Tests
 
 We use the **doctest** framework for both granular unit testing and high-level integration testing. You can build and run all tests using standard CMake/CTest workflows:
 
 ```bash
-cmake -S . -B out/build -DSPRING_BUILD_TESTS=ON
-cmake --build out/build --parallel --target unit-tests integration-tests smoke-tests
-ctest --test-dir out/build -C Debug --output-on-failure
+cmake --preset tests
+cmake --build --preset tests
+ctest --preset tests
 ```
 
-The application and test executables share a single compilation of the core sources. Test executables are off by default (`SPRING_BUILD_TESTS=OFF`). If you already configured without them, reconfigure with `-DSPRING_BUILD_TESTS=ON`, then rebuild the test targets before invoking `ctest`:
+The application and test executables share a single compilation of the core
+sources. Test executables are off by default (`SPRING_BUILD_TESTS=OFF`). If you
+already configured a different build tree, use the `tests` preset to configure
+the dedicated `out/build` tree before building and running tests.
+The preset uses Ninja, so an existing `out/build` configured with another
+generator must be kept or moved aside before configuring the preset.
 
-```bash
-cmake -S . -B out/build -DSPRING_BUILD_TESTS=ON
-cmake --build out/build --parallel --target unit-tests integration-tests smoke-tests
-```
-
-That same `out/build` tree is also the default source for `out/clangd/compile_commands.json` and the smoke/bench helper defaults.
+The `tests` tree is also the default source for
+`out/clangd/compile_commands.json` and the smoke/bench helper defaults.
 
 - **Unit Tests**: `tests/unit/*.cpp` (Split by low-level helpers and assay detection behavior).
 - **Integration Tests**: `tests/integration/*.cpp` (Split by archive integrity, reader behavior, assay workflows, and grouped archive scenarios).
@@ -175,15 +201,11 @@ FASTQ/FASTA, tar, metadata, encoded-block, and archive-reader fuzzers with
 ASan and UBSan:
 
 ```bash
-cmake -S . -B out/build-fuzz -G Ninja \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSPRING_BUILD_FUZZERS=ON \
-  -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_FAST_LINKER=OFF
-cmake --build out/build-fuzz --target \
-  fuzz-fastq fuzz-tar fuzz-metadata fuzz-blocks fuzz-archive
+cmake --preset fuzz
+cmake --build --preset fuzz
 bash tests/fuzz/seed_corpus.sh out/fuzz-corpus
 for target in fastq tar metadata blocks archive; do
-  out/build-fuzz/fuzz-"$target" -runs=10000 -max_total_time=60 \
+  out/build/fuzz/fuzz-"$target" -runs=10000 -max_total_time=60 \
     -max_len=65536 -timeout=10 -rss_limit_mb=2048 "out/fuzz-corpus/$target"
 done
 ```

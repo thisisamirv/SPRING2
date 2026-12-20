@@ -1,0 +1,82 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 31,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "dev",
+            "displayName": "Development",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/dev",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "SPRING_BUILD_TESTS": "OFF"
+            }
+        },
+        {
+            "name": "tests",
+            "displayName": "Development with tests",
+            "inherits": "dev",
+            "binaryDir": "${sourceDir}/out/build",
+            "cacheVariables": {
+                "SPRING_BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "fuzz",
+            "displayName": "Clang parser fuzzers",
+            "inherits": "dev",
+            "binaryDir": "${sourceDir}/out/build/fuzz",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "SPRING_BUILD_FUZZERS": "ON",
+                "SPRING_ENABLE_IPO": "OFF",
+                "SPRING_ENABLE_FAST_LINKER": "OFF"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "dev",
+            "configurePreset": "dev",
+            "targets": [
+                "spring2"
+            ]
+        },
+        {
+            "name": "tests",
+            "configurePreset": "tests",
+            "targets": [
+                "unit-tests",
+                "integration-tests",
+                "smoke-tests"
+            ]
+        },
+        {
+            "name": "fuzz",
+            "configurePreset": "fuzz",
+            "jobs": 2,
+            "targets": [
+                "fuzz-fastq",
+                "fuzz-tar",
+                "fuzz-metadata",
+                "fuzz-blocks",
+                "fuzz-archive"
+            ]
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "tests",
+            "configurePreset": "tests",
+            "output": {
+                "outputOnFailure": true
+            }
+        }
+    ]
+}
