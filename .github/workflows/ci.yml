@@ -708,6 +708,12 @@ jobs:
           cmd /c $testCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check performance regression
+        if: success() && matrix.name == 'Linux x64 GCC'
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/build/spring2
+        run: python3 -u tests/bench/performance_regression.py
+
       # ========== Static Analysis Steps ==========
 
       - name: Run clang-tidy on Linux (non-Docker)
