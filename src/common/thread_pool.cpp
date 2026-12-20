@@ -4,7 +4,6 @@
 #include "thread_pool.h"
 
 #include <algorithm>
-#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -30,8 +29,8 @@ auto clamp_worker_count(int requested) -> int {
 }
 
 // 0 => use hardware default via default_parallel_thread_count().
-auto parallel_thread_budget() -> std::atomic<int> & {
-  static std::atomic<int> budget{0};
+auto parallel_thread_budget() -> int & {
+  static thread_local int budget = 0;
   return budget;
 }
 
@@ -43,15 +42,16 @@ auto on_pool_worker_flag() -> bool & {
 } // namespace
 
 ScopedParallelThreadBudget::ScopedParallelThreadBudget(int thread_count)
-    : previous_(parallel_thread_budget().exchange(std::max(1, thread_count),
-                                                  std::memory_order_acq_rel)) {}
+    : previous_(parallel_thread_budget()) {
+  parallel_thread_budget() = std::max(1, thread_count);
+}
 
 ScopedParallelThreadBudget::~ScopedParallelThreadBudget() {
-  parallel_thread_budget().store(previous_, std::memory_order_release);
+  parallel_thread_budget() = previous_;
 }
 
 auto ScopedParallelThreadBudget::current() -> int {
-  const int budget = parallel_thread_budget().load(std::memory_order_acquire);
+  const int budget = parallel_thread_budget();
   return budget > 0 ? budget : default_parallel_thread_count();
 }
 

@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <latch>
 #include <libdeflate.h>
 #include <limits>
 #include <span>
@@ -866,6 +867,46 @@ TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
   // Grain may reduce below budget; never exceed it.
   CHECK(max_seen.load() <= 2);
   CHECK(max_seen.load() >= 1);
+}
+
+TEST_CASE("ScopedParallelThreadBudget is isolated across workflows") {
+  std::latch scopes_ready(2);
+  std::latch start_workflows(1);
+  std::latch workflows_finished(2);
+  std::array<std::atomic<bool>, 2> budget_mismatch{};
+  for (auto &mismatch : budget_mismatch) {
+    mismatch.store(false);
+  }
+
+  auto run_workflow = [&](int index, int thread_count) {
+    const ScopedParallelThreadBudget budget(thread_count);
+    scopes_ready.count_down();
+    start_workflows.wait();
+
+    if (ScopedParallelThreadBudget::current() != thread_count) {
+      budget_mismatch[static_cast<size_t>(index)].store(true);
+    }
+    parallel_for(0, 3 * detail::kDefaultParallelGrain, [&](int64_t) {
+      if (ScopedParallelThreadBudget::current() != thread_count) {
+        budget_mismatch[static_cast<size_t>(index)].store(true);
+      }
+    });
+
+    workflows_finished.count_down();
+    workflows_finished.wait();
+  };
+
+  std::thread first_workflow(run_workflow, 0, 2);
+  std::thread second_workflow(run_workflow, 1, 3);
+  scopes_ready.wait();
+  start_workflows.count_down();
+  first_workflow.join();
+  second_workflow.join();
+
+  CHECK_FALSE(budget_mismatch[0].load());
+  CHECK_FALSE(budget_mismatch[1].load());
+  CHECK(ScopedParallelThreadBudget::current() ==
+        default_parallel_thread_count());
 }
 
 TEST_CASE("parallel_for grain size falls back to serial for tiny ranges") {

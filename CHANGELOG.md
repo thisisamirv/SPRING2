@@ -50,6 +50,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 ### Fixed
 
 - Thread-pool task exceptions are captured and propagated through futures instead of terminating the process.
+- Scoped parallel thread budgets are isolated across concurrent workflows and propagated to worker tasks.
 - Fixed the dynamic CRT configuration for ClangCL and MSVC ARM64 Debug and multi-configuration builds.
 - Stage decompressed outputs until reconstruction and integrity verification succeed, preserving existing files on failures.
 - Reject truncated position records when merging disk-backed encoder streams.

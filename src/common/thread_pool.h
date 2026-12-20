@@ -19,7 +19,8 @@ namespace spring {
 // Default worker count from hardware_concurrency (at least 1).
 int default_parallel_thread_count();
 
-// Process-wide parallel budget (typically CLI -t). 0 means "use hardware".
+// Thread-local parallel budget (typically CLI -t). parallel_for propagates
+// the active budget to its worker tasks. 0 means "use hardware".
 class ScopedParallelThreadBudget {
 public:
   explicit ScopedParallelThreadBudget(int thread_count);
@@ -90,6 +91,7 @@ inline int effective_parallel_threads(int64_t count, int num_threads,
 template <typename Fn>
 void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
                   int64_t min_grain = 1) {
+  const int inherited_thread_budget = ScopedParallelThreadBudget::current();
   if (begin >= end) {
     return;
   }
@@ -114,6 +116,7 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
   };
 
   auto run_shard = [&](int shard) {
+    const ScopedParallelThreadBudget thread_budget(inherited_thread_budget);
     const int64_t shard_begin =
         begin + (count * static_cast<int64_t>(shard)) / threads;
     const int64_t shard_end =
