@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
-#include <latch>
+#include <future>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -46,7 +46,8 @@ public:
 
   int worker_count() const noexcept;
 
-  void submit(std::function<void()> task);
+  // Task exceptions are rethrown by the returned future's get().
+  [[nodiscard]] std::future<void> submit(std::function<void()> task);
 
   static ThreadPool &shared();
 
@@ -136,16 +137,16 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
     run_shard(0);
     workers.clear();
   } else {
-    std::latch done(threads - 1);
     ThreadPool &pool = ThreadPool::shared();
+    std::vector<std::future<void>> futures;
+    futures.reserve(static_cast<size_t>(threads - 1));
     for (int shard = 1; shard < threads; ++shard) {
-      pool.submit([&, shard] {
-        run_shard(shard);
-        done.count_down();
-      });
+      futures.push_back(pool.submit([&, shard] { run_shard(shard); }));
     }
     run_shard(0);
-    done.wait();
+    for (auto &future : futures) {
+      future.get();
+    }
   }
 
   if (first_exception) {

@@ -831,6 +831,18 @@ TEST_CASE("parallel_for propagates worker exceptions") {
                   std::runtime_error);
 }
 
+TEST_CASE("ThreadPool propagates task exceptions and remains usable") {
+  spring::ThreadPool pool(1);
+  auto failed_task =
+      pool.submit([] { throw std::runtime_error("task failed"); });
+  CHECK_THROWS_AS(failed_task.get(), std::runtime_error);
+
+  std::atomic<bool> completed{false};
+  auto succeeding_task = pool.submit([&completed] { completed.store(true); });
+  succeeding_task.get();
+  CHECK(completed.load());
+}
+
 TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
   constexpr int64_t index_count = 20000;
   std::atomic<int> max_seen{0};

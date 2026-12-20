@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <stdexcept>
 #include <stop_token>
@@ -55,13 +56,15 @@ auto ScopedParallelThreadBudget::current() -> int {
 }
 
 struct ThreadPool::Impl {
+  using Task = std::packaged_task<void()>;
+
   explicit Impl(int worker_count)
       : worker_count_(clamp_worker_count(worker_count)) {
     workers_.reserve(static_cast<std::size_t>(worker_count_));
     for (int index = 0; index < worker_count_; ++index) {
       workers_.emplace_back([this](const std::stop_token &stop_token) {
         for (;;) {
-          std::function<void()> task;
+          Task task;
           {
             std::unique_lock<std::mutex> lock(mutex_);
             condition_.wait(lock, stop_token,
@@ -76,12 +79,7 @@ struct ThreadPool::Impl {
             tasks_.pop_front();
           }
           on_pool_worker_flag() = true;
-          try {
-            task();
-          } catch (...) {
-            on_pool_worker_flag() = false;
-            throw;
-          }
+          task();
           on_pool_worker_flag() = false;
         }
       });
@@ -102,15 +100,18 @@ struct ThreadPool::Impl {
     workers_.clear();
   }
 
-  void submit(std::function<void()> task) {
+  auto submit(std::function<void()> task) -> std::future<void> {
+    Task packaged_task(std::move(task));
+    std::future<void> result = packaged_task.get_future();
     {
       const std::scoped_lock lock(mutex_);
       if (stop_) {
         throw std::runtime_error("ThreadPool is stopped");
       }
-      tasks_.push_back(std::move(task));
+      tasks_.push_back(std::move(packaged_task));
     }
     condition_.notify_one();
+    return result;
   }
 
   [[nodiscard]] auto worker_count() const -> int { return worker_count_; }
@@ -119,7 +120,7 @@ private:
   int worker_count_;
   std::mutex mutex_;
   std::condition_variable_any condition_;
-  std::deque<std::function<void()>> tasks_;
+  std::deque<Task> tasks_;
   std::vector<std::jthread> workers_;
   bool stop_ = false;
 };
@@ -132,8 +133,8 @@ auto ThreadPool::worker_count() const noexcept -> int {
   return impl_->worker_count();
 }
 
-void ThreadPool::submit(std::function<void()> task) {
-  impl_->submit(std::move(task));
+auto ThreadPool::submit(std::function<void()> task) -> std::future<void> {
+  return impl_->submit(std::move(task));
 }
 
 auto ThreadPool::on_worker_thread() noexcept -> bool {
