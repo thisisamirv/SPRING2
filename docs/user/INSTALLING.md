@@ -86,3 +86,33 @@ Windows releases provide standalone executables per architecture.
 ```powershell
 spring2 --version
 ```
+
+## Verify Your Download
+
+Every release publishes a `SHA256SUMS` file and a CycloneDX SBOM (`sbom.cdx.json`) next to the binaries, and GitHub signs attestations for each binary.
+
+**Checksums** detect a corrupted or incomplete download. Download `SHA256SUMS` and the binary into one directory, then:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS     # Linux
+shasum -a 256 --ignore-missing -c SHA256SUMS # macOS
+```
+
+```powershell
+# Windows: compare against the matching line in SHA256SUMS
+(Get-FileHash .\spring2-windows-x86_64.exe -Algorithm SHA256).Hash
+```
+
+A checksum file downloaded from the same place as the binary proves integrity, not origin. For origin, use attestations.
+
+**Attestations** prove that the file was built by this repository's release workflow from a specific commit. With the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify spring2-linux-x86_64.AppImage --repo thisisamirv/SPRING2
+
+# Also check the SBOM attestation
+gh attestation verify spring2-linux-x86_64.AppImage --repo thisisamirv/SPRING2 \
+  --predicate-type https://cyclonedx.org/bom
+```
+
+Verification fails if the file was modified after the release workflow produced it. The SBOM lists the third-party libraries compiled into the executable with their licenses, for supply-chain review.

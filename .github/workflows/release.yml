@@ -13,7 +13,7 @@ name: Release
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -495,8 +495,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          persist-credentials: false
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -504,12 +515,38 @@ jobs:
           path: release
           merge-multiple: true
 
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          python3 tools/dev/generate_sbom.py \
+            --output release/sbom.cdx.json \
+            --tag "$RELEASE_TAG" \
+            --commit "$(git rev-parse HEAD)" \
+            --repository "$GITHUB_REPOSITORY" \
+            --artifacts release
+
+      - name: Generate SHA-256 checksums
+        working-directory: release
+        run: |
+          sha256sum spring2-* sbom.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: release/spring2-*
+
+      - name: Attest SBOM
+        uses: actions/attest@v4
+        with:
+          subject-path: release/spring2-*
+          sbom-path: release/sbom.cdx.json
+
       - name: Create or update draft release
         id: draft-release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
           draft: true
           files: release/*
           fail_on_unmatched_files: true
