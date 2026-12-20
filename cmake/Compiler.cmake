@@ -106,11 +106,11 @@ endif()
 # Optimization and compiler flags
 # =============================================================================
 
-# Native tuning is optional; portability mode retains an SSE4.1 baseline.
+# GNU-style x86 portability builds require SSE4.1, not just baseline x86-64.
 option(spring_optimize_for_native "Build with -march=native" OFF)
 option(
     spring_optimize_for_portability
-    "Build with -msse4.1 (portable x86_64)"
+    "Require SSE4.1 on x86 with GNU-style compiler flags"
     ON
 )
 if(spring_optimize_for_portability AND spring_optimize_for_native)
@@ -140,10 +140,14 @@ if(spring_optimize_for_portability)
     if(SPRING_X86_FAMILY)
         if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS)
             set(FLAGS "${FLAGS} -msse4.1")
+            message(
+                NOTICE
+                "x86 CPU requirement: SSE4.1 (no runtime fallback for this build)"
+            )
         else()
             message(
                 NOTICE
-                "spring_optimize_for_portability: using MSVC-compatible frontend defaults"
+                "spring_optimize_for_portability: using MSVC-compatible frontend defaults, not forcing SSE4.1"
             )
         endif()
     else()
@@ -161,6 +165,11 @@ elseif(spring_optimize_for_native)
             "spring_optimize_for_native is not currently mapped for the MSVC-compatible frontend; leaving architecture selection to the generator/toolchain"
         )
     endif()
+elseif(SPRING_X86_FAMILY)
+    message(
+        NOTICE
+        "x86 architecture tuning disabled; CPU requirements follow compiler/toolchain flags"
+    )
 endif()
 if(SPRING_COMPILER_SUPPORTS_GNU_STYLE_FLAGS AND NOT APPLE)
     # Omitting the frame pointer is skipped on Apple platforms: Apple's

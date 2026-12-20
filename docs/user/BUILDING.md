@@ -28,14 +28,31 @@ cd SPRING2
 
 ## Choose a Build Style
 
-By default, SPRING2 builds for portability on x86_64 with an SSE4.1 baseline (`-msse4.1`). Hamming kernels use hardware POPCNT when available and a portable fallback otherwise:
+By default, GNU-style GCC/Clang x86 builds require **SSE4.1** (`-msse4.1`), not merely the original x86-64/SSE2 baseline. This applies to the application and vendored C/C++ libraries, including libbsc's compile-time SIMD kernels; there is no runtime fallback for a binary compiled with this flag. MSVC and ClangCL instead retain their toolchain architecture defaults (normally SSE2 on x64), and non-x86 builds skip this flag.
+
+The default options are:
 
 ```text
 -Dspring_optimize_for_native=OFF
 -Dspring_optimize_for_portability=ON
 ```
 
-Use that default when you want binaries that run across a broader range of machines. For a machine-specific build (AVX2/`march=native` limb paths), switch those flags:
+Use that default only when all destination x86 CPUs support SSE4.1. It does not require AVX2 or POPCNT: the GNU-style Hamming POPCNT and compact-pilot AVX2 kernels are runtime-dispatched with fallbacks, and libdeflate retains CPU-feature dispatch. User/toolchain flags can raise the minimum independently.
+
+For older x86-64 CPUs, use a separate GCC/Clang build directory, disable both tuning options, and explicitly select the original x86-64 (SSE2) baseline:
+
+```bash
+cmake -S . -B out/build-x86-64 -G Ninja \
+  -Dspring_optimize_for_portability=OFF \
+  -Dspring_optimize_for_native=OFF \
+  -DCMAKE_C_FLAGS=-march=x86-64 \
+  -DCMAKE_CXX_FLAGS=-march=x86-64
+cmake --build out/build-x86-64 --parallel
+```
+
+Do not combine that recipe with higher-ISA flags such as `-march=native`, `-mavx2`, or toolchain-specific architecture overrides. Disabling both options alone leaves architecture selection to the compiler/toolchain; it does not reset user-supplied flags. Validate on the oldest destination hardware before distributing a fallback build.
+
+For a machine-specific build (potentially requiring AVX2 or newer instructions), switch the options:
 
 ```text
 -Dspring_optimize_for_native=ON

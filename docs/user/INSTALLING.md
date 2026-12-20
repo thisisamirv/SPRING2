@@ -14,6 +14,12 @@ Available release artifacts currently include:
 - macOS `.app` bundles packaged as zip archives for `arm64` and `x86_64`
 - Windows standalone executables for `x86_64` and `ARM64`
 
+### x86-64 CPU Requirements
+
+The project's default GCC/Clang x86-64 builds, including Linux and Intel macOS release builds, require **SSE4.1**. An x86-64 CPU without SSE4.1 can fail with an illegal-instruction error; selecting fewer threads does not provide a fallback. MSVC/ClangCL builds use their toolchain architecture defaults rather than forcing SSE4.1. Other distributors (including conda packages) may choose different compiler flags.
+
+Check the CPU features exposed by the operating system or VM, not just the processor model. On Linux, `lscpu` reports `sse4_1` in the flags; on Intel macOS, inspect `sysctl -n machdep.cpu.features` for `SSE4.1`. For older x86-64 hardware, see the [SSE2 baseline source-build recipe](BUILDING.md#choose-a-build-style). ARM64 artifacts are unaffected by the x86 requirement.
+
 ## Conda (bioconda)
 
 If you are using conda environments, install SPRING2 with:
