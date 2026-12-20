@@ -8,6 +8,7 @@
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
 #include "params.h"
+#include "progress.h"
 #include "workflow_api.h"
 #include <chrono>
 #include <cstdint>
@@ -45,6 +46,11 @@ struct prepared_compression_inputs {
 enum class input_record_format : uint8_t { fastq, fasta };
 enum class compression_storage_path : uint8_t { memory_path, disk_path };
 
+struct compression_storage_resources {
+  uint64_t estimated_input_bytes = 0;
+  uint64_t available_memory_bytes = 0;
+};
+
 struct compression_storage_plan {
   uint64_t estimated_input_bytes = 0;
   uint64_t estimated_peak_intermediate_bytes = 0;
@@ -74,9 +80,11 @@ void read_archive_compression_params(
 void ensure_archive_decompression_plan_supported(
     const archive_decompression_plan &decompression_plan);
 
-std::string default_archive_name_from_input(const std::string &input_path);
-bool paths_refer_to_same_file(const std::string &left, std::string_view right);
-std::string normalized_path_key(const std::string &path);
+auto default_archive_name_from_input(const std::string &input_path)
+    -> std::string;
+auto paths_refer_to_same_file(const std::string &left, std::string_view right)
+    -> bool;
+auto normalized_path_key(const std::string &path) -> std::string;
 void validate_output_targets(const std::string &archive_path,
                              const std::vector<std::string> &output_paths);
 void validate_compression_target(const std::vector<std::string> &input_paths,
@@ -88,9 +96,9 @@ struct archive_assay_metadata {
 
 // Read assay (+ confidence) from a member archive's cp.bin for grouped-lane
 // inheritance after the primary was compressed with -y auto.
-archive_assay_metadata
-assay_metadata_from_archive_path(const std::string &archive_path,
-                                 std::string_view archive_label);
+auto assay_metadata_from_archive_path(const std::string &archive_path,
+                                      std::string_view archive_label)
+    -> archive_assay_metadata;
 // Bind aliased R3 to the selected mate's CRCs from the primary read archive.
 void populate_read3_alias_digests_from_read_archive(
     bundle_manifest &manifest, const std::string &read_archive_path);
@@ -100,36 +108,36 @@ void populate_read3_alias_digests_from_read_archive(
 void verify_read3_alias_binding(const bundle_manifest &manifest,
                                 const std::string &read_archive_contents,
                                 bool require_digests);
-uint64_t resolve_compression_memory_budget_bytes(double memory_cap_gb);
-compression_storage_plan build_compression_storage_plan_from_resources(
-    uint64_t estimated_input_bytes, uint64_t available_memory_bytes,
+auto resolve_compression_memory_budget_bytes(double memory_cap_gb) -> uint64_t;
+auto build_compression_storage_plan_from_resources(
+    const compression_storage_resources &resources,
     CompressionStorageRoute compression_route =
-        CompressionStorageRoute::automatic);
-compression_storage_plan
-build_compression_storage_plan(const string_list &input_paths,
-                               double memory_cap_gb,
-                               CompressionStorageRoute compression_route =
-                                   CompressionStorageRoute::automatic);
+        CompressionStorageRoute::automatic) -> compression_storage_plan;
+auto build_compression_storage_plan(const string_list &input_paths,
+                                    double memory_cap_gb,
+                                    CompressionStorageRoute compression_route =
+                                        CompressionStorageRoute::automatic)
+    -> compression_storage_plan;
 // Resolve <archive-name><suffix> under temp_dir when set, else beside archive.
-std::filesystem::path
-resolve_compression_workspace_dir(const std::filesystem::path &archive_path,
-                                  const std::string &temp_dir,
-                                  const char *suffix);
-int gzip_output_compression_level(
-    const compression_params::GzipMetadata::Stream &stream, int default_level);
-std::string append_group_role_suffix(std::string_view path,
-                                     const std::string &suffix);
-std::vector<std::string>
-build_default_grouped_output_paths(const bundle_manifest &manifest);
+auto resolve_compression_workspace_dir(
+    const std::filesystem::path &archive_path, const std::string &temp_dir,
+    const char *suffix) -> std::filesystem::path;
+auto gzip_output_compression_level(
+    const compression_params::GzipMetadata::Stream &stream, int default_level)
+    -> int;
+auto append_group_role_suffix(std::string_view path, const std::string &suffix)
+    -> std::string;
+auto build_default_grouped_output_paths(const bundle_manifest &manifest)
+    -> std::vector<std::string>;
 void print_step_summary(const char *step_name,
                         const clock_type::time_point &step_start,
                         const clock_type::time_point &step_end);
 
 template <typename Func>
-void run_timed_step(const char *start_message, const char *step_name,
+void run_timed_step(std::string_view start_message, const char *step_name,
                     Func &&step) {
   throw_if_interrupted();
-  SPRING_LOG_INFO(start_message);
+  SPRING_LOG_INFO(std::string(start_message));
   const auto step_start = clock_type::now();
   std::forward<Func>(step)();
   throw_if_interrupted();
@@ -137,24 +145,24 @@ void run_timed_step(const char *start_message, const char *step_name,
   print_step_summary(step_name, step_start, step_end);
 }
 
-std::string to_ascii_lowercase(std::string value);
-bool is_gzip_input_path(const std::string &input_path);
-std::string strip_gzip_suffix(const std::string &input_path);
-prepared_compression_inputs
-prepare_compression_inputs(const compression_io_config &io_config, int num_thr);
+auto to_ascii_lowercase(std::string value) -> std::string;
+auto is_gzip_input_path(const std::string &input_path) -> bool;
+auto strip_gzip_suffix(const std::string &input_path) -> std::string;
+auto prepare_compression_inputs(const compression_io_config &io_config,
+                                int num_thr) -> prepared_compression_inputs;
 void cleanup_prepared_compression_inputs(
     const prepared_compression_inputs &prepared_inputs, bool pairing_only_flag);
-bool is_fastq_extension(const std::string &path);
-bool is_fasta_extension(const std::string &path);
-input_record_format
-detect_input_format_from_extension(const std::string &input_path,
-                                   bool &detected);
-input_record_format
-detect_input_format_from_content(const std::string &input_path, bool &detected);
-const char *input_format_name(input_record_format format);
-input_record_format detect_input_format(const std::string &input_path);
-compression_io_config resolve_compression_io(const string_list &input_paths,
-                                             const string_list &output_paths);
+auto is_fastq_extension(const std::string &path) -> bool;
+auto is_fasta_extension(const std::string &path) -> bool;
+auto detect_input_format_from_extension(const std::string &input_path,
+                                        bool &detected) -> input_record_format;
+auto detect_input_format_from_content(const std::string &input_path,
+                                      bool &detected) -> input_record_format;
+auto input_format_name(input_record_format format) -> const char *;
+auto detect_input_format(const std::string &input_path) -> input_record_format;
+auto resolve_compression_io(const string_list &input_paths,
+                            const string_list &output_paths)
+    -> compression_io_config;
 void configure_quality_options(compression_params &compression_params,
                                const string_list &quality_options);
 void print_compressed_stream_sizes(
@@ -164,34 +172,37 @@ void print_compressed_stream_sizes_from_disk(
 void merge_archive_members(
     std::unordered_map<std::string, std::string> &archive_members,
     std::unordered_map<std::string, std::string> new_members);
-std::string serialize_compression_params(const compression_params &cp);
-archive_decompression_plan
-build_archive_decompression_plan(const compression_params &cp);
-std::string archive_decompression_route_name(
-    const archive_decompression_plan &decompression_plan);
+auto serialize_compression_params(const compression_params &cp) -> std::string;
+auto build_archive_decompression_plan(const compression_params &cp)
+    -> archive_decompression_plan;
+auto archive_decompression_route_name(
+    const archive_decompression_plan &decompression_plan) -> std::string;
 void execute_archive_decompression_plan(
     const decompression_archive_artifact &artifact, DecompressionSink &sink,
     const compression_params &cp,
     const archive_decompression_plan &decompression_plan,
     int decoding_thread_count = 0);
-std::vector<tar_archive_source> build_archive_sources(
-    const std::unordered_map<std::string, std::string> &archive_members);
-std::vector<tar_archive_source> build_archive_sources_from_disk(
-    const std::unordered_map<std::string, std::string> &archive_member_paths);
+auto build_archive_sources(
+    const std::unordered_map<std::string, std::string> &archive_members)
+    -> std::vector<tar_archive_source>;
+auto build_archive_sources_from_disk(
+    const std::unordered_map<std::string, std::string> &archive_member_paths)
+    -> std::vector<tar_archive_source>;
 // Resolves decompression output paths. When outputs are generated (no -o, or a
 // single paired-end prefix), restores .gz from archive gzip metadata unless
 // unzip_flag is set. Explicit full output paths keep the caller's suffix.
-decompression_io_config resolve_decompression_io(
-    const string_list &input_paths, const string_list &output_paths,
-    bool paired_end, bool stream1_was_gzipped, bool stream2_was_gzipped,
-    bool unzip_flag, const std::string &original_filename_1,
-    const std::string &original_filename_2, bool fasta_mode);
+auto resolve_decompression_io(const string_list &input_paths,
+                              const string_list &output_paths, bool paired_end,
+                              bool stream1_was_gzipped,
+                              bool stream2_was_gzipped, bool unzip_flag,
+                              const std::string &original_filename_1,
+                              const std::string &original_filename_2,
+                              bool fasta_mode) -> decompression_io_config;
 
 // For generated decompress names: strip .gz when unzipping; otherwise append
 // .gz when the original stream was gzipped and the path lacks a gzip suffix.
-std::string apply_generated_decompress_output_name(std::string path,
-                                                   bool was_gzipped,
-                                                   bool unzip_flag);
+auto apply_generated_decompress_output_name(std::string path, bool was_gzipped,
+                                            bool unzip_flag) -> std::string;
 
 void perform_audit_standard(const std::string &archive_path);
 

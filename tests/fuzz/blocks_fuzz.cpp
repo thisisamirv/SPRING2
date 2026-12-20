@@ -1,7 +1,9 @@
 #include "decompress_archive_io.h"
 #include "io_utils.h"
 
+#include "bounded_access.h"
 #include <algorithm>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -84,7 +86,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
     std::array<uint32_t, kMaxFuzzStrings> lengths{};
     const std::span<const uint8_t> data_bytes(data, size);
     for (std::size_t index = 0; index < lengths.size(); ++index) {
-      lengths.at(index) = data_bytes[index];
+      lengths.at(index) = spring::at(data_bytes, index);
     }
     check_string_array(bytes.substr(lengths.size()), kMaxFuzzStrings,
                        lengths.data());

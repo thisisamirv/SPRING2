@@ -113,15 +113,15 @@ FileDecompressionSink::FileDecompressionSink(
       num_thr(decoding_thread_count), paired_end(cp.encoding.paired_end) {
   set_digest_length_framed(cp.read_info.digest_length_framed);
 
-  if (write_enabled_[0]) {
-    output_streams[0].open(outfile_1, std::ios::binary);
-    if (!output_streams[0]) {
+  if (write_enabled_.at(0)) {
+    output_streams.at(0).open(outfile_1, std::ios::binary);
+    if (!output_streams.at(0)) {
       throw std::runtime_error("Failed to open output file: " + outfile_1);
     }
   }
-  if (paired_end && write_enabled_[1]) {
-    output_streams[1].open(outfile_2, std::ios::binary);
-    if (!output_streams[1]) {
+  if (paired_end && write_enabled_.at(1)) {
+    output_streams.at(1).open(outfile_2, std::ios::binary);
+    if (!output_streams.at(1)) {
       throw std::runtime_error("Failed to open output file: " + outfile_2);
     }
   }

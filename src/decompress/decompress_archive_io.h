@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -22,17 +23,16 @@ struct reference_chunk {
   const char *data = nullptr;
 };
 
-std::vector<char>
-archive_member_bytes(const decompression_archive_artifact &artifact,
-                     const std::string &member_name);
+auto archive_member_bytes(const decompression_archive_artifact &artifact,
+                          const std::string &member_name) -> std::vector<char>;
 
-std::vector<char>
-decompress_archive_bsc_member(const decompression_archive_artifact &artifact,
-                              const std::string &member_name);
-
-std::vector<char> decompress_legacy_archive_bsc_member(
+auto decompress_archive_bsc_member(
     const decompression_archive_artifact &artifact,
-    const std::string &member_name);
+    const std::string &member_name) -> std::vector<char>;
+
+auto decompress_legacy_archive_bsc_member(
+    const decompression_archive_artifact &artifact,
+    const std::string &member_name) -> std::vector<char>;
 
 void decompress_legacy_archive_bsc_str_array_member(
     const decompression_archive_artifact &artifact,
@@ -47,29 +47,29 @@ class memory_cursor {
 public:
   explicit memory_cursor(const std::vector<char> &bytes) : bytes_(bytes) {}
 
-  template <typename T> T read(const std::string &label) {
+  template <typename T> auto read(const std::string &label) -> T {
     ensure_available(sizeof(T), label);
     T value{};
-    std::memcpy(&value, bytes_.data() + offset_, sizeof(T));
+    std::memcpy(&value, bytes_.subspan(offset_, sizeof(T)).data(), sizeof(T));
     offset_ += sizeof(T);
     return value;
   }
 
-  char read_char(const std::string &label) { return read<char>(label); }
+  auto read_char(const std::string &label) -> char { return read<char>(label); }
 
   void read_bytes(char *destination, size_t count, const std::string &label) {
     ensure_available(count, label);
     if (count > 0) {
-      std::memcpy(destination, bytes_.data() + offset_, count);
+      std::memcpy(destination, bytes_.subspan(offset_, count).data(), count);
       offset_ += count;
     }
   }
 
-  [[nodiscard]] std::string read_line(const std::string &label) {
+  [[nodiscard]] auto read_line(const std::string &label) -> std::string {
     if (offset_ > bytes_.size()) {
       throw std::runtime_error("Corrupt archive: truncated " + label);
     }
-    const char *begin = bytes_.data() + offset_;
+    const char *begin = bytes_.subspan(offset_).data();
     const size_t remaining_bytes = remaining();
     const void *newline_ptr = std::memchr(begin, '\n', remaining_bytes);
     const size_t line_len =
@@ -85,11 +85,11 @@ public:
     return line;
   }
 
-  [[nodiscard]] size_t remaining() const {
+  [[nodiscard]] auto remaining() const -> size_t {
     return offset_ <= bytes_.size() ? bytes_.size() - offset_ : 0;
   }
 
-  [[nodiscard]] bool exhausted() const { return remaining() == 0; }
+  [[nodiscard]] auto exhausted() const -> bool { return remaining() == 0; }
 
   void ensure_exhausted(const std::string &label) const {
     if (!exhausted()) {
@@ -107,28 +107,30 @@ private:
     }
   }
 
-  const std::vector<char> &bytes_;
+  std::span<const char> bytes_;
   size_t offset_ = 0;
 };
 
-std::vector<std::string>
-slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
-                           const std::string &member_name,
-                           std::span<const uint64_t> file_len_thr,
-                           uint32_t num_reads, uint32_t num_reads_per_block);
+auto slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
+                                const std::string &member_name,
+                                std::span<const uint64_t> file_len_thr,
+                                uint32_t num_reads,
+                                uint32_t num_reads_per_block)
+    -> std::vector<std::string>;
 
-std::string make_decompress_step_log_message(const char *label,
-                                             uint32_t num_reads_done,
-                                             uint32_t num_reads_cur_step,
-                                             uint32_t num_blocks_done);
+auto make_decompress_step_log_message(const char *label,
+                                      uint32_t num_reads_done,
+                                      uint32_t num_reads_cur_step,
+                                      uint32_t num_blocks_done) -> std::string;
 
 class reference_sequence_store {
 public:
   reference_sequence_store(const reference_sequence_store &) = delete;
-  reference_sequence_store &
-  operator=(const reference_sequence_store &) = delete;
+  auto operator=(const reference_sequence_store &)
+      -> reference_sequence_store & = delete;
   reference_sequence_store(reference_sequence_store &&) = delete;
-  reference_sequence_store &operator=(reference_sequence_store &&) = delete;
+  auto operator=(reference_sequence_store &&)
+      -> reference_sequence_store & = delete;
 
   reference_sequence_store(const decompression_archive_artifact &artifact,
                            const std::string &packed_seq_path,
@@ -141,30 +143,30 @@ public:
     uint32_t length = 0;
   };
 
-  [[nodiscard]] std::string read(read_request request) const;
+  [[nodiscard]] auto read(read_request request) const -> std::string;
 
 private:
-  [[nodiscard]] size_t find_chunk_index(uint64_t offset) const;
+  [[nodiscard]] auto find_chunk_index(uint64_t offset) const -> size_t;
 
   std::vector<uint64_t> start_offsets_;
   std::vector<reference_chunk> chunks_;
   uint64_t total_size_ = 0;
 };
 
-std::string block_file_path(const std::string &base_path, uint32_t block_num);
+auto block_file_path(const std::string &base_path, uint32_t block_num)
+    -> std::string;
 
-std::string compressed_block_file_path(const std::string &base_path,
-                                       uint32_t block_num);
+auto compressed_block_file_path(const std::string &base_path,
+                                uint32_t block_num) -> std::string;
 
-uint32_t compute_thread_read_count(uint32_t step_read_count,
-                                   uint32_t num_reads_per_block,
-                                   uint64_t thread_id);
+auto compute_thread_read_count(uint32_t step_read_count,
+                               uint32_t num_reads_per_block, uint64_t thread_id)
+    -> uint32_t;
 
-std::string
-decode_packed_sequence_chunk_bytes(const std::vector<char> &packed_bytes,
-                                   int encoding_thread_id, uint64_t num_bases,
-                                   bool bisulfite_ternary,
-                                   char bisulfite_ternary_escape_base = 'C');
+auto decode_packed_sequence_chunk_bytes(
+    const std::vector<char> &packed_bytes, int encoding_thread_id,
+    uint64_t num_bases, bool bisulfite_ternary,
+    char bisulfite_ternary_escape_base = 'C') -> std::string;
 
 struct reads_per_step_request {
   uint32_t num_reads = 0;
@@ -180,15 +182,17 @@ struct current_step_request {
   bool paired_end = false;
 };
 
-uint64_t compute_num_reads_per_step(const reads_per_step_request &request);
+auto compute_num_reads_per_step(const reads_per_step_request &request)
+    -> uint64_t;
 
-uint32_t compute_num_reads_cur_step(const current_step_request &request);
+auto compute_num_reads_cur_step(const current_step_request &request)
+    -> uint32_t;
 
-int resolve_archive_encoding_thread_count(const compression_params &cp);
+auto resolve_archive_encoding_thread_count(const compression_params &cp) -> int;
 
 // Validates metadata block size (>0) and, for PE, that num_reads is even.
-[[nodiscard]] uint32_t resolve_num_reads_per_block(const compression_params &cp,
-                                                   bool long_mode);
+[[nodiscard]] auto resolve_num_reads_per_block(const compression_params &cp,
+                                               bool long_mode) -> uint32_t;
 
 // 256×256 so apply_noise_codes_to_read can index any uint8_t safely; unset
 // entries stay '\0' and are rejected as invalid noise codes.

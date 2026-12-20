@@ -607,12 +607,12 @@ auto load_stream_block(const prep_state &state, int stream_index,
   bool initial_batch_done = false;
   bool probe_after_initial_batch = false;
   while (step.reads_in_step < num_reads_per_step) {
-    const uint32_t batch_limit =
-        probe_after_initial_batch
-            ? 1
-            : (initial_batch_done
-                   ? kReadBatchSize - (step.reads_in_step % kReadBatchSize)
-                   : kInitialReadBatchSize);
+    uint32_t batch_limit = kInitialReadBatchSize;
+    if (probe_after_initial_batch) {
+      batch_limit = 1;
+    } else if (initial_batch_done) {
+      batch_limit = kReadBatchSize - (step.reads_in_step % kReadBatchSize);
+    }
     const auto batch_size = static_cast<uint32_t>(std::min<uint64_t>(
         batch_limit, num_reads_per_step - step.reads_in_step));
     const auto offset = static_cast<std::size_t>(step.reads_in_step);

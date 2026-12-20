@@ -4,10 +4,15 @@
 #ifndef SPRING_INTEGRITY_UTILS_H_
 #define SPRING_INTEGRITY_UTILS_H_
 
+#include "bounded_access.h"
+
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <libdeflate.h>
 #include <limits>
+#include <span>
 #include <string>
 
 namespace spring {
@@ -28,13 +33,13 @@ inline void update_record_crc(uint32_t &crc, const std::string &data,
     const uint32_t len = static_cast<uint32_t>(
         std::min(data.size(),
                  static_cast<size_t>(std::numeric_limits<uint32_t>::max())));
-    const uint8_t len_bytes[4] = {
+    const std::array<uint8_t, 4> len_bytes{
         static_cast<uint8_t>(len),
-        static_cast<uint8_t>(len >> 8),
-        static_cast<uint8_t>(len >> 16),
-        static_cast<uint8_t>(len >> 24),
+        static_cast<uint8_t>(len >> 8U),
+        static_cast<uint8_t>(len >> 16U),
+        static_cast<uint8_t>(len >> 24U),
     };
-    crc = libdeflate_crc32(crc, len_bytes, sizeof(len_bytes));
+    crc = libdeflate_crc32(crc, len_bytes.data(), sizeof(len_bytes));
   }
 
   if (!data.empty()) {
@@ -49,6 +54,8 @@ inline void update_record_crc(uint32_t &crc, const std::string &data,
  * per-stream flags are set. A stored CRC of 0 is valid and is compared when
  * digests are present.
  */
+// Fixed two-stream C arrays are kept for existing archive/result consumers.
+// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,misc-non-private-member-variables-in-classes)
 struct lossless_digest_check {
   bool mismatch = false;
   int stream_count = 0;
@@ -56,6 +63,7 @@ struct lossless_digest_check {
   bool quality_mismatch[2] = {false, false};
   bool id_mismatch[2] = {false, false};
 };
+// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,misc-non-private-member-variables-in-classes)
 
 /**
  * @brief Which digest channels are bit-exact and should be compared.
@@ -65,11 +73,14 @@ struct lossless_digest_check {
  * archives. Sequence (and ids when preserved) are still verified.
  */
 struct digest_channel_mask {
+  // Value type intentionally remains an aggregate for designated callers.
+  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   bool sequence = false;
   bool quality = false;
   bool id = false;
+  // NOLINTEND(misc-non-private-member-variables-in-classes)
 
-  [[nodiscard]] bool any() const { return sequence || quality || id; }
+  [[nodiscard]] auto any() const -> bool { return sequence || quality || id; }
 };
 
 /**
@@ -77,7 +88,7 @@ struct digest_channel_mask {
  *
  * Callers must not treat skipped_* as a successful digest compare.
  */
-enum class digest_check_status {
+enum class digest_check_status : std::uint8_t {
   verified,           // Compared enabled channels; match
   skipped_lossy,      // No verifiable channels (e.g. order stripped)
   skipped_no_digests, // Channels exist but metadata has no CRC block
@@ -96,10 +107,11 @@ struct digest_verification_result {
  * Requires preserved order (CRC is order-sensitive). Quality is only checked
  * when preserved and not quality-binned.
  */
-inline digest_channel_mask
+inline auto
 digest_channels_for_archive(const bool preserve_order,
                             const bool preserve_quality, const bool preserve_id,
-                            const bool ill_bin_flag, const bool bin_thr_flag) {
+                            const bool ill_bin_flag, const bool bin_thr_flag)
+    -> digest_channel_mask {
   digest_channel_mask channels;
   if (!preserve_order) {
     return channels;
@@ -113,22 +125,23 @@ digest_channels_for_archive(const bool preserve_order,
 /**
  * @brief Whether any digest channel can be verified for this archive.
  */
-inline bool archive_supports_digest_check(const bool preserve_order,
+inline auto archive_supports_digest_check(const bool preserve_order,
                                           const bool preserve_quality,
                                           const bool preserve_id,
                                           const bool ill_bin_flag,
-                                          const bool bin_thr_flag) {
+                                          const bool bin_thr_flag) -> bool {
   return digest_channels_for_archive(preserve_order, preserve_quality,
                                      preserve_id, ill_bin_flag, bin_thr_flag)
       .any();
 }
 
 // Backward-compatible name used by existing call sites.
-inline bool archive_supports_lossless_digest_check(const bool preserve_order,
+inline auto archive_supports_lossless_digest_check(const bool preserve_order,
                                                    const bool preserve_quality,
                                                    const bool preserve_id,
                                                    const bool ill_bin_flag,
-                                                   const bool bin_thr_flag) {
+                                                   const bool bin_thr_flag)
+    -> bool {
   return archive_supports_digest_check(preserve_order, preserve_quality,
                                        preserve_id, ill_bin_flag, bin_thr_flag);
 }
@@ -140,12 +153,18 @@ inline bool archive_supports_lossless_digest_check(const bool preserve_order,
  * @param paired_end Whether both mate streams should be checked.
  * @param channels Which of seq/quality/id to compare (others ignored).
  */
-inline lossless_digest_check check_lossless_digests(
-    const bool digests_present, const bool paired_end,
-    const digest_channel_mask channels, const uint32_t stored_seq[2],
-    const uint32_t stored_qual[2], const uint32_t stored_id[2],
-    const uint32_t actual_seq[2], const uint32_t actual_qual[2],
-    const uint32_t actual_id[2]) {
+// Preserve the established stream/channel parameter ordering.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+inline auto
+check_lossless_digests(const bool digests_present, const bool paired_end,
+                       const digest_channel_mask channels,
+                       const std::span<const uint32_t, 2> stored_seq,
+                       const std::span<const uint32_t, 2> stored_qual,
+                       const std::span<const uint32_t, 2> stored_id,
+                       const std::span<const uint32_t, 2> actual_seq,
+                       const std::span<const uint32_t, 2> actual_qual,
+                       const std::span<const uint32_t, 2> actual_id)
+    -> lossless_digest_check {
   lossless_digest_check result;
   if (!digests_present || !channels.any()) {
     return result;
@@ -154,30 +173,42 @@ inline lossless_digest_check check_lossless_digests(
   result.stream_count = paired_end ? 2 : 1;
   for (int i = 0; i < result.stream_count; ++i) {
     if (channels.sequence) {
-      result.sequence_mismatch[i] = actual_seq[i] != stored_seq[i];
+      spring::at(result.sequence_mismatch, static_cast<std::size_t>(i)) =
+          spring::at(actual_seq, static_cast<std::size_t>(i)) !=
+          spring::at(stored_seq, static_cast<std::size_t>(i));
     }
     if (channels.quality) {
-      result.quality_mismatch[i] = actual_qual[i] != stored_qual[i];
+      spring::at(result.quality_mismatch, static_cast<std::size_t>(i)) =
+          spring::at(actual_qual, static_cast<std::size_t>(i)) !=
+          spring::at(stored_qual, static_cast<std::size_t>(i));
     }
     if (channels.id) {
-      result.id_mismatch[i] = actual_id[i] != stored_id[i];
+      spring::at(result.id_mismatch, static_cast<std::size_t>(i)) =
+          spring::at(actual_id, static_cast<std::size_t>(i)) !=
+          spring::at(stored_id, static_cast<std::size_t>(i));
     }
-    if (result.sequence_mismatch[i] || result.quality_mismatch[i] ||
-        result.id_mismatch[i]) {
+    if (spring::at(result.sequence_mismatch, static_cast<std::size_t>(i)) ||
+        spring::at(result.quality_mismatch, static_cast<std::size_t>(i)) ||
+        spring::at(result.id_mismatch, static_cast<std::size_t>(i))) {
       result.mismatch = true;
     }
   }
   return result;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 /**
  * @brief Compare all channels (legacy helper for fully lossless archives).
  */
-inline lossless_digest_check check_lossless_digests(
-    const bool digests_present, const bool paired_end,
-    const uint32_t stored_seq[2], const uint32_t stored_qual[2],
-    const uint32_t stored_id[2], const uint32_t actual_seq[2],
-    const uint32_t actual_qual[2], const uint32_t actual_id[2]) {
+inline auto
+check_lossless_digests(const bool digests_present, const bool paired_end,
+                       const std::span<const uint32_t, 2> stored_seq,
+                       const std::span<const uint32_t, 2> stored_qual,
+                       const std::span<const uint32_t, 2> stored_id,
+                       const std::span<const uint32_t, 2> actual_seq,
+                       const std::span<const uint32_t, 2> actual_qual,
+                       const std::span<const uint32_t, 2> actual_id)
+    -> lossless_digest_check {
   return check_lossless_digests(
       digests_present, paired_end,
       digest_channel_mask{.sequence = true, .quality = true, .id = true},
@@ -187,12 +218,16 @@ inline lossless_digest_check check_lossless_digests(
 /**
  * @brief Classify digest verification: verified, skipped, or mismatch.
  */
-inline digest_verification_result verify_reconstructed_digests(
-    const digest_channel_mask channels, const bool digests_present,
-    const bool paired_end, const uint32_t stored_seq[2],
-    const uint32_t stored_qual[2], const uint32_t stored_id[2],
-    const uint32_t actual_seq[2], const uint32_t actual_qual[2],
-    const uint32_t actual_id[2]) {
+inline auto
+verify_reconstructed_digests(const digest_channel_mask channels,
+                             const bool digests_present, const bool paired_end,
+                             const std::span<const uint32_t, 2> stored_seq,
+                             const std::span<const uint32_t, 2> stored_qual,
+                             const std::span<const uint32_t, 2> stored_id,
+                             const std::span<const uint32_t, 2> actual_seq,
+                             const std::span<const uint32_t, 2> actual_qual,
+                             const std::span<const uint32_t, 2> actual_id)
+    -> digest_verification_result {
   digest_verification_result result;
   result.channels = channels;
   if (!channels.any()) {
@@ -214,13 +249,17 @@ inline digest_verification_result verify_reconstructed_digests(
 /**
  * @brief Classify digest verification from archive preserve/bin flags.
  */
-inline digest_verification_result verify_reconstructed_digests(
+inline auto verify_reconstructed_digests(
     const bool preserve_order, const bool preserve_quality,
     const bool preserve_id, const bool ill_bin_flag, const bool bin_thr_flag,
     const bool digests_present, const bool paired_end,
-    const uint32_t stored_seq[2], const uint32_t stored_qual[2],
-    const uint32_t stored_id[2], const uint32_t actual_seq[2],
-    const uint32_t actual_qual[2], const uint32_t actual_id[2]) {
+    const std::span<const uint32_t, 2> stored_seq,
+    const std::span<const uint32_t, 2> stored_qual,
+    const std::span<const uint32_t, 2> stored_id,
+    const std::span<const uint32_t, 2> actual_seq,
+    const std::span<const uint32_t, 2> actual_qual,
+    const std::span<const uint32_t, 2> actual_id)
+    -> digest_verification_result {
   return verify_reconstructed_digests(
       digest_channels_for_archive(preserve_order, preserve_quality, preserve_id,
                                   ill_bin_flag, bin_thr_flag),

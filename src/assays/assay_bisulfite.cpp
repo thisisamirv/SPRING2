@@ -4,6 +4,7 @@
 #include "assay_bisulfite.h"
 
 #include "assay_detector.h"
+#include "bounded_access.h"
 #include "params.h"
 
 #include <algorithm>
@@ -101,14 +102,14 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
     result.breakdown.score += kStrongDepletionScore;
     result.breakdown.evidence.push_back("R1 " + std::string(1, depleted) +
                                         "-depletion");
-    result.depleted_base_by_stream[0] = depleted;
+    result.depleted_base_by_stream.at(0) = depleted;
   } else if (r1_c_moderate || r1_g_moderate) {
     const char depleted =
         choose_depleted(r1_c_moderate, r1_g_moderate, r1_c_ratio, r1_g_ratio);
     result.breakdown.score += kModerateDepletionScore;
     result.breakdown.evidence.push_back(
         "R1 moderate " + std::string(1, depleted) + "-depletion");
-    result.depleted_base_by_stream[0] = depleted;
+    result.depleted_base_by_stream.at(0) = depleted;
   }
 
   if (r2_c_strong || r2_g_strong) {
@@ -117,14 +118,14 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
     result.breakdown.score += kStrongDepletionScore;
     result.breakdown.evidence.push_back("R2 " + std::string(1, depleted) +
                                         "-depletion");
-    result.depleted_base_by_stream[1] = depleted;
+    result.depleted_base_by_stream.at(1) = depleted;
   } else if (r2_c_moderate || r2_g_moderate) {
     const char depleted =
         choose_depleted(r2_c_moderate, r2_g_moderate, r2_c_ratio, r2_g_ratio);
     result.breakdown.score += kModerateDepletionScore;
     result.breakdown.evidence.push_back(
         "R2 moderate " + std::string(1, depleted) + "-depletion");
-    result.depleted_base_by_stream[1] = depleted;
+    result.depleted_base_by_stream.at(1) = depleted;
   }
 
   // Single-end (no R2 bases sampled): mirror stream 0 into stream 1 so
@@ -133,7 +134,7 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
   const bool r2_absent =
       (stats.r2_C + stats.r2_T + stats.r2_G + stats.r2_A) == 0;
   if (r2_absent) {
-    result.depleted_base_by_stream[1] = result.depleted_base_by_stream[0];
+    result.depleted_base_by_stream.at(1) = result.depleted_base_by_stream.at(0);
   }
 
   result.c_ratio = combine_stream_ratios(r1_c_ratio, stats.r1_C + stats.r1_T,
@@ -152,8 +153,8 @@ auto is_bisulfite_assay(const compression_params &cp) -> bool {
 auto apply_bisulfite_encoding_from_detection(
     compression_params &cp,
     const AssayDetector::DetectionResult &detection_result) -> void {
-  const char d0 = detection_result.depleted_base_by_stream[0];
-  const char d1 = detection_result.depleted_base_by_stream[1];
+  const char d0 = detection_result.depleted_base_by_stream.at(0);
+  const char d1 = detection_result.depleted_base_by_stream.at(1);
   const bool strong_depletion =
       detection_result.c_ratio < 0.05 || detection_result.g_ratio < 0.05;
   // Contig consensus and dictionary keys need one consistent alphabet.
@@ -162,8 +163,8 @@ auto apply_bisulfite_encoding_from_detection(
   // keeps DNA-equivalent encoding: mixed masks inflate noise via false
   // matches, and a single ternary alphabet constantly escapes.
   if (strong_depletion && d0 == d1 && (d0 == 'C' || d0 == 'G')) {
-    cp.encoding.depleted_base_by_stream[0] = d0;
-    cp.encoding.depleted_base_by_stream[1] = d1;
+    spring::at(cp.encoding.depleted_base_by_stream, 0) = d0;
+    spring::at(cp.encoding.depleted_base_by_stream, 1) = d1;
     cp.encoding.bisulfite_ternary = true;
     cp.encoding.bisulfite_ternary_escape_base = d0;
   } else {

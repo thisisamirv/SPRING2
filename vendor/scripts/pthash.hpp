@@ -40,7 +40,7 @@
 
 #if defined(__clang__) || defined(__GNUC__)
 [[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
-  return __builtin_expect(expression, 1L) != 0;
+  return __builtin_expect(expression ? 1 : 0, 1) != 0;
 }
 #else
 [[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
@@ -1501,8 +1501,10 @@ struct single_phf {
     const uint64_t bucket = m_bucketer.bucket(hash);
     const uint64_t pilot = m_pilots.access(bucket);
     const uint64_t hashed_pilot = mix(pilot);
-    return {.position = remap128(mix(hash ^ hashed_pilot), m_table_size),
-            .fingerprint = static_cast<uint8_t>(hash)};
+    return {
+        .position = remap128(mix(hash ^ hashed_pilot), m_table_size),
+        .fingerprint = static_cast<uint8_t>(hash),
+    };
   }
 
   auto operator()(uint64_t key) const -> uint64_t {

@@ -8,44 +8,64 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <direct.h>
-#include <errno.h>
-#include <io.h>
-#ifndef PSAPI_VERSION
-#define PSAPI_VERSION 1
-#endif
-
-#include <algorithm>
-#include <cstdint>
-#include <fcntl.h>
-#include <limits>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// Keep the Windows umbrella ahead of leaf SDK headers so CONST and other SDK
+// prerequisites are declared consistently for standalone consumers.
+// NOLINTBEGIN(llvm-include-order)
+#include <windows.h> // NOLINT(misc-include-cleaner)
 
-// windows.h must be included before psapi.h to provide BOOL and related types.
-#include <windows.h>
-
+#include <algorithm>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#else
+#include <io.h> // NOLINT(misc-include-cleaner)
+#endif
+#include <direct.h>
+#include <errhandlingapi.h>
+#include <fcntl.h>
+#include <handleapi.h>
+#include <limits>
+#include <memoryapi.h>
+#include <minwindef.h>
+#include <processthreadsapi.h>
 #include <psapi.h>
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <sys/stat.h>  // NOLINT(misc-include-cleaner)
+#include <sys/types.h> // NOLINT(misc-include-cleaner)
+#include <sysinfoapi.h>
+#include <winbase.h>
+#include <winerror.h>
+#include <winnt.h>
+// NOLINTEND(llvm-include-order)
+
+#ifndef PSAPI_VERSION
+// Required as a macro before including psapi.h for the SDK declarations.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
+#define PSAPI_VERSION 1
+#endif
 
 #if !defined(_MODE_T_DECLARED) && !defined(_MODE_T_)
-typedef int mode_t;
+using mode_t = int;
 // Match the CRT's declaration guard.
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _MODE_T_DECLARED
 #endif
 
 // Resource usage
+// POSIX-compatible identifiers are macros consumed by PTHash.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define RUSAGE_SELF 0
 struct rusage {
   LONG ru_maxrss;
 };
 
-inline int getrusage([[maybe_unused]] int who, struct rusage *usage) {
+inline auto getrusage([[maybe_unused]] int who, struct rusage *usage) -> int {
   PROCESS_MEMORY_COUNTERS pmc;
-  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)) != 0) {
     usage->ru_maxrss = static_cast<LONG>(pmc.WorkingSetSize / 1024);
     return 0;
   }
@@ -53,21 +73,34 @@ inline int getrusage([[maybe_unused]] int who, struct rusage *usage) {
 }
 
 // Memory mapping
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define PROT_READ 1
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define PROT_WRITE 2
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define MAP_SHARED 1
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define MAP_PRIVATE 2
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define MAP_ANON 0x20
 #define MAP_ANONYMOUS MAP_ANON
+// NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,performance-no-int-to-ptr)
 #define MAP_FAILED ((void *)-1)
 
 /* Provide a noop fallback for O_CLOEXEC on Windows so POSIX flags compile. */
 #ifndef O_CLOEXEC
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define O_CLOEXEC 0
 #endif
-inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
-                  [[maybe_unused]] int flags, int fd, std::int64_t offset) {
-  HANDLE hFile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+// This signature is the POSIX mmap API expected by PTHash.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+inline auto mmap([[maybe_unused]] const void *address, std::size_t length,
+                 int prot, [[maybe_unused]] int flags, int fd,
+                 std::int64_t offset) -> void * {
+  // _get_osfhandle returns an intptr_t by contract; converting it to HANDLE
+  // is the required Windows CRT bridge.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+  auto *hFile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
   if (hFile == INVALID_HANDLE_VALUE) {
     errno = EBADF;
     return MAP_FAILED;
@@ -76,14 +109,15 @@ inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
   DWORD flProtect = PAGE_READONLY;
   DWORD dwAccess = FILE_MAP_READ;
 
-  if (prot & PROT_WRITE) {
+  if ((static_cast<unsigned int>(prot) &
+       static_cast<unsigned int>(PROT_WRITE)) != 0U) {
     flProtect = PAGE_READWRITE;
     dwAccess = FILE_MAP_WRITE;
   }
 
-  HANDLE hMap = CreateFileMapping(hFile, NULL, flProtect, 0, 0, NULL);
-  if (hMap == NULL) {
-    DWORD err = GetLastError();
+  HANDLE hMap = CreateFileMapping(hFile, nullptr, flProtect, 0, 0, nullptr);
+  if (hMap == nullptr) {
+    DWORD const err = GetLastError();
     if (err == ERROR_DISK_FULL) {
       errno = ENOSPC;
     } else {
@@ -92,14 +126,16 @@ inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
     return MAP_FAILED;
   }
 
-  DWORD offsetLow = static_cast<DWORD>(offset & 0xFFFFFFFF);
-  DWORD offsetHigh = static_cast<DWORD>((offset >> 32) & 0xFFFFFFFF);
+  const auto offset_bits = static_cast<std::uint64_t>(offset);
+  auto const offsetLow = static_cast<DWORD>(offset_bits & 0xFFFFFFFFULL);
+  auto const offsetHigh =
+      static_cast<DWORD>((offset_bits >> 32U) & 0xFFFFFFFFULL);
 
   void *ptr = MapViewOfFile(hMap, dwAccess, offsetHigh, offsetLow, length);
   CloseHandle(hMap);
 
-  if (ptr == NULL) {
-    DWORD err = GetLastError();
+  if (ptr == nullptr) {
+    DWORD const err = GetLastError();
     if (err == ERROR_INVALID_PARAMETER) {
       errno = EINVAL;
     } else {
@@ -110,35 +146,37 @@ inline void *mmap([[maybe_unused]] void *addr, size_t length, int prot,
   return ptr;
 }
 
-inline int munmap(void *addr, [[maybe_unused]] size_t length) {
-  return UnmapViewOfFile(addr) ? 0 : -1;
+inline auto munmap(const void *address, [[maybe_unused]] std::size_t length)
+    -> int {
+  return (UnmapViewOfFile(address) != 0) ? 0 : -1;
 }
 
-inline int ftruncate(int fd, std::int64_t length) {
+inline auto ftruncate(int fd, std::int64_t length) -> int {
   return _chsize_s(fd, length);
 }
 
 #ifndef O_BINARY
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define O_BINARY 0x8000
 #endif
 
 // System configuration
 // Retain the POSIX sysconf constants expected by PTHash.
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
 #define _SC_PAGESIZE 0
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
 #define _SC_PHYS_PAGES 1
 
-inline LONG sysconf(int name) {
+inline auto sysconf(int name) -> LONG {
   if (name == _SC_PAGESIZE) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    return si.dwPageSize;
+    return static_cast<LONG>(si.dwPageSize);
   }
   if (name == _SC_PHYS_PAGES) {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
-    if (GlobalMemoryStatusEx(&ms)) {
+    if (GlobalMemoryStatusEx(&ms) != 0) {
       SYSTEM_INFO si;
       GetSystemInfo(&si);
       const std::uint64_t page_count = ms.ullTotalPhys / si.dwPageSize;
@@ -150,18 +188,25 @@ inline LONG sysconf(int name) {
 }
 
 // madvise (no-op)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define POSIX_MADV_NORMAL 0
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define POSIX_MADV_RANDOM 0
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define POSIX_MADV_SEQUENTIAL 0
-inline int posix_madvise([[maybe_unused]] void *addr,
-                         [[maybe_unused]] size_t len,
-                         [[maybe_unused]] int advice) {
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+// Retain the POSIX interface and ignore its pointer for the Windows no-op.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+inline auto posix_madvise([[maybe_unused]] const void *address,
+                          [[maybe_unused]] std::size_t length,
+                          [[maybe_unused]] int advice) -> int {
   return 0;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 // Use namespaced mkdir to avoid macro clashes with STL .mkdir()
 namespace pthash_win {
-inline int mkdir(const char *path, [[maybe_unused]] int mode) {
+inline auto mkdir(const char *path, [[maybe_unused]] int mode) -> int {
   return _mkdir(path);
 }
 } // namespace pthash_win

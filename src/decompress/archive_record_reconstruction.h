@@ -4,11 +4,16 @@
 #ifndef SPRING_ARCHIVE_RECORD_RECONSTRUCTION_H_
 #define SPRING_ARCHIVE_RECORD_RECONSTRUCTION_H_
 
+#include "bounded_access.h"
 #include "integrity_utils.h"
 #include "io_utils.h"
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -18,15 +23,19 @@ namespace spring {
 struct compression_params;
 
 struct decompression_archive_artifact {
+  // Archive loading stages populate this aggregate directly.
+  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   std::unordered_map<std::string, std::string> files;
   std::string scratch_dir;
+  // NOLINTEND(misc-non-private-member-variables-in-classes)
 
-  [[nodiscard]] bool contains(const std::string &path) const {
+  [[nodiscard]] auto contains(const std::string &path) const -> bool {
     return files.contains(path);
   }
 
-  [[nodiscard]] const std::string &require(const std::string &path) const {
-    auto it = files.find(path);
+  [[nodiscard]] auto require(const std::string &path) const
+      -> const std::string & {
+    auto const it = files.find(path);
     if (it == files.end()) {
       throw std::runtime_error("Archive is missing required member: " + path);
     }
@@ -43,11 +52,22 @@ struct ReadRecord {
   std::string quality;  ///< Phred quality scores (empty for FASTA)
 };
 
+struct decompression_digest_buffers {
+  std::span<uint32_t, 2> sequence;
+  std::span<uint32_t, 2> quality;
+  std::span<uint32_t, 2> id;
+};
+
 /**
  * @brief Abstract sink for receiving decompressed records.
  */
 class DecompressionSink {
 public:
+  DecompressionSink() = default;
+  DecompressionSink(const DecompressionSink &) = default;
+  auto operator=(const DecompressionSink &) -> DecompressionSink & = default;
+  DecompressionSink(DecompressionSink &&) = default;
+  auto operator=(DecompressionSink &&) -> DecompressionSink & = default;
   virtual ~DecompressionSink() = default;
 
   /**
@@ -62,18 +82,16 @@ public:
 
   // Optional FASTA blank/wrap layout for the next consume_step. Default:
   // ignore.
-  virtual void set_fasta_layout_for_next_step(const FastaLineSegments *) {}
+  virtual void
+  set_fasta_layout_for_next_step(const FastaLineSegments * /*unused*/) {}
 
   /**
    * @brief Finalizes and returns the computed integrity digests.
    */
-  void get_digests(uint32_t seq_crc[2], uint32_t qual_crc[2],
-                   uint32_t id_crc[2]) const {
-    for (int i = 0; i < 2; ++i) {
-      seq_crc[i] = sequence_crc_[i];
-      qual_crc[i] = quality_crc_[i];
-      id_crc[i] = id_crc_[i];
-    }
+  void get_digests(const decompression_digest_buffers &output) const {
+    std::ranges::copy(sequence_crc_, output.sequence.begin());
+    std::ranges::copy(quality_crc_, output.quality.begin());
+    std::ranges::copy(id_crc_, output.id.begin());
   }
 
   void set_digest_length_framed(bool length_framed) {
@@ -84,19 +102,21 @@ protected:
   void update_stream_digests(int stream_index, const std::string &sequence,
                              const std::string *quality,
                              const std::string &id) {
-    update_record_crc(sequence_crc_[stream_index], sequence,
-                      digest_length_framed_);
+    update_record_crc(sequence_crc_.at(static_cast<size_t>(stream_index)),
+                      sequence, digest_length_framed_);
     if (quality != nullptr) {
-      update_record_crc(quality_crc_[stream_index], *quality,
-                        digest_length_framed_);
+      update_record_crc(quality_crc_.at(static_cast<size_t>(stream_index)),
+                        *quality, digest_length_framed_);
     }
-    update_record_crc(id_crc_[stream_index], id, digest_length_framed_);
+    update_record_crc(id_crc_.at(static_cast<size_t>(stream_index)), id,
+                      digest_length_framed_);
   }
 
+private:
   bool digest_length_framed_ = true;
-  uint32_t sequence_crc_[2] = {0, 0};
-  uint32_t quality_crc_[2] = {0, 0};
-  uint32_t id_crc_[2] = {0, 0};
+  std::array<uint32_t, 2> sequence_crc_{};
+  std::array<uint32_t, 2> quality_crc_{};
+  std::array<uint32_t, 2> id_crc_{};
 };
 
 /**
@@ -112,6 +132,11 @@ public:
                         const std::array<bool, 2> &should_bgzf,
                         const std::array<bool, 2> &write_enabled);
   ~FileDecompressionSink() override;
+  FileDecompressionSink(const FileDecompressionSink &) = delete;
+  auto operator=(const FileDecompressionSink &)
+      -> FileDecompressionSink & = delete;
+  FileDecompressionSink(FileDecompressionSink &&) = delete;
+  auto operator=(FileDecompressionSink &&) -> FileDecompressionSink & = delete;
 
   void close();
 
@@ -127,14 +152,14 @@ public:
   }
 
 private:
-  std::ofstream output_streams[2];
-  bool should_gzip[2] = {};
-  bool should_bgzf[2] = {};
-  bool use_crlf_[2] = {};
-  bool write_enabled_[2] = {};
+  std::array<std::ofstream, 2> output_streams;
+  std::array<bool, 2> should_gzip{};
+  std::array<bool, 2> should_bgzf{};
+  std::array<bool, 2> use_crlf_{};
+  std::array<bool, 2> write_enabled_{};
   bool fasta_mode = false;
-  bool quality_header_has_id_[2] = {};
-  int compression_level_[2] = {};
+  std::array<bool, 2> quality_header_has_id_{};
+  std::array<int, 2> compression_level_{};
   int num_thr = 0;
   bool paired_end = false;
   const FastaLineSegments *pending_fasta_layout_ = nullptr;
@@ -149,10 +174,15 @@ public:
   void consume_step(std::string *id_buffer, int stream_index,
                     std::string *read_buffer, uint32_t count,
                     const std::string *quality_buffer) override {
+    const std::span<std::string> ids(id_buffer, count);
+    const std::span<std::string> reads(read_buffer, count);
+    const std::span<const std::string> qualities(
+        quality_buffer, quality_buffer != nullptr ? count : 0);
     for (uint32_t i = 0; i < count; ++i) {
-      update_stream_digests(stream_index, read_buffer[i],
-                            quality_buffer ? &quality_buffer[i] : nullptr,
-                            id_buffer[i]);
+      update_stream_digests(stream_index, spring::at(reads, i),
+                            qualities.empty() ? nullptr
+                                              : &spring::at(qualities, i),
+                            spring::at(ids, i));
     }
   }
 };
@@ -169,10 +199,11 @@ void decompress_long(const decompression_archive_artifact &artifact,
                      int decoding_thread_count);
 
 // Packed reference chunks are decoded once, then concatenated by callers.
-std::vector<std::string> decompress_unpack_seq_chunks(
+auto decompress_unpack_seq_chunks(
     const decompression_archive_artifact &artifact,
     const std::string &packed_seq_base_path, int encoding_thread_count,
-    int decoding_thread_count, const compression_params &cp);
+    int decoding_thread_count, const compression_params &cp)
+    -> std::vector<std::string>;
 
 } // namespace spring
 

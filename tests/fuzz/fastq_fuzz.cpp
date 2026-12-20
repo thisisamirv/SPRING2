@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -31,19 +32,20 @@ void parse(const std::string &bytes, bool fasta, bool validate_quality) {
           lengths.data(), contains_n.data(), &sequence_crc, &quality_crc,
           &id_crc, validate_quality, &saw_crlf, fasta ? &segments : nullptr);
       for (uint32_t i = 0; i < count; ++i) {
-        if (lengths[i] != reads[i].size() ||
-            contains_n[i] !=
-                (reads[i].find_first_of("Nn") != std::string::npos) ||
+        if (lengths.at(i) != reads.at(i).size() ||
+            contains_n.at(i) !=
+                static_cast<uint8_t>(reads.at(i).find_first_of("Nn") !=
+                                     std::string::npos) ||
             (!fasta && validate_quality &&
-             reads[i].size() != qualities[i].size())) {
+             reads.at(i).size() != qualities.at(i).size())) {
           std::abort();
         }
         if (fasta) {
           std::size_t total = 0;
-          for (const uint32_t length : segments[i]) {
+          for (const uint32_t length : segments.at(i)) {
             total += length;
           }
-          if (total != reads[i].size()) {
+          if (total != reads.at(i).size()) {
             std::abort();
           }
         }
@@ -54,13 +56,16 @@ void parse(const std::string &bytes, bool fasta, bool validate_quality) {
     }
   } catch (const std::runtime_error &) {
     // Malformed or truncated records are expected inputs.
+    return;
   }
 }
 
 } // namespace
 
-extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size) {
-  const std::string bytes(reinterpret_cast<const char *>(data), size);
+extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
+    -> int {
+  const std::span<const uint8_t> input(data, size);
+  const std::string bytes(input.begin(), input.end());
   parse(bytes, false, false);
   parse(bytes, false, true);
   parse(bytes, true, false);

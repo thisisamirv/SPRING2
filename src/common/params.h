@@ -3,9 +3,11 @@
 #ifndef SPRING_PARAMS_H_
 #define SPRING_PARAMS_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <utility>
 
 namespace spring {
 
@@ -39,15 +41,15 @@ constexpr int NUM_LOCKS_REORDER = 0x10000;
 constexpr float STOP_CRITERIA_REORDER = 0.5F;
 
 namespace detail {
-inline uint32_t lock_shard(const uint64_t item_id) {
-  return static_cast<uint32_t>(item_id & (NUM_LOCKS_REORDER - 1));
+inline auto lock_shard(const uint64_t item_id) -> uint32_t {
+  return static_cast<uint32_t>(item_id &
+                               static_cast<uint64_t>(NUM_LOCKS_REORDER - 1));
 }
 
 // Disjoint parallel ownership used by reorder and encoder singleton absorption.
-inline bool owns_read(uint32_t read_id, int owner_tid, int num_thr) {
+inline auto owns_read(uint32_t read_id, int owner_tid, int num_thr) -> bool {
   return num_thr <= 1 ||
-         static_cast<int>(read_id % static_cast<uint32_t>(num_thr)) ==
-             owner_tid;
+         std::cmp_equal(read_id % static_cast<uint32_t>(num_thr), owner_tid);
 }
 } // namespace detail
 
@@ -72,8 +74,10 @@ static constexpr int DEFAULT_COMPRESSION_LEVEL = 6;
 
 // Maximum allowed growth (in bases) for a single consensus contig before
 // forcing a break to prevent memory exhaustion or pathological reordering.
-constexpr int64_t MAX_CONTIG_GROWTH = 64 * 1024 * 1024; // 64 MB
+constexpr int64_t MAX_CONTIG_GROWTH = 64LL * 1024LL * 1024LL; // 64 MB
 
+// These fixed-size arrays retain the established serialized stream layout.
+// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 struct compression_params {
   struct EncodingConfig {
     bool paired_end = false;
@@ -196,12 +200,13 @@ struct compression_params {
     uint32_t id_crc[2] = {0, 0};
   } read_info;
 };
+// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
 // Metadata serialization helpers.
 void write_bool(std::ostream &out, bool value);
-bool read_bool(std::istream &in);
+auto read_bool(std::istream &in) -> bool;
 void write_string(std::ostream &out, const std::string &value);
-std::string read_string(std::istream &in);
+auto read_string(std::istream &in) -> std::string;
 void write_compression_params(std::ostream &out, const compression_params &cp);
 void read_compression_params(std::istream &in, compression_params &cp);
 

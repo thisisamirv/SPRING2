@@ -38,8 +38,11 @@ auto copy_digest_array(std::span<const std::uint32_t, 2> values)
 
 void fill_reconstructed_digests(const NullDecompressionSink &sink,
                                 reconstructed_stream_digests &digests) {
-  sink.get_digests(digests.sequence.data(), digests.quality.data(),
-                   digests.id.data());
+  sink.get_digests({
+      .sequence = digests.sequence,
+      .quality = digests.quality,
+      .id = digests.id,
+  });
 }
 
 auto verify_sink_digests(const NullDecompressionSink &sink,
@@ -60,8 +63,8 @@ auto verify_sink_digests(const NullDecompressionSink &sink,
   const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
   return verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
-      stored_sequence.data(), stored_quality.data(), stored_id.data(),
-      digests.sequence.data(), digests.quality.data(), digests.id.data());
+      stored_sequence, stored_quality, stored_id, digests.sequence,
+      digests.quality, digests.id);
 }
 
 void report_digest_mismatches(const compression_params &cp,

@@ -16,7 +16,9 @@
 #endif
 
 // Preserve doctest's implicit assertion conversions and native-type overloads.
-// NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float)
+// The remaining exceptions are limited to the bundled framework's
+// implementation idioms.
+// NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename)
 
 #ifdef __clang__
 #pragma clang system_header
@@ -67,7 +69,7 @@
 #define DOCTEST_GCC                                                            \
   DOCTEST_COMPILER(__GNUC__, __GNUC_MINOR__, __GNUC_PATCHLEVEL__)
 #endif
-#if defined(__INTEL_COMPILER)
+#ifdef __INTEL_COMPILER
 #define DOCTEST_ICC                                                            \
   DOCTEST_COMPILER(__INTEL_COMPILER / 100, __INTEL_COMPILER % 100, 0)
 #endif
@@ -122,7 +124,7 @@
 
 #if DOCTEST_MSVC
 #define DOCTEST_MSVC_SUPPRESS_WARNING_PUSH __pragma(warning(push))
-#define DOCTEST_MSVC_SUPPRESS_WARNING(w) __pragma(warning(disable : w))
+#define DOCTEST_MSVC_SUPPRESS_WARNING(w) __pragma(warning(disable : (w)))
 #define DOCTEST_MSVC_SUPPRESS_WARNING_POP __pragma(warning(pop))
 #define DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(w)                             \
   DOCTEST_MSVC_SUPPRESS_WARNING_PUSH DOCTEST_MSVC_SUPPRESS_WARNING(w)
@@ -258,7 +260,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #ifndef DOCTEST_PARTS_PUBLIC_PLATFORM
 #define DOCTEST_PARTS_PUBLIC_PLATFORM
 
-#if defined(__APPLE__)
+#ifdef __APPLE__
 
 #include <TargetConditionals.h>
 #if (defined(TARGET_OS_MAC) && TARGET_OS_MAC == 1) ||                          \
@@ -449,7 +451,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #endif
 #endif
 
-#if defined(__has_builtin)
+#ifdef __has_builtin
 #define DOCTEST_HAS_BUILTIN(x) __has_builtin(x)
 #else
 #define DOCTEST_HAS_BUILTIN(x) 0
@@ -472,7 +474,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #define DOCTEST_DEFINE_INTERFACE(name) name::~name() = default;
 
-#if !defined(DOCTEST_COUNTER)
+#ifndef DOCTEST_COUNTER
 #if DOCTEST_CLANG >= DOCTEST_COMPILER(22, 0, 0)
 #define DOCTEST_COUNTER __LINE__
 #elif defined(__COUNTER__)
@@ -492,13 +494,14 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #define DOCTEST_REF_WRAP(x) x
 #endif
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wunused-function")
-static DOCTEST_CONSTEXPR int consume(const int *, int) noexcept { return 0; }
+static DOCTEST_CONSTEXPR auto consume(const int * /*unused*/,
+                                      int /*unused*/) noexcept -> int {
+  return 0;
+}
 DOCTEST_CLANG_SUPPRESS_WARNING_POP
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #define DOCTEST_GLOBAL_NO_WARNINGS(var, ...)                                   \
   DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wglobal-constructors")            \
@@ -553,11 +556,9 @@ DOCTEST_GCC_SUPPRESS_WARNING_POP
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
-DOCTEST_INTERFACE bool isDebuggerActive();
-} // namespace detail
-} // namespace doctest
+namespace doctest::detail {
+DOCTEST_INTERFACE auto isDebuggerActive() -> bool;
+} // namespace doctest::detail
 
 #endif
 
@@ -626,9 +627,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #include <type_traits>
 #endif // DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 
-namespace doctest {
-namespace detail {
-namespace types {
+namespace doctest::detail::types {
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 using namespace std;
@@ -697,9 +696,7 @@ template <typename T, size_t SIZE> struct is_array<T[SIZE]> : true_type {};
 template <typename... Unused> using void_t = void;
 #endif
 
-} // namespace types
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail::types
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -709,28 +706,26 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
-template <typename T> T &&declval();
+template <typename T> auto declval() -> T &&;
 
 template <class T>
-DOCTEST_CONSTEXPR_FUNC T &&
-forward(typename types::remove_reference<T>::type &t) DOCTEST_NOEXCEPT {
+DOCTEST_CONSTEXPR_FUNC auto
+forward(types::remove_reference_t<T> &t) DOCTEST_NOEXCEPT -> T && {
   return static_cast<T &&>(t);
 }
 
 template <class T>
 
-DOCTEST_CONSTEXPR_FUNC T &&
-forward(typename types::remove_reference<T>::type &&t) DOCTEST_NOEXCEPT {
+DOCTEST_CONSTEXPR_FUNC auto
+forward(types::remove_reference_t<T> &&t) DOCTEST_NOEXCEPT -> T && {
   return static_cast<T &&>(t);
 }
 
 template <typename T> struct deferred_false : types::false_type {};
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -751,12 +746,11 @@ template <typename T, typename Enable = void>
 struct is_std_string : types::false_type {};
 
 template <typename T>
-struct is_std_string<T,
-                     typename types::enable_if<
-                         types::is_same<decltype(declval<const T &>().c_str()),
-                                        const char *>::value &&
-                         types::is_same<decltype(declval<const T &>().size()),
-                                        size_t>::value>::type>
+struct is_std_string<
+    T, types::enable_if_t<
+           types::is_same_v<decltype(declval<const T &>().c_str()),
+                            const char *> &&
+           types::is_same_v<decltype(declval<const T &>().size()), size_t>>>
     : types::true_type {};
 
 } // namespace detail
@@ -782,9 +776,11 @@ private:
     view data;
   };
 
-  char *allocate(size_type sz);
+  auto allocate(size_type sz) -> char *;
 
-  bool isOnStack() const noexcept { return (buf[last] & 128) == 0; }
+  [[nodiscard]] auto isOnStack() const noexcept -> bool {
+    return (buf[last] & 128) == 0;
+  }
 
   void setOnHeap() noexcept;
   void setLast(size_type in = last) noexcept;
@@ -803,24 +799,28 @@ public:
 
   String(std::istream &in, size_type in_size);
 
-  template <typename T, typename detail::types::enable_if<
-                            detail::is_std_string<T>::value, bool>::type = true>
-  String(const T &in) : String(in.c_str(), static_cast<size_type>(in.size())) {}
+  // GCC needs parentheses to distinguish the constraint from the initializer.
+  template <typename T>
+  String(const T &in)
+    requires(detail::is_std_string<T>::value)
+      : String(in.c_str(), static_cast<size_type>(in.size())) {}
 
   String(const String &other);
-  String &operator=(const String &other);
+  auto operator=(const String &other) -> String &;
 
-  String &operator+=(const String &other);
+  auto operator+=(const String &other) -> String &;
 
   String(String &&other) noexcept;
-  String &operator=(String &&other) noexcept;
+  auto operator=(String &&other) noexcept -> String &;
 
-  char operator[](size_type i) const;
-  char &operator[](size_type i);
+  auto operator[](size_type i) const -> char;
+  auto operator[](size_type i) -> char &;
 
-  const char *c_str() const { return const_cast<String *>(this)->c_str(); }
+  [[nodiscard]] auto c_str() const -> const char * {
+    return const_cast<String *>(this)->c_str();
+  }
 
-  char *c_str() {
+  auto c_str() -> char * {
     if (isOnStack()) {
 
       return reinterpret_cast<char *>(buf);
@@ -828,30 +828,33 @@ public:
     return data.ptr;
   }
 
-  size_type size() const;
-  size_type capacity() const;
+  [[nodiscard]] auto size() const -> size_type;
+  [[nodiscard]] auto capacity() const -> size_type;
 
-  String substr(size_type pos, size_type cnt = npos) &&;
-  String substr(size_type pos, size_type cnt = npos) const &;
+  auto substr(size_type pos, size_type cnt = npos) && -> String;
+  [[nodiscard]] auto substr(size_type pos,
+                            size_type cnt = npos) const & -> String;
 
-  size_type find(char ch, size_type pos = 0) const;
-  size_type rfind(char ch, size_type pos = npos) const;
+  [[nodiscard]] auto find(char ch, size_type pos = 0) const -> size_type;
+  [[nodiscard]] auto rfind(char ch, size_type pos = npos) const -> size_type;
 
-  int compare(const char *other, bool no_case = false) const;
-  int compare(const String &other, bool no_case = false) const;
+  auto compare(const char *other, bool no_case = false) const -> int;
+  [[nodiscard]] auto compare(const String &other, bool no_case = false) const
+      -> int;
 
-  friend DOCTEST_INTERFACE std::ostream &operator<<(std::ostream &s,
-                                                    const String &in);
+  friend DOCTEST_INTERFACE auto operator<<(std::ostream &s, const String &in)
+      -> std::ostream &;
 };
 
-DOCTEST_INTERFACE String operator+(const String &lhs, const String &rhs);
+DOCTEST_INTERFACE auto operator+(const String &lhs, const String &rhs)
+    -> String;
 
-DOCTEST_INTERFACE bool operator==(const String &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator!=(const String &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator<(const String &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator>(const String &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator<=(const String &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator>=(const String &lhs, const String &rhs);
+DOCTEST_INTERFACE auto operator==(const String &lhs, const String &rhs) -> bool;
+DOCTEST_INTERFACE auto operator!=(const String &lhs, const String &rhs) -> bool;
+DOCTEST_INTERFACE auto operator<(const String &lhs, const String &rhs) -> bool;
+DOCTEST_INTERFACE auto operator>(const String &lhs, const String &rhs) -> bool;
+DOCTEST_INTERFACE auto operator<=(const String &lhs, const String &rhs) -> bool;
+DOCTEST_INTERFACE auto operator>=(const String &lhs, const String &rhs) -> bool;
 
 namespace detail {
 
@@ -892,8 +895,10 @@ struct has_insertion_operator<T, decltype(operator<<(declval<std::ostream &>(),
 
 template <typename T> struct should_stringify_as_underlying_type {
   static DOCTEST_CONSTEXPR bool value =
-      detail::types::is_enum<T>::value &&
+      detail::types::is_enum_v<T> &&
       !doctest::detail::has_insertion_operator<T>::value;
+  // cppcheck cannot parse the negation directly in a requires clause.
+  static DOCTEST_CONSTEXPR bool use_string_maker = !value;
 };
 
 template <typename T, typename = void> struct is_pair : types::false_type {};
@@ -914,11 +919,12 @@ struct is_container<
                   decltype(declval<T>().begin()), decltype(declval<T>().end())>>
     : types::true_type {};
 
-DOCTEST_INTERFACE std::ostream *tlssPush();
-DOCTEST_INTERFACE String tlssPop();
+DOCTEST_INTERFACE auto tlssPush() -> std::ostream *;
+DOCTEST_INTERFACE auto tlssPop() -> String;
 
 template <bool C> struct StringMakerBase {
-  template <typename T> static String convert(const DOCTEST_REF_WRAP(T)) {
+  template <typename T>
+  static auto convert(const DOCTEST_REF_WRAP(T) /*unused*/) -> String {
 #ifdef DOCTEST_CONFIG_REQUIRE_STRINGIFICATION_FOR_ALL_USED_TYPES
     static_assert(
         deferred_false<T>::value,
@@ -937,17 +943,18 @@ template <typename T> void filloss(std::ostream *stream, const T &in) {
 template <typename T, size_t N>
 void filloss(std::ostream *stream, const T (&in)[N]) {
 
-  filloss<typename types::remove_reference<decltype(in)>::type>(stream, in);
+  filloss<types::remove_reference_t<decltype(in)>>(stream, in);
 }
 
-template <typename T> String toStream(const T &in) {
+template <typename T> auto toStream(const T &in) -> String {
   std::ostream *stream = tlssPush();
   filloss(stream, in);
   return tlssPop();
 }
 
 template <> struct StringMakerBase<true> {
-  template <typename T> static String convert(const DOCTEST_REF_WRAP(T) in) {
+  template <typename T>
+  static auto convert(const DOCTEST_REF_WRAP(T) in) -> String {
     return toStream(in);
   }
 };
@@ -956,11 +963,10 @@ template <> struct StringMakerBase<true> {
 
 template <typename T>
 struct StringMaker
-    : public detail::StringMakerBase<detail::has_insertion_operator<T>::value ||
-                                     detail::types::is_pointer<T>::value ||
-                                     detail::types::is_array<T>::value ||
-                                     detail::is_pair<T>::value ||
-                                     detail::is_container<T>::value> {};
+    : public detail::StringMakerBase<
+          detail::has_insertion_operator<T>::value ||
+          detail::types::is_pointer_v<T> || detail::types::is_array_v<T> ||
+          detail::is_pair<T>::value || detail::is_container<T>::value> {};
 
 #ifndef DOCTEST_STRINGIFY
 #ifdef DOCTEST_CONFIG_DOUBLE_STRINGIFY
@@ -970,7 +976,7 @@ struct StringMaker
 #endif
 #endif
 
-template <typename T> String toString() {
+template <typename T> auto toString() -> String {
 #if DOCTEST_CLANG == 0 && DOCTEST_GCC == 0 && DOCTEST_ICC == 0
   String ret = __FUNCSIG__;
 
@@ -985,15 +991,16 @@ template <typename T> String toString() {
 #endif
 }
 
-template <typename T,
-          typename detail::types::enable_if<
-              !detail::should_stringify_as_underlying_type<T>::value,
-              bool>::type = true>
-String toString(const DOCTEST_REF_WRAP(T) value) {
+template <typename T>
+auto toString(const DOCTEST_REF_WRAP(T) value) -> String
+  requires detail::should_stringify_as_underlying_type<T>::use_string_maker
+{
   return StringMaker<T>::convert(value);
 }
 
-inline String &&toString(String &&in) { return static_cast<String &&>(in); }
+inline auto toString(String &&in) -> String && {
+  return static_cast<String &&>(in);
+}
 
 #ifdef DOCTEST_CONFIG_TREAT_CHAR_STAR_AS_STRING
 DOCTEST_INTERFACE String toString(const char *in);
@@ -1001,36 +1008,36 @@ DOCTEST_INTERFACE String toString(const char *in);
 
 #if DOCTEST_MSVC >= DOCTEST_COMPILER(19, 20, 0)
 
-DOCTEST_INTERFACE String toString(const std::string &in);
+DOCTEST_INTERFACE auto toString(const std::string &in) -> String;
 #endif
 
-DOCTEST_INTERFACE String toString(const String &in);
+DOCTEST_INTERFACE auto toString(const String &in) -> String;
 
-DOCTEST_INTERFACE String toString(std::nullptr_t);
+DOCTEST_INTERFACE auto toString(std::nullptr_t) -> String;
 
-DOCTEST_INTERFACE String toString(bool in);
+DOCTEST_INTERFACE auto toString(bool in) -> String;
 
-DOCTEST_INTERFACE String toString(float in);
-DOCTEST_INTERFACE String toString(double in);
-DOCTEST_INTERFACE String toString(double long in);
+DOCTEST_INTERFACE auto toString(float in) -> String;
+DOCTEST_INTERFACE auto toString(double in) -> String;
+DOCTEST_INTERFACE auto toString(double long in) -> String;
 
-DOCTEST_INTERFACE String toString(char in);
-DOCTEST_INTERFACE String toString(char signed in);
-DOCTEST_INTERFACE String toString(char unsigned in);
-DOCTEST_INTERFACE String toString(short in);
-DOCTEST_INTERFACE String toString(short unsigned in);
-DOCTEST_INTERFACE String toString(signed in);
-DOCTEST_INTERFACE String toString(unsigned in);
-DOCTEST_INTERFACE String toString(long in);
-DOCTEST_INTERFACE String toString(long unsigned in);
-DOCTEST_INTERFACE String toString(long long in);
-DOCTEST_INTERFACE String toString(long long unsigned in);
+DOCTEST_INTERFACE auto toString(char in) -> String;
+DOCTEST_INTERFACE auto toString(char signed in) -> String;
+DOCTEST_INTERFACE auto toString(char unsigned in) -> String;
+DOCTEST_INTERFACE auto toString(short in) -> String;
+DOCTEST_INTERFACE auto toString(short unsigned in) -> String;
+DOCTEST_INTERFACE auto toString(signed in) -> String;
+DOCTEST_INTERFACE auto toString(unsigned in) -> String;
+DOCTEST_INTERFACE auto toString(long in) -> String;
+DOCTEST_INTERFACE auto toString(long unsigned in) -> String;
+DOCTEST_INTERFACE auto toString(long long in) -> String;
+DOCTEST_INTERFACE auto toString(long long unsigned in) -> String;
 
-template <typename T, typename detail::types::enable_if<
-                          detail::should_stringify_as_underlying_type<T>::value,
-                          bool>::type = true>
-String toString(const DOCTEST_REF_WRAP(T) value) {
-  using UT = typename detail::types::underlying_type<T>::type;
+template <typename T>
+auto toString(const DOCTEST_REF_WRAP(T) value) -> String
+  requires detail::should_stringify_as_underlying_type<T>::value
+{
+  using UT = detail::types::underlying_type_t<T>;
   return (DOCTEST_STRINGIFY(static_cast<UT>(value)));
 }
 
@@ -1097,9 +1104,9 @@ template <typename T> struct filldata<T *> {
 };
 
 template <typename T>
-struct filldata<T, typename detail::types::enable_if<
-                       !detail::has_insertion_operator<T>::value &&
-                       detail::is_pair<T>::value>::type> {
+struct filldata<
+    T, detail::types::enable_if_t<!detail::has_insertion_operator<T>::value &&
+                                  detail::is_pair<T>::value>> {
   static void fill(std::ostream *stream, const T &in) {
     *stream << "{" << DOCTEST_STRINGIFY(in.first) << ", "
             << DOCTEST_STRINGIFY(in.second) << "}";
@@ -1107,9 +1114,9 @@ struct filldata<T, typename detail::types::enable_if<
 };
 
 template <typename T>
-struct filldata<T, typename detail::types::enable_if<
-                       !detail::has_insertion_operator<T>::value &&
-                       detail::is_container<T>::value>::type> {
+struct filldata<
+    T, detail::types::enable_if_t<!detail::has_insertion_operator<T>::value &&
+                                  detail::is_container<T>::value>> {
   static void fill(std::ostream *stream, const DOCTEST_REF_WRAP(T) in) {
     *stream << "{";
     for (auto it = in.begin(); it != in.end(); ++it) {
@@ -1124,8 +1131,8 @@ struct filldata<T, typename detail::types::enable_if<
 
 #ifndef DOCTEST_CONFIG_DISABLE
 template <typename L, typename R>
-String stringifyBinaryExpr(const DOCTEST_REF_WRAP(L) lhs, const char *op,
-                           const DOCTEST_REF_WRAP(R) rhs) {
+auto stringifyBinaryExpr(const DOCTEST_REF_WRAP(L) lhs, const char *op,
+                         const DOCTEST_REF_WRAP(R) rhs) -> String {
   return (DOCTEST_STRINGIFY(lhs)) + op + (DOCTEST_STRINGIFY(rhs));
 }
 #endif
@@ -1147,17 +1154,21 @@ class DOCTEST_INTERFACE Contains {
 public:
   explicit Contains(const String &string);
 
-  bool checkWith(const String &other) const;
+  [[nodiscard]] auto checkWith(const String &other) const -> bool;
 
   String string;
 };
 
-DOCTEST_INTERFACE String toString(const Contains &in);
+DOCTEST_INTERFACE auto toString(const Contains &in) -> String;
 
-DOCTEST_INTERFACE bool operator==(const String &lhs, const Contains &rhs);
-DOCTEST_INTERFACE bool operator==(const Contains &lhs, const String &rhs);
-DOCTEST_INTERFACE bool operator!=(const String &lhs, const Contains &rhs);
-DOCTEST_INTERFACE bool operator!=(const Contains &lhs, const String &rhs);
+DOCTEST_INTERFACE auto operator==(const String &lhs, const Contains &rhs)
+    -> bool;
+DOCTEST_INTERFACE auto operator==(const Contains &lhs, const String &rhs)
+    -> bool;
+DOCTEST_INTERFACE auto operator!=(const String &lhs, const Contains &rhs)
+    -> bool;
+DOCTEST_INTERFACE auto operator!=(const Contains &lhs, const String &rhs)
+    -> bool;
 
 } // namespace doctest
 
@@ -1174,19 +1185,18 @@ namespace doctest {
 struct DOCTEST_INTERFACE Approx {
   Approx(double value);
 
-  Approx operator()(double value) const;
+  auto operator()(double value) const -> Approx;
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
   template <typename T>
   explicit Approx(const T &value,
-                  typename detail::types::enable_if<
-                      std::is_constructible<double, T>::value>::type * =
-                      static_cast<T *>(nullptr)) {
+                  detail::types::enable_if_t<std::is_constructible_v<double, T>>
+                      * /*unused*/ = static_cast<T *>(nullptr)) {
     *this = static_cast<double>(value);
   }
 #endif
 
-  Approx &epsilon(double newEpsilon);
+  auto epsilon(double newEpsilon) -> Approx &;
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
   template <typename T>
@@ -1197,7 +1207,7 @@ struct DOCTEST_INTERFACE Approx {
   }
 #endif
 
-  Approx &scale(double newScale);
+  auto scale(double newScale) -> Approx &;
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
   template <typename T>
@@ -1208,18 +1218,30 @@ struct DOCTEST_INTERFACE Approx {
   }
 #endif
 
-  DOCTEST_INTERFACE friend bool operator==(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator==(const Approx &lhs, double rhs);
-  DOCTEST_INTERFACE friend bool operator!=(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator!=(const Approx &lhs, double rhs);
-  DOCTEST_INTERFACE friend bool operator<=(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator<=(const Approx &lhs, double rhs);
-  DOCTEST_INTERFACE friend bool operator>=(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator>=(const Approx &lhs, double rhs);
-  DOCTEST_INTERFACE friend bool operator<(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator<(const Approx &lhs, double rhs);
-  DOCTEST_INTERFACE friend bool operator>(double lhs, const Approx &rhs);
-  DOCTEST_INTERFACE friend bool operator>(const Approx &lhs, double rhs);
+  DOCTEST_INTERFACE friend auto operator==(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator==(const Approx &lhs, double rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator!=(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator!=(const Approx &lhs, double rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator<=(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator<=(const Approx &lhs, double rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator>=(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator>=(const Approx &lhs, double rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator<(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator<(const Approx &lhs, double rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator>(double lhs, const Approx &rhs)
+      -> bool;
+  DOCTEST_INTERFACE friend auto operator>(const Approx &lhs, double rhs)
+      -> bool;
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #define DOCTEST_APPROX_PREFIX                                                  \
@@ -1267,12 +1289,12 @@ struct DOCTEST_INTERFACE Approx {
 #undef DOCTEST_APPROX_PREFIX
 #endif
 
-  double m_epsilon;
-  double m_scale;
-  double m_value;
+  double m_epsilon{};
+  double m_scale{};
+  double m_value{};
 };
 
-DOCTEST_INTERFACE String toString(const Approx &in);
+DOCTEST_INTERFACE auto toString(const Approx &in) -> String;
 
 } // namespace doctest
 
@@ -1291,7 +1313,7 @@ template <typename F> struct DOCTEST_INTERFACE_DECL IsNaN {
   bool flipped;
   IsNaN(F f, bool flip = false) : value(f), flipped(flip) {}
 
-  IsNaN<F> operator!() const { return {value, !flipped}; }
+  auto operator!() const -> IsNaN<F> { return {value, !flipped}; }
 
   operator bool() const;
 };
@@ -1302,9 +1324,9 @@ extern template struct DOCTEST_INTERFACE_DECL IsNaN<double>;
 extern template struct DOCTEST_INTERFACE_DECL IsNaN<long double>;
 #endif
 
-DOCTEST_INTERFACE String toString(IsNaN<float> in);
-DOCTEST_INTERFACE String toString(IsNaN<double> in);
-DOCTEST_INTERFACE String toString(IsNaN<double long> in);
+DOCTEST_INTERFACE auto toString(IsNaN<float> in) -> String;
+DOCTEST_INTERFACE auto toString(IsNaN<double> in) -> String;
+DOCTEST_INTERFACE auto toString(IsNaN<double long> in) -> String;
 
 } // namespace doctest
 
@@ -1368,7 +1390,7 @@ struct ContextOptions {
   bool list_reporters = false;
 };
 
-DOCTEST_INTERFACE const ContextOptions *getContextOptions();
+DOCTEST_INTERFACE auto getContextOptions() -> const ContextOptions *;
 
 } // namespace doctest
 
@@ -1468,8 +1490,8 @@ enum Enum {
 };
 } // namespace assertType
 
-DOCTEST_INTERFACE const char *assertString(assertType::Enum at);
-DOCTEST_INTERFACE const char *failureString(assertType::Enum at);
+DOCTEST_INTERFACE auto assertString(assertType::Enum at) -> const char *;
+DOCTEST_INTERFACE auto failureString(assertType::Enum at) -> const char *;
 
 } // namespace doctest
 
@@ -1515,13 +1537,15 @@ struct DOCTEST_INTERFACE AssertData {
     StringContains(Contains cntn)
         : content(static_cast<Contains &&>(cntn)), isContains(true) {}
 
-    bool check(const String &str) {
+    auto check(const String &str) -> bool {
       return isContains ? (content == str) : (content.string == str);
     }
 
     operator const String &() const { return content.string; }
 
-    const char *c_str() const { return content.string.c_str(); }
+    [[nodiscard]] auto c_str() const -> const char * {
+      return content.string.c_str();
+    }
   } m_exception_string;
 
   AssertData(assertType::Enum at, const char *file, int line, const char *expr,
@@ -1560,8 +1584,7 @@ DOCTEST_MSVC_SUPPRESS_WARNING(4018) // 'expression' : signed/unsigned mismatch
 
 #endif // DOCTEST_CONFIG_NO_COMPARISON_WARNING_SUPPRESSION
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 #ifdef DOCTEST_CONFIG_TREAT_CHAR_STAR_AS_STRING
 
@@ -1653,7 +1676,8 @@ enum Enum { eq = 0, ne, gt, lt, ge, le };
 } // namespace binaryAssertComparison
 
 template <int, class L, class R> struct RelationalComparator {
-  bool operator()(const DOCTEST_REF_WRAP(L), const DOCTEST_REF_WRAP(R)) const {
+  auto operator()(const DOCTEST_REF_WRAP(L) /*unused*/,
+                  const DOCTEST_REF_WRAP(R) /*unused*/) const -> bool {
     return false;
   }
 };
@@ -1681,8 +1705,7 @@ DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
 #endif // DOCTEST_CONFIG_NO_COMPARISON_WARNING_SUPPRESSION
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #endif
 
@@ -1696,8 +1719,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 #define DOCTEST_FORBIT_EXPRESSION(rt, op)                                      \
   template <typename R> rt &operator op(const R &) {                           \
@@ -1750,8 +1772,8 @@ struct DOCTEST_INTERFACE ResultBuilder : public AssertData {
   void setResult(const Result &res);
 
   template <int comparison, typename L, typename R>
-  DOCTEST_NOINLINE bool binary_assert(const DOCTEST_REF_WRAP(L) lhs,
-                                      const DOCTEST_REF_WRAP(R) rhs) {
+  DOCTEST_NOINLINE auto binary_assert(const DOCTEST_REF_WRAP(L) lhs,
+                                      const DOCTEST_REF_WRAP(R) rhs) -> bool {
     m_failed = !RelationalComparator<comparison, L, R>()(lhs, rhs);
     if (m_failed || getContextOptions()->success) {
       m_decomp = stringifyBinaryExpr(lhs, ", ", rhs);
@@ -1760,7 +1782,7 @@ struct DOCTEST_INTERFACE ResultBuilder : public AssertData {
   }
 
   template <typename L>
-  DOCTEST_NOINLINE bool unary_assert(const DOCTEST_REF_WRAP(L) val) {
+  DOCTEST_NOINLINE auto unary_assert(const DOCTEST_REF_WRAP(L) val) -> bool {
     m_failed = !val;
 
     if (m_at & assertType::is_false) {
@@ -1776,12 +1798,11 @@ struct DOCTEST_INTERFACE ResultBuilder : public AssertData {
 
   void translateException();
 
-  bool log();
+  auto log() -> bool;
   void react() const;
 };
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #endif
 
@@ -1795,8 +1816,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 #if DOCTEST_CLANG && DOCTEST_CLANG < DOCTEST_COMPILER(3, 6, 0)
 DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wunused-comparison")
@@ -1854,7 +1874,7 @@ template <typename L> struct Expression_lhs {
     DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4800)
     bool res = static_cast<bool>(lhs);
     DOCTEST_MSVC_SUPPRESS_WARNING_POP
-    if (m_at & assertType::is_false) {
+    if ((m_at & assertType::is_false) != 0) {
       res = !res;
     }
 
@@ -1912,22 +1932,20 @@ struct DOCTEST_INTERFACE ExpressionDecomposer {
   ExpressionDecomposer(assertType::Enum at);
 
   template <typename L>
-  Expression_lhs<const L &&> operator<<(const L &&operand) {
+  auto operator<<(const L &&operand) -> Expression_lhs<const L &&> {
 
     return Expression_lhs<const L &&>(static_cast<const L &&>(operand), m_at);
   }
 
-  template <typename L,
-            typename types::enable_if<
-                !doctest::detail::types::is_rvalue_reference<L>::value,
-                void>::type * = nullptr>
-  Expression_lhs<const L &> operator<<(const L &operand) {
+  template <typename L>
+  auto operator<<(const L &operand) -> Expression_lhs<const L &>
+    requires(!doctest::detail::types::is_rvalue_reference<L>::value)
+  {
     return Expression_lhs<const L &>(operand, m_at);
   }
 };
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #endif
 
@@ -1939,8 +1957,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
-namespace doctest {
-namespace Color {
+namespace doctest::Color {
 enum Enum {
   None = 0,
   White = 1,
@@ -1956,12 +1973,12 @@ enum Enum {
   BrightRed = Bright | Red,
   BrightGreen = Bright | Green,
   LightGrey = Bright | Grey,
-  BrightWhite = Bright | White
+  BrightWhite = Bright | White,
 };
 
-DOCTEST_INTERFACE std::ostream &operator<<(std::ostream &s, Color::Enum code);
-} // namespace Color
-} // namespace doctest
+DOCTEST_INTERFACE auto operator<<(std::ostream &s, Color::Enum code)
+    -> std::ostream &;
+} // namespace doctest::Color
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -1978,8 +1995,8 @@ struct DOCTEST_INTERFACE SubcaseSignature {
   const char *m_file = nullptr;
   int m_line = 0;
 
-  bool operator==(const SubcaseSignature &other) const;
-  bool operator<(const SubcaseSignature &other) const;
+  auto operator==(const SubcaseSignature &other) const -> bool;
+  auto operator<(const SubcaseSignature &other) const -> bool;
 };
 
 #ifndef DOCTEST_CONFIG_DISABLE
@@ -1991,14 +2008,14 @@ struct DOCTEST_INTERFACE Subcase {
   Subcase(const String &name, const char *file, int line);
   Subcase(const Subcase &) = delete;
   Subcase(Subcase &&) = delete;
-  Subcase &operator=(const Subcase &) = delete;
-  Subcase &operator=(Subcase &&) = delete;
+  auto operator=(const Subcase &) -> Subcase & = delete;
+  auto operator=(Subcase &&) -> Subcase & = delete;
   ~Subcase();
 
   operator bool() const;
 
 private:
-  bool checkFilters();
+  auto checkFilters() -> bool;
 };
 } // namespace detail
 #endif
@@ -2015,8 +2032,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 struct DOCTEST_INTERFACE TestSuite {
   const char *m_test_suite = nullptr;
@@ -2029,22 +2045,21 @@ struct DOCTEST_INTERFACE TestSuite {
   int m_expected_failures = 0;
   double m_timeout = 0;
 
-  TestSuite &operator*(const char *in) noexcept;
+  auto operator*(const char *in) noexcept -> TestSuite &;
 
-  template <typename T> TestSuite &operator*(const T &in) noexcept {
+  template <typename T> auto operator*(const T &in) noexcept -> TestSuite & {
     in.fill(*this);
     return *this;
   }
 };
 
-DOCTEST_INTERFACE int setTestSuite(const TestSuite &ts) noexcept;
+DOCTEST_INTERFACE auto setTestSuite(const TestSuite &ts) noexcept -> int;
 
-} // namespace detail
-
-} // namespace doctest
+} // namespace doctest::detail
 
 namespace doctest_detail_test_suite_ns {
-DOCTEST_INTERFACE doctest::detail::TestSuite &getCurrentTestSuite() noexcept;
+DOCTEST_INTERFACE auto getCurrentTestSuite() noexcept
+    -> doctest::detail::TestSuite &;
 
 DOCTEST_GLOBAL_NO_WARNINGS(
     DOCTEST_ANONYMOUS(DOCTEST_ANON_VAR_),
@@ -2101,24 +2116,24 @@ struct DOCTEST_INTERFACE TestCase : public TestCaseData {
   TestCase(TestCase &&) = delete;
 
   DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(26434)
-  TestCase &operator=(const TestCase &other) noexcept;
+  auto operator=(const TestCase &other) noexcept -> TestCase &;
   DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-  TestCase &operator=(TestCase &&) = delete;
+  auto operator=(TestCase &&) -> TestCase & = delete;
 
-  TestCase &operator*(const char *in) noexcept;
+  auto operator*(const char *in) noexcept -> TestCase &;
 
-  template <typename T> TestCase &operator*(const T &in) noexcept {
+  template <typename T> auto operator*(const T &in) noexcept -> TestCase & {
     in.fill(*this);
     return *this;
   }
 
-  bool operator<(const TestCase &other) const noexcept;
+  auto operator<(const TestCase &other) const noexcept -> bool;
 
   ~TestCase() = default;
 };
 
-DOCTEST_INTERFACE int regTest(const TestCase &tc) noexcept;
+DOCTEST_INTERFACE auto regTest(const TestCase &tc) noexcept -> int;
 
 } // namespace detail
 #endif
@@ -2138,7 +2153,7 @@ namespace doctest {
 #define DOCTEST_DEFINE_DECORATOR(name, type, def)                              \
   struct name {                                                                \
     type data;                                                                 \
-    name(type in = def) noexcept : data(in) {}                                 \
+    name(type in = (def)) noexcept : data(in) {}                               \
     void fill(detail::TestCase &state) const noexcept {                        \
       state.DOCTEST_CAT(m_, name) = data;                                      \
     }                                                                          \
@@ -2174,7 +2189,7 @@ namespace detail {
 
 struct DOCTEST_INTERFACE IExceptionTranslator {
   DOCTEST_DECLARE_INTERFACE(IExceptionTranslator)
-  virtual bool translate(String &) const = 0;
+  virtual auto translate(String &) const -> bool = 0;
 };
 
 template <typename T> class ExceptionTranslator : public IExceptionTranslator {
@@ -2182,7 +2197,7 @@ public:
   explicit ExceptionTranslator(String (*translateFunction)(T)) noexcept
       : m_translateFunction(translateFunction) {}
 
-  bool translate(String &res) const override {
+  auto translate(String &res) const -> bool override {
 #ifndef DOCTEST_CONFIG_NO_EXCEPTIONS
     try {
       throw;
@@ -2210,7 +2225,8 @@ registerExceptionTranslatorImpl(const IExceptionTranslator *et) noexcept;
 #ifndef DOCTEST_CONFIG_DISABLE
 
 template <typename T>
-int registerExceptionTranslator(String (*translateFunction)(T)) noexcept {
+auto registerExceptionTranslator(String (*translateFunction)(T)) noexcept
+    -> int {
   DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wexit-time-destructors")
   static detail::ExceptionTranslator<T> exceptionTranslator(translateFunction);
   DOCTEST_CLANG_SUPPRESS_WARNING_POP
@@ -2249,8 +2265,8 @@ namespace detail {
 struct DOCTEST_INTERFACE ContextScopeBase : public IContextScope {
   ContextScopeBase(const ContextScopeBase &) = delete;
 
-  ContextScopeBase &operator=(const ContextScopeBase &) = delete;
-  ContextScopeBase &operator=(ContextScopeBase &&) = delete;
+  auto operator=(const ContextScopeBase &) -> ContextScopeBase & = delete;
+  auto operator=(ContextScopeBase &&) -> ContextScopeBase & = delete;
 
   ~ContextScopeBase() override = default;
 
@@ -2273,8 +2289,8 @@ public:
   ContextScope(const ContextScope &) = delete;
   ContextScope(ContextScope &&) noexcept = default;
 
-  ContextScope &operator=(const ContextScope &) = delete;
-  ContextScope &operator=(ContextScope &&) = delete;
+  auto operator=(const ContextScope &) -> ContextScope & = delete;
+  auto operator=(ContextScope &&) -> ContextScope & = delete;
 
   void stringify(std::ostream *s) const override { lambda_(s); }
 
@@ -2285,7 +2301,8 @@ public:
   }
 };
 
-template <typename L> ContextScope<L> MakeContextScope(const L &lambda) {
+template <typename L>
+auto MakeContextScope(const L &lambda) -> ContextScope<L> {
   return ContextScope<L>(lambda);
 }
 
@@ -2323,27 +2340,27 @@ struct DOCTEST_INTERFACE MessageBuilder : public MessageData {
   MessageBuilder(const MessageBuilder &) = delete;
   MessageBuilder(MessageBuilder &&) = delete;
 
-  MessageBuilder &operator=(const MessageBuilder &) = delete;
-  MessageBuilder &operator=(MessageBuilder &&) = delete;
+  auto operator=(const MessageBuilder &) -> MessageBuilder & = delete;
+  auto operator=(MessageBuilder &&) -> MessageBuilder & = delete;
 
   ~MessageBuilder() noexcept(false);
 
   DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4866)
-  template <typename T> MessageBuilder &operator,(const T &in) {
+  template <typename T> auto operator,(const T &in) -> MessageBuilder & {
     *m_stream << (DOCTEST_STRINGIFY(in));
     return *this;
   }
   DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-  template <typename T> MessageBuilder &operator<<(const T &in) {
+  template <typename T> auto operator<<(const T &in) -> MessageBuilder & {
     return this->operator,(in);
   }
 
-  template <typename T> MessageBuilder &operator*(const T &in) {
+  template <typename T> auto operator*(const T &in) -> MessageBuilder & {
     return this->operator,(in);
   }
 
-  bool log();
+  auto log() -> bool;
   void react();
 };
 
@@ -2362,7 +2379,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 namespace doctest {
 
-DOCTEST_INTERFACE const char *skipPathFromFilename(const char *file);
+DOCTEST_INTERFACE auto skipPathFromFilename(const char *file) -> const char *;
 
 } // namespace doctest
 
@@ -2376,20 +2393,18 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 struct DOCTEST_INTERFACE TestFailureException {};
 
-DOCTEST_INTERFACE bool checkIfShouldThrow(assertType::Enum at);
+DOCTEST_INTERFACE auto checkIfShouldThrow(assertType::Enum at) -> bool;
 
 #ifndef DOCTEST_CONFIG_NO_EXCEPTIONS
 DOCTEST_NORETURN
 #endif
 DOCTEST_INTERFACE void throwException();
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #endif
 
@@ -2421,8 +2436,8 @@ public:
   Context(const Context &) = delete;
   Context(Context &&) = delete;
 
-  Context &operator=(const Context &) = delete;
-  Context &operator=(Context &&) = delete;
+  auto operator=(const Context &) -> Context & = delete;
+  auto operator=(Context &&) -> Context & = delete;
 
   ~Context();
 
@@ -2434,7 +2449,7 @@ public:
   void setOption(const char *option, int value);
   void setOption(const char *option, const char *value);
 
-  bool shouldExit();
+  auto shouldExit() -> bool;
 
   void setAsDefaultForAssertsOutOfTestCases();
 
@@ -2442,7 +2457,7 @@ public:
 
   void setCout(std::ostream *out);
 
-  int run();
+  auto run() -> int;
 };
 } // namespace doctest
 
@@ -2456,14 +2471,13 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
 
-namespace doctest {
-namespace detail {
+namespace doctest::detail {
 
 DOCTEST_INTERFACE void failed_out_of_a_testing_context(const AssertData &ad);
 
-DOCTEST_INTERFACE bool decomp_assert(assertType::Enum at, const char *file,
+DOCTEST_INTERFACE auto decomp_assert(assertType::Enum at, const char *file,
                                      int line, const char *expr,
-                                     const Result &result);
+                                     const Result &result) -> bool;
 
 #define DOCTEST_ASSERT_OUT_OF_TESTS(decomp)                                    \
   do {                                                                         \
@@ -2493,9 +2507,10 @@ DOCTEST_INTERFACE bool decomp_assert(assertType::Enum at, const char *file,
   throwException()
 
 template <int comparison, typename L, typename R>
-DOCTEST_NOINLINE bool
-binary_assert(assertType::Enum at, const char *file, int line, const char *expr,
-              const DOCTEST_REF_WRAP(L) lhs, const DOCTEST_REF_WRAP(R) rhs) {
+DOCTEST_NOINLINE auto binary_assert(assertType::Enum at, const char *file,
+                                    int line, const char *expr,
+                                    const DOCTEST_REF_WRAP(L) lhs,
+                                    const DOCTEST_REF_WRAP(R) rhs) -> bool {
   const bool failed = !RelationalComparator<comparison, L, R>()(lhs, rhs);
 
   DOCTEST_ASSERT_OUT_OF_TESTS(stringifyBinaryExpr(lhs, ", ", rhs));
@@ -2504,9 +2519,9 @@ binary_assert(assertType::Enum at, const char *file, int line, const char *expr,
 }
 
 template <typename L>
-DOCTEST_NOINLINE bool unary_assert(assertType::Enum at, const char *file,
+DOCTEST_NOINLINE auto unary_assert(assertType::Enum at, const char *file,
                                    int line, const char *expr,
-                                   const DOCTEST_REF_WRAP(L) val) {
+                                   const DOCTEST_REF_WRAP(L) val) -> bool {
   bool failed = !val;
 
   if (at & assertType::is_false) {
@@ -2518,8 +2533,7 @@ DOCTEST_NOINLINE bool unary_assert(assertType::Enum at, const char *file,
   return !failed;
 }
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
 
 #endif
 
@@ -2545,7 +2559,7 @@ enum Enum {
   ShouldHaveFailedAndDid = 64,
   DidntFailExactlyNumTimes = 128,
   FailedExactlyNumTimes = 256,
-  CouldHaveFailedAndDid = 512
+  CouldHaveFailedAndDid = 512,
 };
 } // namespace TestCaseFailureReason
 
@@ -2605,11 +2619,11 @@ struct DOCTEST_INTERFACE IReporter {
 
   DOCTEST_DECLARE_INTERFACE(IReporter)
 
-  static int get_num_active_contexts();
-  static const IContextScope *const *get_active_contexts();
+  static auto get_num_active_contexts() -> int;
+  static auto get_active_contexts() -> const IContextScope *const *;
 
-  static int get_num_stringified_contexts();
-  static const String *get_stringified_contexts();
+  static auto get_num_stringified_contexts() -> int;
+  static auto get_stringified_contexts() -> const String *;
 };
 
 namespace detail {
@@ -2620,13 +2634,14 @@ DOCTEST_INTERFACE void registerReporterImpl(const char *name, int prio,
                                             bool isReporter) noexcept;
 
 template <typename Reporter>
-IReporter *reporterCreator(const ContextOptions &o) {
+auto reporterCreator(const ContextOptions &o) -> IReporter * {
   return new Reporter(o);
 }
 } // namespace detail
 
 template <typename Reporter>
-int registerReporter(const char *name, int priority, bool isReporter) noexcept {
+auto registerReporter(const char *name, int priority, bool isReporter) noexcept
+    -> int {
   detail::registerReporterImpl(name, priority,
                                detail::reporterCreator<Reporter>, isReporter);
   return 0;
@@ -2642,20 +2657,20 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
-namespace doctest {
-namespace detail {
 
-DOCTEST_INTERFACE size_t acquireGeneratorDecisionIndex(size_t count);
+namespace doctest::detail {
+
+DOCTEST_INTERFACE auto acquireGeneratorDecisionIndex(size_t count) -> size_t;
 
 template <typename T, typename... Rest>
-T acquireGeneratorValue(T first, Rest... rest) {
+auto acquireGeneratorValue(T first, Rest... rest) -> T {
   const T values[] = {first, static_cast<T>(rest)...};
   const size_t idx = acquireGeneratorDecisionIndex(1 + sizeof...(Rest));
   return values[idx];
 }
 
-} // namespace detail
-} // namespace doctest
+} // namespace doctest::detail
+
 #endif
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
@@ -2667,12 +2682,15 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifndef DOCTEST_CONFIG_DISABLE
-namespace doctest {
-namespace detail {
-template <typename T> int instantiationHelper(const T &) noexcept { return 0; }
 
-} // namespace detail
-} // namespace doctest
+namespace doctest::detail {
+template <typename T>
+auto instantiationHelper(const T & /*unused*/) noexcept -> int {
+  return 0;
+}
+
+} // namespace doctest::detail
+
 #endif
 
 #ifdef DOCTEST_CONFIG_ASSERTS_RETURN_VALUES
@@ -2694,10 +2712,10 @@ template <typename T> int instantiationHelper(const T &) noexcept { return 0; }
 #endif
 
 #define DOCTEST_ASSERT_LOG_REACT_RETURN(b)                                     \
-  if (b.log())                                                                 \
+  if ((b).log())                                                               \
     DOCTEST_BREAK_INTO_DEBUGGER();                                             \
-  b.react();                                                                   \
-  DOCTEST_FUNC_SCOPE_RET(!b.m_failed)
+  (b).react();                                                                 \
+  DOCTEST_FUNC_SCOPE_RET(!(b).m_failed)
 
 #ifdef DOCTEST_CONFIG_NO_TRY_CATCH_IN_ASSERTS
 #define DOCTEST_WRAP_IN_TRY(x) x;
@@ -2726,7 +2744,7 @@ template <typename T> int instantiationHelper(const T &) noexcept { return 0; }
           doctest::detail::TestCase(                                           \
               f, __FILE__, __LINE__,                                           \
               doctest_detail_test_suite_ns::getCurrentTestSuite()) *           \
-          decorators))
+          (decorators)))
 
 #define DOCTEST_IMPLEMENT_FIXTURE(der, base, func, decorators)                 \
   namespace {                                                                  \
@@ -2790,7 +2808,7 @@ template <typename T> int instantiationHelper(const T &) noexcept { return 0; }
               func<Type>, file, line,                                          \
               doctest_detail_test_suite_ns::getCurrentTestSuite(),             \
               doctest::toString<Type>(), int(line) * 1000 + index) *           \
-          dec);                                                                \
+          (dec));                                                              \
       iter<std::tuple<Rest...>>(file, line, index + 1);                        \
     }                                                                          \
   };                                                                           \
@@ -2867,7 +2885,7 @@ template <typename T> int instantiationHelper(const T &) noexcept { return 0; }
 #define DOCTEST_TEST_SUITE_BEGIN(decorators)                                   \
   DOCTEST_GLOBAL_NO_WARNINGS(DOCTEST_ANONYMOUS(DOCTEST_ANON_VAR_),             \
                              doctest::detail::setTestSuite(                    \
-                                 doctest::detail::TestSuite() * decorators))   \
+                                 doctest::detail::TestSuite() * (decorators))) \
   static_assert(true, "")
 
 #define DOCTEST_TEST_SUITE_END                                                 \
@@ -9209,4 +9227,4 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_POP
 
 #endif
 
-// NOLINTEND(google-explicit-constructor,google-runtime-int,google-runtime-float)
+// NOLINTEND(google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename)

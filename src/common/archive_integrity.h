@@ -9,6 +9,7 @@
 
 #include "fs_utils.h"
 #include "sha256.h"
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,7 +30,7 @@ struct archive_integrity_manifest {
   std::vector<archive_member_digest> members; // sorted by path
 };
 
-enum class archive_integrity_status {
+enum class archive_integrity_status : std::uint8_t {
   verified,       // Manifest present and all digests match
   skipped_absent, // No integrity.meta (legacy archive)
   mismatch,       // Manifest present but digests/root failed
@@ -40,19 +41,22 @@ struct archive_integrity_result {
   std::string detail;
 };
 
-sha256_digest compute_integrity_root(
-    const std::vector<archive_member_digest> &sorted_members);
+auto compute_integrity_root(
+    const std::vector<archive_member_digest> &sorted_members) -> sha256_digest;
 
-std::string
-serialize_integrity_manifest(const archive_integrity_manifest &manifest);
+auto serialize_integrity_manifest(const archive_integrity_manifest &manifest)
+    -> std::string;
 
-archive_integrity_manifest parse_integrity_manifest(const std::string &content);
+auto parse_integrity_manifest(const std::string &content)
+    -> archive_integrity_manifest;
 
-archive_integrity_manifest build_integrity_manifest_from_memory(
-    const std::unordered_map<std::string, std::string> &members);
+auto build_integrity_manifest_from_memory(
+    const std::unordered_map<std::string, std::string> &members)
+    -> archive_integrity_manifest;
 
-archive_integrity_manifest build_integrity_manifest_from_disk(
-    const std::unordered_map<std::string, std::string> &member_disk_paths);
+auto build_integrity_manifest_from_disk(
+    const std::unordered_map<std::string, std::string> &member_disk_paths)
+    -> archive_integrity_manifest;
 
 // Hash each source payload, append integrity.meta as an in-memory tar source.
 // Existing integrity.meta entries in sources are ignored/replaced.
@@ -60,8 +64,9 @@ void append_integrity_manifest_to_sources(
     std::vector<tar_archive_source> &sources);
 
 // Verify members in an already-extracted tar map against integrity.meta.
-archive_integrity_result verify_archive_integrity(
-    const std::unordered_map<std::string, std::string> &files);
+auto verify_archive_integrity(
+    const std::unordered_map<std::string, std::string> &files)
+    -> archive_integrity_result;
 
 // Throws on mismatch. Warns and returns on skipped_absent when warn_if_absent.
 void require_archive_integrity(

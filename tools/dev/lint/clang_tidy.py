@@ -25,6 +25,9 @@ BUILD_DIR = DEFAULT_BUILD_DIR  # Will be updated by parse_args
 BUILD_COMPILE_COMMANDS = BUILD_DIR / "compile_commands.json"  # Will be updated
 WORKSPACE_COMPILE_COMMANDS = ROOT_DIR / "out" / "clangd" / "compile_commands.json"
 DEFAULT_CPP_ROOTS = (ROOT_DIR / "src", ROOT_DIR / "vendor")
+STANDALONE_C_HEADERS = frozenset(
+    ROOT_DIR / "vendor" / "scripts" / name for name in ("libbsc.h", "xxhash.h")
+)
 SUMMARY_LINE_PATTERN = re.compile(
     r"^[0-9]+ warnings? generated\.$|^[0-9]+ warnings? and [0-9]+ errors? generated\.$"
 )
@@ -217,7 +220,9 @@ def standalone_driver_args(
     if suffix in {".h", ".hh", ".hpp", ".hxx"}:
         if header_language is not None:
             language = header_language
-        elif suffix == ".h" and file_path.with_suffix(".c").is_file():
+        elif file_path.resolve() in STANDALONE_C_HEADERS or (
+            suffix == ".h" and file_path.with_suffix(".c").is_file()
+        ):
             language = "c"
     if language == "c":
         return ["--driver-mode=gcc", "-std=gnu11", "-x", "c"]
@@ -234,7 +239,7 @@ def resolve_repo_path(raw_path: str) -> pathlib.Path:
 
 
 def collect_cpp_sources(targets: list[str]) -> list[pathlib.Path]:
-    """Collect C and C++ source files from the requested lint targets."""
+    """Collect C/C++ inputs, excluding CMake-generated files in directory scans."""
 
     search_paths = (
         [resolve_repo_path(target) for target in targets]
@@ -245,7 +250,13 @@ def collect_cpp_sources(targets: list[str]) -> list[pathlib.Path]:
     for path in search_paths:
         if path.is_dir():
             for extension in ("*.c", "*.cc", "*.cpp", "*.cxx"):
-                results.extend(sorted(path.rglob(extension)))
+                results.extend(
+                    sorted(
+                        source
+                        for source in path.rglob(extension)
+                        if "CMakeFiles" not in source.parts
+                    )
+                )
             continue
         if path.is_file() and is_cpp_source(path):
             results.append(path)

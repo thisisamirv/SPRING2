@@ -19,16 +19,19 @@ class ProgressBar;
 struct compression_params;
 
 struct input_detection_summary {
+  // Detection results remain an aggregate for named initialization by callers.
+  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   uint32_t max_read_length = 0;
   std::array<bool, 2> use_crlf_by_stream = {false, false};
   bool contains_non_acgtn_symbols = false;
   uint64_t sampled_fragments = 0;
+  // NOLINTEND(misc-non-private-member-variables-in-classes)
 
-  [[nodiscard]] bool use_crlf() const {
-    return use_crlf_by_stream[0] || use_crlf_by_stream[1];
+  [[nodiscard]] auto use_crlf() const -> bool {
+    return use_crlf_by_stream.at(0) || use_crlf_by_stream.at(1);
   }
 
-  [[nodiscard]] bool requires_long_mode() const {
+  [[nodiscard]] auto requires_long_mode() const -> bool {
     return max_read_length > MAX_READ_LEN || contains_non_acgtn_symbols;
   }
 };
@@ -37,7 +40,8 @@ class preprocess_retry_exception : public std::runtime_error {
 public:
   explicit preprocess_retry_exception(const input_detection_summary &summary);
 
-  [[nodiscard]] const input_detection_summary &updated_summary() const {
+  [[nodiscard]] auto updated_summary() const
+      -> const input_detection_summary & {
     return updated_summary_;
   }
 
@@ -52,16 +56,15 @@ struct preprocess_artifact {
 };
 
 // Normalize input reads into Spring's temporary block files and side streams.
-preprocess_artifact
-preprocess(const std::string &infile_1, const std::string &infile_2,
-           compression_params &cp, const bool &fasta_input,
-           ProgressBar *progress = nullptr,
-           const input_detection_summary *expected_summary = nullptr);
+auto preprocess(const std::string &infile_1, const std::string &infile_2,
+                compression_params &cp, const bool &fasta_input,
+                ProgressBar *progress = nullptr,
+                const input_detection_summary *expected_summary = nullptr)
+    -> preprocess_artifact;
 
-input_detection_summary detect_input_properties(const std::string &infile_1,
-                                                const std::string &infile_2,
-                                                bool paired_end,
-                                                bool fasta_input);
+auto detect_input_properties(const std::string &infile_1,
+                             const std::string &infile_2, bool paired_end,
+                             bool fasta_input) -> input_detection_summary;
 
 } // namespace spring
 

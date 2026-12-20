@@ -340,8 +340,8 @@ TEST_CASE("Test Bisulfite signature directly") {
       detector.detect(test_fq, "", "", "", "");
   CHECK(res.assay == "bisulfite");
   CHECK(res.confidence.find("-depletion") != std::string::npos);
-  CHECK(res.depleted_base_by_stream[0] == 'C');
-  CHECK(res.depleted_base_by_stream[1] == 'C');
+  CHECK(res.depleted_base_by_stream.at(0) == 'C');
+  CHECK(res.depleted_base_by_stream.at(1) == 'C');
 
   std::filesystem::remove(test_fq);
 }
@@ -361,7 +361,7 @@ TEST_CASE("Lowercase bisulfite FASTQ still detects C-depletion") {
   const AssayDetector::DetectionResult res =
       detector.detect(test_fq, "", "", "", "");
   CHECK(res.assay == "bisulfite");
-  CHECK(res.depleted_base_by_stream[0] == 'C');
+  CHECK(res.depleted_base_by_stream.at(0) == 'C');
 
   std::filesystem::remove(test_fq);
 }
@@ -774,16 +774,16 @@ TEST_CASE("Directional PE bisulfite keeps per-stream depleted bases") {
   stats.r2_A = kMajorBase;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'C');
-  CHECK(score.depleted_base_by_stream[1] == 'G');
+  CHECK(score.depleted_base_by_stream.at(0) == 'C');
+  CHECK(score.depleted_base_by_stream.at(1) == 'G');
   CHECK(score.breakdown.score >= kMinDirectionalScore);
 
   AssayDetector::DetectionResult detection;
   detection.assay = "bisulfite";
   detection.c_ratio = score.c_ratio;
   detection.g_ratio = score.g_ratio;
-  detection.depleted_base_by_stream[0] = score.depleted_base_by_stream[0];
-  detection.depleted_base_by_stream[1] = score.depleted_base_by_stream[1];
+  detection.depleted_base_by_stream.at(0) = score.depleted_base_by_stream.at(0);
+  detection.depleted_base_by_stream.at(1) = score.depleted_base_by_stream.at(1);
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
@@ -812,15 +812,15 @@ TEST_CASE("Uniform C-depleted PE arms C-escape ternary packing") {
   stats.r2_A = kR2A;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'C');
-  CHECK(score.depleted_base_by_stream[1] == 'C');
+  CHECK(score.depleted_base_by_stream.at(0) == 'C');
+  CHECK(score.depleted_base_by_stream.at(1) == 'C');
 
   AssayDetector::DetectionResult detection;
   detection.assay = "bisulfite";
   detection.c_ratio = score.c_ratio;
   detection.g_ratio = score.g_ratio;
-  detection.depleted_base_by_stream[0] = 'C';
-  detection.depleted_base_by_stream[1] = 'C';
+  detection.depleted_base_by_stream.at(0) = 'C';
+  detection.depleted_base_by_stream.at(1) = 'C';
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
@@ -847,15 +847,15 @@ TEST_CASE("Uniform G-depleted PE arms G-escape ternary packing") {
   stats.r2_A = kR2A;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'G');
-  CHECK(score.depleted_base_by_stream[1] == 'G');
+  CHECK(score.depleted_base_by_stream.at(0) == 'G');
+  CHECK(score.depleted_base_by_stream.at(1) == 'G');
 
   AssayDetector::DetectionResult detection;
   detection.assay = "bisulfite";
   detection.c_ratio = score.c_ratio;
   detection.g_ratio = score.g_ratio;
-  detection.depleted_base_by_stream[0] = 'G';
-  detection.depleted_base_by_stream[1] = 'G';
+  detection.depleted_base_by_stream.at(0) = 'G';
+  detection.depleted_base_by_stream.at(1) = 'G';
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
@@ -878,8 +878,8 @@ TEST_CASE("SE bisulfite mirrors depleted base into stream 1") {
   stats.r1_A = kBalanced;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'C');
-  CHECK(score.depleted_base_by_stream[1] == 'C');
+  CHECK(score.depleted_base_by_stream.at(0) == 'C');
+  CHECK(score.depleted_base_by_stream.at(1) == 'C');
   // Absent R2 must not collapse c_ratio via min(r1, 0/(0+1)).
   CHECK(score.c_ratio ==
         doctest::Approx(kObservedC /
@@ -905,8 +905,8 @@ TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
   stats.r1_A = kModerateOther;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'C');
-  CHECK(score.depleted_base_by_stream[1] == 'C');
+  CHECK(score.depleted_base_by_stream.at(0) == 'C');
+  CHECK(score.depleted_base_by_stream.at(1) == 'C');
   CHECK(score.c_ratio > doctest::Approx(kModerateFloor)
                             .epsilon(kRatioEpsilon)); // stays moderate, not ~0
 
@@ -914,8 +914,8 @@ TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
   detection.assay = "bisulfite";
   detection.c_ratio = score.c_ratio;
   detection.g_ratio = score.g_ratio;
-  detection.depleted_base_by_stream[0] = score.depleted_base_by_stream[0];
-  detection.depleted_base_by_stream[1] = score.depleted_base_by_stream[1];
+  detection.depleted_base_by_stream.at(0) = score.depleted_base_by_stream.at(0);
+  detection.depleted_base_by_stream.at(1) = score.depleted_base_by_stream.at(1);
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
@@ -938,8 +938,8 @@ TEST_CASE("SE strong depletion still arms ternary without R2") {
   detection.assay = "bisulfite";
   detection.c_ratio = score.c_ratio;
   detection.g_ratio = score.g_ratio;
-  detection.depleted_base_by_stream[0] = score.depleted_base_by_stream[0];
-  detection.depleted_base_by_stream[1] = score.depleted_base_by_stream[1];
+  detection.depleted_base_by_stream.at(0) = score.depleted_base_by_stream.at(0);
+  detection.depleted_base_by_stream.at(1) = score.depleted_base_by_stream.at(1);
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
@@ -960,7 +960,7 @@ TEST_CASE("Pure poly-A mate does not score as G-depletion") {
   stats.r2_G = 5;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[1] == 'N');
+  CHECK(score.depleted_base_by_stream.at(1) == 'N');
   CHECK(score.breakdown.score == doctest::Approx(0.0));
 }
 
@@ -977,7 +977,7 @@ TEST_CASE("Pure poly-T mate does not score as C-depletion") {
   stats.r2_C = 5;
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[1] == 'N');
+  CHECK(score.depleted_base_by_stream.at(1) == 'N');
   CHECK(score.breakdown.score == doctest::Approx(0.0));
 }
 
@@ -995,8 +995,8 @@ TEST_CASE(
 
   const auto score = score_bisulfite_assay(stats);
   CHECK(score.breakdown.score >= kMinSmallLibraryScore);
-  CHECK(score.depleted_base_by_stream[0] == 'C');
-  CHECK(score.depleted_base_by_stream[1] == 'C');
+  CHECK(score.depleted_base_by_stream.at(0) == 'C');
+  CHECK(score.depleted_base_by_stream.at(1) == 'C');
 }
 
 TEST_CASE("Same-stream strong C and G picks the more depleted base") {
@@ -1012,7 +1012,7 @@ TEST_CASE("Same-stream strong C and G picks the more depleted base") {
   stats.r1_A = kComplementA; // g_ratio ≈ 10/501 ≈ 0.02
 
   const auto score = score_bisulfite_assay(stats);
-  CHECK(score.depleted_base_by_stream[0] == 'G');
+  CHECK(score.depleted_base_by_stream.at(0) == 'G');
   CHECK(score.breakdown.evidence.at(0).find("G-depletion") !=
         std::string::npos);
 }

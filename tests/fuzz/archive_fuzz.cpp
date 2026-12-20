@@ -20,7 +20,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace {
 
@@ -33,6 +37,14 @@ constexpr int kMaxLongBlockReads = 10000;
 constexpr uint64_t kMaxFuzzSequenceBytes = 65536;
 constexpr unsigned kTempPathAttempts = 16;
 
+auto process_id() -> uint64_t {
+#ifdef _WIN32
+  return static_cast<uint64_t>(::_getpid());
+#else
+  return static_cast<uint64_t>(::getpid());
+#endif
+}
+
 class TemporaryArchive {
 public:
   TemporaryArchive() {
@@ -40,12 +52,13 @@ public:
     for (unsigned attempt = 0; attempt < kTempPathAttempts; ++attempt) {
       const auto candidate =
           std::filesystem::temp_directory_path() /
-          ("spring-fuzz-archive-" + std::to_string(::getpid()) + "-" +
+          ("spring-fuzz-archive-" + std::to_string(process_id()) + "-" +
            std::to_string(next_id.fetch_add(1)));
       std::error_code error;
       if (std::filesystem::create_directory(candidate, error)) {
         directory_ = candidate;
-        path_ = (directory_ / "archive.sp").string();
+        file_path_ = directory_ / "archive.sp";
+        path_ = file_path_.string();
         return;
       }
       if (error && error != std::errc::file_exists) {
@@ -62,7 +75,7 @@ public:
 
   ~TemporaryArchive() {
     std::error_code error;
-    if (!std::filesystem::remove(path_, error) || error ||
+    if (!std::filesystem::remove(file_path_, error) || error ||
         !std::filesystem::remove(directory_, error) || error) {
       std::abort();
     }
@@ -72,6 +85,7 @@ public:
 
 private:
   std::filesystem::path directory_;
+  std::filesystem::path file_path_;
   std::string path_;
 };
 
@@ -213,7 +227,10 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
   }
 
   static const TemporaryArchive temporary;
-  std::ofstream output(temporary.path(), std::ios::binary | std::ios::trunc);
+  // Standard open modes are a bitmask even on signed-enum implementations.
+  std::ofstream output(temporary.path(),
+                       // NOLINTNEXTLINE(bugprone-signed-bitwise)
+                       std::ios::binary | std::ios::trunc);
   output.write(archive.data(), static_cast<std::streamsize>(archive.size()));
   output.close();
   if (!output) {

@@ -5,6 +5,7 @@
 #define SPRING_THREAD_POOL_H_
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -17,7 +18,7 @@
 namespace spring {
 
 // Default worker count from hardware_concurrency (at least 1).
-int default_parallel_thread_count();
+auto default_parallel_thread_count() -> int;
 
 // Thread-local parallel budget (typically CLI -t). parallel_for propagates
 // the active budget to its worker tasks. 0 means "use hardware".
@@ -27,10 +28,13 @@ public:
   ~ScopedParallelThreadBudget();
 
   ScopedParallelThreadBudget(const ScopedParallelThreadBudget &) = delete;
-  ScopedParallelThreadBudget &
-  operator=(const ScopedParallelThreadBudget &) = delete;
+  auto operator=(const ScopedParallelThreadBudget &)
+      -> ScopedParallelThreadBudget & = delete;
+  ScopedParallelThreadBudget(ScopedParallelThreadBudget &&) = delete;
+  auto operator=(ScopedParallelThreadBudget &&)
+      -> ScopedParallelThreadBudget & = delete;
 
-  static int current();
+  static auto current() -> int;
 
 private:
   int previous_;
@@ -43,17 +47,19 @@ public:
   ~ThreadPool();
 
   ThreadPool(const ThreadPool &) = delete;
-  ThreadPool &operator=(const ThreadPool &) = delete;
+  auto operator=(const ThreadPool &) -> ThreadPool & = delete;
+  ThreadPool(ThreadPool &&) = delete;
+  auto operator=(ThreadPool &&) -> ThreadPool & = delete;
 
-  int worker_count() const noexcept;
+  [[nodiscard]] auto worker_count() const noexcept -> int;
 
   // Task exceptions are rethrown by the returned future's get().
-  [[nodiscard]] std::future<void> submit(std::function<void()> task);
+  [[nodiscard]] auto submit(std::function<void()> task) -> std::future<void>;
 
-  static ThreadPool &shared();
+  static auto shared() -> ThreadPool &;
 
   // True while executing a task on a shared-pool worker (for nest detection).
-  static bool on_worker_thread() noexcept;
+  static auto on_worker_thread() noexcept -> bool;
 
 private:
   struct Impl;
@@ -64,8 +70,11 @@ namespace detail {
 
 inline constexpr int64_t kDefaultParallelGrain = 4096;
 
-inline int effective_parallel_threads(int64_t count, int num_threads,
-                                      int64_t min_grain) {
+// The three named tuning values are intentionally integral inputs to this
+// private scheduling calculation.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+inline auto effective_parallel_threads(int64_t count, int num_threads,
+                                       int64_t min_grain) -> int {
   int threads = std::max(1, num_threads);
   if (count <= 0) {
     return 1;
@@ -89,6 +98,9 @@ inline int effective_parallel_threads(int64_t count, int num_threads,
 // items. Use min_grain=1 for heavy per-index work (one encode shard per
 // thread). The 2-arg overload uses ScopedParallelThreadBudget + grain 4096.
 template <typename Fn>
+// Invoke the same callable repeatedly as an lvalue; forwarding would make
+// rvalue-qualified call operators unsafe across parallel iterations.
+// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
 void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
                   int64_t min_grain = 1) {
   const int inherited_thread_budget = ScopedParallelThreadBudget::current();
@@ -108,19 +120,19 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
 
   std::mutex exception_mutex;
   std::exception_ptr first_exception;
-  auto capture_exception = [&](std::exception_ptr ptr) {
-    std::lock_guard<std::mutex> lock(exception_mutex);
+  auto capture_exception = [&](const std::exception_ptr &ptr) {
+    std::scoped_lock const lock(exception_mutex);
     if (!first_exception) {
-      first_exception = std::move(ptr);
+      first_exception = ptr;
     }
   };
 
   auto run_shard = [&](int shard) {
     const ScopedParallelThreadBudget thread_budget(inherited_thread_budget);
     const int64_t shard_begin =
-        begin + (count * static_cast<int64_t>(shard)) / threads;
+        begin + ((count * static_cast<int64_t>(shard)) / threads);
     const int64_t shard_end =
-        begin + (count * static_cast<int64_t>(shard + 1)) / threads;
+        begin + ((count * static_cast<int64_t>(shard + 1)) / threads);
     try {
       for (int64_t index = shard_begin; index < shard_end; ++index) {
         fn(index);

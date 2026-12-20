@@ -11,25 +11,27 @@
 
 namespace spring {
 
-[[nodiscard]] bool
-grouped_archive_allows_atac_adapter_stripping(const std::string &archive_note);
+[[nodiscard]] auto
+grouped_archive_allows_atac_adapter_stripping(const std::string &archive_note)
+    -> bool;
 
-[[nodiscard]] AssayScoreBreakdown
-score_atac_assay(const AssayDetectionStats &stats, bool reference_loaded);
+[[nodiscard]] auto score_atac_assay(const AssayDetectionStats &stats,
+                                    bool reference_loaded)
+    -> AssayScoreBreakdown;
 
 // True when the read ends with a Tn5/Nextera mosaic-end overlap of at least
 // ATAC_ADAPTER_MIN_MATCH bases (same rule as terminal adapter stripping).
-[[nodiscard]] bool has_atac_adapter(const std::string &seq);
+[[nodiscard]] auto has_atac_adapter(const std::string &seq) -> bool;
 
-[[nodiscard]] bool
+[[nodiscard]] auto
 should_consider_atac_adapter_stripping(const compression_params &cp,
                                        bool fasta_input,
-                                       bool grouped_archive_allowed);
+                                       bool grouped_archive_allowed) -> bool;
 
-[[nodiscard]] bool
+[[nodiscard]] auto
 should_activate_atac_adapter_stripping(uint32_t eligible_reads,
                                        uint64_t stripped_bases,
-                                       double min_bases_per_read = 1.0);
+                                       double min_bases_per_read = 1.0) -> bool;
 
 // Minimum non-N reads to sample before locking enable/disable, so a single
 // early preprocess step (or an all-N first step) cannot permanently miss or
@@ -46,14 +48,14 @@ struct AtacAdapterStripSample {
 // Accumulate one step's detection totals. Decides once eligible_reads reaches
 // min_sample_reads, or immediately when end_of_input is true. Returns true
 // when a decision is newly made.
-[[nodiscard]] bool update_atac_adapter_strip_sample(
+[[nodiscard]] auto update_atac_adapter_strip_sample(
     AtacAdapterStripSample &sample, uint32_t step_eligible_reads,
     uint64_t step_stripped_bases, bool end_of_input,
     uint32_t min_sample_reads = kAtacAdapterStripMinSampleReads,
-    double min_bases_per_read = 1.0);
+    double min_bases_per_read = 1.0) -> bool;
 
-uint8_t detect_atac_adapter_tail_info(const std::string &read_str,
-                                      uint32_t read_length);
+auto detect_atac_adapter_tail_info(const std::string &read_str,
+                                   uint32_t read_length) -> uint8_t;
 
 void strip_atac_adapter_tail(std::string &read_str, uint32_t &read_length,
                              uint8_t adapter_info);

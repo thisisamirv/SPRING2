@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
+#include <limits>
 #include <list>
 #include <sstream>
 #include <stdexcept>
@@ -27,6 +28,43 @@ using spring::initialize_encoder_dict_ranges;
 using spring::NUM_DICT_ENCODER;
 using spring::reorder_encoder_artifact;
 using spring::writecontig;
+
+TEST_CASE(
+    "buffer value reads reject overflowing offsets without modifying state") {
+  const uint32_t expected = 1;
+  std::string buffer(sizeof(expected), '\0');
+  std::memcpy(buffer.data(), &expected, sizeof(expected));
+  uint32_t value = 0;
+  size_t offset = std::numeric_limits<size_t>::max();
+  CHECK_FALSE(spring::detail::read_buffer_value(buffer, offset, value));
+  CHECK(offset == std::numeric_limits<size_t>::max());
+  CHECK(value == 0);
+
+  offset = 0;
+  REQUIRE(spring::detail::read_buffer_value(buffer, offset, value));
+  CHECK(value == expected);
+  CHECK(offset == buffer.size());
+  CHECK_FALSE(spring::detail::read_buffer_value(buffer, offset, value));
+  CHECK(offset == buffer.size());
+}
+
+TEST_CASE("buffer record reads reject oversized payloads and preserve output") {
+  const uint32_t record_size = std::numeric_limits<uint32_t>::max();
+  std::string buffer(sizeof(record_size), '\0');
+  std::memcpy(buffer.data(), &record_size, sizeof(record_size));
+  std::string value = "unchanged";
+  size_t offset = 0;
+  CHECK_FALSE(spring::detail::read_buffer_record(buffer, offset, value));
+  CHECK(value == "unchanged");
+  CHECK(offset == buffer.size());
+
+  const uint32_t empty_size = 0;
+  std::memcpy(buffer.data(), &empty_size, sizeof(empty_size));
+  offset = 0;
+  REQUIRE(spring::detail::read_buffer_record(buffer, offset, value));
+  CHECK(value.empty());
+  CHECK(offset == buffer.size());
+}
 
 TEST_CASE("position merge rejects partial records and failed input") {
   const uint64_t position = 12;

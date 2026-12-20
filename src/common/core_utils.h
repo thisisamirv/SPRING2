@@ -6,20 +6,26 @@
 
 namespace spring {
 
-template <typename T> inline char *byte_ptr(T *value) {
+template <typename T> inline auto byte_ptr(T *value) -> char * {
+  // C++ permits byte access through char pointers for object representations.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void)
   return reinterpret_cast<char *>(value);
 }
 
-template <typename T> inline const char *byte_ptr(const T *value) {
+template <typename T> inline auto byte_ptr(const T *value) -> const char * {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void)
   return reinterpret_cast<const char *>(value);
 }
 
-template <typename T> inline unsigned char *unsigned_byte_ptr(T *value) {
+template <typename T>
+inline auto unsigned_byte_ptr(T *value) -> unsigned char * {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void)
   return reinterpret_cast<unsigned char *>(value);
 }
 
 template <typename T>
-inline const unsigned char *unsigned_byte_ptr(const T *value) {
+inline auto unsigned_byte_ptr(const T *value) -> const unsigned char * {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void)
   return reinterpret_cast<const unsigned char *>(value);
 }
 

@@ -5,6 +5,8 @@
 #define SPRING_ARCHIVE_STREAM_READER_H_
 
 #include "archive_record_reconstruction.h"
+#include "integrity_utils.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -21,7 +23,7 @@ namespace spring {
  *   single-end records via next(ReadRecord&)).
  * - Index: I1 (and I2 when present) from the index member.
  */
-enum class SpringReaderLane {
+enum class SpringReaderLane : uint8_t {
   Reads,
   Read3,
   Index,
@@ -67,19 +69,21 @@ public:
 
   // Prevent copying to manage background thread safety.
   SpringReader(const SpringReader &) = delete;
-  SpringReader &operator=(const SpringReader &) = delete;
+  auto operator=(const SpringReader &) -> SpringReader & = delete;
+  SpringReader(SpringReader &&) = delete;
+  auto operator=(SpringReader &&) -> SpringReader & = delete;
 
   /**
    * @brief Lane selected at construction (always Reads for non-grouped
    * archives).
    */
-  SpringReaderLane lane() const;
+  [[nodiscard]] auto lane() const -> SpringReaderLane;
 
   /**
    * @brief Access the compression parameters and metadata stored in the
    * selected archive member.
    */
-  const compression_params &params() const;
+  [[nodiscard]] auto params() const -> const compression_params &;
 
   /**
    * @brief Fetches the next record for single-end archives (or an aliased R3
@@ -90,7 +94,7 @@ public:
    * @throws std::runtime_error on paired-end archives (use the paired-end
    * overload).
    */
-  bool next(ReadRecord &record);
+  auto next(ReadRecord &record) -> bool;
 
   /**
    * @brief Fetches the next pair of records for paired-end archives.
@@ -101,7 +105,7 @@ public:
    * @throws std::runtime_error on single-end archives (use the single-end
    * overload).
    */
-  bool next(ReadRecord &mate1, ReadRecord &mate2);
+  auto next(ReadRecord &mate1, ReadRecord &mate2) -> bool;
 
   /**
    * @brief Retrieves the computed integrity digests for the selected member.
@@ -121,7 +125,7 @@ public:
    * (mismatch == false) when no channels are verifiable or digests were not
    * stored.
    */
-  [[nodiscard]] lossless_digest_check verify_digests();
+  [[nodiscard]] auto verify_digests() -> lossless_digest_check;
 
 private:
   class Impl;

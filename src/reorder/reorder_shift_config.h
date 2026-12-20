@@ -26,6 +26,7 @@ inline constexpr int kDenseReorderMinLevel = 6;
 
 // Level 9 always uses dense search, including ultra-long reads.
 inline constexpr int kMaxCompressReorderLevel = 9;
+inline constexpr int kLowLevelDenseMaxReadlen = 100;
 
 struct ReorderShiftSettings {
   int maxshift = 0;
@@ -40,8 +41,8 @@ struct ReorderShiftSettings {
 
 // Accepts a complete decimal integer with no trailing junk. Empty, null,
 // overflow, and partial parses return nullopt.
-inline std::optional<int> parse_complete_int(const char *env) {
-  if (env == nullptr || env[0] == '\0') {
+inline auto parse_complete_int(const char *env) -> std::optional<int> {
+  if (env == nullptr || *env == '\0') {
     return std::nullopt;
   }
   std::istringstream value(env);
@@ -56,15 +57,17 @@ inline std::optional<int> parse_complete_int(const char *env) {
 // Coarse: step=2 when readlen>100, maxshift=min(readlen/2, 50).
 // Optional env overrides (SPRING2_MAX_REORDER_SHIFT /
 // SPRING2_REORDER_SHIFT_STEP) replace the auto values when valid.
-inline ReorderShiftSettings
-compute_reorder_shift_settings(int max_readlen, int compression_level,
-                               const char *max_shift_env = nullptr,
-                               const char *shift_step_env = nullptr) {
+inline auto compute_reorder_shift_settings(int max_readlen,
+                                           int compression_level,
+                                           const char *max_shift_env = nullptr,
+                                           const char *shift_step_env = nullptr)
+    -> ReorderShiftSettings {
   const bool illumina_short = max_readlen <= kIlluminaShortMaxReadlen;
   const bool dense =
       compression_level >= kMaxCompressReorderLevel ||
       (compression_level >= kDenseReorderMinLevel && illumina_short) ||
-      (compression_level < kDenseReorderMinLevel && max_readlen <= 100);
+      (compression_level < kDenseReorderMinLevel &&
+       max_readlen <= kLowLevelDenseMaxReadlen);
 
   ReorderShiftSettings settings;
   settings.dense = dense;
@@ -73,7 +76,8 @@ compute_reorder_shift_settings(int max_readlen, int compression_level,
     settings.shift_step = 1;
   } else {
     settings.maxshift = std::min(max_readlen / 2, kCoarseMaxReorderShift);
-    settings.shift_step = (max_readlen > 100) ? kCoarseReorderShiftStep : 1;
+    settings.shift_step =
+        (max_readlen > kLowLevelDenseMaxReadlen) ? kCoarseReorderShiftStep : 1;
   }
 
   if (max_shift_env != nullptr) {

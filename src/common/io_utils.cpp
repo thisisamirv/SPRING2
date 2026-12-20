@@ -599,8 +599,8 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment count.");
     }
-    const auto value = static_cast<uint16_t>(byte_at(cursor) |
-                                             (byte_at(cursor + 1) << 8U));
+    const auto value =
+        static_cast<uint16_t>(byte_at(cursor) | (byte_at(cursor + 1) << 8U));
     cursor += 2;
     return value;
   };
@@ -628,10 +628,9 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
   }
 }
 
-gzip_istreambuf::gzip_istreambuf() : file_(nullptr), buffer_{} {}
+gzip_istreambuf::gzip_istreambuf() : file_(nullptr) {}
 
-gzip_istreambuf::gzip_istreambuf(const std::string &path)
-    : file_(nullptr), buffer_{} {
+gzip_istreambuf::gzip_istreambuf(const std::string &path) : file_(nullptr) {
   open(path);
 }
 

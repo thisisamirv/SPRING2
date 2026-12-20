@@ -878,17 +878,17 @@ TEST_CASE("ScopedParallelThreadBudget is isolated across workflows") {
     mismatch.store(false);
   }
 
-  auto run_workflow = [&](int index, int thread_count) {
+  const auto run_workflow = [&](int index, int thread_count) {
     const ScopedParallelThreadBudget budget(thread_count);
     scopes_ready.count_down();
     start_workflows.wait();
 
     if (ScopedParallelThreadBudget::current() != thread_count) {
-      budget_mismatch[static_cast<size_t>(index)].store(true);
+      budget_mismatch.at(static_cast<size_t>(index)).store(true);
     }
     parallel_for(0, 3 * detail::kDefaultParallelGrain, [&](int64_t) {
       if (ScopedParallelThreadBudget::current() != thread_count) {
-        budget_mismatch[static_cast<size_t>(index)].store(true);
+        budget_mismatch.at(static_cast<size_t>(index)).store(true);
       }
     });
 
@@ -903,8 +903,8 @@ TEST_CASE("ScopedParallelThreadBudget is isolated across workflows") {
   first_workflow.join();
   second_workflow.join();
 
-  CHECK_FALSE(budget_mismatch[0].load());
-  CHECK_FALSE(budget_mismatch[1].load());
+  CHECK_FALSE(budget_mismatch.at(0).load());
+  CHECK_FALSE(budget_mismatch.at(1).load());
   CHECK(ScopedParallelThreadBudget::current() ==
         default_parallel_thread_count());
 }

@@ -47,18 +47,29 @@ python tools/dev/lint/clang_tidy.py vendor/scripts/bits.hpp
 
 Directory targets collect translation units; pass headers explicitly to analyze
 them as main inputs rather than relying on included-header diagnostics.
-Headers paired with a same-named `.c` file use C analysis. For a header-only C
-library without a paired source, select the language explicitly:
+For a whole-repository audit, use `src vendor tests tools` as directory targets
+and add every `.h`, `.hh`, `.hpp`, and `.hxx` file under `src`, `vendor`, and
+`tests` to the same invocation. Headers paired with a same-named `.c` file and
+the header-only libbsc and xxHash C APIs automatically use C analysis:
 
 ```bash
-python tools/dev/lint/clang_tidy.py --header-language c vendor/scripts/xxhash.h
+python tools/dev/lint/clang_tidy.py vendor/scripts/xxhash.h
 ```
+
+Use `--header-language c` or `--header-language c++` to override inference.
+Keep lint exceptions narrow and documented: preserved algorithm lock/resource
+boundaries, vendor/framework compatibility, standard stream enum bitmasks,
+binary character views, and owned `FILE` deleters do not justify disabling
+bounds, input-validation, or compiler diagnostics.
 
 The cross-platform cppcheck entrypoint follows the same pattern:
 
 ```bash
 python tools/dev/lint/cppcheck.py
 ```
+
+Both drivers exclude generated `CMakeFiles` directories from recursive scans.
+Explicit file targets remain analyzable, including generated files.
 
 For Linux-only leak checking, the valgrind smoke entrypoint is:
 
@@ -76,9 +87,9 @@ Dependabot still covers GitHub Actions and the `docs/` Python dependencies; it d
 
 When updating host tools, replace every bundled platform binary from the same
 upstream release and check its architecture and runtime requirements. For
-doctest, preserve the local initialization, buffer-handling, and Clang
-system-header fixes when merging the upstream single header, and keep its
-license and `tests/support/VERSION.txt` in sync.
+doctest, preserve the local initialization, checked-buffer, C++20 constraint,
+and Clang system-header fixes when merging the upstream single header, and keep
+its license and `tests/support/VERSION.txt` in sync.
 
 ### Compiler Cache (Faster Rebuilds)
 

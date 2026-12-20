@@ -16,10 +16,10 @@ void ensure_libdeflate_cpu_dispatch_ready();
 
 // 28-byte empty BGZF EOF marker (BSIZE == 27). Append once at the end of a
 // complete BGZF stream so htslib-style readers do not treat it as truncated.
-std::string bgzf_eof_block();
+auto bgzf_eof_block() -> std::string;
 
-std::vector<std::string> bgzf_compress_buffer(const std::string &buffer,
-                                              int level = 6);
+auto bgzf_compress_buffer(const std::string &buffer, int level = 6)
+    -> std::vector<std::string>;
 
 } // namespace spring
 

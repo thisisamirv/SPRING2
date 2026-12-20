@@ -327,7 +327,7 @@ Writer::Writer(std::string *memory_out) : memory_out_(memory_out) {
   }
 }
 
-Writer::Writer(const FromFile &disk_path) : disk_path_(disk_path.path) {
+Writer::Writer(const FromFile &disk_path) : disk_path_(disk_path.path()) {
   file_.open(disk_path_,
              combine_openmode(combine_openmode(std::ios::binary, std::ios::out),
                               std::ios::trunc));
@@ -481,12 +481,13 @@ void Writer::finish() {
   finished_ = true;
 }
 
-Reader::Reader(const FromMemory &memory) : memory_(memory.bytes) {}
+Reader::Reader(const FromMemory &memory) : memory_(memory.bytes()) {}
 
 Reader::Reader(const FromFile &disk_path) {
-  file_.open(disk_path.path, combine_openmode(std::ios::binary, std::ios::in));
+  file_.open(disk_path.path(),
+             combine_openmode(std::ios::binary, std::ios::in));
   if (!file_.is_open()) {
-    throw std::runtime_error("Failed to open archive: " + disk_path.path);
+    throw std::runtime_error("Failed to open archive: " + disk_path.path());
   }
 }
 

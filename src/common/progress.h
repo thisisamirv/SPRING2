@@ -16,15 +16,15 @@ enum class log_level : uint8_t { quiet = 0, info = 1, debug = 2 };
 // request_interrupt() (async-signal-safe). Long-running work polls via
 // throw_if_interrupted() from sequential stage boundaries.
 void request_interrupt() noexcept;
-bool interrupt_requested() noexcept;
+auto interrupt_requested() noexcept -> bool;
 void clear_interrupt() noexcept;
 void throw_if_interrupted();
 
 class Logger {
 public:
   static void set_level(log_level level);
-  static bool is_info_enabled();
-  static bool is_debug_enabled();
+  static auto is_info_enabled() -> bool;
+  static auto is_debug_enabled() -> bool;
 
   static void log_info(const std::string &msg);
   static void log_debug(const std::string &msg);
@@ -41,12 +41,16 @@ class ProgressBar {
 public:
   explicit ProgressBar(bool enabled);
   ~ProgressBar();
+  ProgressBar(const ProgressBar &) = delete;
+  auto operator=(const ProgressBar &) -> ProgressBar & = delete;
+  ProgressBar(ProgressBar &&) = delete;
+  auto operator=(ProgressBar &&) -> ProgressBar & = delete;
 
   void set_stage(const std::string &label, stage_range stage);
   void update(float stage_progress); // stage_progress is 0.0 to 1.0
   void finalize();
 
-  static ProgressBar *GlobalInstance();
+  static auto GlobalInstance() -> ProgressBar *;
   static void SetGlobalInstance(ProgressBar *instance);
 
 private:
@@ -54,21 +58,22 @@ private:
 
   bool enabled_;
   std::string current_label_;
-  float stage_start_ = 0.0f;
-  float stage_end_ = 1.0f;
-  float last_rendered_pct_ = -1.0f;
+  float stage_start_ = 0.0F;
+  float stage_end_ = 1.0F;
+  float last_rendered_pct_ = -1.0F;
   bool finalized_ = false;
   std::mutex mutex_;
 };
 
 } // namespace spring
 
-#define SPRING_LOG_INFO(msg)                                                   \
+// Keep logging arguments unevaluated when the configured level suppresses them.
+#define SPRING_LOG_INFO(msg) /* NOLINT(cppcoreguidelines-macro-usage) */       \
   ((void)(spring::Logger::is_info_enabled()                                    \
               ? (spring::Logger::log_info((msg)), 0)                           \
               : 0))
 
-#define SPRING_LOG_DEBUG(msg)                                                  \
+#define SPRING_LOG_DEBUG(msg) /* NOLINT(cppcoreguidelines-macro-usage) */      \
   ((void)(spring::Logger::is_debug_enabled()                                   \
               ? (spring::Logger::log_debug((msg)), 0)                          \
               : 0))

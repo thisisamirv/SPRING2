@@ -5,7 +5,9 @@
 #define SPRING_BUNDLE_MANIFEST_H_
 
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -41,26 +43,28 @@ struct bundle_manifest {
 
 namespace detail {
 
-inline std::string trim_bundle_manifest_whitespace(const std::string &input) {
+inline auto trim_bundle_manifest_whitespace(const std::string &input)
+    -> std::string {
   size_t begin = 0;
   while (begin < input.size() &&
-         (input[begin] == ' ' || input[begin] == '\t' || input[begin] == '\r' ||
-          input[begin] == '\n')) {
+         (input.at(begin) == ' ' || input.at(begin) == '\t' ||
+          input.at(begin) == '\r' || input.at(begin) == '\n')) {
     begin++;
   }
   size_t end = input.size();
-  while (end > begin && (input[end - 1] == ' ' || input[end - 1] == '\t' ||
-                         input[end - 1] == '\r' || input[end - 1] == '\n')) {
+  while (end > begin &&
+         (input.at(end - 1) == ' ' || input.at(end - 1) == '\t' ||
+          input.at(end - 1) == '\r' || input.at(end - 1) == '\n')) {
     end--;
   }
   return input.substr(begin, end - begin);
 }
 
-inline bundle_manifest parse_bundle_manifest_map(
-    const std::unordered_map<std::string, std::string> &kv) {
+inline auto parse_bundle_manifest_map(
+    const std::unordered_map<std::string, std::string> &kv) -> bundle_manifest {
   bundle_manifest manifest;
-  auto get = [&](const char *key) -> std::string {
-    auto it = kv.find(key);
+  auto const get = [&](const char *key) -> std::string {
+    auto const it = kv.find(key);
     return it == kv.end() ? std::string() : it->second;
   };
 
@@ -81,10 +85,10 @@ inline bundle_manifest parse_bundle_manifest_map(
           "read3_alias_sequence_crc, read3_alias_quality_crc, and "
           "read3_alias_id_crc.");
     }
-    auto parse_u32_strict = [](const std::string &text) -> uint32_t {
+    auto const parse_u32_strict = [](const std::string &text) -> uint32_t {
       uint32_t value = 0;
       const char *begin = text.data();
-      const char *end = begin + text.size();
+      const char *end = std::to_address(text.end());
       const auto result = std::from_chars(begin, end, value);
       if (result.ec != std::errc() || result.ptr != end) {
         throw std::runtime_error(
@@ -159,8 +163,8 @@ inline bundle_manifest parse_bundle_manifest_map(
 
 } // namespace detail
 
-inline bundle_manifest
-read_bundle_manifest_from_string(const std::string &content) {
+inline auto read_bundle_manifest_from_string(const std::string &content)
+    -> bundle_manifest {
   std::unordered_map<std::string, std::string> kv;
   std::istringstream input(content);
   std::string line;
@@ -180,7 +184,8 @@ read_bundle_manifest_from_string(const std::string &content) {
   return detail::parse_bundle_manifest_map(kv);
 }
 
-inline std::string serialize_bundle_manifest(const bundle_manifest &manifest) {
+inline auto serialize_bundle_manifest(const bundle_manifest &manifest)
+    -> std::string {
   std::ostringstream output;
   output << "version=" << manifest.version << "\n";
   output << "read_archive=" << manifest.read_archive_name << "\n";

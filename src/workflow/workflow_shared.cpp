@@ -554,11 +554,11 @@ auto resolve_compression_memory_budget_bytes(const double memory_cap_gb)
 }
 
 auto build_compression_storage_plan_from_resources(
-    const uint64_t estimated_input_bytes, const uint64_t available_memory_bytes,
+    const compression_storage_resources &resources,
     const CompressionStorageRoute compression_route)
     -> compression_storage_plan {
   compression_storage_plan plan;
-  plan.estimated_input_bytes = estimated_input_bytes;
+  plan.estimated_input_bytes = resources.estimated_input_bytes;
   plan.estimated_peak_intermediate_bytes =
       estimate_peak_intermediate_memory_bytes(plan.estimated_input_bytes);
   plan.safety_margin_bytes = estimate_memory_path_safety_margin_bytes(
@@ -567,7 +567,7 @@ auto build_compression_storage_plan_from_resources(
       saturating_add(saturating_add(plan.estimated_input_bytes,
                                     plan.estimated_peak_intermediate_bytes),
                      plan.safety_margin_bytes);
-  plan.available_memory_bytes = available_memory_bytes;
+  plan.available_memory_bytes = resources.available_memory_bytes;
 
   if (compression_route == CompressionStorageRoute::memory) {
     plan.selected_path = compression_storage_path::memory_path;
@@ -599,7 +599,11 @@ auto build_compression_storage_plan(
   const uint64_t available_memory_bytes =
       resolve_compression_memory_budget_bytes(memory_cap_gb);
   return build_compression_storage_plan_from_resources(
-      estimated_input_bytes, available_memory_bytes, compression_route);
+      {
+          .estimated_input_bytes = estimated_input_bytes,
+          .available_memory_bytes = available_memory_bytes,
+      },
+      compression_route);
 }
 
 auto resolve_compression_workspace_dir(

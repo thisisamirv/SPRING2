@@ -10,8 +10,10 @@
 #include "stream_reordering.h"
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <list>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -63,6 +65,11 @@ struct encoded_metadata_buffer {
   std::vector<uint16_t> read_length_entries;
 };
 
+struct encoder_lock_groups {
+  std::span<SpringMutex> read;
+  std::span<SpringMutex> dictionary;
+};
+
 // Non-template helpers (definitions in encoder.cpp)
 [[nodiscard]] auto buildcontig(std::list<contig_reads> &current_contig,
                                const uint32_t &list_size) -> std::string;
@@ -85,32 +92,32 @@ auto correct_order(uint32_t *order_s, const encoder_global &eg,
 
 // Template interface (definitions in encoder_impl.h)
 template <size_t bitset_size>
-std::string bitsettostring(std::bitset<bitset_size> encoded_bases,
-                           const uint16_t readlen,
-                           const encoder_global_b<bitset_size> &egb);
+auto bitsettostring(std::bitset<bitset_size> encoded_bases, uint16_t readlen,
+                    const encoder_global_b<bitset_size> &egb) -> std::string;
 
 template <size_t bitset_size>
 void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
-            uint32_t *read_orders, uint16_t *read_lengths,
-            bool *remaining_reads, SpringMutex *read_locks,
-            SpringMutex *dictionary_locks,
+            const uint32_t *read_orders, uint16_t *read_lengths,
+            uint8_t *remaining_reads, const encoder_lock_groups &locks,
             std::vector<encoded_metadata_buffer> &thread_metadata_outputs,
             const reorder_encoder_artifact &reorder_artifact,
-            const encoder_global &eg, const encoder_global_b<bitset_size> &egb);
+            const encoder_global &encoder_state,
+            const encoder_global_b<bitset_size> &egb);
 
 template <size_t bitset_size>
-void setglobalarrays(encoder_global &eg, encoder_global_b<bitset_size> &egb);
+void setglobalarrays(encoder_global &encoder_state,
+                     encoder_global_b<bitset_size> &egb);
 
 template <size_t bitset_size>
 void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
                     uint16_t *read_lengths_s,
                     const reorder_encoder_artifact &reorder_artifact,
-                    const encoder_global &eg,
+                    const encoder_global &encoder_state,
                     const encoder_global_b<bitset_size> &egb);
 
 template <size_t bitset_size>
-reordered_stream_artifact encoder_main(const reorder_encoder_artifact &artifact,
-                                       compression_params &cp);
+auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
+                  compression_params &cp) -> reordered_stream_artifact;
 
 } // namespace spring
 

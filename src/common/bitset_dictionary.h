@@ -4,6 +4,7 @@
 #ifndef SPRING_BITSET_DICTIONARY_H_
 #define SPRING_BITSET_DICTIONARY_H_
 
+#include "bounded_access.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
 #include "progress.h"
@@ -13,12 +14,16 @@
 #include <atomic>
 #include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <iomanip>
+#include <ios>
 #include <memory>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace spring {
@@ -27,15 +32,25 @@ using boophf_t = pthash::single_phf;
 
 class bbhashdict {
 public:
+  // These members are the established cross-stage BBHash representation and
+  // are read directly by encode/reorder callers outside this header.
+  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   std::unique_ptr<boophf_t> bphf;
-  int start;
-  int end;
-  uint32_t numkeys;
-  uint32_t dict_numreads; // Number of reads long enough to participate here.
+  int start{0};
+  int end{0};
+  uint32_t numkeys{0};
+  uint32_t dict_numreads{0}; // Number of reads long enough to participate here.
+  // PTHash/BBHash consumes these as contiguous native arrays.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::unique_ptr<uint32_t[]> startpos;
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   std::unique_ptr<uint32_t[]> read_id;
   // Immutable after construction; rejects most non-member probes before locks.
   std::vector<uint8_t> key_fingerprints;
+
+  [[nodiscard]] auto read_ids() const -> std::span<const uint32_t> {
+    return {read_id.get(), dict_numreads};
+  }
 
   [[nodiscard]] auto lookup(uint64_t key) const -> uint64_t {
     if (numkeys == 0) {
@@ -43,7 +58,9 @@ public:
     }
     const auto result = bphf->lookup(key);
     if (result.position >= numkeys ||
-        key_fingerprints[result.position] != result.fingerprint) {
+        spring::at(key_fingerprints,
+                   static_cast<std::size_t>(result.position)) !=
+            result.fingerprint) {
       return numkeys;
     }
     return result.position;
@@ -54,27 +71,27 @@ public:
   // Use uint8_t so each element has its own byte and threads can safely
   // access adjacent entries with different dict_locks shards. Same-bin
   // unlock/locked races still need atomic loads/stores via the helpers below.
-  std::vector<uint8_t> empty_bin;
-  bool is_empty_bin(uint64_t startposidx) const {
-    return std::atomic_ref(const_cast<uint8_t &>(
-                               empty_bin[static_cast<size_t>(startposidx)]))
+  mutable std::vector<uint8_t> empty_bin;
+  // NOLINTEND(misc-non-private-member-variables-in-classes)
+  [[nodiscard]] auto is_empty_bin(uint64_t startposidx) const -> bool {
+    return std::atomic_ref(
+               spring::at(empty_bin, static_cast<std::size_t>(startposidx)))
                .load(std::memory_order_relaxed) != 0;
   }
   void mark_empty_bin(uint64_t startposidx) {
-    std::atomic_ref(empty_bin[static_cast<size_t>(startposidx)])
+    std::atomic_ref(
+        spring::at(empty_bin, static_cast<std::size_t>(startposidx)))
         .store(1, std::memory_order_relaxed);
   }
   void findpos(int64_t *dictidx, const uint64_t &startposidx) const;
   void remove(const int64_t *dictidx, const uint64_t &startposidx,
-              const int64_t read_id_to_remove);
+              int64_t read_id_to_remove);
 
-  bbhashdict()
-      : bphf(nullptr), start(0), end(0), numkeys(0), dict_numreads(0),
-        startpos(nullptr), read_id(nullptr) {}
+  bbhashdict() : bphf(nullptr), startpos(nullptr), read_id(nullptr) {}
   bbhashdict(const bbhashdict &) = delete;
-  bbhashdict &operator=(const bbhashdict &) = delete;
+  auto operator=(const bbhashdict &) -> bbhashdict & = delete;
   bbhashdict(bbhashdict &&) noexcept = default;
-  bbhashdict &operator=(bbhashdict &&) noexcept = default;
+  auto operator=(bbhashdict &&) noexcept -> bbhashdict & = default;
   ~bbhashdict() = default;
 };
 
@@ -85,10 +102,9 @@ struct thread_range {
   uint64_t end;
 };
 
-inline thread_range split_thread_range(const uint64_t item_count,
-                                       const int thread_id,
-                                       const int thread_count) {
-  thread_range range;
+inline auto split_thread_range(const uint64_t item_count, const int thread_id,
+                               const int thread_count) -> thread_range {
+  thread_range range{};
   range.begin = static_cast<uint64_t>(thread_id) * item_count / thread_count;
   range.end = static_cast<uint64_t>(thread_id + 1) * item_count / thread_count;
   if (thread_id == thread_count - 1) {
@@ -97,114 +113,138 @@ inline thread_range split_thread_range(const uint64_t item_count,
   return range;
 }
 
-inline bool valid_bucket_range(const bbhashdict &dictionary,
-                               const int64_t *dictidx) {
+inline auto valid_bucket_range(const bbhashdict &dictionary,
+                               const int64_t *dictidx) -> bool {
+  const std::span<const int64_t, 2> range(dictidx, 2);
   // dictidx[1] <= dictidx[0] covers both empty ranges (==) and inverted ones
   // (<).  An empty range means the bucket has no live elements; the tail
   // marker at dictidx[0] must not be used as a read index.
-  if (dictidx[0] < 0 || dictidx[1] <= dictidx[0]) {
+  if (spring::at(range, 0) < 0 ||
+      spring::at(range, 1) <= spring::at(range, 0)) {
     return false;
   }
 
-  const uint64_t begin = static_cast<uint64_t>(dictidx[0]);
-  const uint64_t end = static_cast<uint64_t>(dictidx[1]);
+  const auto begin = static_cast<uint64_t>(spring::at(range, 0));
+  const auto end = static_cast<uint64_t>(spring::at(range, 1));
   return begin < dictionary.dict_numreads && end <= dictionary.dict_numreads;
 }
+
+inline constexpr uint64_t kOddBitMask = 0x5555555555555555ULL;
 
 inline void apply_bisulfite_depleted_key_mask(uint64_t &key,
                                               const char depleted_base) {
   if (depleted_base == 'C') {
-    key &= ~((key >> 1) & 0x5555555555555555ULL);
+    key &= ~((key >> 1U) & kOddBitMask);
   } else if (depleted_base == 'G') {
-    key &= ~((~key >> 1) & 0x5555555555555555ULL);
+    key &= ~((~key >> 1U) & kOddBitMask);
   }
 }
 
+// Keep the legacy parameter order used by the encode/reorder pipeline.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 template <size_t bitset_size>
 void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
                              const std::bitset<bitset_size> &index_mask,
                              const int start_base, const uint32_t read_count,
                              const int bits_per_base, uint64_t *dictionary_keys,
-                             const char depleted_base_by_stream[2],
+                             std::span<const char, 2> depleted_base_by_stream,
                              const uint32_t stream0_read_count) {
   const std::bitset<bitset_size> local_index_mask = index_mask;
   const uint32_t local_read_count = read_count;
   const int local_bits_per_base = bits_per_base;
   const int local_start_base = start_base;
   const uint32_t local_stream0_read_count = stream0_read_count;
-  const char depleted0 = depleted_base_by_stream[0];
-  const char depleted1 = depleted_base_by_stream[1];
-  std::bitset<bitset_size> *local_read_bits = read_bits;
-  uint64_t *local_dictionary_keys = dictionary_keys;
+  const char depleted0 = spring::at(depleted_base_by_stream, 0);
+  const char depleted1 = spring::at(depleted_base_by_stream, 1);
+  const std::span<std::bitset<bitset_size>> local_read_bits(read_bits,
+                                                            local_read_count);
+  const std::span<uint64_t> local_dictionary_keys(dictionary_keys,
+                                                  local_read_count);
   parallel_for(
       0, static_cast<int64_t>(local_read_count), [&](int64_t read_index) {
+        const auto local_index = static_cast<std::size_t>(read_index);
         std::bitset<bitset_size> masked_read_bits =
-            local_read_bits[read_index] & local_index_mask;
+            spring::at(local_read_bits, local_index) & local_index_mask;
         uint64_t key =
             (masked_read_bits >> (local_bits_per_base * local_start_base))
                 .to_ullong();
         const char depleted_base =
-            static_cast<uint32_t>(read_index) < local_stream0_read_count
-                ? depleted0
-                : depleted1;
+            std::cmp_less(read_index, local_stream0_read_count) ? depleted0
+                                                                : depleted1;
         apply_bisulfite_depleted_key_mask(key, depleted_base);
-        local_dictionary_keys[read_index] = key;
+        spring::at(local_dictionary_keys, local_index) = key;
       });
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
-inline uint32_t compact_dictionary_keys(uint64_t *dictionary_keys,
-                                        const uint16_t *read_lengths,
-                                        const uint32_t read_count,
-                                        const int dictionary_end) {
+// Key and read-length buffers are parallel arrays with a stable call order.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+inline auto compact_dictionary_keys(uint64_t *dictionary_keys,
+                                    const uint16_t *read_lengths,
+                                    const uint32_t read_count,
+                                    const int dictionary_end) -> uint32_t {
+  const std::span<uint64_t> keys(dictionary_keys, read_count);
+  const std::span<const uint16_t> lengths(read_lengths, read_count);
   uint32_t eligible_read_count = 0;
   for (uint32_t read_index = 0; read_index < read_count; read_index++) {
-    if (read_lengths[read_index] > dictionary_end) {
-      dictionary_keys[eligible_read_count] = dictionary_keys[read_index];
+    if (std::cmp_greater(spring::at(lengths, read_index), dictionary_end)) {
+      spring::at(keys, eligible_read_count) = spring::at(keys, read_index);
       eligible_read_count++;
     }
   }
 
   return eligible_read_count;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 inline void merge_sorted_key_ranges(const uint64_t *source_keys,
                                     uint64_t *destination_keys,
                                     const uint64_t left_begin,
                                     const uint64_t left_end,
                                     const uint64_t right_end) {
-  std::merge(source_keys + left_begin, source_keys + left_end,
-             source_keys + left_end, source_keys + right_end,
-             destination_keys + left_begin);
+  const std::span<const uint64_t> source(source_keys,
+                                         static_cast<std::size_t>(right_end));
+  const std::span<uint64_t> destination(destination_keys,
+                                        static_cast<std::size_t>(right_end));
+  std::ranges::merge(
+      source.subspan(static_cast<std::size_t>(left_begin),
+                     static_cast<std::size_t>(left_end - left_begin)),
+      source.subspan(static_cast<std::size_t>(left_end),
+                     static_cast<std::size_t>(right_end - left_end)),
+      destination
+          .subspan(static_cast<std::size_t>(left_begin),
+                   static_cast<std::size_t>(right_end - left_begin))
+          .begin());
 }
 
-inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
-                                          const uint32_t key_count) {
+inline auto sort_and_deduplicate_keys(uint64_t *dictionary_keys,
+                                      const uint32_t key_count) -> uint32_t {
+  std::span<uint64_t> keys(dictionary_keys, key_count);
   if (key_count < 2) {
     return key_count;
   }
 
-  const int chunk_count =
-      std::max(1, std::min<int>(default_parallel_thread_count(), key_count));
+  const int chunk_count = static_cast<int>(std::max<int64_t>(
+      1, std::min<int64_t>(default_parallel_thread_count(), key_count)));
   if (chunk_count == 1) {
-    std::sort(dictionary_keys, dictionary_keys + key_count);
+    std::ranges::sort(keys);
   } else {
     std::vector<uint64_t> scratch(key_count);
     std::vector<uint64_t> chunk_boundaries(static_cast<size_t>(chunk_count) +
                                            1);
     for (int chunk_index = 0; chunk_index < chunk_count; ++chunk_index) {
-      chunk_boundaries[static_cast<size_t>(chunk_index)] =
+      spring::at(chunk_boundaries, static_cast<std::size_t>(chunk_index)) =
           split_thread_range(key_count, chunk_index, chunk_count).begin;
     }
-    chunk_boundaries[static_cast<size_t>(chunk_count)] = key_count;
-    auto *const chunk_boundaries_data = chunk_boundaries.data();
-
+    spring::at(chunk_boundaries, static_cast<std::size_t>(chunk_count)) =
+        key_count;
     parallel_for(0, chunk_count, [&](int64_t chunk_index) {
-      const uint64_t begin =
-          chunk_boundaries_data[static_cast<size_t>(chunk_index)];
-      const uint64_t end =
-          chunk_boundaries_data[static_cast<size_t>(chunk_index) + 1];
+      const auto chunk = static_cast<std::size_t>(chunk_index);
+      const uint64_t begin = spring::at(chunk_boundaries, chunk);
+      const uint64_t end = spring::at(chunk_boundaries, chunk + 1);
       if (begin < end) {
-        std::sort(dictionary_keys + begin, dictionary_keys + end);
+        std::ranges::sort(keys.subspan(static_cast<std::size_t>(begin),
+                                       static_cast<std::size_t>(end - begin)));
       }
     });
 
@@ -212,22 +252,29 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
     uint64_t *destination_keys = scratch.data();
     for (int merge_width = 1; merge_width < chunk_count; merge_width *= 2) {
       const int merge_count =
-          (chunk_count + 2 * merge_width - 1) / (2 * merge_width);
+          (chunk_count + (2 * merge_width) - 1) / (2 * merge_width);
       parallel_for(0, merge_count, [&](int64_t merge_index) {
         const int left_chunk = static_cast<int>(merge_index) * 2 * merge_width;
         const int middle_chunk =
             std::min(left_chunk + merge_width, chunk_count);
         const int right_chunk =
-            std::min(left_chunk + 2 * merge_width, chunk_count);
-        const uint64_t left_begin =
-            chunk_boundaries_data[static_cast<size_t>(left_chunk)];
-        const uint64_t middle_end =
-            chunk_boundaries_data[static_cast<size_t>(middle_chunk)];
-        const uint64_t right_end =
-            chunk_boundaries_data[static_cast<size_t>(right_chunk)];
+            std::min(left_chunk + (2 * merge_width), chunk_count);
+        const auto left = static_cast<std::size_t>(left_chunk);
+        const auto middle = static_cast<std::size_t>(middle_chunk);
+        const auto right = static_cast<std::size_t>(right_chunk);
+        const uint64_t left_begin = spring::at(chunk_boundaries, left);
+        const uint64_t middle_end = spring::at(chunk_boundaries, middle);
+        const uint64_t right_end = spring::at(chunk_boundaries, right);
         if (middle_chunk == right_chunk) {
-          std::copy(source_keys + left_begin, source_keys + right_end,
-                    destination_keys + left_begin);
+          const std::span<const uint64_t> source(source_keys, key_count);
+          const std::span<uint64_t> destination(destination_keys, key_count);
+          std::ranges::copy(
+              source.subspan(static_cast<std::size_t>(left_begin),
+                             static_cast<std::size_t>(right_end - left_begin)),
+              destination
+                  .subspan(static_cast<std::size_t>(left_begin),
+                           static_cast<std::size_t>(right_end - left_begin))
+                  .begin());
         } else {
           merge_sorted_key_ranges(source_keys, destination_keys, left_begin,
                                   middle_end, right_end);
@@ -237,49 +284,54 @@ inline uint32_t sort_and_deduplicate_keys(uint64_t *dictionary_keys,
     }
 
     if (source_keys != dictionary_keys) {
-      std::copy(source_keys, source_keys + key_count, dictionary_keys);
+      const std::span<const uint64_t> source(source_keys, key_count);
+      std::ranges::copy(source, keys.begin());
     }
   }
 
   uint32_t unique_key_index = 0;
   for (uint32_t key_index = 1; key_index < key_count; key_index++) {
-    if (dictionary_keys[key_index] != dictionary_keys[unique_key_index]) {
-      dictionary_keys[++unique_key_index] = dictionary_keys[key_index];
+    if (spring::at(keys, key_index) != spring::at(keys, unique_key_index)) {
+      ++unique_key_index;
+      spring::at(keys, unique_key_index) = spring::at(keys, key_index);
     }
   }
 
   return unique_key_index + 1;
 }
 
-inline std::vector<uint64_t> compute_hash_values(const bbhashdict &dictionary,
-                                                 const uint64_t *keys,
-                                                 const uint32_t key_count,
-                                                 const int dict_index) {
+// The key count and dictionary index follow the established helper API.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+inline auto compute_hash_values(const bbhashdict &dictionary,
+                                const uint64_t *keys, const uint32_t key_count,
+                                const int dict_index) -> std::vector<uint64_t> {
   std::vector<uint64_t> hash_values(static_cast<size_t>(key_count), 0);
   if (key_count == 0) {
     return hash_values;
   }
 
   const bbhashdict *local_dictionary = &dictionary;
-  const uint64_t *local_keys = keys;
-  uint64_t *local_hash_values = hash_values.data();
+  const std::span<const uint64_t> local_keys(keys, key_count);
+  const std::span<uint64_t> local_hash_values(hash_values);
   parallel_for(0, static_cast<int64_t>(key_count), [&](int64_t key_index) {
-    local_hash_values[key_index] =
-        (*(local_dictionary->bphf))(local_keys[key_index]);
+    const auto index = static_cast<std::size_t>(key_index);
+    spring::at(local_hash_values, index) =
+        (*local_dictionary->bphf)(spring::at(local_keys, index));
   });
 
   for (uint32_t key_index = 0; key_index < key_count; key_index++) {
-    if (hash_values[key_index] >= dictionary.numkeys) {
+    if (spring::at(hash_values, key_index) >= dictionary.numkeys) {
       SPRING_LOG_DEBUG(
           "block_id=dict-hash-compute:" + std::to_string(dict_index) +
           ", hash out-of-range: expected_bytes=" +
-          std::to_string(dictionary.numkeys) +
-          ", actual_bytes=" + std::to_string(hash_values[key_index]) +
+          std::to_string(dictionary.numkeys) + ", actual_bytes=" +
+          std::to_string(spring::at(hash_values, key_index)) +
           ", index=" + std::to_string(key_index));
     }
   }
   return hash_values;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 inline void count_bucket_sizes(bbhashdict &dictionary,
                                const std::vector<uint64_t> &hash_values,
@@ -287,36 +339,41 @@ inline void count_bucket_sizes(bbhashdict &dictionary,
   bbhashdict *local_dictionary = &dictionary;
   const std::vector<uint64_t> *local_hash_values = &hash_values;
   uint32_t *const startpos_raw = dictionary.startpos.get();
+  const std::span<uint32_t> startpos(
+      startpos_raw, static_cast<std::size_t>(dictionary.numkeys) + 1);
   parallel_for(
       0, static_cast<int64_t>(local_hash_values->size()),
       [&](int64_t hash_index) {
-        do {
-          const uint64_t current_hash = (*local_hash_values)[hash_index];
-          if (current_hash >= local_dictionary->numkeys) {
-            SPRING_LOG_DEBUG(
-                "block_id=dict-bucket-count:" + std::to_string(dict_index) +
-                ", hash out-of-range: expected_bytes=" +
-                std::to_string(local_dictionary->numkeys) +
-                ", actual_bytes=" + std::to_string(current_hash) +
-                ", index=" + std::to_string(hash_index));
-            break;
-          }
-          std::atomic_ref<uint32_t>(startpos_raw[current_hash + 1])
+        const uint64_t current_hash = spring::at(
+            *local_hash_values, static_cast<std::size_t>(hash_index));
+        if (current_hash >= local_dictionary->numkeys) {
+          SPRING_LOG_DEBUG(
+              "block_id=dict-bucket-count:" + std::to_string(dict_index) +
+              ", hash out-of-range: expected_bytes=" +
+              std::to_string(local_dictionary->numkeys) +
+              ", actual_bytes=" + std::to_string(current_hash) +
+              ", index=" + std::to_string(hash_index));
+        } else {
+          std::atomic_ref<uint32_t>(
+              spring::at(startpos, static_cast<std::size_t>(current_hash + 1)))
               .fetch_add(1, std::memory_order_relaxed);
-        } while (false);
+        }
       });
 }
 
 inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   dictionary.empty_bin.assign(dictionary.numkeys, 0);
-  bbhashdict *local_dictionary = &dictionary;
-  uint32_t *const startpos_raw = dictionary.startpos.get();
-  uint8_t *const empty_bin_data = dictionary.empty_bin.data();
+  const bbhashdict *local_dictionary = &dictionary;
+  const std::span<uint32_t> startpos(
+      dictionary.startpos.get(),
+      static_cast<std::size_t>(dictionary.numkeys) + 1);
+  const std::span<uint8_t> empty_bin(dictionary.empty_bin);
 
   parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
                [&](int64_t key_index) {
-                 if (startpos_raw[key_index + 1] == 0) {
-                   empty_bin_data[key_index] = 1;
+                 const auto index = static_cast<std::size_t>(key_index);
+                 if (spring::at(startpos, index + 1) == 0) {
+                   spring::at(empty_bin, index) = 1;
                  }
                });
 
@@ -327,29 +384,39 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   const uint32_t scan_length = local_dictionary->numkeys;
   uint32_t running_sum = 0;
   for (uint32_t key_index = 1; key_index <= scan_length; ++key_index) {
-    running_sum += startpos_raw[key_index];
-    startpos_raw[key_index] = running_sum;
+    running_sum += spring::at(startpos, key_index);
+    spring::at(startpos, key_index) = running_sum;
   }
 }
 
+// Keep the bucket-population inputs in the established dictionary API order.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 inline void populate_bucket_read_ids(bbhashdict &dictionary,
-                                     uint16_t *read_lengths,
+                                     const uint16_t *read_lengths,
                                      const std::vector<uint64_t> &hash_values,
                                      const int dict_index,
                                      const uint32_t numreads) {
+  // BBHash consumes this storage as a contiguous native array.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   dictionary.read_id = std::make_unique<uint32_t[]>(dictionary.dict_numreads);
 
   // Save bucket starts so we can sort each populated bucket range after
   // parallel placement and preserve ascending read-id order.
   std::vector<uint32_t> bucket_starts(static_cast<size_t>(dictionary.numkeys) +
                                       1);
+  const std::span<const uint16_t> read_length_values(read_lengths, numreads);
+  const std::span<const uint64_t> hash_value_span(hash_values);
+  const std::span<uint32_t> startpos(
+      dictionary.startpos.get(),
+      static_cast<std::size_t>(dictionary.numkeys) + 1);
   std::copy_n(dictionary.startpos.get(), dictionary.numkeys + 1,
               bucket_starts.begin());
 
   std::vector<uint32_t> eligible_read_ids;
   eligible_read_ids.reserve(dictionary.dict_numreads);
   for (uint32_t read_index = 0; read_index < numreads; read_index++) {
-    if (read_lengths[read_index] > dictionary.end) {
+    if (std::cmp_greater(spring::at(read_length_values, read_index),
+                         dictionary.end)) {
       eligible_read_ids.push_back(read_index);
     }
   }
@@ -359,32 +426,30 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
                          static_cast<uint32_t>(eligible_read_ids.size()));
 
   bbhashdict *local_dictionary = &dictionary;
-  const std::vector<uint64_t> *local_hash_values = &hash_values;
-  const std::vector<uint32_t> *local_eligible_read_ids = &eligible_read_ids;
+  const std::span<const uint32_t> local_eligible_read_ids(eligible_read_ids);
+  const std::span<uint32_t> read_ids(dictionary.read_id.get(),
+                                     dictionary.dict_numreads);
 
   parallel_for(0, static_cast<int64_t>(usable_count), [&](int64_t hash_index) {
-    do {
-      const uint64_t current_hash = (*local_hash_values)[hash_index];
-      if (current_hash >= local_dictionary->numkeys) {
-        SPRING_LOG_DEBUG(
-            "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
-            ", hash out-of-range: expected_bytes=" +
-            std::to_string(local_dictionary->numkeys) +
-            ", actual_bytes=" + std::to_string(current_hash) +
-            ", index=" + std::to_string(hash_index));
-        break;
-      }
+    const auto hash_position = static_cast<std::size_t>(hash_index);
+    const uint64_t current_hash = spring::at(hash_value_span, hash_position);
+    if (current_hash >= local_dictionary->numkeys) {
+      SPRING_LOG_DEBUG(
+          "block_id=dict-bucket-populate:" + std::to_string(dict_index) +
+          ", hash out-of-range: expected_bytes=" +
+          std::to_string(local_dictionary->numkeys) +
+          ", actual_bytes=" + std::to_string(current_hash) +
+          ", index=" + std::to_string(hash_index));
+      return;
+    }
 
-      uint32_t insert_index;
-      // Use raw pointers so the atomic update targets a scalar lvalue.
-      // MSVC does not reliably treat unique_ptr::operator[] as one.
-      uint32_t *startpos_raw = local_dictionary->startpos.get();
-      uint32_t *read_id_raw = local_dictionary->read_id.get();
-      insert_index = std::atomic_ref<uint32_t>(startpos_raw[current_hash])
-                         .fetch_add(1, std::memory_order_relaxed);
+    const uint32_t insert_index =
+        std::atomic_ref<uint32_t>(
+            spring::at(startpos, static_cast<std::size_t>(current_hash)))
+            .fetch_add(1, std::memory_order_relaxed);
 
-      read_id_raw[insert_index] = (*local_eligible_read_ids)[hash_index];
-    } while (false);
+    spring::at(read_ids, static_cast<std::size_t>(insert_index)) =
+        spring::at(local_eligible_read_ids, hash_position);
   });
 
   if (usable_count < static_cast<uint32_t>(hash_values.size())) {
@@ -395,91 +460,125 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
         ", actual_bytes=" + std::to_string(usable_count));
   }
 
-  auto *const bucket_starts_data = bucket_starts.data();
+  const std::span<const uint32_t> bucket_start_values(bucket_starts);
   parallel_for(0, static_cast<int64_t>(local_dictionary->numkeys),
                [&](int64_t bucket_index) {
-                 const uint32_t begin =
-                     bucket_starts_data[static_cast<size_t>(bucket_index)];
+                 const auto index = static_cast<std::size_t>(bucket_index);
+                 const uint32_t begin = spring::at(bucket_start_values, index);
                  const uint32_t end =
-                     bucket_starts_data[static_cast<size_t>(bucket_index) + 1];
+                     spring::at(bucket_start_values, index + 1);
                  if (end > begin + 1) {
-                   std::sort(&local_dictionary->read_id[begin],
-                             &local_dictionary->read_id[end]);
+                   std::ranges::sort(
+                       read_ids.subspan(static_cast<std::size_t>(begin),
+                                        static_cast<std::size_t>(end - begin)));
                  }
                });
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
-inline void restore_bucket_starts(bbhashdict &dictionary) {
+inline void restore_bucket_starts(const bbhashdict &dictionary) {
+  const std::span<uint32_t> startpos(
+      dictionary.startpos.get(),
+      static_cast<std::size_t>(dictionary.numkeys) + 1);
   for (int64_t key_index = dictionary.numkeys; key_index >= 1; key_index--) {
-    dictionary.startpos[key_index] = dictionary.startpos[key_index - 1];
+    const auto index = static_cast<std::size_t>(key_index);
+    spring::at(startpos, index) = spring::at(startpos, index - 1);
   }
-  dictionary.startpos[0] = 0;
+  spring::at(startpos, 0) = 0;
 }
 
 } // namespace detail
 
 template <size_t bitset_size>
-void stringtobitset(const std::string &s, const uint16_t readlen,
-                    std::bitset<bitset_size> &b,
-                    std::bitset<bitset_size> **basemask) {
-  for (int i = 0; i < readlen; i++) {
-    const unsigned char upper =
-        static_cast<unsigned char>(dna_ascii_upper(s[static_cast<size_t>(i)]));
+void stringtobitset(const std::string &sequence, const uint16_t readlen,
+                    std::bitset<bitset_size> &packed_bits,
+                    const std::bitset<bitset_size> *const *basemask) {
+  const std::span<const std::bitset<bitset_size> *const> mask_rows(basemask,
+                                                                   readlen);
+  for (uint16_t i = 0; i < readlen; ++i) {
+    const auto index = static_cast<std::size_t>(i);
+    const auto upper =
+        static_cast<unsigned char>(dna_ascii_upper(sequence.at(index)));
     // Uppercase ACGTN are < 128, so both 128- and 256-wide basemask tables are
     // safe. Reject high-bit / non-DNA before indexing.
     if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
                          upper != 'T' && upper != 'N')) {
       throw std::runtime_error(std::string("Invalid DNA base '") +
-                               s[static_cast<size_t>(i)] +
+                               sequence.at(index) +
                                "' while packing bitset (expected ACGTN)");
     }
-    b |= basemask[i][upper];
+    const std::span<const std::bitset<bitset_size>> base_masks(
+        spring::at(mask_rows, index), 256);
+    packed_bits |= spring::at(base_masks, upper);
   }
 }
 
+// Preserve the existing pointer-based construction API used by pipeline TUs.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 template <size_t bitset_size>
 void generateindexmasks(std::bitset<bitset_size> *index_masks, bbhashdict *dict,
                         int numdict, int bpb) {
+  const std::span<std::bitset<bitset_size>> masks(
+      index_masks, static_cast<std::size_t>(numdict));
+  const std::span<bbhashdict> dictionaries(dict,
+                                           static_cast<std::size_t>(numdict));
   for (int j = 0; j < numdict; j++) {
-    index_masks[j].reset();
+    spring::at(masks, static_cast<std::size_t>(j)).reset();
   }
   for (int j = 0; j < numdict; j++) {
-    for (int i = bpb * dict[j].start; i < bpb * (dict[j].end + 1); i++) {
-      index_masks[j][i] = 1;
+    for (int i =
+             bpb * spring::at(dictionaries, static_cast<std::size_t>(j)).start;
+         i <
+         bpb * (spring::at(dictionaries, static_cast<std::size_t>(j)).end + 1);
+         i++) {
+      spring::at(masks, static_cast<std::size_t>(j))
+          .set(static_cast<std::size_t>(i));
     }
   }
-  return;
+  // NOLINTEND(bugprone-easily-swappable-parameters)
 }
 
+// Preserve the pipeline's established raw-buffer argument order.
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 template <size_t bitset_size>
 void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                          uint16_t *read_lengths, const int numdict,
                          const uint32_t numreads, const int bpb,
-                         const char depleted_base_by_stream[2],
+                         std::span<const char, 2> depleted_base_by_stream,
                          const uint32_t stream0_read_count,
                          const bool use_external_mphf = false,
                          const std::string &mphf_tmp_dir = "") {
   auto format_seconds = [](const std::chrono::steady_clock::duration &value) {
     std::ostringstream stream;
     stream << std::fixed << std::setprecision(3)
-           << std::chrono::duration_cast<std::chrono::milliseconds>(value)
-                      .count() /
-                  1000.0;
+           << std::chrono::duration<double>(value).count();
     return stream.str();
   };
 
+  // PTHash uses a contiguous array for its per-read bitsets.
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
   auto index_masks = std::make_unique<std::bitset<bitset_size>[]>(
       static_cast<size_t>(numdict));
+  const std::span<std::bitset<bitset_size>> index_mask_span(
+      index_masks.get(), static_cast<std::size_t>(numdict));
+  const std::span<std::bitset<bitset_size>> reads(
+      read, static_cast<std::size_t>(numreads));
+  const std::span<bbhashdict> dictionaries(dict,
+                                           static_cast<std::size_t>(numdict));
+  const std::span<const uint16_t> read_length_values(
+      read_lengths, static_cast<std::size_t>(numreads));
   generateindexmasks<bitset_size>(index_masks.get(), dict, numdict, bpb);
 
   for (int dict_index = 0; dict_index < numdict; dict_index++) {
-    bbhashdict &current_dict = dict[dict_index];
+    bbhashdict &current_dict =
+        spring::at(dictionaries, static_cast<std::size_t>(dict_index));
     std::vector<uint64_t> dictionary_keys(numreads, 0);
     uint64_t *dictionary_keys_data = dictionary_keys.data();
 
     detail::compute_dictionary_keys<bitset_size>(
-        read, index_masks[dict_index], current_dict.start, numreads, bpb,
-        dictionary_keys_data, depleted_base_by_stream, stream0_read_count);
+        read, spring::at(index_mask_span, static_cast<std::size_t>(dict_index)),
+        current_dict.start, numreads, bpb, dictionary_keys_data,
+        depleted_base_by_stream, stream0_read_count);
 
     // Keep only reads that are long enough for this dictionary.
     current_dict.dict_numreads = detail::compact_dictionary_keys(
@@ -488,8 +587,9 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     // Preserve compacted key order for read-id bucket population after MPHF
     // build, while dictionary_keys_data is sorted/deduplicated for MPHF input.
     std::vector<uint64_t> compacted_keys;
-    compacted_keys.assign(dictionary_keys_data,
-                          dictionary_keys_data + current_dict.dict_numreads);
+    const std::span<const uint64_t> compacted_key_span(
+        dictionary_keys_data, current_dict.dict_numreads);
+    compacted_keys.assign(compacted_key_span.begin(), compacted_key_span.end());
 
     current_dict.numkeys = detail::sort_and_deduplicate_keys(
         dictionary_keys_data, current_dict.dict_numreads);
@@ -497,8 +597,10 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     if (current_dict.numkeys == 0) {
       current_dict.bphf.reset();
       current_dict.key_fingerprints.clear();
+      // BBHash stores the one-past-end sentinel in native array storage.
+      // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
       current_dict.startpos = std::make_unique<uint32_t[]>(1);
-      current_dict.startpos[0] = 0;
+      spring::at(std::span<uint32_t>(current_dict.startpos.get(), 1), 0) = 0;
       current_dict.read_id.reset();
       continue;
     }
@@ -529,11 +631,16 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     current_dict.numkeys =
         static_cast<uint32_t>(current_dict.bphf->table_size());
     current_dict.key_fingerprints.assign(current_dict.numkeys, 0);
+    const std::span<const uint64_t> key_values(dictionary_keys_data,
+                                               unique_key_count);
+    const std::span<uint8_t> fingerprints(current_dict.key_fingerprints);
     parallel_for(
         0, static_cast<int64_t>(unique_key_count), [&](int64_t key_index) {
+          const auto index = static_cast<std::size_t>(key_index);
           const auto result =
-              current_dict.bphf->lookup(dictionary_keys_data[key_index]);
-          current_dict.key_fingerprints[result.position] = result.fingerprint;
+              current_dict.bphf->lookup(spring::at(key_values, index));
+          spring::at(fingerprints, static_cast<std::size_t>(result.position)) =
+              result.fingerprint;
         });
     // table_size() is MPHF bucket slots (often slightly above key count), not
     // a wall-clock — older "Done. (T=…)" wording looked like a multi-million
@@ -552,7 +659,9 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     SPRING_LOG_INFO("  Hash pass time: " +
                     format_seconds(hash_pass_end - hash_pass_start) + " s");
 
+    // BBHash requires numkeys + 1 contiguous cumulative offsets.
     current_dict.startpos =
+        // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
         std::make_unique<uint32_t[]>(current_dict.numkeys + 1);
     std::fill_n(current_dict.startpos.get(), current_dict.numkeys + 1, 0);
     detail::count_bucket_sizes(current_dict, hash_values, dict_index);
@@ -563,39 +672,52 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   }
 
   SPRING_LOG_INFO("  Dictionary finalization done.");
-  return;
 }
+// NOLINTEND(bugprone-easily-swappable-parameters)
 
 template <size_t bitset_size>
 void generatemasks(std::bitset<bitset_size> **mask, const int max_readlen,
                    const int bpb) {
+  const auto row_count = static_cast<std::size_t>(max_readlen);
+  const std::span<std::bitset<bitset_size> *> mask_rows(mask, row_count);
   // Zero trailing positions so shifted reads can be compared consistently.
   for (int i = 0; i < max_readlen; i++) {
+    auto row = std::span<std::bitset<bitset_size>>(
+        spring::at(mask_rows, static_cast<std::size_t>(i)), row_count);
     for (int j = 0; j < max_readlen; j++) {
-      mask[i][j].reset();
-      for (int k = bpb * i; k < bpb * max_readlen - bpb * j; k++) {
-        mask[i][j][k] = 1;
+      spring::at(row, static_cast<std::size_t>(j)).reset();
+      for (int k = bpb * i; k < (bpb * max_readlen) - (bpb * j); k++) {
+        spring::at(row, static_cast<std::size_t>(j))
+            .set(static_cast<std::size_t>(k));
       }
     }
   }
-  return;
 }
 
 template <size_t bitset_size>
-void chartobitset(char *s, const int readlen, std::bitset<bitset_size> &b,
-                  std::bitset<bitset_size> **basemask) {
-  b.reset();
+void chartobitset(const char *sequence, const int readlen,
+                  std::bitset<bitset_size> &packed_bits,
+                  const std::bitset<bitset_size> *const *basemask) {
+  packed_bits.reset();
+  const std::span<const char> bases(sequence,
+                                    static_cast<std::size_t>(readlen));
+  const std::span<const std::bitset<bitset_size> *const> mask_rows(
+      basemask, static_cast<std::size_t>(readlen));
   for (int i = 0; i < readlen; i++) {
-    const unsigned char upper =
-        static_cast<unsigned char>(dna_ascii_upper(s[i]));
+    const auto index = static_cast<std::size_t>(i);
+    const auto upper =
+        static_cast<unsigned char>(dna_ascii_upper(spring::at(bases, index)));
     // Match stringtobitset: uppercase then reject before indexing so both
     // 128- and 256-wide basemask tables stay in-bounds.
     if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
                          upper != 'T' && upper != 'N')) {
-      throw std::runtime_error(std::string("Invalid DNA base '") + s[i] +
+      throw std::runtime_error(std::string("Invalid DNA base '") +
+                               spring::at(bases, index) +
                                "' while packing bitset (expected ACGTN)");
     }
-    b |= basemask[i][upper];
+    const std::span<const std::bitset<bitset_size>> base_masks(
+        spring::at(mask_rows, index), 256);
+    packed_bits |= spring::at(base_masks, upper);
   }
 }
 

@@ -5,6 +5,8 @@
 #define SPRING_COMPRESSION_DISPATCH_INTERNAL_H_
 
 #include "compression_dispatch.h"
+#include "read_reordering.h"
+#include "stream_reordering.h"
 #include <array>
 #include <cstddef>
 

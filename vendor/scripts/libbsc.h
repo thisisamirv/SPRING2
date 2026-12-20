@@ -37,31 +37,39 @@ See also the bsc and libbsc web site:
 #endif
 
 // Keep public constants as macros for C and preprocessor compatibility.
-#define LIBBSC_NO_ERROR 0
+#define LIBBSC_NO_ERROR                                                        \
+  0 // NOLINT(cppcoreguidelines-macro-usage) -- public constant remains available to C preprocessors.
 #define LIBBSC_BAD_PARAMETER (-1)
 #define LIBBSC_NOT_ENOUGH_MEMORY (-2)
 #define LIBBSC_NOT_COMPRESSIBLE (-3)
 #define LIBBSC_UNEXPECTED_EOB (-5)
 #define LIBBSC_DATA_CORRUPT (-6)
 
-#define LIBBSC_HEADER_SIZE 28
+#define LIBBSC_HEADER_SIZE                                                     \
+  28 // NOLINT(cppcoreguidelines-macro-usage) -- public constant remains available to C preprocessors.
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-int bsc_init(void);
+int bsc_init(
+    void); // NOLINT(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 
 /* Compression supports LZP disabled (0, 0) or hash size 16/minimum length 128.
    Decompression retains support for legacy LZP parameters. */
+// NOLINTNEXTLINE(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 int bsc_compress(const unsigned char *input, unsigned char *output, int length,
                  int lzpHashSize, int lzpMinLen);
 
-int bsc_store(const unsigned char *input, unsigned char *output, int length);
+int bsc_store(
+    const unsigned char *input, unsigned char *output,
+    int length); // NOLINT(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 int bsc_block_info(const unsigned char *blockHeader, int headerSize,
                    int *pBlockSize, int *pDataSize);
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 int bsc_decompress(const unsigned char *input, int inputSize,
                    unsigned char *output, int outputSize);
 
@@ -229,15 +237,20 @@ void bsc_free(void *address);
 #ifndef LIBBSC_FILTERS_H
 #define LIBBSC_FILTERS_H
 
-#define LIBBSC_CONTEXTS_FOLLOWING 1
-#define LIBBSC_CONTEXTS_PRECEDING 2
+#define LIBBSC_CONTEXTS_FOLLOWING                                              \
+  1 // NOLINT(cppcoreguidelines-macro-usage) -- public constant remains available to C preprocessors.
+#define LIBBSC_CONTEXTS_PRECEDING                                              \
+  2 // NOLINT(cppcoreguidelines-macro-usage) -- public constant remains available to C preprocessors.
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-int bsc_reverse_block(unsigned char *data_buffer, int length);
+int bsc_reverse_block(
+    unsigned char *data_buffer,
+    int length); // NOLINT(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 
+// NOLINTNEXTLINE(modernize-use-trailing-return-type) -- preserve the C-compatible public ABI.
 int bsc_reorder_reverse(unsigned char *data_buffer, int length,
                         int record_size);
 

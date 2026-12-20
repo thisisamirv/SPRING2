@@ -26,7 +26,8 @@ inline constexpr uint64_t kReorderBitsetBudgetDivisor = 2;
 // - available_memory_bytes == 0 → kDefaultReorderChunkReads
 // - otherwise raise to min(floor((budget/2)/40), kMaxReorderChunkReads),
 //   but never below kDefaultReorderChunkReads
-inline uint32_t compute_reorder_chunk_reads(uint64_t available_memory_bytes) {
+inline auto compute_reorder_chunk_reads(uint64_t available_memory_bytes)
+    -> uint32_t {
   if (available_memory_bytes == 0) {
     return kDefaultReorderChunkReads;
   }

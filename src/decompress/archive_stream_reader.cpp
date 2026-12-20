@@ -39,10 +39,6 @@ struct digest_words {
   std::span<uint32_t, 2> id;
 };
 
-auto crc_data(std::span<const uint32_t, 2> words) -> const uint32_t * {
-  return words.data();
-}
-
 void copy_crc_lane(std::span<const uint32_t, 2> source,
                    std::span<uint32_t, 2> dest) {
   spring::at(dest, 0) = spring::at(source, 0);
@@ -203,9 +199,8 @@ public:
   }
 
   void copy_digests(const digest_words &out) const {
-    copy_crc_lane(sequence_crc_, out.sequence);
-    copy_crc_lane(quality_crc_, out.quality);
-    copy_crc_lane(id_crc_, out.id);
+    get_digests(
+        {.sequence = out.sequence, .quality = out.quality, .id = out.id});
   }
 
   [[nodiscard]] auto queue_has_room() const -> bool {
@@ -444,10 +439,9 @@ public:
         params_.encoding.preserve_order, params_.encoding.preserve_quality,
         params_.encoding.preserve_id, params_.quality.ill_bin_flag,
         params_.quality.bin_thr_flag, params_.read_info.digests_present,
-        params_.encoding.paired_end, crc_data(params_.read_info.sequence_crc),
-        crc_data(params_.read_info.quality_crc),
-        crc_data(params_.read_info.id_crc), seq_crc.data(), qual_crc.data(),
-        id_crc.data());
+        params_.encoding.paired_end, params_.read_info.sequence_crc,
+        params_.read_info.quality_crc, params_.read_info.id_crc, seq_crc,
+        qual_crc, id_crc);
     if (result.status == digest_check_status::skipped_lossy ||
         result.status == digest_check_status::skipped_no_digests) {
       return {};

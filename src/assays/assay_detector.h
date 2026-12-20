@@ -6,6 +6,7 @@
 
 #include "input_preparation.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -15,6 +16,9 @@
 namespace spring {
 
 // Defined in generated/reference_data.cpp.
+// Generated translation unit exports this unsized C array as a stable byte
+// buffer; its extent is supplied separately by the generated size constants.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 extern const unsigned char kEmbeddedReference[];
 extern const std::size_t kEmbeddedReferenceCompressedSize;
 extern const std::size_t kEmbeddedReferenceUncompressedSize;
@@ -50,10 +54,10 @@ inline constexpr size_t kMinLaneSamplesForSignalRate = 50;
 // Max of per-lane hit rates so PE cannot exceed 1.0 (unlike hits/fragments),
 // a signal on only one mate is preserved, and multiome R3 chemistry counts.
 // Lanes below kMinLaneSamplesForSignalRate are ignored (rate 0).
-[[nodiscard]] inline double
+[[nodiscard]] inline auto
 max_lane_signal_rate(uint64_t r1_hits, uint64_t r2_hits, uint64_t r3_hits,
-                     const AssayDetectionStats &stats) {
-  auto rate = [](uint64_t hits, const std::vector<int> &lengths) {
+                     const AssayDetectionStats &stats) -> double {
+  auto const rate = [](uint64_t hits, const std::vector<int> &lengths) {
     if (lengths.size() < kMinLaneSamplesForSignalRate) {
       return 0.0;
     }
@@ -74,7 +78,7 @@ struct BisulfiteDetectionScore {
   AssayScoreBreakdown breakdown;
   double c_ratio = 1.0;
   double g_ratio = 1.0;
-  char depleted_base_by_stream[2] = {'N', 'N'};
+  std::array<char, 2> depleted_base_by_stream{'N', 'N'};
 };
 
 struct SingleCellDetectionEvidence {
@@ -85,17 +89,18 @@ struct SingleCellDetectionEvidence {
 
 // Shared single-cell layout heuristic (explicit lanes, CB/UMI header tags,
 // R1/R2 read-length asymmetry) used by AssayDetector during startup sampling.
-[[nodiscard]] SingleCellDetectionEvidence
-detect_single_cell_layout(const AssayDetectionStats &stats,
-                          bool explicit_sc_layout);
+[[nodiscard]] auto detect_single_cell_layout(const AssayDetectionStats &stats,
+                                             bool explicit_sc_layout)
+    -> SingleCellDetectionEvidence;
 
 // Specialty assay with the highest score (>= min_score). On exact ties, prefer
 // sequence evidence (atac, then rna) over composition (bisulfite). Returns
 // nullptr when no specialty score clears min_score (caller treats as dna).
-[[nodiscard]] const char *pick_specialty_assay(double bisulfite_score,
-                                               double atac_score,
-                                               double rna_score,
-                                               double min_score = 20.0);
+inline constexpr double kMinimumSpecialtyAssayScore = 20.0;
+
+[[nodiscard]] auto pick_specialty_assay(
+    double bisulfite_score, double atac_score, double rna_score,
+    double min_score = kMinimumSpecialtyAssayScore) -> const char *;
 
 class AssayDetector {
 public:
@@ -106,7 +111,7 @@ public:
     std::string confidence;
     double c_ratio = 1.0;
     double g_ratio = 1.0;
-    char depleted_base_by_stream[2] = {'N', 'N'};
+    std::array<char, 2> depleted_base_by_stream{'N', 'N'};
   };
 
   struct StartupAnalysisResult {
@@ -116,15 +121,16 @@ public:
 
   // Runs the 5-stage heuristic detection on the provided FASTQ or FASTA
   // inputs (format is sniffed from R1). Returns the predicted assay type.
-  DetectionResult detect(const std::string &r1_path, const std::string &r2_path,
-                         const std::string &r3_path, const std::string &i1_path,
-                         const std::string &i2_path);
+  auto detect(const std::string &r1_path, const std::string &r2_path,
+              const std::string &r3_path, const std::string &i1_path,
+              const std::string &i2_path) -> DetectionResult;
 
-  StartupAnalysisResult
-  analyze_startup_sample(const std::string &r1_path, const std::string &r2_path,
-                         const std::string &r3_path, const std::string &i1_path,
-                         const std::string &i2_path, bool paired_end,
-                         bool fasta_input);
+  auto analyze_startup_sample(const std::string &r1_path,
+                              const std::string &r2_path,
+                              const std::string &r3_path,
+                              const std::string &i1_path,
+                              const std::string &i2_path, bool paired_end,
+                              bool fasta_input) -> StartupAnalysisResult;
 
 private:
   enum class BlockID : uint8_t {
@@ -134,12 +140,13 @@ private:
     INTRON_CTRL = 3,
     GENOME_BACKBONE = 4,
     // Kmer seen under more than one specialty label — ignored when scoring.
-    AMBIGUOUS = 5
+    AMBIGUOUS = 5,
   };
 
   void load_reference();
-  DetectionResult evaluate_stages(const AssayDetectionStats &stats,
-                                  bool explicit_sc_layout) const;
+  [[nodiscard]] auto evaluate_stages(const AssayDetectionStats &stats,
+                                     bool explicit_sc_layout) const
+      -> DetectionResult;
 
   void note_kmer_hits(AssayDetectionStats &stats, const std::string &seq);
 
@@ -148,17 +155,17 @@ private:
                                const std::string &header,
                                const std::string &seq, std::uint8_t lane);
 
-  [[nodiscard]] bool sample_fastq_mates(const std::string &read1_path,
+  [[nodiscard]] auto sample_fastq_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end,
                                         AssayDetectionStats &stats,
-                                        StartupAnalysisResult &result);
+                                        StartupAnalysisResult &result) -> bool;
 
-  [[nodiscard]] bool sample_fasta_mates(const std::string &read1_path,
+  [[nodiscard]] auto sample_fasta_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end,
                                         AssayDetectionStats &stats,
-                                        StartupAnalysisResult &result);
+                                        StartupAnalysisResult &result) -> bool;
 
   void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
                          AssayDetectionStats &stats,

@@ -12,13 +12,13 @@ public:
   SpringMutex() = default;
   ~SpringMutex() = default;
   SpringMutex(const SpringMutex &) = delete;
-  SpringMutex &operator=(const SpringMutex &) = delete;
+  auto operator=(const SpringMutex &) -> SpringMutex & = delete;
   SpringMutex(SpringMutex &&) = delete;
-  SpringMutex &operator=(SpringMutex &&) = delete;
+  auto operator=(SpringMutex &&) -> SpringMutex & = delete;
 
   void lock() { mutex_.lock(); }
   void unlock() { mutex_.unlock(); }
-  bool try_lock() { return mutex_.try_lock(); }
+  auto try_lock() -> bool { return mutex_.try_lock(); }
 
 private:
   std::mutex mutex_;

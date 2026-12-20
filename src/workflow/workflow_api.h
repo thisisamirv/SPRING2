@@ -22,7 +22,7 @@ void preview(const std::string &archive_path, bool audit_only);
 enum class CompressionStorageRoute : uint8_t {
   automatic = 0,
   memory = 1,
-  disk = 2
+  disk = 2,
 };
 
 // Named options for compress(). Prefer setting fields by name (or C++20
@@ -57,9 +57,8 @@ struct CompressOptions {
 void compress(const CompressOptions &options);
 
 void decompress(const string_list &input_paths, const string_list &output_paths,
-                const int num_thr = 1,
-                const log_level verbosity_level = log_level::info,
-                const bool unzip_flag = false);
+                int num_thr = 1, log_level verbosity_level = log_level::info,
+                bool unzip_flag = false);
 
 void perform_audit(const std::string &archive_path);
 

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <bitset>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -61,30 +62,31 @@ class bbhashdict;
 
 template <size_t bitset_size>
 void bitsettostring(std::bitset<bitset_size> encoded_bases, char *read_chars,
-                    const uint16_t readlen,
-                    const reorder_global<bitset_size> &rg);
+                    uint16_t readlen,
+                    const reorder_global<bitset_size> &reorder_state);
 
 template <size_t bitset_size>
-void setglobalarrays(reorder_global<bitset_size> &rg);
+void setglobalarrays(reorder_global<bitset_size> &reorder_state);
 
 template <size_t bitset_size>
 void readDnaFile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                  const reorder_input_artifact &input_artifact,
-                 const reorder_global<bitset_size> &rg);
+                 const reorder_global<bitset_size> &reorder_state);
 
 template <size_t bitset_size>
 void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
-             uint16_t *read_lengths, const reorder_global<bitset_size> &rg,
+             uint16_t *read_lengths,
+             const reorder_global<bitset_size> &reorder_state,
              reorder_encoder_artifact &artifact);
 
 template <size_t bitset_size>
 void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
-                 reorder_global<bitset_size> &rg,
+                 reorder_global<bitset_size> &reorder_state,
                  reorder_encoder_artifact &artifact);
 
 template <size_t bitset_size>
-reorder_encoder_artifact reorder_main(reorder_input_artifact artifact,
-                                      const compression_params &cp);
+auto reorder_main(reorder_input_artifact input_artifact,
+                  const compression_params &cp) -> reorder_encoder_artifact;
 
 } // namespace spring
 

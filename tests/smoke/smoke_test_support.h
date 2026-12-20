@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SPRING2_TESTS_SMOKE_SMOKE_TEST_SUPPORT_H
+#define SPRING2_TESTS_SMOKE_SMOKE_TEST_SUPPORT_H
 
 #include "../support/doctest.h"
 #include <filesystem>
@@ -7,15 +8,15 @@
 #include <vector>
 
 #ifndef SPRING2_EXECUTABLE
-#define SPRING2_EXECUTABLE ""
+#define SPRING2_EXECUTABLE "" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
 #ifndef SMOKE_TEST_ASSET_DIR
-#define SMOKE_TEST_ASSET_DIR ""
+#define SMOKE_TEST_ASSET_DIR "" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
 #ifndef SMOKE_TEST_OUTPUT_ROOT
-#define SMOKE_TEST_OUTPUT_ROOT ""
+#define SMOKE_TEST_OUTPUT_ROOT "" // NOLINT(cppcoreguidelines-macro-usage)
 #endif
 
 namespace smoke_test_support {
@@ -24,16 +25,22 @@ struct SmokeWorkspace {
   explicit SmokeWorkspace(const std::string &name);
   ~SmokeWorkspace();
 
-  std::string path(const std::string &name) const;
+  SmokeWorkspace(const SmokeWorkspace &) = delete;
+  auto operator=(const SmokeWorkspace &) -> SmokeWorkspace & = delete;
+  SmokeWorkspace(SmokeWorkspace &&) = delete;
+  auto operator=(SmokeWorkspace &&) -> SmokeWorkspace & = delete;
 
+  [[nodiscard]] auto path(const std::string &name) const -> std::string;
+
+private:
   std::filesystem::path dir;
 };
 
-std::string asset_path(const std::string &name);
+auto asset_path(const std::string &name) -> std::string;
 void run_spring(const std::vector<std::string> &args);
 // Returns the process exit code (0 on success). Does not REQUIRE success.
-int run_spring_exit_code(const std::vector<std::string> &args);
-std::string run_preview_capture(const std::string &archive_path);
+auto run_spring_exit_code(const std::vector<std::string> &args) -> int;
+auto run_preview_capture(const std::string &archive_path) -> std::string;
 
 // Named fields so actual/expected paths cannot be swapped at the call site.
 struct ComparedPaths {
@@ -55,14 +62,19 @@ struct ScopedEnvVar {
   ~ScopedEnvVar();
 
   ScopedEnvVar(const ScopedEnvVar &) = delete;
-  ScopedEnvVar &operator=(const ScopedEnvVar &) = delete;
+  auto operator=(const ScopedEnvVar &) -> ScopedEnvVar & = delete;
+  ScopedEnvVar(ScopedEnvVar &&) = delete;
+  auto operator=(ScopedEnvVar &&) -> ScopedEnvVar & = delete;
 
+private:
   const char *name;
   bool had_prior;
   std::string prior;
 };
 
-unsigned smoke_compress_threads();
-unsigned smoke_decompress_threads();
+auto smoke_compress_threads() -> unsigned;
+auto smoke_decompress_threads() -> unsigned;
 
 } // namespace smoke_test_support
+
+#endif

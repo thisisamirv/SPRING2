@@ -30,18 +30,18 @@ void append_encoded_dna_bits(std::string &buffer, const std::string &read);
 
 void append_encoded_dna_n_bits(std::string &buffer, const std::string &read);
 
-uint32_t flush_short_read_thread_buffers(
+auto flush_short_read_thread_buffers(
     const std::vector<short_read_thread_buffers> &thread_buffers,
     std::string &clean_output, std::string &n_read_output,
     std::vector<uint32_t> &n_read_order_output, std::string *tail_output,
-    std::string *atac_adapter_output);
+    std::string *atac_adapter_output) -> uint32_t;
 
-std::vector<char> build_raw_string_block_bytes(std::string *strings,
-                                               uint32_t string_count,
-                                               const uint32_t *string_lengths);
+auto build_raw_string_block_bytes(std::string *strings, uint32_t string_count,
+                                  const uint32_t *string_lengths)
+    -> std::vector<char>;
 
-std::vector<char> build_read_length_block_bytes(const uint32_t *read_lengths,
-                                                uint32_t read_count);
+auto build_read_length_block_bytes(const uint32_t *read_lengths,
+                                   uint32_t read_count) -> std::vector<char>;
 
 } // namespace spring
 

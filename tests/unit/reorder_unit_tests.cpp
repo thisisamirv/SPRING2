@@ -9,6 +9,7 @@
 #include "bitset_dictionary.h"
 #include "params.h"
 #include "quality_id_reordering.h"
+#include "read_reordering.h"
 #include "read_reordering_impl.h"
 #include "thread_pool.h"
 #include <array>
@@ -95,7 +96,7 @@ TEST_CASE("dictionary without eligible reads rejects lookups") {
   dictionary.end = 15;
   const std::array<char, 2> depleted{};
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
-                              kReadCount, 2, depleted.data(), kReadCount);
+                              kReadCount, 2, depleted, kReadCount);
   CHECK(dictionary.numkeys == 0);
   CHECK(dictionary.dict_numreads == 0);
   CHECK(dictionary.lookup(42) == 0);
@@ -123,7 +124,7 @@ TEST_CASE(
   dictionary.start = 0;
   dictionary.end = 15;
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
-                              kReadCount, 2, depleted.data(), kReadCount / 2);
+                              kReadCount, 2, depleted, kReadCount / 2);
   for (uint32_t index = 0; index < kReadCount; ++index) {
     if (std::cmp_less_equal(lengths.at(index), dictionary.end)) {
       continue;
@@ -451,6 +452,51 @@ using spring::quality_id_detail::generate_order_pe;
 using spring::quality_id_detail::generate_order_se;
 using spring::quality_id_detail::load_partitioned_batch_from_bytes;
 
+TEST_CASE("packed clean reads reject lengths exceeding bitset capacity") {
+  constexpr size_t kBitsetCapacity = 64;
+  constexpr uint16_t kMaxBases = kBitsetCapacity / 2;
+  const uint16_t invalid_length = kMaxBases + 1;
+  reorder_global<kBitsetCapacity> state(kMaxBases);
+  state.numreads = 1;
+  state.numreads_array.at(0) = 1;
+  spring::reorder_input_artifact input;
+  auto &bytes = input.clean_read_streams.at(0);
+  bytes.resize(sizeof(invalid_length));
+  std::memcpy(bytes.data(), &invalid_length, sizeof(invalid_length));
+  std::array<std::bitset<kBitsetCapacity>, 1> reads{};
+  std::array<uint16_t, 1> lengths{};
+
+  SUBCASE("whole stream") {
+    CHECK_THROWS_WITH_AS(
+        spring::readDnaFile(reads.data(), lengths.data(), input, state),
+        "Clean read length exceeds bitset capacity.", std::runtime_error);
+  }
+  SUBCASE("chunk stream") {
+    size_t first_cursor = 0;
+    size_t second_cursor = 0;
+    CHECK_THROWS_WITH_AS(
+        spring::readDnaFileChunk(reads.data(), lengths.data(), input,
+                                 first_cursor, second_cursor, state),
+        "Clean read length exceeds bitset capacity.", std::runtime_error);
+  }
+}
+
+TEST_CASE("reorder writer rejects partial singleton order records") {
+  constexpr uint16_t kReadLength = 4;
+  reorder_global<64> state(kReadLength);
+  state.numreads = 1;
+  state.num_thr = 1;
+  setglobalarrays(state);
+  std::array<std::bitset<64>, 1> reads{};
+  std::array<uint16_t, 1> lengths{kReadLength};
+  spring::reorder_encoder_artifact artifact;
+  artifact.aligned_shards.resize(1);
+  artifact.singleton_order_bytes.assign(sizeof(uint32_t) - 1, '\0');
+  CHECK_THROWS_WITH_AS(
+      spring::writetofile(reads.data(), lengths.data(), state, artifact),
+      "Reorder singleton order has a partial record.", std::runtime_error);
+}
+
 TEST_CASE("compute_batch_size handles empty inputs") {
   CHECK(compute_batch_size(0, 100) == 0);
   CHECK(compute_batch_size(10, 0) == 0);
@@ -534,8 +580,7 @@ TEST_CASE("initialize_reorder_dict_ranges clamps ultra-short reads") {
 TEST_CASE("chartobitset uppercases and rejects invalid bases") {
   reorder_global<64> rg(4);
   setglobalarrays(rg);
-  auto **const basemask_ptrs =
-      const_cast<std::bitset<64> **>(rg.basemask_ptrs.data());
+  const std::bitset<64> *const *const basemask_ptrs = rg.basemask_ptrs.data();
 
   std::array<char, 5> lower{'a', 'c', 'g', 't', '\0'};
   std::bitset<64> lower_bits;

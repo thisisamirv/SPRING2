@@ -4,6 +4,7 @@
 #ifndef SPRING_TAR_UTILS_H_
 #define SPRING_TAR_UTILS_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -13,28 +14,43 @@
 
 namespace spring::tar {
 
-enum class EntryType { Regular, Directory, Other };
+enum class EntryType : std::uint8_t { Regular, Directory, Other };
+
+inline constexpr std::uint32_t kDefaultEntryMode = 256U + 128U + 32U + 4U;
 
 struct Entry {
   std::string path;
   EntryType type = EntryType::Other;
   uint64_t size = 0;
-  uint32_t mode = 0644;
+  uint32_t mode = kDefaultEntryMode;
 };
 
 // Byte source for streaming nested-tar payloads without buffering the outer
 // entry. read() returns bytes copied (0 = EOF).
-using ByteSource = std::function<size_t(char *dst, size_t n)>;
+using ByteSource =
+    std::function<std::size_t(char *dst, std::size_t byte_count)>;
 
 // Construction tags avoid overload ambiguity between memory buffers and paths
 // (both can bind from std::string).
-struct FromMemory {
-  std::string_view bytes;
-  explicit FromMemory(std::string_view v) : bytes(v) {}
+class FromMemory {
+public:
+  explicit FromMemory(std::string_view value) : bytes_(value) {}
+  [[nodiscard]] auto bytes() const noexcept -> std::string_view {
+    return bytes_;
+  }
+
+private:
+  std::string_view bytes_;
 };
-struct FromFile {
-  std::string path;
-  explicit FromFile(std::string p) : path(std::move(p)) {}
+class FromFile {
+public:
+  explicit FromFile(std::string value) : path_(std::move(value)) {}
+  [[nodiscard]] auto path() const noexcept -> const std::string & {
+    return path_;
+  }
+
+private:
+  std::string path_;
 };
 
 class Writer {
@@ -42,7 +58,9 @@ public:
   explicit Writer(std::string *memory_out);
   explicit Writer(const FromFile &disk_path);
   Writer(const Writer &) = delete;
-  Writer &operator=(const Writer &) = delete;
+  auto operator=(const Writer &) -> Writer & = delete;
+  Writer(Writer &&) = delete;
+  auto operator=(Writer &&) -> Writer & = delete;
   ~Writer();
 
   void add_file_bytes(std::string_view archive_path, std::string_view contents);
@@ -68,16 +86,18 @@ public:
   explicit Reader(const FromFile &disk_path);
   explicit Reader(ByteSource source);
   Reader(const Reader &) = delete;
-  Reader &operator=(const Reader &) = delete;
+  auto operator=(const Reader &) -> Reader & = delete;
+  Reader(Reader &&) = delete;
+  auto operator=(Reader &&) -> Reader & = delete;
   ~Reader();
 
   // Returns false at end of archive.
-  bool next(Entry &entry);
+  auto next(Entry &entry) -> bool;
   // Read remaining payload of the current entry (regular files only).
-  std::string read_payload();
+  auto read_payload() -> std::string;
   // Read up to `n` payload bytes (0 = payload exhausted). Padding is consumed
   // automatically when the payload is fully drained.
-  size_t read_payload_chunk(char *dst, size_t byte_count);
+  auto read_payload_chunk(char *dst, size_t byte_count) -> size_t;
   // Consume tar block padding after payload has been fully drained via
   // read_payload_chunk. No-op if already finished.
   void finish_payload();
@@ -85,10 +105,10 @@ public:
   void skip_payload();
 
 private:
-  size_t read_raw(char *dst, size_t byte_count);
+  auto read_raw(char *dst, size_t byte_count) -> size_t;
   void read_exact(char *dst, size_t byte_count);
   void consume_padding(uint64_t payload_size);
-  bool parse_header(Entry &entry, uint64_t &payload_size);
+  auto parse_header(Entry &entry, uint64_t &payload_size) -> bool;
 
   std::string_view memory_;
   size_t memory_pos_ = 0;

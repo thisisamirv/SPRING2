@@ -4,6 +4,8 @@
 #ifndef SPRING_IO_UTILS_H_
 #define SPRING_IO_UTILS_H_
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <istream>
@@ -16,8 +18,9 @@
 namespace spring {
 
 namespace detail {
-uint32_t checked_sequence_length(std::size_t length, std::string_view format);
-}
+auto checked_sequence_length(std::size_t length, std::string_view format)
+    -> uint32_t;
+} // namespace detail
 
 // Gzip stream wrappers.
 class gzip_istreambuf : public std::streambuf {
@@ -25,21 +28,23 @@ public:
   gzip_istreambuf();
   explicit gzip_istreambuf(const std::string &path);
   gzip_istreambuf(const gzip_istreambuf &) = delete;
-  gzip_istreambuf &operator=(const gzip_istreambuf &) = delete;
+  auto operator=(const gzip_istreambuf &) -> gzip_istreambuf & = delete;
+  gzip_istreambuf(gzip_istreambuf &&) = delete;
+  auto operator=(gzip_istreambuf &&) -> gzip_istreambuf & = delete;
   ~gzip_istreambuf() override;
 
-  bool open(const std::string &path);
+  auto open(const std::string &path) -> bool;
   void close();
-  bool is_open() const;
-  uint64_t compressed_offset() const;
+  [[nodiscard]] auto is_open() const -> bool;
+  [[nodiscard]] auto compressed_offset() const -> uint64_t;
 
 protected:
-  int_type underflow() override;
+  auto underflow() -> int_type override;
 
 private:
-  static constexpr std::size_t kBufferSize = 1 << 15;
+  static constexpr std::size_t kBufferSize = 1U << 15U;
   gzFile file_;
-  char buffer_[kBufferSize];
+  std::array<char, kBufferSize> buffer_{};
 };
 
 class gzip_istream : public std::istream {
@@ -47,72 +52,73 @@ public:
   gzip_istream();
   explicit gzip_istream(const std::string &path);
   gzip_istream(const gzip_istream &) = delete;
-  gzip_istream &operator=(const gzip_istream &) = delete;
+  auto operator=(const gzip_istream &) -> gzip_istream & = delete;
+  gzip_istream(gzip_istream &&) = delete;
+  auto operator=(gzip_istream &&) -> gzip_istream & = delete;
+  ~gzip_istream() override = default;
 
-  bool open(const std::string &path);
+  auto open(const std::string &path) -> bool;
   void close();
-  bool is_open() const;
-  uint64_t compressed_offset() const;
+  [[nodiscard]] auto is_open() const -> bool;
+  [[nodiscard]] auto compressed_offset() const -> uint64_t;
 
 private:
   gzip_istreambuf buffer_;
 };
 
-std::string gzip_compress_string(const std::string &input, int level);
+auto gzip_compress_string(const std::string &input, int level) -> std::string;
 
 // Per-read FASTA sequence line lengths (0 = blank line). Empty / single full
 // length means "write the clean DNA as one line" (default).
 using FastaLineSegments = std::vector<std::vector<uint32_t>>;
 
-bool fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
-                                     std::size_t sequence_length);
+auto fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
+                                     std::size_t sequence_length) -> bool;
 
-std::vector<char>
-build_fasta_layout_block_bytes(const FastaLineSegments &segments,
-                               uint32_t start_index, uint32_t num_reads);
+auto build_fasta_layout_block_bytes(const FastaLineSegments &segments,
+                                    uint32_t start_index, uint32_t num_reads)
+    -> std::vector<char>;
 
 void decode_fasta_layout_block_bytes(std::string_view bytes,
                                      FastaLineSegments &segments_out,
                                      uint32_t num_reads);
 
 // FASTQ block helpers.
-uint32_t read_fastq_block(
+auto read_fastq_block(
     std::istream *input_stream, std::string *id_array, std::string *read_array,
     std::string *quality_array, const uint32_t &num_reads,
     const bool &fasta_flag, uint32_t *read_lengths = nullptr,
     uint8_t *read_contains_n = nullptr, uint32_t *sequence_crc = nullptr,
     uint32_t *quality_crc = nullptr, uint32_t *id_crc = nullptr,
     bool validate_quality_length = false, bool *saw_crlf = nullptr,
-    FastaLineSegments *fasta_line_segments = nullptr);
+    FastaLineSegments *fasta_line_segments = nullptr) -> uint32_t;
 
 void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        std::string *read_array,
                        const std::string *quality_array,
                        const uint32_t &num_reads, const int &num_thr,
                        const bool &gzip_flag, const bool &bgzf_flag,
-                       const int &compression_level, const bool use_crlf,
-                       const bool fasta_mode,
-                       const bool quality_header_has_id = false,
+                       const int &compression_level, bool use_crlf,
+                       bool fasta_mode, bool quality_header_has_id = false,
                        const FastaLineSegments *fasta_line_segments = nullptr);
 
 void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
                             std::string *read_array,
                             const std::string *quality_array,
                             const uint32_t &num_reads, const int &num_thr,
-                            const int &compression_level, const bool use_crlf,
-                            const bool fasta_mode,
-                            const bool quality_header_has_id = false);
+                            const int &compression_level, bool use_crlf,
+                            bool fasta_mode,
+                            bool quality_header_has_id = false);
 
 // ID stream helpers (using libbsc).
-std::vector<char> compress_id_block_bytes(std::string *id_array,
-                                          const uint32_t &num_ids,
-                                          bool pack_only = false);
+auto compress_id_block_bytes(std::string *id_array, const uint32_t &num_ids,
+                             bool pack_only = false) -> std::vector<char>;
 // Guards against stale call sites still passing the removed compression_level
 // argument: an int third argument would otherwise silently convert to
 // pack_only instead of failing to compile.
-std::vector<char> compress_id_block_bytes(std::string *id_array,
-                                          const uint32_t &num_ids, int,
-                                          bool pack_only = false) = delete;
+auto compress_id_block_bytes(std::string *id_array, const uint32_t &num_ids,
+                             int, bool pack_only = false)
+    -> std::vector<char> = delete;
 
 void decompress_id_block_bytes(std::string_view input_bytes,
                                std::string_view input_label,
@@ -120,9 +126,10 @@ void decompress_id_block_bytes(std::string_view input_bytes,
                                bool pack_only = false);
 
 // Quality helpers.
-std::vector<char> bsc_str_array_compress_bytes(std::string *string_array,
-                                               uint32_t num_strings,
-                                               uint32_t const *string_lengths);
+auto bsc_str_array_compress_bytes(std::string *string_array,
+                                  uint32_t num_strings,
+                                  uint32_t const *string_lengths)
+    -> std::vector<char>;
 
 void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
                       const char *quantization_table);
@@ -130,15 +137,15 @@ void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
 // Callers must provide a 256-entry table; high bytes map to the top bin.
 void generate_illumina_binning_table(char *illumina_binning_table);
 
-void generate_binary_binning_table(char *binary_binning_table,
-                                   const unsigned int thr,
-                                   const unsigned int high,
-                                   const unsigned int low);
+void generate_binary_binning_table(char *binary_binning_table, unsigned int thr,
+                                   unsigned int high, unsigned int low);
 
 // Reliability helpers.
-std::vector<char> bsc_compress_bytes(const std::vector<char> &input_bytes);
+auto bsc_compress_bytes(const std::vector<char> &input_bytes)
+    -> std::vector<char>;
 
-std::vector<char> bsc_decompress_bytes(const std::vector<char> &input_bytes);
+auto bsc_decompress_bytes(const std::vector<char> &input_bytes)
+    -> std::vector<char>;
 
 void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
                                          std::string_view input_label,

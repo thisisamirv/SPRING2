@@ -123,6 +123,13 @@ def build_cppcheck_command(cppcheck_bin: str, targets: list[pathlib.Path]) -> li
     command.extend(f"--suppress={suppression}" for suppression in SUPPRESSIONS)
     for include_dir in INCLUDE_DIRS:
         command.extend(["-I", str(include_dir)])
+    for target in targets:
+        if target.is_dir():
+            command.extend(
+                f"-i{directory}"
+                for directory in sorted(target.rglob("CMakeFiles"))
+                if directory.is_dir()
+            )
     command.extend(str(target) for target in targets)
     return command
 

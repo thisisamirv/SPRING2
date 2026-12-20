@@ -6,9 +6,9 @@
 #include <array>
 #include <atomic>
 #include <cctype>
-#include <cerrno>
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -49,6 +49,7 @@
 #include <winnls.h>
 #include <winnt.h>
 #else
+#include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
 #include <spawn.h>
@@ -101,11 +102,11 @@ auto get_env(const char *name) -> std::string {
   return *value;
 }
 
-auto smoke_process_id() -> unsigned long long {
+auto smoke_process_id() -> uint64_t {
 #ifdef _WIN32
-  return static_cast<unsigned long long>(GetCurrentProcessId());
+  return static_cast<uint64_t>(GetCurrentProcessId());
 #else
-  return static_cast<unsigned long long>(getpid());
+  return static_cast<uint64_t>(getpid());
 #endif
 }
 
@@ -367,8 +368,9 @@ auto run_process_windows(const std::vector<std::string> &command_args,
 
   std::wstring command_line = quote_windows_command_arg_wide(exe_wide);
   for (std::size_t index = 1; index < command_args.size(); ++index) {
-    const std::wstring arg_wide = utf8_to_wide(command_args[index]);
-    if (arg_wide.empty() && !command_args[index].empty()) {
+    const auto &arg = command_args.at(index);
+    const std::wstring arg_wide = utf8_to_wide(arg);
+    if (arg_wide.empty() && !arg.empty()) {
       return -1;
     }
     command_line.push_back(L' ');

@@ -6,19 +6,20 @@
 
 #include "read_reordering.h"
 #include "stream_reordering.h"
+#include <cstddef>
 
 namespace spring {
 
 struct compression_params;
 
 // Testable helper: round encoded bits/read up to the next dispatch step.
-[[nodiscard]] size_t rounded_bitset_size(size_t encoded_bits_per_read);
+[[nodiscard]] auto rounded_bitset_size(size_t encoded_bits_per_read) -> size_t;
 
-reorder_encoder_artifact call_reorder(reorder_input_artifact artifact,
-                                      const compression_params &cp);
+auto call_reorder(reorder_input_artifact artifact, const compression_params &cp)
+    -> reorder_encoder_artifact;
 
-reordered_stream_artifact call_encoder(const reorder_encoder_artifact &artifact,
-                                       compression_params &cp);
+auto call_encoder(const reorder_encoder_artifact &artifact,
+                  compression_params &cp) -> reordered_stream_artifact;
 
 } // namespace spring
 
