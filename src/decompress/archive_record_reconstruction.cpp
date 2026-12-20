@@ -8,6 +8,7 @@
 #include "assay_sc_atac.h"
 #include "assay_sc_rna.h"
 #include "bounded_access.h"
+#include "common/test_failure_injection.h"
 #include "decompress_archive_io.h"
 #include "dna_utils.h"
 #include "io_utils.h"
@@ -187,6 +188,9 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
       spring::at(use_crlf_, static_cast<size_t>(stream_index)), fasta_mode,
       spring::at(quality_header_has_id_, static_cast<size_t>(stream_index)),
       layout);
+  if (spring::test_hooks::failure_requested("decompression-write")) {
+    output_stream.setstate(std::ios::badbit);
+  }
   output_stream.flush();
   if (!output_stream || output_stream.bad()) {
     throw std::runtime_error("Failed to write decompressed output for stream " +

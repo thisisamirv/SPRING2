@@ -7,6 +7,7 @@
 #include "io_utils.h"
 #include "progress.h"
 #include "tar_utils.h"
+#include "test_failure_injection.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -421,6 +422,16 @@ void write_archive_member_file(const std::filesystem::path &root_dir,
   }
 
   if (!contents.empty()) {
+    if (spring::test_hooks::failure_requested("compression-stage-write")) {
+      const auto partial_size = contents.size() / 2;
+      if (partial_size > 0) {
+        const std::string partial_contents(contents.substr(0, partial_size));
+        output.write(partial_contents.data(),
+                     static_cast<std::streamsize>(partial_contents.size()));
+        output.flush();
+      }
+      throw std::runtime_error("Injected compression workspace write failure.");
+    }
     output.write(contents.data(),
                  static_cast<std::streamsize>(contents.size()));
     if (!output) {

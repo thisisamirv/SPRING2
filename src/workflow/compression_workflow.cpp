@@ -8,6 +8,7 @@
 #include "assay_sc_bisulfite.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "common/test_failure_injection.h"
 #include "compression_dispatch.h"
 #include "fs_utils.h"
 #include "input_preparation.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -970,14 +972,29 @@ void remove_standard_work_dir(
 
   try {
     std::error_code cleanup_ec;
-    std::filesystem::remove_all(standard_work_dir, cleanup_ec);
+    if (std::filesystem::exists(standard_work_dir) &&
+        spring::test_hooks::failure_requested("compression-workdir-cleanup")) {
+      cleanup_ec = std::make_error_code(std::errc::permission_denied);
+    } else {
+      std::filesystem::remove_all(standard_work_dir, cleanup_ec);
+    }
     if (cleanup_ec) {
       Logger::log_warning("Failed to remove work directory '" +
                           standard_work_dir.string() +
                           "': " + cleanup_ec.message());
+      cleanup_ec.clear();
+      std::filesystem::remove_all(standard_work_dir, cleanup_ec);
+      if (cleanup_ec) {
+        Logger::log_warning("Retry failed to remove work directory '" +
+                            standard_work_dir.string() +
+                            "': " + cleanup_ec.message());
+      }
     }
   } catch (const std::exception &cleanup_error) {
-    (void)cleanup_error;
+    static_cast<void>(cleanup_error);
+    static_cast<void>(std::fputs(
+        "Warning: failed to remove work directory after an exception.\n",
+        stderr));
   }
 }
 

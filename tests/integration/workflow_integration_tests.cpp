@@ -34,6 +34,7 @@ using integration_test_support::q;
 using integration_test_support::read_file_binary;
 using integration_test_support::read_gzip_file_binary;
 using integration_test_support::run_spring;
+using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
 using integration_test_support::write_fastq_record;
@@ -252,6 +253,40 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
             "working memory and available memory.") != std::string::npos);
   CHECK_FALSE(fs::exists(disk_archive + ".work-tmp"));
 
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE(
+    "Disk-backed compression survives workspace write and cleanup failures") {
+  const std::string test_dir = "compression_workspace_failure_test_tmp";
+  const std::string input_fastq = sample_asset_path("test_1.fastq");
+  const std::string archive = test_dir + "/output.sp";
+  const std::string log = test_dir + "/compression.log";
+  REQUIRE(fs::exists(input_fastq));
+  fs::create_directories(test_dir);
+  {
+    std::ofstream existing_archive(archive, std::ios::binary);
+    existing_archive << "existing archive sentinel";
+  }
+
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
+                                   " -o " + q(archive) + " -t 1 -m 0.00001 > " +
+                                   q(log) + " 2>&1";
+  {
+    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
+                                     "compression-stage-write");
+    CHECK(system_status(compress_cmd) != 0);
+  }
+  CHECK(read_file_binary(archive) == "existing archive sentinel");
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
+
+  {
+    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
+                                     "compression-workdir-cleanup");
+    CHECK(system_status(compress_cmd) == 0);
+  }
+  CHECK(fs::file_size(archive) > 0);
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
   fs::remove_all(test_dir);
 }
 

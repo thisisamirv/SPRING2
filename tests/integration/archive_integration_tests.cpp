@@ -41,6 +41,7 @@ using integration_test_support::read_manifest_value;
 using integration_test_support::replace_exact_in_file;
 using integration_test_support::run_spring;
 using integration_test_support::ScopedCurrentPath;
+using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
 using spring::decompress;
@@ -102,6 +103,13 @@ void check_successful_replacement(const std::string &archive,
                     "replacement R2");
   for (const auto &entry :
        fs::directory_iterator(fs::path(out1).parent_path())) {
+    CHECK_FALSE(
+        entry.path().filename().string().starts_with(".spring2-output-"));
+  }
+}
+
+void check_no_output_staging_dirs(const std::string &directory) {
+  for (const auto &entry : fs::directory_iterator(directory)) {
     CHECK_FALSE(
         entry.path().filename().string().starts_with(".spring2-output-"));
   }
@@ -192,6 +200,25 @@ TEST_CASE("Failed decompression preserves existing output files") {
   CHECK_THROWS_AS(decompress({corrupted}, {out1, out2}, 1), std::runtime_error);
   CHECK(read_file_binary(out1) == "first sentinel");
   CHECK(read_file_binary(out2) == "second sentinel");
+  check_no_output_staging_dirs(test_dir);
+
+  {
+    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
+                                     "decompression-write");
+    CHECK_THROWS_AS(decompress({archive}, {out1, out2}, 1), std::runtime_error);
+  }
+  CHECK(read_file_binary(out1) == "first sentinel");
+  CHECK(read_file_binary(out2) == "second sentinel");
+  check_no_output_staging_dirs(test_dir);
+
+  {
+    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
+                                     "decompression-install-2");
+    CHECK_THROWS_AS(decompress({archive}, {out1, out2}, 1), std::runtime_error);
+  }
+  CHECK(read_file_binary(out1) == "first sentinel");
+  CHECK(read_file_binary(out2) == "second sentinel");
+  check_no_output_staging_dirs(test_dir);
 
   fs::remove(out1);
   fs::remove(out2);

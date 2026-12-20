@@ -15,6 +15,11 @@ if(NOT SPRING_BUILD_TESTS)
 endif()
 
 enable_testing()
+target_compile_definitions(
+    spring_core
+    PRIVATE SPRING_ENABLE_TEST_FAILURE_INJECTION
+)
+
 set(unit_test_sources
     tests/unit/unit_tests.cpp
     tests/unit/assay_unit_tests.cpp

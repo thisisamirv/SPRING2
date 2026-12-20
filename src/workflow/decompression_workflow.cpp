@@ -5,6 +5,7 @@
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "common/test_failure_injection.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
 #include "params.h"
@@ -116,11 +117,20 @@ public:
   void commit() {
     namespace fs = std::filesystem;
     try {
+      std::size_t install_index = 0;
       for (auto &entry : entries_) {
+        ++install_index;
         if (fs::exists(entry.target)) {
           fs::permissions(entry.staged, fs::status(entry.target).permissions());
           fs::rename(entry.target, entry.backup);
           entry.backed_up = true;
+        }
+        const std::string failpoint =
+            "decompression-install-" + std::to_string(install_index);
+        if (spring::test_hooks::failure_requested(failpoint)) {
+          throw fs::filesystem_error(
+              "Injected decompression output rename failure", entry.staged,
+              entry.target, std::make_error_code(std::errc::permission_denied));
         }
         fs::rename(entry.staged, entry.target);
         entry.installed = true;
