@@ -56,13 +56,13 @@ set(include_dir ${CMAKE_SOURCE_DIR}/src)
 # Toolchain miscompilation workarounds
 # =============================================================================
 
-# Keep the existing ClangCL workaround for other non-ARM64 architectures.
+# Keep the legacy /Od fallback only for 32-bit ARM ClangCL. Optimized x86/x64
+# builds are covered by CI; these are the Windows MSVC-ABI ARM architecture IDs.
 if(
     WIN32
     AND SPRING_MSVC_FRONTEND
     AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
-    AND NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(X86|x64)$"
-    AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
+    AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARMV4I|ARMV5I|ARMV7)$"
 )
     get_filename_component(
         _spring_compiler_name_we
@@ -96,10 +96,7 @@ if(
                 "${CMAKE_CXX_FLAGS_${cfg}}"
             )
         endforeach()
-        message(
-            NOTICE
-            "Using /Od (no optimization) globally for this ClangCL architecture to avoid access violations"
-        )
+        message(NOTICE "Using legacy /Od fallback for 32-bit ARM ClangCL")
     endif()
 endif()
 
