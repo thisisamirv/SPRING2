@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import ctypes
+import hashlib
 import json
 import os
 import pathlib
@@ -15,7 +16,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -25,6 +25,7 @@ BUILD_DIR = DEFAULT_BUILD_DIR  # Will be updated by parse_args
 BUILD_COMPILE_COMMANDS = BUILD_DIR / "compile_commands.json"  # Will be updated
 WORKSPACE_COMPILE_COMMANDS = ROOT_DIR / "out" / "clangd" / "compile_commands.json"
 DEFAULT_CPP_ROOTS = (ROOT_DIR / "src", ROOT_DIR / "vendor")
+CACHE_FORMAT_VERSION = "1"
 STANDALONE_C_HEADERS = frozenset(
     ROOT_DIR / "vendor" / "scripts" / name for name in ("libbsc.h", "xxhash.h")
 )
@@ -83,6 +84,17 @@ class CommandResult:
     label: str
     exit_code: int
     output: list[str]
+    cached: bool = False
+
+
+@dataclass
+class LintJob:
+    """One lint command; cacheable jobs are clang-tidy runs with a stable key."""
+
+    label: str
+    command: list[str]
+    cacheable: bool = False
+    cache_salt: str = ""
 
 
 def print_error(message: str) -> None:
@@ -447,11 +459,11 @@ def sanitize_compile_commands(
     return target_db
 
 
-def load_compile_commands_file_set(compile_db_path: pathlib.Path) -> set[str]:
-    """Load the normalized file set referenced by a compilation database."""
+def load_compile_commands_entries(compile_db_path: pathlib.Path) -> dict[str, str]:
+    """Map each normalized compilation-database file to its entries' fingerprint."""
 
     entries = json.loads(compile_db_path.read_text(encoding="utf-8"))
-    normalized_entries: set[str] = set()
+    fingerprints: dict[str, list[str]] = {}
     for entry in entries:
         entry_file = entry.get("file", "")
         if not entry_file:
@@ -460,8 +472,10 @@ def load_compile_commands_file_set(compile_db_path: pathlib.Path) -> set[str]:
         candidate_path = pathlib.Path(entry_file)
         if not candidate_path.is_absolute() and entry_dir:
             candidate_path = pathlib.Path(entry_dir) / candidate_path
-        normalized_entries.add(normalize_compile_db_path(candidate_path))
-    return normalized_entries
+        fingerprints.setdefault(normalize_compile_db_path(candidate_path), []).append(
+            json.dumps(entry, sort_keys=True)
+        )
+    return {path: "\n".join(values) for path, values in fingerprints.items()}
 
 
 def _is_compiler_resource_include(include_dir: str) -> bool:
@@ -789,6 +803,180 @@ def run_command(command: list[str], label: str) -> CommandResult:
     )
 
 
+def parse_dependency_file(text: str) -> list[pathlib.Path]:
+    """Parse the Makefile-style dependency list emitted by the preprocessor."""
+
+    tokens: list[str] = []
+    token: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        following = text[index + 1] if index + 1 < len(text) else ""
+        if char == "\\" and following == " ":
+            token.append(" ")
+            index += 2
+        elif char == "\\" and following in ("\n", "\r"):
+            # Line continuation: ends the current token like whitespace.
+            if token:
+                tokens.append("".join(token))
+                token = []
+            index += 3 if text.startswith("\r\n", index + 1) else 2
+        elif char == "$" and following == "$":
+            token.append("$")
+            index += 2
+        elif char.isspace():
+            if token:
+                tokens.append("".join(token))
+                token = []
+            index += 1
+        else:
+            token.append(char)
+            index += 1
+    if token:
+        tokens.append("".join(token))
+    # The first token is the make target; everything after it is a dependency.
+    return [pathlib.Path(dependency) for dependency in tokens[1:]]
+
+
+def hash_file(path: pathlib.Path) -> str:
+    """Return the SHA-256 digest of a file."""
+
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class LintCache:
+    """Skip clang-tidy jobs whose command and every file they read are unchanged.
+
+    Only clean runs are stored, so any diagnostic is always reproduced.
+    """
+
+    def __init__(self, directory: pathlib.Path, fingerprint: str) -> None:
+        self.directory = directory
+        self.fingerprint = fingerprint
+        directory.mkdir(parents=True, exist_ok=True)
+
+    def key_for(self, job: LintJob) -> str:
+        """Derive the cache key from the tool fingerprint, compile entry, and command."""
+
+        digest = hashlib.sha256()
+        for part in (
+            CACHE_FORMAT_VERSION,
+            self.fingerprint,
+            job.cache_salt,
+            *job.command,
+        ):
+            digest.update(part.encode("utf-8", errors="surrogateescape"))
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    def dependency_path(self, key: str) -> pathlib.Path:
+        """Return the scratch path where the preprocessor reports a job's inputs."""
+
+        return self.directory / f"{key}.d"
+
+    def _entry_path(self, key: str) -> pathlib.Path:
+        return self.directory / f"{key}.json"
+
+    def _write_entry(self, key: str, entry: dict) -> None:
+        temporary = self.directory / f"{key}.{os.getpid()}.tmp"
+        temporary.write_text(json.dumps(entry), encoding="utf-8")
+        temporary.replace(self._entry_path(key))
+
+    def is_fresh(self, key: str) -> bool:
+        """Return whether a stored clean result still matches every input file."""
+
+        try:
+            entry = json.loads(self._entry_path(key).read_text(encoding="utf-8"))
+            records = entry["dependencies"]
+            if not records:
+                return False
+            refreshed = False
+            for record in records:
+                stat = pathlib.Path(record["path"]).stat()
+                if (
+                    stat.st_size == record["size"]
+                    and stat.st_mtime_ns == record["mtime_ns"]
+                ):
+                    continue
+                if hash_file(pathlib.Path(record["path"])) != record["sha256"]:
+                    return False
+                record["size"] = stat.st_size
+                record["mtime_ns"] = stat.st_mtime_ns
+                refreshed = True
+            if refreshed:
+                self._write_entry(key, entry)
+            return True
+        except (OSError, KeyError, TypeError, ValueError):
+            return False
+
+    def record(self, key: str) -> None:
+        """Store a clean result using the dependency file written by the job."""
+
+        try:
+            dependencies = parse_dependency_file(
+                self.dependency_path(key).read_text(encoding="utf-8", errors="replace")
+            )
+            records = []
+            for dependency in dependencies:
+                stat = dependency.stat()
+                records.append(
+                    {
+                        "path": str(dependency),
+                        "size": stat.st_size,
+                        "mtime_ns": stat.st_mtime_ns,
+                        "sha256": hash_file(dependency),
+                    }
+                )
+            if records:
+                self._write_entry(key, {"dependencies": records})
+        except OSError:
+            # An unreadable dependency list simply leaves the job uncached.
+            pass
+
+
+def dependency_tracking_args(dependency_file: pathlib.Path) -> list[str]:
+    """Ask clang-tidy's frontend to list every file read, including system headers."""
+
+    # -Wp,-MD supplies the dependency target name that -dependency-file requires;
+    # the explicit frontend path then overrides its default output location.
+    return [
+        "--extra-arg=-Wp,-MD,spring-tidy.d",
+        "--extra-arg=-Xclang",
+        "--extra-arg=-dependency-file",
+        "--extra-arg=-Xclang",
+        f"--extra-arg={dependency_file}",
+    ]
+
+
+def run_job(job: LintJob, cache: LintCache | None) -> CommandResult:
+    """Run one lint job, reusing a clean cached result when inputs are unchanged."""
+
+    if cache is None or not job.cacheable:
+        return run_command(job.command, job.label)
+
+    key = cache.key_for(job)
+    if cache.is_fresh(key):
+        return CommandResult(label=job.label, exit_code=0, output=[], cached=True)
+
+    dependency_file = cache.dependency_path(key)
+    command = [
+        job.command[0],
+        *dependency_tracking_args(dependency_file),
+        *job.command[1:],
+    ]
+    try:
+        result = run_command(command, job.label)
+        if result.exit_code == 0 and not result.output:
+            cache.record(key)
+    finally:
+        dependency_file.unlink(missing_ok=True)
+    return result
+
+
 def format_progress(processed_count: int, total_count: int) -> str:
     """Return a compact cppcheck-style progress line."""
 
@@ -796,51 +984,61 @@ def format_progress(processed_count: int, total_count: int) -> str:
     return f"{processed_count}/{total_count} files checked {percent_done}% done"
 
 
-def run_parallel_jobs(work_items: list[tuple[str, list[str]]], job_count: int) -> int:
-    """Run lint jobs in batches and report compact progress."""
+def run_parallel_jobs(
+    jobs: list[LintJob], job_count: int, cache: LintCache | None = None
+) -> int:
+    """Run all lint jobs through one worker pool and report compact progress."""
 
-    overall_status = 0
-    if not work_items:
-        return overall_status
+    if not jobs:
+        return 0
 
-    total_count = len(work_items)
+    total_count = len(jobs)
     processed_count = 0
+    cached_count = 0
+    overall_status = 0
 
-    if job_count < 2 or len(work_items) < 2:
-        for label, command in work_items:
-            result = run_command(command, label)
-            processed_count += 1
-            print(format_progress(processed_count, total_count))
-            if result.output:
-                print(f"Diagnostics for {result.label}:")
-                for line in result.output:
-                    print(line)
-            if result.exit_code != 0:
-                overall_status = 1
-        return overall_status
+    def report(result: CommandResult) -> None:
+        nonlocal processed_count, cached_count, overall_status
+        processed_count += 1
+        cached_count += result.cached
+        print(format_progress(processed_count, total_count))
+        if result.output:
+            print(f"Diagnostics for {result.label}:")
+            for line in result.output:
+                print(line)
+        if result.exit_code != 0:
+            overall_status = 1
 
-    print_lock = threading.Lock()
+    if job_count < 2 or total_count < 2:
+        for job in jobs:
+            report(run_job(job, cache))
+    else:
+        # A single pool keeps every worker busy until the queue drains, so one
+        # slow file never idles the others.
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=min(job_count, total_count)
+        ) as executor:
+            futures = [executor.submit(run_job, job, cache) for job in jobs]
+            for future in concurrent.futures.as_completed(futures):
+                report(future.result())
 
-    for start_index in range(0, len(work_items), job_count):
-        batch = work_items[start_index : start_index + job_count]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as executor:
-            futures = [
-                executor.submit(run_command, command, label) for label, command in batch
-            ]
-            results = [future.result() for future in futures]
-
-        with print_lock:
-            for result in results:
-                processed_count += 1
-                print(format_progress(processed_count, total_count))
-                if result.output:
-                    print(f"Diagnostics for {result.label}:")
-                    for line in result.output:
-                        print(line)
-                if result.exit_code != 0:
-                    overall_status = 1
-
+    if cache is not None:
+        print(f"Reused unchanged clean results for {cached_count}/{total_count} files.")
     return overall_status
+
+
+def tool_fingerprint(clang_tidy_bin: str) -> str:
+    """Identify the clang-tidy build and project options that affect results."""
+
+    version = subprocess.run(
+        [clang_tidy_bin, "--version"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    config = ROOT_DIR / ".clang-tidy"
+    config_text = config.read_text(encoding="utf-8") if config.is_file() else ""
+    return f"{version}\0{config_text}"
 
 
 def parse_args() -> argparse.Namespace:
@@ -859,6 +1057,11 @@ def parse_args() -> argparse.Namespace:
         "--header-language",
         choices=("c", "c++"),
         help="Override the language for standalone headers (otherwise infer paired C sources).",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Run every clang-tidy job instead of reusing unchanged clean results.",
     )
     parser.add_argument(
         "targets",
@@ -899,6 +1102,7 @@ def main() -> int:
 
     compile_db_files: list[pathlib.Path] = []
     standalone_files: list[pathlib.Path] = []
+    compile_db_fingerprints: dict[str, str] = {}
     tidy_db_dir = BUILD_DIR
 
     if cpp_files:
@@ -907,12 +1111,10 @@ def main() -> int:
         tidy_compile_commands = sanitize_compile_commands(
             compile_commands_path, tidy_db_dir / "compile_commands.json"
         )
-        compile_commands_file_set = load_compile_commands_file_set(
-            tidy_compile_commands
-        )
+        compile_db_fingerprints = load_compile_commands_entries(tidy_compile_commands)
 
         for file_path in cpp_files:
-            if normalize_compile_db_path(file_path) in compile_commands_file_set:
+            if normalize_compile_db_path(file_path) in compile_db_fingerprints:
                 compile_db_files.append(file_path)
             else:
                 standalone_files.append(file_path)
@@ -926,35 +1128,40 @@ def main() -> int:
                 file=sys.stderr,
             )
 
-    compile_db_work: list[tuple[str, list[str]]] = []
+    # Translation units go first because they are the most expensive; headers and
+    # Python syntax checks then fill any idle workers from the same queue.
+    jobs: list[LintJob] = []
     for file_path in compile_db_files:
         file_clang_tidy_args = clang_tidy_args_for_file(
             clang_tidy_common_args, file_path, vendor_tidy_exclusions
         )
-        compile_db_work.append(
-            (
-                f"Running clang-tidy on compile-db file {file_path}.",
-                [
+        jobs.append(
+            LintJob(
+                label=f"Running clang-tidy on compile-db file {file_path}.",
+                command=[
                     clang_tidy_bin,
                     *file_clang_tidy_args,
                     "-p",
                     str(tidy_db_dir),
                     str(file_path),
                 ],
+                cacheable=True,
+                cache_salt=compile_db_fingerprints[
+                    normalize_compile_db_path(file_path)
+                ],
             )
         )
 
-    standalone_work: list[tuple[str, list[str]]] = []
     for file_path in standalone_files:
         file_clang_tidy_args = clang_tidy_args_for_file(
             clang_tidy_common_args, file_path, vendor_tidy_exclusions
         )
         include_args = [f"-I{include_dir}" for include_dir in EXTRA_INCLUDES]
         driver_args = standalone_driver_args(file_path, args.header_language)
-        standalone_work.append(
-            (
-                f"Running clang-tidy on standalone file {file_path}.",
-                [
+        jobs.append(
+            LintJob(
+                label=f"Running clang-tidy on standalone file {file_path}.",
+                command=[
                     clang_tidy_bin,
                     *file_clang_tidy_args,
                     str(file_path),
@@ -963,22 +1170,22 @@ def main() -> int:
                     *include_args,
                     f"-I{file_path.parent}",
                 ],
+                cacheable=True,
             )
         )
 
-    python_work = [
-        (
-            f"Checking Python syntax in {file_path}.",
-            [python_bin, "-m", "py_compile", str(file_path)],
+    jobs.extend(
+        LintJob(
+            label=f"Checking Python syntax in {file_path}.",
+            command=[python_bin, "-m", "py_compile", str(file_path)],
         )
         for file_path in python_files
-    ]
+    )
 
-    status = 0
-    status |= run_parallel_jobs(compile_db_work, lint_jobs)
-    status |= run_parallel_jobs(standalone_work, lint_jobs)
-    status |= run_parallel_jobs(python_work, lint_jobs)
-    return status
+    cache = None
+    if not args.no_cache:
+        cache = LintCache(BUILD_DIR / "tidy_cache", tool_fingerprint(clang_tidy_bin))
+    return run_parallel_jobs(jobs, lint_jobs, cache)
 
 
 if __name__ == "__main__":
