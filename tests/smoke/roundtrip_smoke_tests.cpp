@@ -1,6 +1,8 @@
 // Merged smoke round-trip tests.
 #include "smoke_test_support.h"
 
+#include <filesystem>
+
 // --- from basic_roundtrip_smoke_tests.cpp ---
 
 using smoke_test_support::asset_path;
@@ -25,6 +27,18 @@ TEST_CASE("Smoke fastq round-trip") {
   });
   run_spring({"-d", "-i", archive, "-o", output});
   expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+}
+
+TEST_CASE("Smoke subprocess preserves paths with spaces and shell characters") {
+  const SmokeWorkspace workspace("argv_special_paths");
+  const auto input = workspace.path("input with spaces ' & shell.fastq");
+  const auto archive = workspace.path("archive with spaces ' & shell.sp");
+  const auto output = workspace.path("output with spaces ' & shell.fastq");
+
+  std::filesystem::copy_file(asset_path("test_1.fastq"), input);
+  run_spring({"-c", "--R1", input, "-o", archive});
+  run_spring({"-d", "-i", archive, "-o", output});
+  expect_text_match({.actual = output, .expected = input});
 }
 
 TEST_CASE("Smoke fasta round-trip") {

@@ -6,11 +6,14 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <climits>
 #include <cstddef>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <ios>
 #include <iterator>
 #include <optional>
@@ -47,8 +50,15 @@
 #include <winnt.h>
 #else
 #include <cstdlib>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+extern "C" {
+extern char **environ;
+}
 #endif
 
 namespace smoke_test_support {
@@ -158,21 +168,6 @@ auto preview_binary_path() -> fs::path {
   return path;
 }
 
-#ifndef _WIN32
-std::string quote_shell_arg(const std::string &value) {
-  std::string quoted = "'";
-  for (const char ch : value) {
-    if (ch == '\'') {
-      quoted += "'\\''";
-      continue;
-    }
-    quoted.push_back(ch);
-  }
-  quoted.push_back('\'');
-  return quoted;
-}
-#endif
-
 auto split_simple_args(const std::string &value) -> std::vector<std::string> {
   std::istringstream stream(value);
   std::vector<std::string> tokens;
@@ -220,30 +215,20 @@ auto prepare_command_args(std::vector<std::string> args)
   return args;
 }
 
-auto build_command_string(const fs::path &executable,
-                          const std::vector<std::string> &args,
+auto build_command_string(const std::vector<std::string> &command_args,
                           const fs::path *capture_path) -> std::string {
-#ifdef _WIN32
-  const auto quote_for_log = [](const std::string &value) {
-    return std::string("\"") + value + '"';
-  };
-#else
-  const auto quote_for_log = [](const std::string &value) {
-    return quote_shell_arg(value);
-  };
-#endif
-
   std::ostringstream command;
-  const std::string wrapper = get_env("SPRING_BIN_WRAPPER");
-  if (!wrapper.empty()) {
-    command << wrapper << ' ';
-  }
-  command << quote_for_log(executable.string());
-  for (const std::string &arg : args) {
-    command << ' ' << quote_for_log(arg);
+  bool first = true;
+  for (const std::string &arg : command_args) {
+    if (!first) {
+      command << ' ';
+    }
+    command << std::quoted(arg);
+    first = false;
   }
   if (capture_path != nullptr) {
-    command << " > " << quote_for_log(capture_path->string()) << " 2>&1";
+    command << " [stdout/stderr captured at "
+            << std::quoted(capture_path->string()) << ']';
   }
   return command.str();
 }
@@ -269,7 +254,7 @@ auto utf8_to_wide(const std::string &value) -> std::wstring {
 }
 
 auto quote_windows_command_arg_wide(const std::wstring &value) -> std::wstring {
-  if (value.find_first_of(L" \t\"") == std::wstring::npos) {
+  if (!value.empty() && value.find_first_of(L" \t\"") == std::wstring::npos) {
     return value;
   }
 
@@ -367,20 +352,23 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   return static_cast<int>(exit_code);
 }
 
-auto run_process_windows(const fs::path &executable,
-                         const std::vector<std::string> &args,
+auto run_process_windows(const std::vector<std::string> &command_args,
                          const fs::path *capture_path) -> int {
+  if (command_args.empty()) {
+    return -1;
+  }
+
   // spring2 embeds a UTF-8 activeCodePage manifest; launch with wide APIs so
   // non-ASCII build/asset/temp paths survive into the child argv.
-  const std::wstring exe_wide = utf8_to_wide(executable.string());
-  if (exe_wide.empty() && !executable.empty()) {
+  const std::wstring exe_wide = utf8_to_wide(command_args.front());
+  if (exe_wide.empty()) {
     return -1;
   }
 
   std::wstring command_line = quote_windows_command_arg_wide(exe_wide);
-  for (const std::string &arg : args) {
-    const std::wstring arg_wide = utf8_to_wide(arg);
-    if (arg_wide.empty() && !arg.empty()) {
+  for (std::size_t index = 1; index < command_args.size(); ++index) {
+    const std::wstring arg_wide = utf8_to_wide(command_args[index]);
+    if (arg_wide.empty() && !command_args[index].empty()) {
       return -1;
     }
     command_line.push_back(L' ');
@@ -392,26 +380,75 @@ auto run_process_windows(const fs::path &executable,
       capture_path);
 }
 
-auto run_shell_command_windows(const std::string &command) -> int {
-  const std::string comspec = get_env("ComSpec");
-  const std::string shell_utf8 =
-      comspec.empty() ? std::string("cmd.exe") : comspec;
-  const std::wstring shell = utf8_to_wide(shell_utf8);
-  const std::wstring command_wide = utf8_to_wide(command);
-  if (shell.empty() || (command_wide.empty() && !command.empty())) {
-    return -1;
-  }
-
-  std::wstring command_line = quote_windows_command_arg_wide(shell);
-  command_line.append(L" /c ");
-  command_line.append(command_wide);
-  return launch_windows_process(
-      {.application = shell, .command_line = std::move(command_line)}, nullptr);
-}
-
 void set_env_var(const char *name, const char *value) {
   // Win32 environment block, matching GetEnvironmentVariableA in lookup_env.
   SetEnvironmentVariableA(name, value);
+}
+#else
+auto run_process_posix(const std::vector<std::string> &command_args,
+                       const fs::path *capture_path, std::string &launch_error)
+    -> int {
+  if (command_args.empty()) {
+    launch_error = "Cannot launch an empty command.";
+    return -1;
+  }
+
+  std::vector<char *> argv;
+  argv.reserve(command_args.size() + 1);
+  for (const std::string &arg : command_args) {
+    argv.push_back(const_cast<char *>(arg.c_str()));
+  }
+  argv.push_back(nullptr);
+
+  posix_spawn_file_actions_t file_actions{};
+  posix_spawn_file_actions_t *file_actions_ptr = nullptr;
+  if (capture_path != nullptr) {
+    int action_error = posix_spawn_file_actions_init(&file_actions);
+    if (action_error != 0) {
+      launch_error =
+          std::string("Unable to initialize process file actions: ") +
+          std::strerror(action_error);
+      return 126 << 8;
+    }
+    action_error = posix_spawn_file_actions_addopen(
+        &file_actions, STDOUT_FILENO, capture_path->c_str(),
+        O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (action_error == 0) {
+      action_error = posix_spawn_file_actions_adddup2(
+          &file_actions, STDOUT_FILENO, STDERR_FILENO);
+    }
+    if (action_error != 0) {
+      posix_spawn_file_actions_destroy(&file_actions);
+      launch_error = std::string("Unable to configure process output: ") +
+                     std::strerror(action_error);
+      return 126 << 8;
+    }
+    file_actions_ptr = &file_actions;
+  }
+
+  pid_t process_id = 0;
+  const int spawn_error =
+      posix_spawnp(&process_id, argv.front(), file_actions_ptr, nullptr,
+                   argv.data(), environ);
+  if (file_actions_ptr != nullptr) {
+    posix_spawn_file_actions_destroy(&file_actions);
+  }
+  if (spawn_error != 0) {
+    launch_error =
+        std::string("Unable to start process: ") + std::strerror(spawn_error);
+    return (spawn_error == ENOENT ? 127 : 126) << 8;
+  }
+
+  int status = 0;
+  while (waitpid(process_id, &status, 0) < 0) {
+    if (errno == EINTR) {
+      continue;
+    }
+    launch_error =
+        std::string("Unable to wait for process: ") + std::strerror(errno);
+    return -1;
+  }
+  return status;
 }
 #endif
 
@@ -452,17 +489,18 @@ auto run_command_result(const fs::path &executable,
     capture_path = &own_capture_path;
   }
 
+  std::vector<std::string> command_args =
+      split_simple_args(get_env("SPRING_BIN_WRAPPER"));
+  command_args.push_back(executable.string());
+  command_args.insert(command_args.end(), args.begin(), args.end());
+
   CommandRunResult result;
-  result.command = build_command_string(executable, args, capture_path);
+  result.command = build_command_string(command_args, capture_path);
   int status = 0;
 #ifdef _WIN32
-  if (get_env("SPRING_BIN_WRAPPER").empty()) {
-    status = run_process_windows(executable, args, capture_path);
-  } else {
-    status = run_shell_command_windows(result.command);
-  }
+  status = run_process_windows(command_args, capture_path);
 #else
-  status = std::system(result.command.c_str());
+  status = run_process_posix(command_args, capture_path, result.captured);
 #endif
 
   if (using_own_capture) {
