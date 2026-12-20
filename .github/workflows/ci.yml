@@ -924,6 +924,64 @@ jobs:
           rm -rf "$TMP"
           echo "All round-trip tests passed."
 
+  fuzz:
+    name: Parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-rt-dev python3 python3-pip python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
+          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+          chmod +x tools/host/ninja/linux/ninja tools/host/nasm/linux/nasm
+
+      - name: Build fuzzers
+        run: |
+          cmake -S . -B out/build-fuzz -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSPRING_BUILD_FUZZERS=ON \
+            -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_FAST_LINKER=OFF
+          cmake --build out/build-fuzz --parallel 2 --target fuzz-fastq fuzz-tar
+
+      - name: Run seeded fuzz campaigns
+        run: |
+          mkdir -p "$RUNNER_TEMP/fuzz/fastq" "$RUNNER_TEMP/fuzz/tar" \
+            "$RUNNER_TEMP/fuzz/crashes" "$RUNNER_TEMP/fuzz/seed"
+          cp tests/data/test_1.fastq tests/data/test_1.fasta "$RUNNER_TEMP/fuzz/fastq/"
+          cp tests/data/compat/1.5.0/dna_se_fastq.sp "$RUNNER_TEMP/fuzz/tar/"
+          long_name="$(printf 'x%.0s' {1..120})"
+          printf 'payload\n' > "$RUNNER_TEMP/fuzz/seed/$long_name"
+          tar --format=pax -cf "$RUNNER_TEMP/fuzz/tar/pax.tar" -C "$RUNNER_TEMP/fuzz/seed" "$long_name"
+          tar --format=gnu -cf "$RUNNER_TEMP/fuzz/tar/gnu.tar" -C "$RUNNER_TEMP/fuzz/seed" "$long_name"
+          out/build-fuzz/fuzz-fastq -runs=10000 -max_total_time=60 -max_len=65536 \
+            -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$RUNNER_TEMP/fuzz/crashes/" \
+            "$RUNNER_TEMP/fuzz/fastq"
+          out/build-fuzz/fuzz-tar -runs=10000 -max_total_time=60 -max_len=65536 \
+            -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$RUNNER_TEMP/fuzz/crashes/" \
+            "$RUNNER_TEMP/fuzz/tar"
+
+      - name: Upload crashes on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: parser-fuzz-crashes
+          path: ${{ runner.temp }}/fuzz/crashes/
+          if-no-files-found: ignore
+
   sanitizers:
     name: Sanitizers / ${{ matrix.sanitizer }}
     runs-on: ubuntu-latest
