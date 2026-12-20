@@ -601,10 +601,20 @@ auto load_stream_block(const prep_state &state, int stream_index,
   uint32_t *sequence_crc_output = &c_at(std::span(cp.read_info.sequence_crc),
                                         static_cast<std::size_t>(stream_index));
   // Grow within the logical step so archive blocks and mate IDs stay aligned.
+  // Defer the full-size buffer allocation until there are more than 1024 reads.
+  constexpr uint32_t kInitialReadBatchSize = 1024;
   constexpr uint32_t kReadBatchSize = 4096;
+  bool initial_batch_done = false;
+  bool probe_after_initial_batch = false;
   while (step.reads_in_step < num_reads_per_step) {
+    const uint32_t batch_limit =
+        probe_after_initial_batch
+            ? 1
+            : (initial_batch_done
+                   ? kReadBatchSize - (step.reads_in_step % kReadBatchSize)
+                   : kInitialReadBatchSize);
     const auto batch_size = static_cast<uint32_t>(std::min<uint64_t>(
-        kReadBatchSize, num_reads_per_step - step.reads_in_step));
+        batch_limit, num_reads_per_step - step.reads_in_step));
     const auto offset = static_cast<std::size_t>(step.reads_in_step);
     grow_input_buffers(state, offset + batch_size);
     auto &ids = (stream_index == 0) ? id_array_1 : id_array_2;
@@ -635,6 +645,12 @@ auto load_stream_block(const prep_state &state, int stream_index,
     step.reads_in_step += batch_reads;
     if (batch_reads < batch_size) {
       break;
+    }
+    if (!initial_batch_done) {
+      initial_batch_done = true;
+      probe_after_initial_batch = true;
+    } else if (probe_after_initial_batch) {
+      probe_after_initial_batch = false;
     }
   }
   step.id_array = (stream_index == 0) ? id_array_1.data() : id_array_2.data();
@@ -1507,6 +1523,12 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   if (cp.encoding.long_flag) {
     return;
   }
+  const uint32_t active_blocks =
+      block_count(reads_in_step, num_reads_per_block);
+  if (short_read_buffers.size() < active_blocks) {
+    short_read_buffers.resize(active_blocks);
+  }
+  const auto short_buffer_count = short_read_buffers.size();
   // Clear thread buffers for the next step (including tail bytes).
   for (short_read_thread_buffers &thread_buffer : short_read_buffers) {
     thread_buffer.clean_read_bytes.clear();
@@ -1535,7 +1557,7 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
 
           short_read_thread_buffers &thread_buffer =
               at(std::span<short_read_thread_buffers>(short_read_buffers_data,
-                                                      worker_count),
+                                                      short_buffer_count),
                  static_cast<std::size_t>(thread_id));
           const uint32_t thread_read_count = end_read - begin_read;
           thread_buffer.n_read_positions.reserve((thread_read_count / 2) + 1);
@@ -2073,9 +2095,6 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   std::vector<short_read_thread_buffers> short_read_buffers;
   std::string quality_chunk;
   std::string id_chunk;
-  if (!cp.encoding.long_flag) {
-    short_read_buffers.resize(static_cast<size_t>(cp.encoding.num_thr));
-  }
 
   const prep_state state{
       .cp = &cp,
