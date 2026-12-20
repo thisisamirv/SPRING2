@@ -48,6 +48,7 @@
 #else
 #include <cstdlib>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace smoke_test_support {
@@ -90,9 +91,17 @@ auto get_env(const char *name) -> std::string {
   return *value;
 }
 
+auto smoke_process_id() -> unsigned long long {
+#ifdef _WIN32
+  return static_cast<unsigned long long>(GetCurrentProcessId());
+#else
+  return static_cast<unsigned long long>(getpid());
+#endif
+}
+
 auto default_output_root() -> fs::path {
   if (std::string_view(SMOKE_TEST_OUTPUT_ROOT).empty()) {
-    return fs::path("out") / "tests" / "smoke";
+    return fs::temp_directory_path() / "spring2-smoke";
   }
   return {SMOKE_TEST_OUTPUT_ROOT};
 }
@@ -435,9 +444,11 @@ auto run_command_result(const fs::path &executable,
   fs::path own_capture_path;
   const bool using_own_capture = (capture_path == nullptr);
   if (using_own_capture) {
+    const fs::path output_root = default_output_root();
+    fs::create_directories(output_root);
     own_capture_path =
-        fs::temp_directory_path() /
-        ("spring2_smoke_" + std::to_string(tmp_counter.fetch_add(1)) + ".log");
+        output_root / ("spring2_smoke_" + std::to_string(smoke_process_id()) +
+                       "_" + std::to_string(tmp_counter.fetch_add(1)) + ".log");
     capture_path = &own_capture_path;
   }
 
@@ -609,8 +620,8 @@ SmokeWorkspace::SmokeWorkspace(const std::string &name) {
 
   const fs::path root = default_output_root();
   fs::create_directories(root);
-  dir =
-      root / (sanitize_name(name) + "." + std::to_string(counter.fetch_add(1)));
+  dir = root / (sanitize_name(name) + "." + std::to_string(smoke_process_id()) +
+                "." + std::to_string(counter.fetch_add(1)));
 
   std::error_code ec;
   fs::remove_all(dir, ec);

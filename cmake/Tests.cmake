@@ -97,7 +97,10 @@ target_compile_definitions(
         DOCTEST_CONFIG_USE_STD_HEADERS
         SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
         SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-        SMOKE_TEST_OUTPUT_ROOT="${CMAKE_SOURCE_DIR}/out/tests/smoke"
+        SMOKE_TEST_OUTPUT_ROOT="${CMAKE_BINARY_DIR}/tests/smoke"
 )
 add_test(NAME smoke_tests COMMAND smoke-tests)
-set_tests_properties(smoke_tests PROPERTIES TIMEOUT 3600)
+set_tests_properties(
+    smoke_tests
+    PROPERTIES TIMEOUT 3600 WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+)

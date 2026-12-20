@@ -26,6 +26,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 - Grow and reuse preprocessing input buffers as records arrive; use a smaller initial read batch and allocate short-read buffers only for active blocks, reducing memory use for small inputs without changing archive block boundaries.
 - Compile the shared application core once for the executable and test targets.
+- Keep smoke-test workspaces and captured logs under the build tree with process-unique names to avoid cross-build and parallel-run collisions.
 - Restored Release optimization for ClangCL x86/x64 and MSVC ARM64 application code and libdeflate; limited the legacy global ClangCL `/Od` fallback to 32-bit ARM while retaining targeted vendor workarounds.
 - Parallelized ordered short-read ID and quality compression across spare workers for partially filled multi-block preprocessing steps.
 - Default CMake configure no longer builds test executables (`SPRING_BUILD_TESTS=OFF`), making a non-dev build much faster; pass `-DSPRING_BUILD_TESTS=ON` for unit/integration/smoke targets.
