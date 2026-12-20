@@ -6735,6 +6735,9 @@ String toString(IsNaN<float> in) { return toString<float>(in); }
 
 String toString(IsNaN<double> in) { return toString<double>(in); }
 
+// The by-value signature matches the public declaration; long double is 16
+// bytes on AArch64, which makes cppcheck suggest a reference there.
+// cppcheck-suppress passedByValue
 String toString(IsNaN<double long> in) { return toString<double long>(in); }
 
 } // namespace doctest

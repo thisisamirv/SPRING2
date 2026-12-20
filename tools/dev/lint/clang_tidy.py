@@ -95,6 +95,7 @@ class LintJob:
     command: list[str]
     cacheable: bool = False
     cache_salt: str = ""
+    clang_cl: bool = False
 
 
 def print_error(message: str) -> None:
@@ -938,11 +939,29 @@ class LintCache:
             pass
 
 
-def dependency_tracking_args(dependency_file: pathlib.Path) -> list[str]:
+def dependency_tracking_args(
+    dependency_file: pathlib.Path, clang_cl: bool = False
+) -> list[str]:
     """Ask clang-tidy's frontend to list every file read, including system headers."""
 
-    # -Wp,-MD supplies the dependency target name that -dependency-file requires;
-    # the explicit frontend path then overrides its default output location.
+    if clang_cl:
+        # clang-cl does not understand -Wp,-MD, so pass the frontend options
+        # directly: a target name, system-header dependencies, and the output.
+        return [
+            "--extra-arg=-Xclang",
+            "--extra-arg=-MT",
+            "--extra-arg=-Xclang",
+            "--extra-arg=spring-tidy",
+            "--extra-arg=-Xclang",
+            "--extra-arg=-sys-header-deps",
+            "--extra-arg=-Xclang",
+            "--extra-arg=-dependency-file",
+            "--extra-arg=-Xclang",
+            f"--extra-arg={dependency_file}",
+        ]
+    # -Wp,-MD supplies the dependency target name that -dependency-file requires
+    # and includes system headers; the explicit frontend path then overrides its
+    # default output location.
     return [
         "--extra-arg=-Wp,-MD,spring-tidy.d",
         "--extra-arg=-Xclang",
@@ -950,6 +969,11 @@ def dependency_tracking_args(dependency_file: pathlib.Path) -> list[str]:
         "--extra-arg=-Xclang",
         f"--extra-arg={dependency_file}",
     ]
+
+
+DEPENDENCY_FLAG_ERROR_PATTERN = re.compile(
+    r"dependency-file|-MT\b|-MD\b|-sys-header-deps|unknown argument"
+)
 
 
 def run_job(job: LintJob, cache: LintCache | None) -> CommandResult:
@@ -965,11 +989,17 @@ def run_job(job: LintJob, cache: LintCache | None) -> CommandResult:
     dependency_file = cache.dependency_path(key)
     command = [
         job.command[0],
-        *dependency_tracking_args(dependency_file),
+        *dependency_tracking_args(dependency_file, job.clang_cl),
         *job.command[1:],
     ]
     try:
         result = run_command(command, job.label)
+        if result.exit_code != 0 and any(
+            DEPENDENCY_FLAG_ERROR_PATTERN.search(line) for line in result.output
+        ):
+            # A toolchain that rejects the tracking flags must never fail the
+            # lint; rerun without them and simply skip caching this job.
+            return run_command(job.command, job.label)
         if result.exit_code == 0 and not result.output:
             cache.record(key)
     finally:
@@ -1103,10 +1133,12 @@ def main() -> int:
     compile_db_files: list[pathlib.Path] = []
     standalone_files: list[pathlib.Path] = []
     compile_db_fingerprints: dict[str, str] = {}
+    compile_db_uses_clang_cl = False
     tidy_db_dir = BUILD_DIR
 
     if cpp_files:
         compile_commands_path = ensure_compile_commands()
+        compile_db_uses_clang_cl = _is_clangcl_compile_db()
         tidy_db_dir = BUILD_DIR / "tidy_db"
         tidy_compile_commands = sanitize_compile_commands(
             compile_commands_path, tidy_db_dir / "compile_commands.json"
@@ -1149,6 +1181,7 @@ def main() -> int:
                 cache_salt=compile_db_fingerprints[
                     normalize_compile_db_path(file_path)
                 ],
+                clang_cl=compile_db_uses_clang_cl,
             )
         )
 
