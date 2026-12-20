@@ -47,3 +47,50 @@ spring_add_parser_fuzzer(
     tests/fuzz/tar_fuzz.cpp
     ${source_dir}/common/tar_utils.cpp
 )
+
+# Keep the decompression path instrumented without recompiling the compression
+# pipeline for each fuzzer.
+add_library(
+    spring_fuzz_decode
+    STATIC
+    ${source_dir}/common/archive_integrity.cpp
+    ${source_dir}/common/bgzf.cpp
+    ${source_dir}/common/dna_utils.cpp
+    ${source_dir}/common/fs_utils.cpp
+    ${source_dir}/common/io_utils.cpp
+    ${source_dir}/common/legacy_id_codec.cpp
+    ${source_dir}/common/params.cpp
+    ${source_dir}/common/parse_utils.cpp
+    ${source_dir}/common/progress.cpp
+    ${source_dir}/common/sha256.cpp
+    ${source_dir}/common/tar_utils.cpp
+    ${source_dir}/common/thread_pool.cpp
+    ${source_dir}/assays/assay_atac.cpp
+    ${source_dir}/assays/assay_rna.cpp
+    ${source_dir}/assays/assay_sc_atac.cpp
+    ${source_dir}/assays/assay_sc_rna.cpp
+    ${source_dir}/decompress/archive_record_reconstruction.cpp
+    ${source_dir}/decompress/archive_stream_reader.cpp
+    ${source_dir}/decompress/decompress_archive_io.cpp
+    ${source_dir}/workflow/workflow_shared.cpp
+)
+target_include_directories(
+    spring_fuzz_decode
+    PRIVATE ${spring_app_include_dirs}
+)
+spring_apply_common_target_settings(spring_fuzz_decode)
+target_compile_options(
+    spring_fuzz_decode
+    PRIVATE
+        -fsanitize=fuzzer-no-link,address,undefined
+        -fno-omit-frame-pointer
+        -ffunction-sections
+        -fdata-sections
+)
+spring_link_project_libraries(spring_fuzz_decode PRIVATE)
+
+foreach(name IN ITEMS metadata blocks archive)
+    spring_add_parser_fuzzer(fuzz-${name} tests/fuzz/${name}_fuzz.cpp)
+    target_link_libraries(fuzz-${name} PRIVATE spring_fuzz_decode)
+    target_link_options(fuzz-${name} PRIVATE -Wl,--gc-sections)
+endforeach()

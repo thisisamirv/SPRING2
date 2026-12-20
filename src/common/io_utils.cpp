@@ -590,14 +590,17 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
                                      const uint32_t num_reads) {
   segments_out.assign(num_reads, {});
   size_t cursor = 0;
+  // Convert through uint8_t so bytes >= 0x80 are not sign-extended.
+  auto const byte_at = [&](size_t index) -> uint32_t {
+    return static_cast<uint8_t>(spring::at(bytes, index));
+  };
   auto const read_u16 = [&]() -> uint16_t {
     if (cursor + 2 > bytes.size()) {
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment count.");
     }
-    const auto value = static_cast<uint16_t>(
-        static_cast<unsigned>(spring::at(bytes, cursor)) |
-        (static_cast<unsigned>(spring::at(bytes, cursor + 1)) << 8U));
+    const auto value = static_cast<uint16_t>(byte_at(cursor) |
+                                             (byte_at(cursor + 1) << 8U));
     cursor += 2;
     return value;
   };
@@ -606,11 +609,9 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment length.");
     }
-    const auto value =
-        static_cast<uint32_t>(spring::at(bytes, cursor)) |
-        (static_cast<uint32_t>(spring::at(bytes, cursor + 1)) << 8U) |
-        (static_cast<uint32_t>(spring::at(bytes, cursor + 2)) << 16U) |
-        (static_cast<uint32_t>(spring::at(bytes, cursor + 3)) << 24U);
+    const auto value = byte_at(cursor) | (byte_at(cursor + 1) << 8U) |
+                       (byte_at(cursor + 2) << 16U) |
+                       (byte_at(cursor + 3) << 24U);
     cursor += 4;
     return value;
   };

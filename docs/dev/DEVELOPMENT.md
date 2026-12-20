@@ -171,29 +171,31 @@ That same `out/build` tree is also the default source for `out/clangd/compile_co
 ### Parser Fuzzing
 
 On Linux with Clang and its libFuzzer runtime installed, build the opt-in
-FASTQ/FASTA and tar parser fuzzers with ASan and UBSan:
+FASTQ/FASTA, tar, metadata, encoded-block, and archive-reader fuzzers with
+ASan and UBSan:
 
 ```bash
 cmake -S . -B out/build-fuzz -G Ninja \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSPRING_BUILD_FUZZERS=ON \
   -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_FAST_LINKER=OFF
-cmake --build out/build-fuzz --target fuzz-fastq fuzz-tar
-mkdir -p out/fuzz-corpus/fastq out/fuzz-corpus/tar out/fuzz-seed
-cp tests/data/test_1.fastq tests/data/test_1.fasta out/fuzz-corpus/fastq/
-cp tests/data/compat/1.5.0/dna_se_fastq.sp out/fuzz-corpus/tar/
-long_name="$(printf 'x%.0s' {1..120})"
-printf 'payload\n' > "out/fuzz-seed/$long_name"
-tar --format=pax -cf out/fuzz-corpus/tar/pax.tar -C out/fuzz-seed "$long_name"
-tar --format=gnu -cf out/fuzz-corpus/tar/gnu.tar -C out/fuzz-seed "$long_name"
-out/build-fuzz/fuzz-fastq -runs=10000 -max_len=65536 out/fuzz-corpus/fastq/
-out/build-fuzz/fuzz-tar -runs=10000 -max_len=65536 out/fuzz-corpus/tar/
+cmake --build out/build-fuzz --target \
+  fuzz-fastq fuzz-tar fuzz-metadata fuzz-blocks fuzz-archive
+bash tests/fuzz/seed_corpus.sh out/fuzz-corpus
+for target in fastq tar metadata blocks archive; do
+  out/build-fuzz/fuzz-"$target" -runs=10000 -max_total_time=60 \
+    -max_len=65536 -timeout=10 -rss_limit_mb=2048 "out/fuzz-corpus/$target"
+done
 ```
 
 LibFuzzer mutates the corpus directory, so use copies of fixtures. Omit
 `-runs` for longer campaigns; reproduce a finding by passing its saved crash
-file to the corresponding fuzzer. The parser translation units and harnesses
-are instrumented; vendored libraries are not. CI runs a bounded smoke campaign.
+file to the corresponding fuzzer. Keep corpus directories between runs to
+retain discoveries. The archive fuzzer removes integrity manifests before
+decoding so mutations can reach nested payloads; the metadata fuzzer exercises
+manifest parsing separately. It limits archive metadata and input size to keep
+campaigns bounded. Project decoder translation units and harnesses are
+instrumented; vendored libraries are not. CI runs bounded smoke campaigns.
 
 ### Archive Metadata Version Compatibility
 

@@ -7,7 +7,10 @@
 #include "../../src/common/io_utils.h"
 #include "../../src/common/thread_pool.h"
 #include "../../vendor/scripts/bits.hpp"
+#include "../../vendor/scripts/libbsc.h"
+#include "../../vendor/scripts/libsais.h"
 #include "../../vendor/scripts/pthash.hpp"
+
 #include "../support/doctest.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
@@ -22,9 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
-#include <libbsc.h>
 #include <libdeflate.h>
-#include <libsais.h>
 #include <limits>
 #include <span>
 #include <sstream>
@@ -413,6 +414,15 @@ TEST_CASE("libsais BWT variants preserve binary data") {
       check_libsais_round_trip(length, repetitive);
     }
   }
+}
+
+TEST_CASE("FASTA layout decodes segment lengths with high bytes") {
+  const FastaLineSegments segments = {{0x80, 0xFF, 0x0C1BF580U}};
+  const auto bytes = build_fasta_layout_block_bytes(segments, 0, 1);
+  FastaLineSegments decoded;
+  decode_fasta_layout_block_bytes(std::string_view(bytes.data(), bytes.size()),
+                                  decoded, 1);
+  CHECK(decoded == segments);
 }
 
 TEST_CASE("FASTA layout round-trips blank and wrap segments") {
