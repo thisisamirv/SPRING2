@@ -1078,7 +1078,7 @@ jobs:
       - name: Run unit and smoke tests
         run: |
           ctest --test-dir out/build-scheduled --output-on-failure \
-            -R '^(unit_tests|smoke_tests)$'
+            -R '^(unit_.*|smoke_.*)$'
 
   sanitizers:
     if: github.event_name != 'schedule'

@@ -20,6 +20,33 @@ target_compile_definitions(
     PRIVATE SPRING_ENABLE_TEST_FAILURE_INJECTION
 )
 
+function(
+    spring_add_doctest_source_groups
+    target
+    prefix
+    sources
+    source_suffix
+    timeout
+)
+    foreach(source IN LISTS sources)
+        get_filename_component(source_name "${source}" NAME)
+        get_filename_component(group_name "${source}" NAME_WE)
+        string(REGEX REPLACE "_${source_suffix}$" "" group_name "${group_name}")
+        add_test(
+            NAME "${prefix}_${group_name}"
+            COMMAND "${target}" "--source-file=*${source_name}"
+        )
+        # Groups in one executable share their temporary-file namespace.
+        set_tests_properties(
+            "${prefix}_${group_name}"
+            PROPERTIES
+                TIMEOUT "${timeout}"
+                RESOURCE_LOCK "${prefix}_workdir"
+                WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        )
+    endforeach()
+endfunction()
+
 set(unit_test_sources
     tests/unit/unit_tests.cpp
     tests/unit/assay_unit_tests.cpp
@@ -50,9 +77,18 @@ target_compile_definitions(
         UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
         UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/tools/assay-reference"
 )
-add_test(NAME unit_tests COMMAND unit-tests)
-# Bound runaway/hanging suites (default CTest timeout is ~116 days).
-set_tests_properties(unit_tests PROPERTIES TIMEOUT 1800)
+
+set(unit_test_group_sources ${unit_test_sources})
+list(REMOVE_ITEM unit_test_group_sources tests/unit/unit_tests.cpp)
+spring_add_doctest_source_groups(
+    unit-tests
+    unit
+    "${unit_test_group_sources}"
+    unit_tests
+    60
+)
+set_tests_properties(unit_assay PROPERTIES TIMEOUT 120)
+set_tests_properties(unit_common PROPERTIES TIMEOUT 300)
 
 set(integration_test_sources
     tests/integration/integration_tests.cpp
@@ -80,8 +116,48 @@ target_compile_definitions(
         SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
         INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
-add_test(NAME integration_tests COMMAND integration-tests)
-set_tests_properties(integration_tests PROPERTIES TIMEOUT 3600)
+
+set(integration_test_group_sources ${integration_test_sources})
+list(
+    REMOVE_ITEM integration_test_group_sources
+    tests/integration/integration_tests.cpp
+    tests/integration/integration_test_support.cpp
+    tests/integration/archive_integration_tests.cpp
+)
+spring_add_doctest_source_groups(
+    integration-tests
+    integration
+    "${integration_test_group_sources}"
+    integration_tests
+    180
+)
+add_test(
+    NAME integration_archive
+    COMMAND
+        integration-tests "--source-file=*archive_integration_tests.cpp"
+        "--test-case-exclude=Compat manifest fixtures decompress under current SPRING2"
+)
+add_test(
+    NAME integration_compat
+    COMMAND
+        integration-tests "--source-file=*archive_integration_tests.cpp"
+        "--test-case=Compat manifest fixtures decompress under current SPRING2"
+)
+set_tests_properties(
+    integration_archive
+    PROPERTIES
+        TIMEOUT 180
+        RESOURCE_LOCK integration_workdir
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+set_tests_properties(
+    integration_compat
+    PROPERTIES
+        TIMEOUT 1200
+        RESOURCE_LOCK integration_workdir
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+set_tests_properties(integration_workflow PROPERTIES TIMEOUT 300)
 
 set(smoke_test_sources
     tests/smoke/smoke_tests.cpp
@@ -104,8 +180,18 @@ target_compile_definitions(
         SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
         SMOKE_TEST_OUTPUT_ROOT="${CMAKE_BINARY_DIR}/tests/smoke"
 )
-add_test(NAME smoke_tests COMMAND smoke-tests)
-set_tests_properties(
-    smoke_tests
-    PROPERTIES TIMEOUT 3600 WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+
+set(smoke_test_group_sources ${smoke_test_sources})
+list(
+    REMOVE_ITEM smoke_test_group_sources
+    tests/smoke/smoke_tests.cpp
+    tests/smoke/smoke_test_support.cpp
 )
+spring_add_doctest_source_groups(
+    smoke-tests
+    smoke
+    "${smoke_test_group_sources}"
+    smoke_tests
+    240
+)
+set_tests_properties(smoke_cli PROPERTIES TIMEOUT 360)
