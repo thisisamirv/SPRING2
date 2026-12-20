@@ -52,6 +52,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 ### Fixed
 
 - Check native encoder/reorder buffers and packed-read capacity before indexing, and reject incomplete singleton order records; cover boundary failures with focused unit tests.
+- Reject corrupt packed-sequence chunks with oversized base counts as archive corruption instead of attempting an unbounded allocation.
 - Thread-pool task exceptions are captured and propagated through futures instead of terminating the process.
 - Scoped parallel thread budgets are isolated across concurrent workflows and propagated to worker tasks.
 - Fixed the dynamic CRT configuration for ClangCL and MSVC ARM64 Debug and multi-configuration builds.

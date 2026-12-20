@@ -508,7 +508,11 @@ auto decode_packed_sequence_chunk_bytes(
   };
 
   std::string decoded;
-  decoded.reserve(static_cast<size_t>(num_bases));
+  // The claimed base count is archive-controlled; reserve only what the packed
+  // bytes can actually encode so a corrupt count fails validation below.
+  constexpr uint64_t k_max_bases_per_packed_byte = 5;
+  decoded.reserve(static_cast<size_t>(std::min<uint64_t>(
+      num_bases, packed_bytes.size() * k_max_bases_per_packed_byte)));
   uint64_t bases_decoded = 0;
   size_t packed_offset = 0;
 

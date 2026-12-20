@@ -124,7 +124,9 @@
 
 #if DOCTEST_MSVC
 #define DOCTEST_MSVC_SUPPRESS_WARNING_PUSH __pragma(warning(push))
-#define DOCTEST_MSVC_SUPPRESS_WARNING(w) __pragma(warning(disable : (w)))
+// MSVC rejects a parenthesized warning number in the disable pragma.
+#define DOCTEST_MSVC_SUPPRESS_WARNING(w)                                       \
+  __pragma(warning(disable : w)) // NOLINT(bugprone-macro-parentheses)
 #define DOCTEST_MSVC_SUPPRESS_WARNING_POP __pragma(warning(pop))
 #define DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(w)                             \
   DOCTEST_MSVC_SUPPRESS_WARNING_PUSH DOCTEST_MSVC_SUPPRESS_WARNING(w)
@@ -6764,7 +6766,8 @@ const char *skipPathFromFilename(const char *file) {
     const auto prefixes = getContextOptions()->strip_file_prefixes;
     const char separator = DOCTEST_CONFIG_OPTIONS_FILE_PREFIX_SEPARATOR;
     String::size_type longest_match = 0U;
-    for (String::size_type pos = 0U; pos < prefixes.size(); ++pos) {
+    String::size_type pos = 0U;
+    for (; pos < prefixes.size(); ++pos) {
       const auto prefix_start = pos;
       pos = std::min(prefixes.find(separator, prefix_start), prefixes.size());
 

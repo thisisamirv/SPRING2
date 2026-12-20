@@ -578,10 +578,11 @@ void readDnaFileChunkFromFile(
 namespace detail {
 
 // remaining_reads is shared across MT claim paths: unlocked optimistic peeks
-// race locked clears. Use atomic_ref (same pattern as bbhashdict::empty_bin).
-inline auto is_remaining_read(std::span<const uint8_t> remaining_reads,
+// race locked clears. Use atomic_ref (same pattern as bbhashdict::empty_bin);
+// the span is mutable because libc++ has no atomic_ref<const T>.
+inline auto is_remaining_read(std::span<uint8_t> remaining_reads,
                               const uint32_t read_id) -> bool {
-  return std::atomic_ref<const uint8_t>(spring::at(remaining_reads, read_id))
+  return std::atomic_ref(spring::at(remaining_reads, read_id))
              .load(std::memory_order_relaxed) != 0;
 }
 inline void clear_remaining_read(std::span<uint8_t> remaining_reads,

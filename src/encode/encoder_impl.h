@@ -161,12 +161,18 @@ inline auto read_file_record(std::istream &in, std::string &value) -> bool {
   return static_cast<bool>(in.read(value.data(), record_size));
 }
 
-// Shared MT remaining flags: unlocked peeks race locked clears — use
-// atomic_ref (same pattern as bbhashdict::empty_bin / reorder).
-inline auto is_remaining_read(std::span<const uint8_t> remaining_reads,
+// Shared MT remaining flags: unlocked peeks race locked clears, so concurrent
+// users go through atomic_ref (libc++ has no atomic_ref<const T>, hence the
+// mutable span). Passes that run after every worker joined read plainly.
+inline auto is_remaining_read(std::span<uint8_t> remaining_reads,
                               const uint32_t read_id) -> bool {
-  return std::atomic_ref<const uint8_t>(spring::at(remaining_reads, read_id))
+  return std::atomic_ref(spring::at(remaining_reads, read_id))
              .load(std::memory_order_relaxed) != 0;
+}
+inline auto
+is_remaining_read_after_join(std::span<const uint8_t> remaining_reads,
+                             const uint32_t read_id) -> bool {
+  return spring::at(remaining_reads, read_id) != 0;
 }
 inline void clear_remaining_read(std::span<uint8_t> remaining_reads,
                                  const uint32_t read_id) {
@@ -198,7 +204,7 @@ auto write_unaligned_range(reordered_stream_artifact &artifact,
   uint32_t remaining_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!is_remaining_read(remaining_reads_view, read_index)) {
+    if (!is_remaining_read_after_join(remaining_reads_view, read_index)) {
       continue;
     }
 
@@ -266,7 +272,7 @@ auto write_unaligned_range_streaming(
   uint32_t unaligned_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
        read_index++) {
-    if (!is_remaining_read(remaining_reads_view, read_index)) {
+    if (!is_remaining_read_after_join(remaining_reads_view, read_index)) {
       continue;
     }
     unaligned_read_count++;

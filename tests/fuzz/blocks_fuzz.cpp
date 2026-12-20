@@ -99,8 +99,9 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
     static_cast<void>(error);
   }
 
-  // Bound requested output independently of archive-controlled lengths.
-  const uint64_t bases = size == 0 ? 0 : bytes.front();
+  // Bound requested output independently of archive-controlled lengths. The
+  // byte is widened unsigned so high-bit values cannot sign-extend to ~2^64.
+  const uint64_t bases = size == 0 ? 0 : static_cast<uint8_t>(bytes.front());
   for (const bool ternary : {false, true}) {
     try {
       const std::string decoded = spring::decode_packed_sequence_chunk_bytes(

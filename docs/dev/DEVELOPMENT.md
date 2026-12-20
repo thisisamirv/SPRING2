@@ -62,6 +62,18 @@ boundaries, vendor/framework compatibility, standard stream enum bitmasks,
 binary character views, and owned `FILE` deleters do not justify disabling
 bounds, input-validation, or compiler diagnostics.
 
+Source files, standalone headers, and Python syntax checks share one worker
+queue, so a slow file never idles the other workers. Set `SPRING_LINT_JOBS` to
+change the worker count; the default is one fewer than the CPU count, and each
+worker can use several hundred MiB.
+
+Clean clang-tidy results are cached under `<build-dir>/tidy_cache`. A cached
+result is reused only when the command line, compile-database entry, clang-tidy
+version, `.clang-tidy`, and every file the job actually read (including system
+and transitively included headers) are unchanged. Jobs with diagnostics are never
+cached, so findings always reappear. Pass `--no-cache` to force a full run, or
+delete the cache directory to reset it.
+
 The cross-platform cppcheck entrypoint follows the same pattern:
 
 ```bash

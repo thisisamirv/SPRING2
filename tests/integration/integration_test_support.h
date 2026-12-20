@@ -83,7 +83,7 @@ auto system_status(const std::string &cmd) -> int;
 // Temporarily set or clear an environment variable; restores prior value on
 // destruction (including when the variable was previously unset).
 struct ScopedEnvVar {
-  ScopedEnvVar(const char *name, const char *value);
+  explicit ScopedEnvVar(const char *name, const char *value);
   ~ScopedEnvVar() noexcept;
 
   ScopedEnvVar(const ScopedEnvVar &) = delete;

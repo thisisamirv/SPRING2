@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -135,4 +136,16 @@ TEST_CASE("decode_packed_sequence_chunk_bytes accepts exact packed length") {
       packed, /*encoding_thread_id=*/0, /*num_bases=*/4,
       /*bisulfite_ternary=*/false);
   CHECK(decoded.size() == 4);
+}
+
+TEST_CASE("decode_packed_sequence_chunk_bytes rejects absurd base counts "
+          "as corruption") {
+  const std::vector<char> packed = {static_cast<char>(0)};
+  for (const bool ternary : {false, true}) {
+    // Must be a runtime_error, not a length_error/bad_alloc from reserve().
+    CHECK_THROWS_AS(decode_packed_sequence_chunk_bytes(
+                        packed, /*encoding_thread_id=*/0,
+                        std::numeric_limits<uint64_t>::max(), ternary),
+                    std::runtime_error);
+  }
 }
