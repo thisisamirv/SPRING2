@@ -1036,6 +1036,50 @@ jobs:
           path: ${{ runner.temp }}/fuzz/crashes/
           if-no-files-found: ignore
 
+  scheduled-quality:
+    if: github.event_name == 'schedule'
+    name: Scheduled correctness
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: init.defaultBranch
+          GIT_CONFIG_VALUE_0: main
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 python3-pip python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
+          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+          chmod +x tools/host/ninja/linux/ninja tools/host/nasm/linux/nasm
+
+      - name: Configure scheduled test build
+        run: |
+          cmake -S . -B out/build-scheduled -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DSPRING_BUILD_TESTS=ON \
+            -DSPRING_ENABLE_IPO=OFF \
+            -DSPRING_ENABLE_FAST_LINKER=OFF
+
+      - name: Build application, unit tests, and smoke tests
+        run: |
+          cmake --build out/build-scheduled --parallel 2 --target \
+            spring2 unit-tests smoke-tests
+
+      - name: Run unit and smoke tests
+        run: |
+          ctest --test-dir out/build-scheduled --output-on-failure \
+            -R '^(unit_tests|smoke_tests)$'
+
   sanitizers:
     if: github.event_name != 'schedule'
     name: Sanitizers / ${{ matrix.sanitizer }}
