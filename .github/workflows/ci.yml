@@ -716,7 +716,20 @@ jobs:
         if: success() && matrix.name == 'Linux x64 GCC'
         env:
           SPRING_BIN: ${{ github.workspace }}/out/build/spring2
+          SPRING_PERFORMANCE_REPORT: ${{ github.workspace }}/out/tests/performance/performance_regression.json
+          SPRING_PERF_BUILD_TYPE: Release
+          SPRING_PERF_CC: ${{ matrix.cc }}
+          SPRING_PERF_CXX: ${{ matrix.cxx }}
         run: python3 -u tests/bench/performance_regression.py
+
+      - name: Upload performance report
+        if: always() && matrix.name == 'Linux x64 GCC'
+        uses: actions/upload-artifact@v7
+        with:
+          name: performance-report-${{ github.run_id }}
+          path: out/tests/performance/performance_regression.json
+          retention-days: 30
+          if-no-files-found: warn
 
       # ========== Static Analysis Steps ==========
 

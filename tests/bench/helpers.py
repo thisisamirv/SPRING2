@@ -57,6 +57,10 @@ BIG_BENCH_MD5_R2 = "ba2d3480345391cf14f42fc9928bc101"
 BIG_BENCH_PATH_R1 = BIG_BENCH_INPUT_DIR / "HG001.novaseq.wes_idt.50x.R1.fastq.gz"
 BIG_BENCH_PATH_R2 = BIG_BENCH_INPUT_DIR / "HG001.novaseq.wes_idt.50x.R2.fastq.gz"
 BIG_BENCH_LABEL = "HG001 NovaSeq WES IDT 50x"
+DISK_PATH_SELECTION_MESSAGE = (
+    "Disk-backed compression path selected based on estimated peak working "
+    "memory and available memory."
+)
 
 
 @dataclass
@@ -469,9 +473,12 @@ def run_logged_process(
     log_path: pathlib.Path | None = None,
     echo: bool = True,
     check: bool = True,
+    timeout_seconds: float | None = None,
 ) -> CommandMetrics:
     """Run a command, mirror its output, and collect timing/resource metrics."""
 
+    if timeout_seconds is not None and timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive.")
     if log_path is not None:
         ensure_directory(log_path.parent)
     log_handle = log_path.open("w", encoding="utf-8") if log_path is not None else None
@@ -504,15 +511,33 @@ def run_logged_process(
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
     peak_rss_kb = 0
-    while process.poll() is None:
-        rss = _get_peak_rss_kb(process.pid)
-        if rss is not None:
-            peak_rss_kb = max(peak_rss_kb, rss)
-        time.sleep(0.1)
-    thread.join()
-    process.wait()
-    if log_handle is not None:
-        log_handle.close()
+    timed_out = False
+    try:
+        while process.poll() is None:
+            rss = _get_peak_rss_kb(process.pid)
+            if rss is not None:
+                peak_rss_kb = max(peak_rss_kb, rss)
+            if (
+                timeout_seconds is not None
+                and time.perf_counter() - start >= timeout_seconds
+            ):
+                timed_out = True
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                break
+            time.sleep(0.1)
+    finally:
+        if process.poll() is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        process.wait()
+        thread.join()
+        if log_handle is not None:
+            log_handle.close()
     elapsed = time.perf_counter() - start
     user_seconds, system_seconds = _resource_usage_after(before)
     cpu_percent = None
@@ -527,6 +552,12 @@ def run_logged_process(
         max_rss_kb=peak_rss_kb or None,
         output="".join(output_lines),
     )
+    if timed_out and timeout_seconds is not None:
+        raise subprocess.TimeoutExpired(
+            [str(part) for part in command],
+            timeout_seconds,
+            output=metrics.output,
+        )
     if check and process.returncode != 0:
         raise subprocess.CalledProcessError(
             process.returncode, [str(part) for part in command], output=metrics.output

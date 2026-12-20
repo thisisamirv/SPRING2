@@ -17,6 +17,7 @@ from helpers import (
     BIG_BENCH_PATH_R2,
     BIG_BENCH_URL_R1,
     BIG_BENCH_URL_R2,
+    DISK_PATH_SELECTION_MESSAGE,
     ROOT_DIR,
     default_spring_binary,
     detect_max_read_length,
@@ -46,10 +47,6 @@ DEFAULT_PATH_R1 = BIG_BENCH_PATH_R1
 DEFAULT_PATH_R2 = BIG_BENCH_PATH_R2
 LEGACY_SPRING_ENV_NAME = "spring_legacy"
 MAX_SHORT_READ_LENGTH = 511
-DISK_PATH_SELECTION_MESSAGE = (
-    "Disk-backed compression path selected based on estimated peak working "
-    "memory and available memory."
-)
 
 # Internal labels used by runners / result filenames.
 LABEL_MEMORY = "current_memory"
