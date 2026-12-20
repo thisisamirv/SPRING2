@@ -7,12 +7,15 @@ name: CI
       - main
   merge_group:
   workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
 
 permissions:
   contents: read
 
 jobs:
   formatting:
+    if: github.event_name != 'schedule'
     name: Formatting
     runs-on: ubuntu-latest
     steps:
@@ -47,6 +50,7 @@ jobs:
             xargs -0 -r gersemi --check --definitions cmake --
 
   ci:
+    if: github.event_name != 'schedule'
     name: CI / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -802,6 +806,7 @@ jobs:
         run: python3 tools/dev/smoke/valgrind_smoke.py --build-dir ${{ matrix.build_dir }}
 
   conda-build-and-test:
+    if: github.event_name != 'schedule'
     name: Conda / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -933,7 +938,7 @@ jobs:
   fuzz:
     name: Parser fuzzing
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
@@ -964,15 +969,64 @@ jobs:
           cmake --build out/build-fuzz --parallel 2 --target \
             fuzz-fastq fuzz-tar fuzz-metadata fuzz-blocks fuzz-archive
 
-      - name: Run seeded fuzz campaigns
+      - name: Restore evolved fuzz corpora
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/fuzz/fastq
+            ${{ runner.temp }}/fuzz/tar
+            ${{ runner.temp }}/fuzz/metadata
+            ${{ runner.temp }}/fuzz/blocks
+            ${{ runner.temp }}/fuzz/archive
+          key: parser-fuzz-corpus-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            parser-fuzz-corpus-v1-
+
+      - name: Seed fuzz corpora
+        id: seed_corpus
         run: |
           bash tests/fuzz/seed_corpus.sh "$RUNNER_TEMP/fuzz"
           mkdir -p "$RUNNER_TEMP/fuzz/crashes"
+
+      - name: Run seeded fuzz campaigns
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            campaign_args=(-max_total_time=600)
+          else
+            campaign_args=(-runs=10000 -max_total_time=60)
+          fi
           for target in fastq tar metadata blocks archive; do
-            out/build-fuzz/fuzz-"$target" -runs=10000 -max_total_time=60 -max_len=65536 \
+            out/build-fuzz/fuzz-"$target" "${campaign_args[@]}" -max_len=65536 \
               -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$RUNNER_TEMP/fuzz/crashes/" \
               "$RUNNER_TEMP/fuzz/$target"
           done
+
+      - name: Save evolved fuzz corpora
+        if: always() && github.event_name == 'schedule' && steps.seed_corpus.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/fuzz/fastq
+            ${{ runner.temp }}/fuzz/tar
+            ${{ runner.temp }}/fuzz/metadata
+            ${{ runner.temp }}/fuzz/blocks
+            ${{ runner.temp }}/fuzz/archive
+          key: parser-fuzz-corpus-v1-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Retain evolved fuzz corpora
+        if: always() && github.event_name == 'schedule' && steps.seed_corpus.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: parser-fuzz-corpus-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/fuzz/fastq
+            ${{ runner.temp }}/fuzz/tar
+            ${{ runner.temp }}/fuzz/metadata
+            ${{ runner.temp }}/fuzz/blocks
+            ${{ runner.temp }}/fuzz/archive
+          retention-days: 30
+          if-no-files-found: error
 
       - name: Upload crashes on failure
         if: failure()
@@ -983,6 +1037,7 @@ jobs:
           if-no-files-found: ignore
 
   sanitizers:
+    if: github.event_name != 'schedule'
     name: Sanitizers / ${{ matrix.sanitizer }}
     runs-on: ubuntu-latest
     strategy:

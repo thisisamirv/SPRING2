@@ -195,7 +195,11 @@ retain discoveries. The archive fuzzer removes integrity manifests before
 decoding so mutations can reach nested payloads; the metadata fuzzer exercises
 manifest parsing separately. It limits archive metadata and input size to keep
 campaigns bounded. Project decoder translation units and harnesses are
-instrumented; vendored libraries are not. CI runs bounded smoke campaigns.
+instrumented; vendored libraries are not. CI runs 60-second seeded smoke
+campaigns on pull requests and merge groups. A weekly scheduled workflow runs
+each target for 10 minutes, restores its evolving corpus from the Actions cache,
+and retains a 30-day corpus artifact; crash inputs are uploaded separately on
+failure.
 
 ### Archive Metadata Version Compatibility
 
