@@ -13,8 +13,7 @@
 #endif
 // Keep the Windows umbrella ahead of leaf SDK headers so CONST and other SDK
 // prerequisites are declared consistently for standalone consumers.
-// NOLINTBEGIN(llvm-include-order)
-#include <windows.h> // NOLINT(misc-include-cleaner)
+#include <windows.h> // IWYU pragma: keep
 
 #include <algorithm>
 #include <cerrno>
@@ -23,7 +22,7 @@
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #else
-#include <io.h> // NOLINT(misc-include-cleaner)
+#include <io.h> // IWYU pragma: keep
 #endif
 #include <direct.h>
 #include <errhandlingapi.h>
@@ -34,13 +33,12 @@
 #include <minwindef.h>
 #include <processthreadsapi.h>
 #include <psapi.h>
-#include <sys/stat.h>  // NOLINT(misc-include-cleaner)
-#include <sys/types.h> // NOLINT(misc-include-cleaner)
+#include <sys/stat.h>  // IWYU pragma: keep
+#include <sys/types.h> // IWYU pragma: keep
 #include <sysinfoapi.h>
 #include <winbase.h>
 #include <winerror.h>
 #include <winnt.h>
-// NOLINTEND(llvm-include-order)
 
 #ifndef PSAPI_VERSION
 // Required as a macro before including psapi.h for the SDK declarations.
@@ -56,9 +54,8 @@ using mode_t = int;
 #endif
 
 // Resource usage
-// POSIX-compatible identifiers are macros consumed by PTHash.
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define RUSAGE_SELF 0
+// POSIX-compatible identifiers consumed by PTHash.
+inline constexpr int RUSAGE_SELF = 0;
 struct rusage {
   LONG ru_maxrss;
 };
@@ -73,17 +70,14 @@ inline auto getrusage([[maybe_unused]] int who, struct rusage *usage) -> int {
 }
 
 // Memory mapping
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define PROT_READ 1
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define PROT_WRITE 2
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define MAP_SHARED 1
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define MAP_PRIVATE 2
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define MAP_ANON 0x20
-#define MAP_ANONYMOUS MAP_ANON
+inline constexpr int PROT_READ = 1;
+inline constexpr int PROT_WRITE = 2;
+inline constexpr int MAP_SHARED = 1;
+inline constexpr int MAP_PRIVATE = 2;
+inline constexpr int MAP_ANON = 0x20;
+inline constexpr int MAP_ANONYMOUS = MAP_ANON;
+// The POSIX failure sentinel is an integer converted to a pointer, which a
+// constant expression cannot express, so it remains a macro.
 // NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,performance-no-int-to-ptr)
 #define MAP_FAILED ((void *)-1)
 
@@ -162,10 +156,10 @@ inline auto ftruncate(int fd, std::int64_t length) -> int {
 
 // System configuration
 // Retain the POSIX sysconf constants expected by PTHash.
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
-#define _SC_PAGESIZE 0
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,cppcoreguidelines-macro-usage)
-#define _SC_PHYS_PAGES 1
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+inline constexpr int _SC_PAGESIZE = 0;
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+inline constexpr int _SC_PHYS_PAGES = 1;
 
 inline auto sysconf(int name) -> LONG {
   if (name == _SC_PAGESIZE) {
@@ -188,13 +182,9 @@ inline auto sysconf(int name) -> LONG {
 }
 
 // madvise (no-op)
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define POSIX_MADV_NORMAL 0
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define POSIX_MADV_RANDOM 0
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define POSIX_MADV_SEQUENTIAL 0
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+inline constexpr int POSIX_MADV_NORMAL = 0;
+inline constexpr int POSIX_MADV_RANDOM = 0;
+inline constexpr int POSIX_MADV_SEQUENTIAL = 0;
 // Retain the POSIX interface and ignore its pointer for the Windows no-op.
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)
 inline auto posix_madvise([[maybe_unused]] const void *address,

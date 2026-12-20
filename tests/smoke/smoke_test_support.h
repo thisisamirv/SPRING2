@@ -7,18 +7,6 @@
 #include <string_view>
 #include <vector>
 
-#ifndef SPRING2_EXECUTABLE
-#define SPRING2_EXECUTABLE "" // NOLINT(cppcoreguidelines-macro-usage)
-#endif
-
-#ifndef SMOKE_TEST_ASSET_DIR
-#define SMOKE_TEST_ASSET_DIR "" // NOLINT(cppcoreguidelines-macro-usage)
-#endif
-
-#ifndef SMOKE_TEST_OUTPUT_ROOT
-#define SMOKE_TEST_OUTPUT_ROOT "" // NOLINT(cppcoreguidelines-macro-usage)
-#endif
-
 namespace smoke_test_support {
 
 struct SmokeWorkspace {

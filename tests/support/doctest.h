@@ -526,8 +526,8 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
 #define DOCTEST_BREAK_INTO_DEBUGGER() __asm__("int $3\n" ::)
 #else
-#include <signal.h>
-#define DOCTEST_BREAK_INTO_DEBUGGER() raise(SIGTRAP)
+#include <csignal>
+#define DOCTEST_BREAK_INTO_DEBUGGER() std::raise(SIGTRAP)
 #endif
 
 #elif defined(DOCTEST_PLATFORM_MAC)
@@ -594,8 +594,7 @@ template <class traits>
 basic_ostream<char, traits> &operator<<(basic_ostream<char, traits> &,
                                         const char *);
 template <class charT, class traits> class basic_istream;
-typedef basic_istream<char, char_traits<char>>
-    istream; // NOLINT(modernize-use-using)
+using istream = basic_istream<char, char_traits<char>>;
 template <class... Types>
 DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(
     5285) // Specializing template std::tuple is forbidden

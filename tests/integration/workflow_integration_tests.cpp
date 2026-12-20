@@ -3,6 +3,7 @@
 #include "common/fs_utils.h"
 #include "common/integrity_utils.h"
 #include "common/params.h"
+#include "common/stream_modes.h"
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
@@ -135,8 +136,8 @@ TEST_CASE(
   constexpr int kRecords = 512;
   create_chunk_order_fastq(r1, 1, ChunkOrderFixture::Aligned, kRecords, true);
   create_chunk_order_fastq(r2, 2, ChunkOrderFixture::Aligned, kRecords, true);
-  create_gzip_copy(r1, gz1, 1);
-  create_gzip_copy(r2, gz2, 9);
+  create_gzip_copy({.input_path = r1, .output_path = gz1, .level = 1});
+  create_gzip_copy({.input_path = r2, .output_path = gz2, .level = 9});
 
   run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
              q(archive) + " -t 4 --assay dna -r memory -q lossless --audit");
@@ -273,16 +274,20 @@ TEST_CASE(
                                    " -o " + q(archive) + " -t 1 -m 0.00001 > " +
                                    q(log) + " 2>&1";
   {
-    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
-                                     "compression-stage-write");
+    const ScopedEnvVar failure_point({
+        .name = "SPRING_TEST_FAILURE_POINT",
+        .value = "compression-stage-write",
+    });
     CHECK(system_status(compress_cmd) != 0);
   }
   CHECK(read_file_binary(archive) == "existing archive sentinel");
   CHECK_FALSE(fs::exists(archive + ".work-tmp"));
 
   {
-    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
-                                     "compression-workdir-cleanup");
+    const ScopedEnvVar failure_point({
+        .name = "SPRING_TEST_FAILURE_POINT",
+        .value = "compression-workdir-cleanup",
+    });
     CHECK(system_status(compress_cmd) == 0);
   }
   CHECK(fs::file_size(archive) > 0);
@@ -568,7 +573,7 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
 
   // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
   const integration_test_support::ScopedEnvVar chunk_size(
-      "SPRING2_REORDER_CHUNK_SIZE", "10");
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
                           q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
@@ -602,10 +607,15 @@ TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
   constexpr int kShortRecords = 100;
   constexpr int kShortLength = 20;
   constexpr int kLongLength = 100;
-  create_late_long_fastq(input, kShortRecords, kShortRecords + 1, kShortLength,
-                         kLongLength);
+  create_late_long_fastq({
+      .path = input,
+      .short_records = kShortRecords,
+      .total_records = kShortRecords + 1,
+      .short_len = kShortLength,
+      .long_len = kLongLength,
+  });
   const integration_test_support::ScopedEnvVar chunk_size(
-      "SPRING2_REORDER_CHUNK_SIZE", "100");
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input) +
                                    " -o " + q(archive) + " -t 1 -v info > " +
                                    q(log) + " 2>&1";
@@ -672,7 +682,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     create_chunk_order_fastq(input_r2, 2, variant.fixture);
 
     const integration_test_support::ScopedEnvVar chunk_size(
-        "SPRING2_REORDER_CHUNK_SIZE", "100");
+        {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
 
     const std::string compress_cmd =
         spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
@@ -717,7 +727,7 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
 
   // Chunk size 10 → 30 chunks; -m 0.00001 forces disk_path mode → use_spill.
   const integration_test_support::ScopedEnvVar chunk_size(
-      "SPRING2_REORDER_CHUNK_SIZE", "10");
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
                           q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +
@@ -800,8 +810,15 @@ TEST_CASE("Paired FASTQ preserves per-stream plus lines and line endings") {
   const std::string out_r2 = test_dir + "/roundtrip_R2.fastq";
 
   constexpr int kPairedMetadataRecords = 1500;
-  create_custom_paired_fastqs(r1_fastq, r2_fastq, kPairedMetadataRecords, false,
-                              true, false, true);
+  create_custom_paired_fastqs({
+      .r1_path = r1_fastq,
+      .r2_path = r2_fastq,
+      .num_records = kPairedMetadataRecords,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = true,
+      .r1_use_crlf = false,
+      .r2_use_crlf = true,
+  });
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " -o " +
@@ -833,8 +850,13 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
   constexpr int kLateTotalRecords = 10032;
   constexpr int kLateShortLength = 80;
   constexpr int kLateLongLength = 700;
-  create_late_long_fastq(input_fastq, kLateShortRecords, kLateTotalRecords,
-                         kLateShortLength, kLateLongLength);
+  create_late_long_fastq({
+      .path = input_fastq,
+      .short_records = kLateShortRecords,
+      .total_records = kLateTotalRecords,
+      .short_len = kLateShortLength,
+      .long_len = kLateLongLength,
+  });
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -868,7 +890,11 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
 
   constexpr int kLateCrlfRecords = 10040;
   constexpr int kLateCrlfLfRecords = 10000;
-  create_delayed_crlf_fastq(input_fastq, kLateCrlfRecords, kLateCrlfLfRecords);
+  create_delayed_crlf_fastq({
+      .path = input_fastq,
+      .total_records = kLateCrlfRecords,
+      .lf_records = kLateCrlfLfRecords,
+  });
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -886,12 +912,6 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
   fs::remove_all(test_dir);
 }
 
-auto binary_trunc_mode() -> std::ios::openmode {
-  return static_cast<std::ios::openmode>(
-      static_cast<unsigned>(std::ios::binary) |
-      static_cast<unsigned>(std::ios::trunc));
-}
-
 void rewrite_integrity_manifest(const std::string &extract_dir) {
   std::unordered_map<std::string, std::string> members;
   for (const auto &entry : fs::directory_iterator(extract_dir)) {
@@ -907,7 +927,7 @@ void rewrite_integrity_manifest(const std::string &extract_dir) {
   const archive_integrity_manifest manifest =
       build_integrity_manifest_from_memory(members);
   std::ofstream meta_output(extract_dir + "/" + kIntegrityManifestName,
-                            binary_trunc_mode());
+                            spring::binary_open_mode());
   REQUIRE(meta_output.is_open());
   meta_output << serialize_integrity_manifest(manifest);
   REQUIRE(meta_output.good());
@@ -929,8 +949,10 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   constexpr int kGzipProfileRecords = 600;
   create_dummy_fastq(r1_fastq, kGzipProfileRecords);
   create_dummy_fastq(r2_fastq, kGzipProfileRecords);
-  create_gzip_copy(r1_fastq, baseline_r1, 1);
-  create_gzip_copy(r2_fastq, baseline_r2, 9);
+  create_gzip_copy(
+      {.input_path = r1_fastq, .output_path = baseline_r1, .level = 1});
+  create_gzip_copy(
+      {.input_path = r2_fastq, .output_path = baseline_r2, .level = 9});
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " -o " +
@@ -954,7 +976,8 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   cp.gzip.streams[0].xfl = 4;
   cp.gzip.streams[1].xfl = 2;
   {
-    std::ofstream cp_output(extract_dir + "/cp.bin", binary_trunc_mode());
+    std::ofstream cp_output(extract_dir + "/cp.bin",
+                            spring::binary_open_mode());
     REQUIRE(cp_output.is_open());
     write_compression_params(cp_output, cp);
   }

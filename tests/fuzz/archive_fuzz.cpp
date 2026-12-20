@@ -227,10 +227,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
   }
 
   static const TemporaryArchive temporary;
-  // Standard open modes are a bitmask even on signed-enum implementations.
-  std::ofstream output(temporary.path(),
-                       // NOLINTNEXTLINE(bugprone-signed-bitwise)
-                       std::ios::binary | std::ios::trunc);
+  std::ofstream output(temporary.path(), std::ios::binary);
   output.write(archive.data(), static_cast<std::streamsize>(archive.size()));
   output.close();
   if (!output) {

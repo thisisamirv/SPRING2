@@ -439,9 +439,21 @@ public:
         params_.encoding.preserve_order, params_.encoding.preserve_quality,
         params_.encoding.preserve_id, params_.quality.ill_bin_flag,
         params_.quality.bin_thr_flag, params_.read_info.digests_present,
-        params_.encoding.paired_end, params_.read_info.sequence_crc,
-        params_.read_info.quality_crc, params_.read_info.id_crc, seq_crc,
-        qual_crc, id_crc);
+        params_.encoding.paired_end,
+        digest_comparison{
+            .stored =
+                {
+                    .sequence = params_.read_info.sequence_crc,
+                    .quality = params_.read_info.quality_crc,
+                    .id = params_.read_info.id_crc,
+                },
+            .actual =
+                {
+                    .sequence = seq_crc,
+                    .quality = qual_crc,
+                    .id = id_crc,
+                },
+        });
     if (result.status == digest_check_status::skipped_lossy ||
         result.status == digest_check_status::skipped_no_digests) {
       return {};

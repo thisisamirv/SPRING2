@@ -32,7 +32,6 @@
 #undef _ANSI_SOURCE
 #undef _DARWIN_C_SOURCE
 // Required Darwin feature-test macro, before any system header.
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _DARWIN_C_SOURCE
 #endif
 
@@ -305,15 +304,12 @@ typedef size_t machine_word_t;
 
 #define ARRAY_LEN(A) (sizeof(A) / sizeof((A)[0]))
 /* System headers may define these; retain libdeflate's local helpers. */
-// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MIN
 #define MIN(a, b) ((a) <= (b) ? (a) : (b))
-// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MAX
 #define MAX(a, b) ((a) >= (b) ? (a) : (b))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
-// NOLINTNEXTLINE(misc-include-cleaner)
 #undef ALIGN
 #define ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
 
@@ -609,28 +605,17 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
 
 /* Keep these unsigned compile-time constants for C99 SIMD table initializers.
  */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X159_MODG 0xae689191U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X95_MODG 0xccaa009eU
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X287_MODG 0xf1da05aaU
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X223_MODG 0x81256527U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X351_MODG 0xaf449247U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X543_MODG 0x8f352d95U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X799_MODG 0xdf068dc2U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X991_MODG 0x910eeec1U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X1503_MODG 0xf5e48c85U
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X2079_MODG 0xce3371cbU
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
-#define CRC32_X2015_MODG 0xe95c1271U
+#define CRC32_X159_MODG ((u32)0xae689191U)
+#define CRC32_X95_MODG ((u32)0xccaa009eU)
+#define CRC32_X287_MODG ((u32)0xf1da05aaU)
+#define CRC32_X223_MODG ((u32)0x81256527U)
+#define CRC32_X351_MODG ((u32)0xaf449247U)
+#define CRC32_X543_MODG ((u32)0x8f352d95U)
+#define CRC32_X799_MODG ((u32)0xdf068dc2U)
+#define CRC32_X991_MODG ((u32)0x910eeec1U)
+#define CRC32_X1503_MODG ((u32)0xf5e48c85U)
+#define CRC32_X2079_MODG ((u32)0xce3371cbU)
+#define CRC32_X2015_MODG ((u32)0xe95c1271U)
 
 enum {
   CRC32_X415_MODG = 0x3db1ecdc,
@@ -677,7 +662,6 @@ enum {
 
 #define ARM_CPU_FEATURES_KNOWN (1U << 31U)
 // Accessed only through the atomic dispatch helpers.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static volatile u32 libdeflate_arm_cpu_features;
 
 static void libdeflate_init_arm_cpu_features(void);
@@ -978,7 +962,6 @@ struct cpuid_registers {
 };
 
 // CPUID's architectural inputs are the leaf and subleaf.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static inline void cpuid(u32 leaf, u32 subleaf, struct cpuid_registers *regs) {
 #ifdef _MSC_VER
   int result[4];
@@ -1155,7 +1138,6 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
   /* The diagnostic is best-effort; abort even when stderr is unwritable. */
   (void)fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
   // abort is provided by the direct, portable stdlib.h include.
-  // NOLINTNEXTLINE(misc-include-cleaner)
   abort();
 }
 #endif
@@ -1317,9 +1299,12 @@ typedef s16 mf_pos_t;
 
 #define MATCHFINDER_INITVAL ((mf_pos_t) - MATCHFINDER_WINDOW_SIZE)
 
+#ifdef _MSC_VER
 /* MSVC requires a literal macro expansion in __declspec(align(...)). */
-// NOLINTNEXTLINE(cppcoreguidelines-macro-to-enum,modernize-macro-to-enum)
 #define MATCHFINDER_MEM_ALIGNMENT 32
+#else
+enum { MATCHFINDER_MEM_ALIGNMENT = 32 };
+#endif
 
 enum { MATCHFINDER_SIZE_ALIGNMENT = 1024 };
 
@@ -1478,7 +1463,6 @@ static forceinline void matchfinder_init(mf_pos_t *data, size_t size) {
 
   for (i = 0; i < num_entries; i++)
     // The caller supplies the complete contiguous matchfinder allocation.
-    // cppcheck-suppress objectIndex
     data[i] = MATCHFINDER_INITVAL;
 }
 #endif
@@ -1491,7 +1475,6 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
   STATIC_ASSERT(MATCHFINDER_WINDOW_SIZE == 32768);
   for (i = 0; i < num_entries; i++)
     // The caller supplies the complete contiguous matchfinder allocation.
-    // cppcheck-suppress objectIndex
     data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
 }
 #endif
@@ -1501,12 +1484,8 @@ static forceinline u32 lz_hash(u32 seq, unsigned num_bits) {
 }
 
 // These private hot-path lengths share a fixed-width representation.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-static forceinline u32 lz_extend(const u8 *const strptr,
-                                 const u8 *const matchptr, const u32 start_len,
-                                 const u32 max_len)
-// NOLINTEND(bugprone-easily-swappable-parameters)
-{
+static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
+                                 const u8 *const matchptr, const u32 max_len) {
   u32 len = start_len;
   machine_word_t v_word = 0;
 
@@ -1585,14 +1564,12 @@ static forceinline void hc_matchfinder_slide_window(struct hc_matchfinder *mf) {
 }
 
 // Keep the tuned search state in scalar types and this specialized hot path.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters, readability-function-cognitive-complexity)
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- restructuring this hot search kernel would change its tuned branch structure.
 static forceinline u32 hc_matchfinder_longest_match(
     struct hc_matchfinder *const mf, const u8 **const in_base_p,
     const u8 *const in_next, u32 best_len, const u32 max_len,
-    const u32 nice_len, const u32 max_search_depth, u32 *const next_hashes,
-    u32 *const offset_ret)
-// NOLINTEND(bugprone-easily-swappable-parameters, readability-function-cognitive-complexity)
-{
+    u32 *const next_hashes, const u32 nice_len, u32 *const offset_ret,
+    const u32 max_search_depth) {
   u32 depth_remaining = max_search_depth;
   const u8 *best_matchptr = in_next;
   mf_pos_t cur_node3 = 0;
@@ -1672,7 +1649,7 @@ static forceinline u32 hc_matchfinder_longest_match(
     }
 
     best_matchptr = matchptr;
-    best_len = lz_extend(in_next, best_matchptr, 4, max_len);
+    best_len = lz_extend(in_next, 4, best_matchptr, max_len);
     if (best_len >= nice_len) {
       goto out;
     }
@@ -1711,7 +1688,7 @@ static forceinline u32 hc_matchfinder_longest_match(
 #else
     len = 0;
 #endif
-    len = lz_extend(in_next, matchptr, len, max_len);
+    len = lz_extend(in_next, len, matchptr, max_len);
     if (len > best_len) {
 
       best_len = len;
@@ -1819,13 +1796,10 @@ static forceinline void ht_matchfinder_slide_window(struct ht_matchfinder *mf) {
 }
 
 // These private length and output-pointer roles are explicit at every call
-// site. NOLINTBEGIN(bugprone-easily-swappable-parameters)
 static forceinline u32 ht_matchfinder_longest_match(
     struct ht_matchfinder *const mf, const u8 **const in_base_p,
-    const u8 *const in_next, const u32 max_len, const u32 nice_len,
-    u32 *const next_hash, u32 *const offset_ret)
-// NOLINTEND(bugprone-easily-swappable-parameters)
-{
+    const u8 *const in_next, const u32 max_len, u32 *const next_hash,
+    const u32 nice_len, u32 *const offset_ret) {
   u32 best_len = 0;
   const u8 *best_matchptr = in_next;
   u32 cur_pos = in_next - *in_base_p;
@@ -1867,7 +1841,7 @@ static forceinline u32 ht_matchfinder_longest_match(
   mf->hash_tab[hash][1] = to_insert;
 
   if (load_u32_unaligned(matchptr) == seq) {
-    best_len = lz_extend(in_next, matchptr, 4, max_len);
+    best_len = lz_extend(in_next, 4, matchptr, max_len);
     best_matchptr = matchptr;
     if (cur_node <= cutoff || best_len >= nice_len) {
       goto out;
@@ -1876,7 +1850,7 @@ static forceinline u32 ht_matchfinder_longest_match(
     if (load_u32_unaligned(matchptr) == seq &&
         load_u32_unaligned(matchptr + best_len - 3) ==
             load_u32_unaligned(in_next + best_len - 3)) {
-      len = lz_extend(in_next, matchptr, 4, max_len);
+      len = lz_extend(in_next, 4, matchptr, max_len);
       if (len > best_len) {
         best_len = len;
         best_matchptr = matchptr;
@@ -1888,7 +1862,7 @@ static forceinline u32 ht_matchfinder_longest_match(
     }
     matchptr = &in_base[cur_node];
     if (load_u32_unaligned(matchptr) == seq) {
-      best_len = lz_extend(in_next, matchptr, 4, max_len);
+      best_len = lz_extend(in_next, 4, matchptr, max_len);
       best_matchptr = matchptr;
     }
   }
@@ -3492,7 +3466,7 @@ deflate_compress_fastest(struct libdeflate_compressor *restrict compressor,
       }
       length = ht_matchfinder_longest_match(&compressor->p.f.ht_mf,
                                             &in_cur_base, in_next, max_len,
-                                            nice_len, &next_hash, &offset);
+                                            &next_hash, nice_len, &offset);
       if (length) {
 
         deflate_choose_match(compressor,
@@ -3553,7 +3527,7 @@ deflate_compress_greedy(struct libdeflate_compressor *restrict compressor,
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
       length = hc_matchfinder_longest_match(
           &compressor->p.g.hc_mf, &in_cur_base, in_next, min_len - 1, max_len,
-          nice_len, compressor->max_search_depth, next_hashes, &offset);
+          next_hashes, nice_len, &offset, compressor->max_search_depth);
 
       if (length >= min_len &&
           (length > DEFLATE_MIN_MATCH_LEN || offset <= 4096)) {
@@ -3629,7 +3603,7 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
       cur_len = hc_matchfinder_longest_match(
           &compressor->p.g.hc_mf, &in_cur_base, in_next, min_len - 1, max_len,
-          nice_len, compressor->max_search_depth, next_hashes, &cur_offset);
+          next_hashes, nice_len, &cur_offset, compressor->max_search_depth);
       if (cur_len < min_len || (cur_len == DEFLATE_MIN_MATCH_LEN &&
                                 cur_offset > LAZY_MIN_MATCH_MAX_OFFSET)) {
 
@@ -3656,8 +3630,8 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
       next_len = hc_matchfinder_longest_match(
           &compressor->p.g.hc_mf, &in_cur_base, in_next++, cur_len - 1, max_len,
-          nice_len, compressor->max_search_depth >> 1U, next_hashes,
-          &next_offset);
+          next_hashes, nice_len, &next_offset,
+          compressor->max_search_depth >> 1U);
       if (next_len >= cur_len &&
           (4 * (int)(next_len - cur_len)) +
                   ((int)bsr32(cur_offset) - (int)bsr32(next_offset)) >
@@ -3674,8 +3648,8 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
         adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
         next_len = hc_matchfinder_longest_match(
             &compressor->p.g.hc_mf, &in_cur_base, in_next++, cur_len - 1,
-            max_len, nice_len, compressor->max_search_depth >> 2U, next_hashes,
-            &next_offset);
+            max_len, next_hashes, nice_len, &next_offset,
+            compressor->max_search_depth >> 2U);
         if (next_len >= cur_len &&
             (4 * (int)(next_len - cur_len)) +
                     ((int)bsr32(cur_offset) - (int)bsr32(next_offset)) >
@@ -3938,7 +3912,6 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /* Keep upstream's fixed-width polynomial algebra, register names, and tuned
  * unrolling together; these constants and parameter roles are codec-specific.
  */
-// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -4959,7 +4932,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
   const u32 features MAYBE_UNUSED = get_arm_cpu_features();
 
   // Feature macros can expand to 1 when the target guarantees the feature.
-  // NOLINTBEGIN(misc-redundant-expression)
 #ifdef crc32_arm_pmullx12_crc_eor3
   if ((features & ARM_CPU_FEATURE_PREFER_PMULL) && HAVE_PMULL(features) &&
       HAVE_CRC32(features) && HAVE_SHA3(features)) {
@@ -4972,7 +4944,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
     return crc32_arm_pmullx12_crc;
   }
 #endif
-  // NOLINTEND(misc-redundant-expression)
 #ifdef crc32_arm_crc_pmullcombine
   if (HAVE_CRC32(features) && HAVE_PMULL(features)) {
     return crc32_arm_crc_pmullcombine;
@@ -4989,14 +4960,12 @@ static inline crc32_func_t arch_select_crc32_func(void) {
   }
 #endif
   // C NULL is provided by the direct <stddef.h> include; include-cleaner misses
-  // it. NOLINTNEXTLINE(misc-include-cleaner)
   return NULL;
 }
 #define arch_select_crc32_func arch_select_crc32_func
 
 #endif
 
-// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*
@@ -5023,11 +4992,8 @@ static const u8 MAYBE_UNUSED shift_tab[48] = {
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need the vendor aliases.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
 #define LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED 1
-// NOLINTNEXTLINE(bugprone-reserved-identifier)
 typedef __m128i __m128i_u;
-// NOLINTNEXTLINE(bugprone-reserved-identifier)
 typedef __m256i __m256i_u;
-// NOLINTNEXTLINE(bugprone-reserved-identifier)
 typedef __m512i __m512i_u;
 #endif
 
@@ -6245,7 +6211,6 @@ static inline crc32_func_t arch_select_crc32_func(void) {
   }
 #endif
   // C NULL is provided by the direct <stddef.h> include; include-cleaner misses
-  // it. NOLINTNEXTLINE(misc-include-cleaner)
   return NULL;
 }
 #define arch_select_crc32_func arch_select_crc32_func

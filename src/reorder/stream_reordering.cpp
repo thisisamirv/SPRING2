@@ -8,6 +8,7 @@
 #include "libbsc.h"
 #include "params.h"
 #include "progress.h"
+#include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <cstddef>
@@ -21,6 +22,7 @@
 #include <istream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <stdexcept>
@@ -90,15 +92,9 @@ constexpr double kScatterBufferBudgetFraction = 0.4;
 constexpr uint64_t kDefaultScatterBufferCapBytes = 4ULL * 1024 * 1024 * 1024;
 constexpr int64_t kMaxStoredMateDelta = 32767;
 
-auto binary_open_mode(const std::ios::openmode extra) -> std::ios::openmode {
-  return static_cast<std::ios::openmode>(
-      static_cast<unsigned>(std::ios::binary) | static_cast<unsigned>(extra));
-}
-
 auto libbsc_input(const std::vector<char> &bytes) -> const unsigned char * {
   // libbsc's C API takes unsigned char* for an untyped byte buffer.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  return reinterpret_cast<const unsigned char *>(bytes.data());
+  return unsigned_byte_ptr(bytes.data());
 }
 
 auto pair_read_flag(const bool first_aligned, const bool second_aligned,
@@ -225,10 +221,9 @@ auto read_scratch_block_bytes(const std::string &path) -> std::string {
 // consume in-RAM scatter buffers and spilled files through one code path
 // without copying.
 struct span_streambuf : std::streambuf {
-  explicit span_streambuf(char *base, std::size_t size) {
+  explicit span_streambuf(std::span<char> bytes) {
     // streambuf::setg requires a one-past-the-end pointer.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    setg(base, base, base + size);
+    setg(bytes.data(), bytes.data(), std::to_address(bytes.end()));
   }
 };
 
@@ -762,7 +757,7 @@ void fill_single_end_scratch_block(std::string &block_bytes,
                                    output_block_buffers &block_buffers,
                                    uint64_t &previous_position) {
   std::vector<staged_read_state> states(reads_in_block);
-  span_streambuf block_sb(block_bytes.data(), block_bytes.size());
+  span_streambuf block_sb{std::span<char>(block_bytes)};
   std::istream input(&block_sb);
   if (!block_bytes.empty()) {
     while (input.peek() != EOF) {
@@ -834,7 +829,7 @@ void fill_paired_end_scratch_block(std::string &block_bytes,
                                    output_block_buffers &block_buffers,
                                    uint64_t &previous_position) {
   std::vector<staged_pair_slot_state> states(reads_in_block);
-  span_streambuf block_sb(block_bytes.data(), block_bytes.size());
+  span_streambuf block_sb{std::span<char>(block_bytes)};
   std::istream input(&block_sb);
   if (!block_bytes.empty()) {
     while (input.peek() != EOF) {

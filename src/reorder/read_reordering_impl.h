@@ -16,6 +16,7 @@
 #include "read_reordering.h"
 #include "reorder_chunk_config.h"
 #include "reorder_shift_config.h"
+#include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
@@ -61,7 +62,6 @@ template <size_t bitset_size> struct reorder_reference_bits {
 
 template <size_t bitset_size> struct reorder_global {
   // Shared kernel state is intentionally populated and read as an aggregate.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   uint32_t numreads{0};
   std::array<uint32_t, 2> numreads_array{0, 0};
 
@@ -76,7 +76,6 @@ template <size_t bitset_size> struct reorder_global {
   // and rejects non-ACGTN before indexing.
   std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
-  // NOLINTEND(misc-non-private-member-variables-in-classes)
   [[nodiscard]] auto depleted_base_for_read(uint32_t read_id) const -> char {
     return read_id < numreads_array.at(0) ? depleted_base_by_stream.at(0)
                                           : depleted_base_by_stream.at(1);
@@ -839,8 +838,11 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       static_cast<size_t>(reorder_state.numdict));
   // Dictionaries are already built by the caller; this only builds lookup
   // masks.
-  generateindexmasks<bitset_size>(index_masks.data(), dict,
-                                  reorder_state.numdict, 2);
+  generateindexmasks<bitset_size>(
+      index_masks,
+      std::span<const bbhashdict>(dict,
+                                  static_cast<size_t>(reorder_state.numdict)),
+      2);
   std::vector<uint8_t> remaining_reads_storage(reorder_state.numreads,
                                                uint8_t{1});
   uint8_t *remaining_reads = remaining_reads_storage.data();
@@ -1743,10 +1745,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     namespace fs = std::filesystem;
     const fs::path path = fs::path(spill_dir) / name;
     fs::create_directories(path.parent_path());
-    // Standard open modes are a bitmask even on signed-enum implementations.
-    std::ofstream file(path,
-                       // NOLINTNEXTLINE(bugprone-signed-bitwise)
-                       std::ios::binary | std::ios::trunc);
+    std::ofstream file(path, spring::binary_open_mode());
     if (!file) {
       throw std::runtime_error("Cannot write spill file: " + path.string());
     }
@@ -1764,9 +1763,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
       return;
     }
     const std::filesystem::path path = std::filesystem::path(spill_dir) / name;
-    std::ofstream file(path,
-                       // NOLINTNEXTLINE(bugprone-signed-bitwise)
-                       std::ios::binary | std::ios::app);
+    std::ofstream file(path, spring::binary_open_mode(std::ios::app));
     if (!file) {
       throw std::runtime_error("Cannot append to spill file: " + path.string());
     }
@@ -1794,11 +1791,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     const std::string s1 = spill_dir + "/chunk_stream_1.bin";
     {
       auto write_stream = [](const std::string &path, const std::string &data) {
-        // Standard open modes are a bitmask even on signed-enum
-        // implementations.
-        std::ofstream file(path,
-                           // NOLINTNEXTLINE(bugprone-signed-bitwise)
-                           std::ios::binary | std::ios::trunc);
+        std::ofstream file(path, spring::binary_open_mode());
         if (!file) {
           throw std::runtime_error("Cannot spill read stream: " + path);
         }
@@ -1901,10 +1894,15 @@ auto reorder_main(reorder_input_artifact input_artifact,
       const auto dictionary_stage_start = std::chrono::steady_clock::now();
       constructdictionary<bitset_size>(
           chunk_read.data(), chunk_dict.data(), chunk_read_lengths.data(),
-          reorder_state.numdict, reorder_state.numreads, 2,
-          reorder_state.depleted_base_by_stream,
-          reorder_state.numreads_array.at(0), cp.encoding.use_external_mphf,
-          cp.encoding.mphf_tmp_dir);
+          {
+              .numdict = reorder_state.numdict,
+              .numreads = reorder_state.numreads,
+              .bpb = 2,
+              .depleted_base_by_stream = reorder_state.depleted_base_by_stream,
+              .stream0_read_count = reorder_state.numreads_array.at(0),
+              .use_external_mphf = cp.encoding.use_external_mphf,
+              .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
+          });
       const auto dictionary_stage_end = std::chrono::steady_clock::now();
       SPRING_LOG_INFO(
           "Reorder dictionary stage time: " +

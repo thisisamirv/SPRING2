@@ -34,8 +34,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 // windows.h supplies types required by the leaf Win32 header.
-// NOLINTNEXTLINE(misc-include-cleaner)
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
 
 #include <sysinfoapi.h>
 #elif defined(__APPLE__)

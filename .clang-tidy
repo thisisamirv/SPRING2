@@ -1,6 +1,10 @@
 # Check set is driven by tools/dev/lint/clang_tidy.py (-checks=...). This file only
 # supplies CheckOptions so enabled checks stay usable for compression/systems code.
 CheckOptions:
+  # Struct-like state types may keep all-public data alongside helpers; classes
+  # that mix public data with private members are still diagnosed.
+  - key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
+    value: 'true'
   - key: readability-identifier-length.MinimumVariableNameLength
     value: '2'
   - key: readability-identifier-length.MinimumParameterNameLength

@@ -69,19 +69,16 @@ void update_tail_marker_after_remove(std::span<uint32_t> read_ids,
 }
 
 auto read_ids_of(const bbhashdict &dictionary) -> std::span<const uint32_t> {
-  return {dictionary.read_id.get(),
-          static_cast<std::size_t>(dictionary.dict_numreads)};
+  return dictionary.read_ids();
 }
 
-auto mutable_read_ids_of(const bbhashdict &dictionary) -> std::span<uint32_t> {
-  return {dictionary.read_id.get(),
-          static_cast<std::size_t>(dictionary.dict_numreads)};
+auto mutable_read_ids_of(bbhashdict &dictionary) -> std::span<uint32_t> {
+  return dictionary.read_id;
 }
 
 auto bucket_starts_of(const bbhashdict &dictionary)
     -> std::span<const uint32_t> {
-  return {dictionary.startpos.get(),
-          static_cast<std::size_t>(dictionary.numkeys) + 1};
+  return dictionary.startpos;
 }
 
 } // namespace

@@ -26,8 +26,11 @@
 
 #ifdef _WIN32
 #include "pthash_windefs.h"
-// Public CRT header is needed for the Windows descriptor wrappers.
-#include <io.h> // NOLINT(misc-include-cleaner)
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#else
+#include <io.h> // IWYU pragma: keep
+#endif
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -73,7 +76,6 @@ static constexpr double average_bucket_size = 4.5;
 } // namespace constants
 
 // The multiply-high operation is symmetric for these inputs.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static inline auto mul_high(const uint64_t multiplicand,
                             const uint64_t multiplier) -> uint64_t {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
@@ -162,17 +164,8 @@ struct seed_runtime_error : public std::runtime_error {
 
 #pragma pack(push, 4)
 struct bucket_payload_pair {
-  // Packed fields are part of the serialized record layout.
-  // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
   bucket_id_type bucket_id = 0;
-  // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
   uint64_t payload = 0;
-
-  bucket_payload_pair() = default;
-  // These constructor values initialize distinct packed fields.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  bucket_payload_pair(bucket_id_type bucket_id, uint64_t payload)
-      : bucket_id(bucket_id), payload(payload) {}
 
   auto operator<(bucket_payload_pair const &other) const -> bool {
     // External pilot files are filled in increasing bucket order.
@@ -181,6 +174,11 @@ struct bucket_payload_pair {
   }
 };
 #pragma pack(pop)
+
+struct bucket_descriptor {
+  bucket_id_type id;
+  uint64_t size;
+};
 
 struct bucket_t {
   void init(uint64_t const *begin, bucket_size_type size) {
@@ -235,7 +233,7 @@ void merge_single_block(Pairs const &pairs, Merger &merger) {
         throw seed_runtime_error();
       }
     } else {
-      merger.add(previous_pair->bucket_id, bucket_size,
+      merger.add(bucket_descriptor{previous_pair->bucket_id, bucket_size},
                  payload_iterator(std::next(
                      pairs.begin(),
                      static_cast<std::ptrdiff_t>(pair_index - bucket_size))));
@@ -243,7 +241,7 @@ void merge_single_block(Pairs const &pairs, Merger &merger) {
     }
   }
 
-  merger.add(std::prev(pairs.end())->bucket_id, bucket_size,
+  merger.add(bucket_descriptor{std::prev(pairs.end())->bucket_id, bucket_size},
              payload_iterator(std::prev(
                  pairs.end(), static_cast<std::ptrdiff_t>(bucket_size))));
 }
@@ -252,7 +250,6 @@ template <typename Pairs, typename Merger>
 void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
                            Merger &merger) {
   // GCC 14 requires typename here for a dependent nested type.
-  // NOLINTNEXTLINE(readability-redundant-typename)
   std::vector<typename Pairs::const_iterator> iterators;
   std::vector<uint32_t> idx_heap;
   iterators.reserve(pairs_blocks.size());
@@ -315,7 +312,9 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
         throw seed_runtime_error();
       }
     } else {
-      merger.add(bucket_id, bucket_payloads.size(), bucket_payloads.begin());
+      merger.add(
+          bucket_descriptor{.id = bucket_id, .size = bucket_payloads.size()},
+          bucket_payloads.begin());
       bucket_id = pair.bucket_id;
       bucket_payloads.clear();
       bucket_payloads.push_back(pair.payload);
@@ -323,7 +322,8 @@ void merge_multiple_blocks(std::vector<Pairs> const &pairs_blocks,
     advance_heap_head();
   }
 
-  merger.add(bucket_id, bucket_payloads.size(), bucket_payloads.begin());
+  merger.add(bucket_descriptor{.id = bucket_id, .size = bucket_payloads.size()},
+             bucket_payloads.begin());
 }
 
 template <typename Pairs, typename Merger>
@@ -364,6 +364,18 @@ inline void write_temporary_file(std::ostream &out, const char *data,
   if (!out) {
     throw std::runtime_error("cannot write temporary file");
   }
+}
+
+// std::ostream::write only accepts char pointers; every call site serializes
+// the trivially copyable object representation of a vector's elements.
+template <typename T>
+inline void write_temporary_objects(std::ostream &out,
+                                    std::vector<T> const &objects) {
+  write_temporary_file(
+      out,
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      reinterpret_cast<char const *>(objects.data()),
+      static_cast<std::streamsize>(objects.size() * sizeof(T)));
 }
 
 inline void close_temporary_file(std::ofstream &out) {
@@ -420,29 +432,18 @@ constexpr std::ofstream::openmode binary_output_mode =
 
 static inline auto open_read_only_file(char const *path, int flags) -> int {
 #ifdef _WIN32
-  // The public CRT declaration is transitively included by pthash_windefs.h.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, misc-include-cleaner)
   return ::_open(path, flags);
 #else
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
   return ::open(path, flags);
 #endif
 }
 
 static inline auto close_file_descriptor(int descriptor) -> int {
 #ifdef _WIN32
-  // The public CRT declaration is transitively included by pthash_windefs.h.
-  // NOLINTNEXTLINE(misc-include-cleaner)
   return ::_close(descriptor);
 #else
   return ::close(descriptor);
 #endif
-}
-
-static inline auto posix_mutable_address(void const *address) -> void * {
-  // POSIX mapping APIs require a mutable pointer but do not modify the bytes.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-  return const_cast<void *>(address);
 }
 
 template <typename T> struct file {
@@ -473,7 +474,7 @@ template <typename T> struct file {
 
   void close() {
     if (is_open()) {
-      if (munmap(posix_mutable_address(m_data), m_size) == -1) {
+      if (munmap(m_data, m_size) == -1) {
         throw std::runtime_error("munmap failed when closing file");
       }
       close_file_descriptor(m_fd);
@@ -485,18 +486,19 @@ template <typename T> struct file {
 
   [[nodiscard]] auto size() const -> size_t { return m_size / sizeof(T); }
 
-  [[nodiscard]] auto data() const -> T * { return m_data; }
+  [[nodiscard]] auto data() const -> T * { return static_cast<T *>(m_data); }
 
 private:
   int m_fd = -1;
   size_t m_size = 0;
-  T *m_data = nullptr;
+  // The mapping is kept mutable because munmap() requires a non-const pointer.
+  void *m_data = nullptr;
 
 protected:
   void set_fd(int fd) { m_fd = fd; }
   [[nodiscard]] auto fd() const -> int { return m_fd; }
   void set_size(size_t size_bytes) { m_size = size_bytes; }
-  void set_data(T *data) { m_data = data; }
+  void set_data(void *data) { m_data = data; }
 
   void init() {
     m_fd = -1;
@@ -505,7 +507,7 @@ protected:
   }
 
   void close_noexcept() noexcept {
-    if (is_open() && munmap(posix_mutable_address(m_data), m_size) != -1) {
+    if (is_open() && munmap(m_data, m_size) != -1) {
       (void)close_file_descriptor(m_fd);
       init();
     }
@@ -524,13 +526,9 @@ auto mmap(int fd, size_t size, int prot) -> Pointer {
   auto mapped_pointer =
       static_cast<Pointer>(::mmap(nullptr, size, prot, MAP_SHARED, fd, offset));
   // MAP_FAILED is the POSIX failure sentinel.
-  // Cppcheck conflates the pointer sentinel with mmap's return value.
-  // cppcheck-suppress identicalConditionAfterEarlyExit
-  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   if (mapped_pointer == MAP_FAILED) {
     throw std::runtime_error("mmap failed");
   }
-  // cppcheck-suppress identicalConditionAfterEarlyExit
   return mapped_pointer;
 }
 
@@ -557,9 +555,9 @@ template <typename T> struct file_source : public file<T const> {
       throw std::runtime_error("cannot stat file");
     }
     base::set_size(fs.st_size);
-    base::set_data(mmap<T const *>(base::fd(), base::bytes(), PROT_READ));
-    if (posix_madvise(posix_mutable_address(base::data()), base::bytes(),
-                      adv)) {
+    void *const mapping = mmap<void *>(base::fd(), base::bytes(), PROT_READ);
+    base::set_data(mapping);
+    if (posix_madvise(mapping, base::bytes(), adv)) {
       throw std::runtime_error("madvise failed");
     }
   }
@@ -637,13 +635,18 @@ void search_sequential(const uint64_t num_non_empty_buckets,
 struct internal_memory_builder_single_phf {
   internal_memory_builder_single_phf() = default;
 
+  struct hash_build_parameters {
+    uint64_t num_keys;
+    uint64_t seed;
+  };
+
   template <typename RandomAccessIterator>
   void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys) {
     for (auto attempt = 0; attempt < 10; ++attempt) {
       const uint64_t seed = random_value();
       try {
         build_from_hashes(hash_generator<RandomAccessIterator>(keys, seed),
-                          num_keys, seed);
+                          {.num_keys = num_keys, .seed = seed});
         return;
       } catch (seed_runtime_error const &) {
         std::cout << "attempt " << attempt + 1 << " failed" << '\n';
@@ -653,10 +656,10 @@ struct internal_memory_builder_single_phf {
   }
 
   template <typename RandomAccessIterator>
-  // Key count and hash seed are distinct values with the same representation.
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  void build_from_hashes(RandomAccessIterator hashes, const uint64_t num_keys,
-                         const uint64_t seed) {
+  void build_from_hashes(RandomAccessIterator hashes,
+                         const hash_build_parameters &parameters) {
+    const uint64_t num_keys = parameters.num_keys;
+    const uint64_t seed = parameters.seed;
     assert(num_keys > 0);
     util::check_hash_collision_probability(num_keys);
 
@@ -780,14 +783,12 @@ private:
     buckets_t() : m_buffers(MAX_BUCKET_SIZE) {}
 
     template <typename HashIterator>
-    // Bucket id and bucket size are distinct domain values.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    void add(bucket_id_type bucket_id, uint64_t bucket_size,
-             HashIterator hashes) {
+    void add(bucket_descriptor bucket, HashIterator hashes) {
+      const uint64_t bucket_size = bucket.size;
       assert(bucket_size > 0);
       uint64_t const bucket_index = bucket_size - 1;
       assert(bucket_index < MAX_BUCKET_SIZE);
-      m_buffers.at(bucket_index).push_back(bucket_id);
+      m_buffers.at(bucket_index).push_back(bucket.id);
       for (uint64_t k = 0; k != bucket_size; ++k, ++hashes) {
         m_buffers.at(bucket_index).push_back(*hashes);
       }
@@ -826,7 +827,10 @@ private:
     for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
       const uint64_t hash = *begin;
       const auto bucket_id = m_bucketer.bucket(hash);
-      pairs.at(i) = {static_cast<bucket_id_type>(bucket_id), hash};
+      pairs.at(i) = {
+          .bucket_id = static_cast<bucket_id_type>(bucket_id),
+          .payload = hash,
+      };
     }
     // Keep the historical in-memory bucket order; disk-backed pilot merging
     // requires the default ascending bucket order.
@@ -1024,12 +1028,7 @@ private:
 
   protected:
     void flush_impl(std::vector<T> &buffer) override {
-      util::write_temporary_file(
-          m_out,
-          // Serialize the object's byte representation.
-          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-          reinterpret_cast<char const *>(buffer.data()),
-          static_cast<std::streamsize>(buffer.size() * sizeof(T)));
+      util::write_temporary_objects(m_out, buffer);
     }
 
   private:
@@ -1100,17 +1099,15 @@ private:
     }
 
     template <typename HashIterator>
-    // Bucket id and bucket size are distinct domain values.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    void add(bucket_id_type bucket_id, bucket_size_type bucket_size,
-             HashIterator hashes) {
+    void add(bucket_descriptor bucket, HashIterator hashes) {
+      const auto bucket_size = static_cast<bucket_size_type>(bucket.size);
       assert(bucket_size > 0 and bucket_size <= MAX_BUCKET_SIZE);
       ensure_capacity(bucket_size);
       uint64_t const bucket_index = bucket_size - 1;
       if (m_buffers.at(bucket_index).empty()) {
         m_non_empty_buckets.push_back(bucket_size - 1);
       }
-      m_buffers.at(bucket_index).push_back(bucket_id);
+      m_buffers.at(bucket_index).push_back(bucket.id);
       for (uint64_t k = 0; k != bucket_size; ++k, ++hashes) {
         m_buffers.at(bucket_index).push_back(*hashes);
       }
@@ -1163,13 +1160,7 @@ private:
         }
         m_used_bucket_sizes->at(index) = true;
       }
-      util::write_temporary_file(
-          m_outs.at(index),
-          // Serialize the uint64_t object bytes.
-          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-          reinterpret_cast<char const *>(m_buffers.at(index).data()),
-          static_cast<std::streamsize>(m_buffers.at(index).size() *
-                                       sizeof(uint64_t)));
+      util::write_temporary_objects(m_outs.at(index), m_buffers.at(index));
       m_buffer_capacity += m_buffers.at(index).size();
       std::vector<uint64_t>().swap(m_buffers.at(index));
     }
@@ -1244,31 +1235,26 @@ private:
         : m_buffer(filename, ram) {}
 
     template <typename HashIterator>
-    // Bucket id and bucket size are distinct domain values.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    void add(bucket_id_type bucket_id, bucket_size_type bucket_size,
-             HashIterator hashes) {
-      assert(bucket_size == 1);
-      (void)bucket_size;
-      emplace_back_and_fill(bucket_id, *hashes);
+    void add(bucket_descriptor bucket, HashIterator hashes) {
+      assert(bucket.size == 1);
+      fill_until(bucket.id);
+      m_buffer.emplace_back(*hashes);
     }
 
     void finalize_and_close(uint64_t num_buckets) {
       if (m_next_bucket_id < num_buckets) {
-        emplace_back_and_fill(num_buckets - 1, 0);
+        fill_until(num_buckets - 1);
+        m_buffer.emplace_back(0);
       }
       m_buffer.close();
     }
 
   private:
-    // Bucket id and pilot value are distinct domain values.
-    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    void emplace_back_and_fill(bucket_id_type bucket_id, uint64_t pilot) {
+    void fill_until(bucket_id_type bucket_id) {
       assert(m_next_bucket_id <= bucket_id);
       while (m_next_bucket_id++ < bucket_id) {
         m_buffer.emplace_back(0);
       }
-      m_buffer.emplace_back(pilot);
     }
 
     buffered_file_t<uint64_t> m_buffer;
@@ -1285,8 +1271,6 @@ private:
 
   protected:
     void flush_impl(std::vector<bucket_payload_pair> &buffer) override {
-      const uint64_t size = buffer.size();
-
       std::ofstream out(m_filenames.at(*m_num_pairs_files),
                         mm::binary_output_mode);
       if (!out.is_open()) {
@@ -1296,12 +1280,7 @@ private:
       std::ranges::sort(buffer, [](auto const &left, auto const &right) {
         return left < right;
       });
-      util::write_temporary_file(
-          out,
-          // Serialize the packed record bytes.
-          // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-          reinterpret_cast<char const *>(buffer.data()),
-          static_cast<std::streamsize>(size * sizeof(bucket_payload_pair)));
+      util::write_temporary_objects(out, buffer);
       util::close_temporary_file(out);
     }
 
@@ -1454,7 +1433,8 @@ private:
         auto const &key = *keys;
         const uint64_t hash = xxhash_64::hash(key, m_seed);
         bucket_id_type bucket_id = m_bucketer.bucket(hash);
-        writer.emplace_back(bucket_id, hash);
+        writer.emplace_back(
+            bucket_payload_pair{.bucket_id = bucket_id, .payload = hash});
       }
       writer.flush();
     } catch (std::runtime_error const &e) {

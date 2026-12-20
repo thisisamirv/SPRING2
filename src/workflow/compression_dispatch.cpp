@@ -49,13 +49,13 @@ auto call_reorder(reorder_input_artifact artifact, const compression_params &cp)
 
 // Encoder templates take a mutable compression_params and update it in place.
 auto call_encoder(const reorder_encoder_artifact &artifact,
-                  // NOLINTNEXTLINE(misc-const-correctness)
                   compression_params &cp) -> reordered_stream_artifact {
   const size_t encoder_bitset_size =
       rounded_bitset_size(3 * static_cast<size_t>(cp.read_info.max_readlen));
-  return dispatch_detail::encoder_dispatchers.at(dispatch_index(
-      encoder_bitset_size, dispatch_detail::kMaxEncoderBitsetSize))(artifact,
-                                                                    cp);
+  const dispatch_detail::encoder_template_main_fn encoder_main =
+      dispatch_detail::encoder_dispatchers.at(dispatch_index(
+          encoder_bitset_size, dispatch_detail::kMaxEncoderBitsetSize));
+  return encoder_main(artifact, cp);
 }
 
 } // namespace spring

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -66,10 +67,10 @@ void write_octal(std::span<char> field, std::size_t value) {
 
 extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
     -> int {
-  // LibFuzzer supplies bytes; a char view preserves their representation
-  // without copying.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  const std::string_view bytes(reinterpret_cast<const char *>(data), size);
+  std::string bytes(size, '\0');
+  if (size != 0) {
+    std::memcpy(bytes.data(), data, size);
+  }
   parse(bytes);
 
   if (size >= kTarBlockSize) {

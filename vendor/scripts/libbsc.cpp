@@ -28,10 +28,6 @@ See also the bsc and libbsc web site:
 --*/
 
 /* License: ../LICENSE (libbsc). */
-#ifndef _CRT_SECURE_NO_WARNINGS
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-#define _CRT_SECURE_NO_WARNINGS
-#endif
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
 #undef LIBBSC_INTERNAL
@@ -69,52 +65,39 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h> // NOLINT(misc-include-cleaner)
+#include <windows.h> // IWYU pragma: keep
+
+#include <memoryapi.h>
+#include <winnt.h>
 #endif
 
-extern "C" {
+// Private helpers: internal to this translation unit.
+namespace {
 
-// Keep the private C-linkage declarations internal to this translation unit.
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_adler32(const unsigned char *input, int length)
-    -> unsigned int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_adler32(const unsigned char *input, int length) -> unsigned int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_bwt_encode(unsigned char *data, int length,
-                           unsigned char *index_count, int *sample_indexes)
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
+                    int *sample_indexes) -> int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
-                           unsigned char index_count, int *sample_indexes)
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
+                    unsigned char index_count, int *sample_indexes) -> int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_coder_decompress(const unsigned char *input, int inputSize,
-                                 unsigned char *output, int outputSize,
-                                 int coder)
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_coder_decompress(const unsigned char *input, int inputSize,
+                          unsigned char *output, int outputSize, int coder)
+    -> int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_qlfc_static_encode_block(const unsigned char *input,
-                                         unsigned char *output, int inputSize,
-                                         int outputSize)
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_qlfc_static_encode_block(const unsigned char *input,
+                                  unsigned char *output, int inputSize,
+                                  int outputSize) -> int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_qlfc_static_decode_block(const unsigned char *input,
-                                         int inputSize, unsigned char *output,
-                                         int outputSize)
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_qlfc_static_decode_block(const unsigned char *input, int inputSize,
+                                  unsigned char *output, int outputSize) -> int;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_zero_malloc(size_t size)
-    -> void *; // NOLINT(misc-use-anonymous-namespace)
-}
+auto bsc_zero_malloc(size_t size) -> void *;
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_qlfc_init_static_model()
-    -> int; // NOLINT(misc-use-anonymous-namespace)
+auto bsc_qlfc_init_static_model() -> int;
+
+} // namespace
 
 namespace {
 
@@ -139,8 +122,6 @@ inline void adler32_update(std::span<const unsigned char> bytes,
   }
 }
 
-// Architecture-specific intrinsics are selected by the CPU feature guards.
-// NOLINTBEGIN(portability-simd-intrinsics)
 #if LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
 inline auto make_uint32x4(std::uint32_t d0, std::uint32_t d1, std::uint32_t d2,
                           std::uint32_t d3) -> uint32x4_t {
@@ -159,8 +140,6 @@ inline auto make_uint16x4(std::uint16_t w0, std::uint16_t w1, std::uint16_t w2,
                      (static_cast<std::uint64_t>(w3) << 48U));
 }
 #endif
-
-} // namespace
 
 auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
   unsigned int sum1 = 1;
@@ -346,7 +325,8 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
 
   return sum1 | (sum2 << 16U);
 }
-// NOLINTEND(portability-simd-intrinsics)
+
+} // namespace
 
 /* SPRING2 keep: legacy file-based BSC_decompress only. */
 
@@ -851,8 +831,6 @@ auto sampling_stride(int length) -> int {
   return static_cast<int>((bits >> 1U) + 1U);
 }
 
-} // namespace
-
 auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
                     int *sample_indexes) -> int {
   if ((data == nullptr) || (length < 1)) {
@@ -947,8 +925,6 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
   }
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
-
-namespace {
 
 auto bsc_coder_num_blocks(int length) -> int {
   struct Entry {
@@ -1080,8 +1056,6 @@ auto bsc_coder_compress_serial(const unsigned char *input,
   return outputPtr;
 }
 
-} // namespace
-
 auto bsc_coder_decompress(const unsigned char *input, int inputSize,
                           unsigned char *output, int outputSize, int coder)
     -> int {
@@ -1190,8 +1164,6 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
 
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
 }
-
-namespace {
 
 template <typename T> auto offset_pointer(T *base, int offset) -> T * {
   return std::next(base, static_cast<std::ptrdiff_t>(offset));
@@ -2462,14 +2434,12 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 
 } // namespace
 
-// These functions retain libbsc's C allocator ABI.
+// These functions retain libbsc's C allocator ABI; the non-Windows branches
+// wrap the C allocator directly.
 // NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 auto bsc_malloc(size_t size) -> void * {
 #ifdef _WIN32
-  // Windows allocation APIs come from the SDK umbrella header.
-  // NOLINTNEXTLINE(misc-include-cleaner)
-  return VirtualAlloc(nullptr, size, MEM_COMMIT,
-                      PAGE_READWRITE); // NOLINT(misc-include-cleaner)
+  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
 #else
   // Preserve the allocator ABI: a zero-size allocation may return null or
   // unique storage.
@@ -2478,21 +2448,21 @@ auto bsc_malloc(size_t size) -> void * {
 #endif
 }
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace)
-static auto bsc_zero_malloc(size_t size) -> void * {
+namespace {
+
+auto bsc_zero_malloc(size_t size) -> void * {
 #ifdef _WIN32
-  // Windows allocation APIs come from the SDK umbrella header.
-  // NOLINTNEXTLINE(misc-include-cleaner)
-  return VirtualAlloc(nullptr, size, MEM_COMMIT,
-                      PAGE_READWRITE); // NOLINT(misc-include-cleaner)
+  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
 #else
   return calloc(1, size);
 #endif
 }
 
+} // namespace
+
 void bsc_free(void *address) {
 #ifdef _WIN32
-  VirtualFree(address, 0, MEM_RELEASE); // NOLINT(misc-include-cleaner)
+  VirtualFree(address, 0, MEM_RELEASE);
 #else
   free(address);
 #endif
@@ -2583,8 +2553,8 @@ INLINE auto model_rank_state(const int contextRank4, const int contextRun,
   const auto table_index = (static_cast<unsigned int>(contextRun) << 11U) |
                            (static_cast<unsigned int>(contextRank4) << 3U) |
                            static_cast<unsigned int>(rankSizeHistory);
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-  return model_rank_state_table[table_index];
+  return *std::next(std::data(model_rank_state_table),
+                    static_cast<std::ptrdiff_t>(table_index));
 }
 
 INLINE auto model_run_state(const int contextRank0, const int contextRun,
@@ -2594,15 +2564,19 @@ INLINE auto model_run_state(const int contextRank0, const int contextRun,
       (static_cast<unsigned int>(contextRun) << 6U) |
       (static_cast<unsigned int>(rank < 7 ? rank : 7) << 3U) |
       static_cast<unsigned int>(runSizeHistory < 7 ? runSizeHistory : 7);
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
-  return model_run_state_table[table_index];
+  return *std::next(std::data(model_run_state_table),
+                    static_cast<std::ptrdiff_t>(table_index));
 }
 
 constexpr int kProbabilityScale = 4096;
 constexpr int kProbabilityRounding = 4095;
 
-// Signed fixed-point shifts preserve the codec's established rounding.
-// NOLINTBEGIN(bugprone-signed-bitwise,hicpp-signed-bitwise)
+// Floor division by 4096, identical to an arithmetic right shift by 12.
+INLINE auto shift_right_12(int value) -> int {
+  return value >= 0 ? value / kProbabilityScale
+                    : -1 - ((-1 - value) / kProbabilityScale);
+}
+
 struct ProbabilityCounter {
 public:
   static INLINE void UpdateBit(unsigned int bit, std::int16_t &probability,
@@ -2616,25 +2590,24 @@ public:
         (probability * adaptationRate1) - (threshold1 * adaptationRate1);
 
     probability = static_cast<std::int16_t>(
-        probability - ((bit != 0U ? delta1 : delta0) >> 12));
+        probability - shift_right_12(bit != 0U ? delta1 : delta0));
   }
 
   static INLINE void UpdateBit0(std::int16_t &probability, const int threshold,
                                 const int adaptationRate) {
-    // Arithmetic right shifts preserve the range coder's fixed-point rounding.
     probability = static_cast<std::int16_t>(
         probability +
-        (((kProbabilityScale - threshold - probability) * adaptationRate) >>
-         12));
+        shift_right_12((kProbabilityScale - threshold - probability) *
+                       adaptationRate));
   };
 
   static INLINE void UpdateBit1(std::int16_t &probability, const int threshold,
                                 const int adaptationRate) {
     probability = static_cast<std::int16_t>(
-        probability - (((probability - threshold) * adaptationRate) >> 12));
+        probability -
+        shift_right_12((probability - threshold) * adaptationRate));
   };
 };
-// NOLINTEND(bugprone-signed-bitwise,hicpp-signed-bitwise)
 
 const int F_RANK_TS_TH0 = -116;
 const int F_RANK_TS_AR0 = 33;
@@ -2749,74 +2722,72 @@ const int F_RUN_MM_LR1 = 15;
 const int F_RUN_MM_LR2 = 10;
 
 // Preserve the original contiguous model layout used by the range coder.
-// NOLINTBEGIN(modernize-avoid-c-arrays,cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays)
+template <std::size_t Columns>
+using QlfcModelTable =
+    std::array<std::array<std::int16_t, Columns>, ALPHABET_SIZE>;
+using QlfcModelRow = std::array<std::int16_t, ALPHABET_SIZE>;
+
 struct QlfcStatisticalModel1 {
 
 public:
   struct Rank {
-    std::int16_t StaticModel;
-    std::int16_t StateModel[ALPHABET_SIZE];
-    std::int16_t CharModel[ALPHABET_SIZE];
+    std::int16_t StaticModel{};
+    QlfcModelRow StateModel{};
+    QlfcModelRow CharModel{};
 
     struct Exponent {
-      std::int16_t StaticModel[8];
-      std::int16_t StateModel[ALPHABET_SIZE][8];
-      std::int16_t CharModel[ALPHABET_SIZE][8];
+      std::array<std::int16_t, 8> StaticModel{};
+      QlfcModelTable<8> StateModel{};
+      QlfcModelTable<8> CharModel{};
     } Exponent;
 
-    struct Mantissa {
-      std::int16_t StaticModel[ALPHABET_SIZE];
-      std::int16_t StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
-      std::int16_t CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
-    } Mantissa[8];
+    struct MantissaModel {
+      QlfcModelRow StaticModel{};
+      QlfcModelTable<ALPHABET_SIZE> StateModel{};
+      QlfcModelTable<ALPHABET_SIZE> CharModel{};
+    };
+    std::array<MantissaModel, 8> Mantissa{};
 
     struct Escape {
-      std::int16_t StaticModel[ALPHABET_SIZE];
-      std::int16_t StateModel[ALPHABET_SIZE][ALPHABET_SIZE];
-      std::int16_t CharModel[ALPHABET_SIZE][ALPHABET_SIZE];
+      QlfcModelRow StaticModel{};
+      QlfcModelTable<ALPHABET_SIZE> StateModel{};
+      QlfcModelTable<ALPHABET_SIZE> CharModel{};
     } Escape;
 
   } Rank;
 
   struct Run {
-    std::int16_t StaticModel;
-    std::int16_t StateModel[ALPHABET_SIZE];
-    std::int16_t CharModel[ALPHABET_SIZE];
+    std::int16_t StaticModel{};
+    QlfcModelRow StateModel{};
+    QlfcModelRow CharModel{};
 
     struct Exponent {
-      std::int16_t StaticModel[32];
-      std::int16_t StateModel[ALPHABET_SIZE][32];
-      std::int16_t CharModel[ALPHABET_SIZE][32];
+      std::array<std::int16_t, 32> StaticModel{};
+      QlfcModelTable<32> StateModel{};
+      QlfcModelTable<32> CharModel{};
     } Exponent;
 
-    struct Mantissa {
-      std::int16_t StaticModel[32];
-      std::int16_t StateModel[ALPHABET_SIZE][32];
-      std::int16_t CharModel[ALPHABET_SIZE][32];
-    } Mantissa[32];
+    struct MantissaModel {
+      std::array<std::int16_t, 32> StaticModel{};
+      QlfcModelTable<32> StateModel{};
+      QlfcModelTable<32> CharModel{};
+    };
+    std::array<MantissaModel, 32> Mantissa{};
 
   } Run;
 };
-// NOLINTEND(modernize-avoid-c-arrays,cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays)
 
 auto bsc_qlfc_init_model(QlfcStatisticalModel1 *model) -> void;
 
-// The union overlays the range coder's carry and low-word state; retain this
-// representation to preserve the established encoder/decoder bitstream.
-// NOLINTBEGIN(cppcoreguidelines-pro-type-union-access)
+// `ari_low` keeps the carry in bits 32..63 and the low word in bits 0..31; this
+// preserves the established encoder/decoder bitstream.
 class RangeCoder {
 
 private:
   static constexpr unsigned int kCarryThreshold = 0xFFFF0000U;
   static constexpr unsigned int kRangeInitial = 0xFFFFFFFFU;
 
-  union ari {
-    struct u {
-      unsigned int low32;
-      unsigned int carry;
-    } u;
-    std::uint64_t low;
-  } ari{};
+  std::uint64_t ari_low = 0U;
 
   unsigned int ari_code = 0U;
   unsigned int ari_ffnum = 0U;
@@ -2846,33 +2817,35 @@ private:
   };
 
   NOINLINE auto ShiftLowSlow() -> unsigned int {
-    if (ari.u.low32 < kCarryThreshold || ari.u.carry != 0U) {
-      OutputShort(ari_cache + ari.u.carry);
+    const auto low32 = static_cast<unsigned int>(ari_low);
+    const auto carry = static_cast<unsigned int>(ari_low >> 32U);
+    if (low32 < kCarryThreshold || carry != 0U) {
+      OutputShort(ari_cache + carry);
       if (ari_ffnum != 0U) {
-        const auto fill = static_cast<std::uint16_t>(ari.u.carry - 1U);
+        const auto fill = static_cast<std::uint16_t>(carry - 1U);
         while (ari_ffnum != 0U) {
           OutputShort(fill);
           --ari_ffnum;
         }
       }
-      ari_cache = ari.u.low32 >> 16U;
-      ari.u.carry = 0;
+      ari_cache = low32 >> 16U;
     } else {
       ari_ffnum++;
     }
-    ari.u.low32 <<= 16U;
+    // The carry is always clear here: it was either zero or consumed above.
+    ari_low = static_cast<std::uint32_t>(low32 << 16U);
 
     return ari_range << 16U;
   }
 
   NOINLINE auto ShiftLow() -> unsigned int {
-    const unsigned int ari_low32 = ari.u.low32;
+    const auto ari_low32 = static_cast<unsigned int>(ari_low);
 
     if (ari_ffnum == 0U && ari_low32 < kCarryThreshold) {
-      OutputShort(ari_cache + ari.u.carry);
+      OutputShort(ari_cache + static_cast<unsigned int>(ari_low >> 32U));
 
       ari_cache = ari_low32 >> 16U;
-      ari.low = ari_low32 << 16U;
+      ari_low = ari_low32 << 16U;
 
       return ari_range << 16U;
     }
@@ -2887,7 +2860,7 @@ public:
     ari_outputStart = output;
     ari_output = output;
     ari_outputEOB = std::next(output, outputSize - 16);
-    ari.low = 0;
+    ari_low = 0;
     ari_ffnum = 0;
     ari_cache = 0;
     ari_range = kRangeInitial;
@@ -2920,7 +2893,7 @@ public:
     }
 
     const unsigned int range = (ari_range >> P) * probability;
-    ari.low += range;
+    ari_low += range;
     ari_range -= range;
   }
 
@@ -2932,7 +2905,7 @@ public:
 
     const unsigned int range = (ari_range >> P) * probability;
 
-    ari.low = ari.low + ((~bit + 1U) & range);
+    ari_low = ari_low + ((~bit + 1U) & range);
     ari_range = range + ((~bit + 1U) & (ari_range - range - range));
   }
 
@@ -2987,7 +2960,6 @@ public:
     return word;
   }
 };
-// NOLINTEND(cppcoreguidelines-pro-type-union-access)
 
 } // namespace
 
@@ -3055,8 +3027,6 @@ constexpr int kAverageRankDivisor = 128;
 
 namespace {
 
-// This transform specializes its intrinsics for the selected architecture.
-// NOLINTBEGIN(portability-simd-intrinsics)
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2 ||                           \
     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
 
@@ -3102,6 +3072,9 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
   return -1;
 }
 
+// Lane-wise byte arithmetic has no portable equivalent that keeps this kernel's
+// code generation across SSE2/AVX2/AVX-512/NEON.
+// NOLINTBEGIN(portability-simd-intrinsics)
 auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
                         unsigned char *RESTRICT buffer, int input_size,
                         unsigned char *RESTRICT MTFTable)
@@ -3733,6 +3706,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
 
   return bufferSpan.subspan(static_cast<std::size_t>(buffer_offset));
 }
+// NOLINTEND(portability-simd-intrinsics)
 
 #else
 
@@ -3831,7 +3805,6 @@ std::span<unsigned char> bsc_qlfc_transform(const unsigned char *RESTRICT input,
 
 #endif
 
-// NOLINTEND(portability-simd-intrinsics)
 struct QlfcAdaptiveState {
   int contextRank0;
   int contextRank4;
@@ -3999,7 +3972,7 @@ auto encode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     charPredictor =
         std::span{checked_index(model->Rank.Escape.CharModel, currentChar)}
             .data();
-    staticPredictor = &model->Rank.Escape.StaticModel[0];
+    staticPredictor = &checked_index(model->Rank.Escape.StaticModel, 0);
 
     for (int context = 1, bit = maxRank; bit >= 0; --bit) {
       int const probability = weighted_probability(
@@ -4867,8 +4840,6 @@ auto bsc_qlfc_static_decode(const unsigned char *input, int inputSize,
   return decoded_size;
 }
 
-} // namespace
-
 auto bsc_qlfc_static_encode_block(const unsigned char *input,
                                   unsigned char *output, int inputSize,
                                   int outputSize) -> int {
@@ -4909,8 +4880,6 @@ auto bsc_qlfc_static_decode_block(const unsigned char *input, int inputSize,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-namespace {
-
 auto static_model() -> QlfcStatisticalModel1 & {
   static QlfcStatisticalModel1 model;
   return model;
@@ -4925,8 +4894,6 @@ void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
   }
 }
 
-} // namespace
-
 auto bsc_qlfc_init_static_model() -> int {
   auto &model = static_model();
   fill_short_pattern(std::as_writable_bytes(std::span(&model.Rank, 1)), 2048);
@@ -4934,8 +4901,6 @@ auto bsc_qlfc_init_static_model() -> int {
 
   return LIBBSC_NO_ERROR;
 }
-
-namespace {
 
 auto bsc_qlfc_init_model(QlfcStatisticalModel1 *model) -> void {
   std::memcpy(model, &static_model(), sizeof(QlfcStatisticalModel1));

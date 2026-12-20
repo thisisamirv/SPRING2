@@ -7,10 +7,6 @@
 #include <string>
 #include <vector>
 
-#ifndef SPRING2_EXECUTABLE
-#define SPRING2_EXECUTABLE "spring2" // NOLINT(cppcoreguidelines-macro-usage)
-#endif
-
 namespace integration_test_support {
 
 inline constexpr int default_read_length = 80;
@@ -24,33 +20,71 @@ void write_fastq_record(std::ofstream &output, const std::string &id,
 void create_custom_fastq(const std::string &path, int num_records,
                          bool quality_header_has_id, bool use_crlf,
                          int read_len = default_read_length);
-void create_late_long_fastq(const std::string &path, int short_records,
-                            int total_records, int short_len, int long_len);
-void create_delayed_crlf_fastq(const std::string &path, int total_records,
-                               int lf_records,
-                               int read_len = default_read_length);
-void create_custom_paired_fastqs(const std::string &r1_path,
-                                 const std::string &r2_path, int num_records,
-                                 bool r1_quality_header_has_id,
-                                 bool r2_quality_header_has_id,
-                                 bool r1_use_crlf, bool r2_use_crlf);
-void create_gzip_copy(const std::string &input_path,
-                      const std::string &output_path, int level);
+struct LateLongFastq {
+  std::string path;
+  int short_records{};
+  int total_records{};
+  int short_len{};
+  int long_len{};
+};
+void create_late_long_fastq(const LateLongFastq &options);
+
+struct DelayedCrlfFastq {
+  std::string path;
+  int total_records{};
+  int lf_records{};
+  int read_len = default_read_length;
+};
+void create_delayed_crlf_fastq(const DelayedCrlfFastq &options);
+
+struct PairedFastqs {
+  std::string r1_path;
+  std::string r2_path;
+  int num_records{};
+  bool r1_quality_header_has_id{};
+  bool r2_quality_header_has_id{};
+  bool r1_use_crlf{};
+  bool r2_use_crlf{};
+};
+void create_custom_paired_fastqs(const PairedFastqs &options);
+
+struct GzipCopy {
+  std::string input_path;
+  std::string output_path;
+  int level{};
+};
+void create_gzip_copy(const GzipCopy &options);
 void create_dummy_fastq(const std::string &path, int num_records);
 void create_atac_like_fastq(const std::string &path, int num_records);
 void create_sparse_atac_like_fastq(const std::string &path, int num_records);
-void create_grouped_sc_rna_like_fastqs(const std::string &r1_path,
-                                       const std::string &r2_path,
-                                       const std::string &i1_path,
-                                       const std::string &i2_path,
-                                       int num_records);
-auto read_manifest_value(const std::string &manifest_path,
-                         const std::string &key) -> std::string;
-void create_tar_with_entry(const std::string &archive_path,
-                           const std::string &entry_path,
-                           const std::string &contents);
-void replace_exact_in_file(const std::string &path, const std::string &from,
-                           const std::string &to);
+struct GroupedRnaFastqs {
+  std::string r1_path;
+  std::string r2_path;
+  std::string i1_path;
+  std::string i2_path;
+  int num_records{};
+};
+void create_grouped_sc_rna_like_fastqs(const GroupedRnaFastqs &options);
+
+struct ManifestLookup {
+  std::string manifest_path;
+  std::string key;
+};
+auto read_manifest_value(const ManifestLookup &lookup) -> std::string;
+
+struct TarEntry {
+  std::string archive_path;
+  std::string entry_path;
+  std::string contents;
+};
+void create_tar_with_entry(const TarEntry &entry);
+
+struct FileReplacement {
+  std::string path;
+  std::string from;
+  std::string to;
+};
+void replace_exact_in_file(const FileReplacement &replacement);
 
 struct ScopedCurrentPath {
   explicit ScopedCurrentPath(const std::string &path);
@@ -82,8 +116,13 @@ auto system_status(const std::string &cmd) -> int;
 
 // Temporarily set or clear an environment variable; restores prior value on
 // destruction (including when the variable was previously unset).
+struct EnvVar {
+  const char *name;
+  const char *value;
+};
+
 struct ScopedEnvVar {
-  explicit ScopedEnvVar(const char *name, const char *value);
+  explicit ScopedEnvVar(const EnvVar &env);
   ~ScopedEnvVar() noexcept;
 
   ScopedEnvVar(const ScopedEnvVar &) = delete;

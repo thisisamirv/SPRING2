@@ -13,7 +13,7 @@ set(SPRING_VERSION_HEADER "${CMAKE_SOURCE_DIR}/src/common/version.h")
 file(
     STRINGS "${SPRING_VERSION_HEADER}"
     SPRING_VERSION_DECLARATION
-    REGEX "constexpr char VERSION\\[\\] = \"[^\"]+\";"
+    REGEX "inline constexpr std::string_view VERSION = \"[^\"]+\";"
 )
 if(NOT SPRING_VERSION_DECLARATION)
     message(

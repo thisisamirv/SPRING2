@@ -23,11 +23,8 @@ namespace spring {
 struct compression_params;
 
 struct decompression_archive_artifact {
-  // Archive loading stages populate this aggregate directly.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   std::unordered_map<std::string, std::string> files;
   std::string scratch_dir;
-  // NOLINTEND(misc-non-private-member-variables-in-classes)
 
   [[nodiscard]] auto contains(const std::string &path) const -> bool {
     return files.contains(path);

@@ -23,7 +23,6 @@
 #endif
 #ifndef _POSIX_C_SOURCE
 /* POSIX feature-test macro required before system headers. */
-/* NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"
@@ -2542,7 +2541,6 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   }
 #else
   // POSIX strerror_r is supplied by the direct string.h include.
-  // NOLINTNEXTLINE(misc-include-cleaner)
   if (strerror_r(error, buffer, size) != 0 && size != 0) {
     buffer[0] = '\0';
   }
@@ -2602,7 +2600,6 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #define LSEEK _lseeki64
 #else
 // Libc exposes this large-file feature macro through unistd.h.
-// NOLINTNEXTLINE(misc-include-cleaner)
 #if defined(_LARGEFILE64_SOURCE) && _LFS64_LARGEFILE - 0
 #define LSEEK lseek64
 #else
@@ -2657,11 +2654,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
         (unsigned)O_BINARY |
 #endif
         // Darwin exposes these flags through the public fcntl.h header.
-        // NOLINTNEXTLINE(misc-include-cleaner)
         (unsigned)O_RDONLY;
 
     // Darwin exposes open through the public fcntl.h header.
-    // NOLINTNEXTLINE(misc-include-cleaner)
     state->fd = open(path, (int)oflag);
     if (state->fd == -1) {
       free(state->path);
@@ -2699,7 +2694,6 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     ret = gzoffset64(file);
     // Required when z_off_t is narrower than z_off64_t.
-    // NOLINTNEXTLINE(readability-redundant-casting,modernize-avoid-c-style-cast)
     return ret == (z_off_t)ret ? (z_off_t)ret : -1;
 #else
   return gzoffset64(file);

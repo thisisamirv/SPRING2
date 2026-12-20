@@ -41,9 +41,7 @@ auto prepare_dataset(const benchmark::Options &options, const char *pattern)
   Dataset dataset{
       .pattern = pattern,
       .input = benchmark::make_bytes(options.size, pattern),
-      // Trailing-comma policy differs across CI LLVM versions; follow
-      // clang-format.
-      .compressed = {}, // NOLINT(readability-trailing-comma)
+      .compressed = decltype(Dataset::compressed){},
   };
   const int original_size = static_cast<int>(dataset.input.size());
   std::vector<unsigned char> restored(options.size);

@@ -19,13 +19,10 @@ class ProgressBar;
 struct compression_params;
 
 struct input_detection_summary {
-  // Detection results remain an aggregate for named initialization by callers.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   uint32_t max_read_length = 0;
   std::array<bool, 2> use_crlf_by_stream = {false, false};
   bool contains_non_acgtn_symbols = false;
   uint64_t sampled_fragments = 0;
-  // NOLINTEND(misc-non-private-member-variables-in-classes)
 
   [[nodiscard]] auto use_crlf() const -> bool {
     return use_crlf_by_stream.at(0) || use_crlf_by_stream.at(1);

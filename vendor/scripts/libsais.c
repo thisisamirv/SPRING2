@@ -505,7 +505,6 @@ static void libsais_count_lms_suffixes_32s_2k(const sa_sint_t *RESTRICT text,
   const fast_sint_t prefetch_distance = 64;
 
   /* The bounded memory operations below use standard C; Annex K is optional. */
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   sa_sint_t index = length - 2;
@@ -558,7 +557,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_8u(
     const uint8_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t *RESTRICT buckets, fast_sint_t serial_block_start,
     fast_sint_t serial_block_size) {
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, (size_t)4 * ALPHABET_SIZE * sizeof(sa_sint_t));
 
   fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
@@ -645,7 +643,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k(
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 4 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
@@ -733,7 +730,6 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k(
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
@@ -821,7 +817,6 @@ static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   fast_sint_t suffix_position = serial_block_start + serial_block_size - 1;
@@ -1012,7 +1007,6 @@ static void libsais_count_suffixes_32s(const sa_sint_t *RESTRICT text,
 
   const fast_sint_t prefetch_distance = 64;
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, (size_t)alphabet_size * sizeof(sa_sint_t));
 
   fast_sint_t index = 0;
@@ -1130,7 +1124,6 @@ libsais_initialize_buckets_start_and_end_32s_2k(sa_sint_t alphabet_size,
   }
 
   buckets[alphabet_size] = 0;
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memcpy(&buckets[alphabet_size + 1], buckets,
          ((size_t)alphabet_size - 1) * sizeof(sa_sint_t));
 }
@@ -2817,7 +2810,6 @@ static void libsais_induce_partial_order_8u_serial(
   sa_sint_t length = geometry.length;
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&buckets[(size_t)2 * ALPHABET_SIZE], 0,
          (size_t)2 * ALPHABET_SIZE * sizeof(sa_sint_t));
 
@@ -2889,7 +2881,6 @@ static void libsais_induce_partial_order_32s_4k_serial(
     const sa_sint_t *RESTRICT text, sa_sint_t *RESTRICT SA, sa_sint_t length,
     sa_sint_t alphabet_size, sa_sint_t *RESTRICT buckets, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(buckets, 0, 2 * (size_t)alphabet_size * sizeof(sa_sint_t));
 
   sa_sint_t group_number =
@@ -3111,7 +3102,6 @@ static sa_sint_t libsais_renumber_and_gather_lms_suffixes_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     sa_sint_t fs, sa_sint_t threads,
     LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[suffix_count], 0, ((size_t)length >> 1U) * sizeof(sa_sint_t));
 
   sa_sint_t name =
@@ -3334,7 +3324,6 @@ static void libsais_clamp_lms_suffixes_length_32s_serial(
 static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_4k_serial(
     sa_sint_t *RESTRICT SA, sa_sint_t length, sa_sint_t suffix_count,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[suffix_count], 0, ((size_t)length >> 1U) * sizeof(sa_sint_t));
 
   sa_sint_t name = libsais_renumber_distinct_lms_suffixes_32s_4k_serial(
@@ -3366,7 +3355,6 @@ static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_serial(
   {
     libsais_gather_lms_suffixes_32s(text, SA, length);
 
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[suffix_count], 0,
            ((size_t)length - (size_t)suffix_count - (size_t)suffix_count) *
                sizeof(sa_sint_t));
@@ -3583,19 +3571,16 @@ libsais_place_lms_suffixes_interval_8u(sa_sint_t *RESTRICT SA,
       if (span_length > 0) {
         fast_sint_t index = bucket_end[symbol];
         if (other_index - index > 0) {
-          /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
           memset(&SA[index], 0,
                  (size_t)(other_index - index) * sizeof(sa_sint_t));
         }
 
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memmove(&SA[other_index = (index - span_length)],
                 &SA[suffix_count -= (sa_sint_t)span_length],
                 (size_t)span_length * sizeof(sa_sint_t));
       }
     }
 
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
   }
 }
@@ -3618,19 +3603,16 @@ static void libsais_place_lms_suffixes_interval_32s_4k(
     if (span_length > 0) {
       fast_sint_t index = bucket_end[symbol];
       if (other_index - index > 0) {
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memset(&SA[index], 0,
                (size_t)(other_index - index) * sizeof(sa_sint_t));
       }
 
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memmove(&SA[other_index = (index - span_length)],
               &SA[suffix_count -= (sa_sint_t)span_length],
               (size_t)span_length * sizeof(sa_sint_t));
     }
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
 }
 
@@ -3652,12 +3634,10 @@ static void libsais_place_lms_suffixes_interval_32s_2k(
       if (span_length > 0) {
         fast_sint_t index = buckets[symbol];
         if (other_index - index > 0) {
-          /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
           memset(&SA[index], 0,
                  (size_t)(other_index - index) * sizeof(sa_sint_t));
         }
 
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memmove(&SA[other_index = (index - span_length)],
                 &SA[suffix_count -= (sa_sint_t)span_length],
                 (size_t)span_length * sizeof(sa_sint_t));
@@ -3665,7 +3645,6 @@ static void libsais_place_lms_suffixes_interval_32s_2k(
     }
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
 }
 
@@ -3693,7 +3672,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     sa_sint_t p0 = SA[index - 0];
     if (text[p0] != symbol) {
       symbol = text[p0];
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memset(&SA[buckets[symbol]], 0,
              (size_t)(bucket_cursor - buckets[symbol]) * sizeof(sa_sint_t));
       bucket_cursor = buckets[symbol];
@@ -3702,7 +3680,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     sa_sint_t p1 = SA[index - 1];
     if (text[p1] != symbol) {
       symbol = text[p1];
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memset(&SA[buckets[symbol]], 0,
              (size_t)(bucket_cursor - buckets[symbol]) * sizeof(sa_sint_t));
       bucket_cursor = buckets[symbol];
@@ -3711,7 +3688,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     sa_sint_t p2 = SA[index - 2];
     if (text[p2] != symbol) {
       symbol = text[p2];
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memset(&SA[buckets[symbol]], 0,
              (size_t)(bucket_cursor - buckets[symbol]) * sizeof(sa_sint_t));
       bucket_cursor = buckets[symbol];
@@ -3720,7 +3696,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     sa_sint_t p3 = SA[index - 3];
     if (text[p3] != symbol) {
       symbol = text[p3];
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memset(&SA[buckets[symbol]], 0,
              (size_t)(bucket_cursor - buckets[symbol]) * sizeof(sa_sint_t));
       bucket_cursor = buckets[symbol];
@@ -3732,7 +3707,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     sa_sint_t suffix_position = SA[index];
     if (text[suffix_position] != symbol) {
       symbol = text[suffix_position];
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memset(&SA[buckets[symbol]], 0,
              (size_t)(bucket_cursor - buckets[symbol]) * sizeof(sa_sint_t));
       bucket_cursor = buckets[symbol];
@@ -3740,7 +3714,6 @@ static void libsais_place_lms_suffixes_interval_32s_1k(
     SA[--bucket_cursor] = suffix_position;
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)bucket_cursor * sizeof(sa_sint_t));
 }
 
@@ -3760,19 +3733,16 @@ static void libsais_place_lms_suffixes_histogram_32s_6k(
     if (bucket_cursor > 0) {
       fast_sint_t index = bucket_end[symbol];
       if (other_index - index > 0) {
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memset(&SA[index], 0,
                (size_t)(other_index - index) * sizeof(sa_sint_t));
       }
 
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memmove(&SA[other_index = (index - bucket_cursor)],
               &SA[suffix_count -= (sa_sint_t)bucket_cursor],
               (size_t)bucket_cursor * sizeof(sa_sint_t));
     }
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
 }
 
@@ -3792,19 +3762,16 @@ static void libsais_place_lms_suffixes_histogram_32s_4k(
     if (bucket_cursor > 0) {
       fast_sint_t index = bucket_end[symbol];
       if (other_index - index > 0) {
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memset(&SA[index], 0,
                (size_t)(other_index - index) * sizeof(sa_sint_t));
       }
 
-      /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
       memmove(&SA[other_index = (index - bucket_cursor)],
               &SA[suffix_count -= (sa_sint_t)bucket_cursor],
               (size_t)bucket_cursor * sizeof(sa_sint_t));
     }
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
 }
 
@@ -3825,12 +3792,10 @@ static void libsais_place_lms_suffixes_histogram_32s_2k(
       if (span_length > 0) {
         fast_sint_t index = buckets[symbol];
         if (other_index - index > 0) {
-          /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
           memset(&SA[index], 0,
                  (size_t)(other_index - index) * sizeof(sa_sint_t));
         }
 
-        /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
         memmove(&SA[other_index = (index - span_length)],
                 &SA[suffix_count -= (sa_sint_t)span_length],
                 (size_t)span_length * sizeof(sa_sint_t));
@@ -3838,7 +3803,6 @@ static void libsais_place_lms_suffixes_histogram_32s_2k(
     }
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(&SA[0], 0, (size_t)other_index * sizeof(sa_sint_t));
 }
 
@@ -4638,7 +4602,6 @@ static void libsais_compact_unique_and_nonunique_lms_suffixes_32s_serial(
       },
       0, (fast_sint_t)((fast_uint_t)length >> 1U));
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memcpy(&SA[(fast_sint_t)length + (fast_sint_t)fs - (fast_sint_t)suffix_count],
          &SA[(fast_sint_t)suffix_count - (fast_sint_t)unique_count],
          (size_t)unique_count * sizeof(sa_sint_t));
@@ -4841,7 +4804,6 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
   sa_sint_t alphabet_size = geometry.alphabet_size;
 
   if (unique_count > 0) {
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memmove(&SA[length - suffix_count - 1], &SA[length + fs - suffix_count],
             (size_t)unique_count * sizeof(sa_sint_t));
 
@@ -4859,10 +4821,8 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_2k_serial(
             .threads = threads,
         });
 
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memcpy(&SA[length - suffix_count - 1 + unique_count], &SA[0],
            ((size_t)suffix_count - (size_t)unique_count) * sizeof(sa_sint_t));
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[0], 0, (size_t)suffix_count * sizeof(sa_sint_t));
 
     libsais_merge_compacted_lms_suffixes_32s_serial(
@@ -4888,7 +4848,6 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_serial(
     sa_sint_t suffix_count, sa_sint_t fs, sa_sint_t unique_count,
     sa_sint_t threads, LIBSAIS_THREAD_STATE *RESTRICT thread_state) {
   if (unique_count > 0) {
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memmove(&SA[length - suffix_count - 1], &SA[length + fs - suffix_count],
             (size_t)unique_count * sizeof(sa_sint_t));
 
@@ -4900,10 +4859,8 @@ static void libsais_reconstruct_compacted_lms_suffixes_32s_1k_serial(
             .threads = threads,
         });
 
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memcpy(&SA[length - suffix_count - 1 + unique_count], &SA[0],
            ((size_t)suffix_count - (size_t)unique_count) * sizeof(sa_sint_t));
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(&SA[0], 0, (size_t)suffix_count * sizeof(sa_sint_t));
 
     libsais_merge_compacted_lms_suffixes_32s_serial(
@@ -4974,7 +4931,6 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
       },
       thread_state);
   if (suffix_count > 1) {
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(SA, 0, ((size_t)length - (size_t)suffix_count) * sizeof(sa_sint_t));
 
     sa_sint_t first_lms_suffix = SA[length - suffix_count];
@@ -5312,7 +5268,6 @@ static sa_sint_t libsais_main_32s_1k(LIBSAIS_SORT_FRAME *frame,
     return -2;
   }
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(SA, 0, (size_t)length * sizeof(sa_sint_t));
 
   libsais_count_suffixes_32s(text,
@@ -5538,7 +5493,6 @@ static sa_sint_t libsais_main_8u(const uint8_t *text, sa_sint_t *SA,
                                            },
                                            buckets);
   } else {
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(SA, 0, (size_t)length * sizeof(sa_sint_t));
   }
 
@@ -5658,7 +5612,6 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
   if (length >= 1024) {
     sa_uint_t copy[4 * (ALPHABET_SIZE + 16)];
 
-    /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
     memset(copy, 0, (size_t)4 * (ALPHABET_SIZE + 16) * sizeof(sa_uint_t));
 
     sa_uint_t *RESTRICT copy0 = copy + ((size_t)0 * (ALPHABET_SIZE + 16));
@@ -6063,14 +6016,11 @@ static void libsais_unbwt_init_single(const uint8_t *RESTRICT text,
   /* The primary LF row is not written by biPSI; initialize the full workspace
      so malformed or stale permutation rows cannot become valid-looking indices.
    */
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(permutation, 0, ((size_t)length + 1U) * sizeof(sa_uint_t));
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(bucket1, 0, ALPHABET_SIZE * sizeof(sa_uint_t));
   libsais_unbwt_compute_histogram(text, length, bucket1);
 
-  /* NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling) */
   memset(bucket2, 0, (size_t)ALPHABET_SIZE * ALPHABET_SIZE * sizeof(sa_uint_t));
   libsais_unbwt_compute_bigram_histogram_single(text, bucket1, bucket2, index);
 

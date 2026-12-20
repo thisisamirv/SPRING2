@@ -15,6 +15,7 @@
 #include "progress.h"
 #include "raii.h"
 #include "read_reordering.h"
+#include "stream_modes.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -53,14 +54,12 @@ inline constexpr uint32_t kEncoderMaximumContigReads = 10000000;
 
 template <size_t bitset_size> struct encoder_global_b {
   // Shared kernel state is intentionally populated and read as an aggregate.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   // 256 entries so any uint8_t DNA index is in-bounds; stringtobitset
   // uppercases and rejects non-ACGTN before indexing.
   std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   int max_readlen;
   std::bitset<bitset_size> mask63;
-  // NOLINTEND(misc-non-private-member-variables-in-classes)
   explicit encoder_global_b(int max_readlen_param)
       : basemask(), max_readlen(max_readlen_param) {
     basemask.resize(static_cast<size_t>(max_readlen_param));
@@ -437,8 +436,11 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
 
   std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(encoder_state.numdict_s));
-  generateindexmasks<bitset_size>(index_masks.data(), dictionaries,
-                                  encoder_state.numdict_s, 3);
+  generateindexmasks<bitset_size>(
+      index_masks,
+      std::span<const bbhashdict>(dictionaries,
+                                  static_cast<size_t>(encoder_state.numdict_s)),
+      3);
 
   std::vector<std::vector<std::bitset<bitset_size>>> length_masks;
   length_masks.assign(static_cast<size_t>(encoder_state.max_readlen) + 1,
@@ -879,12 +881,15 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                           }
                           ++considered;
                           if (detail::masked_hamming_dna(
-                                  probe_ref, spring::at(reads_view, read_id),
-                                  spring::at(length_masks_row0,
-                                             encoder_state.max_readlen -
-                                                 spring::at(read_lengths_view,
-                                                            read_id))) >
-                              static_cast<size_t>(thresh_s)) {
+                                  detail::hamming_inputs<bitset_size>{
+                                      .ref = probe_ref,
+                                      .read = spring::at(reads_view, read_id),
+                                      .length_mask = spring::at(
+                                          length_masks_row0,
+                                          encoder_state.max_readlen -
+                                              spring::at(read_lengths_view,
+                                                         read_id)),
+                                  }) > static_cast<size_t>(thresh_s)) {
                             continue;
                           }
                           if (mutate_singleton_dict) {
@@ -1478,9 +1483,15 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
     static constexpr std::array<char, 2> kNoDepletion = {'N', 'N'};
     constructdictionary<bitset_size>(
         read.data(), dict.data(), read_lengths_s.data(),
-        encoder_state.numdict_s, singleton_pool_size, 3, kNoDepletion,
-        singleton_pool_size, cp.encoding.use_external_mphf,
-        cp.encoding.mphf_tmp_dir);
+        {
+            .numdict = encoder_state.numdict_s,
+            .numreads = singleton_pool_size,
+            .bpb = 3,
+            .depleted_base_by_stream = kNoDepletion,
+            .stream0_read_count = singleton_pool_size,
+            .use_external_mphf = cp.encoding.use_external_mphf,
+            .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
+        });
   }
   SPRING_LOG_INFO("Starting main encoding loop...");
 
@@ -1540,11 +1551,7 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
       const auto output_path = std::filesystem::path(spill) / rel;
       std::error_code ec;
       std::filesystem::create_directories(output_path.parent_path(), ec);
-      std::ofstream output_stream(output_path,
-                                  // Standard open modes are a bitmask even on
-                                  // signed-enum implementations.
-                                  // NOLINTNEXTLINE(bugprone-signed-bitwise)
-                                  std::ios::binary | std::ios::trunc);
+      std::ofstream output_stream(output_path, spring::binary_open_mode());
       if (!output_stream) {
         throw std::runtime_error("encoder_main: cannot open output file: " +
                                  output_path.string());

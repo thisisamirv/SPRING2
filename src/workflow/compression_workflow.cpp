@@ -893,10 +893,8 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
 
   cp.read_info.assay = final_assay;
   cp.read_info.assay_confidence = final_confidence;
-  const std::string_view spring_version(std::cbegin(spring::VERSION),
-                                        std::prev(std::cend(spring::VERSION)));
-  cp.read_info.compressor_version.assign(spring_version.begin(),
-                                         spring_version.end());
+  cp.read_info.compressor_version.assign(spring::VERSION.begin(),
+                                         spring::VERSION.end());
   cp.encoding.cb_len = cb_len;
   cp.encoding.cb_len_was_explicit = cb_len_was_explicit;
   cp.encoding.cb_prefix_source_external = !cb_source_path.empty();

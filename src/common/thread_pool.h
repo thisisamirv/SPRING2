@@ -70,11 +70,17 @@ namespace detail {
 
 inline constexpr int64_t kDefaultParallelGrain = 4096;
 
-// The three named tuning values are intentionally integral inputs to this
-// private scheduling calculation.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-inline auto effective_parallel_threads(int64_t count, int num_threads,
-                                       int64_t min_grain) -> int {
+// Work size and the minimum items each thread should receive.
+struct parallel_workload {
+  int64_t count;
+  int64_t min_grain;
+};
+
+inline auto effective_parallel_threads(int num_threads,
+                                       const parallel_workload &workload)
+    -> int {
+  const int64_t count = workload.count;
+  const int64_t min_grain = workload.min_grain;
   int threads = std::max(1, num_threads);
   if (count <= 0) {
     return 1;
@@ -98,22 +104,22 @@ inline auto effective_parallel_threads(int64_t count, int num_threads,
 // items. Use min_grain=1 for heavy per-index work (one encode shard per
 // thread). The 2-arg overload uses ScopedParallelThreadBudget + grain 4096.
 template <typename Fn>
-// Invoke the same callable repeatedly as an lvalue; forwarding would make
-// rvalue-qualified call operators unsafe across parallel iterations.
-// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
 void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
                   int64_t min_grain = 1) {
+  // Bind once: every shard invokes the same callable as an lvalue, so it is
+  // never moved from across parallel iterations.
+  auto &&task = std::forward<Fn>(fn);
   const int inherited_thread_budget = ScopedParallelThreadBudget::current();
   if (begin >= end) {
     return;
   }
 
   const int64_t count = end - begin;
-  const int threads =
-      detail::effective_parallel_threads(count, num_threads, min_grain);
+  const int threads = detail::effective_parallel_threads(
+      num_threads, {.count = count, .min_grain = min_grain});
   if (threads <= 1) {
     for (int64_t index = begin; index < end; ++index) {
-      fn(index);
+      task(index);
     }
     return;
   }
@@ -135,7 +141,7 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
         begin + ((count * static_cast<int64_t>(shard + 1)) / threads);
     try {
       for (int64_t index = shard_begin; index < shard_end; ++index) {
-        fn(index);
+        task(index);
       }
     } catch (...) {
       capture_exception(std::current_exception());

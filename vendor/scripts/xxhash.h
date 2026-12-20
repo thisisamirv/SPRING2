@@ -38,6 +38,7 @@
 
 #ifdef _MSC_VER
 #include <intrin.h>
+#include <stdlib.h>
 #endif
 
 #ifdef __cplusplus
@@ -83,8 +84,7 @@ typedef unsigned long long xxh_u64;
 
 #if defined(_WIN32) || defined(__LITTLE_ENDIAN__) ||                           \
     (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
-#define XXH_CPU_LITTLE_ENDIAN                                                  \
-  1 // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
+#define XXH_CPU_LITTLE_ENDIAN 1
 #elif defined(__BIG_ENDIAN__) ||                                               \
     (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
 #define XXH_CPU_LITTLE_ENDIAN 0
@@ -100,12 +100,9 @@ static int XXH_isLittleEndian(void) {
 #endif
 
 #ifdef __has_builtin
-#define XXH_HAS_BUILTIN(x)                                                     \
-  __has_builtin(                                                               \
-      x) // NOLINT(cppcoreguidelines-macro-usage) -- required for compiler feature detection in C and C++.
+#define XXH_HAS_BUILTIN(x) __has_builtin(x)
 #else
-#define XXH_HAS_BUILTIN(x)                                                     \
-  0 // NOLINT(cppcoreguidelines-macro-usage) -- required for compiler feature detection in C and C++.
+#define XXH_HAS_BUILTIN(x) 0
 #endif
 
 #if !defined(NO_CLANG_BUILTIN) && XXH_HAS_BUILTIN(__builtin_rotateleft64)
@@ -117,8 +114,7 @@ static int XXH_isLittleEndian(void) {
 #endif
 
 #ifdef _MSC_VER
-#define XXH_swap64                                                             \
-  _byteswap_uint64 // NOLINT(misc-include-cleaner) -- supplied by the MSVC intrinsics header.
+#define XXH_swap64 _byteswap_uint64
 #elif defined(__GNUC__) && ((__GNUC__ * 100 + __GNUC_MINOR__) >= 403)
 #define XXH_swap64 __builtin_bswap64
 #else
@@ -134,22 +130,15 @@ static xxh_u64 XXH_swap64(xxh_u64 x) {
 }
 #endif
 
-#define XXH_PRIME64_1                                                          \
-  0x9E3779B185EBCA87ULL // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
-#define XXH_PRIME64_2                                                          \
-  0xC2B2AE3D27D4EB4FULL // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
-#define XXH_PRIME64_3                                                          \
-  0x165667B19E3779F9ULL // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
-#define XXH_PRIME64_4                                                          \
-  0x85EBCA77C2B2AE63ULL // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
-#define XXH_PRIME64_5                                                          \
-  0x27D4EB2F165667C5ULL // NOLINT(cppcoreguidelines-macro-usage) -- retained for the public C-compatible implementation.
+#define XXH_PRIME64_1 0x9E3779B185EBCA87ULL
+#define XXH_PRIME64_2 0xC2B2AE3D27D4EB4FULL
+#define XXH_PRIME64_3 0x165667B19E3779F9ULL
+#define XXH_PRIME64_4 0x85EBCA77C2B2AE63ULL
+#define XXH_PRIME64_5 0x27D4EB2F165667C5ULL
 
 /* Hash the native byte representation of one uint64_t, as XXH64 did. */
 /* The established API takes a value and a seed of the same type. */
-XXH_PUBLIC_API xxh_u64
-// NOLINTNEXTLINE(modernize-use-trailing-return-type, bugprone-easily-swappable-parameters) -- preserve the C-compatible API signature and established parameter order.
-XXH64_uint64(xxh_u64 val, xxh_u64 seed) {
+XXH_PUBLIC_API xxh_u64 XXH64_uint64(xxh_u64 val, xxh_u64 seed) {
   xxh_u64 hash = seed + XXH_PRIME64_5 + 8;
   xxh_u64 lane = (XXH_CPU_LITTLE_ENDIAN != 0) ? val : XXH_swap64(val);
   lane *= XXH_PRIME64_2;

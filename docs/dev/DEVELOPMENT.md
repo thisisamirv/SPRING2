@@ -57,10 +57,16 @@ python tools/dev/lint/clang_tidy.py vendor/scripts/xxhash.h
 ```
 
 Use `--header-language c` or `--header-language c++` to override inference.
-Keep lint exceptions narrow and documented: preserved algorithm lock/resource
-boundaries, vendor/framework compatibility, standard stream enum bitmasks,
-binary character views, and owned `FILE` deleters do not justify disabling
-bounds, input-validation, or compiler diagnostics.
+Prefer fixing a finding over suppressing it. Remaining `NOLINT` comments are
+limited to preserved algorithm lock/resource boundaries, POSIX/Win32 compatibility
+shims and C-API ABI, vendor/framework conventions, standard stream enum
+bitmasks, and the central byte-view helpers; none of these justify disabling
+bounds, input-validation, or compiler diagnostics. `.clang-tidy` accepts
+struct-like types whose data members are all public
+(`IgnoreClassesWithAllMemberVariablesBeingPublic`) but still flags classes that
+mix public data with private members. The only per-check exclusions live in
+`VENDOR_FILE_TIDY_EXCLUSIONS` in `tools/dev/lint/clang_tidy.py`, each with a
+justification comment.
 
 Source files, standalone headers, and Python syntax checks share one worker
 queue, so a slow file never idles the other workers. Set `SPRING_LINT_JOBS` to

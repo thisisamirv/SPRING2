@@ -33,8 +33,7 @@
 #endif
 // Leaf Win32 headers are not self-contained; windows.h supplies their types.
 // The APIs used below are declared in the headers included after it.
-// NOLINTNEXTLINE(misc-include-cleaner)
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
 
 #include <errhandlingapi.h>
 #include <fileapi.h>
@@ -67,6 +66,22 @@ namespace smoke_test_support {
 namespace fs = std::filesystem;
 
 namespace {
+
+#ifdef SPRING2_EXECUTABLE
+constexpr const char *kSpringExecutable = SPRING2_EXECUTABLE;
+#else
+constexpr const char *kSpringExecutable = "";
+#endif
+#ifdef SMOKE_TEST_ASSET_DIR
+constexpr const char *kSmokeAssetDir = SMOKE_TEST_ASSET_DIR;
+#else
+constexpr const char *kSmokeAssetDir = "";
+#endif
+#ifdef SMOKE_TEST_OUTPUT_ROOT
+constexpr const char *kSmokeOutputRoot = SMOKE_TEST_OUTPUT_ROOT;
+#else
+constexpr const char *kSmokeOutputRoot = "";
+#endif
 
 auto lookup_env(const char *name) -> std::optional<std::string> {
 #ifdef _WIN32
@@ -111,10 +126,10 @@ auto smoke_process_id() -> uint64_t {
 }
 
 auto default_output_root() -> fs::path {
-  if (std::string_view(SMOKE_TEST_OUTPUT_ROOT).empty()) {
+  if (std::string_view(kSmokeOutputRoot).empty()) {
     return fs::temp_directory_path() / "spring2-smoke";
   }
-  return {SMOKE_TEST_OUTPUT_ROOT};
+  return {kSmokeOutputRoot};
 }
 
 struct BinaryLookup {
@@ -147,7 +162,7 @@ auto resolve_binary_path(BinaryLookup lookup) -> fs::path {
 
 auto spring_binary_path() -> fs::path {
   const fs::path path = resolve_binary_path(
-      {.env_name = "SPRING_BIN", .compiled_path = SPRING2_EXECUTABLE});
+      {.env_name = "SPRING_BIN", .compiled_path = kSpringExecutable});
   INFO("Unable to resolve SPRING smoke-test binary path");
   REQUIRE(!path.empty());
   const std::string missing_message =
@@ -159,7 +174,7 @@ auto spring_binary_path() -> fs::path {
 
 auto preview_binary_path() -> fs::path {
   const fs::path path = resolve_binary_path(
-      {.env_name = "SPRING_PREVIEW_BIN", .compiled_path = SPRING2_EXECUTABLE});
+      {.env_name = "SPRING_PREVIEW_BIN", .compiled_path = kSpringExecutable});
   INFO("Unable to resolve SPRING preview binary path");
   REQUIRE(!path.empty());
   const std::string missing_message =
@@ -684,7 +699,7 @@ auto SmokeWorkspace::path(const std::string &name) const -> std::string {
 }
 
 auto asset_path(const std::string &name) -> std::string {
-  const fs::path path = fs::path(SMOKE_TEST_ASSET_DIR) / name;
+  const fs::path path = fs::path(kSmokeAssetDir) / name;
   const std::string message =
       std::string("Missing smoke asset: ") + path.string();
   INFO(message);

@@ -19,6 +19,7 @@
 #include <functional>
 #include <istream>
 #include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -358,12 +359,12 @@ auto AssayDetector::load_reference() -> void {
   }
   reference_load_attempted_ = true;
 
-  std::vector<Bytef> inflated(kEmbeddedReferenceUncompressedSize);
-  auto dest_len = static_cast<uLongf>(kEmbeddedReferenceUncompressedSize);
-  const int zlib_rc =
-      uncompress(inflated.data(), &dest_len,
-                 static_cast<const Bytef *>(kEmbeddedReference),
-                 static_cast<uLong>(kEmbeddedReferenceCompressedSize));
+  const std::span<const unsigned char> compressed = embedded_reference();
+  const std::size_t uncompressed_size = embedded_reference_uncompressed_size();
+  std::vector<Bytef> inflated(uncompressed_size);
+  auto dest_len = static_cast<uLongf>(uncompressed_size);
+  const int zlib_rc = uncompress(inflated.data(), &dest_len, compressed.data(),
+                                 static_cast<uLong>(compressed.size()));
   if (zlib_rc != Z_OK) {
     SPRING_LOG_INFO(
         "Assay reference inflate failed (zlib rc=" + std::to_string(zlib_rc) +

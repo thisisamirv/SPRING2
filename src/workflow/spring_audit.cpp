@@ -56,15 +56,22 @@ auto verify_sink_digests(const NullDecompressionSink &sink,
   if (channels.any()) {
     fill_reconstructed_digests(sink, digests);
   }
-  const std::span<const std::uint32_t, 2> stored_sequence(
-      cp.read_info.sequence_crc);
-  const std::span<const std::uint32_t, 2> stored_quality(
-      cp.read_info.quality_crc);
-  const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
   return verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
-      stored_sequence, stored_quality, stored_id, digests.sequence,
-      digests.quality, digests.id);
+      digest_comparison{
+          .stored =
+              {
+                  .sequence = cp.read_info.sequence_crc,
+                  .quality = cp.read_info.quality_crc,
+                  .id = cp.read_info.id_crc,
+              },
+          .actual =
+              {
+                  .sequence = digests.sequence,
+                  .quality = digests.quality,
+                  .id = digests.id,
+              },
+      });
 }
 
 void report_digest_mismatches(const compression_params &cp,

@@ -753,7 +753,12 @@ TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
   spring::at(read, kMaskedDiffB) = false;
   spring::at(ref, kUnmaskedDiff) = true;
   spring::at(read, kUnmaskedDiff) = false;
-  const size_t limb = detail::masked_hamming_dna(ref, read, mask);
+  const size_t limb =
+      detail::masked_hamming_dna(detail::hamming_inputs<kMaskBits>{
+          .ref = ref,
+          .read = read,
+          .length_mask = mask,
+      });
   const size_t classic = ((ref ^ read) & mask).count();
   CHECK(limb == classic);
   CHECK(limb == 3);
@@ -782,22 +787,45 @@ TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
   detail::load_bitset_limbs(diff, limbs.data());
   CHECK(detail::popcount_limbs_scalar<kLimbs>(limbs.data()) == diff.count());
   CHECK(detail::popcount_limbs<kLimbs>(limbs.data()) == diff.count());
-  CHECK(detail::masked_hamming_dna(ref, read, length_mask) == diff.count());
+  const detail::hamming_inputs<kBits> inputs{
+      .ref = ref,
+      .read = read,
+      .length_mask = length_mask,
+  };
+  CHECK(detail::masked_hamming_dna(inputs) == diff.count());
 
   const auto c_diff =
       ((ref ^ read) & ~((ref >> 1) & (read >> 1) & mask_lsb)) & length_mask;
   const auto g_diff =
       ((ref ^ read) & ~((~ref >> 1) & (~read >> 1) & mask_lsb)) & length_mask;
-  CHECK(detail::masked_hamming_bisulfite(ref, read, length_mask, mask_lsb,
-                                         'C') == c_diff.count());
-  CHECK(detail::masked_hamming_bisulfite(ref, read, length_mask, mask_lsb,
-                                         'G') == g_diff.count());
+  CHECK(detail::masked_hamming_bisulfite(inputs, mask_lsb, 'C') ==
+        c_diff.count());
+  CHECK(detail::masked_hamming_bisulfite(inputs, mask_lsb, 'G') ==
+        g_diff.count());
 }
 
 TEST_CASE("first_hamming_accept picks earliest below threshold") {
   const std::array<size_t, 4> hamm{9, 5, 3, 4};
-  CHECK(detail::first_hamming_accept(hamm.data(), hamm.size(), 4) == 2);
-  CHECK(detail::first_hamming_accept(hamm.data(), hamm.size(), 2) == 4);
+  CHECK(detail::first_hamming_accept(hamm, 4) == 2);
+  CHECK(detail::first_hamming_accept(hamm, 2) == 4);
+}
+
+TEST_CASE("batch masked hamming checks candidate read IDs") {
+  constexpr size_t kBits = 8;
+  const std::bitset<kBits> ref{};
+  const std::array<std::bitset<kBits>, 1> reads{std::bitset<kBits>{3}};
+  const std::array<std::bitset<kBits>, 1> masks{std::bitset<kBits>{255}};
+  std::array<uint32_t, 1> ids{0};
+  std::array<size_t, 1> output{};
+  detail::batch_masked_hamming<kBits>(ref, reads, ids.data(), ids.size(),
+                                      masks.data(), 'N', nullptr,
+                                      output.data());
+  CHECK(output.at(0) == 2);
+  ids.at(0) = 1;
+  CHECK_THROWS_AS(detail::batch_masked_hamming<kBits>(
+                      ref, reads, ids.data(), ids.size(), masks.data(), 'N',
+                      nullptr, output.data()),
+                  std::out_of_range);
 }
 
 TEST_CASE("parallel_for visits every index exactly once") {

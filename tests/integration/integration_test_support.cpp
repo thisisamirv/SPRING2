@@ -1,6 +1,7 @@
 #include "integration_test_support.h"
 #include "common/bounded_access.h"
 #include "common/io_utils.h"
+#include "common/stream_modes.h"
 #include "common/tar_utils.h"
 #include <array>
 #include <atomic>
@@ -24,11 +25,11 @@
 #define NOMINMAX
 #endif
 // windows.h supplies architecture definitions required by SDK leaf headers.
-// NOLINTNEXTLINE(misc-include-cleaner)
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
 
 #include <processenv.h>
-// _putenv / _putenv_s are Microsoft CRT extensions declared by stdlib.h.
+// clang-tidy attributes these Microsoft CRT extensions to stdlib.h, not
+// cstdlib.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <stdlib.h>
 #else
@@ -51,12 +52,11 @@ constexpr uint32_t kSparseAtacLcgSeed = 0x7F4A7C15U;
 constexpr uint32_t kSparseAtacLcgMix = 2246822519U;
 constexpr std::size_t kInflateChunk = static_cast<std::size_t>(1U << 15U);
 constexpr int kGzipWindowBits = 16 + MAX_WBITS;
-
-auto binary_trunc_mode() -> std::ios::openmode {
-  return static_cast<std::ios::openmode>(
-      static_cast<unsigned>(std::ios::binary) |
-      static_cast<unsigned>(std::ios::trunc));
-}
+#ifdef SPRING2_EXECUTABLE
+constexpr const char *kSpringExecutable = SPRING2_EXECUTABLE;
+#else
+constexpr const char *kSpringExecutable = "spring2";
+#endif
 
 auto cycle_base(int left, int right) -> char {
   const auto index = static_cast<std::size_t>(
@@ -172,9 +172,9 @@ void create_custom_fastq(const std::string &path, int num_records,
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_late_long_fastq(const std::string &path, int short_records,
-                            int total_records, int short_len, int long_len) {
+void create_late_long_fastq(const LateLongFastq &options) {
+  const auto &[path, short_records, total_records, short_len, long_len] =
+      options;
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < total_records; ++record) {
     const int read_len = record < short_records ? short_len : long_len;
@@ -189,9 +189,8 @@ void create_late_long_fastq(const std::string &path, int short_records,
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_delayed_crlf_fastq(const std::string &path, int total_records,
-                               int lf_records, int read_len) {
+void create_delayed_crlf_fastq(const DelayedCrlfFastq &options) {
+  const auto &[path, total_records, lf_records, read_len] = options;
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < total_records; ++record) {
     std::string sequence;
@@ -206,12 +205,9 @@ void create_delayed_crlf_fastq(const std::string &path, int total_records,
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_custom_paired_fastqs(const std::string &r1_path,
-                                 const std::string &r2_path, int num_records,
-                                 bool r1_quality_header_has_id,
-                                 bool r2_quality_header_has_id,
-                                 bool r1_use_crlf, bool r2_use_crlf) {
+void create_custom_paired_fastqs(const PairedFastqs &options) {
+  const auto &[r1_path, r2_path, num_records, r1_quality_header_has_id,
+               r2_quality_header_has_id, r1_use_crlf, r2_use_crlf] = options;
   std::ofstream r1(r1_path, std::ios::binary);
   std::ofstream r2(r2_path, std::ios::binary);
   constexpr int read_len = 90;
@@ -235,13 +231,12 @@ void create_custom_paired_fastqs(const std::string &r1_path,
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_gzip_copy(const std::string &input_path,
-                      const std::string &output_path, int level) {
+void create_gzip_copy(const GzipCopy &options) {
+  const auto &[input_path, output_path, level] = options;
   std::ifstream input(input_path, std::ios::binary);
   REQUIRE(input.is_open());
 
-  std::ofstream output(output_path, binary_trunc_mode());
+  std::ofstream output(output_path, spring::binary_open_mode());
   REQUIRE(output.is_open());
 
   const std::string contents((std::istreambuf_iterator<char>(input)),
@@ -323,12 +318,8 @@ void create_sparse_atac_like_fastq(const std::string &path, int num_records) {
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_grouped_sc_rna_like_fastqs(const std::string &r1_path,
-                                       const std::string &r2_path,
-                                       const std::string &i1_path,
-                                       const std::string &i2_path,
-                                       int num_records) {
+void create_grouped_sc_rna_like_fastqs(const GroupedRnaFastqs &options) {
+  const auto &[r1_path, r2_path, i1_path, i2_path, num_records] = options;
   std::ofstream r1(r1_path, std::ios::binary);
   std::ofstream r2(r2_path, std::ios::binary);
   std::ofstream i1(i1_path, std::ios::binary);
@@ -382,9 +373,8 @@ void create_grouped_sc_rna_like_fastqs(const std::string &r1_path,
   }
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-auto read_manifest_value(const std::string &manifest_path,
-                         const std::string &key) -> std::string {
+auto read_manifest_value(const ManifestLookup &lookup) -> std::string {
+  const auto &[manifest_path, key] = lookup;
   std::ifstream input(manifest_path, std::ios::binary);
   if (!input.is_open()) {
     return "";
@@ -400,10 +390,8 @@ auto read_manifest_value(const std::string &manifest_path,
   return "";
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void create_tar_with_entry(const std::string &archive_path,
-                           const std::string &entry_path,
-                           const std::string &contents) {
+void create_tar_with_entry(const TarEntry &entry) {
+  const auto &[archive_path, entry_path, contents] = entry;
   // Intentionally bypasses fs_utils path validation so security tests can
   // craft absolute/escaping member names.
   spring::tar::Writer writer{spring::tar::FromFile{archive_path}};
@@ -411,9 +399,8 @@ void create_tar_with_entry(const std::string &archive_path,
   writer.finish();
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void replace_exact_in_file(const std::string &path, const std::string &from,
-                           const std::string &to) {
+void replace_exact_in_file(const FileReplacement &replacement) {
+  const auto &[path, from, to] = replacement;
   std::string contents = read_file_binary(path);
   REQUIRE(!contents.empty());
   const std::size_t pos = contents.find(from);
@@ -421,7 +408,7 @@ void replace_exact_in_file(const std::string &path, const std::string &from,
   REQUIRE(contents.find(from, pos + 1) == std::string::npos);
   contents.replace(pos, from.size(), to);
 
-  std::ofstream output(path, binary_trunc_mode());
+  std::ofstream output(path, spring::binary_open_mode());
   REQUIRE(output.is_open());
   output.write(contents.data(), static_cast<std::streamsize>(contents.size()));
 }
@@ -475,7 +462,7 @@ auto shell_quote(const std::string &value) -> std::string {
 #endif
 }
 
-auto spring_exe() -> std::string { return shell_quote(SPRING2_EXECUTABLE); }
+auto spring_exe() -> std::string { return shell_quote(kSpringExecutable); }
 
 auto spring_command(const std::vector<std::string> &args) -> std::string {
   std::ostringstream command;
@@ -519,9 +506,9 @@ void set_env_var(const char *name, const char *value) {
 } // namespace
 #endif
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-ScopedEnvVar::ScopedEnvVar(const char *name_in, const char *value)
-    : name(name_in), had_prior(false) {
+ScopedEnvVar::ScopedEnvVar(const EnvVar &env)
+    : name(env.name), had_prior(false) {
+  const char *value = env.value;
   // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char *existing = std::getenv(name);
   if (existing != nullptr) {

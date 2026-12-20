@@ -34,22 +34,18 @@ class bbhashdict {
 public:
   // These members are the established cross-stage BBHash representation and
   // are read directly by encode/reorder callers outside this header.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
   std::unique_ptr<boophf_t> bphf;
   int start{0};
   int end{0};
   uint32_t numkeys{0};
   uint32_t dict_numreads{0}; // Number of reads long enough to participate here.
-  // PTHash/BBHash consumes these as contiguous native arrays.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  std::unique_ptr<uint32_t[]> startpos;
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  std::unique_ptr<uint32_t[]> read_id;
+  std::vector<uint32_t> startpos;
+  std::vector<uint32_t> read_id;
   // Immutable after construction; rejects most non-member probes before locks.
   std::vector<uint8_t> key_fingerprints;
 
   [[nodiscard]] auto read_ids() const -> std::span<const uint32_t> {
-    return {read_id.get(), dict_numreads};
+    return read_id;
   }
 
   [[nodiscard]] auto lookup(uint64_t key) const -> uint64_t {
@@ -72,7 +68,6 @@ public:
   // access adjacent entries with different dict_locks shards. Same-bin
   // unlock/locked races still need atomic loads/stores via the helpers below.
   mutable std::vector<uint8_t> empty_bin;
-  // NOLINTEND(misc-non-private-member-variables-in-classes)
   [[nodiscard]] auto is_empty_bin(uint64_t startposidx) const -> bool {
     return std::atomic_ref(
                spring::at(empty_bin, static_cast<std::size_t>(startposidx)))
@@ -87,7 +82,7 @@ public:
   void remove(const int64_t *dictidx, const uint64_t &startposidx,
               int64_t read_id_to_remove);
 
-  bbhashdict() : bphf(nullptr), startpos(nullptr), read_id(nullptr) {}
+  bbhashdict() = default;
   bbhashdict(const bbhashdict &) = delete;
   auto operator=(const bbhashdict &) -> bbhashdict & = delete;
   bbhashdict(bbhashdict &&) noexcept = default;
@@ -140,20 +135,24 @@ inline void apply_bisulfite_depleted_key_mask(uint64_t &key,
   }
 }
 
-// Keep the legacy parameter order used by the encode/reorder pipeline.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+struct dictionary_key_settings {
+  int start_base;
+  uint32_t read_count;
+  int bits_per_base;
+  uint32_t stream0_read_count;
+};
+
 template <size_t bitset_size>
 void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
                              const std::bitset<bitset_size> &index_mask,
-                             const int start_base, const uint32_t read_count,
-                             const int bits_per_base, uint64_t *dictionary_keys,
-                             std::span<const char, 2> depleted_base_by_stream,
-                             const uint32_t stream0_read_count) {
+                             const dictionary_key_settings &settings,
+                             uint64_t *dictionary_keys,
+                             std::span<const char, 2> depleted_base_by_stream) {
   const std::bitset<bitset_size> local_index_mask = index_mask;
-  const uint32_t local_read_count = read_count;
-  const int local_bits_per_base = bits_per_base;
-  const int local_start_base = start_base;
-  const uint32_t local_stream0_read_count = stream0_read_count;
+  const uint32_t local_read_count = settings.read_count;
+  const int local_bits_per_base = settings.bits_per_base;
+  const int local_start_base = settings.start_base;
+  const uint32_t local_stream0_read_count = settings.stream0_read_count;
   const char depleted0 = spring::at(depleted_base_by_stream, 0);
   const char depleted1 = spring::at(depleted_base_by_stream, 1);
   const std::span<std::bitset<bitset_size>> local_read_bits(read_bits,
@@ -175,16 +174,11 @@ void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
         spring::at(local_dictionary_keys, local_index) = key;
       });
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
-// Key and read-length buffers are parallel arrays with a stable call order.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-inline auto compact_dictionary_keys(uint64_t *dictionary_keys,
-                                    const uint16_t *read_lengths,
-                                    const uint32_t read_count,
+inline auto compact_dictionary_keys(std::span<uint64_t> keys,
+                                    std::span<const uint16_t> lengths,
                                     const int dictionary_end) -> uint32_t {
-  const std::span<uint64_t> keys(dictionary_keys, read_count);
-  const std::span<const uint16_t> lengths(read_lengths, read_count);
+  const auto read_count = keys.size();
   uint32_t eligible_read_count = 0;
   for (uint32_t read_index = 0; read_index < read_count; read_index++) {
     if (std::cmp_greater(spring::at(lengths, read_index), dictionary_end)) {
@@ -195,7 +189,6 @@ inline auto compact_dictionary_keys(uint64_t *dictionary_keys,
 
   return eligible_read_count;
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
 inline void merge_sorted_key_ranges(const uint64_t *source_keys,
                                     uint64_t *destination_keys,
@@ -300,18 +293,17 @@ inline auto sort_and_deduplicate_keys(uint64_t *dictionary_keys,
   return unique_key_index + 1;
 }
 
-// The key count and dictionary index follow the established helper API.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 inline auto compute_hash_values(const bbhashdict &dictionary,
-                                const uint64_t *keys, const uint32_t key_count,
+                                std::span<const uint64_t> keys,
                                 const int dict_index) -> std::vector<uint64_t> {
+  const auto key_count = keys.size();
   std::vector<uint64_t> hash_values(static_cast<size_t>(key_count), 0);
   if (key_count == 0) {
     return hash_values;
   }
 
   const bbhashdict *local_dictionary = &dictionary;
-  const std::span<const uint64_t> local_keys(keys, key_count);
+  const std::span<const uint64_t> local_keys(keys);
   const std::span<uint64_t> local_hash_values(hash_values);
   parallel_for(0, static_cast<int64_t>(key_count), [&](int64_t key_index) {
     const auto index = static_cast<std::size_t>(key_index);
@@ -331,14 +323,13 @@ inline auto compute_hash_values(const bbhashdict &dictionary,
   }
   return hash_values;
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
 inline void count_bucket_sizes(bbhashdict &dictionary,
                                const std::vector<uint64_t> &hash_values,
                                const int dict_index) {
   bbhashdict *local_dictionary = &dictionary;
   const std::vector<uint64_t> *local_hash_values = &hash_values;
-  uint32_t *const startpos_raw = dictionary.startpos.get();
+  uint32_t *const startpos_raw = dictionary.startpos.data();
   const std::span<uint32_t> startpos(
       startpos_raw, static_cast<std::size_t>(dictionary.numkeys) + 1);
   parallel_for(
@@ -365,7 +356,7 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   dictionary.empty_bin.assign(dictionary.numkeys, 0);
   const bbhashdict *local_dictionary = &dictionary;
   const std::span<uint32_t> startpos(
-      dictionary.startpos.get(),
+      dictionary.startpos.data(),
       static_cast<std::size_t>(dictionary.numkeys) + 1);
   const std::span<uint8_t> empty_bin(dictionary.empty_bin);
 
@@ -389,16 +380,18 @@ inline void finalize_bucket_offsets(bbhashdict &dictionary) {
   }
 }
 
-// Keep the bucket-population inputs in the established dictionary API order.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-inline void populate_bucket_read_ids(bbhashdict &dictionary,
-                                     const uint16_t *read_lengths,
-                                     const std::vector<uint64_t> &hash_values,
-                                     const int dict_index,
-                                     const uint32_t numreads) {
+struct bucket_population_settings {
+  int dict_index;
+  uint32_t numreads;
+};
+
+inline void
+populate_bucket_read_ids(bbhashdict &dictionary, const uint16_t *read_lengths,
+                         const std::vector<uint64_t> &hash_values,
+                         const bucket_population_settings &settings) {
+  const auto [dict_index, numreads] = settings;
   // BBHash consumes this storage as a contiguous native array.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  dictionary.read_id = std::make_unique<uint32_t[]>(dictionary.dict_numreads);
+  dictionary.read_id.assign(dictionary.dict_numreads, 0);
 
   // Save bucket starts so we can sort each populated bucket range after
   // parallel placement and preserve ascending read-id order.
@@ -407,9 +400,9 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
   const std::span<const uint16_t> read_length_values(read_lengths, numreads);
   const std::span<const uint64_t> hash_value_span(hash_values);
   const std::span<uint32_t> startpos(
-      dictionary.startpos.get(),
+      dictionary.startpos.data(),
       static_cast<std::size_t>(dictionary.numkeys) + 1);
-  std::copy_n(dictionary.startpos.get(), dictionary.numkeys + 1,
+  std::copy_n(dictionary.startpos.data(), dictionary.numkeys + 1,
               bucket_starts.begin());
 
   std::vector<uint32_t> eligible_read_ids;
@@ -427,7 +420,7 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
 
   bbhashdict *local_dictionary = &dictionary;
   const std::span<const uint32_t> local_eligible_read_ids(eligible_read_ids);
-  const std::span<uint32_t> read_ids(dictionary.read_id.get(),
+  const std::span<uint32_t> read_ids(dictionary.read_id.data(),
                                      dictionary.dict_numreads);
 
   parallel_for(0, static_cast<int64_t>(usable_count), [&](int64_t hash_index) {
@@ -474,11 +467,10 @@ inline void populate_bucket_read_ids(bbhashdict &dictionary,
                  }
                });
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
-inline void restore_bucket_starts(const bbhashdict &dictionary) {
+inline void restore_bucket_starts(bbhashdict &dictionary) {
   const std::span<uint32_t> startpos(
-      dictionary.startpos.get(),
+      dictionary.startpos.data(),
       static_cast<std::size_t>(dictionary.numkeys) + 1);
   for (int64_t key_index = dictionary.numkeys; key_index >= 1; key_index--) {
     const auto index = static_cast<std::size_t>(key_index);
@@ -513,15 +505,10 @@ void stringtobitset(const std::string &sequence, const uint16_t readlen,
   }
 }
 
-// Preserve the existing pointer-based construction API used by pipeline TUs.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 template <size_t bitset_size>
-void generateindexmasks(std::bitset<bitset_size> *index_masks, bbhashdict *dict,
-                        int numdict, int bpb) {
-  const std::span<std::bitset<bitset_size>> masks(
-      index_masks, static_cast<std::size_t>(numdict));
-  const std::span<bbhashdict> dictionaries(dict,
-                                           static_cast<std::size_t>(numdict));
+void generateindexmasks(std::span<std::bitset<bitset_size>> masks,
+                        std::span<const bbhashdict> dictionaries, int bpb) {
+  const auto numdict = static_cast<int>(masks.size());
   for (int j = 0; j < numdict; j++) {
     spring::at(masks, static_cast<std::size_t>(j)).reset();
   }
@@ -535,19 +522,24 @@ void generateindexmasks(std::bitset<bitset_size> *index_masks, bbhashdict *dict,
           .set(static_cast<std::size_t>(i));
     }
   }
-  // NOLINTEND(bugprone-easily-swappable-parameters)
 }
 
-// Preserve the pipeline's established raw-buffer argument order.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
+struct dictionary_construction_settings {
+  int numdict = 0;
+  uint32_t numreads = 0;
+  int bpb = 0;
+  std::span<const char, 2> depleted_base_by_stream;
+  uint32_t stream0_read_count = 0;
+  bool use_external_mphf = false;
+  std::string mphf_tmp_dir;
+};
+
 template <size_t bitset_size>
 void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
-                         uint16_t *read_lengths, const int numdict,
-                         const uint32_t numreads, const int bpb,
-                         std::span<const char, 2> depleted_base_by_stream,
-                         const uint32_t stream0_read_count,
-                         const bool use_external_mphf = false,
-                         const std::string &mphf_tmp_dir = "") {
+                         uint16_t *read_lengths,
+                         const dictionary_construction_settings &settings) {
+  const auto &[numdict, numreads, bpb, depleted_base_by_stream,
+               stream0_read_count, use_external_mphf, mphf_tmp_dir] = settings;
   auto format_seconds = [](const std::chrono::steady_clock::duration &value) {
     std::ostringstream stream;
     stream << std::fixed << std::setprecision(3)
@@ -555,19 +547,16 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     return stream.str();
   };
 
-  // PTHash uses a contiguous array for its per-read bitsets.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  auto index_masks = std::make_unique<std::bitset<bitset_size>[]>(
+  std::vector<std::bitset<bitset_size>> index_masks(
       static_cast<size_t>(numdict));
-  const std::span<std::bitset<bitset_size>> index_mask_span(
-      index_masks.get(), static_cast<std::size_t>(numdict));
+  const std::span<std::bitset<bitset_size>> index_mask_span(index_masks);
   const std::span<std::bitset<bitset_size>> reads(
       read, static_cast<std::size_t>(numreads));
   const std::span<bbhashdict> dictionaries(dict,
                                            static_cast<std::size_t>(numdict));
   const std::span<const uint16_t> read_length_values(
       read_lengths, static_cast<std::size_t>(numreads));
-  generateindexmasks<bitset_size>(index_masks.get(), dict, numdict, bpb);
+  generateindexmasks<bitset_size>(index_masks, dictionaries, bpb);
 
   for (int dict_index = 0; dict_index < numdict; dict_index++) {
     bbhashdict &current_dict =
@@ -577,12 +566,17 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
 
     detail::compute_dictionary_keys<bitset_size>(
         read, spring::at(index_mask_span, static_cast<std::size_t>(dict_index)),
-        current_dict.start, numreads, bpb, dictionary_keys_data,
-        depleted_base_by_stream, stream0_read_count);
+        {
+            .start_base = current_dict.start,
+            .read_count = numreads,
+            .bits_per_base = bpb,
+            .stream0_read_count = stream0_read_count,
+        },
+        dictionary_keys_data, depleted_base_by_stream);
 
     // Keep only reads that are long enough for this dictionary.
     current_dict.dict_numreads = detail::compact_dictionary_keys(
-        dictionary_keys_data, read_lengths, numreads, current_dict.end);
+        dictionary_keys, read_length_values, current_dict.end);
 
     // Preserve compacted key order for read-id bucket population after MPHF
     // build, while dictionary_keys_data is sorted/deduplicated for MPHF input.
@@ -597,11 +591,8 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     if (current_dict.numkeys == 0) {
       current_dict.bphf.reset();
       current_dict.key_fingerprints.clear();
-      // BBHash stores the one-past-end sentinel in native array storage.
-      // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-      current_dict.startpos = std::make_unique<uint32_t[]>(1);
-      spring::at(std::span<uint32_t>(current_dict.startpos.get(), 1), 0) = 0;
-      current_dict.read_id.reset();
+      current_dict.startpos.assign(1, 0);
+      current_dict.read_id.clear();
       continue;
     }
 
@@ -653,27 +644,24 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     SPRING_LOG_INFO("  Computing hash values in memory...");
     const auto hash_pass_start = std::chrono::steady_clock::now();
     const std::vector<uint64_t> hash_values =
-        detail::compute_hash_values(current_dict, compacted_keys.data(),
-                                    current_dict.dict_numreads, dict_index);
+        detail::compute_hash_values(current_dict, compacted_keys, dict_index);
     const auto hash_pass_end = std::chrono::steady_clock::now();
     SPRING_LOG_INFO("  Hash pass time: " +
                     format_seconds(hash_pass_end - hash_pass_start) + " s");
 
     // BBHash requires numkeys + 1 contiguous cumulative offsets.
-    current_dict.startpos =
-        // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-        std::make_unique<uint32_t[]>(current_dict.numkeys + 1);
-    std::fill_n(current_dict.startpos.get(), current_dict.numkeys + 1, 0);
+    current_dict.startpos.assign(
+        static_cast<std::size_t>(current_dict.numkeys) + 1, 0);
     detail::count_bucket_sizes(current_dict, hash_values, dict_index);
     detail::finalize_bucket_offsets(current_dict);
-    detail::populate_bucket_read_ids(current_dict, read_lengths, hash_values,
-                                     dict_index, numreads);
+    detail::populate_bucket_read_ids(
+        current_dict, read_lengths, hash_values,
+        {.dict_index = dict_index, .numreads = numreads});
     detail::restore_bucket_starts(current_dict);
   }
 
   SPRING_LOG_INFO("  Dictionary finalization done.");
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
 template <size_t bitset_size>
 void generatemasks(std::bitset<bitset_size> **mask, const int max_readlen,

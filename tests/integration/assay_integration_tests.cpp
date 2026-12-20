@@ -187,8 +187,13 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
   const std::string out_i2 = test_dir + "/roundtrip_I2.fastq";
   const std::string preview_log = test_dir + "/preview.log";
 
-  create_grouped_sc_rna_like_fastqs(r1_fastq, r2_fastq, i1_fastq, i2_fastq,
-                                    kGroupedRnaRecords);
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1_fastq,
+      .r2_path = r2_fastq,
+      .i1_path = i1_fastq,
+      .i2_path = i2_fastq,
+      .num_records = kGroupedRnaRecords,
+  });
 
   const std::string compress_auto_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +

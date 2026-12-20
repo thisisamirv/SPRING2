@@ -1,7 +1,6 @@
 // Merged unit tests. Sources: reorder_performance_unit_tests.cpp,
 // reorder_quality_id_unit_tests.cpp, bucket_offset_scan_unit_tests.cpp
 #include "../../src/common/bitset_dictionary.h"
-#include "../../src/common/bounded_access.h"
 #include "../../src/reorder/reorder_chunk_config.h"
 #include "../../src/reorder/reorder_shift_config.h"
 #include "../../vendor/scripts/pthash.hpp"
@@ -95,13 +94,21 @@ TEST_CASE("dictionary without eligible reads rejects lookups") {
   dictionary.start = 0;
   dictionary.end = 15;
   const std::array<char, 2> depleted{};
-  spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
-                              kReadCount, 2, depleted, kReadCount);
+  spring::constructdictionary(reads.data(), &dictionary, lengths.data(),
+                              {
+                                  .numdict = 1,
+                                  .numreads = kReadCount,
+                                  .bpb = 2,
+                                  .depleted_base_by_stream = depleted,
+                                  .stream0_read_count = kReadCount,
+                                  .mphf_tmp_dir = {},
+                              });
   CHECK(dictionary.numkeys == 0);
   CHECK(dictionary.dict_numreads == 0);
   CHECK(dictionary.lookup(42) == 0);
-  REQUIRE(dictionary.startpos != nullptr);
-  CHECK(std::span(dictionary.startpos.get(), 1).front() == 0);
+  CHECK(dictionary.read_id.empty());
+  REQUIRE_FALSE(dictionary.startpos.empty());
+  CHECK(dictionary.startpos.front() == 0);
 }
 
 TEST_CASE(
@@ -123,8 +130,15 @@ TEST_CASE(
   spring::bbhashdict dictionary;
   dictionary.start = 0;
   dictionary.end = 15;
-  spring::constructdictionary(reads.data(), &dictionary, lengths.data(), 1,
-                              kReadCount, 2, depleted, kReadCount / 2);
+  spring::constructdictionary(reads.data(), &dictionary, lengths.data(),
+                              {
+                                  .numdict = 1,
+                                  .numreads = kReadCount,
+                                  .bpb = 2,
+                                  .depleted_base_by_stream = depleted,
+                                  .stream0_read_count = kReadCount / 2,
+                                  .mphf_tmp_dir = {},
+                              });
   for (uint32_t index = 0; index < kReadCount; ++index) {
     if (std::cmp_less_equal(lengths.at(index), dictionary.end)) {
       continue;
@@ -605,11 +619,6 @@ TEST_CASE("chartobitset uppercases and rejects invalid bases") {
 
 namespace {
 
-auto raw_at(size_t index, const auto &values, size_t count) -> auto & {
-  const std::span slots(values.get(), count);
-  return spring::at(slots, index);
-}
-
 auto wrapping_uint32_bound(int thread_id, uint32_t scan_length,
                            int thread_count) -> uint32_t {
   return static_cast<uint32_t>(thread_id) * scan_length / thread_count;
@@ -670,21 +679,19 @@ TEST_CASE("finalize_bucket_offsets includes the last bucket end") {
   spring::bbhashdict dictionary;
   dictionary.numkeys = 3;
   constexpr size_t kBucketSlots = 4;
-  // The dictionary owns a dynamically sized array.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  dictionary.startpos = std::make_unique<uint32_t[]>(kBucketSlots);
+  dictionary.startpos.resize(kBucketSlots);
   // Raw per-bucket counts at startpos[1..3] (startpos[0] stays 0).
-  raw_at(0, dictionary.startpos, kBucketSlots) = 0;
-  raw_at(1, dictionary.startpos, kBucketSlots) = 2;
-  raw_at(2, dictionary.startpos, kBucketSlots) = 3;
-  raw_at(3, dictionary.startpos, kBucketSlots) = 5;
+  dictionary.startpos.at(0) = 0;
+  dictionary.startpos.at(1) = 2;
+  dictionary.startpos.at(2) = 3;
+  dictionary.startpos.at(3) = 5;
 
   spring::detail::finalize_bucket_offsets(dictionary);
 
-  CHECK(raw_at(0, dictionary.startpos, kBucketSlots) == 0);
-  CHECK(raw_at(1, dictionary.startpos, kBucketSlots) == 2);  // 2
-  CHECK(raw_at(2, dictionary.startpos, kBucketSlots) == 5);  // 2+3
-  CHECK(raw_at(3, dictionary.startpos, kBucketSlots) == 10); // 2+3+5
+  CHECK(dictionary.startpos.at(0) == 0);
+  CHECK(dictionary.startpos.at(1) == 2);  // 2
+  CHECK(dictionary.startpos.at(2) == 5);  // 2+3
+  CHECK(dictionary.startpos.at(3) == 10); // 2+3+5
   CHECK(dictionary.empty_bin.size() == 3);
   CHECK_FALSE(dictionary.empty_bin.at(0));
   CHECK_FALSE(dictionary.empty_bin.at(1));
@@ -695,13 +702,12 @@ TEST_CASE("finalize_bucket_offsets handles a single key") {
   spring::bbhashdict dictionary;
   dictionary.numkeys = 1;
   constexpr size_t kBucketSlots = 2;
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  dictionary.startpos = std::make_unique<uint32_t[]>(kBucketSlots);
-  raw_at(0, dictionary.startpos, kBucketSlots) = 0;
-  raw_at(1, dictionary.startpos, kBucketSlots) = 7;
+  dictionary.startpos.resize(kBucketSlots);
+  dictionary.startpos.at(0) = 0;
+  dictionary.startpos.at(1) = 7;
 
   spring::detail::finalize_bucket_offsets(dictionary);
-  CHECK(raw_at(1, dictionary.startpos, kBucketSlots) == 7);
+  CHECK(dictionary.startpos.at(1) == 7);
 }
 
 TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
@@ -711,25 +717,23 @@ TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
   constexpr size_t kBucketSlots = 2;
   constexpr size_t kReadSlots = 4;
   constexpr uint32_t kMissingReadId = 999;
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  dictionary.startpos = std::make_unique<uint32_t[]>(kBucketSlots);
-  raw_at(0, dictionary.startpos, kBucketSlots) = 0;
-  raw_at(1, dictionary.startpos, kBucketSlots) = 4;
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-  dictionary.read_id = std::make_unique<uint32_t[]>(kReadSlots);
-  raw_at(0, dictionary.read_id, kReadSlots) = 10;
-  raw_at(1, dictionary.read_id, kReadSlots) = 20;
-  raw_at(2, dictionary.read_id, kReadSlots) = 30;
-  raw_at(3, dictionary.read_id, kReadSlots) = 40;
+  dictionary.startpos.resize(kBucketSlots);
+  dictionary.startpos.at(0) = 0;
+  dictionary.startpos.at(1) = 4;
+  dictionary.read_id.resize(kReadSlots);
+  dictionary.read_id.at(0) = 10;
+  dictionary.read_id.at(1) = 20;
+  dictionary.read_id.at(2) = 30;
+  dictionary.read_id.at(3) = 40;
   dictionary.empty_bin.assign(1, uint8_t{0});
 
   const std::array<int64_t, 2> dictidx{0, 3};
   dictionary.remove(dictidx.data(), /*startposidx=*/0,
                     /*read_id_to_remove=*/kMissingReadId);
 
-  CHECK(raw_at(0, dictionary.read_id, kReadSlots) == 10);
-  CHECK(raw_at(1, dictionary.read_id, kReadSlots) == 20);
-  CHECK(raw_at(2, dictionary.read_id, kReadSlots) == 30);
-  CHECK(raw_at(3, dictionary.read_id, kReadSlots) == 40);
+  CHECK(dictionary.read_id.at(0) == 10);
+  CHECK(dictionary.read_id.at(1) == 20);
+  CHECK(dictionary.read_id.at(2) == 30);
+  CHECK(dictionary.read_id.at(3) == 40);
   CHECK_FALSE(dictionary.empty_bin.at(0));
 }

@@ -4,10 +4,10 @@
 #ifndef SPRING_VERSION_H_
 #define SPRING_VERSION_H_
 
+#include <string_view>
+
 namespace spring {
-// Kept as a null-terminated array for existing C-string and resource consumers.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-constexpr char VERSION[] = "1.5.0";
+inline constexpr std::string_view VERSION = "1.5.0";
 } // namespace spring
 
 #endif // SPRING_VERSION_H_

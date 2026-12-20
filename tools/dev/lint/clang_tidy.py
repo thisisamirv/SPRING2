@@ -70,10 +70,22 @@ VENDOR_FILE_TIDY_EXCLUSIONS = {
     "vendor/scripts/libdeflate.c": (
         "clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling",
     ),
-    # zcfree must retain zlib's two-pointer allocator callback signature.
-    "vendor/scripts/zlib.c": ("bugprone-easily-swappable-parameters",),
+    # libsais uses standard C memory routines; Annex K replacements are unavailable on supported Unix C libraries.
+    "vendor/scripts/libsais.c": (
+        "clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling",
+    ),
+    # zcfree must retain its allocator callback signature.
+    # _POSIX_C_SOURCE is required before zlib's system-header includes.
+    "vendor/scripts/zlib.c": (
+        "bugprone-easily-swappable-parameters",
+        "bugprone-reserved-identifier",
+        "cert-dcl37-c",
+        "cert-dcl51-cpp",
+    ),
     # These public libbsc functions retain their established parameter types.
     "vendor/scripts/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
+    # XXH64_uint64 keeps its established (value, seed) C API with same-typed parameters.
+    "vendor/scripts/xxhash.h": ("bugprone-easily-swappable-parameters",),
 }
 
 

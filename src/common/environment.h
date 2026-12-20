@@ -16,10 +16,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+// windows.h must precede the leaf SDK headers, which are not self-contained.
+#include <windows.h> // IWYU pragma: keep
+
 #include <errhandlingapi.h>
 #include <minwindef.h>
 #include <processenv.h>
-#include <windows.h> // NOLINT(misc-include-cleaner,llvm-include-order)
 #include <winerror.h>
 #endif
 

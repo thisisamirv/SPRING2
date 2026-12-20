@@ -30,14 +30,14 @@
 #endif
 // Leaf Win32 headers are not self-contained; windows.h supplies their types.
 // The APIs used below are declared in the headers included after it.
-// NOLINTNEXTLINE(misc-include-cleaner)
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
 // Windows SDK declares SetConsoleCP here. MinGW puts it in wincon.h (pulled
 // in by windows.h) and does not ship this header.
 #if __has_include(<consoleapi2.h>)
 #include <consoleapi2.h>
 #endif
-// SIGBREAK is a Win32 extension from signal.h; <csignal> does not provide it.
+// include-cleaner attributes SIGBREAK to <signal.h>; <csignal> works at runtime
+// but is not recognized as its provider.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <signal.h>
 #include <winnls.h>
@@ -1139,8 +1139,7 @@ auto run_command_line(int argc, char **argv) -> int {
     return 0;
   }
   if (options.version_flag) {
-    std::cout << "spring2 version "
-              << static_cast<const char *>(spring::VERSION) << "\n";
+    std::cout << "spring2 version " << spring::VERSION << "\n";
     return 0;
   }
 

@@ -181,8 +181,15 @@ TEST_CASE("Failed decompression preserves existing output files") {
   const std::string corrupted = test_dir + "/corrupted.sp";
   const std::string out1 = test_dir + "/output_R1.fastq";
   const std::string out2 = test_dir + "/output_R2.fastq";
-  create_custom_paired_fastqs(r1, r2, kIntegrityRecords, false, false, false,
-                              false);
+  create_custom_paired_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .num_records = kIntegrityRecords,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = false,
+      .r1_use_crlf = false,
+      .r2_use_crlf = false,
+  });
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
              q(archive) + " -t 1");
 
@@ -203,8 +210,8 @@ TEST_CASE("Failed decompression preserves existing output files") {
   check_no_output_staging_dirs(test_dir);
 
   {
-    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
-                                     "decompression-write");
+    const ScopedEnvVar failure_point(
+        {.name = "SPRING_TEST_FAILURE_POINT", .value = "decompression-write"});
     CHECK_THROWS_AS(decompress({archive}, {out1, out2}, 1), std::runtime_error);
   }
   CHECK(read_file_binary(out1) == "first sentinel");
@@ -212,8 +219,10 @@ TEST_CASE("Failed decompression preserves existing output files") {
   check_no_output_staging_dirs(test_dir);
 
   {
-    const ScopedEnvVar failure_point("SPRING_TEST_FAILURE_POINT",
-                                     "decompression-install-2");
+    const ScopedEnvVar failure_point({
+        .name = "SPRING_TEST_FAILURE_POINT",
+        .value = "decompression-install-2",
+    });
     CHECK_THROWS_AS(decompress({archive}, {out1, out2}, 1), std::runtime_error);
   }
   CHECK(read_file_binary(out1) == "first sentinel");
@@ -251,8 +260,15 @@ TEST_CASE("Grouped decompression preserves all outputs on later failure") {
       test_dir + "/out_R2.fastq",
       test_dir + "/out_I1.fastq",
   };
-  create_custom_paired_fastqs(r1, r2, kIntegrityRecords, false, false, false,
-                              false);
+  create_custom_paired_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .num_records = kIntegrityRecords,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = false,
+      .r1_use_crlf = false,
+      .r2_use_crlf = false,
+  });
   create_dummy_fastq(i1, kIntegrityRecords);
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
              q(i1) + " -o " + q(archive) + " -t 1");
@@ -334,7 +350,11 @@ TEST_CASE("Archive extraction rejects absolute paths") {
   const std::string outside_path =
       fs::absolute(fs::path(test_dir) / "outside.txt").generic_string();
 
-  create_tar_with_entry(archive_path, outside_path, "blocked");
+  create_tar_with_entry({
+      .archive_path = archive_path,
+      .entry_path = outside_path,
+      .contents = "blocked",
+  });
 
   CHECK_THROWS_AS(extract_tar_archive(archive_path, target_dir),
                   std::runtime_error);
@@ -924,8 +944,8 @@ TEST_CASE(
                         q(corrupt_dir)) == 0);
 
   fs::create_directories(nested_read_dir);
-  const std::string read_archive_name =
-      read_manifest_value(corrupt_dir + "/bundle.meta", "read_archive");
+  const std::string read_archive_name = read_manifest_value(
+      {.manifest_path = corrupt_dir + "/bundle.meta", .key = "read_archive"});
   REQUIRE(!read_archive_name.empty());
   const fs::path read_archive = fs::path(corrupt_dir) / read_archive_name;
   const std::string corrupted_archive_tar_path =
@@ -980,8 +1000,13 @@ TEST_CASE("Grouped decompression accepts five explicit output files") {
   const std::string out_i2 = test_dir + "/out_I2.fastq";
 
   constexpr int kFiveOutputRecords = 1000;
-  create_grouped_sc_rna_like_fastqs(r1_fastq, r2_fastq, i1_fastq, i2_fastq,
-                                    kFiveOutputRecords);
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1_fastq,
+      .r2_path = r2_fastq,
+      .i1_path = i1_fastq,
+      .i2_path = i2_fastq,
+      .num_records = kFiveOutputRecords,
+  });
   create_dummy_fastq(r3_fastq, kFiveOutputRecords);
 
   const std::string compress_cmd =
@@ -1124,8 +1149,11 @@ TEST_CASE("Grouped decompression rejects invalid read3 alias metadata") {
   fs::create_directories(extract_dir);
   REQUIRE(system_status("tar -xf " + q(archive_path) + " -C " +
                         q(extract_dir)) == 0);
-  replace_exact_in_file(extract_dir + "/bundle.meta", "read3_alias_source=R1",
-                        "read3_alias_source=BAD");
+  replace_exact_in_file({
+      .path = extract_dir + "/bundle.meta",
+      .from = "read3_alias_source=R1",
+      .to = "read3_alias_source=BAD",
+  });
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");
   REQUIRE(system_status(
               "cd " + q(extract_dir) +
@@ -1155,8 +1183,15 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
 
   // Distinct mates so flipping the alias label changes the bound digests.
   constexpr int kFlippedAliasRecords = 200;
-  create_custom_paired_fastqs(r1_fastq, r2_fastq, kFlippedAliasRecords, false,
-                              false, false, false);
+  create_custom_paired_fastqs({
+      .r1_path = r1_fastq,
+      .r2_path = r2_fastq,
+      .num_records = kFlippedAliasRecords,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = false,
+      .r1_use_crlf = false,
+      .r2_use_crlf = false,
+  });
 
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
@@ -1171,8 +1206,11 @@ TEST_CASE("Grouped audit rejects flipped aliased R3 mate label") {
                         q(extract_dir)) == 0);
   // Flip R1 -> R2 while leaving stored mate digests bound to R1. Drop
   // integrity.meta so the container hash does not fail first.
-  replace_exact_in_file(extract_dir + "/bundle.meta", "read3_alias_source=R1",
-                        "read3_alias_source=R2");
+  replace_exact_in_file({
+      .path = extract_dir + "/bundle.meta",
+      .from = "read3_alias_source=R1",
+      .to = "read3_alias_source=R2",
+  });
   fs::remove(fs::path(extract_dir) / "integrity.meta");
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");
   REQUIRE(system_status(
@@ -1229,9 +1267,16 @@ TEST_CASE(
   fs::create_directories(extract_dir);
   REQUIRE(system_status("tar -xf " + q(archive_path) + " -C " +
                         q(extract_dir)) == 0);
-  replace_exact_in_file(extract_dir + "/bundle.meta", "has_index=1",
-                        "has_index=0");
-  replace_exact_in_file(extract_dir + "/bundle.meta", "has_i2=0", "has_i2=1");
+  replace_exact_in_file({
+      .path = extract_dir + "/bundle.meta",
+      .from = "has_index=1",
+      .to = "has_index=0",
+  });
+  replace_exact_in_file({
+      .path = extract_dir + "/bundle.meta",
+      .from = "has_i2=0",
+      .to = "has_i2=1",
+  });
   fs::remove(fs::path(extract_dir) / "_repack_tmp.tar");
   REQUIRE(system_status(
               "cd " + q(extract_dir) +

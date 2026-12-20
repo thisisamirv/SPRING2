@@ -225,15 +225,22 @@ void verify_decompression_digests(DecompressionSink &sink,
       std::array<std::uint32_t, 2> id_crc{};
       sink.get_digests(
           {.sequence = seq_crc, .quality = qual_crc, .id = id_crc});
-      const std::span<const std::uint32_t, 2> stored_sequence(
-          cp.read_info.sequence_crc);
-      const std::span<const std::uint32_t, 2> stored_quality(
-          cp.read_info.quality_crc);
-      const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
       const digest_verification_result result = verify_reconstructed_digests(
           channels, /*digests_present=*/true, cp.encoding.paired_end,
-          stored_sequence, stored_quality, stored_id, seq_crc, qual_crc,
-          id_crc);
+          digest_comparison{
+              .stored =
+                  {
+                      .sequence = cp.read_info.sequence_crc,
+                      .quality = cp.read_info.quality_crc,
+                      .id = cp.read_info.id_crc,
+                  },
+              .actual =
+                  {
+                      .sequence = seq_crc,
+                      .quality = qual_crc,
+                      .id = id_crc,
+                  },
+          });
 
       switch (result.status) {
       case digest_check_status::verified:
@@ -454,14 +461,22 @@ void materialize_aliased_group_output_from_memory(
   if (channels.any()) {
     sink.get_digests({.sequence = seq_crc, .quality = qual_crc, .id = id_crc});
   }
-  const std::span<const std::uint32_t, 2> stored_sequence(
-      cp.read_info.sequence_crc);
-  const std::span<const std::uint32_t, 2> stored_quality(
-      cp.read_info.quality_crc);
-  const std::span<const std::uint32_t, 2> stored_id(cp.read_info.id_crc);
   const digest_verification_result result = verify_reconstructed_digests(
       channels, cp.read_info.digests_present, cp.encoding.paired_end,
-      stored_sequence, stored_quality, stored_id, seq_crc, qual_crc, id_crc);
+      digest_comparison{
+          .stored =
+              {
+                  .sequence = cp.read_info.sequence_crc,
+                  .quality = cp.read_info.quality_crc,
+                  .id = cp.read_info.id_crc,
+              },
+          .actual =
+              {
+                  .sequence = seq_crc,
+                  .quality = qual_crc,
+                  .id = id_crc,
+              },
+      });
   switch (result.status) {
   case digest_check_status::verified:
   case digest_check_status::skipped_lossy:

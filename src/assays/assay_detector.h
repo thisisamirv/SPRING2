@@ -9,19 +9,17 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace spring {
 
-// Defined in generated/reference_data.cpp.
-// Generated translation unit exports this unsized C array as a stable byte
-// buffer; its extent is supplied separately by the generated size constants.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-extern const unsigned char kEmbeddedReference[];
-extern const std::size_t kEmbeddedReferenceCompressedSize;
-extern const std::size_t kEmbeddedReferenceUncompressedSize;
+// Defined in generated/reference_data.cpp: the zlib-compressed assay reference
+// and the size of its uncompressed form.
+[[nodiscard]] auto embedded_reference() -> std::span<const unsigned char>;
+[[nodiscard]] auto embedded_reference_uncompressed_size() -> std::size_t;
 
 struct AssayDetectionStats {
   // Fragments sampled (PE pair = 1).
