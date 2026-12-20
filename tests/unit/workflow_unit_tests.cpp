@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -150,6 +151,97 @@ TEST_CASE("Compression storage route override bypasses auto planner") {
           input_paths, 1024.0, spring::CompressionStorageRoute::disk);
   CHECK(huge_budget_disk.selected_path ==
         spring::compression_storage_path::disk_path);
+}
+
+TEST_CASE(
+    "Compression storage auto route treats unknown memory as unavailable") {
+  for (const uint64_t input_bytes :
+       {uint64_t{0}, uint64_t{1}, uint64_t{1024} << 20U}) {
+    const auto plan =
+        spring::build_compression_storage_plan_from_resources(input_bytes, 0);
+    CHECK(plan.available_memory_bytes == 0);
+    CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
+  }
+
+  const auto rounded_to_zero = spring::build_compression_storage_plan(
+      {sample_asset_path("test_1.fastq")}, bytes_to_gib(1) / 2);
+  CHECK(rounded_to_zero.available_memory_bytes == 0);
+  CHECK(rounded_to_zero.selected_path ==
+        spring::compression_storage_path::disk_path);
+}
+
+TEST_CASE("Compression storage auto route includes the full safety margin") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  uint64_t input_bytes = 128 * mib;
+  uint64_t required_bytes = 1152 * mib;
+
+  SUBCASE("minimum safety margin") {}
+  SUBCASE("exact transition to peak-based safety margin") {
+    input_bytes = 256 * mib;
+    required_bytes = 1792 * mib;
+  }
+  SUBCASE("one byte above the safety margin transition") {
+    input_bytes = 256 * mib + 1;
+    required_bytes = 1792 * mib + 7;
+  }
+  SUBCASE("peak-based safety margin") {
+    input_bytes = 512 * mib;
+    required_bytes = 3584 * mib;
+  }
+
+  const auto below = spring::build_compression_storage_plan_from_resources(
+      input_bytes, required_bytes - 1);
+  CHECK(below.required_peak_memory_bytes == required_bytes);
+  CHECK(below.selected_path == spring::compression_storage_path::disk_path);
+
+  const auto exact = spring::build_compression_storage_plan_from_resources(
+      input_bytes, required_bytes);
+  CHECK(exact.selected_path == spring::compression_storage_path::memory_path);
+
+  const auto above = spring::build_compression_storage_plan_from_resources(
+      input_bytes, required_bytes + 1);
+  CHECK(above.selected_path == spring::compression_storage_path::memory_path);
+}
+
+TEST_CASE("Compression storage explicit routes override resource boundaries") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  for (const uint64_t available_bytes :
+       {uint64_t{0}, uint64_t{1}, 1152 * mib - 1, 1152 * mib, 1152 * mib + 1}) {
+    const auto memory = spring::build_compression_storage_plan_from_resources(
+        128 * mib, available_bytes, spring::CompressionStorageRoute::memory);
+    CHECK(memory.selected_path ==
+          spring::compression_storage_path::memory_path);
+    CHECK(memory.available_memory_bytes == available_bytes);
+
+    const auto disk = spring::build_compression_storage_plan_from_resources(
+        128 * mib, available_bytes, spring::CompressionStorageRoute::disk);
+    CHECK(disk.selected_path == spring::compression_storage_path::disk_path);
+    CHECK(disk.required_peak_memory_bytes == memory.required_peak_memory_bytes);
+  }
+}
+
+TEST_CASE("Compression storage zero input still reserves the safety margin") {
+  constexpr uint64_t minimum_margin = 512ULL * 1024ULL * 1024ULL;
+  const auto below = spring::build_compression_storage_plan_from_resources(
+      0, minimum_margin - 1);
+  CHECK(below.selected_path == spring::compression_storage_path::disk_path);
+
+  const auto exact =
+      spring::build_compression_storage_plan_from_resources(0, minimum_margin);
+  CHECK(exact.selected_path == spring::compression_storage_path::memory_path);
+}
+
+TEST_CASE("Compression storage saturated estimates cannot wrap into memory") {
+  constexpr uint64_t maximum = std::numeric_limits<uint64_t>::max();
+  uint64_t input_bytes = maximum;
+  SUBCASE("peak intermediate multiplication overflows") {}
+  SUBCASE("only the combined memory requirement overflows") {
+    input_bytes = maximum / 4;
+  }
+  const auto plan = spring::build_compression_storage_plan_from_resources(
+      input_bytes, maximum - 1);
+  CHECK(plan.required_peak_memory_bytes == maximum);
+  CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
 }
 
 TEST_CASE("Compression workspace dir honors --tmp-dir/-w override") {

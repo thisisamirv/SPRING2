@@ -23,6 +23,8 @@ SPRING2 uses a modular CMake build system. The root `CMakeLists.txt` is a thin o
 
 See [vendor/README.md](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md) for the vendor directory structure, original library versions, extensive SPRING2-specific pruning and API changes, compatibility requirements, and licensing.
 
+Compression resource-routing tests in `tests/unit/workflow_unit_tests.cpp` exercise the production planner with explicit input-size and available-memory estimates. They cover unknown/zero memory, one-byte boundaries around minimum and peak-based safety margins, forced routes, and saturating estimates without depending on the host's free RAM. Run them with `ctest --test-dir out/build --output-on-failure -R '^unit_workflow$'`.
+
 ## Quality Control
 
 ### Static Analysis

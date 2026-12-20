@@ -101,6 +101,10 @@ void verify_read3_alias_binding(const bundle_manifest &manifest,
                                 const std::string &read_archive_contents,
                                 bool require_digests);
 uint64_t resolve_compression_memory_budget_bytes(double memory_cap_gb);
+compression_storage_plan build_compression_storage_plan_from_resources(
+    uint64_t estimated_input_bytes, uint64_t available_memory_bytes,
+    CompressionStorageRoute compression_route =
+        CompressionStorageRoute::automatic);
 compression_storage_plan
 build_compression_storage_plan(const string_list &input_paths,
                                double memory_cap_gb,
