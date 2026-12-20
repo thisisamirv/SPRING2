@@ -1,0 +1,433 @@
+/*
+ * Tests for the SPRING2 C API. Written in plain C on purpose: it proves that
+ * include/spring2/spring2.h is valid C and that nothing needs a C++ runtime on
+ * the caller's side.
+ *
+ * Usage: capi-tests <tests/data directory> <scratch file path>
+ */
+
+#include "spring2/spring2.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures = 0;
+
+#define CHECK(condition)                                                       \
+  do {                                                                         \
+    if (!(condition)) {                                                        \
+      fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__,         \
+              #condition);                                                     \
+      ++failures;                                                              \
+    }                                                                          \
+  } while (0)
+
+#define FAIL(message)                                                          \
+  do {                                                                         \
+    fprintf(stderr, "%s:%d: FAIL: %s\n", __FILE__, __LINE__, message);         \
+    ++failures;                                                                \
+  } while (0)
+
+#define CHECK_STATUS(expected, actual)                                         \
+  do {                                                                         \
+    const int status_actual_ = (actual);                                       \
+    if (status_actual_ != (expected)) {                                        \
+      fprintf(stderr, "%s:%d: expected %s, got %s (%s)\n", __FILE__, __LINE__, \
+              spring2_status_string(expected),                                 \
+              spring2_status_string(status_actual_), spring2_last_error());    \
+      ++failures;                                                              \
+    }                                                                          \
+  } while (0)
+
+/* ------------------------------------------------------------------------ */
+/* Helpers                                                                  */
+/* ------------------------------------------------------------------------ */
+
+static char *join_path(const char *directory, const char *name) {
+  const size_t length = strlen(directory) + strlen(name) + 2;
+  char *path = (char *)malloc(length);
+  if (path != NULL) {
+    snprintf(path, length, "%s/%s", directory, name);
+  }
+  return path;
+}
+
+static char *read_file(const char *path, size_t *size_out) {
+  FILE *file = fopen(path, "rb");
+  char *buffer = NULL;
+  long size = 0;
+  if (file == NULL) {
+    return NULL;
+  }
+  if (fseek(file, 0, SEEK_END) == 0 && (size = ftell(file)) >= 0 &&
+      fseek(file, 0, SEEK_SET) == 0) {
+    buffer = (char *)malloc((size_t)size + 1);
+    if (buffer != NULL &&
+        fread(buffer, 1, (size_t)size, file) == (size_t)size) {
+      buffer[size] = '\0';
+      *size_out = (size_t)size;
+    } else {
+      free(buffer);
+      buffer = NULL;
+    }
+  }
+  fclose(file);
+  return buffer;
+}
+
+/* Minimal FASTQ cursor over an in-memory file: yields the four lines of the
+ * next record as (pointer, length) pairs without terminators. */
+typedef struct fastq_cursor {
+  const char *position;
+  const char *end;
+} fastq_cursor;
+
+typedef struct line_view {
+  const char *text;
+  size_t length;
+} line_view;
+
+static int next_line(fastq_cursor *cursor, line_view *line) {
+  const char *newline;
+  if (cursor->position >= cursor->end) {
+    return 0;
+  }
+  newline = (const char *)memchr(cursor->position, '\n',
+                                 (size_t)(cursor->end - cursor->position));
+  line->text = cursor->position;
+  line->length = newline != NULL ? (size_t)(newline - cursor->position)
+                                 : (size_t)(cursor->end - cursor->position);
+  cursor->position = newline != NULL ? newline + 1 : cursor->end;
+  return 1;
+}
+
+static int next_fastq_record(fastq_cursor *cursor, line_view lines[4]) {
+  int index;
+  for (index = 0; index < 4; ++index) {
+    if (!next_line(cursor, &lines[index])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int record_matches(const spring2_record *record,
+                          const line_view lines[4]) {
+  return record->id_length == lines[0].length &&
+         memcmp(record->id, lines[0].text, lines[0].length) == 0 &&
+         record->sequence_length == lines[1].length &&
+         memcmp(record->sequence, lines[1].text, lines[1].length) == 0 &&
+         record->quality_length == lines[3].length &&
+         memcmp(record->quality, lines[3].text, lines[3].length) == 0;
+}
+
+static int contains(const char *haystack, const char *needle) {
+  return haystack != NULL && strstr(haystack, needle) != NULL;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Tests                                                                    */
+/* ------------------------------------------------------------------------ */
+
+static void test_versions_and_statuses(void) {
+  CHECK(spring2_api_version() == SPRING2_API_VERSION_NUMBER);
+  CHECK(spring2_version() != NULL && spring2_version()[0] != '\0');
+  CHECK(strcmp(spring2_status_string(SPRING2_OK), "SPRING2_OK") == 0);
+  CHECK(strcmp(spring2_status_string(SPRING2_ERROR_FORMAT),
+               "SPRING2_ERROR_FORMAT") == 0);
+  CHECK(strcmp(spring2_status_string(12345), "SPRING2_STATUS_UNKNOWN") == 0);
+  spring2_string_free(NULL);
+  spring2_reader_close(NULL);
+  CHECK(spring2_reader_is_paired(NULL) == 0);
+}
+
+static void test_argument_and_file_errors(const char *data_dir) {
+  /* Sentinels: failures must reset the out parameters to NULL. */
+  int sentinel = 0;
+  spring2_reader *reader = (spring2_reader *)&sentinel;
+  spring2_record record;
+  char *json = (char *)&sentinel;
+  char *missing = join_path(data_dir, "compat/does_not_exist.sp");
+  char *not_an_archive = join_path(data_dir, "test_1.fastq");
+  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open(NULL, SPRING2_LANE_READS, 0, &reader));
+  CHECK(reader == NULL);
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open(archive, SPRING2_LANE_READS, 0, NULL));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open(archive, 99, 0, &reader));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_open(archive, SPRING2_LANE_READS, -1, &reader));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_next(NULL, &record, NULL));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT, spring2_reader_verify(NULL));
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_archive_info_json(archive, NULL));
+
+  CHECK_STATUS(SPRING2_ERROR_IO,
+               spring2_reader_open(missing, SPRING2_LANE_READS, 0, &reader));
+  CHECK(reader == NULL);
+  CHECK(spring2_last_error()[0] != '\0');
+  CHECK_STATUS(SPRING2_ERROR_IO, spring2_archive_info_json(missing, &json));
+  CHECK(json == NULL);
+  CHECK_STATUS(SPRING2_ERROR_IO, spring2_archive_verify_json(missing, &json));
+
+  /* A readable file that is not an archive. */
+  CHECK_STATUS(
+      SPRING2_ERROR_FORMAT,
+      spring2_reader_open(not_an_archive, SPRING2_LANE_READS, 0, &reader));
+  CHECK(reader == NULL);
+  CHECK(spring2_last_error()[0] != '\0');
+
+  /* A standard archive has no R3 or index lane. */
+  CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
+               spring2_reader_open(archive, SPRING2_LANE_READ3, 1, &reader));
+  CHECK_STATUS(SPRING2_ERROR_UNSUPPORTED,
+               spring2_reader_open(archive, SPRING2_LANE_INDEX, 1, &reader));
+
+  free(missing);
+  free(not_an_archive);
+  free(archive);
+}
+
+static void test_single_end_stream(const char *data_dir) {
+  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *source_path = join_path(data_dir, "test_1.fastq");
+  size_t source_size = 0;
+  char *source = read_file(source_path, &source_size);
+  spring2_reader *reader = NULL;
+  spring2_record record;
+  spring2_record unused;
+  fastq_cursor cursor;
+  line_view lines[4];
+  int count = 0;
+  int status;
+
+  CHECK(source != NULL);
+  if (source == NULL) {
+    goto cleanup;
+  }
+  cursor.position = source;
+  cursor.end = source + source_size;
+
+  CHECK_STATUS(SPRING2_OK,
+               spring2_reader_open(archive, SPRING2_LANE_READS, 1, &reader));
+  CHECK(reader != NULL);
+  if (reader == NULL) {
+    goto cleanup;
+  }
+  CHECK(spring2_reader_is_paired(reader) == 0);
+
+  /* verify before the end of the stream is a state error, not a crash. */
+  CHECK_STATUS(SPRING2_ERROR_STATE, spring2_reader_verify(reader));
+  /* single-read lanes reject a second record argument. */
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_next(reader, &record, &unused));
+
+  while ((status = spring2_reader_next(reader, &record, NULL)) == SPRING2_OK) {
+    if (!next_fastq_record(&cursor, lines)) {
+      FAIL("archive has more records than the source FASTQ");
+      break;
+    }
+    CHECK(record_matches(&record, lines));
+    ++count;
+  }
+  CHECK_STATUS(SPRING2_END, status);
+  CHECK(count > 0);
+  CHECK(!next_fastq_record(&cursor, lines)); /* same number of records */
+  CHECK_STATUS(SPRING2_END, spring2_reader_next(reader, &record, NULL));
+  CHECK_STATUS(SPRING2_OK, spring2_reader_verify(reader));
+
+cleanup:
+  spring2_reader_close(reader);
+  free(source);
+  free(source_path);
+  free(archive);
+}
+
+static void test_paired_stream(const char *data_dir) {
+  char *archive = join_path(data_dir, "compat/1.5.0/dna_pe_fastq.sp");
+  char *path1 = join_path(data_dir, "test_1.fastq");
+  char *path2 = join_path(data_dir, "test_2.fastq");
+  size_t size1 = 0;
+  size_t size2 = 0;
+  char *source1 = read_file(path1, &size1);
+  char *source2 = read_file(path2, &size2);
+  spring2_reader *reader = NULL;
+  spring2_record mate1;
+  spring2_record mate2;
+  fastq_cursor cursor1;
+  fastq_cursor cursor2;
+  line_view lines1[4];
+  line_view lines2[4];
+  int count = 0;
+  int status;
+
+  CHECK(source1 != NULL && source2 != NULL);
+  if (source1 == NULL || source2 == NULL) {
+    goto cleanup;
+  }
+  cursor1.position = source1;
+  cursor1.end = source1 + size1;
+  cursor2.position = source2;
+  cursor2.end = source2 + size2;
+
+  CHECK_STATUS(SPRING2_OK,
+               spring2_reader_open(archive, SPRING2_LANE_READS, 2, &reader));
+  if (reader == NULL) {
+    goto cleanup;
+  }
+  CHECK(spring2_reader_is_paired(reader) == 1);
+  CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
+               spring2_reader_next(reader, &mate1, NULL));
+
+  while ((status = spring2_reader_next(reader, &mate1, &mate2)) == SPRING2_OK) {
+    if (!next_fastq_record(&cursor1, lines1) ||
+        !next_fastq_record(&cursor2, lines2)) {
+      FAIL("archive has more pairs than the source FASTQ files");
+      break;
+    }
+    CHECK(record_matches(&mate1, lines1));
+    CHECK(record_matches(&mate2, lines2));
+    ++count;
+  }
+  CHECK_STATUS(SPRING2_END, status);
+  CHECK(count > 0);
+  CHECK_STATUS(SPRING2_OK, spring2_reader_verify(reader));
+
+cleanup:
+  spring2_reader_close(reader);
+  free(source1);
+  free(source2);
+  free(path1);
+  free(path2);
+  free(archive);
+}
+
+/* Reads one lane to its end and returns the number of records (or -1). */
+static int drain_lane(const char *archive, int lane, int expect_paired) {
+  spring2_reader *reader = NULL;
+  spring2_record mate1;
+  spring2_record mate2;
+  int count = 0;
+  int status;
+
+  if (spring2_reader_open(archive, lane, 1, &reader) != SPRING2_OK) {
+    fprintf(stderr, "open lane %d failed: %s\n", lane, spring2_last_error());
+    return -1;
+  }
+  CHECK(spring2_reader_is_paired(reader) == expect_paired);
+  while ((status = spring2_reader_next(
+              reader, &mate1, expect_paired ? &mate2 : NULL)) == SPRING2_OK) {
+    CHECK(mate1.id_length > 0 && mate1.sequence_length > 0);
+    ++count;
+  }
+  CHECK_STATUS(SPRING2_END, status);
+  status = spring2_reader_verify(reader);
+  CHECK(status == SPRING2_OK || status == SPRING2_SKIPPED);
+  spring2_reader_close(reader);
+  return count;
+}
+
+static void test_grouped_lanes(const char *data_dir) {
+  /* test_4: R1/R2 plus R3 and I1 (sc-atac). */
+  char *archive = join_path(data_dir, "compat/1.5.0/sc_atac.sp");
+  const int reads = drain_lane(archive, SPRING2_LANE_READS, 1);
+  const int read3 = drain_lane(archive, SPRING2_LANE_READ3, 0);
+  const int index = drain_lane(archive, SPRING2_LANE_INDEX, 0);
+
+  CHECK(reads > 0);
+  CHECK(read3 == reads);
+  CHECK(index == reads);
+  free(archive);
+}
+
+static void test_json_documents(const char *data_dir) {
+  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *grouped = join_path(data_dir, "compat/1.5.0/sc_atac.sp");
+  char *json = NULL;
+
+  CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(archive, &json));
+  CHECK(contains(json, "\"command\": \"preview\""));
+  CHECK(contains(json, "\"layout\": \"standard\""));
+  spring2_string_free(json);
+  json = NULL;
+
+  CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(grouped, &json));
+  CHECK(contains(json, "\"layout\": \"grouped\""));
+  spring2_string_free(json);
+  json = NULL;
+
+  CHECK_STATUS(SPRING2_OK, spring2_archive_verify_json(archive, &json));
+  CHECK(contains(json, "\"command\": \"audit\""));
+  CHECK(contains(json, "\"status\": \"verified\""));
+  spring2_string_free(json);
+
+  /* The report is optional. */
+  CHECK_STATUS(SPRING2_OK, spring2_archive_verify_json(archive, NULL));
+
+  free(archive);
+  free(grouped);
+}
+
+static void test_corrupt_archive(const char *data_dir, const char *scratch) {
+  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  size_t size = 0;
+  char *bytes = read_file(archive, &size);
+  FILE *out;
+  char *json = NULL;
+  spring2_reader *reader = NULL;
+
+  CHECK(bytes != NULL && size > 1024);
+  if (bytes == NULL || size <= 1024) {
+    goto cleanup;
+  }
+  /* Flip a byte inside the first member payload (cp.bin). */
+  bytes[512 + 8] = (char)(bytes[512 + 8] == 'X' ? 'Y' : 'X');
+  out = fopen(scratch, "wb");
+  CHECK(out != NULL);
+  if (out == NULL) {
+    goto cleanup;
+  }
+  CHECK(fwrite(bytes, 1, size, out) == size);
+  fclose(out);
+
+  CHECK_STATUS(SPRING2_ERROR_INTEGRITY,
+               spring2_archive_verify_json(scratch, &json));
+  CHECK(contains(json, "\"status\": \"failed\""));
+  spring2_string_free(json);
+
+  /* Opening checks the container manifest and refuses the damaged archive. */
+  CHECK(spring2_reader_open(scratch, SPRING2_LANE_READS, 1, &reader) < 0);
+  CHECK(reader == NULL);
+  CHECK(spring2_last_error()[0] != '\0');
+
+cleanup:
+  free(bytes);
+  free(archive);
+}
+
+int main(int argc, char **argv) {
+  if (argc != 3) {
+    fprintf(stderr, "usage: %s <data dir> <scratch file>\n", argv[0]);
+    return 2;
+  }
+  test_versions_and_statuses();
+  test_argument_and_file_errors(argv[1]);
+  test_single_end_stream(argv[1]);
+  test_paired_stream(argv[1]);
+  test_grouped_lanes(argv[1]);
+  test_json_documents(argv[1]);
+  test_corrupt_archive(argv[1], argv[2]);
+
+  if (failures != 0) {
+    fprintf(stderr, "%d check(s) failed\n", failures);
+    return 1;
+  }
+  printf("capi-tests: all checks passed (libspring2 %s, API %d)\n",
+         spring2_version(), spring2_api_version());
+  return 0;
+}

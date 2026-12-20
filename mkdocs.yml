@@ -76,6 +76,7 @@ nav:
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
       - Assays and Quality Modes: user/ASSAYS_AND_QUALITY.md
       - CLI Reference: user/CLI_REFERENCE.md
+      - C API and Library: user/LIBRARY.md
   - Developer Docs:
       - Development Guide: dev/DEVELOPMENT.md
       - Archive Format Specification: spec/ARCHIVE_FORMAT.md

@@ -44,7 +44,7 @@ struct decompression_archive_artifact {
  * @brief Represents a single genomic record (from FASTA or FASTQ).
  */
 struct ReadRecord {
-  std::string id;       ///< Identifier line (excluding '@' or '>')
+  std::string id;       ///< Header line as in the source file (with '@' / '>')
   std::string sequence; ///< DNA sequence
   std::string quality;  ///< Phred quality scores (empty for FASTA)
 };

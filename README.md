@@ -32,6 +32,7 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 - Automatic and explicit assay handling for `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`
 - Adaptive memory and disk routing: selects a full in-memory path, or a disk path that may keep MPHF in RAM, use external MPHF, or thread-cap, based on available memory and disk budget
 - Preview mode for archive inspection and audit mode for dry-run integrity verification without full decompression
+- Optional shared library with a read-side C API (`-DSPRING_BUILD_LIBRARY=ON`) for bindings and downstream tools, see [C API and Library](docs/user/LIBRARY.md)
 - Per-member SHA-256 container digests (`integrity.meta`) plus record-level CRC32 verification for lossless archives during decompression and optional post-compression auditing
 - Cross-platform builds and CI coverage for Linux, macOS, and native Windows toolchains
 - Free for non-profit research and educational use

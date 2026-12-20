@@ -80,6 +80,12 @@ public:
   [[nodiscard]] auto lane() const -> SpringReaderLane;
 
   /**
+   * @brief True when next(mate1, mate2) is the valid call for this reader,
+   * false when next(record) is.
+   */
+  [[nodiscard]] auto paired_end() const -> bool;
+
+  /**
    * @brief Access the compression parameters and metadata stored in the
    * selected archive member.
    */

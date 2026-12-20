@@ -493,7 +493,8 @@ jobs:
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
-            -DSPRING_BUILD_TESTS=ON
+            -DSPRING_BUILD_TESTS=ON \
+            -DSPRING_BUILD_LIBRARY=ON
 
       - name: Configure on macOS
         if: runner.os == 'macOS'
@@ -504,7 +505,8 @@ jobs:
         run: |
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
-            -DSPRING_BUILD_TESTS=ON
+            -DSPRING_BUILD_TESTS=ON \
+            -DSPRING_BUILD_LIBRARY=ON
 
       - name: Configure on Windows with MinGW
         if: matrix.windows_toolchain == 'mingw'
@@ -548,7 +550,7 @@ jobs:
           $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja executable: $ninjaExe"
           Write-Host "Using vendored NASM executable: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON -DSPRING_BUILD_LIBRARY=ON
 
       - name: Configure on Windows with MSYS2 Clang
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -692,6 +694,19 @@ jobs:
       - name: Run tests on Linux and macOS (non-Docker)
         if: success() && runner.os != 'Windows' && matrix.use_docker != true
         run: ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose
+
+      - name: Verify installed C API package on Linux and macOS (non-Docker)
+        if: success() && runner.os != 'Windows' && matrix.use_docker != true
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/spring2-prefix"
+          cmake --install ${{ matrix.build_dir }} --prefix "$prefix"
+          cmake -S tests/capi/consumer -B "$RUNNER_TEMP/spring2-consumer" -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
+            -DCMAKE_PREFIX_PATH="$prefix"
+          cmake --build "$RUNNER_TEMP/spring2-consumer"
+          "$RUNNER_TEMP/spring2-consumer/consumer" tests/data/compat/1.5.0/dna_se_fastq.sp > "$RUNNER_TEMP/consumer.out"
+          head -n 3 "$RUNNER_TEMP/consumer.out"
 
       - name: Run tests on Windows with MinGW or MSYS2 Clang
         if: success() && (matrix.windows_toolchain == 'mingw' || matrix.windows_toolchain == 'msys2-clang')

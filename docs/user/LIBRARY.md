@@ -1,0 +1,128 @@
+# C API and Library
+
+SPRING2 can be built as a shared library, `libspring2`, with a small C API for **reading** archives from other programs: inspect metadata, verify integrity, and stream FASTQ/FASTA records without running the `spring2` executable. It is meant for downstream tools and language bindings (Python, R, Rust, ...). Compression is not part of the API.
+
+!!! warning "Experimental API (0.x)"
+    The API has its own version number (currently **0.1.0**, independent of the SPRING2 release version). While it is 0.x, functions and structures may still change between minor versions, and each 0.x release is binary-compatible only with itself. The first compatibility promise will come with API 1.0.
+
+## Building and installing
+
+The library is off by default. Enable it with `SPRING_BUILD_LIBRARY`:
+
+```bash
+cmake -S . -B out/build -G Ninja -DSPRING_BUILD_LIBRARY=ON
+cmake --build out/build --parallel
+cmake --install out/build --prefix /opt/spring2
+```
+
+The install contains:
+
+| File | Purpose |
+| --- | --- |
+| `lib/libspring2.so.0.1.0` (+ `.so.0`, `.so`) / `libspring2.dylib` / `bin/libspring2.dll` + `lib/libspring2.dll.a` | the shared library (`spring2.dll` with MSVC toolchains) |
+| `include/spring2/spring2.h` | the only public header (valid C99 and C++) |
+| `lib/cmake/spring2/` | CMake package (`find_package(spring2)`) |
+| `lib/pkgconfig/spring2.pc` | pkg-config file |
+
+The library contains the whole SPRING2 core and its vendored dependencies and exports **only** the twelve `spring2_*` functions, so loading it into another process cannot clash with that process's own zlib or libdeflate. On Windows with GCC it is linked with static runtimes (no `libstdc++`/`libgcc` DLL needed).
+
+## Using it from C and C++
+
+With CMake:
+
+```cmake
+find_package(spring2 0.1 CONFIG REQUIRED)   # same minor version as built
+target_link_libraries(my_tool PRIVATE spring2::spring2)
+```
+
+With pkg-config: `cc my_tool.c $(pkg-config --cflags --libs spring2)`.
+
+```c
+#include <spring2/spring2.h>
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+  spring2_reader *reader = NULL;
+  spring2_record mate1, mate2;
+  int status = spring2_reader_open(argv[1], SPRING2_LANE_READS, 0, &reader);
+  if (status != SPRING2_OK) {
+    fprintf(stderr, "%s: %s\n", spring2_status_string(status), spring2_last_error());
+    return 1;
+  }
+  const int paired = spring2_reader_is_paired(reader);
+  while ((status = spring2_reader_next(reader, &mate1, paired ? &mate2 : NULL)) == SPRING2_OK) {
+    printf("%.*s\n", (int)mate1.id_length, mate1.id);
+  }
+  if (status == SPRING2_END) {
+    status = spring2_reader_verify(reader);   /* compare with the stored digests */
+  }
+  spring2_reader_close(reader);
+  return status < 0 ? 1 : 0;
+}
+```
+
+## Using it from Python
+
+`ctypes` is enough; the repository ships a working example in `tests/capi/test_ctypes.py` that decodes an archive and compares every record with the original FASTQ. The core of it:
+
+```python
+import ctypes, json
+
+lib = ctypes.CDLL("libspring2.so")            # spring2.dll / libspring2.dylib elsewhere
+
+class Record(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_char_p), ("id_length", ctypes.c_size_t),
+                ("sequence", ctypes.c_char_p), ("sequence_length", ctypes.c_size_t),
+                ("quality", ctypes.c_char_p), ("quality_length", ctypes.c_size_t)]
+
+lib.spring2_reader_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int,
+                                    ctypes.POINTER(ctypes.c_void_p)]
+lib.spring2_reader_next.argtypes = [ctypes.c_void_p, ctypes.POINTER(Record),
+                                    ctypes.POINTER(Record)]
+lib.spring2_reader_close.argtypes = [ctypes.c_void_p]
+
+reader = ctypes.c_void_p()
+assert lib.spring2_reader_open(b"sample.sp", 0, 0, ctypes.byref(reader)) == 0
+record = Record()
+while lib.spring2_reader_next(reader, ctypes.byref(record), None) == 0:   # single-end
+    header = ctypes.string_at(record.id, record.id_length)
+lib.spring2_reader_close(reader)
+```
+
+Always pass `argtypes`/`restype` for pointer arguments (including `spring2_reader_close`), otherwise ctypes truncates pointers to 32 bits on 64-bit platforms.
+
+## API summary
+
+| Function | Purpose |
+| --- | --- |
+| `spring2_api_version()`, `spring2_version()` | API version (`MAJOR*10000 + MINOR*100 + PATCH`) and SPRING2 release version of the loaded library |
+| `spring2_status_string()`, `spring2_last_error()` | name of a status code; thread-local message for the latest failure |
+| `spring2_archive_info_json()` | archive metadata as JSON (the `spring2 --preview --json` document) |
+| `spring2_archive_verify_json()` | full integrity check (the `spring2 --preview --audit --json` document) |
+| `spring2_string_free()` | release strings returned by the two functions above |
+| `spring2_reader_open()`, `spring2_reader_close()` | open or release a streaming reader for a lane (`READS`, `READ3`, `INDEX`) |
+| `spring2_reader_is_paired()` | whether the lane yields read pairs |
+| `spring2_reader_next()` | next record or pair |
+| `spring2_reader_verify()` | after the stream ended, compare with the stored digests |
+
+Rules of the road (the full contract is in the header):
+
+- **Status codes.** Success is `>= 0`: `SPRING2_OK`, `SPRING2_END` (stream exhausted) and `SPRING2_SKIPPED` (nothing verifiable, for example read order was stripped). Failures are negative: `INVALID_ARGUMENT`, `IO`, `FORMAT`, `UNSUPPORTED` (unsupported creator version or absent lane), `INTEGRITY`, `STATE`, `NO_MEMORY`, `INTERNAL`. The categories are coarse; the message from `spring2_last_error()` carries the detail.
+- **Records.** `id` is the header line exactly as in the original file (including `@` or `>`). Strings are not NUL-terminated; use the length fields. Pointers stay valid until the next `spring2_reader_next()` or `spring2_reader_close()` on the same reader. `quality_length` is 0 for FASTA or when quality was discarded.
+- **Pairs.** On paired lanes pass both `mate1` and `mate2`; on single lanes `mate2` must be `NULL`.
+- **Errors can appear late.** Decoding runs in background threads, so a corrupt archive may fail part-way through the stream. Opening already checks the container integrity manifest.
+- **Threads.** One reader must not be used from two threads at once. Different readers and the stateless functions are independent. `num_threads = 0` uses the thread count chosen at compression time.
+- **Output.** The library never prints to stdout or stderr.
+- **Paths** are passed to the platform's narrow-character file API (UTF-8 on Linux and macOS; on Windows the process code page, which is UTF-8 only if the application manifest opts in).
+
+## Versioning and compatibility
+
+- `SPRING2_API_VERSION_*` in the header is the API version. The shared library's `SONAME` is `libspring2.so.<API major>` and the CMake package is version-checked with *same minor version* while the major is 0.
+- Archive compatibility follows the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md): the library reads the same archives as the matching `spring2` release.
+- Only the C API is installed. The C++ classes behind it (`SpringReader` and friends) are internal for now, so their layout can change freely.
+
+## Current limits
+
+- Read side only: no compression, no writing of archives.
+- Not yet covered by the API: selecting a record range, random access, and the raw `cp.bin` fields (use the JSON documents instead).
+- Platform status: the library is built and tested in CI on Linux and macOS (GCC/Clang) and Windows with MinGW GCC. MSVC/ClangCL builds of the library are not part of CI yet.

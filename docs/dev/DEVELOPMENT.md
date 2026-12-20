@@ -288,6 +288,16 @@ python tools/dev/mint_compat_fixtures.py --spring2 path/to/spring2
 
 Never overwrite an older `compat/<version>/` tree with a newer binary. Commit the new directory and the updated `manifest.tsv` with the release.
 
+### C API (libspring2) Maintenance
+
+The public C API lives in `include/spring2/spring2.h`; `src/capi/spring2_capi.cpp` implements it on top of the internal C++ reader/preview/audit code, and `cmake/Library.cmake` builds and installs it (`-DSPRING_BUILD_LIBRARY=ON`). User-facing description: [C API and Library](../user/LIBRARY.md).
+
+- **Stay narrow.** Everything exported is a `spring2_*` C function; the linker scripts `src/capi/spring2.map` (ELF) and `src/capi/spring2.exports` (Mach-O) export exactly that pattern and hide the vendored libraries, and Windows exports come from `SPRING2_API`. Do not export C++ types.
+- **No exception may escape.** Wrap every body in `guarded()`; add new failure classes to the status enum only when callers can act on them.
+- **Versioning.** Bump `SPRING2_API_VERSION_*` in the header whenever the API changes: patch for compatible fixes, minor for additions, and while the major is 0 also for anything that changes the ABI. The CMake package version, `VERSION`/`SOVERSION` of the target and the `.pc` file all derive from those macros (CMake fails if they cannot be read). At 1.0, switch `COMPATIBILITY SameMinorVersion` to `SameMajorVersion` in `cmake/Library.cmake`.
+- **Tests.** `tests/capi/capi_tests.c` (plain C, built with `-Werror`) and `tests/capi/test_ctypes.py` (a ctypes binding) compare decoded records with the original FASTQ files using the compat fixtures; `tests/capi/consumer/` is a minimal `find_package(spring2)` project that CI builds against an installed prefix. Run them with `ctest -R capi`.
+- **Reuse JSON, not structs.** Metadata is exposed as the same versioned JSON documents as `spring2 --preview --json`/`--audit --json`, so new metadata fields do not change the C ABI.
+
 ### Benchmark/Test Scripts
 
 The `tests/` directory also includes benchmark and comparison scripts. On GitHub, the manual **Benchmark** workflow (`.github/workflows/benchmark.yml`, `workflow_dispatch`) builds SPRING2 once, then runs `quick.py`, `bench_memory.py`, `bench_disk.py`, and `bench_legacy.py` on separate runners in parallel; `bench_report.py` runs afterward on another runner using their uploaded JSON results.

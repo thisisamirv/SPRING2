@@ -634,6 +634,10 @@ SpringReader::~SpringReader() = default;
 
 auto SpringReader::lane() const -> SpringReaderLane { return impl_->lane(); }
 
+auto SpringReader::paired_end() const -> bool {
+  return impl_->api_paired_end();
+}
+
 auto SpringReader::params() const -> const compression_params & {
   return impl_->params();
 }

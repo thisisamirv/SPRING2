@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/@SPRING2_PC_PREFIX_FROM_PCFILEDIR@
+libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
+includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+
+Name: spring2
+Description: SPRING2 archive reader (C API)
+URL: https://github.com/thisisamirv/SPRING2
+Version: @SPRING2_API_VERSION@
+Libs: -L${libdir} -lspring2
+Cflags: -I${includedir}

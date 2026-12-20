@@ -173,9 +173,11 @@ def clang_tidy_args_for_file(
         file_path.relative_to(ROOT_DIR / "vendor")
     except ValueError:
         return [
-            f"{argument}{language_exclusions}"
-            if argument.startswith("-checks=")
-            else argument
+            (
+                f"{argument}{language_exclusions}"
+                if argument.startswith("-checks=")
+                else argument
+            )
             for argument in common_args
         ]
 
@@ -338,16 +340,17 @@ def is_pch_path(argument: str) -> bool:
 
 
 def sanitize_arguments(arguments: list[str]) -> list[str]:
-    """Strip PCH inputs and GCC-only module dependency-scanning arguments."""
+    """Strip PCH inputs and GCC-only arguments clang does not understand."""
 
     sanitized: list[str] = []
     index = 0
     while index < len(arguments):
         argument = arguments[index]
 
-        if argument == "-fmodules-ts" or argument.startswith(
-            ("-fmodule-mapper=", "-fdeps-format=")
-        ):
+        if argument in (
+            "-fmodules-ts",
+            "-fno-keep-inline-dllexport",
+        ) or argument.startswith(("-fmodule-mapper=", "-fdeps-format=")):
             index += 1
             continue
 

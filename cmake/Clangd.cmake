@@ -13,7 +13,7 @@ option(
 # Emit a matching clangd configuration so editor diagnostics see the same
 # compiler include paths as the CMake build.
 set(SPRING_CLANGD_FLAGS
-    "\"-I${include_dir}\", \"-I${source_dir}/assays\", \"-I${source_dir}/common\", \"-I${source_dir}/decompress\", \"-I${source_dir}/encode\", \"-I${source_dir}/preprocess\", \"-I${source_dir}/reorder\", \"-I${source_dir}/workflow\", \"-I${vendor_dir}/scripts\""
+    "\"-I${CMAKE_SOURCE_DIR}/include\", \"-I${include_dir}\", \"-I${source_dir}/assays\", \"-I${source_dir}/common\", \"-I${source_dir}/decompress\", \"-I${source_dir}/encode\", \"-I${source_dir}/preprocess\", \"-I${source_dir}/reorder\", \"-I${source_dir}/workflow\", \"-I${vendor_dir}/scripts\""
 )
 
 set(CLANGD_CONTENT

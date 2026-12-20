@@ -59,6 +59,10 @@ For a machine-specific build (potentially requiring AVX2 or newer instructions),
 -Dspring_optimize_for_portability=OFF
 ```
 
+## Optional: Shared Library (C API)
+
+To build `libspring2` (a shared library exposing the read-side C API) in addition to the executable, add `-DSPRING_BUILD_LIBRARY=ON`. It is off by default and does not change the `spring2` executable. See [C API and Library](LIBRARY.md).
+
 ## Output Layout
 
 - Build artifacts go under `out/build/`.

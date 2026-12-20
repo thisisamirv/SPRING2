@@ -21,6 +21,7 @@ CHECKING_LINE_PREFIX = "Checking "
 SYSTEM_STUB_INCLUDE_DIR = ROOT_DIR / "tools" / "dev" / "lint" / "system-stubs"
 
 INCLUDE_DIRS = (
+    ROOT_DIR / "include",
     ROOT_DIR / "src",
     ROOT_DIR / "src" / "common",
     ROOT_DIR / "src" / "assays",

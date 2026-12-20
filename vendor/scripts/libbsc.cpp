@@ -151,6 +151,7 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
   std::span<const unsigned char> data(input, static_cast<std::size_t>(length));
 
   while (length >= NMAX) {
+    // NOLINTBEGIN(portability-simd-intrinsics)
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
     const __m256i tap1 = _mm256_setr_epi8(
         64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47,
@@ -246,6 +247,7 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     v_s2 =
         _mm_add_epi32(v_s2, _mm_shuffle_epi32(v_s2, _MM_SHUFFLE(1, 0, 3, 2)));
     sum2 += _mm_cvtsi128_si32(v_s2);
+    // NOLINTEND(portability-simd-intrinsics)
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     uint32x4_t v_s2 = make_uint32x4(0, 0, 0, sum1 * (NMAX / 32));
     uint32x4_t v_s1 = make_uint32x4(0, 0, 0, 0);

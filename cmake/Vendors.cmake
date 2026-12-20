@@ -17,6 +17,19 @@ option(
 )
 unset(_spring_static_runtimes_default)
 
+# Optional shared library with the read-side C API (include/spring2/spring2.h).
+# Off by default so release and package builds are unchanged. Position-
+# independent code must be requested before any target is created so that the
+# vendored static libraries can be linked into the shared object.
+option(
+    SPRING_BUILD_LIBRARY
+    "Build and install libspring2, the shared library exposing the C API"
+    OFF
+)
+if(SPRING_BUILD_LIBRARY)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # =============================================================================
 # Vendor subdirectory helper
 # =============================================================================
