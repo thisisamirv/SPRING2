@@ -76,15 +76,17 @@ void ProgressBar::SetGlobalInstance(ProgressBar *instance) {
   global_progress_bar().store(instance, std::memory_order_release);
 }
 
+// Concurrent callers (e.g. parallel dictionary builds) must not interleave the
+// pieces of one line, so each message is written with a single insertion.
 void Logger::log_info(const std::string &msg) {
   if (is_info_enabled()) {
-    std::cout << msg << '\n' << std::flush;
+    std::cout << (msg + '\n') << std::flush;
   }
 }
 
 void Logger::log_debug(const std::string &msg) {
   if (is_debug_enabled()) {
-    std::cout << "[DEBUG] " << msg << '\n' << std::flush;
+    std::cout << ("[DEBUG] " + msg + '\n') << std::flush;
   }
 }
 
@@ -94,7 +96,7 @@ void Logger::log_warning(const std::string &msg) {
   if (!is_info_enabled()) {
     return;
   }
-  std::cout << "WARNING: " << msg << '\n' << std::flush;
+  std::cout << ("WARNING: " + msg + '\n') << std::flush;
 }
 
 void Logger::log_error(const std::string &msg) {

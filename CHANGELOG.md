@@ -6,7 +6,7 @@
 
 ### Highlights
 
-This update brings a much faster compression to SPRING2 (~20-30% faster than legacy SPRING now, ~40-50% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
+This update brings a much faster compression to SPRING2 (up to ~45% faster than legacy SPRING now, ~60% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
 
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
 - Vendored libraries were pruned extensively (61,873 lines (71.7%) removed), reducing the vendored source footprint and build overhead.
@@ -31,6 +31,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 ### Changed
 
 - Speed up compression and decompression without changing the archive format (`-t 1` archives stay byte-identical): gzip inputs are scanned once instead of up to four times before preprocessing (BGZF via the ISIZE trailers, other gzip by a single inflate; results are cached per file and the two inputs are scanned concurrently) and read with a 128 KiB zlib buffer; the next FASTQ block is parsed while the current one is encoded (a second set of input buffers, roughly 0.5-1 GB at default block sizes for large inputs); reorder probes prefetch the hash-table entries of upcoming shifts and keep small candidate lists on the stack; BSC blocks are compressed and decompressed concurrently; archive member SHA-256 uses SHA-NI when the CPU has it (portable fallback otherwise); plain FASTQ output is formatted on all threads.
+- Speed up the vendored libraries (output unchanged): libbsc codes the independent QLFC sub-blocks of a single large block concurrently through a runner SPRING2 installs, so one 25 MiB block no longer pins a single core (about 2.5× faster decode and 1.5× faster encode of such a block on 6 cores); libsais inverse BWT runs all of a block's chains in one pass; gzip input uses a faster inflate loop (64-bit bit buffer, wide match copies) and a vectorised CRC; libdeflate compressors are reused across calls and tiny CRC inputs skip the byte loop; the two reorder/encode dictionaries are built concurrently and pthash orders its pairs with a counting sort.
 - Grow and reuse preprocessing input buffers as records arrive; use a smaller initial read batch and allocate short-read buffers only for active blocks, reducing memory use for small inputs without changing archive block boundaries.
 - Compile the shared application core once for the executable and test targets.
 - Keep smoke-test workspaces and captured logs under the build tree with process-unique names to avoid cross-build and parallel-run collisions.

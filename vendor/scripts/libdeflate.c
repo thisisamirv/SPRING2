@@ -6243,9 +6243,46 @@ static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
 }
 #endif
 
+/*
+ * Inputs shorter than the 16-byte minimum of the vector kernels (the 4-byte
+ * length prefixes SPRING2 mixes into its record digests, short IDs, ...) go
+ * through a slice-by-8 step instead of the kernels' byte loop. A CRC is fully
+ * determined by its inputs, so the result is identical.
+ */
+static forceinline u32 crc32_short(u32 crc, const u8 *data, size_t len) {
+  enum {
+    SHORT_TABLE_3 = 0x300,
+    SHORT_TABLE_5 = 0x500,
+    SHORT_TABLE_6 = 0x600,
+    SHORT_TABLE_7 = 0x700,
+  };
+  if (len >= 8) {
+    u32 v1 = 0;
+    u32 v2 = 0;
+    memcpy(&v1, data, sizeof(v1));
+    memcpy(&v2, data + 4, sizeof(v2));
+    v1 = le32_bswap(v1);
+    v2 = le32_bswap(v2);
+    crc = crc32_slice8_table[SHORT_TABLE_7 + (u8)((crc ^ v1) >> 0U)] ^
+          crc32_slice8_table[SHORT_TABLE_6 + (u8)((crc ^ v1) >> 8U)] ^
+          crc32_slice8_table[SHORT_TABLE_5 + (u8)((crc ^ v1) >> 16U)] ^
+          crc32_slice8_table[0x400 + (u8)((crc ^ v1) >> 24U)] ^
+          crc32_slice8_table[SHORT_TABLE_3 + (u8)(v2 >> 0U)] ^
+          crc32_slice8_table[0x200 + (u8)(v2 >> 8U)] ^
+          crc32_slice8_table[0x100 + (u8)(v2 >> 16U)] ^
+          crc32_slice8_table[0x000 + (u8)(v2 >> 24U)];
+    data += 8;
+    len -= 8;
+  }
+  return crc32_slice1(crc, data, len);
+}
+
 u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
   if (buffer == 0) {
     return 0;
+  }
+  if (len != 0 && len < 16) {
+    return ~crc32_short(~crc, (const u8 *)buffer, len);
   }
 #ifdef arch_select_crc32_func
   return ~((crc32_func_t)LIBDEFLATE_ATOMIC_LOAD_PTR(crc32_impl_ptr()))(

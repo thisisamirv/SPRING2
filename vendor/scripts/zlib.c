@@ -814,9 +814,45 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
  */
 
 enum {
-  INFLATE_FAST_MIN_INPUT = 6,
-  INFLATE_FAST_MIN_OUTPUT = 258,
+  // One 8-byte load per refill, and match copies that may write up to 15 bytes
+  // past the end of a 258-byte match.
+  INFLATE_FAST_MIN_INPUT = 8,
+  INFLATE_FAST_MIN_OUTPUT = 258 + 16,
+  // Refill keeps 56-63 bits buffered: enough for a length code, its extra bits,
+  // a distance code and its extra bits (48 bits at most).
+  INFLATE_BITS_MAX = 63,
+  INFLATE_BITS_REFILLED = 56,
 };
+
+// Fixed-size copies inside checked buffers; the analyzer's memcpy advice
+// (Annex K) does not apply, so the two calls are confined to these wrappers.
+#if defined(__GNUC__) || defined(__clang__)
+#define INFLATE_ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#define INFLATE_ALWAYS_INLINE static inline
+#endif
+
+INFLATE_ALWAYS_INLINE void inflate_memcpy(void *destination, const void *source,
+                                          size_t count) {
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memcpy(destination, source, count);
+}
+
+INFLATE_ALWAYS_INLINE void inflate_memset(void *destination, int value,
+                                          size_t count) {
+  // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+  memset(destination, value, count);
+}
+
+static inline uint64_t inflate_load_le64(const unsigned char *source) {
+  uint64_t value = 0;
+  inflate_memcpy(&value, source, sizeof(value));
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) &&                \
+    __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  value = __builtin_bswap64(value);
+#endif
+  return value;
+}
 
 static void inflate_fast(z_streamp strm, unsigned start);
 
@@ -995,6 +1031,36 @@ static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
     return 1;
   }
   from = out - copy->dist;
+  if (copy->dist >= 16) {
+    // Source and destination never overlap within one 16-byte chunk; the
+    // output slack guaranteed by INFLATE_FAST_MIN_OUTPUT absorbs the overshoot.
+    unsigned char FAR *stop = out + len;
+    do {
+      inflate_memcpy(out, from, 16);
+      out += 16;
+      from += 16;
+    } while (out < stop);
+    copy->out = stop;
+    copy->len = 0;
+    return 1;
+  }
+  if (copy->dist >= 8) {
+    unsigned char FAR *stop = out + len;
+    do {
+      inflate_memcpy(out, from, 8);
+      out += 8;
+      from += 8;
+    } while (out < stop);
+    copy->out = stop;
+    copy->len = 0;
+    return 1;
+  }
+  if (copy->dist == 1) {
+    inflate_memset(out, *from, len);
+    copy->out = out + len;
+    copy->len = 0;
+    return 1;
+  }
   do {
     *out++ = *from++;
     *out++ = *from++;
@@ -1026,7 +1092,7 @@ static void inflate_fast(z_streamp strm, unsigned start) {
   unsigned whave = 0;
   unsigned wnext = 0;
   unsigned char FAR *window = 0;
-  unsigned long hold = 0;
+  uint64_t hold = 0;
   unsigned bits = 0;
   code const FAR *lcode = 0;
   code const FAR *dcode = 0;
@@ -1059,12 +1125,13 @@ static void inflate_fast(z_streamp strm, unsigned start) {
   dmask = (1U << state->distbits) - 1;
 
   do {
-    if (bits < 15) {
-      hold += (unsigned long)(*in++) << bits;
-      bits += 8;
-      hold += (unsigned long)(*in++) << bits;
-      bits += 8;
-    }
+    // Refill so that at least 56 bits are buffered: one literal/length code
+    // (15) + extra bits (5) + distance code (15) + extra bits (13) needs 48.
+    // Bytes beyond the counted ones stay in `hold` as copies of the stream,
+    // so the next refill ORs identical bits over them.
+    hold |= inflate_load_le64(in) << bits;
+    in += (INFLATE_BITS_MAX - bits) >> 3U;
+    bits |= (unsigned)INFLATE_BITS_REFILLED;
     here = lcode + (hold & lmask);
   dolen:
     op = (unsigned)here->bits;
@@ -1082,21 +1149,11 @@ static void inflate_fast(z_streamp strm, unsigned start) {
       len = (unsigned)here->val;
       op &= 15U;
       if (op) {
-        if (bits < op) {
-          hold += (unsigned long)(*in++) << bits;
-          bits += 8;
-        }
         len += (unsigned)hold & ((1U << op) - 1);
         hold >>= op;
         bits -= op;
       }
       Tracevv((stderr, "inflate:         length %u\n", len));
-      if (bits < 15) {
-        hold += (unsigned long)(*in++) << bits;
-        bits += 8;
-        hold += (unsigned long)(*in++) << bits;
-        bits += 8;
-      }
       here = dcode + (hold & dmask);
     dodist:
       op = (unsigned)here->bits;
@@ -1106,14 +1163,6 @@ static void inflate_fast(z_streamp strm, unsigned start) {
       if (op & 16U) {
         dist = (unsigned)here->val;
         op &= 15U;
-        if (bits < op) {
-          hold += (unsigned long)(*in++) << bits;
-          bits += 8;
-          if (bits < op) {
-            hold += (unsigned long)(*in++) << bits;
-            bits += 8;
-          }
-        }
         dist += (unsigned)hold & ((1U << op) - 1);
 #ifdef INFLATE_STRICT
         if (dist > dmax) {
@@ -1159,10 +1208,11 @@ static void inflate_fast(z_streamp strm, unsigned start) {
     }
   } while (in < last && out < end);
 
+  // Hand back the whole bytes that were buffered but not consumed.
   len = bits >> 3U;
   in -= len;
   bits -= len << 3U;
-  hold &= (1U << bits) - 1;
+  hold &= ((uint64_t)1 << bits) - 1;
 
   strm->next_in = in;
   strm->next_out = out;
@@ -1172,7 +1222,7 @@ static void inflate_fast(z_streamp strm, unsigned start) {
   strm->avail_out =
       (unsigned)(out < end ? (INFLATE_FAST_MIN_OUTPUT - 1) + (end - out)
                            : (INFLATE_FAST_MIN_OUTPUT - 1) - (out - end));
-  state->hold = hold;
+  state->hold = (unsigned long)hold;
   state->bits = bits;
 }
 
@@ -1428,8 +1478,18 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
 #ifdef GUNZIP
+  // The gzip trailer CRC covers every inflated byte, so it uses libdeflate's
+  // runtime-dispatched carry-less-multiply kernel instead of the table CRC
+  // above (same polynomial and the same running-CRC convention as crc32()).
+  extern uint32_t libdeflate_crc32(uint32_t crc, const void *buffer,
+                                   size_t len);
+
+  static uLong inflate_crc32(uLong crc, const Bytef *buf, uInt len) {
+    return (uLong)libdeflate_crc32((uint32_t)crc, buf, len);
+  }
+
 #define UPDATE(check, buf, len)                                                \
-  (state->flags ? crc32(check, buf, len) : adler32(check, buf, len))
+  (state->flags ? inflate_crc32(check, buf, len) : adler32(check, buf, len))
 #else
 #define UPDATE(check, buf, len) adler32(check, buf, len)
 #endif

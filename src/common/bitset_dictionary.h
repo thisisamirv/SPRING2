@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <iomanip>
 #include <ios>
 #include <memory>
@@ -23,6 +24,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -83,9 +85,11 @@ public:
       return;
     }
     const auto result = bphf->lookup(key);
-    if (result.position < numkeys) {
-      prefetch_for_read(key_fingerprints.data() + result.position);
-      prefetch_for_read(empty_bin.data() + result.position);
+    if (result.position < numkeys &&
+        result.position < key_fingerprints.size() &&
+        result.position < empty_bin.size()) {
+      prefetch_for_read(&key_fingerprints.at(result.position));
+      prefetch_for_read(&empty_bin.at(result.position));
     }
   }
 
@@ -565,8 +569,14 @@ template <size_t bitset_size>
 void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                          uint16_t *read_lengths,
                          const dictionary_construction_settings &settings) {
-  const auto &[numdict, numreads, bpb, depleted_base_by_stream,
-               stream0_read_count, use_external_mphf, mphf_tmp_dir] = settings;
+  const int numdict = settings.numdict;
+  const uint32_t numreads = settings.numreads;
+  const int bpb = settings.bpb;
+  const std::span<const char, 2> depleted_base_by_stream =
+      settings.depleted_base_by_stream;
+  const uint32_t stream0_read_count = settings.stream0_read_count;
+  const bool use_external_mphf = settings.use_external_mphf;
+  const std::string &mphf_tmp_dir = settings.mphf_tmp_dir;
   auto format_seconds = [](const std::chrono::steady_clock::duration &value) {
     std::ostringstream stream;
     stream << std::fixed << std::setprecision(3)
@@ -585,7 +595,10 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
       read_lengths, static_cast<std::size_t>(numreads));
   generateindexmasks<bitset_size>(index_masks, dictionaries, bpb);
 
-  for (int dict_index = 0; dict_index < numdict; dict_index++) {
+  // The dictionaries are independent, and each one is dominated by a serial
+  // MPHF build, so they are built side by side. Plain threads are used because
+  // a nested parallel_for on a pool worker would spawn extra threads anyway.
+  const auto build_dictionary = [&](const int dict_index) -> void {
     bbhashdict &current_dict =
         spring::at(dictionaries, static_cast<std::size_t>(dict_index));
     std::vector<uint64_t> dictionary_keys(numreads, 0);
@@ -620,7 +633,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
       current_dict.key_fingerprints.clear();
       current_dict.startpos.assign(1, 0);
       current_dict.read_id.clear();
-      continue;
+      return;
     }
 
     SPRING_LOG_INFO(std::string("Dictionary ") +
@@ -685,6 +698,33 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
         current_dict, read_lengths, hash_values,
         {.dict_index = dict_index, .numreads = numreads});
     detail::restore_bucket_starts(current_dict);
+  };
+
+  if (numdict <= 1) {
+    for (int dict_index = 0; dict_index < numdict; dict_index++) {
+      build_dictionary(dict_index);
+    }
+  } else {
+    std::vector<std::exception_ptr> failures(static_cast<std::size_t>(numdict));
+    {
+      std::vector<std::jthread> builders;
+      builders.reserve(static_cast<std::size_t>(numdict));
+      for (int dict_index = 0; dict_index < numdict; dict_index++) {
+        builders.emplace_back([&, dict_index]() -> void {
+          try {
+            build_dictionary(dict_index);
+          } catch (...) {
+            failures.at(static_cast<std::size_t>(dict_index)) =
+                std::current_exception();
+          }
+        });
+      }
+    }
+    for (const std::exception_ptr &failure : failures) {
+      if (failure) {
+        std::rethrow_exception(failure);
+      }
+    }
   }
 
   SPRING_LOG_INFO("  Dictionary finalization done.");

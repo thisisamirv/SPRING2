@@ -80,18 +80,80 @@ auto bgzf_eof_block() -> std::string {
   return block;
 }
 
+namespace {
+
+// libdeflate levels run 0-12.
+constexpr int kMaxCompressorLevel = 12;
+
+struct compressor_free_list {
+  std::mutex mutex;
+  std::array<std::vector<libdeflate_compressor *>, kMaxCompressorLevel + 1>
+      idle_by_level;
+  compressor_free_list() = default;
+  compressor_free_list(const compressor_free_list &) = delete;
+  auto operator=(const compressor_free_list &)
+      -> compressor_free_list & = delete;
+  compressor_free_list(compressor_free_list &&) = delete;
+  auto operator=(compressor_free_list &&) -> compressor_free_list & = delete;
+  ~compressor_free_list() {
+    for (const std::vector<libdeflate_compressor *> &idle : idle_by_level) {
+      for (libdeflate_compressor *compressor : idle) {
+        libdeflate_free_compressor(compressor);
+      }
+    }
+  }
+};
+
+auto free_list() -> compressor_free_list & {
+  static compressor_free_list list;
+  return list;
+}
+
+} // namespace
+
+CompressorLease::CompressorLease(const int level) : level_(level) {
+  ensure_libdeflate_cpu_dispatch_ready();
+  if (level < 0 || level > kMaxCompressorLevel) {
+    throw std::runtime_error("Failed to allocate libdeflate compressor");
+  }
+  {
+    compressor_free_list &list = free_list();
+    const std::scoped_lock lock(list.mutex);
+    std::vector<libdeflate_compressor *> &idle =
+        list.idle_by_level.at(static_cast<size_t>(level));
+    if (!idle.empty()) {
+      compressor_ = idle.back();
+      idle.pop_back();
+      return;
+    }
+  }
+  compressor_ = libdeflate_alloc_compressor(level);
+  if (compressor_ == nullptr) {
+    throw std::runtime_error("Failed to allocate libdeflate compressor");
+  }
+}
+
+CompressorLease::~CompressorLease() {
+  if (compressor_ == nullptr) {
+    return;
+  }
+  compressor_free_list &list = free_list();
+  const std::scoped_lock lock(list.mutex);
+  try {
+    list.idle_by_level.at(static_cast<size_t>(level_)).push_back(compressor_);
+  } catch (...) {
+    libdeflate_free_compressor(compressor_);
+  }
+}
+
 auto bgzf_compress_buffer(const std::string &buffer, int level)
     -> std::vector<std::string> {
   if (buffer.empty()) {
     return {};
   }
 
-  ensure_libdeflate_cpu_dispatch_ready();
-  libdeflate_compressor *compressor = libdeflate_alloc_compressor(level);
-  if (compressor == nullptr) {
-    throw std::runtime_error("Failed to allocate libdeflate compressor");
-  }
-
+  const CompressorLease lease(level);
+  libdeflate_compressor *compressor = lease.get();
   std::vector<std::string> blocks;
   const std::span<const char> input(buffer.data(), buffer.size());
   std::size_t offset = 0;
@@ -113,7 +175,6 @@ auto bgzf_compress_buffer(const std::string &buffer, int level)
         break;
       }
       if (to_compress <= 1) {
-        libdeflate_free_compressor(compressor);
         throw std::runtime_error("BGZF block compression failed");
       }
       to_compress /= 2;
@@ -122,7 +183,6 @@ auto bgzf_compress_buffer(const std::string &buffer, int level)
     const size_t block_size =
         kBgzfGzipHeaderWithExtra + compressed_size + kBgzfGzipTrailer;
     if (block_size > kBgzfMaxBlockSize) {
-      libdeflate_free_compressor(compressor);
       throw std::runtime_error("BGZF block exceeds 64 KiB limit");
     }
 
@@ -148,7 +208,6 @@ auto bgzf_compress_buffer(const std::string &buffer, int level)
     offset += to_compress;
   }
 
-  libdeflate_free_compressor(compressor);
   return blocks;
 }
 

@@ -824,24 +824,54 @@ private:
   template <typename RandomAccessIterator>
   void map_sequential(RandomAccessIterator hashes, uint64_t num_keys,
                       std::vector<pairs_t> &pairs_blocks) const {
-    pairs_t pairs(num_keys);
-    RandomAccessIterator begin = hashes;
-    for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
-      const uint64_t hash = *begin;
-      const auto bucket_id = m_bucketer.bucket(hash);
-      pairs.at(i) = {
-          .bucket_id = static_cast<bucket_id_type>(bucket_id),
-          .payload = hash,
-      };
+    // Counting sort by bucket id (descending, the historical in-memory bucket
+    // order; disk-backed pilot merging requires the default ascending order),
+    // then each bucket's few payloads are sorted ascending. This is the same
+    // order a full comparison sort of (bucket, payload) pairs produces, in
+    // linear time.
+    const uint64_t num_buckets = m_bucketer.num_buckets();
+    std::vector<uint64_t> bucket_start(num_buckets, 0);
+    {
+      RandomAccessIterator begin = hashes;
+      for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
+        ++bucket_start.at(m_bucketer.bucket(*begin));
+      }
     }
-    // Keep the historical in-memory bucket order; disk-backed pilot merging
-    // requires the default ascending bucket order.
-    std::ranges::sort(pairs, [](const bucket_payload_pair &left,
-                                const bucket_payload_pair &right) {
-      return left.bucket_id > right.bucket_id ||
-             (left.bucket_id == right.bucket_id &&
-              left.payload < right.payload);
-    });
+    uint64_t running = 0;
+    for (uint64_t bucket = num_buckets; bucket-- > 0;) {
+      const uint64_t size = bucket_start.at(bucket);
+      bucket_start.at(bucket) = running;
+      running += size;
+    }
+
+    pairs_t pairs(num_keys);
+    {
+      RandomAccessIterator begin = hashes;
+      for (uint64_t i = 0; i != num_keys; ++i, ++begin) {
+        const uint64_t hash = *begin;
+        const auto bucket_id = m_bucketer.bucket(hash);
+        pairs.at(bucket_start.at(bucket_id)++) = {
+            .bucket_id = static_cast<bucket_id_type>(bucket_id),
+            .payload = hash,
+        };
+      }
+    }
+    for (uint64_t first = 0; first < num_keys;) {
+      uint64_t last = first + 1;
+      while (last < num_keys &&
+             pairs.at(last).bucket_id == pairs.at(first).bucket_id) {
+        ++last;
+      }
+      if (last - first > 1) {
+        std::sort(std::next(pairs.begin(), static_cast<std::ptrdiff_t>(first)),
+                  std::next(pairs.begin(), static_cast<std::ptrdiff_t>(last)),
+                  [](const bucket_payload_pair &left,
+                     const bucket_payload_pair &right) {
+                    return left.payload < right.payload;
+                  });
+      }
+      first = last;
+    }
     pairs_blocks.resize(1);
     pairs_blocks.front().swap(pairs);
   }

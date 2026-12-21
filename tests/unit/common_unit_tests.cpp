@@ -223,6 +223,36 @@ TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
   }
 }
 
+TEST_CASE("zlib inflate handles matches at every distance class") {
+  // Periodic data forces matches at distance == period, covering the
+  // single-byte fill, the short-distance byte loop, and the 8/16-byte copies.
+  constexpr std::array<std::size_t, 16> kPeriods = {
+      1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 100, 300, 4096, 32000,
+  };
+  constexpr std::size_t kPatternBytes = 300000;
+  uint32_t state = kInitialRandomState;
+  for (const std::size_t period : kPeriods) {
+    INFO("period ", period);
+    std::string pattern(period, '\0');
+    for (char &value : pattern) {
+      state = (state * kRandomMultiplier) + kRandomIncrement;
+      value = static_cast<char>(state >> 24U);
+    }
+    std::string input;
+    input.reserve(kPatternBytes);
+    while (input.size() < kPatternBytes) {
+      input += pattern;
+      // A few literals between repeats so block boundaries vary.
+      state = (state * kRandomMultiplier) + kRandomIncrement;
+      input.push_back(static_cast<char>(state >> 24U));
+    }
+    for (const int level : {1, 6, 9}) {
+      const std::string gzip = gzip_compress_string(input, level);
+      CHECK(decompress_gzip_member(gzip, input.size()) == input);
+    }
+  }
+}
+
 TEST_CASE("zlib gzip input handles concatenated members") {
   const auto dir = make_test_directory("gzip-input");
   std::filesystem::create_directories(dir);
@@ -429,6 +459,117 @@ TEST_CASE("multi-block BSC compression round-trips in block order") {
       "multi-block", decoded.data(), static_cast<uint32_t>(string_count),
       decoded_lengths.data());
   CHECK(decoded == strings);
+}
+
+TEST_CASE("libdeflate_crc32 short inputs match zlib crc32 and chaining") {
+  constexpr uint32_t kLcgSeed = 0x9e3779b9U;
+  constexpr uint32_t kLcgMultiplier = 1664525U;
+  constexpr uint32_t kLcgIncrement = 1013904223U;
+  constexpr std::array<uint32_t, 3> kInitialCrcs = {0U, 1U, 0xdeadbeefU};
+  std::array<unsigned char, 64> data{};
+  uint32_t state = kLcgSeed;
+  for (unsigned char &value : data) {
+    state = (state * kLcgMultiplier) + kLcgIncrement;
+    value = static_cast<unsigned char>(state >> 24U);
+  }
+  const std::span<const unsigned char> bytes(data);
+  for (size_t length = 0; length <= bytes.size(); ++length) {
+    for (const uint32_t initial : kInitialCrcs) {
+      const auto expected = static_cast<uint32_t>(
+          crc32(initial, bytes.data(), static_cast<uInt>(length)));
+      CHECK(libdeflate_crc32(initial, bytes.data(), length) == expected);
+    }
+    // Splitting at any point must give the same CRC as one call.
+    const uint32_t whole = libdeflate_crc32(0, bytes.data(), length);
+    for (size_t split = 0; split <= length; split += 3) {
+      const uint32_t first = libdeflate_crc32(0, bytes.data(), split);
+      CHECK(libdeflate_crc32(first, bytes.subspan(split).data(),
+                             length - split) == whole);
+    }
+  }
+}
+
+TEST_CASE("libsais sampled inverse BWT handles every block count") {
+  constexpr int32_t kRate = 64;
+  constexpr uint32_t kSeed = 4242U;
+  constexpr uint32_t kMultiplier = 1664525U;
+  constexpr uint32_t kIncrement = 1013904223U;
+  uint32_t state = kSeed;
+  // Block counts straddle the 8- and 16-way kernels and their remainders.
+  for (int32_t blocks = 1; blocks <= 40; ++blocks) {
+    for (const int32_t tail : {1, 2, 3, 31, 32, 33, 63, 64}) {
+      const int32_t length = (kRate * (blocks - 1)) + tail;
+      INFO("blocks ", blocks, " length ", length);
+      std::vector<uint8_t> input(static_cast<size_t>(length));
+      for (uint8_t &value : input) {
+        state = (state * kMultiplier) + kIncrement;
+        value = static_cast<uint8_t>((state >> 24U) & 7U);
+      }
+      std::vector<uint8_t> transformed(input.size());
+      std::vector<int32_t> workspace(input.size() + 1);
+      std::vector<int32_t> samples(static_cast<size_t>(blocks) + 2);
+      REQUIRE(libsais_bwt_aux(input.data(), transformed.data(),
+                              workspace.data(), length, kRate,
+                              samples.data()) == 0);
+      std::vector<uint8_t> restored(transformed);
+      REQUIRE(libsais_unbwt_aux(restored.data(), restored.data(),
+                                workspace.data(), length, kRate,
+                                samples.data()) == 0);
+      CHECK(restored == input);
+    }
+  }
+}
+
+TEST_CASE("libbsc sub-block coding is identical with and without a runner") {
+  constexpr size_t kBytes = static_cast<size_t>(3) << 20U; // 4+ QLFC sub-blocks
+  constexpr uint32_t kSeed = 99U;
+  constexpr uint32_t kMultiplier = 1664525U;
+  constexpr uint32_t kIncrement = 1013904223U;
+  constexpr size_t kPeriod = 7000;
+  std::vector<unsigned char> input(kBytes);
+  uint32_t state = kSeed;
+  for (size_t i = 0; i < kBytes; ++i) {
+    state = (state * kMultiplier) + kIncrement;
+    // Mix noisy and repetitive stretches so some sub-blocks barely compress.
+    input.at(i) = static_cast<unsigned char>(
+        (i % kPeriod) < (kPeriod / 2) ? (state >> 24U) : (i >> 3U));
+  }
+
+  static_cast<void>(bsc_compress_bytes(std::vector<char>{'x'})); // init libbsc
+  const bsc_parallel_for_fn original = bsc_get_parallel_for();
+  const auto threaded_runner = [](int count, bsc_task_fn task,
+                                  void *context) -> void {
+    std::vector<std::jthread> workers;
+    workers.reserve(static_cast<size_t>(count));
+    for (int index = 0; index < count; ++index) {
+      workers.emplace_back([=] { task(context, index); });
+    }
+  };
+
+  const auto compress_with = [&](bsc_parallel_for_fn runner) {
+    bsc_set_parallel_for(runner);
+    std::vector<unsigned char> output(kBytes + LIBBSC_HEADER_SIZE);
+    const int size = ::bsc_compress(input.data(), output.data(),
+                                    static_cast<int>(kBytes), 0, 0);
+    REQUIRE(size > 0);
+    output.resize(static_cast<size_t>(size));
+    return output;
+  };
+  const std::vector<unsigned char> serial = compress_with(nullptr);
+  const std::vector<unsigned char> threaded = compress_with(threaded_runner);
+  CHECK(serial == threaded);
+
+  for (const bsc_parallel_for_fn runner :
+       {bsc_parallel_for_fn{nullptr}, bsc_parallel_for_fn{threaded_runner}}) {
+    bsc_set_parallel_for(runner);
+    std::vector<unsigned char> block(serial);
+    block.resize(std::max(block.size(), kBytes));
+    REQUIRE(::bsc_decompress(block.data(), static_cast<int>(serial.size()),
+                             block.data(), static_cast<int>(kBytes)) >= 0);
+    block.resize(kBytes);
+    CHECK(block == input);
+  }
+  bsc_set_parallel_for(original);
 }
 
 TEST_CASE("libbsc rejects unused LZP compression settings") {

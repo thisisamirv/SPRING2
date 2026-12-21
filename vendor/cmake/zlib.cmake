@@ -80,6 +80,12 @@ set_target_properties(
     PROPERTIES POSITION_INDEPENDENT_CODE ON
 )
 
+# The gzip trailer CRC uses libdeflate_crc32 (libdeflate is added first).
+target_link_libraries(
+    spring_cloudflare_zlib
+    PRIVATE libdeflate::libdeflate_static
+)
+
 # MSVC ARM64 defines __aarch64__ (since VS 2019), which activates ARM64-specific
 # CRC code in zlib.c that uses <arm_acle.h> intrinsics. Undefine __aarch64__
 # to retain the generic C fallback for this toolchain.

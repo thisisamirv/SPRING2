@@ -52,6 +52,17 @@ extern "C" {
 
 int bsc_init(void);
 
+/* Optional task runner used to code the independent QLFC sub-blocks of one
+   block concurrently. The library itself creates no threads: the runner must
+   invoke task(context, i) exactly once for every i in [0, count), in any order
+   and from any threads, and return only after all of them finished. Tasks
+   never throw. A null runner (the default) keeps everything serial. The
+   compressed bytes do not depend on the runner. */
+typedef void (*bsc_task_fn)(void *context, int index);
+typedef void (*bsc_parallel_for_fn)(int count, bsc_task_fn task, void *context);
+void bsc_set_parallel_for(bsc_parallel_for_fn runner);
+bsc_parallel_for_fn bsc_get_parallel_for(void);
+
 /* Compression supports LZP disabled (0, 0) or hash size 16/minimum length 128.
    Decompression retains support for legacy LZP parameters. */
 int bsc_compress(const unsigned char *input, unsigned char *output, int length,

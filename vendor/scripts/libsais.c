@@ -182,7 +182,7 @@ static inline sa_sint_t libsais_sa_marker(int condition, unsigned shift) {
 
 enum {
   SAINT_BIT = 32,
-  UNBWT_FASTBITS = 17,
+  UNBWT_FASTBITS = 19,
   LIBSAIS_LOCAL_BUFFER_SIZE = 2000,
   LIBSAIS_RECURSION_BUCKET_FACTOR = 8192,
   LIBSAIS_CACHE_LINE_SIZE = 64,
@@ -6607,6 +6607,102 @@ typedef struct {
   fast_uint_t remainder;
 } LIBSAIS_UNBWT_DECODE_RANGE;
 
+enum { UNBWT_MAX_CHAINS = 16 };
+
+#if defined(__GNUC__) || defined(__clang__)
+#define LIBSAIS_FORCE_INLINE static inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define LIBSAIS_FORCE_INLINE static __forceinline
+#else
+#define LIBSAIS_FORCE_INLINE static inline
+#endif
+
+/*
+ * Decodes `chains` interleaved blocks at once. Every chain step is a
+ * dependent chain of cache misses, so the more independent chains are in
+ * flight the better the misses overlap; a block count between 9 and 16 used
+ * to be split into an 8-way pass followed by a narrower one. `chains` is a
+ * compile-time constant at every call site, so the inner loop fully unrolls.
+ */
+LIBSAIS_FORCE_INLINE void
+libsais_unbwt_decode_chains(uint8_t *RESTRICT output_bytes,
+                            const LIBSAIS_UNBWT_DECODE_PARAMS *params,
+                            fast_uint_t *RESTRICT chain_state,
+                            const fast_uint_t chains, fast_uint_t pair_count) {
+  const sa_uint_t *RESTRICT permutation = params->permutation;
+  const sa_uint_t *RESTRICT bucket2 = params->bucket2;
+  const uint16_t *RESTRICT fastbits = params->fastbits;
+  const fast_uint_t shift = params->shift;
+  const fast_uint_t block_stride = params->block_stride;
+
+  fast_uint_t position[UNBWT_MAX_CHAINS];
+  uint16_t *RESTRICT out_chain[UNBWT_MAX_CHAINS];
+  fast_uint_t chain = 0;
+  fast_uint_t pair_index = 0;
+
+  for (chain = 0; chain < chains; ++chain) {
+    position[chain] = chain_state[chain];
+    out_chain[chain] =
+        (uint16_t *)(void *)(output_bytes + (chain * block_stride));
+  }
+
+  for (pair_index = 0; pair_index != pair_count; ++pair_index) {
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC unroll 16
+#endif
+    for (chain = 0; chain < chains; ++chain) {
+      fast_uint_t chain_position = position[chain];
+      uint16_t symbol_pair = fastbits[chain_position >> shift];
+      if (bucket2[symbol_pair] <= chain_position) {
+        do {
+          symbol_pair++;
+        } while (bucket2[symbol_pair] <= chain_position);
+      }
+      position[chain] = permutation[chain_position];
+      out_chain[chain][pair_index] = libsais_bswap16(symbol_pair);
+    }
+  }
+
+  for (chain = 0; chain < chains; ++chain) {
+    chain_state[chain] = position[chain];
+  }
+}
+
+#define LIBSAIS_UNBWT_DECODE_CASE(count)                                       \
+  case count:                                                                  \
+    libsais_unbwt_decode_chains(output_bytes, params, chain_state, count,      \
+                                pair_count);                                   \
+    break
+
+static void libsais_unbwt_decode_many(uint8_t *RESTRICT output_bytes,
+                                      const LIBSAIS_UNBWT_DECODE_PARAMS *params,
+                                      fast_uint_t *RESTRICT chain_state,
+                                      const fast_uint_t chains,
+                                      fast_uint_t pair_count) {
+  switch (chains) {
+    LIBSAIS_UNBWT_DECODE_CASE(1);
+    LIBSAIS_UNBWT_DECODE_CASE(2);
+    LIBSAIS_UNBWT_DECODE_CASE(3);
+    LIBSAIS_UNBWT_DECODE_CASE(4);
+    LIBSAIS_UNBWT_DECODE_CASE(5);
+    LIBSAIS_UNBWT_DECODE_CASE(6);
+    LIBSAIS_UNBWT_DECODE_CASE(7);
+    LIBSAIS_UNBWT_DECODE_CASE(8);
+    LIBSAIS_UNBWT_DECODE_CASE(9);
+    LIBSAIS_UNBWT_DECODE_CASE(10);
+    LIBSAIS_UNBWT_DECODE_CASE(11);
+    LIBSAIS_UNBWT_DECODE_CASE(12);
+    LIBSAIS_UNBWT_DECODE_CASE(13);
+    LIBSAIS_UNBWT_DECODE_CASE(14);
+    LIBSAIS_UNBWT_DECODE_CASE(15);
+    LIBSAIS_UNBWT_DECODE_CASE(16);
+  default:
+    break;
+  }
+}
+
+#undef LIBSAIS_UNBWT_DECODE_CASE
+
 static void libsais_unbwt_decode(uint8_t *RESTRICT output,
                                  const sa_uint_t *RESTRICT permutation,
                                  const LIBSAIS_UNBWT_DECODE_RANGE *range) {
@@ -6626,23 +6722,32 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
       permutation, bucket2, fastbits, shift, (fast_uint_t)sample_rate,
   };
   fast_uint_t offset = 0;
+  fast_uint_t chain_state[UNBWT_MAX_CHAINS];
+  fast_sint_t chain = 0;
 
-  while (blocks > 8) {
-    fast_uint_t i0 = samples[0];
-    fast_uint_t i1 = samples[1];
-    fast_uint_t i2 = samples[2];
-    fast_uint_t i3 = samples[3];
-    fast_uint_t i4 = samples[4];
-    fast_uint_t i5 = samples[5];
-    fast_uint_t i6 = samples[6];
-    fast_uint_t i7 = samples[7];
-    libsais_unbwt_decode_8(output + offset, &params, &i0, &i1, &i2, &i3, &i4,
-                           &i5, &i6, &i7, (fast_uint_t)sample_rate >> 1U);
-    samples += 8;
-    blocks -= 8;
-    offset += 8 * (fast_uint_t)sample_rate;
+  while (blocks > UNBWT_MAX_CHAINS) {
+    for (chain = 0; chain < UNBWT_MAX_CHAINS; ++chain) {
+      chain_state[chain] = samples[chain];
+    }
+    libsais_unbwt_decode_many(output + offset, &params, chain_state,
+                              UNBWT_MAX_CHAINS, (fast_uint_t)sample_rate >> 1U);
+    samples += UNBWT_MAX_CHAINS;
+    blocks -= UNBWT_MAX_CHAINS;
+    offset += UNBWT_MAX_CHAINS * (fast_uint_t)sample_rate;
   }
 
+  if (blocks > 8) {
+    for (chain = 0; chain < blocks; ++chain) {
+      chain_state[chain] = samples[chain];
+    }
+    libsais_unbwt_decode_many(output + offset, &params, chain_state,
+                              (fast_uint_t)blocks, remainder >> 1U);
+    libsais_unbwt_decode_many(output + offset + (2 * (remainder >> 1U)),
+                              &params, chain_state, (fast_uint_t)blocks - 1U,
+                              ((fast_uint_t)sample_rate >> 1U) -
+                                  (remainder >> 1U));
+    return;
+  }
   if (blocks == 1) {
     fast_uint_t i0 = samples[0];
     libsais_unbwt_decode_1(output + offset, &params, &i0, remainder >> 1U);

@@ -30,6 +30,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -360,16 +361,6 @@ constexpr int kIlluminaBin37 = 32 + 5;
 constexpr int kIlluminaBin39 = 32 + 4 + 2 + 1;
 constexpr std::size_t kQualityTableSize = 256;
 
-void ensure_libbsc_ready() {
-  static std::once_flag init_once;
-  std::call_once(init_once, [] {
-    const int init_result = bsc_init();
-    if (init_result != LIBBSC_NO_ERROR) {
-      throw std::runtime_error("Failed to initialize libbsc.");
-    }
-  });
-}
-
 // Callers already running on a pool worker are inside an outer parallel loop;
 // keep their block compression serial instead of oversubscribing the cores.
 auto bsc_block_worker_count(const size_t block_count) -> int {
@@ -377,6 +368,29 @@ auto bsc_block_worker_count(const size_t block_count) -> int {
     return 1;
   }
   return std::max(1, ScopedParallelThreadBudget::current());
+}
+
+// Runs libbsc's independent QLFC sub-blocks on the shared pool. A single large
+// block compressed from the main thread (e.g. the packed sequence stream) is
+// otherwise one serial job while the other cores idle; inside an outer
+// parallel loop the sub-blocks stay serial.
+void bsc_parallel_runner(const int count, const bsc_task_fn task,
+                         void *context) {
+  parallel_for(
+      0, count, bsc_block_worker_count(static_cast<size_t>(count)),
+      [&](int64_t index) -> void { task(context, static_cast<int>(index)); },
+      1);
+}
+
+void ensure_libbsc_ready() {
+  static std::once_flag init_once;
+  std::call_once(init_once, [] {
+    const int init_result = bsc_init();
+    if (init_result != LIBBSC_NO_ERROR) {
+      throw std::runtime_error("Failed to initialize libbsc.");
+    }
+    bsc_set_parallel_for(&bsc_parallel_runner);
+  });
 }
 
 template <typename T>
@@ -766,22 +780,22 @@ auto gzip_compress_string(const std::string &input, int level) -> std::string {
                    "start: input_bytes=" +
                    std::to_string(input.size()) +
                    ", level=" + std::to_string(level));
-  ensure_libdeflate_cpu_dispatch_ready();
-  libdeflate_compressor *compressor = libdeflate_alloc_compressor(level);
-  if (compressor == nullptr) {
+  std::optional<CompressorLease> lease;
+  try {
+    lease.emplace(level);
+  } catch (const std::runtime_error &) {
     SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "
                      "alloc failure: input_bytes=" +
                      std::to_string(input.size()) +
                      ", level=" + std::to_string(level));
     throw std::runtime_error("Failed allocating libdeflate gzip compressor.");
   }
+  libdeflate_compressor *compressor = lease->get();
 
   std::string output;
   output.resize(libdeflate_gzip_compress_bound(input.size()));
   const size_t compressed_size = libdeflate_gzip_compress(
       compressor, input.data(), input.size(), output.data(), output.size());
-
-  libdeflate_free_compressor(compressor);
 
   if (compressed_size == 0) {
     SPRING_LOG_DEBUG("block_id=io-utils:gzip-compress, gzip_compress_string "

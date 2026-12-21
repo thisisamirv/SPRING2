@@ -38,6 +38,7 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -54,7 +55,7 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #include <string>
 #include <type_traits>
 #include <utility>
-
+#include <vector>
 #ifdef LIBBSC_x86_64
 #include <immintrin.h>
 #elif defined(LIBBSC_AArch64)
@@ -833,6 +834,28 @@ auto sampling_stride(int length) -> int {
   return static_cast<int>((bits >> 1U) + 1U);
 }
 
+auto parallel_for_slot() -> std::atomic<bsc_parallel_for_fn> & {
+  static std::atomic<bsc_parallel_for_fn> slot{nullptr};
+  return slot;
+}
+
+// Runs fn(0..count-1), through the installed runner when there is one.
+template <typename Fn> void run_indexed(const int count, Fn &fn) {
+  const bsc_parallel_for_fn runner = parallel_for_slot().load();
+  if (runner == nullptr || count < 2) {
+    for (int index = 0; index < count; ++index) {
+      fn(index);
+    }
+    return;
+  }
+  runner(
+      count,
+      [](void *context, int index) -> void {
+        (*static_cast<Fn *>(context))(index);
+      },
+      &fn);
+}
+
 auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
                     int *sample_indexes) -> int {
   if ((data == nullptr) || (length < 1)) {
@@ -1025,6 +1048,26 @@ auto bsc_coder_compress_serial(const unsigned char *input,
                          compressedSize.data());
 
   *output = static_cast<unsigned char>(nBlocks);
+
+  // With a parallel runner every block is first encoded against a limit of its
+  // own input size. The sequential loop below applies the real limit, which
+  // only shrinks near the end of the buffer; blocks whose limit differs are
+  // encoded again exactly as before, so the output never depends on the runner.
+  const bool useStaged = parallel_for_slot().load() != nullptr;
+  std::array<std::vector<unsigned char>, ALPHABET_SIZE> staged;
+  std::array<int, ALPHABET_SIZE> stagedResult{};
+  if (useStaged) {
+    auto encodeBlock = [&](int blockId) -> void {
+      const auto slot = static_cast<std::size_t>(blockId);
+      const int blockSize = compressedSize.at(slot);
+      staged.at(slot).resize(static_cast<std::size_t>(blockSize));
+      stagedResult.at(slot) = bsc_qlfc_static_encode_block(
+          std::next(input, compressedStart.at(slot)), staged.at(slot).data(),
+          blockSize, blockSize);
+    };
+    run_indexed(nBlocks, encodeBlock);
+  }
+
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
     int const inputStart =
         compressedStart.at(static_cast<std::size_t>(blockId));
@@ -1032,9 +1075,19 @@ auto bsc_coder_compress_serial(const unsigned char *input,
     int outputSize = inputSize;
     outputSize = std::min(outputSize, length - outputPtr);
 
-    int result = bsc_qlfc_static_encode_block(std::next(input, inputStart),
-                                              std::next(output, outputPtr),
-                                              inputSize, outputSize);
+    int result = 0;
+    if (useStaged && outputSize == inputSize) {
+      const auto slot = static_cast<std::size_t>(blockId);
+      result = stagedResult.at(slot);
+      if (result >= LIBBSC_NO_ERROR) {
+        std::memcpy(std::next(output, outputPtr), staged.at(slot).data(),
+                    static_cast<std::size_t>(result));
+      }
+    } else {
+      result = bsc_qlfc_static_encode_block(std::next(input, inputStart),
+                                            std::next(output, outputPtr),
+                                            inputSize, outputSize);
+    }
     if (result < LIBBSC_NO_ERROR) {
       if (outputPtr + inputSize >= length) {
         return LIBBSC_NOT_COMPRESSIBLE;
@@ -1100,56 +1153,60 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
   std::array<int, ALPHABET_SIZE> decompressionResult{};
 
   {
+    // Block offsets come from prefix sums of the (already validated) size
+    // table; the blocks themselves are independent and can run concurrently.
+    struct block_job {
+      std::size_t inputPtr;
+      int inputSize;
+      std::size_t outputPtr;
+      int outputSize;
+    };
+    std::array<block_job, ALPHABET_SIZE> jobs{};
+    std::size_t inputPtr = 1U + (8U * static_cast<std::size_t>(nBlocks));
+    std::size_t outputPtr = 0;
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      std::size_t inputPtr = 0;
-      int inputSize = 0;
-      std::size_t outputPtr = 0;
-      int outputSize = 0;
-
-      inputPtr += 1U + (8U * static_cast<std::size_t>(nBlocks));
-
-      for (int p = 0; p < blockId; ++p) {
-        const std::size_t table_offset =
-            1U + (8U * static_cast<std::size_t>(p));
-        std::memcpy(
-            &inputSize,
-            std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
-            sizeof(int));
-        std::memcpy(&outputSize,
-                    std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
-                    sizeof(int));
-
-        inputPtr += static_cast<std::size_t>(inputSize);
-        outputPtr += static_cast<std::size_t>(outputSize);
-      }
-
       const std::size_t table_offset =
           1U + (8U * static_cast<std::size_t>(blockId));
+      block_job &job = jobs.at(static_cast<std::size_t>(blockId));
       std::memcpy(
-          &inputSize,
+          &job.inputSize,
           std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
           sizeof(int));
-      std::memcpy(&outputSize,
+      std::memcpy(&job.outputSize,
                   std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
                   sizeof(int));
+      job.inputPtr = inputPtr;
+      job.outputPtr = outputPtr;
+      inputPtr += static_cast<std::size_t>(job.inputSize);
+      outputPtr += static_cast<std::size_t>(job.outputSize);
+    }
 
-      if (inputSize != outputSize) {
-        decompressionResult.at(static_cast<std::size_t>(blockId)) =
-            bsc_qlfc_static_decode_block(
-                std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
-                inputSize,
-                std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
-                outputSize);
-        if (decompressionResult.at(static_cast<std::size_t>(blockId)) >= 0 &&
-            decompressionResult.at(static_cast<std::size_t>(blockId)) !=
-                outputSize) {
-          return LIBBSC_DATA_CORRUPT;
-        }
+    auto decodeBlock = [&](int blockId) -> void {
+      const auto slot = static_cast<std::size_t>(blockId);
+      const block_job &job = jobs.at(slot);
+      if (job.inputSize != job.outputSize) {
+        decompressionResult.at(slot) = bsc_qlfc_static_decode_block(
+            std::next(input, static_cast<std::ptrdiff_t>(job.inputPtr)),
+            job.inputSize,
+            std::next(output, static_cast<std::ptrdiff_t>(job.outputPtr)),
+            job.outputSize);
       } else {
-        decompressionResult.at(static_cast<std::size_t>(blockId)) = inputSize;
-        std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(outputPtr)),
-                    std::next(input, static_cast<std::ptrdiff_t>(inputPtr)),
-                    static_cast<std::size_t>(inputSize));
+        decompressionResult.at(slot) = job.inputSize;
+        std::memcpy(
+            std::next(output, static_cast<std::ptrdiff_t>(job.outputPtr)),
+            std::next(input, static_cast<std::ptrdiff_t>(job.inputPtr)),
+            static_cast<std::size_t>(job.inputSize));
+      }
+    };
+    run_indexed(nBlocks, decodeBlock);
+
+    for (int blockId = 0; blockId < nBlocks; ++blockId) {
+      const auto slot = static_cast<std::size_t>(blockId);
+      const block_job &job = jobs.at(slot);
+      if (job.inputSize != job.outputSize &&
+          decompressionResult.at(slot) >= 0 &&
+          decompressionResult.at(slot) != job.outputSize) {
+        return LIBBSC_DATA_CORRUPT;
       }
     }
   }
@@ -1201,6 +1258,14 @@ auto verify_data_checksum(const unsigned char *data, int size,
 } // namespace
 
 auto bsc_init() -> int { return bsc_qlfc_init_static_model(); }
+
+void bsc_set_parallel_for(bsc_parallel_for_fn runner) {
+  parallel_for_slot().store(runner);
+}
+
+auto bsc_get_parallel_for() -> bsc_parallel_for_fn {
+  return parallel_for_slot().load();
+}
 
 auto bsc_store(const unsigned char *input, unsigned char *output, int length)
     -> int {
