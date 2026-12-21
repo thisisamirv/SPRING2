@@ -29,7 +29,7 @@ void run_spring(const std::vector<std::string> &args);
 // Returns the process exit code (0 on success). Does not REQUIRE success.
 auto run_spring_exit_code(const std::vector<std::string> &args) -> int;
 auto run_preview_capture(const std::string &archive_path) -> std::string;
-auto normalize_text(std::string text) -> std::string;
+auto normalize_text(const std::string &text) -> std::string;
 
 struct CapturedRun {
   int status = 0;

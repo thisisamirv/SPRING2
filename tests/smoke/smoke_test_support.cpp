@@ -564,14 +564,14 @@ auto read_file_binary(const fs::path &path) -> std::string {
           std::istreambuf_iterator<char>()};
 }
 
-auto normalize_text_impl(std::string text) -> std::string {
+auto normalize_text_impl(const std::string &text) -> std::string {
   std::string normalized;
   normalized.reserve(text.size());
   for (std::size_t i = 0; i < text.size(); ++i) {
-    if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') {
+    if (text.at(i) == '\r' && i + 1 < text.size() && text.at(i + 1) == '\n') {
       continue;
     }
-    normalized.push_back(text[i]);
+    normalized.push_back(text.at(i));
   }
   return normalized;
 }
@@ -677,8 +677,8 @@ auto sanitize_name(std::string name) -> std::string {
 
 } // namespace
 
-auto normalize_text(std::string text) -> std::string {
-  return normalize_text_impl(std::move(text));
+auto normalize_text(const std::string &text) -> std::string {
+  return normalize_text_impl(text);
 }
 
 SmokeWorkspace::SmokeWorkspace(const std::string &name) {

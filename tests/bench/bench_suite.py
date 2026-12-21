@@ -228,7 +228,8 @@ def run_benchmark(
     if label == LABEL_MEMORY:
         memory_budget = os.environ.get("SPRING_MEMORY_PATH_MEMORY_GB", "1024")
     elif label == LABEL_DISK:
-        memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB", "0.00001")
+        # Disk-backed PTHash still needs a few MB for its bitmap and cache.
+        memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB", "0.01")
     else:
         memory_budget = None
 

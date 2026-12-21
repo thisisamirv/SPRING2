@@ -100,7 +100,7 @@ TEST_CASE("resolve_num_reads_per_block validates metadata") {
 TEST_CASE("memory_cursor read_string validates the length before allocating") {
   const std::vector<char> bytes = {'A', 'C', 'G', 'T'};
   memory_cursor cursor(bytes);
-  std::string value;
+  std::string value = "previous value";
   cursor.read_string(value, 2, "head");
   CHECK(value == "AC");
   cursor.read_string(value, 0, "empty");

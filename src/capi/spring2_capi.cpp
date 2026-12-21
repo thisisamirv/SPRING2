@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <ios>
 #include <memory>
 #include <new>
 #include <sstream>
