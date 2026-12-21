@@ -7,14 +7,21 @@
 #include "params.h"
 #include "read_reordering.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <ios>
+#include <iterator>
 #include <limits>
 #include <list>
 #include <sstream>
 #include <stdexcept>
+#include <stdlib.h> // NOLINT(modernize-deprecated-headers)
 #include <string>
+#include <system_error>
 #include <vector>
 
 using spring::bbhashdict;
@@ -28,6 +35,80 @@ using spring::initialize_encoder_dict_ranges;
 using spring::NUM_DICT_ENCODER;
 using spring::reorder_encoder_artifact;
 using spring::writecontig;
+
+namespace {
+
+constexpr const char *kFailurePointName = "SPRING_TEST_FAILURE_POINT";
+
+auto make_temp_directory() -> std::filesystem::path {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("spring2-encoder-order-" + std::to_string(tick));
+  std::error_code ec;
+  if (!std::filesystem::create_directory(path, ec)) {
+    throw std::runtime_error("Failed to create test directory '" +
+                             path.string() + "': " + ec.message());
+  }
+  return path;
+}
+
+class scoped_failure_point {
+public:
+  explicit scoped_failure_point(const std::string &value) {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): tests run sequentially in-process.
+    if (const char *previous = std::getenv(kFailurePointName)) {
+      previous_ = previous;
+      had_previous_ = true;
+    }
+    set(kFailurePointName, value.c_str());
+  }
+
+  scoped_failure_point(const scoped_failure_point &) = delete;
+  auto operator=(const scoped_failure_point &)
+      -> scoped_failure_point & = delete;
+  scoped_failure_point(scoped_failure_point &&) = delete;
+  auto operator=(scoped_failure_point &&) -> scoped_failure_point & = delete;
+
+  ~scoped_failure_point() {
+    set(kFailurePointName, had_previous_ ? previous_.c_str() : nullptr);
+  }
+
+private:
+  static auto set(const char *name, const char *value) noexcept -> void {
+#ifdef _WIN32
+    static_cast<void>(_putenv_s(name, value == nullptr ? "" : value));
+#else
+    if (value == nullptr) {
+      static_cast<void>(unsetenv(name));
+    } else {
+      static_cast<void>(setenv(name, value, 1));
+    }
+#endif
+  }
+
+  std::string previous_;
+  bool had_previous_ = false;
+};
+
+auto read_file_bytes(const std::filesystem::path &path) -> std::vector<char> {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input),
+          std::istreambuf_iterator<char>()};
+}
+
+auto adjust_one_disk_shard_order(const std::filesystem::path &path) -> void {
+  encoder_global eg;
+  eg.numreads = 1;
+  eg.numreads_N = 1;
+
+  reorder_encoder_artifact artifact;
+  artifact.aligned_shards.resize(1);
+  artifact.aligned_shards.at(0).order_file = path.string();
+  uint32_t n_read_order = 0;
+  correct_order(&n_read_order, eg, artifact);
+}
+
+} // namespace
 
 TEST_CASE(
     "buffer value reads reject overflowing offsets without modifying state") {
@@ -140,6 +221,81 @@ TEST_CASE("correct_order rejects out-of-range order ids") {
   order_s = {1, 0};
   correct_order(order_s.data(), eg, artifact);
   CHECK(order_s.at(0) == 2);
+}
+
+TEST_CASE(
+    "correct_order rejects truncated disk shard orders without rewriting") {
+  const auto directory = make_temp_directory();
+  const auto order_file = directory / "order.bin";
+  const std::array<char, sizeof(uint32_t) + 1> truncated_bytes = {
+      '\0', '\0', '\0', '\0', '\x7f',
+  };
+  {
+    std::ofstream output(order_file, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(truncated_bytes.data(),
+                 static_cast<std::streamsize>(truncated_bytes.size()));
+    REQUIRE(output.good());
+  }
+
+  CHECK_THROWS_AS(adjust_one_disk_shard_order(order_file), std::runtime_error);
+  CHECK(read_file_bytes(order_file) ==
+        std::vector<char>(truncated_bytes.begin(), truncated_bytes.end()));
+  std::error_code ec;
+  std::filesystem::remove_all(directory, ec);
+  CHECK_FALSE(ec);
+}
+
+TEST_CASE("correct_order preserves disk shard orders when staged write fails") {
+  const auto directory = make_temp_directory();
+  const auto order_file = directory / "order.bin";
+  const uint32_t original_order = 0;
+  std::array<char, sizeof(uint32_t)> original_bytes{};
+  std::memcpy(original_bytes.data(), &original_order, original_bytes.size());
+  {
+    std::ofstream output(order_file, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(original_bytes.data(),
+                 static_cast<std::streamsize>(original_bytes.size()));
+    REQUIRE(output.good());
+  }
+  const auto original_file_bytes = read_file_bytes(order_file);
+
+  {
+    const scoped_failure_point failure("order-file-write");
+    CHECK_THROWS_AS(adjust_one_disk_shard_order(order_file),
+                    std::runtime_error);
+  }
+  CHECK(read_file_bytes(order_file) == original_file_bytes);
+  std::error_code ec;
+  std::filesystem::remove_all(directory, ec);
+  CHECK_FALSE(ec);
+}
+
+TEST_CASE("correct_order replaces a disk shard order after a complete write") {
+  const auto directory = make_temp_directory();
+  const uint32_t original_order = 0;
+  std::array<char, sizeof(uint32_t)> original_bytes{};
+  std::memcpy(original_bytes.data(), &original_order, original_bytes.size());
+  const auto order_file = directory / "order.bin";
+  {
+    std::ofstream output(order_file, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(original_bytes.data(),
+                 static_cast<std::streamsize>(original_bytes.size()));
+    REQUIRE(output.good());
+  }
+
+  adjust_one_disk_shard_order(order_file);
+
+  const auto updated_bytes = read_file_bytes(order_file);
+  REQUIRE(updated_bytes.size() == sizeof(uint32_t));
+  uint32_t updated_order = 0;
+  std::memcpy(&updated_order, updated_bytes.data(), sizeof(updated_order));
+  CHECK(updated_order == 1);
+  std::error_code ec;
+  std::filesystem::remove_all(directory, ec);
+  CHECK_FALSE(ec);
 }
 
 TEST_CASE("writecontig bounds-checks before indexing ref") {

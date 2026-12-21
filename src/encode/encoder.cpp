@@ -4,6 +4,7 @@
 
 #include "encoder.h"
 #include "bounded_access.h"
+#include "common/test_failure_injection.h"
 #include "dna_utils.h"
 #include "io_utils.h"
 #include "params.h"
@@ -12,18 +13,23 @@
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iostream>
 #include <list>
 #include <mutex>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace spring {
@@ -541,6 +547,10 @@ auto adjust_disk_shard_orders(const std::string &order_file,
       throw std::runtime_error(
           "correct_order: failed reading shard order file: " + order_file);
     }
+    if (in.gcount() != 0) {
+      throw std::runtime_error("correct_order: truncated shard order file: " +
+                               order_file);
+    }
   }
   for (uint32_t &read_position : order_vals) {
     if (read_position >= cumulative_n_reads.size()) {
@@ -553,20 +563,151 @@ auto adjust_disk_shard_orders(const std::string &order_file,
     read_position += cumulative_n_reads.at(read_position);
   }
 
-  const auto truncate_binary =
-      static_cast<std::ios::openmode>(static_cast<unsigned>(std::ios::binary) |
-                                      static_cast<unsigned>(std::ios::trunc));
-  std::ofstream out(order_file, truncate_binary);
-  if (!out) {
-    throw std::runtime_error("correct_order: cannot write shard order file: " +
-                             order_file);
+  namespace fs = std::filesystem;
+  std::error_code path_error;
+  const fs::path target = fs::canonical(order_file, path_error);
+  if (path_error) {
+    throw std::runtime_error(
+        "correct_order: cannot resolve shard order file '" + order_file +
+        "': " + path_error.message());
   }
-  if (order_vals.empty()) {
-    return;
+
+  static std::atomic<uint64_t> next_stage_id{0};
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  fs::path stage_dir;
+  constexpr int kMaxStageAttempts = 100;
+  for (int attempt = 0; attempt < kMaxStageAttempts; ++attempt) {
+    stage_dir =
+        target.parent_path() / (".spring2-order-" + std::to_string(tick) + "-" +
+                                std::to_string(next_stage_id.fetch_add(1)));
+    std::error_code create_error;
+    if (fs::create_directory(stage_dir, create_error)) {
+      break;
+    }
+    if (create_error) {
+      throw std::runtime_error(
+          "correct_order: cannot create shard order staging directory '" +
+          stage_dir.string() + "': " + create_error.message());
+    }
+    stage_dir.clear();
   }
+  if (stage_dir.empty()) {
+    throw std::runtime_error(
+        "correct_order: cannot allocate shard order staging directory for '" +
+        order_file + "'");
+  }
+
+  const fs::path staged = stage_dir / target.filename();
+  const fs::path backup = stage_dir / (target.filename().string() + ".backup");
   std::vector<char> raw_orders(order_vals.size() * sizeof(uint32_t));
-  std::memcpy(raw_orders.data(), order_vals.data(), raw_orders.size());
-  out.write(raw_orders.data(), static_cast<std::streamsize>(raw_orders.size()));
+  if (!raw_orders.empty()) {
+    std::memcpy(raw_orders.data(), order_vals.data(), raw_orders.size());
+  }
+
+  try {
+    const auto binary_trunc = static_cast<std::ios::openmode>(
+        static_cast<unsigned>(std::ios::binary) |
+        static_cast<unsigned>(std::ios::trunc));
+    std::ofstream out(staged, binary_trunc);
+    if (!out) {
+      throw std::runtime_error(
+          "correct_order: cannot create staged shard order file: " +
+          staged.string());
+    }
+    if (spring::test_hooks::failure_requested("order-file-write")) {
+      const auto partial_size = raw_orders.size() / 2;
+      if (partial_size > 0) {
+        out.write(raw_orders.data(),
+                  static_cast<std::streamsize>(partial_size));
+        out.flush();
+      }
+      throw std::runtime_error(
+          "correct_order: injected shard order file write failure: " +
+          order_file);
+    }
+    if (!raw_orders.empty()) {
+      out.write(raw_orders.data(),
+                static_cast<std::streamsize>(raw_orders.size()));
+    }
+    out.flush();
+    if (!out) {
+      throw std::runtime_error(
+          "correct_order: failed writing staged shard order file: " +
+          order_file);
+    }
+    out.close();
+    if (out.fail()) {
+      throw std::runtime_error(
+          "correct_order: failed closing staged shard order file: " +
+          order_file);
+    }
+
+    const auto original_permissions =
+        fs::status(target, path_error).permissions();
+    if (path_error) {
+      throw std::runtime_error(
+          "correct_order: cannot read shard order file permissions: " +
+          path_error.message());
+    }
+    fs::permissions(staged, original_permissions, path_error);
+    if (path_error) {
+      throw std::runtime_error(
+          "correct_order: cannot preserve shard order file permissions: " +
+          path_error.message());
+    }
+
+    fs::rename(target, backup, path_error);
+    if (path_error) {
+      throw std::runtime_error(
+          "correct_order: cannot stage original shard order file '" +
+          order_file + "': " + path_error.message());
+    }
+    fs::rename(staged, target, path_error);
+    if (path_error) {
+      const std::string install_error = path_error.message();
+      std::error_code restore_error;
+      fs::rename(backup, target, restore_error);
+      if (restore_error) {
+        throw std::runtime_error(
+            "correct_order: cannot install adjusted shard order file '" +
+            order_file + "': " + install_error +
+            "; original file retained at '" + backup.string() +
+            "' because restoration failed: " + restore_error.message());
+      }
+      throw std::runtime_error(
+          "correct_order: cannot install adjusted shard order file '" +
+          order_file + "': " + install_error + "; original file was restored");
+    }
+
+    std::error_code cleanup_error;
+    fs::remove(backup, cleanup_error);
+    if (cleanup_error) {
+      std::cerr << "Warning: failed to remove shard order backup '"
+                << backup.string() << "': " << cleanup_error.message() << '\n';
+    }
+    cleanup_error.clear();
+    fs::remove(stage_dir, cleanup_error);
+    if (cleanup_error) {
+      std::cerr << "Warning: failed to remove shard order staging directory '"
+                << stage_dir.string() << "': " << cleanup_error.message()
+                << '\n';
+    }
+  } catch (...) {
+    std::error_code cleanup_error;
+    fs::remove(staged, cleanup_error);
+    if (cleanup_error) {
+      std::cerr << "Warning: failed to remove staged shard order file '"
+                << staged.string() << "': " << cleanup_error.message() << '\n';
+    }
+    cleanup_error.clear();
+    fs::remove(stage_dir, cleanup_error);
+    if (cleanup_error) {
+      std::cerr << "Warning: failed to remove shard order staging directory '"
+                << stage_dir.string() << "': " << cleanup_error.message()
+                << '\n';
+    }
+    throw;
+  }
 }
 } // namespace
 
