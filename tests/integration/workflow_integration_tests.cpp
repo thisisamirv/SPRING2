@@ -7,6 +7,7 @@
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "workflow/workflow_api.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -262,7 +263,6 @@ TEST_CASE(
   const std::string test_dir = "compression_workspace_failure_test_tmp";
   const std::string input_fastq = sample_asset_path("test_1.fastq");
   const std::string archive = test_dir + "/output.sp";
-  const std::string log = test_dir + "/compression.log";
   REQUIRE(fs::exists(input_fastq));
   fs::create_directories(test_dir);
   {
@@ -270,15 +270,18 @@ TEST_CASE(
     existing_archive << "existing archive sentinel";
   }
 
-  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
-                                   " -o " + q(archive) + " -t 1 -m 0.00001 > " +
-                                   q(log) + " 2>&1";
+  spring::CompressOptions options;
+  options.input_paths = {input_fastq};
+  options.output_paths = {archive};
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::quiet;
+  options.memory_cap_gb = 0.00001;
   {
     const ScopedEnvVar failure_point({
         .name = "SPRING_TEST_FAILURE_POINT",
         .value = "compression-stage-write",
     });
-    CHECK(system_status(compress_cmd) != 0);
+    CHECK_THROWS(spring::compress(options));
   }
   CHECK(read_file_binary(archive) == "existing archive sentinel");
   CHECK_FALSE(fs::exists(archive + ".work-tmp"));
@@ -288,7 +291,7 @@ TEST_CASE(
         .name = "SPRING_TEST_FAILURE_POINT",
         .value = "compression-workdir-cleanup",
     });
-    CHECK(system_status(compress_cmd) == 0);
+    CHECK_NOTHROW(spring::compress(options));
   }
   CHECK(fs::file_size(archive) > 0);
   CHECK_FALSE(fs::exists(archive + ".work-tmp"));

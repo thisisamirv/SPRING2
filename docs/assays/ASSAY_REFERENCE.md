@@ -87,7 +87,7 @@ Blocks were concatenated in the following order:
 3. Intron / intergenic control block
 4. Genome backbone block
 
-**Summary statistics**
+**Summary statistics:**
 
 - RNA exons: 11 records
 - ATAC promoters: 11 records

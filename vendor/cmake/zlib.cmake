@@ -21,14 +21,13 @@ if(
     target_compile_options(spring_cloudflare_zlib PRIVATE -Wno-unused-variable)
 endif()
 
-# Workaround for Windows zlib crashes with gzipped input on MSVC-like compilers
-# The issue appears to be aggressive optimizations causing miscompilation in
-# inflate/gzread code paths. Disable optimization for MSVC/ClangCL entirely.
+# Workaround for Windows zlib crashes with gzipped input on MSVC-like compilers.
+# Keep optimization enabled at /O1 while avoiding the problematic /O2 path.
 if(WIN32)
     set(needs_zlib_workaround FALSE)
     set(use_msvc_flag_syntax FALSE)
 
-    # Determine if we should use MSVC flag syntax (/Od) or GCC syntax (-O1)
+    # Determine if we should use MSVC or GCC-style optimization syntax.
     # Only use MSVC syntax for actual MSVC or clang-cl.exe
     if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
         set(use_msvc_flag_syntax TRUE)
@@ -50,19 +49,10 @@ if(WIN32)
 
     if(needs_zlib_workaround)
         if(use_msvc_flag_syntax)
-            # For MSVC/ClangCL: override the per-config flags in this subdirectory scope.
-            # Setting CMAKE_C_FLAGS_<CONFIG> here creates a local variable that shadows the
-            # cache variable, affecting only targets defined in this CMakeLists.txt.
-            # We replace /O1 and /O2 with /Od (no optimization) to prevent miscompilation.
-            foreach(cfg RELEASE RELWITHDEBINFO MINSIZEREL)
-                set(flags "${CMAKE_C_FLAGS_${cfg}}")
-                string(REGEX REPLACE "/O[0-9dtx]" "/Od" flags "${flags}")
-                string(REGEX REPLACE "/Ob[0-9]" "" flags "${flags}")
-                set(CMAKE_C_FLAGS_${cfg} "${flags}")
-            endforeach()
+            target_compile_options(spring_cloudflare_zlib PRIVATE /O1)
             message(
                 NOTICE
-                "Using /Od (no optimization) for zlib on Windows (${workaround_reason}) to avoid access violations"
+                "Using /O1 for zlib on Windows (${workaround_reason}) to avoid access violations"
             )
         else()
             # Use -O1 for regular Clang on Windows

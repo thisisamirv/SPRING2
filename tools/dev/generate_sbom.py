@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSION_HEADER = REPO_ROOT / "src" / "common" / "version.h"
 DEFAULT_REPOSITORY = "thisisamirv/SPRING2"
 ARTIFACT_GLOB = "spring2-*"
+REFERENCE_FASTA = "tools/assay-reference/ref_hg38_gencode49.fa"
 PROJECT_LICENSE_NAME = (
     "SPRING2 non-commercial research use (see LICENSE and REDISTRIBUTION_PERMISSION.md)"
 )
@@ -137,6 +138,78 @@ def vendored_entry(component: Component) -> dict[str, object]:
     return entry
 
 
+def reference_data_entry() -> dict[str, object]:
+    reference_path = REPO_ROOT / REFERENCE_FASTA
+    return {
+        "type": "file",
+        "bom-ref": f"file:{REFERENCE_FASTA}",
+        "name": "SPRING2 assay reference (hg38 / GENCODE v49)",
+        "version": "GRCh38.p14-GENCODE-v49",
+        "description": (
+            "Curated genomic reference data embedded for assay detection; "
+            "see docs/assays/ASSAY_REFERENCE.md"
+        ),
+        "scope": "required",
+        "hashes": [{"alg": "SHA-256", "content": sha256_of(reference_path)}],
+        "externalReferences": [
+            {
+                "type": "distribution",
+                "url": "https://www.gencodegenes.org/human/release_49.html",
+            },
+            {
+                "type": "documentation",
+                "url": (
+                    "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/"
+                    "GCA_000001405.29_GRCh38.p14/"
+                    "GCA_000001405.29_GRCh38.p14_assembly_report.txt"
+                ),
+            },
+            {
+                "type": "website",
+                "url": "https://www.gencodegenes.org/pages/data_access.html",
+            },
+            {
+                "type": "website",
+                "url": "https://www.ebi.ac.uk/about/terms-of-use/",
+            },
+            {
+                "type": "website",
+                "url": "https://www.ensembl.org/info/about/legal/disclaimer.html",
+            },
+            {
+                "type": "website",
+                "url": "https://www.ncbi.nlm.nih.gov/home/about/policies/",
+            },
+            {
+                "type": "website",
+                "url": "https://genome.ucsc.edu/license/",
+                "comment": (
+                    "Relevant if UCSC-supplied hg38 sequence was used; the "
+                    "project does not record the exact source FASTA"
+                ),
+            },
+        ],
+        "properties": [
+            {"name": "spring2:files", "value": REFERENCE_FASTA},
+            {
+                "name": "spring2:license-status",
+                "value": (
+                    "No named SPDX license identified; upstream describes "
+                    "project data as open/unrestricted, but third-party "
+                    "restrictions may apply; no license asserted"
+                ),
+            },
+            {
+                "name": "spring2:provenance",
+                "value": (
+                    "GRCh38.p14/hg38 and GENCODE human v49; project records "
+                    "do not pin the exact source FASTA or GTF download"
+                ),
+            },
+        ],
+    }
+
+
 def artifact_entries(directory: Path) -> list[dict[str, object]]:
     entries = []
     for path in sorted(directory.glob(ARTIFACT_GLOB)):
@@ -167,6 +240,7 @@ def build_sbom(
     if commit:
         properties.append({"name": "spring2:commit", "value": commit})
     serial = uuid.uuid5(uuid.NAMESPACE_URL, f"{repo_url}@{commit}/{tag or version}")
+    reference = reference_data_entry()
     return {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
@@ -198,11 +272,14 @@ def build_sbom(
                 "properties": properties,
             },
         },
-        "components": vendored + artifacts,
+        "components": vendored + [reference] + artifacts,
         "dependencies": [
             {
                 "ref": app_ref,
-                "dependsOn": [str(entry["bom-ref"]) for entry in vendored],
+                "dependsOn": [
+                    *(str(entry["bom-ref"]) for entry in vendored),
+                    str(reference["bom-ref"]),
+                ],
             }
         ],
     }
@@ -241,6 +318,10 @@ def main(argv: list[str] | None = None) -> int:
         for relative in component.files:
             if not (REPO_ROOT / relative).is_file():
                 raise SystemExit(f"vendored file listed in SBOM is missing: {relative}")
+    if not (REPO_ROOT / REFERENCE_FASTA).is_file():
+        raise SystemExit(
+            f"assay reference listed in SBOM is missing: {REFERENCE_FASTA}"
+        )
 
     artifacts = artifact_entries(args.artifacts) if args.artifacts else []
     if args.artifacts and not artifacts:

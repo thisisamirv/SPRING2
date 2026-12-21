@@ -138,6 +138,9 @@ end-of-input so truncated members do not produce partial size estimates.
 ## Maintenance and Licensing
 
 - Treat these copies as SPRING2-specific implementations. Do not overwrite them with upstream releases without reviewing and reapplying the pruning, API changes, and platform workarounds.
+- MSVC/ClangCL vendor builds retain optimization at `/O1` on affected Windows
+  targets instead of disabling it with `/Od`; CI round-trip tests cover the
+  affected paths.
 - Preserve required legacy decoding, compression levels, both pthash builders, portable hashing semantics, and supported scalar/SIMD paths when making further changes.
 - Validate changes with the project build and regression suites. For compression or hashing changes, also compare against the previous implementation; check byte-identical output where required and old/new archive compatibility.
 - Keep large tables in [tables/](tables/) and build logic in [cmake/](cmake/).

@@ -15,8 +15,13 @@ if(NOT SPRING_BUILD_TESTS)
 endif()
 
 enable_testing()
+
+# Keep failure injection out of spring2 and the optional C API library. Tests
+# link a separately compiled core so their injected failures cannot affect
+# production binaries built with SPRING_BUILD_TESTS=ON.
+spring_add_core_object_library(spring_core_test)
 target_compile_definitions(
-    spring_core
+    spring_core_test
     PRIVATE SPRING_ENABLE_TEST_FAILURE_INJECTION
 )
 
@@ -66,7 +71,7 @@ add_executable(unit-tests ${unit_test_sources})
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(unit-tests)
-target_link_libraries(unit-tests PRIVATE spring_core)
+target_link_libraries(unit-tests PRIVATE spring_core_test)
 spring_link_project_libraries(unit-tests PRIVATE)
 spring_link_windows_system_libraries(unit-tests)
 
@@ -105,7 +110,7 @@ target_include_directories(
     PRIVATE ${spring_test_include_dirs}
 )
 spring_apply_common_target_settings(integration-tests)
-target_link_libraries(integration-tests PRIVATE spring_core)
+target_link_libraries(integration-tests PRIVATE spring_core_test)
 spring_link_project_libraries(integration-tests PRIVATE)
 spring_link_windows_system_libraries(integration-tests)
 

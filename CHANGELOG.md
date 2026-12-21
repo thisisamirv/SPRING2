@@ -62,6 +62,16 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
   copying; reject oversized zlib gzip buffers before their doubled size wraps.
 - Give each external pthash build an atomically reserved temporary directory and
   divide SPRING2's memory budget among concurrent dictionary builders.
+- Include the embedded hg38/GRCh38.p14 and GENCODE v49 assay reference in the
+  CycloneDX SBOM with its SHA-256 and upstream source/terms links. Do not assert
+  an SPDX license: upstream describes project data as open/unrestricted, but
+  third-party restrictions may apply and the exact source downloads are not
+  pinned in the repository.
+- Keep Windows MSVC/ClangCL vendor builds optimized at `/O1` instead of
+  disabling optimization with `/Od`; failure injection now compiles only into
+  a test-specific core, not the application or C API core.
+- Smoke-test text normalization now converts CRLF to LF but preserves bare
+  carriage returns so comparisons cannot mask them.
 - Fixed a pthash misaligned-reference (UBSan) finding by dropping the 4-byte packing of its bucket/payload pair record; the CI ASan/UBSan job now fails on any UBSan report (`-fno-sanitize-recover=undefined`).
 - Lowercase and space-containing sequences are now routed to the lossless long-read path (also in assay sampling) instead of being silently upper-cased or mishandled by the short-read packer.
 - Fixed `-s o` decompression inferring the encoding thread count from the ID-block count; it now uses the sequence-block count only, so archives with more ID blocks than threads decode correctly.

@@ -55,9 +55,9 @@ function(spring_apply_common_target_settings target_name)
     endif()
 
     # On Windows with MSVC-frontend compilers (MSVC and ClangCL), the default
-    # thread stack is 1 MB. libsais recursion under /Od can exceed that and
-    # fault as 0xC0000005. Raise committed stack to 8 MB for every Spring
-    # executable (app + tests), not only spring2.
+    # thread stack is 1 MB. libsais recursion can exceed that and fault as
+    # 0xC0000005. Raise committed stack to 8 MB for every Spring executable
+    # (app + tests), not only spring2.
     if(WIN32 AND MSVC)
         get_target_property(_spring_target_type ${target_name} TYPE)
         if(_spring_target_type STREQUAL "EXECUTABLE")
@@ -68,6 +68,17 @@ endfunction()
 
 function(spring_link_project_libraries target_name link_scope)
     target_link_libraries(${target_name} ${link_scope} ${spring_libs})
+endfunction()
+
+function(spring_add_core_object_library target_name)
+    add_library(${target_name} OBJECT ${core_source_files})
+    spring_enable_precompiled_headers_if_requested(${target_name})
+    target_include_directories(
+        ${target_name}
+        PRIVATE ${spring_app_include_dirs}
+    )
+    spring_apply_common_target_settings(${target_name})
+    spring_link_project_libraries(${target_name} PRIVATE)
 endfunction()
 
 function(spring_link_windows_system_libraries target_name)
@@ -87,12 +98,8 @@ if(MSVC)
     )
 endif()
 
-# Compile the application core once for the executable and test targets.
-add_library(spring_core OBJECT ${core_source_files})
-spring_enable_precompiled_headers_if_requested(spring_core)
-target_include_directories(spring_core PRIVATE ${spring_app_include_dirs})
-spring_apply_common_target_settings(spring_core)
-spring_link_project_libraries(spring_core PRIVATE)
+# Production core used by the executable and optional C API library.
+spring_add_core_object_library(spring_core)
 
 # Application target.
 spring_enable_precompiled_headers_if_requested(spring2)

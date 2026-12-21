@@ -69,8 +69,8 @@ set(include_dir ${CMAKE_SOURCE_DIR}/src)
 # Toolchain miscompilation workarounds
 # =============================================================================
 
-# Keep the legacy /Od fallback only for 32-bit ARM ClangCL. Optimized x86/x64
-# builds are covered by CI; these are the Windows MSVC-ABI ARM architecture IDs.
+# Keep a reduced-optimization fallback only for 32-bit ARM ClangCL. Optimized
+# x86/x64 builds are covered by CI; these are the Windows MSVC-ABI ARM IDs.
 if(
     WIN32
     AND SPRING_MSVC_FRONTEND
@@ -86,13 +86,13 @@ if(
         foreach(cfg RELEASE RELWITHDEBINFO MINSIZEREL)
             string(
                 REGEX REPLACE "/O[0-9dtx]"
-                "/Od"
+                "/O1"
                 CMAKE_C_FLAGS_${cfg}
                 "${CMAKE_C_FLAGS_${cfg}}"
             )
             string(
                 REGEX REPLACE "/O[0-9dtx]"
-                "/Od"
+                "/O1"
                 CMAKE_CXX_FLAGS_${cfg}
                 "${CMAKE_CXX_FLAGS_${cfg}}"
             )
@@ -109,7 +109,7 @@ if(
                 "${CMAKE_CXX_FLAGS_${cfg}}"
             )
         endforeach()
-        message(NOTICE "Using legacy /Od fallback for 32-bit ARM ClangCL")
+        message(NOTICE "Using /O1 fallback for 32-bit ARM ClangCL")
     endif()
 endif()
 

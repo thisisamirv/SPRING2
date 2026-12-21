@@ -15,10 +15,15 @@
 using smoke_test_support::asset_path;
 using smoke_test_support::expect_gzip_output_matches;
 using smoke_test_support::expect_text_match;
+using smoke_test_support::normalize_text;
 using smoke_test_support::run_spring;
 using smoke_test_support::SmokeWorkspace;
 
 namespace {
+
+TEST_CASE("Smoke text normalization preserves bare carriage returns") {
+  CHECK(normalize_text("first\r\nsecond\rthird\n") == "first\nsecond\rthird\n");
+}
 
 TEST_CASE("Smoke fastq round-trip") {
   const SmokeWorkspace workspace("fastq_roundtrip");

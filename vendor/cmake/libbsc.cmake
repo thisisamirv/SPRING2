@@ -48,68 +48,25 @@ if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     endif()
 endif()
 
-# Workaround for MSVC ARM64 internal compiler error in libsais.c
-# Use /Od to avoid the compiler bug.
+# Workaround for MSVC ARM64 internal compiler error in libsais.c.
+# Retain optimization at /O1 while avoiding the compiler's /O2 failure.
 if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
-    foreach(
-        flag_var
-        CMAKE_C_FLAGS_RELEASE
-        CMAKE_C_FLAGS_RELWITHDEBINFO
-        CMAKE_C_FLAGS_MINSIZEREL
-    )
-        if(DEFINED ${flag_var})
-            string(REPLACE "/O2" "" ${flag_var} "${${flag_var}}")
-            string(REPLACE "/O1" "" ${flag_var} "${${flag_var}}")
-            string(REPLACE "/Ox" "" ${flag_var} "${${flag_var}}")
-            string(REPLACE "/Od" "" ${flag_var} "${${flag_var}}")
-            string(REGEX REPLACE "[ 	]+" " " ${flag_var} "${${flag_var}}")
-            string(STRIP "${${flag_var}}" ${flag_var})
-        endif()
-    endforeach()
-    set_source_files_properties(
-        scripts/libsais.c
-        PROPERTIES COMPILE_OPTIONS "/Od"
-    )
+    target_compile_options(libbsc PRIVATE /O1)
 endif()
 
 # Workaround for MSVC-frontend miscompilation of libbsc on Windows x64.
 # ClangCL and MSVC with /O2 can miscompile libsais/BSC paths: ClangCL often
 # access-violates; MSVC x64 fails decompress with "libbsc decompression failed
-# for in-memory data" on round-trips that pass under MinGW/ClangCL+/Od.
-# Override per-config flags in subdirectory scope (ARM64 already handled above).
+# for in-memory data" on round-trips that pass under MinGW. Use /O1 instead of
+# disabling optimization for the whole library.
 if(
     WIN32
     AND (SPRING_LIBBSC_IS_CLANGCL OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
 )
-    foreach(cfg RELEASE RELWITHDEBINFO MINSIZEREL)
-        string(
-            REGEX REPLACE "/O[0-9dtx]"
-            "/Od"
-            CMAKE_C_FLAGS_${cfg}
-            "${CMAKE_C_FLAGS_${cfg}}"
-        )
-        string(
-            REGEX REPLACE "/O[0-9dtx]"
-            "/Od"
-            CMAKE_CXX_FLAGS_${cfg}
-            "${CMAKE_CXX_FLAGS_${cfg}}"
-        )
-        string(
-            REGEX REPLACE "/Ob[0-9]"
-            ""
-            CMAKE_C_FLAGS_${cfg}
-            "${CMAKE_C_FLAGS_${cfg}}"
-        )
-        string(
-            REGEX REPLACE "/Ob[0-9]"
-            ""
-            CMAKE_CXX_FLAGS_${cfg}
-            "${CMAKE_CXX_FLAGS_${cfg}}"
-        )
-    endforeach()
+    target_compile_options(libbsc PRIVATE /O1)
     message(
         NOTICE
-        "Using /Od (no optimization) for libbsc on Windows MSVC-frontend x64 to avoid miscompilation"
+        "Using /O1 for libbsc on Windows MSVC-frontend x64 to avoid miscompilation"
     )
 endif()

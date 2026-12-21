@@ -115,4 +115,4 @@ gh attestation verify spring2-linux-x86_64.AppImage --repo thisisamirv/SPRING2 \
   --predicate-type https://cyclonedx.org/bom
 ```
 
-Verification fails if the file was modified after the release workflow produced it. The SBOM lists the third-party libraries compiled into the executable with their licenses, for supply-chain review.
+Verification fails if the file was modified after the release workflow produced it. The SBOM lists the third-party libraries compiled into the executable, the embedded assay reference data, and each component's available license information. For the assay reference, upstream source and terms are linked, but no named license is asserted because third-party restrictions may apply.
