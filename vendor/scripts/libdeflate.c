@@ -32,6 +32,7 @@
 #undef _ANSI_SOURCE
 #undef _DARWIN_C_SOURCE
 // Required Darwin feature-test macro, before any system header.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 #define _DARWIN_C_SOURCE
 #endif
 
@@ -304,12 +305,15 @@ typedef size_t machine_word_t;
 
 #define ARRAY_LEN(A) (sizeof(A) / sizeof((A)[0]))
 /* System headers may define these; retain libdeflate's local helpers. */
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MIN
 #define MIN(a, b) ((a) <= (b) ? (a) : (b))
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef MAX
 #define MAX(a, b) ((a) >= (b) ? (a) : (b))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
+// NOLINTNEXTLINE(misc-include-cleaner)
 #undef ALIGN
 #define ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
 
@@ -662,6 +666,7 @@ enum {
 
 #define ARM_CPU_FEATURES_KNOWN (1U << 31U)
 // Accessed only through the atomic dispatch helpers.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static volatile u32 libdeflate_arm_cpu_features;
 
 static void libdeflate_init_arm_cpu_features(void);
@@ -1471,6 +1476,7 @@ static forceinline void matchfinder_init(mf_pos_t *data, size_t size) {
 
   for (i = 0; i < num_entries; i++)
     // The caller supplies the complete contiguous matchfinder allocation.
+    // cppcheck-suppress objectIndex
     data[i] = MATCHFINDER_INITVAL;
 }
 #endif
@@ -1483,6 +1489,7 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
   STATIC_ASSERT(MATCHFINDER_WINDOW_SIZE == 32768);
   for (i = 0; i < num_entries; i++)
     // The caller supplies the complete contiguous matchfinder allocation.
+    // cppcheck-suppress objectIndex
     data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
 }
 #endif
@@ -3920,6 +3927,7 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /* Keep upstream's fixed-width polynomial algebra, register names, and tuned
  * unrolling together; these constants and parameter roles are codec-specific.
  */
+// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -4940,6 +4948,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
   const u32 features MAYBE_UNUSED = get_arm_cpu_features();
 
   // Feature macros can expand to 1 when the target guarantees the feature.
+  // NOLINTBEGIN(misc-redundant-expression)
 #ifdef crc32_arm_pmullx12_crc_eor3
   if ((features & ARM_CPU_FEATURE_PREFER_PMULL) && HAVE_PMULL(features) &&
       HAVE_CRC32(features) && HAVE_SHA3(features)) {
@@ -4952,6 +4961,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
     return crc32_arm_pmullx12_crc;
   }
 #endif
+  // NOLINTEND(misc-redundant-expression)
 #ifdef crc32_arm_crc_pmullcombine
   if (HAVE_CRC32(features) && HAVE_PMULL(features)) {
     return crc32_arm_crc_pmullcombine;
@@ -4974,6 +4984,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
+// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*

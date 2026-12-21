@@ -33,7 +33,8 @@ private:
   std::array<std::uint32_t, kSha256StateWords> state_{};
   std::array<std::uint8_t, kSha256BlockBytes> buffer_{};
   std::size_t buffer_len_ = 0;
-  bool use_hardware_ = false;
+  // Only read when SHA-NI code is compiled in.
+  [[maybe_unused]] bool use_hardware_ = false;
 };
 
 auto sha256_bytes(std::string_view data) -> sha256_digest;

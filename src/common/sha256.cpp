@@ -224,15 +224,23 @@ transform_blocks_shani(std::array<std::uint32_t, kSha256StateWords> &state,
 
 #endif // SPRING_SHA256_SHANI
 
-Sha256::Sha256(const bool prefer_hardware) : state_(kSha256InitialState) {
+namespace {
+
+auto hardware_enabled(const bool prefer_hardware) -> bool {
 #ifdef SPRING_SHA256_SHANI
   static const bool kHardwareAvailable = cpu_supports_sha_extensions();
-  use_hardware_ = prefer_hardware && kHardwareAvailable;
+  return prefer_hardware && kHardwareAvailable;
 #else
   static_cast<void>(prefer_hardware);
-  use_hardware_ = false;
+  return false;
 #endif
 }
+
+} // namespace
+
+Sha256::Sha256(const bool prefer_hardware)
+    : state_(kSha256InitialState),
+      use_hardware_(hardware_enabled(prefer_hardware)) {}
 
 void Sha256::transform_blocks(std::span<const std::uint8_t> blocks) {
 #ifdef SPRING_SHA256_SHANI

@@ -2601,6 +2601,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   }
 #else
   // POSIX strerror_r is supplied by the direct string.h include.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   if (strerror_r(error, buffer, size) != 0 && size != 0) {
     buffer[0] = '\0';
   }
@@ -2715,9 +2716,11 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
         (unsigned)O_BINARY |
 #endif
         // Darwin exposes these flags through the public fcntl.h header.
+        // NOLINTNEXTLINE(misc-include-cleaner)
         (unsigned)O_RDONLY;
 
     // Darwin exposes open through the public fcntl.h header.
+    // NOLINTNEXTLINE(misc-include-cleaner)
     state->fd = open(path, (int)oflag);
     if (state->fd == -1) {
       free(state->path);

@@ -525,13 +525,13 @@ protected:
 template <typename Pointer>
 auto mmap(int fd, size_t size, int prot) -> Pointer {
   static const size_t offset = 0;
-  auto mapped_pointer =
-      static_cast<Pointer>(::mmap(nullptr, size, prot, MAP_SHARED, fd, offset));
+  auto *const mapped_region =
+      ::mmap(nullptr, size, prot, MAP_SHARED, fd, offset);
   // MAP_FAILED is the POSIX failure sentinel.
-  if (mapped_pointer == MAP_FAILED) {
+  if (mapped_region == MAP_FAILED) {
     throw std::runtime_error("mmap failed");
   }
-  return mapped_pointer;
+  return static_cast<Pointer>(mapped_region);
 }
 
 template <typename T> struct file_source : public file<T const> {

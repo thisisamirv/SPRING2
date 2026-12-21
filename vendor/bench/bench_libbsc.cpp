@@ -38,11 +38,9 @@ auto check_block_size(int block_size, std::size_t capacity) -> void {
 
 auto prepare_dataset(const benchmark::Options &options, const char *pattern)
     -> Dataset {
-  Dataset dataset{
-      .pattern = pattern,
-      .input = benchmark::make_bytes(options.size, pattern),
-      .compressed = {},
-  };
+  Dataset dataset;
+  dataset.pattern = pattern;
+  dataset.input = benchmark::make_bytes(options.size, pattern);
   const int original_size = static_cast<int>(dataset.input.size());
   std::vector<unsigned char> restored(options.size);
   for (std::size_t i = 0; i < settings.size(); ++i) {
