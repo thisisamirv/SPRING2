@@ -39,6 +39,7 @@ class InputFile:
     url: str
     size: int
     md5: str
+    lane: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,81 +66,92 @@ DATASETS = (
     ),
     Dataset(
         "rna",
-        "DRR029118",
-        "https://www.ebi.ac.uk/ena/browser/view/PRJDB3454",
-        "Human bulk RNA sequencing",
+        "ENCSR284QGB",
+        "https://www.encodeproject.org/experiments/ENCSR284QGB/",
+        "Human bulk total RNA sequencing",
         (
             InputFile(
-                f"{ENA}/DRR029/DRR029118/DRR029118_1.fastq.gz",
-                1032772235,
-                "aa9f0eb8433ef536c02764607e7d7587",
+                "https://encode-public.s3.amazonaws.com/2025/12/09/ffe80f93-2457-4594-9afc-14d946e4c5c9/ENCFF312AWH.fastq.gz",
+                1371462218,
+                "ec2d7dcfa91923680b84083275afd3fc",
             ),
             InputFile(
-                f"{ENA}/DRR029/DRR029118/DRR029118_2.fastq.gz",
-                1051370455,
-                "8613ab5893b247f93f98a8ea9ba32c8b",
+                "https://encode-public.s3.amazonaws.com/2025/12/09/de2c8df3-a64f-43d5-bffe-26c54052f94c/ENCFF109WOK.fastq.gz",
+                1376628059,
+                "889bd23ea7aff99284f43115d2485e57",
             ),
         ),
     ),
     Dataset(
         "sc-rna",
-        "DRR435704",
-        "https://www.ebi.ac.uk/ena/browser/view/PRJDB15100",
-        "Human single-cell RNA sequencing",
+        "ENCSR497FRI",
+        "https://www.encodeproject.org/experiments/ENCSR497FRI/",
+        "Human single-nucleus RNA sequencing, lane 2",
         (
             InputFile(
-                f"{ENA}/DRR435/DRR435704/DRR435704_1.fastq.gz",
-                713144621,
-                "ec557a437c7e550717953b4dc12713ed",
+                "https://encode-public.s3.amazonaws.com/2023/06/14/eccf13b0-5126-46cd-9ff7-21d8e2ff8b23/ENCFF672ONG.fastq.gz",
+                816145653,
+                "9a1f32603e2ab53a017e4f737010a64c",
             ),
             InputFile(
-                f"{ENA}/DRR435/DRR435704/DRR435704_2.fastq.gz",
-                1593869774,
-                "d370acb129e85a6984b78ba963987304",
+                "https://encode-public.s3.amazonaws.com/2023/06/14/b94e36de-1f95-440b-bbc9-b28c9ddb2b8d/ENCFF951LHO.fastq.gz",
+                1923405478,
+                "e7b76a91c78deb69c096a7e2aad175c1",
             ),
         ),
     ),
     Dataset(
         "atac",
-        "DRR136335",
-        "https://www.ebi.ac.uk/ena/browser/view/PRJDB6952",
-        "Human bulk ATAC sequencing",
+        "ENCSR844TIU",
+        "https://www.encodeproject.org/experiments/ENCSR844TIU/",
+        "Mouse bulk ATAC sequencing",
         (
             InputFile(
-                f"{ENA}/DRR136/DRR136335/DRR136335.fastq.gz",
-                2114171115,
-                "c44f1f55f675a0ba2d941a6a8d8a59d3",
+                "https://encode-public.s3.amazonaws.com/2023/11/13/63babc1d-1ea9-4683-829b-ab672d56ed98/ENCFF488RVS.fastq.gz",
+                1227795683,
+                "ce613825e138a86f52eed450bc0861b7",
+            ),
+            InputFile(
+                "https://encode-public.s3.amazonaws.com/2023/11/13/7045a7a7-eaea-42c6-b5ad-18ca3990343d/ENCFF575LXK.fastq.gz",
+                1235619157,
+                "b65f99c481241ae778b7159e587b8a19",
             ),
         ),
     ),
     Dataset(
         "sc-atac",
-        "ERR4472643",
-        "https://www.ebi.ac.uk/ena/browser/view/PRJEB39979",
-        "Mouse single-cell ATAC sequencing",
+        "ENCSR715JSZ",
+        "https://www.encodeproject.org/experiments/ENCSR715JSZ/",
+        "Human single-nucleus ATAC sequencing, lane 1",
         (
             InputFile(
-                f"{ENA}/ERR447/003/ERR4472643/ERR4472643_1.fastq.gz",
-                1109905088,
-                "07456b639456fff3385eddcf4c0e47c2",
+                "https://encode-public.s3.amazonaws.com/2023/06/14/1ab8e509-f935-4b88-b2a6-5eafbd254c42/ENCFF900YGG.fastq.gz",
+                856977230,
+                "6945ec13630ea6d9b386f59cfc058276",
             ),
             InputFile(
-                f"{ENA}/ERR447/003/ERR4472643/ERR4472643_2.fastq.gz",
-                1205328387,
-                "9e4ffabe2950ead0c52b8d16cb393d34",
+                "https://encode-public.s3.amazonaws.com/2023/06/14/1b7292d4-0ba3-42e9-b04e-42d975ab8ac0/ENCFF341YZK.fastq.gz",
+                887509600,
+                "c8038f041763002177ccd1113e877f44",
+            ),
+            InputFile(
+                "https://encode-public.s3.amazonaws.com/2023/06/14/d4c8e899-718d-48b8-b3ab-ddd7904cf86b/ENCFF688YDP.fastq.gz",
+                479402177,
+                "454beed4dd44e8ec6974798b708f6256",
+                "I1",
             ),
         ),
     ),
     Dataset(
         "bisulfite",
-        "DRR147467",
-        "https://www.ebi.ac.uk/ena/browser/view/PRJDB7280",
-        "Human bulk bisulfite sequencing",
+        "ENCSR000DFE",
+        "https://www.encodeproject.org/experiments/ENCSR000DFE/",
+        "Human bulk reduced-representation bisulfite sequencing",
         (
             InputFile(
-                f"{ENA}/DRR147/DRR147467/DRR147467.fastq.gz",
-                2038917140,
-                "6d6b0d90f3dd1112b022550e36a96a77",
+                "https://encode-public.s3.amazonaws.com/2011/08/31/ffecf39c-b4ad-4d0a-8917-ae184ba43869/ENCFF000MNC.fastq.gz",
+                2294020474,
+                "3569af460e75708464d0269e9589d5b4",
             ),
         ),
     ),
@@ -229,21 +241,23 @@ def run_dataset(
     work = output / "work"
     ensure_directory(logs)
     ensure_directory(work)
+    if len(inputs) != len(dataset.files):
+        raise ValueError(f"{dataset.assay}: unexpected number of input files")
     expected_digests = [normalized_fastq_digest([path]) for path in inputs]
+    lane_names = [
+        source.lane or f"R{index}" for index, source in enumerate(dataset.files, 1)
+    ]
     lanes = [
         argument
-        for index, path in enumerate(inputs, 1)
-        for argument in (f"--R{index}", str(path))
+        for lane, path in zip(lane_names, inputs)
+        for argument in (f"--{lane}", str(path))
     ]
     results: dict[str, dict[str, Any]] = {}
     with tempfile.TemporaryDirectory(prefix=f"{dataset.assay}-", dir=work) as temporary:
         directory = pathlib.Path(temporary)
         for mode in ("auto", "dna"):
             archive = directory / f"{mode}.sp"
-            restored = [
-                directory / f"{mode}.R{index}.fastq.gz"
-                for index in range(1, len(inputs) + 1)
-            ]
+            restored = [directory / f"{mode}.{lane}.fastq.gz" for lane in lane_names]
             command = [
                 str(binary),
                 "-c",
