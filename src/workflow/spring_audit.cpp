@@ -198,7 +198,7 @@ void perform_audit_standard(const std::string &archive_path) {
   artifact.files = read_all_files_from_tar_memory(archive_path);
   artifact.scratch_dir.clear();
   print_audit_member(
-      audit_standard_artifact(artifact, archive_path, audit_policy{}, nullptr));
+      audit_standard_artifact(artifact, archive_path, audit_policy(), nullptr));
 }
 
 void audit_archive(const std::string &archive_path, const audit_policy &policy,
@@ -280,7 +280,7 @@ void perform_audit(const std::string &archive_path) {
   events.on_container = [&](const archive_integrity_result &,
                             bool is_grouped) -> void { grouped = is_grouped; };
   events.on_member = print_audit_member;
-  audit_archive(archive_path, audit_policy{}, events);
+  audit_archive(archive_path, audit_policy(), events);
   if (grouped) {
     std::cout << "Audit finished: all grouped archive members processed.\n";
   }

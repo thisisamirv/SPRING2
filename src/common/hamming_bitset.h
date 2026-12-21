@@ -176,9 +176,12 @@ masked_hamming(const std::bitset<N> &ref, const std::bitset<N> &read,
                const std::bitset<N> &length_mask, char depleted_base,
                const std::bitset<N> *mask_lsb) noexcept -> size_t {
   if (depleted_base == 'C' || depleted_base == 'G') {
+    const std::bitset<N> empty_mask;
+    const std::bitset<N> &lsb_mask =
+        (mask_lsb != nullptr) ? *mask_lsb : empty_mask;
     return masked_hamming_bisulfite(
         hamming_inputs<N>{.ref = ref, .read = read, .length_mask = length_mask},
-        mask_lsb ? *mask_lsb : std::bitset<N>{}, depleted_base);
+        lsb_mask, depleted_base);
   }
   return masked_hamming_dna(
       hamming_inputs<N>{.ref = ref, .read = read, .length_mask = length_mask});

@@ -125,9 +125,14 @@ private:
   bool stop_ = false;
 };
 
-ThreadPool::ThreadPool(int worker_count) : impl_(new Impl(worker_count)) {}
+ThreadPool::ThreadPool(int worker_count, ThreadPoolLifetime lifetime)
+    : impl_(new Impl(worker_count)), lifetime_(lifetime) {}
 
-ThreadPool::~ThreadPool() { delete impl_; }
+ThreadPool::~ThreadPool() {
+  if (lifetime_ == ThreadPoolLifetime::kJoinOnDestruction) {
+    delete impl_;
+  }
+}
 
 auto ThreadPool::worker_count() const noexcept -> int {
   return impl_->worker_count();
@@ -143,8 +148,11 @@ auto ThreadPool::on_worker_thread() noexcept -> bool {
 
 auto ThreadPool::shared() -> ThreadPool & {
   // Size to hardware so queued work from -t <= cores stays busy; larger -t
-  // still works via the task queue.
-  static ThreadPool pool(default_parallel_thread_count());
+  // still works via the task queue. Workers are never joined at exit: joining
+  // during static destruction (or DLL_PROCESS_DETACH under the loader lock)
+  // can deadlock, and the OS reclaims the idle threads.
+  static ThreadPool pool(default_parallel_thread_count(),
+                         ThreadPoolLifetime::kLeakAtExit);
   return pool;
 }
 

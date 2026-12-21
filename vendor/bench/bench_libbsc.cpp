@@ -41,7 +41,7 @@ auto prepare_dataset(const benchmark::Options &options, const char *pattern)
   Dataset dataset{
       .pattern = pattern,
       .input = benchmark::make_bytes(options.size, pattern),
-      .compressed = decltype(Dataset::compressed){},
+      .compressed = {},
   };
   const int original_size = static_cast<int>(dataset.input.size());
   std::vector<unsigned char> restored(options.size);

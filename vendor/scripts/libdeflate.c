@@ -961,18 +961,25 @@ struct cpuid_registers {
   u32 edx;
 };
 
+struct cpuid_query {
+  u32 leaf;
+  u32 subleaf;
+};
+
 // CPUID's architectural inputs are the leaf and subleaf.
-static inline void cpuid(u32 leaf, u32 subleaf, struct cpuid_registers *regs) {
+static inline void cpuid(struct cpuid_query query,
+                         struct cpuid_registers *regs) {
 #ifdef _MSC_VER
   int result[4];
 
-  __cpuidex(result, (int)leaf, (int)subleaf);
+  __cpuidex(result, (int)query.leaf, (int)query.subleaf);
   regs->eax = result[0];
   regs->ebx = result[1];
   regs->ecx = result[2];
   regs->edx = result[3];
 #else
-  __cpuid_count(leaf, subleaf, regs->eax, regs->ebx, regs->ecx, regs->edx);
+  __cpuid_count(query.leaf, query.subleaf, regs->eax, regs->ebx, regs->ecx,
+                regs->edx);
 #endif
 }
 
@@ -1049,7 +1056,7 @@ static void libdeflate_init_x86_cpu_features(void) {
   u64 xcr0 = 0;
   u32 features = 0;
 
-  cpuid(0, 0, &regs);
+  cpuid((struct cpuid_query){0, 0}, &regs);
   max_leaf = regs.eax;
   manufacturer[0] = regs.ebx;
   manufacturer[1] = regs.edx;
@@ -1058,7 +1065,7 @@ static void libdeflate_init_x86_cpu_features(void) {
     goto out;
   }
 
-  cpuid(1, 0, &regs);
+  cpuid((struct cpuid_query){1, 0}, &regs);
   family = (regs.eax >> 8U) & 0xfU;
   model = (regs.eax >> 4U) & 0xfU;
   if (family == 6 || family == 0xf) {
@@ -1081,7 +1088,7 @@ static void libdeflate_init_x86_cpu_features(void) {
     goto out;
   }
 
-  cpuid(7, 0, &regs);
+  cpuid((struct cpuid_query){7, 0}, &regs);
   if ((xcr0 & 0x6U) == 0x6U) {
     if (regs.ebx & (1U << 5U)) {
       features |= X86_CPU_FEATURE_AVX2;
@@ -1137,8 +1144,9 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
                                                  const char *file, int line) {
   /* The diagnostic is best-effort; abort even when stderr is unwritable. */
   (void)fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
-  // abort is provided by the direct, portable stdlib.h include.
-  abort();
+  /* Trap instead of abort() so no libc header is needed in this build-only
+   * diagnostic path. */
+  __builtin_trap();
 }
 #endif
 

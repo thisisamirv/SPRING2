@@ -40,10 +40,18 @@ private:
   int previous_;
 };
 
+// Whether destroying the pool joins its workers.
+enum class ThreadPoolLifetime : std::uint8_t {
+  kJoinOnDestruction,
+  kLeakAtExit,
+};
+
 // Process-wide pool sized from hardware_concurrency (at least 1).
 class ThreadPool {
 public:
-  explicit ThreadPool(int worker_count);
+  explicit ThreadPool(
+      int worker_count,
+      ThreadPoolLifetime lifetime = ThreadPoolLifetime::kJoinOnDestruction);
   ~ThreadPool();
 
   ThreadPool(const ThreadPool &) = delete;
@@ -64,6 +72,7 @@ public:
 private:
   struct Impl;
   Impl *impl_;
+  ThreadPoolLifetime lifetime_;
 };
 
 namespace detail {

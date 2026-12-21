@@ -2659,8 +2659,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 #if defined(_MSC_VER) && !defined(__BORLANDC__)
 #define LSEEK _lseeki64
 #else
-// Libc exposes this large-file feature macro through unistd.h.
-#if defined(_LARGEFILE64_SOURCE) && _LFS64_LARGEFILE - 0
+// lseek64 is only declared for Linux libcs when the large-file source feature
+// macro is enabled.
+#if defined(_LARGEFILE64_SOURCE) && defined(__linux__)
 #define LSEEK lseek64
 #else
 #define LSEEK lseek

@@ -138,7 +138,7 @@ template <typename Body>
     -> int {
   // Allocated with new[] and released by spring2_string_free() inside this
   // library, so caller and library never mix allocators.
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
   auto copy = std::make_unique<char[]>(text.size() + 1);
   std::memcpy(copy.get(), text.c_str(), text.size() + 1);
   *out = copy.release();
@@ -242,7 +242,7 @@ auto spring2_status_string(int status) -> const char * {
 auto spring2_last_error() -> const char * { return last_error().c_str(); }
 
 void spring2_string_free(char *text) {
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+  // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
   const std::unique_ptr<char[]> owner(text);
 }
 

@@ -559,8 +559,8 @@ TEST_CASE("libbsc sub-block coding is identical with and without a runner") {
   const std::vector<unsigned char> threaded = compress_with(threaded_runner);
   CHECK(serial == threaded);
 
-  for (const bsc_parallel_for_fn runner :
-       {bsc_parallel_for_fn{nullptr}, bsc_parallel_for_fn{threaded_runner}}) {
+  const std::array<bsc_parallel_for_fn, 2> runners = {nullptr, threaded_runner};
+  for (const bsc_parallel_for_fn runner : runners) {
     bsc_set_parallel_for(runner);
     std::vector<unsigned char> block(serial);
     block.resize(std::max(block.size(), kBytes));

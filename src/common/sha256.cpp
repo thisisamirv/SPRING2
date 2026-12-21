@@ -230,6 +230,7 @@ Sha256::Sha256(const bool prefer_hardware) : state_(kSha256InitialState) {
   use_hardware_ = prefer_hardware && kHardwareAvailable;
 #else
   static_cast<void>(prefer_hardware);
+  use_hardware_ = false;
 #endif
 }
 

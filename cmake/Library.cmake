@@ -98,8 +98,10 @@ elseif(UNIX)
 endif()
 
 # Same runtime policy as the executable: no libstdc++/libgcc DLL dependency.
+# The library is also loaded by hosts that do not search PATH for dependencies
+# (e.g. Python's ctypes), so it additionally links winpthread statically.
 if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND SPRING_STATIC_RUNTIMES)
-    target_link_options(spring2_lib PRIVATE -static-libgcc -static-libstdc++)
+    target_link_options(spring2_lib PRIVATE -static)
 endif()
 
 # =============================================================================

@@ -50,6 +50,7 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "src" / "preprocess",
     ROOT_DIR / "src" / "reorder",
     ROOT_DIR / "src" / "workflow",
+    ROOT_DIR / "include",
     ROOT_DIR / "vendor" / "scripts",
 )
 TIDY_CHECKS = (

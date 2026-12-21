@@ -6,11 +6,11 @@
 
 ### Highlights
 
-This update brings a much faster compression to SPRING2 (up to ~45% faster than legacy SPRING now, ~60% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
+This update brings a much faster compression to SPRING2 (up to ~55% faster than legacy SPRING now, ~70% faster than v1.4.0), smaller archive size (up to ~35% in 151 bp paired-end Illumina data compared to v1.4.0), faster build time (37% faster than v1.4.0), significant repo/build improvements, and reliability fixes:
 
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
-- Vendored libraries were pruned extensively (61,873 lines (71.7%) removed), reducing the vendored source footprint and build overhead.
-- Preprocessing, short-read reordering, DNA packing, and dictionary lookups are optimized, resulting in much better performance. SPRING2 is now ~30% faster in compression and ~50% in decompression compared to the legacy SPRING.
+- Vendored libraries were pruned extensively (more than 61k lines (~70%) removed), reducing the vendored source footprint and build overhead.
+- Preprocessing, short-read reordering, DNA packing, and dictionary lookups are optimized, resulting in much better performance. SPRING2 is now ~55% faster in compression and ~60% in decompression compared to the legacy SPRING.
 Restored shared-dictionary parallel reordering and encoding, with shift-search tuning based on read length and compression level. Multi-threaded archives may differ slightly between runs, but lossless decompression preserves the original read data and order when order preservation is enabled.
 - Preserve wrapped FASTA layout and blank lines when keeping read order.
 - Improved reliability for corrupt or truncated archives, gzip input errors, and multi-threaded compression.

@@ -1246,8 +1246,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             dict_ahead, [](const bbhashdict &dictionary) -> bool {
               return dictionary.numkeys >= kLookaheadMinKeys;
             });
-        const char ahead_depleted =
-            reorder_state.depleted_base_for_read(current_read_id);
+        const char ahead_depleted = reorder_state.depleted_base_for_read(
+            static_cast<uint32_t>(current_read_id));
         const auto prefetch_ahead =
             [&](const std::bitset<bitset_size> &ahead_fwd,
                 const std::bitset<bitset_size> &ahead_rev,
