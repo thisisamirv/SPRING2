@@ -115,7 +115,13 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
   const int64_t bin_size = logical_end - bin_begin;
 
   if (bin_size == 1) {
-    mark_empty_bin(startposidx);
+    // Only empty the bin when its single entry really is the read being
+    // removed; a miss must not drop an unrelated read (as in the >=2 path).
+    if (std::cmp_equal(spring::at(mutable_read_ids_of(*this),
+                                  static_cast<std::size_t>(bin_begin)),
+                       read_id_to_remove)) {
+      mark_empty_bin(startposidx);
+    }
     return;
   }
 

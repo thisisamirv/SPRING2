@@ -86,7 +86,7 @@ unchanged.
 
 ### pthash, bits, and xxHash
 
-[pthash.hpp](scripts/pthash.hpp) retains both in-memory and disk-backed builders. They are serial and non-minimal, specialized to 64-bit keys, the range bucketer, compact pilots, load factor 0.94, and average bucket size 4.5. The in-memory builder orders (bucket, hash) pairs with a counting sort by bucket id plus a tiny sort inside each bucket instead of one comparison sort; the resulting order is the same. Only disk-backed RAM/temp-directory configuration remains. Unused template/configuration plumbing, internal verbose/progress logging, and timing reports have been removed; seed retries and their failure notices remain.
+[pthash.hpp](scripts/pthash.hpp) retains both in-memory and disk-backed builders. They are serial and non-minimal, specialized to 64-bit keys, the range bucketer, compact pilots, load factor 0.94, and average bucket size 4.5. The in-memory builder orders (bucket, hash) pairs with a counting sort by bucket id plus a tiny sort inside each bucket instead of one comparison sort; the resulting order is the same. Only disk-backed RAM/temp-directory configuration remains. Unused template/configuration plumbing, internal verbose/progress logging, and timing reports have been removed; seed retries and their failure notices remain. The disk-backed builder's (bucket, payload) pair record uses its natural 16-byte, 8-aligned layout (the former 4-byte packing produced misaligned references, a UBSan finding) and is guarded by a `static_assert`.
 
 The lookup API can return the table position and a fingerprint from the same
 seeded xxHash calculation. SPRING2 dictionaries use this to filter absent probes

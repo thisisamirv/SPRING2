@@ -21,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <ios>
 #include <istream>
 #include <limits>
@@ -307,6 +308,7 @@ auto default_archive_name_from_input(const std::string &input_path)
   std::filesystem::path input_name =
       std::filesystem::path(input_path).filename();
   bool changed = true;
+  bool stripped_known_extension = false;
   while (changed) {
     changed = false;
     const std::string ext = input_name.extension().string();
@@ -324,9 +326,14 @@ auto default_archive_name_from_input(const std::string &input_path)
       if (ext == value) {
         input_name.replace_extension("");
         changed = true;
+        stripped_known_extension = true;
         break;
       }
     }
+  }
+  if (stripped_known_extension) {
+    // Keep dotted sample names such as "run.A.fq" intact ("run.A.sp").
+    return input_name.string() + ".sp";
   }
   input_name.replace_extension(".sp");
   return input_name.string();
@@ -393,7 +400,10 @@ void validate_compression_target(const std::vector<std::string> &input_paths,
                                  const std::string &archive_path) {
   const std::string archive_key = normalized_path_key(archive_path);
   for (const std::string &input_path : input_paths) {
-    if (normalized_path_key(input_path) == archive_key) {
+    // Textual comparison misses hard links and symlinks to an input, which the
+    // archive writer would otherwise truncate.
+    if (normalized_path_key(input_path) == archive_key ||
+        paths_refer_to_same_file(input_path, archive_path)) {
       throw std::runtime_error(
           "Output archive path must not overwrite an input file.");
     }
@@ -551,6 +561,12 @@ auto resolve_compression_memory_budget_bytes(const double memory_cap_gb)
     -> uint64_t {
   if (memory_cap_gb > 0.0) {
     const double bytes = memory_cap_gb * 1024.0 * 1024.0 * 1024.0;
+    // 2^64 is the first double above the uint64_t range; saturate instead of
+    // converting an out-of-range value (undefined behaviour).
+    constexpr double kUint64Limit = 18446744073709551616.0;
+    if (!(bytes < kUint64Limit)) {
+      return std::numeric_limits<uint64_t>::max();
+    }
     return bytes > 0.0 ? static_cast<uint64_t>(bytes) : 0;
   }
 
@@ -615,7 +631,19 @@ auto resolve_compression_workspace_dir(
     const char *suffix) -> std::filesystem::path {
   const std::string work_name = archive_path.filename().string() + suffix;
   if (!temp_dir.empty()) {
-    return std::filesystem::path(temp_dir) / work_name;
+    // A shared --tmp-dir may host runs that write archives with the same file
+    // name in different directories; key the workspace by the full target path
+    // so they cannot clobber each other.
+    std::error_code error;
+    const std::filesystem::path absolute_archive =
+        std::filesystem::absolute(archive_path, error).lexically_normal();
+    constexpr std::size_t kWorkspaceHashMask = 0xffffffffU;
+    const std::size_t path_hash = std::hash<std::string>{}(
+        error ? archive_path.string() : absolute_archive.string());
+    std::ostringstream unique_name;
+    unique_name << archive_path.filename().string() << '.' << std::hex
+                << (path_hash & kWorkspaceHashMask) << suffix;
+    return std::filesystem::path(temp_dir) / unique_name.str();
   }
   return archive_path.parent_path() / work_name;
 }
@@ -654,6 +682,20 @@ auto append_group_role_suffix(std::string_view path, const std::string &suffix)
   return parent.empty() ? suffixed_name : (parent / suffixed_name).string();
 }
 
+namespace {
+
+auto safe_default_output_name(const std::string &name) -> std::string {
+  // Default outputs always land next to the archive's working directory, never
+  // wherever a manifest name points.
+  std::string safe = std::filesystem::path(name).filename().string();
+#ifdef _WIN32
+  std::ranges::replace(safe, ':', '_');
+#endif
+  return safe;
+}
+
+} // namespace
+
 auto build_default_grouped_output_paths(const bundle_manifest &manifest)
     -> std::vector<std::string> {
   struct output_role {
@@ -662,16 +704,19 @@ auto build_default_grouped_output_paths(const bundle_manifest &manifest)
   };
 
   std::vector<output_role> requested_outputs = {
-      {.name = manifest.r1_name, .role = "R1"},
-      {.name = manifest.r2_name, .role = "R2"},
+      {.name = safe_default_output_name(manifest.r1_name), .role = "R1"},
+      {.name = safe_default_output_name(manifest.r2_name), .role = "R2"},
   };
   if (manifest.has_r3) {
-    requested_outputs.push_back({.name = manifest.r3_name, .role = "R3"});
+    requested_outputs.push_back(
+        {.name = safe_default_output_name(manifest.r3_name), .role = "R3"});
   }
   if (manifest.has_index) {
-    requested_outputs.push_back({.name = manifest.i1_name, .role = "I1"});
+    requested_outputs.push_back(
+        {.name = safe_default_output_name(manifest.i1_name), .role = "I1"});
     if (manifest.has_i2) {
-      requested_outputs.push_back({.name = manifest.i2_name, .role = "I2"});
+      requested_outputs.push_back(
+          {.name = safe_default_output_name(manifest.i2_name), .role = "I2"});
     }
   }
 
@@ -1202,6 +1247,15 @@ auto resolve_decompression_io(
     if (paired_end) {
       io_config.output_path_1 = !orig1.empty() ? orig1 : (base_name + ".R1");
       io_config.output_path_2 = !orig2.empty() ? orig2 : (base_name + ".R2");
+      // Mates that were compressed from same-named files in different
+      // directories would otherwise collide; give them role suffixes.
+      if (normalized_path_key(io_config.output_path_1) ==
+          normalized_path_key(io_config.output_path_2)) {
+        io_config.output_path_1 =
+            append_group_role_suffix(io_config.output_path_1, "R1");
+        io_config.output_path_2 =
+            append_group_role_suffix(io_config.output_path_2, "R2");
+      }
     } else {
       io_config.output_path_1 =
           !orig1.empty() ? orig1 : (base_name + default_ext);

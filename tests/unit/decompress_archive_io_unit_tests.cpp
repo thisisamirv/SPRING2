@@ -88,6 +88,29 @@ TEST_CASE("resolve_num_reads_per_block validates metadata") {
 
   cp.read_info.num_reads = 10;
   CHECK(resolve_num_reads_per_block(cp, false) == kPairedReadsPerBlock);
+
+  // Compression only writes small block sizes; a huge value is corrupt
+  // metadata.
+  cp.encoding.paired_end = false;
+  cp.encoding.num_reads_per_block = std::numeric_limits<int>::max();
+  CHECK_THROWS_AS((void)resolve_num_reads_per_block(cp, false),
+                  std::runtime_error);
+}
+
+TEST_CASE("memory_cursor read_string validates the length before allocating") {
+  const std::vector<char> bytes = {'A', 'C', 'G', 'T'};
+  memory_cursor cursor(bytes);
+  std::string value;
+  cursor.read_string(value, 2, "head");
+  CHECK(value == "AC");
+  cursor.read_string(value, 0, "empty");
+  CHECK(value.empty());
+  const volatile size_t huge = SIZE_MAX / 2;
+  CHECK_THROWS_AS(cursor.read_string(value, huge, "too long"),
+                  std::runtime_error);
+  cursor.read_string(value, 2, "tail");
+  CHECK(value == "GT");
+  cursor.ensure_exhausted("done");
 }
 
 TEST_CASE("set_dec_noise_array zero-fills unset entries") {

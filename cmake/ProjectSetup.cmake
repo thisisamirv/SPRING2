@@ -93,6 +93,14 @@ if(WIN32)
             "logo.ico not found in docs/assets/icons; embedding VERSIONINFO without icon"
         )
     endif()
+    # MSVC-frontend builds merge the manifest at link time (Targets.cmake);
+    # MinGW has no such step, so embed it as the application's RT_MANIFEST.
+    set(SPRING_WINDOWS_MANIFEST_BLOCK "")
+    if(NOT MSVC)
+        set(SPRING_WINDOWS_MANIFEST_BLOCK
+            "1 24 \"${CMAKE_SOURCE_DIR}/src/spring2.manifest\""
+        )
+    endif()
     configure_file(
         "${CMAKE_SOURCE_DIR}/src/spring2.rc"
         "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc"

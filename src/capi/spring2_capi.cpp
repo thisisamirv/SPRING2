@@ -13,6 +13,7 @@
 #include "archive_record_reconstruction.h"
 #include "archive_stream_reader.h"
 #include "integrity_utils.h"
+#include "progress.h"
 #include "version.h"
 #include "workflow_api.h"
 
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <memory>
 #include <new>
@@ -48,6 +50,23 @@ void set_last_error(std::string_view message) noexcept {
   }
 }
 
+// The archive path of the call in progress. It is removed from a failure
+// message before the message is classified, so a file name such as
+// "integrity.sp" cannot change the status code.
+[[nodiscard]] auto current_path() noexcept -> std::string & {
+  thread_local std::string path;
+  return path;
+}
+
+// The library never writes to stdout or stderr (see spring2.h).
+void silence_library_output() noexcept {
+  static const bool silenced = []() noexcept -> bool {
+    spring::Logger::set_error_output_enabled(false);
+    return true;
+  }();
+  static_cast<void>(silenced);
+}
+
 [[nodiscard]] auto lowercase(std::string_view text) -> std::string {
   std::string lowered(text);
   std::ranges::transform(lowered, lowered.begin(), [](const char character) {
@@ -68,7 +87,14 @@ void set_last_error(std::string_view message) noexcept {
 // Coarse classification of the reader's std::runtime_error messages. The
 // message itself stays available through spring2_last_error().
 [[nodiscard]] auto classify_runtime_error(std::string_view message) -> int {
-  const std::string lowered = lowercase(message);
+  std::string lowered = lowercase(message);
+  const std::string path = lowercase(current_path());
+  if (!path.empty()) {
+    for (std::size_t position = lowered.find(path);
+         position != std::string::npos; position = lowered.find(path)) {
+      lowered.erase(position, path.size());
+    }
+  }
   if (contains_any(lowered,
                    {"unsupported", "does not contain", "require a grouped"})) {
     return SPRING2_ERROR_UNSUPPORTED;
@@ -108,6 +134,8 @@ void set_last_error(std::string_view message) noexcept {
 template <typename Body>
 [[nodiscard]] auto guarded(Body &&body) noexcept -> int {
   last_error().clear();
+  current_path().clear();
+  silence_library_output();
   try {
     return std::forward<Body>(body)();
   } catch (...) {
@@ -126,8 +154,14 @@ template <typename Body>
   if (path == nullptr || *path == '\0') {
     return fail(SPRING2_ERROR_INVALID_ARGUMENT, "archive path is empty");
   }
+  current_path().assign(path);
+  // Probe with the same narrow-path API the reader uses to open the archive, so
+  // both agree on how the (code page) path bytes are interpreted.
+  // std::filesystem may decode them differently on some Windows toolchains.
+  const std::ifstream probe(path, std::ios::binary);
   std::error_code error;
-  if (!std::filesystem::is_regular_file(path, error)) {
+  if (!probe.is_open() || (std::filesystem::exists(path, error) && !error &&
+                           std::filesystem::is_directory(path, error))) {
     return fail(SPRING2_ERROR_IO,
                 std::string("cannot read archive file: ") + path);
   }

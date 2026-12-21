@@ -419,10 +419,9 @@ auto decode_short_mate(const short_step_state &state,
             : reverse_complement(
                   read, static_cast<int>(read_lengths_buffer_2.at(read_index)));
   } else {
-    read_buffer_2.at(read_index).resize(read_lengths_buffer_2.at(read_index));
-    unaligned_cursor.read_bytes(read_buffer_2.at(read_index).data(),
-                                read_lengths_buffer_2.at(read_index),
-                                "unaligned mate read");
+    unaligned_cursor.read_string(read_buffer_2.at(read_index),
+                                 read_lengths_buffer_2.at(read_index),
+                                 "unaligned mate read");
   }
 }
 
@@ -489,10 +488,8 @@ auto decode_short_records(const short_step_state &state,
               : reverse_complement(
                     read, static_cast<int>(read_lengths_buffer_1.at(i)));
     } else {
-      read_buffer_1.at(i).resize(read_lengths_buffer_1.at(i));
-      unaligned_cursor.read_bytes(read_buffer_1.at(i).data(),
-                                  read_lengths_buffer_1.at(i),
-                                  "unaligned read");
+      unaligned_cursor.read_string(
+          read_buffer_1.at(i), read_lengths_buffer_1.at(i), "unaligned read");
     }
 
     if (paired_end) {
@@ -839,11 +836,11 @@ auto restore_short_atac_adapter(const short_step_state &state,
   }
 }
 
-auto restore_short_fasta_layout(const short_step_state &state,
-                                FastaLineSegments &step_fasta_layout,
-                                const short_step_location &location) -> bool {
-  const auto &artifact = *state.artifact;
-  const auto num_reads_per_block = state.num_reads_per_block;
+auto restore_fasta_layout(const decompression_archive_artifact &artifact,
+                          const uint32_t num_reads_per_block,
+                          const std::span<const std::string> step_reads,
+                          FastaLineSegments &step_fasta_layout,
+                          const short_step_location &location) -> bool {
   const auto stream_index = location.stream_index;
   const auto num_reads_cur_step = location.num_reads_cur_step;
   const auto num_blocks_in_step = location.num_blocks_in_step;
@@ -863,8 +860,18 @@ auto restore_short_fasta_layout(const short_step_state &state,
         num_reads_cur_step, num_reads_per_block, thread_id);
     const uint32_t block_num =
         num_blocks_done + static_cast<uint32_t>(thread_id);
+    const uint64_t buffer_offset = thread_id * num_reads_per_block;
     const std::string layout_member = layout_prefix + std::to_string(block_num);
     if (!artifact.contains(layout_member)) {
+      // A block without a stored layout used the default one line per record;
+      // spell that out so empty records are not mistaken for "zero lines".
+      for (uint32_t i = 0; i < thread_read_count; ++i) {
+        const auto read_size = static_cast<uint32_t>(
+            spring::at(step_reads, static_cast<size_t>(buffer_offset + i))
+                .size());
+        step_fasta_layout.at(static_cast<size_t>(buffer_offset + i)) =
+            std::vector<uint32_t>(1, read_size);
+      }
       continue;
     }
     const std::string &compressed_layout = artifact.require(layout_member);
@@ -874,7 +881,6 @@ auto restore_short_fasta_layout(const short_step_state &state,
     decode_fasta_layout_block_bytes(
         std::string_view(layout_bytes.data(), layout_bytes.size()),
         block_layout, thread_read_count);
-    const uint64_t buffer_offset = thread_id * num_reads_per_block;
     for (uint32_t i = 0; i < thread_read_count; ++i) {
       step_fasta_layout.at(static_cast<size_t>(buffer_offset + i)) =
           std::move(block_layout.at(i));
@@ -959,13 +965,14 @@ auto finish_short_step(const short_step_state &state, DecompressionSink &sink,
   if (cp.encoding.fasta_mode && cp.encoding.preserve_order &&
       !cp.read_info.legacy_spring) {
     have_fasta_layout =
-        restore_short_fasta_layout(state, step_fasta_layout,
-                                   short_step_location{
-                                       .stream_index = stream_index,
-                                       .num_reads_cur_step = num_reads_cur_step,
-                                       .num_blocks_in_step = num_blocks_in_step,
-                                       .num_blocks_done = num_blocks_done,
-                                   });
+        restore_fasta_layout(*state.artifact, state.num_reads_per_block,
+                             step_reads, step_fasta_layout,
+                             short_step_location{
+                                 .stream_index = stream_index,
+                                 .num_reads_cur_step = num_reads_cur_step,
+                                 .num_blocks_in_step = num_blocks_in_step,
+                                 .num_blocks_done = num_blocks_done,
+                             });
   }
   if (have_fasta_layout) {
     sink.set_fasta_layout_for_next_step(&step_fasta_layout);
@@ -1112,11 +1119,9 @@ auto reconstruct_long_block(const long_step_state &state,
            ++read_index) {
         const uint32_t absolute_index =
             static_cast<uint32_t>(buffer_offset) + read_index;
-        read_buffer.at(absolute_index)
-            .resize(read_lengths_buffer.at(absolute_index));
-        read_cursor.read_bytes(read_buffer.at(absolute_index).data(),
-                               read_lengths_buffer.at(absolute_index),
-                               "long read block");
+        read_cursor.read_string(read_buffer.at(absolute_index),
+                                read_lengths_buffer.at(absolute_index),
+                                "long read block");
       }
       read_cursor.ensure_exhausted("long-read sequence stream");
     }
@@ -1138,11 +1143,9 @@ auto reconstruct_long_block(const long_step_state &state,
              ++read_index) {
           const uint32_t absolute_index =
               static_cast<uint32_t>(buffer_offset) + read_index;
-          quality_buffer.at(absolute_index)
-              .resize(read_lengths_buffer.at(absolute_index));
-          quality_cursor.read_bytes(quality_buffer.at(absolute_index).data(),
-                                    read_lengths_buffer.at(absolute_index),
-                                    "quality block");
+          quality_cursor.read_string(quality_buffer.at(absolute_index),
+                                     read_lengths_buffer.at(absolute_index),
+                                     "quality block");
         }
         quality_cursor.ensure_exhausted("long-read quality stream");
       }
@@ -1616,6 +1619,20 @@ void decompress_long(const decompression_archive_artifact &artifact,
         std::rethrow_exception(captured_exception);
       }
 
+      FastaLineSegments step_fasta_layout;
+      if (cp.encoding.fasta_mode && cp.encoding.preserve_order &&
+          !cp.read_info.legacy_spring &&
+          restore_fasta_layout(artifact, num_reads_per_block,
+                               std::span<const std::string>(read_buffer),
+                               step_fasta_layout,
+                               short_step_location{
+                                   .stream_index = stream_index,
+                                   .num_reads_cur_step = num_reads_cur_step,
+                                   .num_blocks_in_step = num_blocks_in_step,
+                                   .num_blocks_done = num_blocks_done,
+                               })) {
+        sink.set_fasta_layout_for_next_step(&step_fasta_layout);
+      }
       sink.consume_step(id_buffer.data(), stream_index, read_buffer.data(),
                         num_reads_cur_step,
                         preserve_quality ? quality_buffer.data() : nullptr);

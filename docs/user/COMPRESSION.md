@@ -123,7 +123,7 @@ spring2 -c --R1 reads.fastq -o reads.sp --compression-route disk
 spring2 -c --R1 reads.fastq -o /data/reads.sp -r disk -w /dev/shm
 ```
 
-`-w` / `--tmp-dir` only affects disk-path workspaces (`.work-tmp` / `.grouped-tmp`). It is ignored when `-r memory` / `--compression-route memory` is selected.
+`-w` / `--tmp-dir` only affects disk-path workspaces (`.work-tmp` / `.grouped-tmp`); under a shared `-w` directory each workspace is named `<archive filename>.<hash of the archive's absolute path>.work-tmp` so concurrent runs stay isolated. It is ignored when `-r memory` / `--compression-route memory` is selected.
 
 ### Compression Level
 

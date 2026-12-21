@@ -22,25 +22,46 @@ inline constexpr uint64_t kReorderBitsetBytesPerRead = 40;
 // the rest covers MPHF/dicts/singletons and other peaks.
 inline constexpr uint64_t kReorderBitsetBudgetDivisor = 2;
 
+// Inputs for sizing a chunk: the compression memory budget and the bytes one
+// read occupies in the bitset array (wider bitsets are used for longer reads).
+struct reorder_chunk_sizing {
+  uint64_t available_memory_bytes = 0;
+  uint64_t bytes_per_read = kReorderBitsetBytesPerRead;
+};
+
 // Returns the max reads per reorder chunk.
-// - available_memory_bytes == 0 → kDefaultReorderChunkReads
-// - otherwise raise to min(floor((budget/2)/40), kMaxReorderChunkReads),
-//   but never below kDefaultReorderChunkReads
-inline auto compute_reorder_chunk_reads(uint64_t available_memory_bytes)
+// - available_memory_bytes == 0 → the default (scaled so the ~2 GB working set
+//   holds for wide bitsets)
+// - otherwise raise to min(floor((budget/2)/bytes_per_read), kMax), but never
+//   below that default
+inline auto compute_reorder_chunk_reads(const reorder_chunk_sizing &sizing)
     -> uint32_t {
-  if (available_memory_bytes == 0) {
-    return kDefaultReorderChunkReads;
+  const uint64_t bytes_per_read = std::max<uint64_t>(sizing.bytes_per_read, 1);
+  const auto default_reads =
+      bytes_per_read > kReorderBitsetBytesPerRead
+          ? static_cast<uint32_t>(uint64_t{kDefaultReorderChunkReads} *
+                                  kReorderBitsetBytesPerRead / bytes_per_read)
+          : kDefaultReorderChunkReads;
+  if (sizing.available_memory_bytes == 0) {
+    return default_reads;
   }
 
   const uint64_t bitset_budget =
-      available_memory_bytes / kReorderBitsetBudgetDivisor;
-  const uint64_t from_memory = bitset_budget / kReorderBitsetBytesPerRead;
-  if (from_memory <= kDefaultReorderChunkReads) {
-    return kDefaultReorderChunkReads;
+      sizing.available_memory_bytes / kReorderBitsetBudgetDivisor;
+  const uint64_t from_memory = bitset_budget / bytes_per_read;
+  if (from_memory <= default_reads) {
+    return default_reads;
   }
 
   return static_cast<uint32_t>(
       std::min<uint64_t>(from_memory, kMaxReorderChunkReads));
+}
+
+// Chunk size for the default 40-byte-per-read bitset.
+inline auto compute_reorder_chunk_reads(const uint64_t available_memory_bytes)
+    -> uint32_t {
+  return compute_reorder_chunk_reads(
+      reorder_chunk_sizing{.available_memory_bytes = available_memory_bytes});
 }
 
 } // namespace spring

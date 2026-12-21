@@ -350,6 +350,9 @@ def run_and_store(
     input_paths, max_read_length = prepare_inputs()
     result = run_benchmark(label, runner_prefix, input_paths, max_read_length)
     save_result(label, result)
+    if require_spring2 and result["roundtrip_status"] != "pass":
+        # Keep the stored result for inspection, but make the job fail.
+        raise RuntimeError(f"{label}: SPRING2 round trip did not reproduce the input")
     return result
 
 

@@ -1,7 +1,14 @@
 // Merged smoke round-trip tests.
 #include "smoke_test_support.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <ios>
+#include <string>
+#include <string_view>
 
 // --- from basic_roundtrip_smoke_tests.cpp ---
 
@@ -441,6 +448,213 @@ TEST_CASE("Smoke single gzipped input restores default basename with .gz") {
   run_spring({"-d", "-i", archive, "-o", restored});
   expect_gzip_output_matches(
       {.actual = restored, .expected = asset_path("test_1.fastq")});
+}
+
+// --- lossless handling of unusual-but-valid input ---
+
+namespace {
+
+constexpr uint32_t kLcgMultiplier = 1664525U;
+constexpr uint32_t kLcgIncrement = 1013904223U;
+constexpr uint32_t kLcgOutputShift = 24U;
+constexpr std::size_t kFastaLineWidth = 60;
+constexpr std::size_t kShortFastqReadLength = 70;
+constexpr std::size_t kTinyFastqReadLength = 50;
+constexpr std::size_t kLongFastaRecordLength = 1500;
+constexpr int kLowercaseEvery = 3;
+
+// Deterministic pseudo-random bases so the inputs are reproducible.
+class BaseGenerator {
+public:
+  explicit BaseGenerator(const uint32_t seed) : state_(seed) {}
+
+  auto next() -> uint32_t {
+    state_ = (state_ * kLcgMultiplier) + kLcgIncrement;
+    return state_;
+  }
+
+  auto bases(const std::size_t count) -> std::string {
+    constexpr std::string_view kAlphabet = "ACGT";
+    std::string result;
+    result.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+      result.push_back(
+          kAlphabet.at((next() >> kLcgOutputShift) % kAlphabet.size()));
+    }
+    return result;
+  }
+
+private:
+  uint32_t state_;
+};
+
+struct TextFile {
+  std::string path;
+  std::string text;
+};
+
+void write_text(const TextFile &file) {
+  std::ofstream out(file.path, std::ios::binary);
+  out << file.text;
+}
+
+struct FastaShape {
+  std::size_t records;
+  std::size_t length;
+  std::size_t empty_every;
+};
+
+auto wrapped_fasta(BaseGenerator &generator, const FastaShape &shape)
+    -> std::string {
+  std::string text;
+  for (std::size_t record = 0; record < shape.records; ++record) {
+    text += ">s" + std::to_string(record) + "\n";
+    if (shape.empty_every != 0 && record % shape.empty_every == 0) {
+      continue;
+    }
+    const std::string bases = generator.bases(shape.length);
+    for (std::size_t start = 0; start < shape.length;
+         start += kFastaLineWidth) {
+      text += bases.substr(start, kFastaLineWidth) + "\n";
+    }
+  }
+  return text;
+}
+
+struct FastqShape {
+  int records;
+  std::size_t length;
+};
+
+auto fastq_text(BaseGenerator &generator, const FastqShape &shape)
+    -> std::string {
+  std::string text;
+  for (int record = 0; record < shape.records; ++record) {
+    text += "@r" + std::to_string(record) + "\n" +
+            generator.bases(shape.length) + "\n+\n" +
+            std::string(shape.length, 'I') + "\n";
+  }
+  return text;
+}
+
+struct RoundTripCase {
+  std::string workspace_name;
+  std::string extension;
+  std::string text;
+};
+
+void expect_exact_round_trip(const RoundTripCase &round_trip) {
+  const SmokeWorkspace workspace(round_trip.workspace_name);
+  const auto input = workspace.path("input." + round_trip.extension);
+  const auto archive = workspace.path("archive.sp");
+  const auto output = workspace.path("output." + round_trip.extension);
+  write_text({.path = input, .text = round_trip.text});
+  run_spring({"-c", "--R1", input, "-o", archive});
+  run_spring({"-d", "-i", archive, "-o", output});
+  smoke_test_support::expect_files_identical(output, input);
+}
+
+} // namespace
+
+TEST_CASE("Smoke lower-case and mixed-case bases round-trip") {
+  constexpr int kRecords = 400;
+  BaseGenerator generator(7);
+  std::string text;
+  for (int record = 0; record < kRecords; ++record) {
+    std::string bases = generator.bases(kShortFastqReadLength);
+    if (record % kLowercaseEvery == 0) {
+      std::ranges::transform(bases, bases.begin(), [](const char base) {
+        return static_cast<char>(base - 'A' + 'a');
+      });
+    }
+    text += "@r" + std::to_string(record) + "\n" + bases + "\n+\n" +
+            std::string(kShortFastqReadLength, 'I') + "\n";
+  }
+  expect_exact_round_trip({
+      .workspace_name = "lowercase_roundtrip",
+      .extension = "fastq",
+      .text = text,
+  });
+}
+
+TEST_CASE("Smoke wrapped FASTA keeps its layout for long records") {
+  constexpr std::size_t kRecords = 6;
+  BaseGenerator generator(11);
+  // Longer than the short-read limit, so the long-read path is used.
+  const FastaShape shape{
+      .records = kRecords,
+      .length = kLongFastaRecordLength,
+      .empty_every = 0,
+  };
+  expect_exact_round_trip({
+      .workspace_name = "long_wrapped_fasta",
+      .extension = "fasta",
+      .text = wrapped_fasta(generator, shape),
+  });
+}
+
+TEST_CASE("Smoke FASTA records without sequence lines are preserved") {
+  constexpr std::size_t kRecords = 60;
+  constexpr std::size_t kLength = 120;
+  constexpr std::size_t kEmptyEvery = 4;
+  BaseGenerator generator(13);
+  const FastaShape shape{
+      .records = kRecords,
+      .length = kLength,
+      .empty_every = kEmptyEvery,
+  };
+  expect_exact_round_trip({
+      .workspace_name = "empty_fasta_records",
+      .extension = "fasta",
+      .text = wrapped_fasta(generator, shape),
+  });
+}
+
+TEST_CASE("Smoke FASTQ with a trailing blank line compresses") {
+  constexpr int kRecords = 100;
+  BaseGenerator generator(17);
+  const std::string text =
+      fastq_text(generator, {
+                                .records = kRecords,
+                                .length = kTinyFastqReadLength,
+                            });
+  const SmokeWorkspace workspace("trailing_blank_line");
+  const auto input = workspace.path("input.fastq");
+  const auto archive = workspace.path("archive.sp");
+  const auto output = workspace.path("output.fastq");
+  const auto expected = workspace.path("expected.fastq");
+  write_text({.path = input, .text = text + "\n"});
+  write_text({.path = expected, .text = text});
+  run_spring({"-c", "--R1", input, "-o", archive});
+  run_spring({"-d", "-i", archive, "-o", output});
+  smoke_test_support::expect_files_identical(output, expected);
+}
+
+TEST_CASE(
+    "Smoke reads-only archive without order restores in any block count") {
+  // -s o keeps no IDs, so there is one ID block per 256k reads; decoding must
+  // not mistake the block count for the encoder thread count.
+  constexpr std::size_t kGenomeLength = 20000;
+  constexpr int kReads = 270000;
+  BaseGenerator generator(19);
+  const std::string genome = generator.bases(kGenomeLength);
+  const SmokeWorkspace workspace("strip_order_many_blocks");
+  const auto input = workspace.path("input.fastq");
+  const auto archive = workspace.path("archive.sp");
+  const auto output = workspace.path("output.fastq");
+  {
+    std::ofstream out(input, std::ios::binary);
+    for (int record = 0; record < kReads; ++record) {
+      const std::size_t start =
+          (generator.next() >> 8U) % (genome.size() - kTinyFastqReadLength);
+      out << "@r" << record << "\n"
+          << genome.substr(start, kTinyFastqReadLength) << "\n+\n"
+          << std::string(kTinyFastqReadLength, 'I') << "\n";
+    }
+  }
+  run_spring({"-c", "--R1", input, "-o", archive, "-t", "1", "-s", "o"});
+  run_spring({"-d", "-i", archive, "-o", output});
+  CHECK(std::filesystem::file_size(output) > 0);
 }
 
 } // namespace

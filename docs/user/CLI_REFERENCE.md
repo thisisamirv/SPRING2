@@ -48,7 +48,7 @@ spring2 --preview -i <archive.sp> [--audit] [--json]
 - `-y`, `--assay <arg>`: select assay mode
 - `-b`, `--cb-len <arg>`: cellular barcode length for sc-RNA R1 CB-prefix stripping (ignored for `sc-bisulfite`; also ignored when `--I1` is present)
 - `-r`, `--compression-route <auto|memory|disk>`: advanced compression routing override (`auto` is the default planner)
-- `-w`, `--tmp-dir <arg>`: advanced directory for disk-path workspaces (`.work-tmp` / `.grouped-tmp`); default is beside the output archive
+- `-w`, `--tmp-dir <arg>`: advanced directory for disk-path workspaces (`.work-tmp` / `.grouped-tmp`); default is beside the output archive. With `-w`, the workspace is named `<archive filename>.<hash of the archive's absolute path>.work-tmp` so concurrent runs sharing one directory do not collide
 - `-a`, `--audit`: run post-compression verification
 
 ## Decompression Options

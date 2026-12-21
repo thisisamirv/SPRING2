@@ -62,6 +62,25 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
   copying; reject oversized zlib gzip buffers before their doubled size wraps.
 - Give each external pthash build an atomically reserved temporary directory and
   divide SPRING2's memory budget among concurrent dictionary builders.
+- Fixed a pthash misaligned-reference (UBSan) finding by dropping the 4-byte packing of its bucket/payload pair record; the CI ASan/UBSan job now fails on any UBSan report (`-fno-sanitize-recover=undefined`).
+- Lowercase and space-containing sequences are now routed to the lossless long-read path (also in assay sampling) instead of being silently upper-cased or mishandled by the short-read packer.
+- Fixed `-s o` decompression inferring the encoding thread count from the ID-block count; it now uses the sequence-block count only, so archives with more ID blocks than threads decode correctly.
+- Wrapped FASTA layout is now preserved in long-read mode and BGZF output, and zero-length FASTA records round-trip.
+- Validate bundle manifest names (no separators, `.`/`..` or control characters) and reduce default output names to a plain filename so a crafted manifest cannot write outside the output directory; paired default decompression names get `.R1`/`.R2` suffixes when they would otherwise collide.
+- Work directories under a shared `-w` are now unique per archive (`<archive>.<path hash><suffix>`), so concurrent runs no longer clobber each other; without `-w` the name is unchanged.
+- Reject output targets that are hardlinks or symlinks to an input, and write archives to `<archive>.spring2-partial` followed by an atomic rename so a failed run never leaves a truncated archive.
+- The encoder now breaks a contig when its span would exceed `MAX_CONTIG_GROWTH`, preventing positions from outgrowing the 32-bit contig limits on very large inputs.
+- A single trailing blank line at the end of a FASTQ file is tolerated; non-uniform `+` lines, mixed CRLF/LF endings and a missing final newline (which the format cannot reproduce byte-for-byte) now produce a warning after preprocessing instead of passing silently.
+- Decompress hardening: bounds-checked `memory_cursor::read_string`, a cap on reads per block, wrap-safe bounds checks, and a clamped `SPRING2_REORDER_CHUNK_SIZE` parse.
+- The `-t` budget is honoured during dictionary construction and key sorting (serial at `-t 1`, otherwise divided among builders); nested thread-pool workers are marked so nested `parallel_for` cannot deadlock, and `submit` waits on already-queued futures if it throws.
+- Fixed `bbhashdict::remove` emptying a single-entry bin when the id did not match, and the `updaterefcount` reverse-branch copy overlapping in the wrong direction.
+- Reorder chunk sizing accounts for the bitset width of each read, so wide-read inputs no longer overshoot the memory budget.
+- Explicit `-y bisulfite` / `sc-bisulfite` now applies the bisulfite encoding configuration, as auto-detection does.
+- Fixed duplicate progress bars, `-m` overflow (now saturates), JSON output for option errors under `-p --json`, default archive names for dotted inputs (`run.A.fq` → `run.A.sp`), and a read-only backup file aborting decompression (now a warning).
+- Windows MinGW executables embed the UTF-8 application manifest so non-ASCII paths work.
+- sc-RNA index-suffix stripping fails with a clear error instead of writing an archive that cannot be restored, and the CB-prefix error message includes a hint.
+- C API: archive paths are scrubbed from error messages before status classification, library output to stderr is silenced, and the readability probe no longer misreports directories.
+- Release workflow verifies the tag matches the source version and marks `-` tags as prereleases; benchmark scripts (`quick.py`, `thread_crc.py`, `bench_suite.py`) exit non-zero on round-trip failure and the integration test helper quotes Windows commands correctly.
 - Check native encoder/reorder buffers and packed-read capacity before indexing, and reject incomplete singleton order records; cover boundary failures with focused unit tests.
 - Reject corrupt packed-sequence chunks with oversized base counts as archive corruption instead of attempting an unbounded allocation.
 - Thread-pool task exceptions are captured and propagated through futures instead of terminating the process.

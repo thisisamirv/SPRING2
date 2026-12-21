@@ -508,6 +508,15 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           persist-credentials: false
 
+      - name: Verify the tag matches the source version
+        run: |
+          source_version=$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/common/version.h)
+          tag_version="${RELEASE_TAG#v}"
+          if [ -z "$source_version" ] || [ "$source_version" != "$tag_version" ]; then
+            echo "Tag $RELEASE_TAG does not match src/common/version.h ($source_version)" >&2
+            exit 1
+          fi
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -548,6 +557,8 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ env.RELEASE_TAG }}
           draft: true
+          # Tags such as v1.6.0-rc.1 are release candidates.
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           files: release/*
           fail_on_unmatched_files: true
         env:

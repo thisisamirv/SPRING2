@@ -120,8 +120,27 @@ auto create_tar_archive_from_sources_impl(
     tar::Writer writer(&archive_bytes);
     write_all(writer);
   } else {
-    tar::Writer writer{tar::FromFile{*archive_path}};
-    write_all(writer);
+    // Write beside the target and rename on success, so a failure part way
+    // through never truncates an existing archive or leaves a partial one at
+    // the final path.
+    const std::string partial_path = *archive_path + ".spring2-partial";
+    try {
+      {
+        tar::Writer writer{tar::FromFile{partial_path}};
+        write_all(writer);
+      }
+      std::error_code rename_error;
+      std::filesystem::rename(partial_path, *archive_path, rename_error);
+      if (rename_error) {
+        throw std::runtime_error(
+            "Failed to move finished archive into place '" + *archive_path +
+            "': " + rename_error.message());
+      }
+    } catch (...) {
+      std::error_code ignored;
+      std::filesystem::remove(partial_path, ignored);
+      throw;
+    }
   }
 
   SPRING_LOG_DEBUG(

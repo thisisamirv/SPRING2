@@ -4,6 +4,7 @@
 #ifndef SPRING_INPUT_PREPARATION_H_
 #define SPRING_INPUT_PREPARATION_H_
 
+#include "io_utils.h"
 #include "params.h"
 #include "quality_id_reordering.h"
 #include "read_reordering.h"
@@ -22,6 +23,9 @@ struct input_detection_summary {
   uint32_t max_read_length = 0;
   std::array<bool, 2> use_crlf_by_stream = {false, false};
   bool contains_non_acgtn_symbols = false;
+  // Per-stream input forms the archive does not reproduce byte for byte,
+  // observed while the records are ingested.
+  std::array<fastq_format_notes, 2> format_notes{};
   uint64_t sampled_fragments = 0;
 
   [[nodiscard]] auto use_crlf() const -> bool {

@@ -1,6 +1,7 @@
 // Merged unit tests. Sources: workflow_hardening_unit_tests.cpp,
 // compression_storage_plan_unit_tests.cpp,
 // disk_path_memory_reduction_unit_tests.cpp
+#include "../../src/common/bundle_manifest.h"
 #include "../../src/common/params.h"
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
@@ -8,6 +9,7 @@
 #include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +17,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 // --- from workflow_hardening_unit_tests.cpp ---
 
@@ -279,12 +282,22 @@ TEST_CASE("Compression workspace dir honors --tmp-dir/-w override") {
 
   const auto overridden = spring::resolve_compression_workspace_dir(
       archive, "/dev/shm", ".work-tmp");
-  CHECK(overridden == std::filesystem::path("/dev/shm/sample.sp.work-tmp"));
+  CHECK(overridden.parent_path() == std::filesystem::path("/dev/shm"));
+  CHECK(overridden.filename().string().starts_with("sample.sp."));
+  CHECK(overridden.filename().string().ends_with(".work-tmp"));
 
   const auto grouped = spring::resolve_compression_workspace_dir(
       archive, "/tmp/spring-work", ".grouped-tmp");
-  CHECK(grouped ==
-        std::filesystem::path("/tmp/spring-work/sample.sp.grouped-tmp"));
+  CHECK(grouped.parent_path() == std::filesystem::path("/tmp/spring-work"));
+  CHECK(grouped.filename().string().ends_with(".grouped-tmp"));
+
+  // The same archive file name in different directories must not share a
+  // workspace inside one --tmp-dir.
+  const auto other = spring::resolve_compression_workspace_dir(
+      "elsewhere/sample.sp", "/dev/shm", ".work-tmp");
+  CHECK(other != overridden);
+  CHECK(spring::resolve_compression_workspace_dir(archive, "/dev/shm",
+                                                  ".work-tmp") == overridden);
 }
 
 // --- from disk_path_memory_reduction_unit_tests.cpp ---
@@ -393,4 +406,60 @@ TEST_CASE("EncodingConfig use_external_mphf defaults to false") {
   const spring::compression_params cp{};
   CHECK(!cp.encoding.use_external_mphf);
   CHECK(cp.encoding.mphf_tmp_dir.empty());
+}
+
+TEST_CASE("default archive names keep dotted sample names") {
+  CHECK(spring::default_archive_name_from_input("dir/run.A.fq") == "run.A.sp");
+  CHECK(spring::default_archive_name_from_input("reads.fastq.gz") ==
+        "reads.sp");
+  CHECK(spring::default_archive_name_from_input("sample.R1.FASTQ") ==
+        "sample.R1.sp");
+  CHECK(spring::default_archive_name_from_input("reads.txt") == "reads.sp");
+}
+
+TEST_CASE("compression target must not alias an input through a link") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path dir =
+      std::filesystem::temp_directory_path() /
+      ("spring2_wf_alias_" + std::to_string(tick));
+  std::filesystem::create_directories(dir);
+  const std::string input = (dir / "reads.fq").string();
+  {
+    std::ofstream out(input, std::ios::binary);
+    out << "@r\nACGT\n+\nIIII\n";
+  }
+  const std::string alias = (dir / "alias.sp").string();
+  std::error_code link_error;
+  std::filesystem::create_hard_link(input, alias, link_error);
+
+  CHECK_THROWS_AS(spring::validate_compression_target({input}, input),
+                  std::runtime_error);
+  if (!link_error) {
+    CHECK_THROWS_AS(spring::validate_compression_target({input}, alias),
+                    std::runtime_error);
+  }
+  CHECK_NOTHROW(spring::validate_compression_target(
+      {input}, (dir / "fresh.sp").string()));
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("grouped default outputs never leave the working directory") {
+  spring::bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.r1_name = "../escaped_r1.fq";
+  manifest.r2_name = "/abs/path/r2.fq";
+  const auto outputs = spring::build_default_grouped_output_paths(manifest);
+  REQUIRE(outputs.size() == 2);
+  for (const std::string &output : outputs) {
+    CAPTURE(output);
+    CHECK(std::filesystem::path(output).parent_path().empty());
+  }
+}
+
+TEST_CASE("paired default decompression names stay distinct") {
+  const auto io = spring::resolve_decompression_io(
+      {"pair.sp"}, {}, /*paired_end=*/true, false, false, false, "dir1/s.fq",
+      "dir2/s.fq", /*fasta_mode=*/false);
+  CHECK(io.output_path_1 != io.output_path_2);
 }

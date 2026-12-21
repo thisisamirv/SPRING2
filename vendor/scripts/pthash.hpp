@@ -167,7 +167,9 @@ struct seed_runtime_error : public std::runtime_error {
   seed_runtime_error() : std::runtime_error("seed did not work") {}
 };
 
-#pragma pack(push, 4)
+// Records of the temporary pair files are read in place from a memory mapping,
+// so they use the natural layout: every record stays 8-byte aligned (a packed
+// 12-byte record would make the 64-bit payload a misaligned access).
 struct bucket_payload_pair {
   bucket_id_type bucket_id = 0;
   uint64_t payload = 0;
@@ -178,7 +180,8 @@ struct bucket_payload_pair {
            (bucket_id == other.bucket_id and payload < other.payload);
   }
 };
-#pragma pack(pop)
+static_assert(alignof(bucket_payload_pair) == alignof(uint64_t));
+static_assert(sizeof(bucket_payload_pair) % alignof(uint64_t) == 0);
 
 struct bucket_descriptor {
   bucket_id_type id;

@@ -40,6 +40,25 @@ private:
   int previous_;
 };
 
+// Marks the current thread as running parallel_for work for its lifetime, so a
+// parallel_for called from it spawns its own threads instead of queueing on
+// the shared pool (whose workers may all be waiting on this thread).
+class ScopedWorkerThreadMark {
+public:
+  ScopedWorkerThreadMark();
+  ~ScopedWorkerThreadMark();
+
+  ScopedWorkerThreadMark(const ScopedWorkerThreadMark &) = delete;
+  auto operator=(const ScopedWorkerThreadMark &)
+      -> ScopedWorkerThreadMark & = delete;
+  ScopedWorkerThreadMark(ScopedWorkerThreadMark &&) = delete;
+  auto operator=(ScopedWorkerThreadMark &&)
+      -> ScopedWorkerThreadMark & = delete;
+
+private:
+  bool previous_;
+};
+
 // Whether destroying the pool joins its workers.
 enum class ThreadPoolLifetime : std::uint8_t {
   kJoinOnDestruction,
@@ -162,7 +181,12 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
     std::vector<std::jthread> workers;
     workers.reserve(static_cast<size_t>(threads - 1));
     for (int shard = 1; shard < threads; ++shard) {
-      workers.emplace_back([&, shard] { run_shard(shard); });
+      workers.emplace_back([&, shard] {
+        // These threads count as workers too, so a deeper parallel_for also
+        // spawns threads instead of queueing on a pool they may be blocking.
+        const ScopedWorkerThreadMark worker_mark;
+        run_shard(shard);
+      });
     }
     run_shard(0);
     workers.clear();
@@ -170,8 +194,16 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
     ThreadPool &pool = ThreadPool::shared();
     std::vector<std::future<void>> futures;
     futures.reserve(static_cast<size_t>(threads - 1));
-    for (int shard = 1; shard < threads; ++shard) {
-      futures.push_back(pool.submit([&, shard] { run_shard(shard); }));
+    try {
+      for (int shard = 1; shard < threads; ++shard) {
+        futures.push_back(pool.submit([&, shard] { run_shard(shard); }));
+      }
+    } catch (...) {
+      // Queued shards reference this stack frame; let them finish first.
+      for (const auto &queued : futures) {
+        queued.wait();
+      }
+      throw;
     }
     run_shard(0);
     for (auto &future : futures) {

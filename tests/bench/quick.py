@@ -62,8 +62,8 @@ def preview_bin() -> pathlib.Path:
     return spring_bin()
 
 
-def run_single_file_benchmark(input_path: pathlib.Path) -> None:
-    """Compress and decompress one FASTQ file and report the round-trip result."""
+def run_single_file_benchmark(input_path: pathlib.Path) -> bool:
+    """Compress and decompress one FASTQ file; return whether it round-tripped."""
 
     spring = spring_bin()
     preview = preview_bin()
@@ -122,6 +122,7 @@ def run_single_file_benchmark(input_path: pathlib.Path) -> None:
     print(f"    Bit-perfect:     {'YES' if bit_perfect else 'NO'}")
     print(f"    Compression time:{compress_metrics.elapsed_seconds:9.3f}s")
     print(f"    Decompression time:{decompress_metrics.elapsed_seconds:7.3f}s")
+    return bit_perfect
 
 
 def assay_samples() -> list[dict[str, str | list[str]]]:
@@ -168,11 +169,12 @@ def lane_flag(name: str) -> str:
     return f"--{token}"
 
 
-def run_assay_suite() -> None:
-    """Benchmark auto and DNA assay modes on the curated assay fixtures."""
+def run_assay_suite() -> bool:
+    """Benchmark auto and DNA assay modes; return whether every sample round-tripped."""
 
     spring = spring_bin()
     preview = preview_bin()
+    all_round_tripped = True
     print("\n--- Running Assay Benchmark Suite ---")
     ensure_directory(LOG_DIR)
     ensure_directory(OUTPUT_DIR)
@@ -241,6 +243,7 @@ def run_assay_suite() -> None:
             log_path=LOG_DIR / f"{stem}.auto.decompress.log",
         )
         bit_perfect = normalized_fastq_match(files, restored_files)
+        all_round_tripped = all_round_tripped and bit_perfect
         print(f"    Bit-perfect: {'YES' if bit_perfect else 'NO'}")
 
         print("  Step 3: Compression with --assay dna")
@@ -277,6 +280,7 @@ def run_assay_suite() -> None:
             print("    Domain optimization NEUTRAL (within noise vs DNA mode)")
         else:
             print("    Domain optimization SUCCESS")
+    return all_round_tripped
 
 
 def main() -> int:
@@ -289,10 +293,8 @@ def main() -> int:
         args.input_fastq == str(INPUT_DIR / "sample.fastq")
         and (INPUT_DIR / "test_3_R1.fastq.gz").exists()
     ):
-        run_assay_suite()
-        return 0
-    run_single_file_benchmark(input_path)
-    return 0
+        return 0 if run_assay_suite() else 1
+    return 0 if run_single_file_benchmark(input_path) else 1
 
 
 if __name__ == "__main__":

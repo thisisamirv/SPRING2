@@ -33,6 +33,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -280,8 +281,12 @@ void updaterefcount(const std::bitset<bitset_size> &current_read,
           std::max<int>(reference_length - shift, current_read_length);
     } else {
       if (current_read_length - shift >= reference_length) {
-        for (int ref_index = current_read_length - shift - reference_length;
-             ref_index < current_read_length - shift; ref_index++) {
+        // Moves the counts up by `offset`. Source and destination ranges can
+        // overlap, so walk downwards to read every source before it is
+        // overwritten.
+        for (int ref_index = current_read_length - shift - 1;
+             ref_index >= current_read_length - shift - reference_length;
+             ref_index--) {
           for (int base_index = 0; base_index < 4; base_index++) {
             spring::at(base_counts.at(base_index), ref_index) = spring::at(
                 base_counts.at(base_index),
@@ -1826,12 +1831,19 @@ auto reorder_main(reorder_input_artifact input_artifact,
   const uint32_t kReorderChunkReads = [](uint64_t memory_budget) -> uint32_t {
     const auto env = read_environment_variable("SPRING2_REORDER_CHUNK_SIZE");
     if (env) {
-      const auto override_reads = std::strtol(env->c_str(), nullptr, 10);
+      const auto override_reads =
+          static_cast<uint64_t>(std::strtoull(env->c_str(), nullptr, 10));
+      // Clamp instead of truncating: a multiple of 2^32 must not become 0.
       if (override_reads > 0) {
-        return static_cast<uint32_t>(override_reads);
+        return static_cast<uint32_t>(std::min<uint64_t>(
+            override_reads, std::numeric_limits<uint32_t>::max()));
       }
     }
-    return compute_reorder_chunk_reads(memory_budget);
+    const reorder_chunk_sizing sizing{
+        .available_memory_bytes = memory_budget,
+        .bytes_per_read = bitset_size / 8U,
+    };
+    return compute_reorder_chunk_reads(sizing);
   }(cp.encoding.available_memory_bytes);
   const uint32_t total0 = reorder_state.numreads_array.at(0);
   const uint32_t total1 = reorder_state.numreads_array.at(1);

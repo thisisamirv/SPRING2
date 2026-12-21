@@ -4,6 +4,8 @@
 #ifndef SPRING_BUNDLE_MANIFEST_H_
 #define SPRING_BUNDLE_MANIFEST_H_
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -110,6 +112,30 @@ inline auto parse_bundle_manifest_map(
   manifest.r3_name = get("r3_name");
   manifest.i1_name = get("i1_name");
   manifest.i2_name = get("i2_name");
+
+  // These names become default output file names on decompression. Compression
+  // only records bare file names, so path separators, "." / ".." and control
+  // characters indicate a damaged or hostile manifest.
+  const std::array<const std::string *, 5> original_names = {
+      &manifest.r1_name, &manifest.r2_name, &manifest.r3_name,
+      &manifest.i1_name, &manifest.i2_name,
+  };
+  for (const std::string *name : original_names) {
+    if (name->empty()) {
+      continue;
+    }
+    const bool unsafe =
+        *name == "." || *name == ".." ||
+        name->find_first_of("/\\") != std::string::npos ||
+        std::ranges::any_of(*name, [](const char character) -> bool {
+          return static_cast<unsigned char>(character) < 0x20U;
+        });
+    if (unsafe) {
+      throw std::runtime_error(
+          "Invalid bundle manifest: original file names must not contain "
+          "path components.");
+    }
+  }
 
   if (manifest.version != kBundleVersion ||
       manifest.read_archive_name.empty() || manifest.r1_name.empty()) {

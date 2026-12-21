@@ -475,11 +475,17 @@ auto spring_command(const std::vector<std::string> &args) -> std::string {
 
 auto system_status(const std::string &cmd) -> int {
   // Integration tests intentionally invoke the platform command processor.
-  // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
-  const int status = std::system(cmd.c_str());
 #ifdef _WIN32
+  // cmd.exe strips the first and last quote of a line that starts with a
+  // quote, which breaks a quoted executable path containing spaces; wrapping
+  // the whole command in one more pair of quotes keeps it intact.
+  const std::string wrapped = "\"" + cmd + "\"";
+  // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
+  const int status = std::system(wrapped.c_str());
   return status;
 #else
+  // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
+  const int status = std::system(cmd.c_str());
   if (status == -1) {
     return -1;
   }

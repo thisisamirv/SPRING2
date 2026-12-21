@@ -123,15 +123,21 @@ public:
 
 namespace detail {
 
-inline auto external_mphf_ram_limit(uint64_t default_limit,
-                                    uint64_t available_memory,
-                                    int num_dictionaries) -> uint64_t {
+struct external_mphf_ram_request {
+  uint64_t default_limit;
+  uint64_t available_memory;
+  int num_dictionaries;
+};
+
+inline auto external_mphf_ram_limit(const external_mphf_ram_request &request)
+    -> uint64_t {
   constexpr uint64_t kUnknownMemoryLimit = 64ULL << 20U;
   const uint64_t per_builder =
-      available_memory == 0
+      request.available_memory == 0
           ? kUnknownMemoryLimit
-          : available_memory / 2U / static_cast<uint64_t>(num_dictionaries);
-  return std::min(default_limit, per_builder);
+          : request.available_memory / 2U /
+                static_cast<uint64_t>(request.num_dictionaries);
+  return std::min(request.default_limit, per_builder);
 }
 
 struct thread_range {
@@ -259,8 +265,9 @@ inline auto sort_and_deduplicate_keys(uint64_t *dictionary_keys,
     return key_count;
   }
 
+  // Honour the caller's -t budget; chunks beyond it would only add merge work.
   const int chunk_count = static_cast<int>(std::max<int64_t>(
-      1, std::min<int64_t>(default_parallel_thread_count(), key_count)));
+      1, std::min<int64_t>(ScopedParallelThreadBudget::current(), key_count)));
   if (chunk_count == 1) {
     std::ranges::sort(keys);
   } else {
@@ -273,48 +280,60 @@ inline auto sort_and_deduplicate_keys(uint64_t *dictionary_keys,
     }
     spring::at(chunk_boundaries, static_cast<std::size_t>(chunk_count)) =
         key_count;
-    parallel_for(0, chunk_count, [&](int64_t chunk_index) {
-      const auto chunk = static_cast<std::size_t>(chunk_index);
-      const uint64_t begin = spring::at(chunk_boundaries, chunk);
-      const uint64_t end = spring::at(chunk_boundaries, chunk + 1);
-      if (begin < end) {
-        std::ranges::sort(keys.subspan(static_cast<std::size_t>(begin),
-                                       static_cast<std::size_t>(end - begin)));
-      }
-    });
+    // One task per chunk: the default 4096-item grain would run all of them on
+    // a single thread, since there are only a handful of chunks.
+    parallel_for(
+        0, chunk_count, chunk_count,
+        [&](int64_t chunk_index) {
+          const auto chunk = static_cast<std::size_t>(chunk_index);
+          const uint64_t begin = spring::at(chunk_boundaries, chunk);
+          const uint64_t end = spring::at(chunk_boundaries, chunk + 1);
+          if (begin < end) {
+            std::ranges::sort(
+                keys.subspan(static_cast<std::size_t>(begin),
+                             static_cast<std::size_t>(end - begin)));
+          }
+        },
+        1);
 
     uint64_t *source_keys = dictionary_keys;
     uint64_t *destination_keys = scratch.data();
     for (int merge_width = 1; merge_width < chunk_count; merge_width *= 2) {
       const int merge_count =
           (chunk_count + (2 * merge_width) - 1) / (2 * merge_width);
-      parallel_for(0, merge_count, [&](int64_t merge_index) {
-        const int left_chunk = static_cast<int>(merge_index) * 2 * merge_width;
-        const int middle_chunk =
-            std::min(left_chunk + merge_width, chunk_count);
-        const int right_chunk =
-            std::min(left_chunk + (2 * merge_width), chunk_count);
-        const auto left = static_cast<std::size_t>(left_chunk);
-        const auto middle = static_cast<std::size_t>(middle_chunk);
-        const auto right = static_cast<std::size_t>(right_chunk);
-        const uint64_t left_begin = spring::at(chunk_boundaries, left);
-        const uint64_t middle_end = spring::at(chunk_boundaries, middle);
-        const uint64_t right_end = spring::at(chunk_boundaries, right);
-        if (middle_chunk == right_chunk) {
-          const std::span<const uint64_t> source(source_keys, key_count);
-          const std::span<uint64_t> destination(destination_keys, key_count);
-          std::ranges::copy(
-              source.subspan(static_cast<std::size_t>(left_begin),
-                             static_cast<std::size_t>(right_end - left_begin)),
-              destination
-                  .subspan(static_cast<std::size_t>(left_begin),
-                           static_cast<std::size_t>(right_end - left_begin))
-                  .begin());
-        } else {
-          merge_sorted_key_ranges(source_keys, destination_keys, left_begin,
-                                  middle_end, right_end);
-        }
-      });
+      parallel_for(
+          0, merge_count, merge_count,
+          [&](int64_t merge_index) {
+            const int left_chunk =
+                static_cast<int>(merge_index) * 2 * merge_width;
+            const int middle_chunk =
+                std::min(left_chunk + merge_width, chunk_count);
+            const int right_chunk =
+                std::min(left_chunk + (2 * merge_width), chunk_count);
+            const auto left = static_cast<std::size_t>(left_chunk);
+            const auto middle = static_cast<std::size_t>(middle_chunk);
+            const auto right = static_cast<std::size_t>(right_chunk);
+            const uint64_t left_begin = spring::at(chunk_boundaries, left);
+            const uint64_t middle_end = spring::at(chunk_boundaries, middle);
+            const uint64_t right_end = spring::at(chunk_boundaries, right);
+            if (middle_chunk == right_chunk) {
+              const std::span<const uint64_t> source(source_keys, key_count);
+              const std::span<uint64_t> destination(destination_keys,
+                                                    key_count);
+              std::ranges::copy(
+                  source.subspan(
+                      static_cast<std::size_t>(left_begin),
+                      static_cast<std::size_t>(right_end - left_begin)),
+                  destination
+                      .subspan(static_cast<std::size_t>(left_begin),
+                               static_cast<std::size_t>(right_end - left_begin))
+                      .begin());
+            } else {
+              merge_sorted_key_ranges(source_keys, destination_keys, left_begin,
+                                      middle_end, right_end);
+            }
+          },
+          1);
       std::swap(source_keys, destination_keys);
     }
 
@@ -664,8 +683,11 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     if (use_external) {
       pthash::build_configuration config;
       config.tmp_dir = mphf_tmp_dir;
-      config.ram = detail::external_mphf_ram_limit(
-          config.ram, settings.available_memory_bytes, numdict);
+      config.ram = detail::external_mphf_ram_limit({
+          .default_limit = config.ram,
+          .available_memory = settings.available_memory_bytes,
+          .num_dictionaries = numdict,
+      });
       current_dict.bphf->build_in_external_memory(dictionary_keys_data,
                                                   current_dict.numkeys, config);
     } else {
@@ -714,17 +736,23 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     detail::restore_bucket_starts(current_dict);
   };
 
-  if (numdict <= 1) {
+  // The builders run on plain std::jthreads, which start with a fresh
+  // thread-local budget; hand each its share of the caller's -t value so -t 1
+  // stays single-threaded and larger values are not exceeded.
+  const int thread_budget = ScopedParallelThreadBudget::current();
+  if (numdict <= 1 || thread_budget <= 1) {
     for (int dict_index = 0; dict_index < numdict; dict_index++) {
       build_dictionary(dict_index);
     }
   } else {
+    const int per_builder_budget = std::max(1, thread_budget / numdict);
     std::vector<std::exception_ptr> failures(static_cast<std::size_t>(numdict));
     {
       std::vector<std::jthread> builders;
       builders.reserve(static_cast<std::size_t>(numdict));
       for (int dict_index = 0; dict_index < numdict; dict_index++) {
         builders.emplace_back([&, dict_index]() -> void {
+          const ScopedParallelThreadBudget budget(per_builder_budget);
           try {
             build_dictionary(dict_index);
           } catch (...) {

@@ -471,11 +471,29 @@ struct fastq_digests {
   uint32_t *sequence = nullptr;
   uint32_t *quality = nullptr;
   uint32_t *id = nullptr;
+  fastq_format_notes *notes = nullptr;
 };
 
 auto note_crlf(bool *saw_crlf, const std::string &line) -> void {
   if (saw_crlf != nullptr && !line.empty() && line.back() == '\r') {
     *saw_crlf = true;
+  }
+}
+
+// Records the line ending a line used, and whether the final line was
+// unterminated. Must be called right after the getline that read `line`.
+auto note_line_ending(const fastq_digests &digests, const std::istream &input,
+                      const std::string &line) -> void {
+  fastq_format_notes *notes = digests.notes;
+  if (notes == nullptr) {
+    return;
+  }
+  if (input.eof()) {
+    notes->missing_final_newline = true;
+  } else if (!line.empty() && line.back() == '\r') {
+    notes->saw_crlf_line = true;
+  } else {
+    notes->saw_lf_line = true;
   }
 }
 
@@ -512,6 +530,7 @@ auto read_fasta_sequence(std::istream &input, std::string &sequence,
       }
       break;
     }
+    note_line_ending(digests, input, line);
     note_crlf(saw_crlf, line);
     remove_CR_from_end(line);
     if (fasta_line_segments != nullptr) {
@@ -540,12 +559,12 @@ auto read_fasta_sequence(std::istream &input, std::string &sequence,
   }
 }
 
-auto read_fastq_record(std::istream &input, std::string &sequence,
-                       std::string &quality, bool *saw_crlf,
-                       uint32_t record_index, uint32_t num_reads,
-                       uint32_t *read_lengths, uint8_t *read_contains_n,
-                       bool validate_quality_length, fastq_digests digests)
-    -> void {
+auto read_fastq_record(std::istream &input, const std::string &id,
+                       std::string &sequence, std::string &quality,
+                       bool *saw_crlf, uint32_t record_index,
+                       uint32_t num_reads, uint32_t *read_lengths,
+                       uint8_t *read_contains_n, bool validate_quality_length,
+                       fastq_digests digests) -> void {
   if (!std::getline(input, sequence)) {
     SPRING_LOG_DEBUG(
         "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
@@ -553,6 +572,7 @@ auto read_fastq_record(std::istream &input, std::string &sequence,
         std::to_string(record_index));
     throw std::runtime_error(kInvalidFastqError);
   }
+  note_line_ending(digests, input, sequence);
   note_crlf(saw_crlf, sequence);
   remove_CR_from_end(sequence);
   const uint32_t sequence_length =
@@ -576,6 +596,7 @@ auto read_fastq_record(std::istream &input, std::string &sequence,
         std::to_string(record_index));
     throw std::runtime_error(kInvalidFastqError);
   }
+  note_line_ending(digests, input, plus_line);
   note_crlf(saw_crlf, plus_line);
   if (plus_line.empty() || plus_line.at(0) != '+') {
     const int actual_plus_char =
@@ -586,6 +607,20 @@ auto read_fastq_record(std::istream &input, std::string &sequence,
                      ", index=" + std::to_string(record_index));
     throw std::runtime_error(kInvalidFastqError);
   }
+  if (digests.notes != nullptr) {
+    std::string_view plus(plus_line);
+    if (!plus.empty() && plus.back() == '\r') {
+      plus.remove_suffix(1);
+    }
+    const bool matches_stored_form =
+        digests.notes->plus_repeats_id
+            ? (plus.size() == id.size() && !id.empty() &&
+               plus.substr(1) == std::string_view(id).substr(1))
+            : plus.size() == 1;
+    if (!matches_stored_form) {
+      digests.notes->nonstandard_plus = true;
+    }
+  }
   if (!std::getline(input, quality)) {
     SPRING_LOG_DEBUG(
         "block_id=io-utils:fastq-read, read_fastq_block parse failure: "
@@ -593,6 +628,7 @@ auto read_fastq_record(std::istream &input, std::string &sequence,
         std::to_string(record_index));
     throw std::runtime_error(kInvalidFastqError);
   }
+  note_line_ending(digests, input, quality);
   note_crlf(saw_crlf, quality);
   remove_CR_from_end(quality);
   if (validate_quality_length && quality.size() != sequence.size()) {
@@ -609,7 +645,10 @@ auto fasta_line_segments_are_trivial(const std::vector<uint32_t> &segments,
                                      const std::size_t sequence_length)
     -> bool {
   if (segments.empty()) {
-    return true;
+    // No lines were recorded. For a non-empty sequence that means "no layout
+    // information" (single line). An empty record with zero lines must not be
+    // written back as a blank line, so it needs an explicit layout entry.
+    return sequence_length != 0;
   }
   return segments.size() == 1 &&
          static_cast<std::size_t>(segments.at(0)) == sequence_length;
@@ -812,14 +851,19 @@ auto gzip_compress_string(const std::string &input, int level) -> std::string {
   return output;
 }
 
+// True when the stream has no more input (peeks only, never consumes).
+auto input_exhausted(std::istream &stream) -> bool {
+  return stream.peek() == std::char_traits<char>::eof();
+}
+
 auto read_fastq_block(std::istream *input_stream, std::string *id_array,
                       std::string *read_array, std::string *quality_array,
                       const uint32_t &num_reads, const bool &fasta_flag,
                       uint32_t *read_lengths, uint8_t *read_contains_n,
                       uint32_t *sequence_crc, uint32_t *quality_crc,
                       uint32_t *id_crc, const bool validate_quality_length,
-                      bool *saw_crlf, FastaLineSegments *fasta_line_segments)
-    -> uint32_t {
+                      bool *saw_crlf, FastaLineSegments *fasta_line_segments,
+                      fastq_format_notes *format_notes) -> uint32_t {
   const fastq_columns columns{
       .ids = id_array,
       .reads = read_array,
@@ -829,6 +873,7 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
       .sequence = sequence_crc,
       .quality = quality_crc,
       .id = id_crc,
+      .notes = format_notes,
   };
   if (!fasta_flag && columns.qualities == nullptr) {
     throw std::runtime_error(
@@ -857,8 +902,14 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
       }
       break;
     }
+    note_line_ending(digests, *input_stream, id);
     note_crlf(saw_crlf, id);
     remove_CR_from_end(id);
+    if (!fasta_flag && id.empty() && input_exhausted(*input_stream)) {
+      // A single empty line where a record header belongs, with nothing after
+      // it, is just a trailing blank line at the end of the file.
+      break;
+    }
     if (digests.id != nullptr) {
       update_record_crc(*digests.id, id);
     }
@@ -874,7 +925,7 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
       continue;
     }
 
-    read_fastq_record(*input_stream,
+    read_fastq_record(*input_stream, id,
                       nth(columns.reads, num_reads, reads_processed),
                       nth(columns.qualities, num_reads, reads_processed),
                       saw_crlf, reads_processed, num_reads, read_lengths,
@@ -1005,7 +1056,8 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
   if (bgzf_flag) {
     write_bgzf_fastq_block(output_stream, id_array, read_array, quality_array,
                            num_reads, num_thr, compression_level, use_crlf,
-                           fasta_mode, quality_header_has_id);
+                           fasta_mode, quality_header_has_id,
+                           fasta_line_segments);
   } else if (gzip_flag) {
     std::vector<std::string> compressed(static_cast<size_t>(num_thr));
     const std::vector<read_range> thread_ranges =
@@ -1080,7 +1132,8 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
                             const uint32_t &num_reads, const int &num_thr,
                             const int &compression_level, const bool use_crlf,
                             const bool fasta_mode,
-                            const bool quality_header_has_id) {
+                            const bool quality_header_has_id,
+                            const FastaLineSegments *fasta_line_segments) {
   if (num_reads == 0) {
     return;
   }
@@ -1097,7 +1150,7 @@ void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
       const read_range &range = thread_ranges.at(static_cast<size_t>(tid));
       append_fastq_records_range(local_buf, id_array, read_array, quality_array,
                                  range, use_crlf, fasta_mode,
-                                 quality_header_has_id);
+                                 quality_header_has_id, fasta_line_segments);
       bgzf_blocks.at(static_cast<size_t>(tid)) =
           bgzf_compress_buffer(local_buf, thread_and_level.second);
     } catch (const std::exception &ex) {

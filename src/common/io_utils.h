@@ -83,6 +83,21 @@ void decode_fasta_layout_block_bytes(std::string_view bytes,
                                      FastaLineSegments &segments_out,
                                      uint32_t num_reads);
 
+// Input forms the archive does not reproduce byte for byte. Content and record
+// digests are unaffected; the readers observe these so the normalisation is
+// reported instead of happening silently.
+struct fastq_format_notes {
+  // The '+' line form the archive stores (taken from the first record).
+  bool plus_repeats_id = false;
+  bool saw_crlf_line = false;
+  bool saw_lf_line = false;
+  bool nonstandard_plus = false;
+  bool missing_final_newline = false;
+};
+
+// True when the stream has no more input (peeks only, never consumes).
+auto input_exhausted(std::istream &stream) -> bool;
+
 // FASTQ block helpers.
 auto read_fastq_block(
     std::istream *input_stream, std::string *id_array, std::string *read_array,
@@ -91,7 +106,8 @@ auto read_fastq_block(
     uint8_t *read_contains_n = nullptr, uint32_t *sequence_crc = nullptr,
     uint32_t *quality_crc = nullptr, uint32_t *id_crc = nullptr,
     bool validate_quality_length = false, bool *saw_crlf = nullptr,
-    FastaLineSegments *fasta_line_segments = nullptr) -> uint32_t;
+    FastaLineSegments *fasta_line_segments = nullptr,
+    fastq_format_notes *format_notes = nullptr) -> uint32_t;
 
 void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        std::string *read_array,
@@ -102,13 +118,12 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        bool fasta_mode, bool quality_header_has_id = false,
                        const FastaLineSegments *fasta_line_segments = nullptr);
 
-void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
-                            std::string *read_array,
-                            const std::string *quality_array,
-                            const uint32_t &num_reads, const int &num_thr,
-                            const int &compression_level, bool use_crlf,
-                            bool fasta_mode,
-                            bool quality_header_has_id = false);
+void write_bgzf_fastq_block(
+    std::ofstream &output_stream, std::string *id_array,
+    std::string *read_array, const std::string *quality_array,
+    const uint32_t &num_reads, const int &num_thr, const int &compression_level,
+    bool use_crlf, bool fasta_mode, bool quality_header_has_id = false,
+    const FastaLineSegments *fasta_line_segments = nullptr);
 
 // ID stream helpers (using libbsc).
 auto compress_id_block_bytes(std::string *id_array, const uint32_t &num_ids,

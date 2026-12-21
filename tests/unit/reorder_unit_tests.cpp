@@ -123,11 +123,16 @@ TEST_CASE("concurrent external pthash builds use independent temporary files") {
 
 TEST_CASE("external pthash memory budget is divided across dictionaries") {
   constexpr uint64_t kGiB = 1ULL << 30U;
-  CHECK(spring::detail::external_mphf_ram_limit(8 * kGiB, 4 * kGiB, 2) == kGiB);
-  CHECK(spring::detail::external_mphf_ram_limit(kGiB / 4, 4 * kGiB, 2) ==
-        kGiB / 4);
-  CHECK(spring::detail::external_mphf_ram_limit(8 * kGiB, 0, 2) ==
-        (64ULL << 20U));
+  using spring::detail::external_mphf_ram_limit;
+  CHECK(external_mphf_ram_limit({.default_limit = 8 * kGiB,
+                                 .available_memory = 4 * kGiB,
+                                 .num_dictionaries = 2}) == kGiB);
+  CHECK(external_mphf_ram_limit({.default_limit = kGiB / 4,
+                                 .available_memory = 4 * kGiB,
+                                 .num_dictionaries = 2}) == kGiB / 4);
+  CHECK(external_mphf_ram_limit({.default_limit = 8 * kGiB,
+                                 .available_memory = 0,
+                                 .num_dictionaries = 2}) == (64ULL << 20U));
 }
 
 TEST_CASE("dictionary without eligible reads rejects lookups") {
@@ -780,4 +785,44 @@ TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
   CHECK(dictionary.read_id.at(2) == 30);
   CHECK(dictionary.read_id.at(3) == 40);
   CHECK_FALSE(dictionary.empty_bin.at(0));
+}
+
+TEST_CASE("bbhashdict::remove keeps a single-entry bin on miss") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 1;
+  dictionary.dict_numreads = 1;
+  dictionary.startpos.resize(2);
+  dictionary.startpos.at(0) = 0;
+  dictionary.startpos.at(1) = 1;
+  dictionary.read_id.assign(1, 10);
+  dictionary.empty_bin.assign(1, uint8_t{0});
+  const std::array<int64_t, 2> dictidx{0, 1};
+
+  constexpr uint32_t kMissingReadId = 999;
+  dictionary.remove(dictidx.data(), 0, kMissingReadId);
+  CHECK_FALSE(dictionary.empty_bin.at(0));
+
+  dictionary.remove(dictidx.data(), 0, /*read_id_to_remove=*/10);
+  CHECK(dictionary.empty_bin.at(0));
+}
+
+TEST_CASE("reorder chunk size scales with the bitset width") {
+  constexpr uint64_t kGiB = 1ULL << 30U;
+  constexpr uint64_t kNarrowBytes = 32;
+  constexpr uint64_t kWideBytes = 128;
+  using spring::compute_reorder_chunk_reads;
+  using spring::reorder_chunk_sizing;
+  // Narrow bitsets keep the historical 50M-read floor.
+  CHECK(compute_reorder_chunk_reads(0) == spring::kDefaultReorderChunkReads);
+  CHECK(compute_reorder_chunk_reads(reorder_chunk_sizing{
+            .available_memory_bytes = 0, .bytes_per_read = kNarrowBytes}) ==
+        spring::kDefaultReorderChunkReads);
+  // A 128-byte bitset (long reads) keeps the same ~2 GB working set.
+  CHECK(compute_reorder_chunk_reads(reorder_chunk_sizing{
+            .available_memory_bytes = 0, .bytes_per_read = kWideBytes}) ==
+        uint64_t{spring::kDefaultReorderChunkReads} * 40 / kWideBytes);
+  CHECK(
+      compute_reorder_chunk_reads(reorder_chunk_sizing{
+          .available_memory_bytes = 4 * kGiB, .bytes_per_read = kWideBytes}) <=
+      compute_reorder_chunk_reads(4 * kGiB));
 }

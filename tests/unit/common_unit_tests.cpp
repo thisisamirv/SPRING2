@@ -1409,4 +1409,94 @@ TEST_CASE("json_writer rejects structural misuse") {
   }
 }
 
+TEST_CASE("empty FASTA records with zero lines need an explicit layout") {
+  CHECK_FALSE(spring::fasta_line_segments_are_trivial({}, 0));
+  CHECK(spring::fasta_line_segments_are_trivial({}, 5));
+  CHECK(spring::fasta_line_segments_are_trivial({0}, 0));
+  CHECK_FALSE(spring::fasta_line_segments_are_trivial({60, 40}, 100));
+}
+
+TEST_CASE(
+    "read_fastq_block tolerates one trailing blank line only at the end") {
+  std::array<std::string, 4> ids;
+  std::array<std::string, 4> reads;
+  std::array<std::string, 4> qualities;
+  const auto read_all = [&](const std::string &text) -> uint32_t {
+    std::istringstream input(text);
+    return spring::read_fastq_block(&input, ids.data(), reads.data(),
+                                    qualities.data(), 4, false);
+  };
+  CHECK(read_all("@r1\nACGT\n+\nIIII\n\n") == 1);
+  // An empty header in the middle of the file is still read as a record.
+  CHECK(read_all("@r1\nACGT\n+\nIIII\n\nAC\n+\nII\n") == 2);
+  CHECK(ids.at(1).empty());
+}
+
+TEST_CASE("read_fastq_block reports inputs the archive normalises") {
+  const auto observe =
+      [](const std::string &text,
+         const bool plus_has_id) -> spring::fastq_format_notes {
+    std::istringstream input(text);
+    std::array<std::string, 3> ids;
+    std::array<std::string, 3> reads;
+    std::array<std::string, 3> qualities;
+    spring::fastq_format_notes notes;
+    notes.plus_repeats_id = plus_has_id;
+    bool saw_crlf = false;
+    (void)spring::read_fastq_block(
+        &input, ids.data(), reads.data(), qualities.data(), 3, false, nullptr,
+        nullptr, nullptr, nullptr, nullptr, false, &saw_crlf, nullptr, &notes);
+    return notes;
+  };
+  const auto canonical = observe("@a\nAC\n+\nII\n@b\nGT\n+\nII\n", false);
+  CHECK_FALSE(canonical.nonstandard_plus);
+  CHECK_FALSE(canonical.missing_final_newline);
+  CHECK_FALSE(canonical.saw_crlf_line);
+
+  CHECK(observe("@a\nAC\n+\nII\n@b\nGT\n+b\nII\n", false).nonstandard_plus);
+  CHECK(observe("@a\nAC\n+a\nII\n@b\nGT\n+\nII\n", true).nonstandard_plus);
+  CHECK_FALSE(
+      observe("@a\nAC\n+a\nII\n@b\nGT\n+b\nII\n", true).nonstandard_plus);
+  CHECK(observe("@a\nAC\n+\nII", false).missing_final_newline);
+
+  const auto mixed = observe("@a\r\nAC\r\n+\r\nII\r\n@b\nGT\n+\nII\n", false);
+  CHECK(mixed.saw_crlf_line);
+  CHECK(mixed.saw_lf_line);
+}
+
+TEST_CASE("bundle_manifest rejects file names that carry a path") {
+  const auto manifest_with_name = [](const std::string &name) -> std::string {
+    return "version=SPRING2_BUNDLE_V1\nread_archive=reads.sp\nhas_r3=0\n"
+           "read3_archive=\nread3_alias_source=\nhas_index=0\nindex_archive=\n"
+           "has_i2=0\nr1_name=" +
+           name + "\nr2_name=r2.fastq\nr3_name=\ni1_name=\ni2_name=\n";
+  };
+  CHECK_NOTHROW(spring::read_bundle_manifest_from_string(
+      manifest_with_name("sample:1.fastq")));
+  for (const char *unsafe :
+       {"../escape.fq", "dir/r1.fq", "dir\\r1.fq", "..", "."}) {
+    CAPTURE(unsafe);
+    CHECK_THROWS_AS(
+        spring::read_bundle_manifest_from_string(manifest_with_name(unsafe)),
+        std::runtime_error);
+  }
+}
+
+TEST_CASE("parallel_for nested three levels deep completes") {
+  std::atomic<int> leaves{0};
+  const int outer = spring::default_parallel_thread_count() * 2;
+  spring::parallel_for(
+      0, outer, outer,
+      [&](int64_t) {
+        spring::parallel_for(
+            0, 4, 4,
+            [&](int64_t) {
+              spring::parallel_for(0, 4, 4, [&](int64_t) { ++leaves; }, 1);
+            },
+            1);
+      },
+      1);
+  CHECK(leaves.load() == outer * 16);
+}
+
 } // namespace

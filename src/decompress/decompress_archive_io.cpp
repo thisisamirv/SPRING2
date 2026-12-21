@@ -327,7 +327,7 @@ auto slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
     if (block_len == 0) {
       continue;
     }
-    if (cursor + block_len > packed_bytes.size()) {
+    if (block_len > packed_bytes.size() - cursor) {
       throw std::runtime_error(
           "Corrupt archive: truncated monolithic ID payload.");
     }
@@ -603,9 +603,12 @@ auto compute_num_reads_cur_step(const current_step_request &request)
 
 auto resolve_num_reads_per_block(const compression_params &cp,
                                  const bool long_mode) -> uint32_t {
+  // Compression only writes NUM_READS_PER_BLOCK(_LONG); a far larger value can
+  // only come from corrupt metadata and would size every step buffer from it.
+  constexpr int kMaxReadsPerBlock = 16'777'216;
   const int declared = long_mode ? cp.encoding.num_reads_per_block_long
                                  : cp.encoding.num_reads_per_block;
-  if (declared <= 0) {
+  if (declared <= 0 || declared > kMaxReadsPerBlock) {
     throw std::runtime_error(
         "Invalid num_reads_per_block in archive metadata: " +
         std::to_string(declared));
@@ -629,11 +632,12 @@ auto resolve_archive_encoding_thread_count(const compression_params &cp)
         std::to_string(declared));
   }
 
+  // Only sequence chunk lengths are per-thread. file_len_id_thr is indexed by
+  // ID block, so its extent says nothing about the encoder thread count.
   int inferred = 0;
   for (size_t i = 0; i < compression_params::ReadMetadata::kFileLenThrSize;
        i++) {
-    if (spring::at(cp.read_info.file_len_seq_thr, i) != 0 ||
-        spring::at(cp.read_info.file_len_id_thr, i) != 0) {
+    if (spring::at(cp.read_info.file_len_seq_thr, i) != 0) {
       inferred = static_cast<int>(i) + 1;
     }
   }
@@ -695,7 +699,7 @@ auto decompress_unpack_seq_chunks(
     monolithic_cursor += sizeof(uint64_t);
     SPRING_LOG_DEBUG("Slicing chunk tid=" + std::to_string(tid) +
                      ", packed_size=" + std::to_string(chunk_bytes));
-    if (monolithic_cursor + chunk_bytes > monolithic_packed_bytes.size()) {
+    if (chunk_bytes > monolithic_packed_bytes.size() - monolithic_cursor) {
       throw std::runtime_error(
           "Corrupt archive: truncated packed sequence stream while slicing "
           "monolithic data");

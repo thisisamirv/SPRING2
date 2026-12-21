@@ -32,6 +32,11 @@ auto interrupt_flag() -> std::atomic<bool> & {
   return flag;
 }
 
+auto error_output_enabled() -> std::atomic<bool> & {
+  static std::atomic<bool> enabled{true};
+  return enabled;
+}
+
 constexpr float kProgressRenderStep = 0.01F;
 constexpr int kProgressBarWidth = 40;
 constexpr int kProgressLabelWidth = 20;
@@ -57,6 +62,10 @@ void throw_if_interrupted() {
 }
 
 void Logger::set_level(log_level level) { log_level_state() = level; }
+
+void Logger::set_error_output_enabled(bool enabled) {
+  error_output_enabled().store(enabled, std::memory_order_relaxed);
+}
 
 auto Logger::is_info_enabled() -> bool {
   return static_cast<int>(log_level_state()) >=
@@ -100,7 +109,10 @@ void Logger::log_warning(const std::string &msg) {
 }
 
 void Logger::log_error(const std::string &msg) {
-  // Errors are always logged to cerr
+  // Errors go to cerr unless a host (the C library) has turned that off.
+  if (!error_output_enabled().load(std::memory_order_relaxed)) {
+    return;
+  }
   std::cerr << msg << '\n' << std::flush;
 }
 

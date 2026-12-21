@@ -586,6 +586,11 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
           char read_flag = '0';
           char orientation = 'd';
           std::list<contig_reads> current_contig;
+          // Extent of current_contig; reads found by the leftward search have
+          // negative positions, so the span must be tracked, not just the
+          // rightmost position.
+          int64_t contig_min_position = 0;
+          int64_t contig_max_end = 0;
           int64_t relative_position = 0;
           uint16_t read_length = 0;
           uint32_t read_order = 0;
@@ -701,11 +706,16 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                 }
               }
             }
-            // Safety check: force a contig break if the relative position is
-            // excessively large, which could lead to massive memory allocation
-            // for the consensus.
+            // Safety check: force a contig break if the contig would grow
+            // beyond the limit in either direction, which could lead to
+            // massive memory allocation for the consensus.
+            const int64_t prospective_span =
+                std::max(contig_max_end, relative_position + read_length) -
+                std::min(contig_min_position, relative_position);
             bool const excessive_growth =
-                (relative_position > MAX_CONTIG_GROWTH);
+                !done && !current_contig.empty() &&
+                (relative_position > MAX_CONTIG_GROWTH ||
+                 prospective_span > MAX_CONTIG_GROWTH);
 
             if (!done && read_flag != '0' && read_flag != '1') {
               throw std::runtime_error(
@@ -725,7 +735,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                 thread_forced_break_count++;
                 std::cerr
                     << "Warning: Forcing contig break due to excessive growth ("
-                    << relative_position << " > " << MAX_CONTIG_GROWTH
+                    << prospective_span << " > " << MAX_CONTIG_GROWTH
                     << ") at read count " << contig_read_count << "\n";
               }
               if (!current_contig.empty()) {
@@ -1064,6 +1074,8 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                         .read_length = read_length,
                     },
                 };
+                contig_min_position = relative_position;
+                contig_max_end = relative_position + read_length;
                 contig_read_count = 1;
               }
             } else if (read_flag == '1') // read found during rightward search
@@ -1076,6 +1088,10 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                   .order = read_order,
                   .read_length = read_length,
               });
+              contig_min_position =
+                  std::min(contig_min_position, relative_position);
+              contig_max_end =
+                  std::max(contig_max_end, relative_position + read_length);
             }
           }
           // Disk-path: final flush of any remaining metadata + close per-thread

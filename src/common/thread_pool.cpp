@@ -55,6 +55,15 @@ auto ScopedParallelThreadBudget::current() -> int {
   return budget > 0 ? budget : default_parallel_thread_count();
 }
 
+ScopedWorkerThreadMark::ScopedWorkerThreadMark()
+    : previous_(on_pool_worker_flag()) {
+  on_pool_worker_flag() = true;
+}
+
+ScopedWorkerThreadMark::~ScopedWorkerThreadMark() {
+  on_pool_worker_flag() = previous_;
+}
+
 struct ThreadPool::Impl {
   using Task = std::packaged_task<void()>;
 

@@ -23,6 +23,8 @@ void throw_if_interrupted();
 class Logger {
 public:
   static void set_level(log_level level);
+  // Libraries embedding SPRING2 turn this off so nothing reaches stderr.
+  static void set_error_output_enabled(bool enabled);
   static auto is_info_enabled() -> bool;
   static auto is_debug_enabled() -> bool;
 

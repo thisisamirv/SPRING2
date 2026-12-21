@@ -8,7 +8,6 @@
 #include "assay_sc_atac.h"
 #include "assay_sc_rna.h"
 #include "bounded_access.h"
-#include "dna_utils.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "params.h"
@@ -60,14 +59,47 @@ auto c_at(std::span<T, Extent> items, std::size_t index) -> T & {
 constexpr double kMinAtacAdapterBasesPerRead = 1.0;
 
 auto has_non_acgtn_symbol(const std::string &read) -> bool {
+  // Short-read packing stores only upper-case ACGTN and does not keep case,
+  // so anything else (lower-case bases, spaces, IUPAC) must use the lossless
+  // long-read path.
   return std::ranges::any_of(read, [](char base) -> bool {
-    if (base == '\r' || base == '\n' || base == ' ') {
+    if (base == '\r' || base == '\n') {
       return false;
     }
-    const char upper = dna_ascii_upper(base);
-    return upper != 'A' && upper != 'C' && upper != 'G' && upper != 'T' &&
-           upper != 'N';
+    return base != 'A' && base != 'C' && base != 'G' && base != 'T' &&
+           base != 'N';
   });
+}
+
+// Tells the user about input forms the archive restores in a normalised way
+// (record content and digests are unaffected).
+void report_input_format_notes(const input_detection_summary &summary,
+                               const bool paired_end) {
+  bool nonstandard_plus = false;
+  bool mixed_line_endings = false;
+  bool missing_final_newline = false;
+  for (std::size_t stream_index = 0; stream_index < (paired_end ? 2U : 1U);
+       ++stream_index) {
+    const fastq_format_notes &notes = summary.format_notes.at(stream_index);
+    nonstandard_plus = nonstandard_plus || notes.nonstandard_plus;
+    mixed_line_endings =
+        mixed_line_endings || (notes.saw_crlf_line && notes.saw_lf_line);
+    missing_final_newline =
+        missing_final_newline || notes.missing_final_newline;
+  }
+  if (nonstandard_plus) {
+    std::cerr << "Warning: the '+' lines are not all a bare '+' or a copy of "
+                 "the read ID; decompressed FASTQ uses the form of the first "
+                 "record for every record.\n";
+  }
+  if (mixed_line_endings) {
+    std::cerr << "Warning: the input mixes LF and CRLF line endings; "
+                 "decompressed output uses CRLF for every line.\n";
+  }
+  if (missing_final_newline) {
+    std::cerr << "Warning: the input does not end with a newline; "
+                 "decompressed output ends with one.\n";
+  }
 }
 
 struct preprocess_paths {
@@ -518,6 +550,7 @@ struct prep_state {
   const bool *defer_stream0_id_write_for_index_suffix;
   bool *grouped_index_id_suffix_strip_active;
   std::vector<std::string> *index_id_strip_i1_seqs;
+  bool *index_id_unstripped_colon_seen;
   uint32_t *deferred_stream0_id_reads_in_step;
   std::string *cb_seq_bytes;
   std::string *cb_qual_bytes;
@@ -637,6 +670,10 @@ auto load_stream_block(const prep_state &state, int stream_index,
     FastaLineSegments batch_segments;
     FastaLineSegments *segments_out =
         (fasta_input && cp.encoding.preserve_order) ? &batch_segments : nullptr;
+    fastq_format_notes &format_notes =
+        observed_summary.format_notes.at(stream_index);
+    format_notes.plus_repeats_id =
+        state.quality_header_has_id_by_stream->at(stream_index);
     const uint32_t batch_reads = read_fastq_block(
         input_streams.at(stream_index), std::span(ids).subspan(offset).data(),
         std::span(read_array).subspan(offset).data(),
@@ -647,7 +684,8 @@ auto load_stream_block(const prep_state &state, int stream_index,
             ? nullptr
             : std::span(read_contains_N_array).subspan(offset).data(),
         sequence_crc_output, quality_crc_output, id_crc_output,
-        cp.encoding.preserve_quality, &batch_saw_crlf, segments_out);
+        cp.encoding.preserve_quality, &batch_saw_crlf, segments_out,
+        &format_notes);
     if (segments_out != nullptr) {
       batch_segments.resize(batch_reads);
       step.fasta_line_segments.insert(
@@ -902,6 +940,7 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
       *state.defer_stream0_id_write_for_index_suffix;
   auto &grouped_index_id_suffix_strip_active =
       *state.grouped_index_id_suffix_strip_active;
+  auto &index_id_unstripped_colon_seen = *state.index_id_unstripped_colon_seen;
   auto &index_id_strip_i1_seqs = *state.index_id_strip_i1_seqs;
   auto &deferred_stream0_id_reads_in_step =
       *state.deferred_stream0_id_reads_in_step;
@@ -934,17 +973,39 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
         "Grouped sc-RNA index-ID suffix stripping requires equal I1/I2 read "
         "counts in each step.");
   }
-  if (!grouped_index_id_suffix_strip_active &&
-      index_suffix_batch_matches(state, stream_index, step, strip_id_span,
-                                 i1_seqs)) {
-    grouped_index_id_suffix_strip_active = true;
-    SPRING_LOG_DEBUG(
-        "Grouped sc-RNA index-ID suffix stripping enabled (reconstruct "
-        "trailing I1/I2 token from index reads)");
-  }
-  if (grouped_index_id_suffix_strip_active) {
+  // A step whose IDs do not all end in the index barcode is left unstripped.
+  // Decompression appends the index read to every stored ID that ends in ':',
+  // so an unstripped ID with that ending would come back altered; refuse that
+  // case instead of writing an archive that cannot be restored.
+  const bool batch_matches = index_suffix_batch_matches(
+      state, stream_index, step, strip_id_span, i1_seqs);
+  if (batch_matches) {
+    if (!grouped_index_id_suffix_strip_active) {
+      if (index_id_unstripped_colon_seen) {
+        throw std::runtime_error(
+            "Grouped sc-RNA index-ID suffix stripping cannot be used: an "
+            "earlier read ID ends in ':' without an index barcode.");
+      }
+      grouped_index_id_suffix_strip_active = true;
+      SPRING_LOG_DEBUG(
+          "Grouped sc-RNA index-ID suffix stripping enabled (reconstruct "
+          "trailing I1/I2 token from index reads)");
+    }
     apply_index_suffix_strips(state, stream_index, step, strip_id_span,
                               i1_seqs);
+    return;
+  }
+  const bool has_colon_ending_id =
+      std::ranges::any_of(strip_id_span, [](const std::string &id) -> bool {
+        return !id.empty() && id.back() == ':';
+      });
+  if (has_colon_ending_id) {
+    if (grouped_index_id_suffix_strip_active) {
+      throw std::runtime_error(
+          "Grouped sc-RNA index-ID suffix stripping became inconsistent "
+          "across reads: a read ID ends in ':' without an index barcode.");
+    }
+    index_id_unstripped_colon_seen = true;
   }
 }
 
@@ -973,7 +1034,8 @@ auto strip_cb_prefix_step(const prep_state &state, int stream_index,
     if (read_seq.size() < cp.encoding.cb_len) {
       throw std::runtime_error(
           "CB prefix stripping requires all R1 reads to be at least " +
-          std::to_string(cp.encoding.cb_len) + " bases long.");
+          std::to_string(cp.encoding.cb_len) +
+          " bases long; lower --cb-len or choose a different -y assay.");
     }
     const uint32_t strip_len = cp.encoding.cb_len;
     cb_seq_buffer.append(read_seq.substr(0, strip_len));
@@ -1137,6 +1199,48 @@ struct worker_slice {
   uint32_t thread_read_count = 0;
 };
 
+// Stores the FASTA line layout of one block when it differs from the default
+// single-line form. Used by both the short and long record paths.
+auto archive_fasta_layout_block(
+    const prep_state &state, const encode_worker_env &env,
+    std::unordered_map<std::string, std::string> &thread_members,
+    const worker_slice &slice) -> void {
+  const auto &paths = *state.paths;
+  const auto &num_reads_per_block = *state.num_reads_per_block;
+  const auto &read_array = *state.read_array;
+  const FastaLineSegments &fasta_line_segments = *env.fasta_line_segments;
+  if (!*state.fasta_input || fasta_line_segments.empty()) {
+    return;
+  }
+  const uint32_t thread_read_count = slice.thread_read_count;
+  const auto seg_base =
+      static_cast<uint32_t>(slice.thread_id * num_reads_per_block);
+  bool block_needs_layout = false;
+  for (uint32_t layout_index = 0; layout_index < thread_read_count;
+       ++layout_index) {
+    const uint32_t idx = seg_base + layout_index;
+    if (idx < fasta_line_segments.size() &&
+        !fasta_line_segments_are_trivial(fasta_line_segments.at(idx),
+                                         read_array.at(idx).size())) {
+      block_needs_layout = true;
+      break;
+    }
+  }
+  if (!block_needs_layout) {
+    return;
+  }
+  add_archive_member(
+      thread_members,
+      std::filesystem::path(
+          block_file_path(paths.fasta_layout_paths.at(env.stream_index),
+                          env.num_blocks_done +
+                              static_cast<uint32_t>(slice.thread_id)))
+          .filename()
+          .string(),
+      bsc_compress_bytes(build_fasta_layout_block_bytes(
+          fasta_line_segments, seg_base, thread_read_count)));
+}
+
 auto archive_ordered_blocks(
     const prep_state &state, const encode_worker_env &env,
     std::unordered_map<std::string, std::string> &thread_members,
@@ -1144,20 +1248,17 @@ auto archive_ordered_blocks(
     bool include_quality = true) -> void {
   const auto &cp = *state.cp;
   const auto &paths = *state.paths;
-  const auto &fasta_input = *state.fasta_input;
   const auto &defer_stream0_id_write_for_index_suffix =
       *state.defer_stream0_id_write_for_index_suffix;
   const auto &deferred_stream0_id_reads_in_step =
       *state.deferred_stream0_id_reads_in_step;
   const auto &num_reads_per_block = *state.num_reads_per_block;
-  auto &read_array = *state.read_array;
   auto &id_array_1 = *state.id_array_1;
   auto &quality_array = *state.quality_array;
   auto &read_lengths_array = *state.read_lengths_array;
   const int stream_index = env.stream_index;
   const uint32_t num_blocks_done = env.num_blocks_done;
   std::string *id_array = env.id_array;
-  FastaLineSegments &fasta_line_segments = *env.fasta_line_segments;
   const uint64_t thread_id = slice.thread_id;
   const uint32_t thread_read_count = slice.thread_read_count;
   if (include_id && cp.encoding.preserve_id) {
@@ -1176,33 +1277,7 @@ auto archive_ordered_blocks(
                   thread_id, num_reads_per_block),
               thread_read_count));
     }
-    if (fasta_input && !fasta_line_segments.empty()) {
-      bool block_needs_layout = false;
-      const auto seg_base =
-          static_cast<uint32_t>(thread_id * num_reads_per_block);
-      for (uint32_t layout_index = 0; layout_index < thread_read_count;
-           ++layout_index) {
-        const uint32_t idx = seg_base + layout_index;
-        if (idx < fasta_line_segments.size() &&
-            !fasta_line_segments_are_trivial(fasta_line_segments.at(idx),
-                                             read_array.at(idx).size())) {
-          block_needs_layout = true;
-          break;
-        }
-      }
-      if (block_needs_layout) {
-        add_archive_member(
-            thread_members,
-            std::filesystem::path(
-                block_file_path(paths.fasta_layout_paths.at(stream_index),
-                                num_blocks_done +
-                                    static_cast<uint32_t>(thread_id)))
-                .filename()
-                .string(),
-            bsc_compress_bytes(build_fasta_layout_block_bytes(
-                fasta_line_segments, seg_base, thread_read_count)));
-      }
-    }
+    archive_fasta_layout_block(state, env, thread_members, slice);
     if (stream_index == 1 && defer_stream0_id_write_for_index_suffix) {
       const uint32_t deferred_thread_read_count = reads_for_thread_step(
           deferred_stream0_id_reads_in_step, num_reads_per_block, thread_id);
@@ -1307,6 +1382,7 @@ auto archive_long_blocks(
           thread_read_count,
           thread_block_data(std::span<uint32_t>(read_lengths_array), thread_id,
                             num_reads_per_block))));
+  archive_fasta_layout_block(state, env, thread_members, slice);
 }
 
 auto encode_preprocess_worker(const prep_state &state,
@@ -1929,6 +2005,8 @@ auto finish_prepared_input(const prep_state &state) -> void {
     throw preprocess_retry_exception(observed_summary);
   }
 
+  report_input_format_notes(observed_summary, cp.encoding.paired_end);
+
   SPRING_LOG_DEBUG(
       "Preprocess complete: num_reads=" +
       std::to_string(cp.read_info.num_reads) +
@@ -2101,6 +2179,7 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   // skip the optimization for the rest of the index archive.
   bool grouped_index_id_suffix_strip_active = false;
   std::vector<std::string> index_id_strip_i1_seqs;
+  bool index_id_unstripped_colon_seen = false;
   uint32_t deferred_stream0_id_reads_in_step = 0;
 
   std::string cb_seq_bytes;
@@ -2203,6 +2282,7 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
       .grouped_index_id_suffix_strip_active =
           &grouped_index_id_suffix_strip_active,
       .index_id_strip_i1_seqs = &index_id_strip_i1_seqs,
+      .index_id_unstripped_colon_seen = &index_id_unstripped_colon_seen,
       .deferred_stream0_id_reads_in_step = &deferred_stream0_id_reads_in_step,
       .cb_seq_bytes = &cb_seq_bytes,
       .cb_qual_bytes = &cb_qual_bytes,

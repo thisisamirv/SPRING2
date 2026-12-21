@@ -158,9 +158,25 @@ public:
       }
       throw std::runtime_error(message);
     }
+    // The new outputs are already in place, so failing to delete a backup of
+    // the previous files must not turn a successful run into a failure.
     for (const auto &entry : entries_) {
-      if (entry.backed_up) {
-        fs::remove(entry.backup);
+      if (!entry.backed_up) {
+        continue;
+      }
+      std::error_code remove_error;
+      fs::remove(entry.backup, remove_error);
+      if (remove_error) {
+        // A read-only original keeps its permission bits on the backup.
+        fs::permissions(entry.backup, fs::perms::owner_write,
+                        fs::perm_options::add, remove_error);
+        remove_error.clear();
+        fs::remove(entry.backup, remove_error);
+      }
+      if (remove_error) {
+        std::cerr << "Warning: could not remove the backup of the previous "
+                  << entry.target.string() << " (" << entry.backup.string()
+                  << "): " << remove_error.message() << "\n";
       }
     }
   }
@@ -285,7 +301,7 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
                                  const int num_thr, const bool unzip_flag) {
   const auto decompression_start = clock_type::now();
   auto *progress_ptr = ProgressBar::GlobalInstance();
-  ProgressBar dummy_progress(true);
+  ProgressBar dummy_progress(progress_ptr == nullptr);
   auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
   compression_params cp{};
 

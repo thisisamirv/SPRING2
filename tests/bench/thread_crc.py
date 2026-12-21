@@ -102,7 +102,9 @@ def main() -> int:
             check=False,
         )
         decomp_time = time.perf_counter() - decomp_start
-        if "digest mismatch" not in decomp_metrics.output:
+        if decomp_metrics.return_code == 0 and "digest mismatch" not in (
+            decomp_metrics.output
+        ):
             print(f" OK ({decomp_time:.1f}s)")
             status = "PASS"
         else:
@@ -176,7 +178,7 @@ def main() -> int:
         print(f"Passing thread counts: {passing}")
         print(f"Failing thread counts: {failing}")
     print("\n=== TEST COMPLETE ===")
-    return 0
+    return 1 if fail_count > 0 else 0
 
 
 if __name__ == "__main__":

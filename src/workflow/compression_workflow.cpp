@@ -890,6 +890,12 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   } else if (!inherited_assay_confidence.empty()) {
     final_confidence = inherited_assay_confidence;
   }
+  if (assay_type == "bisulfite" || assay_type == "sc-bisulfite") {
+    // An explicit choice still benefits from the depletion measured in the
+    // startup sample; the helper only arms masks and ternary packing when the
+    // sample shows a uniform C- or G-depleted alphabet.
+    apply_bisulfite_encoding_from_detection(cp, startup_sample.assay_result);
+  }
 
   cp.read_info.assay = final_assay;
   cp.read_info.assay_confidence = final_confidence;
@@ -1138,7 +1144,9 @@ void compress_standard(
     const AssayDetector::StartupAnalysisResult startup_sample =
         std::move(setup.startup_sample);
     auto *progress_ptr = ProgressBar::GlobalInstance();
-    ProgressBar dummy_progress(true);
+    // Only a stand-in when no global bar exists; otherwise it would draw a
+    // second, empty bar and a duplicate 100% line.
+    ProgressBar dummy_progress(progress_ptr == nullptr);
     auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
 
     const compression_params preprocess_seed_cp = cp;

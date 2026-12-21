@@ -1200,15 +1200,27 @@ auto run_command_line(int argc, char **argv) -> int {
   command_line_options options;
   const std::string options_description = build_options_description();
 
+  // With `-p --json` stdout must stay a single JSON document even when an
+  // option is rejected.
+  auto const report_option_error = [&](const std::string &message,
+                                       const bool with_usage) -> int {
+    if (options.json_flag && options.preview_flag) {
+      return report_inspection_error(options, message);
+    }
+    std::cout << message << "\n";
+    if (with_usage) {
+      std::cout << options_description << "\n";
+    }
+    return 1;
+  };
+
   try {
     parse_command_line(argc, argv, options);
     // JSON mode keeps stdout a single document, so -v logging is ignored.
     spring::Logger::set_level(options.json_flag ? spring::log_level::quiet
                                                 : options.log_level);
   } catch (const std::exception &e) {
-    std::cout << e.what() << "\n";
-    std::cout << options_description << "\n";
-    return 1;
+    return report_option_error(e.what(), true);
   }
 
   if (options.help_flag) {
@@ -1225,22 +1237,20 @@ auto run_command_line(int argc, char **argv) -> int {
   }
 
   if (!has_valid_thread_count(options)) {
-    std::cout << "Number of threads must be between 1 and " << kMaxNumThreads
-              << ".\n";
-    return 1;
+    return report_option_error("Number of threads must be between 1 and " +
+                                   std::to_string(kMaxNumThreads) + ".",
+                               false);
   }
 
   if (!has_valid_memory_cap(options)) {
-    std::cout << "Memory cap must be a finite non-negative value.\n";
-    return 1;
+    return report_option_error(
+        "Memory cap must be a finite non-negative value.", false);
   }
 
   try {
     normalize_mode_specific_inputs(options);
   } catch (const std::exception &e) {
-    std::cout << e.what() << "\n";
-    std::cout << options_description << "\n";
-    return 1;
+    return report_option_error(e.what(), true);
   }
 
   // Validate I/O parameters early: input files exist, output paths are valid.
@@ -1249,12 +1259,7 @@ auto run_command_line(int argc, char **argv) -> int {
   try {
     validate_io_parameters(options);
   } catch (const std::exception &e) {
-    if (options.json_flag && options.preview_flag) {
-      return report_inspection_error(options, e.what());
-    }
-    std::cout << e.what() << "\n";
-    std::cout << options_description << "\n";
-    return 1;
+    return report_option_error(e.what(), true);
   }
 
   if (options.preview_flag) {

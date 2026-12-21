@@ -91,13 +91,13 @@ auto canonical_kmer(std::uint64_t code) -> std::uint64_t {
 }
 
 auto has_non_acgtn_symbol_for_sampling(const std::string &read) -> bool {
+  // Mirrors preprocessing: only upper-case ACGTN can use the short-read path.
   return std::ranges::any_of(read, [](char base) -> bool {
-    if (base == '\r' || base == '\n' || base == ' ') {
+    if (base == '\r' || base == '\n') {
       return false;
     }
-    const char upper = dna_ascii_upper(base);
-    return upper != 'A' && upper != 'C' && upper != 'G' && upper != 'T' &&
-           upper != 'N';
+    return base != 'A' && base != 'C' && base != 'G' && base != 'T' &&
+           base != 'N';
   });
 }
 
@@ -215,11 +215,14 @@ auto read_fastq_record(std::istream &stream, std::string &header,
   if (!std::getline(stream, header)) {
     return false;
   }
+  remove_sample_cr(header, stream_saw_crlf);
+  if (header.empty() && input_exhausted(stream)) {
+    return false;
+  }
   if (!std::getline(stream, seq) || !std::getline(stream, plus_line) ||
       !std::getline(stream, quality_line)) {
     throw std::runtime_error(invalid_message);
   }
-  remove_sample_cr(header, stream_saw_crlf);
   remove_sample_cr(seq, stream_saw_crlf);
   remove_sample_cr(plus_line, stream_saw_crlf);
   remove_sample_cr(quality_line, stream_saw_crlf);

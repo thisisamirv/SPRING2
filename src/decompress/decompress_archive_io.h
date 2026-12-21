@@ -65,6 +65,19 @@ public:
     }
   }
 
+  // Validates the length against the remaining bytes before allocating, so a
+  // corrupt length cannot request a huge string.
+  void read_string(std::string &destination, size_t count,
+                   const std::string &label) {
+    ensure_available(count, label);
+    if (count == 0) {
+      destination.clear();
+      return;
+    }
+    destination.assign(bytes_.subspan(offset_, count).data(), count);
+    offset_ += count;
+  }
+
   [[nodiscard]] auto read_line(const std::string &label) -> std::string {
     if (offset_ > bytes_.size()) {
       throw std::runtime_error("Corrupt archive: truncated " + label);
