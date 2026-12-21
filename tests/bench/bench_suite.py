@@ -228,8 +228,7 @@ def run_benchmark(
     if label == LABEL_MEMORY:
         memory_budget = os.environ.get("SPRING_MEMORY_PATH_MEMORY_GB", "1024")
     elif label == LABEL_DISK:
-        # Disk-backed PTHash still needs a few MB for its bitmap and cache.
-        memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB", "0.01")
+        memory_budget = os.environ.get("SPRING_DISK_PATH_MEMORY_GB")
     else:
         memory_budget = None
 
@@ -254,6 +253,8 @@ def run_benchmark(
         spring_args.extend(
             ["-o", str(compressed_paths[0]), "-t", thread_count(), "-q", "lossless"]
         )
+        if label == LABEL_DISK:
+            spring_args.extend(["--compression-route", "disk"])
         if memory_budget is not None:
             spring_args.extend(["-m", memory_budget])
     if input_paths[0].suffix == ".gz" and runner_help_contains(
@@ -265,7 +266,11 @@ def run_benchmark(
         log_path=compress_log,
     )
     compress_output = compress_metrics.output
-    if label == LABEL_DISK and DISK_PATH_SELECTION_MESSAGE not in compress_output:
+    if (
+        label == LABEL_DISK
+        and "Disk-backed compression path selected (--compression-route disk)."
+        not in compress_output
+    ):
         raise RuntimeError(
             "SPRING2 disk_path benchmark did not report disk-backed path selection."
         )

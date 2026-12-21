@@ -626,7 +626,11 @@ def decompressed_size(path: pathlib.Path) -> int:
     """Return the logical uncompressed size of a plain or gzip file."""
 
     if path.suffix == ".gz":
-        return len(read_decompressed_bytes(path))
+        total = 0
+        with gzip.open(path, "rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                total += len(chunk)
+        return total
     return path.stat().st_size
 
 
