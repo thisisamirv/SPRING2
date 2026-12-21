@@ -1,0 +1,97 @@
+---
+name: Public assay benchmark
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  build:
+    name: Build SPRING2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install CMake
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
+          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+      - name: Build and install
+        run: |
+          chmod +x tools/host/ninja/linux/ninja tools/host/nasm/linux/nasm
+          cmake -S . -B out/build -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja"
+          cmake --build out/build --parallel --target spring2
+          cmake --install out/build --prefix out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: public-assay-spring2
+          path: out/bin/spring2
+          if-no-files-found: error
+
+  benchmark:
+    name: ${{ matrix.dataset }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [dna, rna, sc-rna, atac, sc-atac, bisulfite, sc-bisulfite]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: public-assay-spring2
+          path: out/bin
+      - name: Download and compare
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
+          DATASET: ${{ matrix.dataset }}
+        run: |
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/public_assays.py --dataset "$DATASET"
+      - name: Upload results and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: public-assay-result-${{ matrix.dataset }}
+          path: |
+            out/tests/bench/public-assays/results/
+            out/tests/bench/public-assays/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  report:
+    name: Aggregate results
+    needs: benchmark
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: public-assay-result-*
+          path: out/tests/bench/public-assays
+          merge-multiple: true
+      - name: Summarize completed datasets
+        run: |
+          python3 tests/bench/public_assays.py --report-only --allow-missing
+          cat out/tests/bench/public-assays/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: public-assay-summary
+          path: out/tests/bench/public-assays/summary.md
+          if-no-files-found: error
+          retention-days: 7
