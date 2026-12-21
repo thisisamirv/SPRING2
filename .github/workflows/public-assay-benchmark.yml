@@ -53,13 +53,21 @@ jobs:
         with:
           name: public-assay-spring2
           path: out/bin
-      - name: Download and compare
+      - name: Download inputs
+        env:
+          DATASET: ${{ matrix.dataset }}
+        run: python3 -u tests/bench/public_assays.py --dataset "$DATASET" --download-only
+      - name: Run SPRING2
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
           DATASET: ${{ matrix.dataset }}
         run: |
           chmod +x out/bin/spring2
-          python3 -u tests/bench/public_assays.py --dataset "$DATASET"
+          python3 -u tests/bench/public_assays.py --dataset "$DATASET" --run-only
+      - name: Compare results
+        env:
+          DATASET: ${{ matrix.dataset }}
+        run: python3 -u tests/bench/public_assays.py --dataset "$DATASET" --report-only
       - name: Upload results and logs
         if: always()
         uses: actions/upload-artifact@v7

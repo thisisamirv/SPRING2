@@ -179,8 +179,10 @@ def verify_input(path: pathlib.Path, source: InputFile) -> None:
         )
 
 
-def prepare_inputs(dataset: Dataset, root: pathlib.Path) -> list[pathlib.Path]:
-    """Download and verify the exact published FASTQ files for a dataset."""
+def prepare_inputs(
+    dataset: Dataset, root: pathlib.Path, *, download_missing: bool = True
+) -> list[pathlib.Path]:
+    """Verify the published FASTQ files, optionally downloading missing inputs."""
 
     directory = root / dataset.accession
     ensure_directory(directory)
@@ -190,6 +192,8 @@ def prepare_inputs(dataset: Dataset, root: pathlib.Path) -> list[pathlib.Path]:
         if path.exists():
             verify_input(path, source)
         else:
+            if not download_missing:
+                raise FileNotFoundError(f"Missing benchmark input: {path}")
             download_file(source.url, path, source.md5)
             if path.stat().st_size != source.size:
                 raise ValueError(f"Incorrect downloaded size for {path}")
@@ -315,26 +319,23 @@ def write_report(
             "Times are single runs, not statistically controlled measurements."
         ),
         "",
-        (
-            "| Dataset | Stored auto assay | Stored DNA assay | Auto bytes | DNA bytes | Saving | "
-            "Auto compress s | DNA compress s | Auto decompress s | DNA decompress s | Round trips |"
-        ),
-        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     for result in results:
         dataset = result["dataset"]
         auto, dna = result["modes"]["auto"], result["modes"]["dna"]
-        lines.append(
-            f"| [{dataset['assay']} ({dataset['accession']})]({dataset['study_url']}) "
-            f"| {auto['stored_assay']} | {dna['stored_assay']} "
-            f"| {auto['archive_bytes']:,} | {dna['archive_bytes']:,} "
-            f"| {result['auto_size_saving_percent']:.2f}% "
-            f"| {auto['compression_seconds']:.2f} | {dna['compression_seconds']:.2f} "
-            f"| {auto['decompression_seconds']:.2f} | {dna['decompression_seconds']:.2f} "
-            "| PASS / PASS |"
+        lines.extend(
+            [
+                f"- **[{dataset['assay']} ({dataset['accession']})]({dataset['study_url']})**",
+                f"  - Stored assay: auto {auto['stored_assay']}; DNA {dna['stored_assay']}",
+                f"  - Archive size: auto {auto['archive_bytes']:,} bytes; DNA {dna['archive_bytes']:,} bytes",
+                f"  - Auto size saving: {result['auto_size_saving_percent']:.2f}%",
+                f"  - Compression: auto {auto['compression_seconds']:.2f}s; DNA {dna['compression_seconds']:.2f}s",
+                f"  - Decompression: auto {auto['decompression_seconds']:.2f}s; DNA {dna['decompression_seconds']:.2f}s",
+                "  - Normalized FASTQ round trips: auto PASS; DNA PASS",
+            ]
         )
     if missing:
-        lines.extend(["", "Missing results: " + ", ".join(missing)])
+        lines.extend(["", "- Missing results: " + ", ".join(missing)])
     ensure_directory(output)
     report = output / "summary.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -366,7 +367,10 @@ def main() -> int:
     )
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--output-dir", type=pathlib.Path, default=DEFAULT_OUTPUT)
-    parser.add_argument("--report-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--download-only", action="store_true")
+    modes.add_argument("--run-only", action="store_true")
+    modes.add_argument("--report-only", action="store_true")
     parser.add_argument(
         "--allow-missing",
         action="store_true",
@@ -385,7 +389,7 @@ def main() -> int:
     missing: list[str] = []
     binary = env_or_default_path("SPRING_BIN", default_spring_binary()).resolve()
     version = ""
-    if not args.report_only:
+    if not args.report_only and not args.download_only:
         ensure_spring_binary(binary)
         if not binary.is_file():
             raise FileNotFoundError(f"SPRING2 executable not found: {binary}")
@@ -396,6 +400,9 @@ def main() -> int:
             raise RuntimeError(f"No version output from {binary}")
     for dataset in selected:
         result_path = results_dir / f"{dataset.assay}.json"
+        if args.download_only:
+            prepare_inputs(dataset, output / "inputs")
+            continue
         if args.report_only:
             if not result_path.exists() and args.allow_missing:
                 missing.append(dataset.assay)
@@ -404,14 +411,17 @@ def main() -> int:
             validate_result(dataset, result, result_path)
         else:
             result_path.unlink(missing_ok=True)
-            inputs = prepare_inputs(dataset, output / "inputs")
+            inputs = prepare_inputs(
+                dataset, output / "inputs", download_missing=not args.run_only
+            )
             result = run_dataset(dataset, inputs, binary, args.threads, output)
             result["spring_version"] = version
             result_path.write_text(
                 json.dumps(result, indent=2) + "\n", encoding="utf-8"
             )
         results.append(result)
-    write_report(results, output, missing)
+    if not args.download_only and not args.run_only:
+        write_report(results, output, missing)
     return 0
 
 
