@@ -351,7 +351,7 @@ namespace {
   int64_t current_position = 0;
   int64_t contig_size = 0;
   int64_t positions_to_append = 0;
-  std::vector<std::array<uint16_t, 4>> base_counts;
+  std::vector<std::array<uint32_t, 4>> base_counts;
   for (; current_contig_it != current_contig.end(); ++current_contig_it) {
     if (current_contig_it == current_contig.begin()) {
       positions_to_append = (*current_contig_it).read_length;
@@ -384,14 +384,14 @@ namespace {
       const size_t idx = static_cast<size_t>(current_position) + i;
       const uint8_t base_idx =
           base_index(static_cast<uint8_t>((*current_contig_it).read.at(i)));
-      if (base_idx < 4 && base_counts.at(idx).at(base_idx) < 65535) {
+      if (base_idx < 4) {
         base_counts.at(idx).at(base_idx) += 1;
       }
     }
   }
   std::string ref(base_counts.size(), 'A');
   for (size_t i = 0; i < base_counts.size(); i++) {
-    uint16_t best_base_count = 0;
+    uint32_t best_base_count = 0;
     uint32_t best_base_index = 0;
     for (uint32_t candidate_base_index = 0; candidate_base_index < 4;
          candidate_base_index++) {

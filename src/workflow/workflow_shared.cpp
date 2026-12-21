@@ -94,9 +94,13 @@ auto parse_archive_semantic_version(const std::string &version_text)
     }
 
     value = 0;
+    constexpr int kMaxComponent = 1000000;
     while (offset < version_text.size() &&
            std::isdigit(static_cast<unsigned char>(version_text.at(offset)))) {
       value = (value * 10) + (version_text.at(offset) - '0');
+      if (value > kMaxComponent) {
+        return false;
+      }
       ++offset;
     }
     return true;
