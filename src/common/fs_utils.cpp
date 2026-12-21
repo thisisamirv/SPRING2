@@ -8,6 +8,7 @@
 #include "progress.h"
 #include "tar_utils.h"
 #include "test_failure_injection.h"
+#include "thread_pool.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -374,9 +375,19 @@ auto estimate_input_file_size_bytes(const std::string &input_path) -> uint64_t {
 
 auto estimate_total_input_size_bytes(
     const std::vector<std::string> &input_paths) -> uint64_t {
+  // Gzip inputs may need a full inflate pass each; run them side by side.
+  std::vector<uint64_t> sizes(input_paths.size(), 0);
+  parallel_for(
+      0, static_cast<int64_t>(input_paths.size()),
+      ScopedParallelThreadBudget::current(),
+      [&](int64_t index) {
+        const auto slot = static_cast<size_t>(index);
+        sizes.at(slot) = estimate_input_file_size_bytes(input_paths.at(slot));
+      },
+      1);
   uint64_t total_size = 0;
-  for (const std::string &input_path : input_paths) {
-    total_size += estimate_input_file_size_bytes(input_path);
+  for (const uint64_t size : sizes) {
+    total_size += size;
   }
   return total_size;
 }

@@ -339,6 +339,18 @@ public:
     return value & m_mask;
   }
 
+  // Pulls the word holding element `index` toward the cache; no effect on
+  // results. A straddling element's second word sits on the next line only
+  // occasionally, so the first word is enough.
+  void prefetch(uint64_t index) const {
+    const uint64_t block = (index * m_width) / essentials::word_bits;
+    if (block < m_data.size()) {
+#if defined(__GNUC__) || defined(__clang__)
+      __builtin_prefetch(m_data.data() + block, 0, 1);
+#endif
+    }
+  }
+
 private:
   uint64_t m_size = 0;
   uint64_t m_width = 0;

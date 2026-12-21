@@ -2668,6 +2668,26 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     return (gzFile)state;
   }
 
+  // Must be called before the first read; larger buffers cut syscall and
+  // inflate-call overhead when streaming big inputs.
+  int ZEXPORT gzbuffer(gzFile file, unsigned size) {
+    gz_statep state = 0;
+
+    if (file == 0) {
+      return -1;
+    }
+    state = (gz_statep)file;
+    if (state->mode != GZ_READ || state->size != 0) {
+      return -1;
+    }
+    // Keep the size above 1 so the double-buffered output stays valid.
+    if (size < 2) {
+      size = 2;
+    }
+    state->want = size;
+    return 0;
+  }
+
   static z_off64_t gzoffset64(gzFile file) {
     z_off64_t offset = 0;
     gz_statep state = 0;

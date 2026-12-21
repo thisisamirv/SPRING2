@@ -30,6 +30,7 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Changed
 
+- Speed up compression and decompression without changing the archive format (`-t 1` archives stay byte-identical): gzip inputs are scanned once instead of up to four times before preprocessing (BGZF via the ISIZE trailers, other gzip by a single inflate; results are cached per file and the two inputs are scanned concurrently) and read with a 128 KiB zlib buffer; the next FASTQ block is parsed while the current one is encoded (a second set of input buffers, roughly 0.5-1 GB at default block sizes for large inputs); reorder probes prefetch the hash-table entries of upcoming shifts and keep small candidate lists on the stack; BSC blocks are compressed and decompressed concurrently; archive member SHA-256 uses SHA-NI when the CPU has it (portable fallback otherwise); plain FASTQ output is formatted on all threads.
 - Grow and reuse preprocessing input buffers as records arrive; use a smaller initial read batch and allocate short-read buffers only for active blocks, reducing memory use for small inputs without changing archive block boundaries.
 - Compile the shared application core once for the executable and test targets.
 - Keep smoke-test workspaces and captured logs under the build tree with process-unique names to avoid cross-build and parallel-run collisions.

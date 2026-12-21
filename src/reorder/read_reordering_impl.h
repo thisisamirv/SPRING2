@@ -603,6 +603,46 @@ struct reorder_worker_context {
   int count;
 };
 
+struct probe_target {
+  int shift;
+  int ref_len;
+  bool reverse;
+  char ref_depleted;
+};
+
+// Mirrors the dictionary eligibility and key derivation in search_match so a
+// future probe's hash-table memory can be pulled into cache early. The pilot
+// stage runs further ahead than the slot stage because the slot address
+// depends on the pilot value.
+template <size_t bitset_size>
+void prefetch_shift_probes(
+    const std::bitset<bitset_size> &ref,
+    const std::vector<std::bitset<bitset_size>> &index_masks,
+    std::span<const bbhashdict> dictionaries, const probe_target &target,
+    const bool slot_stage) {
+  for (size_t dictionary_index = 0; dictionary_index < dictionaries.size();
+       ++dictionary_index) {
+    const bbhashdict &dictionary = dictionaries[dictionary_index];
+    if (!target.reverse) {
+      if (dictionary.end + target.shift >= target.ref_len) {
+        continue;
+      }
+    } else if (dictionary.end >= target.ref_len + target.shift ||
+               dictionary.start <= target.shift) {
+      continue;
+    }
+    uint64_t key = ((ref & index_masks.at(dictionary_index)) >>
+                    2 * static_cast<size_t>(dictionary.start))
+                       .to_ullong();
+    apply_bisulfite_depleted_key_mask(key, target.ref_depleted);
+    if (slot_stage) {
+      dictionary.prefetch_lookup_slot(key);
+    } else {
+      dictionary.prefetch_lookup_pilot(key);
+    }
+  }
+}
+
 // Keep bucket snapshot, lock release, and read claim adjacent for auditability.
 // NOLINTBEGIN(readability-function-cognitive-complexity)
 template <size_t bitset_size>
@@ -726,9 +766,20 @@ auto search_match(
                                                  std::max<int64_t>(1, num_thr);
     const int64_t to_copy =
         std::min(scan_limit, std::max<int64_t>(0, bucket_end - bucket_begin));
-    std::vector<uint32_t> candidates(static_cast<size_t>(to_copy));
+    // Most buckets are tiny, so keep the snapshot on the stack.
+    constexpr size_t kInlineCandidates = 32;
+    std::array<uint32_t, kInlineCandidates> inline_candidates{};
+    std::vector<uint32_t> heap_candidates;
+    std::span<uint32_t> candidates;
+    if (static_cast<size_t>(to_copy) <= kInlineCandidates) {
+      candidates = std::span<uint32_t>(inline_candidates)
+                       .first(static_cast<size_t>(to_copy));
+    } else {
+      heap_candidates.resize(static_cast<size_t>(to_copy));
+      candidates = heap_candidates;
+    }
     for (int64_t i = 0; i < to_copy; ++i) {
-      candidates.at(static_cast<size_t>(i)) =
+      candidates[static_cast<size_t>(i)] =
           spring::at(spring::at(dict_view, dictionary_index).read_ids(),
                      static_cast<size_t>(bucket_end - 1 - i));
     }
@@ -737,8 +788,20 @@ auto search_match(
           .unlock();
     }
 
+    // Candidate reads are scattered; start their loads before scoring them.
+    constexpr size_t kCandidatePrefetch = 4;
+    for (size_t ahead = 0;
+         ahead < std::min(kCandidatePrefetch, candidates.size()); ++ahead) {
+      prefetch_for_read(reads_view.data() + candidates[ahead]);
+    }
+    size_t candidate_index = 0;
     int64_t considered = 0;
     for (const uint32_t read_id : candidates) {
+      if (candidate_index + kCandidatePrefetch < candidates.size()) {
+        prefetch_for_read(reads_view.data() +
+                          candidates[candidate_index + kCandidatePrefetch]);
+      }
+      ++candidate_index;
       if (considered >= maxsearch) {
         break;
       }
@@ -1169,10 +1232,71 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         const int shift_step = reorder_state.shift_step;
         const int num_steps =
             (reorder_state.maxshift + shift_step - 1) / shift_step;
+        // Probes are dependent cache misses; hint the hash-table memory of the
+        // shifts a few iterations ahead. Pilot loads run further ahead than the
+        // slot loads that depend on them. This never changes probe order.
+        constexpr int kPilotAhead = 4;
+        constexpr int kSlotAhead = 2;
+        // Small dictionaries stay cache-resident, where the extra key
+        // derivations cost more than the misses they hide.
+        constexpr uint32_t kLookaheadMinKeys = 1U << 20U;
+        const std::span<const bbhashdict> dict_ahead(dict,
+                                                     reorder_state.numdict);
+        const bool lookahead_enabled = std::ranges::any_of(
+            dict_ahead, [](const bbhashdict &dictionary) -> bool {
+              return dictionary.numkeys >= kLookaheadMinKeys;
+            });
+        const char ahead_depleted =
+            reorder_state.depleted_base_for_read(current_read_id);
+        const auto prefetch_ahead =
+            [&](const std::bitset<bitset_size> &ahead_fwd,
+                const std::bitset<bitset_size> &ahead_rev,
+                const int ahead_shift, const bool slot_stage) {
+              if (!lookahead_enabled || ahead_shift >= reorder_state.maxshift) {
+                return;
+              }
+              detail::prefetch_shift_probes<bitset_size>(
+                  ahead_fwd, index_masks_data, dict_ahead,
+                  {.shift = ahead_shift,
+                   .ref_len = reference_length,
+                   .reverse = false,
+                   .ref_depleted = ahead_depleted},
+                  slot_stage);
+              detail::prefetch_shift_probes<bitset_size>(
+                  ahead_rev, index_masks_data, dict_ahead,
+                  {.shift = ahead_shift,
+                   .ref_len = reference_length,
+                   .reverse = true,
+                   .ref_depleted = ahead_depleted},
+                  slot_stage);
+            };
+        std::bitset<bitset_size> pilot_fwd = reference_read;
+        std::bitset<bitset_size> pilot_rev = reverse_reference_read;
+        std::bitset<bitset_size> slot_fwd;
+        std::bitset<bitset_size> slot_rev;
+        if (lookahead_enabled) {
+          for (int warm = 0; warm < kPilotAhead; ++warm) {
+            prefetch_ahead(pilot_fwd, pilot_rev, warm * shift_step, false);
+            pilot_fwd >>= 2 * shift_step;
+            pilot_rev <<= 2 * shift_step;
+          }
+          slot_fwd = reference_read >> (2 * shift_step * kSlotAhead);
+          slot_rev = reverse_reference_read << (2 * shift_step * kSlotAhead);
+        }
         for (int step_index = 0; step_index < num_steps; ++step_index) {
           const int shift = step_index * shift_step;
           if (shift >= reorder_state.maxshift) {
             break;
+          }
+          if (lookahead_enabled) {
+            prefetch_ahead(pilot_fwd, pilot_rev,
+                           shift + (kPilotAhead * shift_step), false);
+            prefetch_ahead(slot_fwd, slot_rev,
+                           shift + (kSlotAhead * shift_step), true);
+            pilot_fwd >>= 2 * shift_step;
+            pilot_rev <<= 2 * shift_step;
+            slot_fwd >>= 2 * shift_step;
+            slot_rev <<= 2 * shift_step;
           }
           uint32_t probe_id = 0;
           if (detail::search_match<bitset_size>(

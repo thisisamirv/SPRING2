@@ -82,6 +82,10 @@ use the `_serial` suffix.
 The lookup API can return the table position and a fingerprint from the same
 seeded xxHash calculation. SPRING2 dictionaries use this to filter absent probes
 before locking; the position-only call operator keeps its existing mapping.
+`single_phf::prefetch_pilot(key)` and `bits::compact_vector::prefetch(index)`
+are cache hints only: they hash a key and touch the pilot entry a later lookup
+will read, so the reorder shift search can overlap those misses without
+changing any lookup result.
 Disk-backed builders report temporary-file write and close failures. SPRING2's
 [dictionary caller](../src/common/bitset_dictionary.h) handles empty key sets
 without invoking pthash.
@@ -107,6 +111,10 @@ CPU feature probing and accelerated ARM operations use compiler intrinsics inste
 [zlib.c](scripts/zlib.c) and [zlib.h](scripts/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
 
 Unused utility/configuration scaffolding, write-only inflate state, and unread public stream fields have been removed. Dictionary-required streams still return `Z_NEED_DICT`, and invalid distances remain errors.
+`gzbuffer(file, size)` is provided for read handles, with the standard zlib
+contract (valid only before the first read; the size sets the input buffer and
+the doubled output buffer). SPRING2 uses it to read gzip input with 128 KiB
+buffers instead of the 8 KiB default.
 SPRING2's [gzip size probe](../src/common/io_utils.cpp) checks zlib errors at
 end-of-input so truncated members do not produce partial size estimates.
 

@@ -15,6 +15,7 @@
 #include "../support/doctest.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bitset>
@@ -389,6 +390,47 @@ TEST_CASE("bsc_compress_bytes round-trips through bsc_decompress_bytes") {
   CHECK(restored == input);
 }
 
+TEST_CASE("multi-block BSC compression round-trips in block order") {
+  constexpr std::size_t kBlockBytes = static_cast<std::size_t>(25U) << 20U;
+  constexpr std::size_t kStringBytes = 64U << 10U;
+  const std::size_t total = (2 * kBlockBytes) + 7;
+
+  std::vector<char> input(total);
+  constexpr uint32_t kLcgSeed = 12345U;
+  constexpr uint32_t kLcgMultiplier = 1664525U;
+  constexpr uint32_t kLcgIncrement = 1013904223U;
+  constexpr std::array<char, 4> kBases = {'A', 'C', 'G', 'T'};
+  uint32_t state = kLcgSeed;
+  for (char &value : input) {
+    state = (state * kLcgMultiplier) + kLcgIncrement;
+    value = kBases.at((state >> 24U) & 3U);
+  }
+  const std::vector<char> compressed = bsc_compress_bytes(input);
+  CHECK(bsc_decompress_bytes(compressed) == input);
+
+  // Strings straddle the block boundaries, so each block starts mid-string.
+  const std::size_t string_count = (total + kStringBytes - 1) / kStringBytes;
+  std::vector<std::string> strings(string_count);
+  std::vector<uint32_t> lengths(string_count);
+  for (std::size_t index = 0; index < string_count; ++index) {
+    const std::size_t begin = index * kStringBytes;
+    const std::size_t length = std::min(kStringBytes, total - begin);
+    strings.at(index).assign(input.begin() + static_cast<std::ptrdiff_t>(begin),
+                             input.begin() +
+                                 static_cast<std::ptrdiff_t>(begin + length));
+    lengths.at(index) = static_cast<uint32_t>(length);
+  }
+  const std::vector<char> compressed_strings = bsc_str_array_compress_bytes(
+      strings.data(), static_cast<uint32_t>(string_count), lengths.data());
+  std::vector<std::string> decoded(string_count);
+  std::vector<uint32_t> decoded_lengths = lengths;
+  safe_bsc_str_array_decompress_bytes(
+      std::string_view(compressed_strings.data(), compressed_strings.size()),
+      "multi-block", decoded.data(), static_cast<uint32_t>(string_count),
+      decoded_lengths.data());
+  CHECK(decoded == strings);
+}
+
 TEST_CASE("libbsc rejects unused LZP compression settings") {
   const std::array<std::array<int, 2>, 5> settings{
       std::array<int, 2>{15, 72}, std::array<int, 2>{16, 4},
@@ -522,7 +564,7 @@ TEST_CASE("extract_gzip_detailed_info counts concatenated gzip members") {
                              compressed_size, member_count);
   CHECK(is_gzipped);
   CHECK(member_count == 2);
-  CHECK(uncompressed_size > 0);
+  CHECK(uncompressed_size == 30);
 
   std::filesystem::remove_all(dir);
 }

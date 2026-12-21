@@ -35,6 +35,38 @@ TEST_CASE("SHA-256 matches NIST empty and abc digests") {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
+TEST_CASE("SHA-256 accelerated and portable paths agree on split input") {
+  constexpr size_t kPayloadBytes = 4099;
+  constexpr uint32_t kXorshiftSeed = 2463534242U;
+  std::string payload(kPayloadBytes, '\0');
+  uint32_t state = kXorshiftSeed;
+  for (char &value : payload) {
+    state ^= state << 13U;
+    state ^= state >> 17U;
+    state ^= state << 5U;
+    value = static_cast<char>(state);
+  }
+  // Lengths around the 55/56/64-byte padding and block boundaries.
+  const std::vector<size_t> lengths = {
+      0, 1, 55, 56, 63, 64, 65, 127, 128, 1000, payload.size(),
+  };
+  const std::vector<size_t> splits = {1, 7, 64, 100};
+  for (const size_t length : lengths) {
+    const std::string_view data(payload.data(), length);
+    spring::Sha256 portable(false);
+    portable.update(data);
+    const sha256_digest expected = portable.final();
+    CHECK(spring::sha256_bytes(data) == expected);
+    for (const size_t split : splits) {
+      spring::Sha256 chunked;
+      for (size_t offset = 0; offset < length; offset += split) {
+        chunked.update(data.substr(offset, split));
+      }
+      CHECK(chunked.final() == expected);
+    }
+  }
+}
+
 TEST_CASE("SHA-256 hex round-trip") {
   const sha256_digest digest = spring::sha256_bytes("spring2");
   const std::string hex = spring::sha256_to_hex(digest);

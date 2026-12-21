@@ -5,15 +5,25 @@
 
 #include "bounded_access.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <ios>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+
+// SHA-NI is picked at run time, so portable builds still run everywhere.
+#if (defined(__x86_64__) || defined(__i386__)) &&                              \
+    (defined(__GNUC__) || defined(__clang__))
+#define SPRING_SHA256_SHANI
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
 
 namespace spring {
 namespace {
@@ -86,7 +96,156 @@ auto hex_nibble(char character) -> int {
 
 } // namespace
 
-Sha256::Sha256() : state_(kSha256InitialState) {}
+#ifdef SPRING_SHA256_SHANI
+
+namespace {
+
+auto cpu_supports_sha_extensions() -> bool {
+  unsigned eax = 0;
+  unsigned ebx = 0;
+  unsigned ecx = 0;
+  unsigned edx = 0;
+  if (__get_cpuid(1, &eax, &ebx, &ecx, &edx) == 0) {
+    return false;
+  }
+  constexpr unsigned kSsse3Bit = 1U << 9U;
+  constexpr unsigned kSse41Bit = 1U << 19U;
+  if ((ecx & kSsse3Bit) == 0 || (ecx & kSse41Bit) == 0) {
+    return false;
+  }
+  if (__get_cpuid_max(0, nullptr) < 7) {
+    return false;
+  }
+  __cpuid_count(7, 0, eax, ebx, ecx, edx);
+  constexpr unsigned kShaBit = 1U << 29U;
+  return (ebx & kShaBit) != 0;
+}
+
+auto load_vector(const void *address) -> __m128i {
+  __m128i value;
+  std::memcpy(&value, address, sizeof(value));
+  return value;
+}
+
+void store_vector(void *address, const __m128i value) {
+  std::memcpy(address, &value, sizeof(value));
+}
+
+// The SHA-256 instructions have no std::simd counterpart; the plain vector adds
+// that sit between them are kept as intrinsics for the same reason.
+// NOLINTBEGIN(portability-simd-intrinsics)
+struct sha_state_pair {
+  __m128i abef;
+  __m128i cdgh;
+};
+
+// Four big-endian message words of a block.
+__attribute__((target("sha,sse4.1,ssse3"))) inline auto
+shani_load_words(const std::span<const std::uint8_t> block,
+                 const std::size_t word_offset, const __m128i byte_swap)
+    -> __m128i {
+  return _mm_shuffle_epi8(load_vector(block.subspan(word_offset).data()),
+                          byte_swap);
+}
+
+// Four rounds for message words of rounds 4*group..4*group+3.
+__attribute__((target("sha,sse4.1,ssse3"))) inline auto
+shani_four_rounds(const sha_state_pair &state, const __m128i words,
+                  const std::uint32_t group) -> sha_state_pair {
+  __m128i message = _mm_add_epi32(
+      words, load_vector(spring::offset_data(
+                 kSha256RoundConstants, static_cast<std::size_t>(group) * 4U)));
+  const __m128i cdgh = _mm_sha256rnds2_epu32(state.cdgh, state.abef, message);
+  message = _mm_shuffle_epi32(message, 0x0E);
+  const __m128i abef = _mm_sha256rnds2_epu32(state.abef, cdgh, message);
+  return {.abef = abef, .cdgh = cdgh};
+}
+
+// W[g] = msg2(msg1(W[g-4], W[g-3]) + (W[g-1]:W[g-2] >> 4 bytes), W[g-1]).
+__attribute__((target("sha,sse4.1,ssse3"))) inline auto
+shani_expand(const __m128i word4, const __m128i word3, const __m128i word2,
+             const __m128i word1) -> __m128i {
+  const __m128i partial = _mm_add_epi32(_mm_sha256msg1_epu32(word4, word3),
+                                        _mm_alignr_epi8(word1, word2, 4));
+  return _mm_sha256msg2_epu32(partial, word1);
+}
+
+// SHA-NI compression of whole 64-byte blocks.
+__attribute__((target("sha,sse4.1,ssse3"))) void
+transform_blocks_shani(std::array<std::uint32_t, kSha256StateWords> &state,
+                       std::span<const std::uint8_t> blocks) {
+  const __m128i byte_swap =
+      _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+  __m128i tmp = load_vector(state.data());
+  __m128i state1 = load_vector(spring::offset_data(state, 4));
+  tmp = _mm_shuffle_epi32(tmp, 0xB1);
+  state1 = _mm_shuffle_epi32(state1, 0x1B);
+  sha_state_pair working{
+      .abef = _mm_alignr_epi8(tmp, state1, 8),
+      .cdgh = _mm_blend_epi16(state1, tmp, 0xF0),
+  };
+
+  for (std::size_t block_offset = 0;
+       block_offset + kSha256BlockBytes <= blocks.size();
+       block_offset += kSha256BlockBytes) {
+    const sha_state_pair saved = working;
+    const std::span<const std::uint8_t> block =
+        blocks.subspan(block_offset, kSha256BlockBytes);
+    __m128i words0 = shani_load_words(block, 0, byte_swap);
+    __m128i words1 = shani_load_words(block, 16, byte_swap);
+    __m128i words2 = shani_load_words(block, 32, byte_swap);
+    __m128i words3 = shani_load_words(block, 48, byte_swap);
+    working = shani_four_rounds(working, words0, 0);
+    working = shani_four_rounds(working, words1, 1);
+    working = shani_four_rounds(working, words2, 2);
+    working = shani_four_rounds(working, words3, 3);
+    for (std::uint32_t group = 4; group < 16U; group += 4U) {
+      words0 = shani_expand(words0, words1, words2, words3);
+      working = shani_four_rounds(working, words0, group);
+      words1 = shani_expand(words1, words2, words3, words0);
+      working = shani_four_rounds(working, words1, group + 1U);
+      words2 = shani_expand(words2, words3, words0, words1);
+      working = shani_four_rounds(working, words2, group + 2U);
+      words3 = shani_expand(words3, words0, words1, words2);
+      working = shani_four_rounds(working, words3, group + 3U);
+    }
+    working.abef = _mm_add_epi32(working.abef, saved.abef);
+    working.cdgh = _mm_add_epi32(working.cdgh, saved.cdgh);
+  }
+
+  tmp = _mm_shuffle_epi32(working.abef, 0x1B);
+  state1 = _mm_shuffle_epi32(working.cdgh, 0xB1);
+  store_vector(state.data(), _mm_blend_epi16(tmp, state1, 0xF0));
+  store_vector(spring::offset_data(state, 4), _mm_alignr_epi8(state1, tmp, 8));
+}
+// NOLINTEND(portability-simd-intrinsics)
+
+} // namespace
+
+#endif // SPRING_SHA256_SHANI
+
+Sha256::Sha256(const bool prefer_hardware) : state_(kSha256InitialState) {
+#ifdef SPRING_SHA256_SHANI
+  static const bool kHardwareAvailable = cpu_supports_sha_extensions();
+  use_hardware_ = prefer_hardware && kHardwareAvailable;
+#else
+  static_cast<void>(prefer_hardware);
+#endif
+}
+
+void Sha256::transform_blocks(std::span<const std::uint8_t> blocks) {
+#ifdef SPRING_SHA256_SHANI
+  if (use_hardware_) {
+    transform_blocks_shani(state_, blocks);
+    return;
+  }
+#endif
+  for (std::size_t offset = 0; offset + kSha256BlockBytes <= blocks.size();
+       offset += kSha256BlockBytes) {
+    transform(std::span<const std::uint8_t, kSha256BlockBytes>(
+        blocks.subspan(offset, kSha256BlockBytes)));
+  }
+}
 
 void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
   std::array<std::uint32_t, kScheduleWords> schedule{};
@@ -164,20 +323,28 @@ void Sha256::update(const void *data, std::size_t length) {
   const std::span<const std::uint8_t> input(bytes, length);
   bit_length_ += static_cast<std::uint64_t>(length) * kBitsPerByte;
   std::size_t offset = 0;
-  while (offset < input.size()) {
-    const std::size_t space = kSha256BlockBytes - buffer_len_;
-    const std::size_t remaining = input.size() - offset;
-    const std::size_t take = remaining < space ? remaining : space;
-    for (std::size_t index = 0; index < take; ++index) {
-      buffer_.at(buffer_len_ + index) = spring::at(input, offset + index);
-    }
+  if (buffer_len_ > 0) {
+    const std::size_t take =
+        std::min(kSha256BlockBytes - buffer_len_, input.size());
+    std::ranges::copy(input.first(take),
+                      spring::offset_data(buffer_, buffer_len_));
     buffer_len_ += take;
-    offset += take;
-    if (buffer_len_ == kSha256BlockBytes) {
-      transform(std::span<const std::uint8_t, kSha256BlockBytes>(buffer_));
-      buffer_len_ = 0;
+    offset = take;
+    if (buffer_len_ < kSha256BlockBytes) {
+      return;
     }
+    transform_blocks(buffer_);
+    buffer_len_ = 0;
   }
+  const std::size_t whole_blocks =
+      ((input.size() - offset) / kSha256BlockBytes) * kSha256BlockBytes;
+  if (whole_blocks > 0) {
+    transform_blocks(input.subspan(offset, whole_blocks));
+    offset += whole_blocks;
+  }
+  const std::span<const std::uint8_t> tail = input.subspan(offset);
+  std::ranges::copy(tail, buffer_.begin());
+  buffer_len_ = tail.size();
 }
 
 void Sha256::update(std::string_view data) { update(data.data(), data.size()); }

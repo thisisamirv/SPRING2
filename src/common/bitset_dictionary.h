@@ -30,6 +30,15 @@ namespace spring {
 
 using boophf_t = pthash::single_phf;
 
+// Pure cache hint; compilers without a prefetch builtin just skip it.
+inline void prefetch_for_read(const void *address) {
+#if defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(address, 0, 1);
+#else
+  static_cast<void>(address);
+#endif
+}
+
 class bbhashdict {
 public:
   // These members are the established cross-stage BBHash representation and
@@ -60,6 +69,24 @@ public:
       return numkeys;
     }
     return result.position;
+  }
+
+  // Cache hints for a lookup(key) that will run a few probes later. They only
+  // touch memory and never change what lookup() returns.
+  void prefetch_lookup_pilot(uint64_t key) const {
+    if (numkeys != 0) {
+      bphf->prefetch_pilot(key);
+    }
+  }
+  void prefetch_lookup_slot(uint64_t key) const {
+    if (numkeys == 0) {
+      return;
+    }
+    const auto result = bphf->lookup(key);
+    if (result.position < numkeys) {
+      prefetch_for_read(key_fingerprints.data() + result.position);
+      prefetch_for_read(empty_bin.data() + result.position);
+    }
   }
 
   // std::vector<bool> packs bits into shared words which is not safe for

@@ -234,6 +234,7 @@ struct gzFile_s {
 };
 
 ZEXTERN gzFile ZEXPORT gzopen(const char *, const char *);
+ZEXTERN int ZEXPORT gzbuffer(gzFile file, unsigned size);
 ZEXTERN z_off_t ZEXPORT gzoffset(gzFile);
 
 #ifdef __cplusplus

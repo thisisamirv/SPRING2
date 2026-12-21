@@ -350,6 +350,8 @@ struct compact {
     return m_values.access(index);
   }
 
+  void prefetch(uint64_t index) const { m_values.prefetch(index); }
+
 private:
   bits::compact_vector m_values;
 };
@@ -1489,6 +1491,11 @@ struct single_phf {
 
   auto operator()(uint64_t key) const -> uint64_t {
     return lookup(key).position;
+  }
+
+  // Cache hint for a later lookup(key): touches the pilot entry only.
+  void prefetch_pilot(uint64_t key) const {
+    m_pilots.prefetch(m_bucketer.bucket(xxhash_64::hash(key, m_seed)));
   }
 
   [[nodiscard]] auto table_size() const -> uint64_t { return m_table_size; }

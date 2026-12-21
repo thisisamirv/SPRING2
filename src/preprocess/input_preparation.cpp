@@ -25,6 +25,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <ios>
 #include <iosfwd>
 #include <iostream>
@@ -551,25 +552,36 @@ struct stream_step_data {
   std::vector<uint8_t> step_atac_adapter_info;
 };
 
-auto grow_input_buffers(const prep_state &state, std::size_t required) -> void {
+struct input_growth_request {
+  std::size_t required;
+  int stream_index;
+};
+
+auto grow_input_buffers(const prep_state &state,
+                        const input_growth_request &request) -> void {
+  const std::size_t required = request.required;
+  const int stream_index = request.stream_index;
   auto &reads = *state.read_array;
-  if (reads.size() >= required) {
-    return;
+  if (reads.size() < required) {
+    const auto max_size = static_cast<std::size_t>(*state.num_reads_per_step);
+    const auto doubled =
+        reads.size() > max_size / 2 ? max_size : reads.size() * 2;
+    const auto new_size = std::max(required, doubled);
+    reads.resize(new_size);
+    if (!*state.fasta_input) {
+      state.quality_array->resize(new_size);
+    }
+    state.read_contains_N_array->resize(new_size);
+    state.read_lengths_array->resize(new_size);
   }
-  const auto max_size = static_cast<std::size_t>(*state.num_reads_per_step);
-  const auto doubled =
-      reads.size() > max_size / 2 ? max_size : reads.size() * 2;
-  const auto new_size = std::max(required, doubled);
-  reads.resize(new_size);
-  state.id_array_1->resize(new_size);
-  if (state.cp->encoding.paired_end) {
-    state.id_array_2->resize(new_size);
+  // Only this stream's ID vector: the other one may still be in use by the
+  // step being encoded while this block is prefetched. ID vectors alternate per
+  // pass, so they can lag behind the shared read buffers.
+  auto &ids = *(stream_index == 0 ? state.id_array_1 : state.id_array_2);
+  const std::size_t id_target = std::max(required, reads.size());
+  if (ids.size() < id_target) {
+    ids.resize(id_target);
   }
-  if (!*state.fasta_input) {
-    state.quality_array->resize(new_size);
-  }
-  state.read_contains_N_array->resize(new_size);
-  state.read_lengths_array->resize(new_size);
 }
 
 auto load_stream_block(const prep_state &state, int stream_index,
@@ -616,7 +628,10 @@ auto load_stream_block(const prep_state &state, int stream_index,
     const auto batch_size = static_cast<uint32_t>(std::min<uint64_t>(
         batch_limit, num_reads_per_step - step.reads_in_step));
     const auto offset = static_cast<std::size_t>(step.reads_in_step);
-    grow_input_buffers(state, offset + batch_size);
+    grow_input_buffers(state, {
+                                  .required = offset + batch_size,
+                                  .stream_index = stream_index,
+                              });
     auto &ids = (stream_index == 0) ? id_array_1 : id_array_2;
     bool batch_saw_crlf = false;
     FastaLineSegments batch_segments;
@@ -1631,55 +1646,125 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   }
 }
 
-auto ingest_prepared_input(const prep_state &state) -> void {
-  const auto &cp = *state.cp;
-  auto &max_readlen = *state.max_readlen;
-  auto &num_reads = *state.num_reads;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
-  const auto &read_lengths_array = *state.read_lengths_array;
-  uint32_t num_blocks_done = 0;
-  while (true) {
-    std::array<bool, 2> done = {true, true};
-    for (int stream_index = 0; stream_index < 2; stream_index++) {
-      if (stream_index == 1 && !cp.encoding.paired_end) {
-        continue;
-      }
-      done.at(stream_index) = false;
-      stream_step_data step;
-      load_stream_block(state, stream_index, step);
-      strip_poly_at_step(state, step);
-      strip_atac_adapter_step(state, stream_index, step);
-      note_step_max_length(state, step);
-      strip_index_id_suffix_step(state, stream_index, step);
-      strip_cb_prefix_step(state, stream_index, step);
-      log_stream_step(stream_index, step, num_blocks_done);
-      const uint32_t reads_in_step = step.reads_in_step;
-      std::string *id_array = step.id_array;
-      FastaLineSegments &fasta_line_segments = step.fasta_line_segments;
-      if (reads_in_step < num_reads_per_step) {
-        done.at(stream_index) = true;
-      }
-      if (reads_in_step == 0) {
-        continue;
-      }
+// Per-step input buffers. Two sets alternate so the next block can be parsed
+// while the current one is being encoded.
+struct step_buffers {
+  std::vector<std::string> read_array;
+  std::vector<std::string> quality_array;
+  std::vector<uint8_t> read_contains_N_array;
+  std::vector<uint32_t> read_lengths_array;
+};
 
-      publish_encoded_step(state, stream_index, num_blocks_done, step, id_array,
-                           fasta_line_segments);
-      pack_short_reads_step(state, stream_index, step, id_array);
+// Paired-end encoding of mate 2 still reads mate 1's IDs, so ID vectors
+// alternate per pass instead of per step.
+struct id_buffers {
+  std::vector<std::string> id_array_1;
+  std::vector<std::string> id_array_2;
+};
+
+struct ingest_buffers {
+  std::array<step_buffers, 2> steps;
+  std::array<id_buffers, 2> ids;
+};
+
+auto make_item_state(const prep_state &base_state, ingest_buffers &buffers,
+                     uint64_t pass, int stream_index) -> prep_state {
+  prep_state item_state = base_state;
+  const std::size_t step_slot = base_state.cp->encoding.paired_end
+                                    ? static_cast<std::size_t>(stream_index)
+                                    : static_cast<std::size_t>(pass % 2U);
+  step_buffers &step_set = buffers.steps.at(step_slot);
+  id_buffers &id_set = buffers.ids.at(static_cast<std::size_t>(pass % 2U));
+  item_state.read_array = &step_set.read_array;
+  item_state.quality_array = &step_set.quality_array;
+  item_state.read_contains_N_array = &step_set.read_contains_N_array;
+  item_state.read_lengths_array = &step_set.read_lengths_array;
+  item_state.id_array_1 = &id_set.id_array_1;
+  item_state.id_array_2 = &id_set.id_array_2;
+  return item_state;
+}
+
+auto ingest_prepared_input(const prep_state &base_state,
+                           ingest_buffers &buffers) -> void {
+  const auto &cp = *base_state.cp;
+  auto &max_readlen = *base_state.max_readlen;
+  auto &num_reads = *base_state.num_reads;
+  const auto &num_reads_per_step = *base_state.num_reads_per_step;
+  const bool paired_end = cp.encoding.paired_end;
+  uint32_t num_blocks_done = 0;
+
+  // Parsing only touches the item's own buffers, the input streams and the
+  // observed summary, so it can run while the previous item is encoded.
+  const auto load_item = [&](uint64_t pass,
+                             int stream_index) -> stream_step_data {
+    stream_step_data loaded;
+    load_stream_block(make_item_state(base_state, buffers, pass, stream_index),
+                      stream_index, loaded);
+    return loaded;
+  };
+
+  uint64_t pass = 0;
+  int stream_index = 0;
+  stream_step_data step = load_item(pass, stream_index);
+  std::array<bool, 2> done = {true, true};
+  while (true) {
+    if (stream_index == 0) {
+      done = {true, true};
+    }
+    done.at(stream_index) = false;
+    const prep_state state =
+        make_item_state(base_state, buffers, pass, stream_index);
+    if (stream_index == 1 && state.id_array_1->size() < step.reads_in_step) {
+      state.id_array_1->resize(step.reads_in_step);
+    }
+    strip_poly_at_step(state, step);
+    strip_atac_adapter_step(state, stream_index, step);
+    note_step_max_length(state, step);
+    strip_index_id_suffix_step(state, stream_index, step);
+    strip_cb_prefix_step(state, stream_index, step);
+    log_stream_step(stream_index, step, num_blocks_done);
+    const uint32_t reads_in_step = step.reads_in_step;
+    if (reads_in_step < num_reads_per_step) {
+      done.at(stream_index) = true;
+    }
+
+    const bool pass_ends = !paired_end || stream_index == 1;
+    const bool has_next = !pass_ends || !(done.at(0) && done.at(1));
+    const uint64_t next_pass = pass_ends ? pass + 1 : pass;
+    const int next_stream = (paired_end && stream_index == 0) ? 1 : 0;
+    std::future<stream_step_data> next_step;
+    if (has_next) {
+      next_step =
+          std::async(std::launch::async, load_item, next_pass, next_stream);
+    }
+
+    if (reads_in_step != 0) {
+      publish_encoded_step(state, stream_index, num_blocks_done, step,
+                           step.id_array, step.fasta_line_segments);
+      pack_short_reads_step(state, stream_index, step, step.id_array);
       num_reads.at(stream_index) += reads_in_step;
-      max_readlen =
-          std::max(max_readlen,
-                   max_read_length_in_step(read_lengths_array, reads_in_step));
+      max_readlen = std::max(
+          max_readlen,
+          max_read_length_in_step(*state.read_lengths_array, reads_in_step));
     }
-    if (cp.encoding.paired_end && num_reads.at(0) != num_reads.at(1)) {
-      throw std::runtime_error("Number of reads in paired files do not match.");
+    if (pass_ends) {
+      if (paired_end && num_reads.at(0) != num_reads.at(1)) {
+        throw std::runtime_error(
+            "Number of reads in paired files do not match.");
+      }
+      if (!has_next) {
+        break;
+      }
+      num_blocks_done += cp.encoding.num_thr;
+      throw_if_interrupted();
     }
-    if (done.at(0) && done.at(1)) {
-      break;
+    step = next_step.get();
+    if (pass_ends) {
+      // The loader is idle here, so the stream offsets are safe to read.
+      update_ingest_progress(base_state);
     }
-    num_blocks_done += cp.encoding.num_thr;
-    throw_if_interrupted();
-    update_ingest_progress(state);
+    pass = next_pass;
+    stream_index = next_stream;
   }
 }
 
@@ -2083,18 +2168,13 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
       num_reads_per_step > std::numeric_limits<uint32_t>::max()) {
     throw std::runtime_error("Invalid number of reads per preprocessing step.");
   }
-  std::vector<std::string> read_array;
-  std::vector<std::string> id_array_1;
-  std::vector<std::string> id_array_2;
-  std::vector<std::string> quality_array;
-  std::vector<uint8_t> read_contains_N_array;
-  std::vector<uint32_t> read_lengths_array;
   std::vector<uint8_t> paired_id_match_array(
       static_cast<size_t>(cp.encoding.num_thr), 0);
 
   std::vector<short_read_thread_buffers> short_read_buffers;
   std::string quality_chunk;
   std::string id_chunk;
+  ingest_buffers buffers;
 
   const prep_state state{
       .cp = &cp,
@@ -2137,18 +2217,19 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
       .quality_binning_table = &quality_binning_table,
       .quality_header_has_id_by_stream = &quality_header_has_id_by_stream,
       .num_reads_per_step = &num_reads_per_step,
-      .read_array = &read_array,
-      .id_array_1 = &id_array_1,
-      .id_array_2 = &id_array_2,
-      .quality_array = &quality_array,
-      .read_contains_N_array = &read_contains_N_array,
-      .read_lengths_array = &read_lengths_array,
+      // The per-step buffers are bound per item in make_item_state().
+      .read_array = nullptr,
+      .id_array_1 = nullptr,
+      .id_array_2 = nullptr,
+      .quality_array = nullptr,
+      .read_contains_N_array = nullptr,
+      .read_lengths_array = nullptr,
       .paired_id_match_array = &paired_id_match_array,
       .short_read_buffers = &short_read_buffers,
       .quality_chunk = &quality_chunk,
       .id_chunk = &id_chunk,
   };
-  ingest_prepared_input(state);
+  ingest_prepared_input(state, buffers);
   finish_prepared_input(state);
 
   return output_artifact;
