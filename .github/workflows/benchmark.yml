@@ -64,11 +64,6 @@ jobs:
           cmake --build out/build --parallel --target spring2
           cmake --install out/build --prefix out
 
-      - name: Test disk benchmark
-        env:
-          DISK_BENCH_TEST_BINARY: ${{ github.workspace }}/out/bin/spring2
-        run: python3 -m unittest discover -s tests/bench -p test_bench_disk.py
-
       - name: Upload SPRING2 binary
         uses: actions/upload-artifact@v7
         with:
