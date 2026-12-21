@@ -12,9 +12,6 @@ namespace spring {
 [[nodiscard]] auto score_bisulfite_assay(const AssayDetectionStats &stats)
     -> BisulfiteDetectionScore;
 
-// True for bulk or sc-bisulfite (shared depleted-base / ternary policy).
-[[nodiscard]] auto is_bisulfite_assay(const compression_params &cp) -> bool;
-
 // Shared by bulk and sc-bisulfite auto-config: arm depleted-base reorder
 // masks and ternary packing only for a uniform C- or G-depleted alphabet.
 void apply_bisulfite_encoding_from_detection(

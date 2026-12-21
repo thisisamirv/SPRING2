@@ -144,12 +144,6 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
   return result;
 }
 
-auto is_bisulfite_assay(const compression_params &cp) -> bool {
-  // Bulk and sc-bisulfite share depleted-base / ternary encoding policy.
-  return cp.read_info.assay == "bisulfite" ||
-         cp.read_info.assay == "sc-bisulfite";
-}
-
 auto apply_bisulfite_encoding_from_detection(
     compression_params &cp,
     const AssayDetector::DetectionResult &detection_result) -> void {

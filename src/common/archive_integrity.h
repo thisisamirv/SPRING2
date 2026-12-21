@@ -54,10 +54,6 @@ auto build_integrity_manifest_from_memory(
     const std::unordered_map<std::string, std::string> &members)
     -> archive_integrity_manifest;
 
-auto build_integrity_manifest_from_disk(
-    const std::unordered_map<std::string, std::string> &member_disk_paths)
-    -> archive_integrity_manifest;
-
 // Hash each source payload, append integrity.meta as an in-memory tar source.
 // Existing integrity.meta entries in sources are ignored/replaced.
 void append_integrity_manifest_to_sources(

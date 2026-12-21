@@ -400,10 +400,6 @@ public:
 
   [[nodiscard]] auto lane() const -> SpringReaderLane { return lane_; }
 
-  [[nodiscard]] auto expose_as_single_end() const -> bool {
-    return expose_as_single_end_;
-  }
-
   [[nodiscard]] auto api_paired_end() const -> bool {
     return params_.encoding.paired_end && !expose_as_single_end_;
   }

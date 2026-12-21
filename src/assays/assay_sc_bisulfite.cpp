@@ -9,10 +9,6 @@
 
 namespace spring {
 
-auto is_sc_bisulfite_assay(const compression_params &cp) -> bool {
-  return cp.read_info.assay == "sc-bisulfite";
-}
-
 auto apply_sc_bisulfite_auto_config(
     compression_params &cp,
     const AssayDetector::DetectionResult &detection_result) -> void {

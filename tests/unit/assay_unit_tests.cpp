@@ -7,7 +7,6 @@
 #include "assay_detector.h"
 #include "assay_rna.h"
 #include "assay_sc_atac.h"
-#include "assay_sc_bisulfite.h"
 #include "assay_sc_rna.h"
 #include "params.h"
 #include <array>
@@ -1015,21 +1014,6 @@ TEST_CASE("Same-stream strong C and G picks the more depleted base") {
   CHECK(score.depleted_base_by_stream.at(0) == 'G');
   CHECK(score.breakdown.evidence.at(0).find("G-depletion") !=
         std::string::npos);
-}
-
-TEST_CASE("is_bisulfite_assay covers bulk and sc labels") {
-  compression_params cp{};
-  cp.read_info.assay = "dna";
-  CHECK_FALSE(spring::is_bisulfite_assay(cp));
-  CHECK_FALSE(spring::is_sc_bisulfite_assay(cp));
-
-  cp.read_info.assay = "bisulfite";
-  CHECK(spring::is_bisulfite_assay(cp));
-  CHECK_FALSE(spring::is_sc_bisulfite_assay(cp));
-
-  cp.read_info.assay = "sc-bisulfite";
-  CHECK(spring::is_bisulfite_assay(cp));
-  CHECK(spring::is_sc_bisulfite_assay(cp));
 }
 
 TEST_CASE("Archive metadata round-trips mate depleted base") {

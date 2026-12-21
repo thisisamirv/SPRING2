@@ -129,23 +129,6 @@ auto parse_double_or_throw(const std::string &value, const char *error_message)
   }
 }
 
-auto parse_uint64_or_throw(const std::string &value, const char *error_message)
-    -> uint64_t {
-  try {
-    if (value.empty() || value.at(0) == '-') {
-      throw std::invalid_argument("negative or empty");
-    }
-    size_t parsed_chars = 0;
-    const uint64_t parsed_value = std::stoull(value, &parsed_chars);
-    if (parsed_chars != value.size()) {
-      throw std::invalid_argument("trailing characters");
-    }
-    return parsed_value;
-  } catch (const std::exception &) {
-    throw std::runtime_error(error_message);
-  }
-}
-
 namespace {
 // Index of the mate digit ('1') for paired-id code 3, chosen deterministically
 // from a single ID so matching and modify_id agree. Prefer the first Illumina

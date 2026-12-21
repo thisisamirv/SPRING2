@@ -9,8 +9,6 @@
 
 namespace spring {
 
-[[nodiscard]] auto is_sc_bisulfite_assay(const compression_params &cp) -> bool;
-
 // Intentionally no CB-prefix strip helper: sc-bisulfite read layouts vary by
 // protocol, so R1 barcode extraction is not implemented (unlike sc-rna).
 

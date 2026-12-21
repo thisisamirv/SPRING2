@@ -14,10 +14,6 @@ namespace spring {
 should_consider_sc_atac_adapter_stripping(const compression_params &cp,
                                           bool fasta_input) -> bool;
 
-[[nodiscard]] auto should_activate_sc_atac_adapter_stripping(
-    uint32_t eligible_reads, uint64_t stripped_bases,
-    double min_bases_per_read = 1.0) -> bool;
-
 auto detect_sc_atac_adapter_tail_info(const std::string &read_str,
                                       uint32_t read_length) -> uint8_t;
 

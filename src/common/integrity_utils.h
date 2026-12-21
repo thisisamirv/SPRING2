@@ -131,30 +131,6 @@ digest_channels_for_archive(const bool preserve_order,
 }
 
 /**
- * @brief Whether any digest channel can be verified for this archive.
- */
-inline auto archive_supports_digest_check(const bool preserve_order,
-                                          const bool preserve_quality,
-                                          const bool preserve_id,
-                                          const bool ill_bin_flag,
-                                          const bool bin_thr_flag) -> bool {
-  return digest_channels_for_archive(preserve_order, preserve_quality,
-                                     preserve_id, ill_bin_flag, bin_thr_flag)
-      .any();
-}
-
-// Backward-compatible name used by existing call sites.
-inline auto archive_supports_lossless_digest_check(const bool preserve_order,
-                                                   const bool preserve_quality,
-                                                   const bool preserve_id,
-                                                   const bool ill_bin_flag,
-                                                   const bool bin_thr_flag)
-    -> bool {
-  return archive_supports_digest_check(preserve_order, preserve_quality,
-                                       preserve_id, ill_bin_flag, bin_thr_flag);
-}
-
-/**
  * @brief Compare reconstructed digests to stored archive digests.
  *
  * @param digests_present Whether the archive metadata includes the CRC block.
@@ -196,19 +172,6 @@ inline auto check_lossless_digests(const bool digests_present,
     }
   }
   return result;
-}
-
-/**
- * @brief Compare all channels (legacy helper for fully lossless archives).
- */
-inline auto check_lossless_digests(const bool digests_present,
-                                   const bool paired_end,
-                                   const digest_comparison &digests)
-    -> lossless_digest_check {
-  return check_lossless_digests(
-      digests_present, paired_end,
-      digest_channel_mask{.sequence = true, .quality = true, .id = true},
-      digests);
 }
 
 /**

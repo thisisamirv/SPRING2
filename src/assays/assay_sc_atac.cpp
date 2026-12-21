@@ -24,14 +24,6 @@ auto should_consider_sc_atac_adapter_stripping(const compression_params &cp,
           cp.read_info.assay_confidence.starts_with("high"));
 }
 
-auto should_activate_sc_atac_adapter_stripping(uint32_t eligible_reads,
-                                               uint64_t stripped_bases,
-                                               double min_bases_per_read)
-    -> bool {
-  return should_activate_atac_adapter_stripping(eligible_reads, stripped_bases,
-                                                min_bases_per_read);
-}
-
 auto detect_sc_atac_adapter_tail_info(const std::string &read_str,
                                       uint32_t read_length) -> uint8_t {
   return detect_atac_adapter_tail_info(read_str, read_length);

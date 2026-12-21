@@ -65,7 +65,6 @@ using spring::is_cli_option_token;
 using spring::parallel_for;
 using spring::parse_double_or_throw;
 using spring::parse_int_or_throw;
-using spring::parse_uint64_or_throw;
 using spring::read_bundle_manifest_from_string;
 using spring::read_fastq_block;
 using spring::reverse_complement;
@@ -720,11 +719,6 @@ TEST_CASE("Testing double parsing") {
   CHECK_THROWS_AS(parse_double_or_throw("abc", "err"), std::runtime_error);
 }
 
-TEST_CASE("Testing uint64 parsing") {
-  CHECK(parse_uint64_or_throw("123456789012345", "err") == 123456789012345ULL);
-  CHECK_THROWS_AS(parse_uint64_or_throw("-1", "err"), std::runtime_error);
-}
-
 TEST_CASE("format_uint_with_commas groups thousands") {
   CHECK(format_uint_with_commas(0) == "0");
   CHECK(format_uint_with_commas(12) == "12");
@@ -804,30 +798,6 @@ TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
         c_diff.count());
   CHECK(detail::masked_hamming_bisulfite(inputs, mask_lsb, 'G') ==
         g_diff.count());
-}
-
-TEST_CASE("first_hamming_accept picks earliest below threshold") {
-  const std::array<size_t, 4> hamm{9, 5, 3, 4};
-  CHECK(detail::first_hamming_accept(hamm, 4) == 2);
-  CHECK(detail::first_hamming_accept(hamm, 2) == 4);
-}
-
-TEST_CASE("batch masked hamming checks candidate read IDs") {
-  constexpr size_t kBits = 8;
-  const std::bitset<kBits> ref{};
-  const std::array<std::bitset<kBits>, 1> reads{std::bitset<kBits>{3}};
-  const std::array<std::bitset<kBits>, 1> masks{std::bitset<kBits>{255}};
-  std::array<uint32_t, 1> ids{0};
-  std::array<size_t, 1> output{};
-  detail::batch_masked_hamming<kBits>(ref, reads, ids.data(), ids.size(),
-                                      masks.data(), 'N', nullptr,
-                                      output.data());
-  CHECK(output.at(0) == 2);
-  ids.at(0) = 1;
-  CHECK_THROWS_AS(detail::batch_masked_hamming<kBits>(
-                      ref, reads, ids.data(), ids.size(), masks.data(), 'N',
-                      nullptr, output.data()),
-                  std::out_of_range);
 }
 
 TEST_CASE("parallel_for visits every index exactly once") {

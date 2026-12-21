@@ -63,10 +63,9 @@ constexpr int THRESH_ENCODER = 24;
 // sensitivity loss on tiny inputs.
 constexpr uint32_t DICT_SINGLE_STAGE_READ_THRESHOLD = 50000;
 
-// Block sizing parameters for stream chunking and BSC compression.
+// Block sizing parameters for stream chunking.
 constexpr int NUM_READS_PER_BLOCK = 256000;
 constexpr int NUM_READS_PER_BLOCK_LONG = 10000;
-constexpr int BSC_BLOCK_SIZE = 64;
 
 // Default compression level (1-9) used by the CLI. This value is passed
 // directly to gzip (1-9) and scaled to Zstd (1-22) where Zstd is used.

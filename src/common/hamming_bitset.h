@@ -13,8 +13,6 @@
 #include <functional>
 #include <span>
 
-#include "bounded_access.h"
-
 #ifdef __AVX2__
 #include <immintrin.h>
 #endif
@@ -184,67 +182,6 @@ masked_hamming(const std::bitset<N> &ref, const std::bitset<N> &read,
   }
   return masked_hamming_dna(
       hamming_inputs<N>{.ref = ref, .read = read, .length_mask = length_mask});
-}
-
-// Score every candidate into out_hamming[i] (no early exit) for ILP / SIMD.
-template <size_t N>
-inline void batch_masked_hamming(
-    const std::bitset<N> &ref, std::span<const std::bitset<N>> reads,
-    const uint32_t *candidate_ids, size_t candidate_count,
-    const std::bitset<N> *length_masks_for_candidates, char depleted_base,
-    const std::bitset<N> *mask_lsb, size_t *out_hamming) {
-  if (candidate_count == 0) {
-    return;
-  }
-
-  const std::span<const uint32_t> candidate_values(candidate_ids,
-                                                   candidate_count);
-  const std::span<const std::bitset<N>> length_masks(
-      length_masks_for_candidates, candidate_count);
-  const std::span<size_t> hamming_values(out_hamming, candidate_count);
-  if (depleted_base == 'C' || depleted_base == 'G') {
-    const std::bitset<N> &lsb = mask_lsb ? *mask_lsb : std::bitset<N>{};
-    for (size_t index = 0; index < candidate_count; ++index) {
-      const auto &read = spring::at(reads, spring::at(candidate_values, index));
-      spring::at(hamming_values, index) = masked_hamming_bisulfite(
-          hamming_inputs<N>{
-              .ref = ref,
-              .read = read,
-              .length_mask = spring::at(length_masks, index),
-          },
-          lsb, depleted_base);
-    }
-    return;
-  }
-
-  constexpr size_t nlimbs = bitset_limb_count<N>();
-  constexpr size_t storage = nlimbs == 0 ? 1 : nlimbs;
-  std::array<uint64_t, storage> ref_limbs{};
-  load_bitset_limbs(ref, ref_limbs.data());
-  for (size_t index = 0; index < candidate_count; ++index) {
-    std::array<uint64_t, storage> read_limbs{};
-    std::array<uint64_t, storage> mask_limbs{};
-    load_bitset_limbs(spring::at(reads, spring::at(candidate_values, index)),
-                      read_limbs.data());
-    load_bitset_limbs(spring::at(length_masks, index), mask_limbs.data());
-    spring::at(hamming_values, index) = masked_hamming_limbs<N>({
-        .ref = ref_limbs.data(),
-        .read = read_limbs.data(),
-        .mask = mask_limbs.data(),
-    });
-  }
-}
-
-// First index with hamming <= thresh; returns count if none.
-inline auto first_hamming_accept(std::span<const size_t> values, size_t thresh)
-    -> size_t {
-  const size_t count = values.size();
-  for (size_t index = 0; index < count; ++index) {
-    if (spring::at(values, index) <= thresh) {
-      return index;
-    }
-  }
-  return count;
 }
 
 } // namespace spring::detail

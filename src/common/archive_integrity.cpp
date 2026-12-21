@@ -170,27 +170,6 @@ auto build_integrity_manifest_from_memory(
   return manifest;
 }
 
-auto build_integrity_manifest_from_disk(
-    const std::unordered_map<std::string, std::string> &member_disk_paths)
-    -> archive_integrity_manifest {
-  archive_integrity_manifest manifest;
-  manifest.members.reserve(member_disk_paths.size());
-  for (const auto &[path, disk_path] : member_disk_paths) {
-    if (path == kIntegrityManifestName) {
-      continue;
-    }
-    manifest.members.push_back(
-        {.path = path, .digest = sha256_file(disk_path)});
-  }
-  std::ranges::sort(manifest.members, {}, &archive_member_digest::path);
-  if (manifest.members.empty()) {
-    throw std::runtime_error(
-        "Cannot build integrity.meta: archive has no members.");
-  }
-  manifest.root = compute_integrity_root(manifest.members);
-  return manifest;
-}
-
 void append_integrity_manifest_to_sources(
     std::vector<tar_archive_source> &sources) {
   const auto stale = std::ranges::remove_if(

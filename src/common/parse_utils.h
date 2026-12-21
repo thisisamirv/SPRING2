@@ -16,8 +16,6 @@ auto parse_int_or_throw(const std::string &value, const char *error_message)
     -> int;
 auto parse_double_or_throw(const std::string &value, const char *error_message)
     -> double;
-auto parse_uint64_or_throw(const std::string &value, const char *error_message)
-    -> uint64_t;
 
 // Decimal digits with ',' every three places from the right (e.g. 241219622
 // -> "241,219,622"). Locale-independent; for human-readable byte counts in
