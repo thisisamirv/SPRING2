@@ -15,6 +15,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -186,6 +187,63 @@ TEST_CASE("libbsc rejects malformed stored and compressed blocks") {
                          inplace.data(), static_cast<int>(inplace.size())) ==
           LIBBSC_DATA_CORRUPT);
   }
+}
+
+TEST_CASE("libbsc bounds legacy LZP output and block tables") {
+  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+  constexpr std::size_t kSize = 1024;
+  constexpr unsigned char kMatchFlag = 0xf2;
+  constexpr unsigned char kLengthChunk = 254;
+  constexpr unsigned char kGuard = 0x5a;
+  for (const int kind : {0, 1}) {
+    std::vector<unsigned char> payload(kSize, 'A');
+    if (kind == 0) {
+      payload.at(0) = 1;
+      payload.at(12) = kMatchFlag;
+      std::fill_n(payload.begin() + 13, 5, kLengthChunk);
+      payload.at(18) = 0;
+    } else {
+      payload.at(0) = 2;
+      set_header_word(payload, 1, kMalformedDataSize);
+      set_header_word(payload, 5,
+                      static_cast<uint32_t>(std::numeric_limits<int>::max()));
+    }
+    std::vector<unsigned char> compressed(kSize + LIBBSC_HEADER_SIZE);
+    const int size = bsc_compress(payload.data(), compressed.data(),
+                                  static_cast<int>(payload.size()), 0, 0);
+    REQUIRE(size > LIBBSC_HEADER_SIZE);
+    compressed.resize(static_cast<std::size_t>(size));
+    uint32_t mode = 0;
+    std::memcpy(&mode, std::span(compressed).subspan(8).data(), sizeof(mode));
+    REQUIRE(mode != 0);
+    set_header_word(compressed, 8, mode | (10U << 16U) | (4U << 8U));
+    set_header_word(compressed, 24, checksum(std::span(compressed).first(24)));
+
+    std::vector<unsigned char> output(kSize + 32, kGuard);
+    CHECK(bsc_decompress(compressed.data(), size, output.data(),
+                         static_cast<int>(kSize)) < LIBBSC_NO_ERROR);
+    CHECK(std::ranges::all_of(
+        std::span(output).subspan(kSize),
+        [](unsigned char value) { return value == kGuard; }));
+  }
+}
+
+TEST_CASE("libbsc legacy LZP round trip") {
+  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+  constexpr std::size_t kInputSize = 100000;
+  constexpr std::size_t kPeriod = 199;
+  std::vector<unsigned char> input(kInputSize, 'A');
+  for (std::size_t i = 0; i < input.size(); i += kPeriod) {
+    input.at(i) = 'C';
+  }
+  std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
+  const int size = bsc_compress(input.data(), compressed.data(),
+                                static_cast<int>(input.size()), 16, 128);
+  REQUIRE(size > LIBBSC_HEADER_SIZE);
+  std::vector<unsigned char> output(input.size());
+  CHECK(bsc_decompress(compressed.data(), size, output.data(),
+                       static_cast<int>(output.size())) == LIBBSC_NO_ERROR);
+  CHECK(output == input);
 }
 
 TEST_CASE("libbsc legacy readers reject missing complete final blocks") {

@@ -1491,6 +1491,7 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
             .stream0_read_count = singleton_pool_size,
             .use_external_mphf = cp.encoding.use_external_mphf,
             .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
+            .available_memory_bytes = cp.encoding.available_memory_bytes,
         });
   }
   SPRING_LOG_INFO("Starting main encoding loop...");

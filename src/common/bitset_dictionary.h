@@ -123,6 +123,17 @@ public:
 
 namespace detail {
 
+inline auto external_mphf_ram_limit(uint64_t default_limit,
+                                    uint64_t available_memory,
+                                    int num_dictionaries) -> uint64_t {
+  constexpr uint64_t kUnknownMemoryLimit = 64ULL << 20U;
+  const uint64_t per_builder =
+      available_memory == 0
+          ? kUnknownMemoryLimit
+          : available_memory / 2U / static_cast<uint64_t>(num_dictionaries);
+  return std::min(default_limit, per_builder);
+}
+
 struct thread_range {
   uint64_t begin;
   uint64_t end;
@@ -563,6 +574,7 @@ struct dictionary_construction_settings {
   uint32_t stream0_read_count = 0;
   bool use_external_mphf = false;
   std::string mphf_tmp_dir;
+  uint64_t available_memory_bytes = 0;
 };
 
 template <size_t bitset_size>
@@ -652,6 +664,8 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
     if (use_external) {
       pthash::build_configuration config;
       config.tmp_dir = mphf_tmp_dir;
+      config.ram = detail::external_mphf_ram_limit(
+          config.ram, settings.available_memory_bytes, numdict);
       current_dict.bphf->build_in_external_memory(dictionary_keys_data,
                                                   current_dict.numkeys, config);
     } else {

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <chrono>
@@ -10,6 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -17,6 +20,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -26,6 +30,7 @@
 
 #ifdef _WIN32
 #include "pthash_windefs.h"
+#include <direct.h>
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #else
@@ -390,6 +395,38 @@ inline void close_temporary_file(std::ofstream &out) {
 static inline void remove_temporary_file(const std::string &filename) noexcept {
   if (std::remove(filename.c_str()) != 0 && errno != ENOENT) {
     std::perror(filename.c_str());
+  }
+}
+
+static inline void
+remove_temporary_directory(const std::string &dirname) noexcept {
+#ifdef _WIN32
+  const int result = _rmdir(dirname.c_str());
+#else
+  const int result = rmdir(dirname.c_str());
+#endif
+  if (result != 0 && errno != ENOENT) {
+    std::perror(dirname.c_str());
+  }
+}
+
+static inline auto create_temporary_directory(const std::string &parent)
+    -> std::string {
+  static std::atomic<uint64_t> counter{0};
+  for (;;) {
+    const auto tick = clock_type::now().time_since_epoch().count();
+    const auto serial = counter.fetch_add(1, std::memory_order_relaxed);
+    const auto path =
+        std::filesystem::path(parent) /
+        ("pthash.tmp." + std::to_string(tick) + "." + std::to_string(serial));
+    std::error_code error;
+    if (std::filesystem::create_directory(path, error)) {
+      return path.string();
+    }
+    if (error) {
+      throw std::filesystem::filesystem_error(
+          "Cannot create pthash temporary directory", path, error);
+    }
   }
 }
 
@@ -895,6 +932,9 @@ struct external_memory_builder_single_phf {
     if (!m_pilots_filename.empty()) {
       util::remove_temporary_file(m_pilots_filename);
     }
+    if (!m_temporary_directory.empty()) {
+      util::remove_temporary_directory(m_temporary_directory);
+    }
   }
 
   template <typename Iterator>
@@ -925,9 +965,7 @@ struct external_memory_builder_single_phf {
       throw std::runtime_error(ss.str());
     }
 
-    uint64_t const run_identifier =
-        clock_type::now().time_since_epoch().count();
-    temporary_files_manager tfm(config.tmp_dir, run_identifier);
+    temporary_files_manager tfm(config.tmp_dir);
 
     uint64_t num_non_empty_buckets = 0;
 
@@ -954,30 +992,38 @@ struct external_memory_builder_single_phf {
       bits::bit_vector::builder taken_bvb(m_table_size);
 
       {
-        auto buckets_iterator = tfm.buckets_iterator();
+        {
+          auto buckets_iterator = tfm.buckets_iterator();
 
-        uint64_t const ram_for_pilots =
-            ram - bitmap_taken_bytes - hashed_pilots_cache_bytes;
-        auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
-                                                     ram_for_pilots);
+          uint64_t const ram_for_pilots =
+              ram - bitmap_taken_bytes - hashed_pilots_cache_bytes;
+          auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
+                                                       ram_for_pilots);
 
-        search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
-                          pilots);
+          search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
+                            pilots);
 
-        pilots.flush();
-        buckets_iterator.close();
+          pilots.flush();
+          buckets_iterator.close();
+        }
 
-        pilots_merger_t pilots_merger(tfm.get_pilots_filename(), ram);
+        const uint64_t merger_ram = std::min(ram - bitmap_taken_bytes,
+                                             m_num_buckets * sizeof(uint64_t));
+        pilots_merger_t pilots_merger(tfm.get_pilots_filename(), merger_ram);
         merge(tfm.pairs_blocks(), pilots_merger);
         pilots_merger.finalize_and_close(m_num_buckets);
 
         if (!m_pilots_filename.empty()) {
           util::remove_temporary_file(m_pilots_filename);
         }
+        if (!m_temporary_directory.empty()) {
+          util::remove_temporary_directory(m_temporary_directory);
+        }
         m_pilots_filename = tfm.get_pilots_filename();
 
         tfm.remove_all_pairs_files();
         tfm.remove_all_merge_files();
+        m_temporary_directory = tfm.release_directory();
       }
 
     } catch (...) {
@@ -1006,6 +1052,7 @@ private:
   range_bucketer m_bucketer;
 
   std::string m_pilots_filename;
+  std::string m_temporary_directory;
 
   template <typename T> struct buffer_t {
     explicit buffer_t(uint64_t ram) : m_buffer_capacity(ram / sizeof(T)) {
@@ -1355,9 +1402,36 @@ private:
   };
 
   struct temporary_files_manager {
-    temporary_files_manager(std::string dir_name, uint64_t run_identifier)
-        : m_dir_name(std::move(dir_name)), m_run_identifier(run_identifier),
+    explicit temporary_files_manager(const std::string &dir_name)
+        : m_dir_name(util::create_temporary_directory(dir_name)),
           m_used_bucket_sizes(MAX_BUCKET_SIZE) {}
+
+    temporary_files_manager(const temporary_files_manager &) = delete;
+    auto operator=(const temporary_files_manager &)
+        -> temporary_files_manager & = delete;
+    temporary_files_manager(temporary_files_manager &&) = delete;
+    auto operator=(temporary_files_manager &&)
+        -> temporary_files_manager & = delete;
+
+    ~temporary_files_manager() {
+      try {
+        if (!m_dir_name.empty()) {
+          remove_all_pairs_files();
+          remove_all_merge_files();
+          util::remove_temporary_file(get_pilots_filename());
+          util::remove_temporary_directory(m_dir_name);
+        }
+      } catch (const std::exception &error) {
+        if (std::fputs(error.what(), stderr) == EOF ||
+            std::fputc('\n', stderr) == EOF) {
+          std::perror("Cannot report pthash cleanup failure");
+        }
+      }
+    }
+
+    auto release_directory() -> std::string {
+      return std::exchange(m_dir_name, {});
+    }
 
     auto get_multifile_pairs_writer(uint64_t num_pairs, uint64_t ram)
         -> multifile_pairs_writer {
@@ -1427,8 +1501,7 @@ private:
 
     [[nodiscard]] auto get_pilots_filename() const -> std::string {
       std::stringstream filename;
-      filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
-               << ".pilots"
+      filename << m_dir_name << "/pthash.pilots"
                << ".bin";
       return filename.str();
     }
@@ -1437,21 +1510,19 @@ private:
     [[nodiscard]] auto get_pairs_filename(uint32_t file_id) const
         -> std::string {
       std::stringstream filename;
-      filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier
-               << ".pairs" << file_id << ".bin";
+      filename << m_dir_name << "/pthash.pairs" << file_id << ".bin";
       return filename.str();
     }
 
     [[nodiscard]] auto get_buckets_filename(bucket_size_type bucket_size) const
         -> std::string {
       std::stringstream filename;
-      filename << m_dir_name << "/pthash.tmp.run" << m_run_identifier << ".size"
+      filename << m_dir_name << "/pthash.size"
                << static_cast<uint32_t>(bucket_size) << ".bin";
       return filename.str();
     }
 
     std::string m_dir_name;
-    uint64_t m_run_identifier;
     uint64_t m_num_pairs_files = 0;
     std::vector<bool> m_used_bucket_sizes;
   };

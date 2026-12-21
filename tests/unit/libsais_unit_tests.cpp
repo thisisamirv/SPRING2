@@ -138,3 +138,15 @@ TEST_CASE("libsais inverse rejects malformed sample indices") {
   CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(), 8, 3,
                           bad_indices.data()) == -1);
 }
+
+TEST_CASE("libsais sampled inverse handles the last byte-valued bucket") {
+  std::array<uint8_t, 18> input{};
+  input.fill(255);
+  std::array<uint8_t, 18> output{};
+  std::array<int32_t, 19> workspace{};
+  std::array<int32_t, 9> samples{};
+  samples.fill(18);
+  CHECK(libsais_unbwt_aux(input.data(), output.data(), workspace.data(), 18, 2,
+                          samples.data()) == 0);
+  CHECK(output == input);
+}

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -84,6 +85,49 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   }
   CHECK(std::filesystem::is_empty(dir));
   CHECK(std::filesystem::remove(dir));
+}
+
+TEST_CASE("concurrent external pthash builds use independent temporary files") {
+  std::vector<uint64_t> keys(2048);
+  for (uint64_t i = 0; i < keys.size(); ++i) {
+    keys.at(static_cast<std::size_t>(i)) = i;
+  }
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("spring2-pthash-concurrent-" + std::to_string(tick));
+  REQUIRE(std::filesystem::create_directory(dir));
+  const auto build = [&] {
+    pthash::build_configuration config;
+    config.tmp_dir = dir.string();
+    config.ram = 65536;
+    spring::boophf_t index;
+    index.build_in_external_memory(keys.data(), keys.size(), config);
+    std::vector<uint8_t> slots(index.table_size());
+    for (const auto key : keys) {
+      const auto slot = index(key);
+      if (slot >= slots.size() ||
+          slots.at(static_cast<std::size_t>(slot)) != 0) {
+        return false;
+      }
+      slots.at(static_cast<std::size_t>(slot)) = 1;
+    }
+    return true;
+  };
+  auto first = std::async(std::launch::async, build);
+  auto second = std::async(std::launch::async, build);
+  CHECK(first.get());
+  CHECK(second.get());
+  CHECK(std::filesystem::is_empty(dir));
+  CHECK(std::filesystem::remove(dir));
+}
+
+TEST_CASE("external pthash memory budget is divided across dictionaries") {
+  constexpr uint64_t kGiB = 1ULL << 30U;
+  CHECK(spring::detail::external_mphf_ram_limit(8 * kGiB, 4 * kGiB, 2) == kGiB);
+  CHECK(spring::detail::external_mphf_ram_limit(kGiB / 4, 4 * kGiB, 2) ==
+        kGiB / 4);
+  CHECK(spring::detail::external_mphf_ram_limit(8 * kGiB, 0, 2) ==
+        (64ULL << 20U));
 }
 
 TEST_CASE("dictionary without eligible reads rejects lookups") {

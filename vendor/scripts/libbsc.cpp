@@ -106,7 +106,8 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
                              int length, int hashSize, int minLen) -> int;
 auto bsc_lzp_decompress_internal(const unsigned char *input,
                                  unsigned char *output, int length,
-                                 int hashSize, int minLen) -> int;
+                                 int outputSize, int hashSize, int minLen)
+    -> int;
 
 } // namespace
 
@@ -1625,8 +1626,8 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
   if (has_extended_mode(mode)) {
     if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
       std::memcpy(buffer, data, lzSize);
-      result = bsc_lzp_decompress_internal(buffer, data, lzSize, lzpHashSize,
-                                           lzpMinLen);
+      result = bsc_lzp_decompress_internal(buffer, data, lzSize, dataSize,
+                                           lzpHashSize, lzpMinLen);
       bsc_free(buffer);
       if (result < LIBBSC_NO_ERROR) {
         return result;
@@ -1722,8 +1723,8 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
   if (has_extended_mode(mode)) {
     if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize))) {
       std::memcpy(buffer, output, lzSize);
-      result = bsc_lzp_decompress_internal(buffer, output, lzSize, lzpHashSize,
-                                           lzpMinLen);
+      result = bsc_lzp_decompress_internal(buffer, output, lzSize, dataSize,
+                                           lzpHashSize, lzpMinLen);
       bsc_free(buffer);
       if (result < LIBBSC_NO_ERROR) {
         return result;
@@ -1804,19 +1805,29 @@ private:
 };
 
 template <typename InputIterator>
-INLINE void copy_match(InputIterator &input, int minLen, OutputCursor reference,
-                       OutputCursor &output) {
-  int len = minLen;
+INLINE auto copy_match(InputIterator &input, InputIterator inputEnd, int minLen,
+                       OutputCursor reference, OutputCursor &output,
+                       OutputCursor outputEnd) -> bool {
+  const auto remaining = outputEnd - output;
+  if (minLen < 0 || minLen > remaining) {
+    return false;
+  }
+  auto len = static_cast<OutputCursor::difference_type>(minLen);
   while (true) {
-    len += *input;
-    if (*input++ != kLengthChunk) {
+    if (input == inputEnd || *input > remaining - len) {
+      return false;
+    }
+    const auto chunk = *input++;
+    len += chunk;
+    if (chunk != kLengthChunk) {
       break;
     }
   }
-  const auto outputEnd = output + len;
-  while (output < outputEnd) {
+  const auto matchEnd = output + len;
+  while (output < matchEnd) {
     *output++ = *reference++;
   }
+  return true;
 }
 
 template <typename InputIterator, typename OutputIterator>
@@ -2265,11 +2276,12 @@ auto bsc_lzp_encode_block(const unsigned char *input,
   return result;
 }
 
+// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- retain the optimized legacy decoding path.
 auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
                           const unsigned char *inputEndPtr, int hashSize,
-                          unsigned char *RESTRICT outputPtr, int minLen)
-    -> int {
-  if (inputEndPtr - inputPtr < 4) {
+                          unsigned char *RESTRICT outputPtr, int outputSize,
+                          int minLen) -> int {
+  if (inputEndPtr - inputPtr < 4 || outputSize < 4) {
     return LIBBSC_UNEXPECTED_EOB;
   }
 
@@ -2278,6 +2290,7 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
   auto input = inputBytes.begin();
   const auto inputEnd = inputBytes.end();
   auto output = OutputCursor(outputPtr);
+  const auto outputEnd = output + outputSize;
 
   if (int *lookupStorage = static_cast<int *>(bsc_zero_malloc(
           (static_cast<size_t>(1) << static_cast<unsigned int>(hashSize)) *
@@ -2296,7 +2309,7 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
     if (hashSize <= 17) {
       auto prev4 = load_unaligned<unsigned int>(output - 4);
 
-      while (inputEnd - input > 8) {
+      while (inputEnd - input > 8 && outputEnd - output >= 4) {
         const auto next4 = load_unaligned<unsigned int>(input);
         store_unaligned(output, next4);
         std::uint64_t const next8 = bsc_byteswap_uint64(
@@ -2329,7 +2342,11 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
         output += matchOffset;
 
         if (*input != 255) {
-          copy_match(input, minLen, outputStart + value, output);
+          if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
+                          outputEnd)) {
+            bsc_free(lookupStorage);
+            return LIBBSC_DATA_CORRUPT;
+          }
 
           prev4 = load_unaligned<unsigned int>(output - 4);
         } else {
@@ -2345,14 +2362,26 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
       unsigned int context = context_before(output);
 
       while (input < inputEnd) {
+        if (output == outputEnd) {
+          bsc_free(lookupStorage);
+          return LIBBSC_DATA_CORRUPT;
+        }
         unsigned int const index =
             ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
         int const value = lookup_entry(lookup, index);
         lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
         if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
           input++;
+          if (input == inputEnd) {
+            bsc_free(lookupStorage);
+            return LIBBSC_UNEXPECTED_EOB;
+          }
           if (*input != 255) {
-            copy_match(input, minLen, outputStart + value, output);
+            if (!copy_match(input, inputEnd, minLen, outputStart + value,
+                            output, outputEnd)) {
+              bsc_free(lookupStorage);
+              return LIBBSC_DATA_CORRUPT;
+            }
 
             context = context_before(output);
           } else {
@@ -2435,7 +2464,11 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
 
 auto bsc_lzp_decompress_internal(const unsigned char *input,
                                  unsigned char *output, int length,
-                                 int hashSize, int minLen) -> int {
+                                 int outputSize, int hashSize, int minLen)
+    -> int {
+  if (length <= 0 || outputSize < 0) {
+    return LIBBSC_DATA_CORRUPT;
+  }
   const std::span<const unsigned char> inputBytes(input,
                                                   static_cast<size_t>(length));
   int const nBlocks = inputBytes.front();
@@ -2443,60 +2476,53 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
   if (nBlocks == 1) {
     const auto block = inputBytes.subspan(1);
     return bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
-                                hashSize, output, minLen);
+                                hashSize, output, outputSize, minLen);
   }
 
-  std::array<int, ALPHABET_SIZE> decompressionResult{};
-
-  {
-    for (int blockId = 0; blockId < nBlocks; ++blockId) {
-      int inputPtr = 0;
-      int inputSize = 0;
-      int outputPtr = 0;
-      int outputSize = 0;
-
-      inputPtr += 1 + (8 * nBlocks);
-
-      for (int p = 0; p < blockId; ++p) {
-        const auto header =
-            inputBytes.subspan(1 + (8 * static_cast<size_t>(p)), 8);
-        std::memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
-        std::memcpy(&outputSize, header.data(), sizeof(int));
-
-        inputPtr += inputSize;
-        outputPtr += outputSize;
-      }
-
-      const auto header =
-          inputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
-      std::memcpy(&inputSize, header.subspan(4).data(), sizeof(int));
-      std::memcpy(&outputSize, header.data(), sizeof(int));
-      const auto block = inputBytes.subspan(static_cast<size_t>(inputPtr),
-                                            static_cast<size_t>(inputSize));
-
-      if (inputSize != outputSize) {
-        decompressionResult.at(static_cast<size_t>(blockId)) =
-            bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
-                                 hashSize, std::next(output, outputPtr),
-                                 minLen);
-      } else {
-        decompressionResult.at(static_cast<size_t>(blockId)) = inputSize;
-        std::memcpy(std::next(output, outputPtr), block.data(), inputSize);
-      }
-    }
+  const auto tableSize = 1U + (8U * static_cast<size_t>(nBlocks));
+  if (nBlocks == 0 || tableSize > inputBytes.size()) {
+    return LIBBSC_DATA_CORRUPT;
   }
-
-  int dataSize = 0;
-  int result = LIBBSC_NO_ERROR;
+  size_t inputOffset = tableSize;
+  size_t outputOffset = 0;
+  const auto outputCapacity = static_cast<size_t>(outputSize);
+  const std::span<unsigned char> outputBytes(output, outputCapacity);
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
-    if (decompressionResult.at(static_cast<size_t>(blockId)) <
-        LIBBSC_NO_ERROR) {
-      result = decompressionResult.at(static_cast<size_t>(blockId));
+    int blockInputSize = 0;
+    int blockOutputSize = 0;
+    const auto header =
+        inputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
+    std::memcpy(&blockOutputSize, header.data(), sizeof(int));
+    std::memcpy(&blockInputSize, header.subspan(4).data(), sizeof(int));
+    if (blockInputSize < 0 || blockOutputSize < 0 ||
+        static_cast<size_t>(blockInputSize) > inputBytes.size() - inputOffset ||
+        static_cast<size_t>(blockOutputSize) > outputCapacity - outputOffset) {
+      return LIBBSC_DATA_CORRUPT;
     }
-    dataSize += decompressionResult.at(static_cast<size_t>(blockId));
+    const auto block =
+        inputBytes.subspan(inputOffset, static_cast<size_t>(blockInputSize));
+    auto *blockOutput = outputBytes.subspan(outputOffset).data();
+    if (blockInputSize != blockOutputSize) {
+      const int result =
+          bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
+                               hashSize, blockOutput, blockOutputSize, minLen);
+      if (result < LIBBSC_NO_ERROR) {
+        return result;
+      }
+      if (result != blockOutputSize) {
+        return LIBBSC_DATA_CORRUPT;
+      }
+    } else {
+      std::memcpy(blockOutput, block.data(),
+                  static_cast<size_t>(blockInputSize));
+    }
+    inputOffset += static_cast<size_t>(blockInputSize);
+    outputOffset += static_cast<size_t>(blockOutputSize);
   }
-
-  return (result == LIBBSC_NO_ERROR) ? dataSize : result;
+  if (inputOffset != inputBytes.size()) {
+    return LIBBSC_DATA_CORRUPT;
+  }
+  return static_cast<int>(outputOffset);
 }
 
 } // namespace

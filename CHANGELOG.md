@@ -58,6 +58,10 @@ Restored shared-dictionary parallel reordering and encoding, with shift-search t
 
 ### Fixed
 
+- Bound legacy libbsc LZP block tables, input reads, and decoded output before
+  copying; reject oversized zlib gzip buffers before their doubled size wraps.
+- Give each external pthash build an atomically reserved temporary directory and
+  divide SPRING2's memory budget among concurrent dictionary builders.
 - Check native encoder/reorder buffers and packed-read capacity before indexing, and reject incomplete singleton order records; cover boundary failures with focused unit tests.
 - Reject corrupt packed-sequence chunks with oversized base counts as archive corruption instead of attempting an unbounded allocation.
 - Thread-pool task exceptions are captured and propagated through futures instead of terminating the process.

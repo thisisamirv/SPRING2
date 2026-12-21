@@ -296,6 +296,8 @@ TEST_CASE("zlib gzip input handles plain files") {
   CHECK(gzopen(path.string().c_str(), "wb") == nullptr);
   gzFile file = gzopen(path.string().c_str(), "r");
   REQUIRE(file != nullptr);
+  CHECK(gzbuffer(file, (std::numeric_limits<unsigned>::max() / 2U) + 1U) == -1);
+  CHECK(gzbuffer(file, 8) == 0);
   std::string decoded;
   std::array<char, 3> buffer{};
   int count = 0;

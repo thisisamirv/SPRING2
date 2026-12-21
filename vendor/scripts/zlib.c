@@ -2744,6 +2744,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     if (state->mode != GZ_READ || state->size != 0) {
       return -1;
     }
+    if (size > UINT_MAX / 2U) {
+      return -1;
+    }
     // Keep the size above 1 so the double-buffered output stays valid.
     if (size < 2) {
       size = 2;

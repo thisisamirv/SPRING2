@@ -68,7 +68,8 @@ changes in this backport set.
 Unused sorter/coder selection, inert feature arguments, adaptive QLFC mixers, custom allocator hooks, DLL exports, and unused runtime CPU dispatch have been removed. The tables needed by static coding, compile-time SIMD paths, and sanitizer-safe paths remain.
 
 Local decoder hardening validates stored-block sizes, compressed-block tables,
-index trailers, and QLFC input and output bounds before accessing them.
+index trailers, QLFC input and output bounds, and legacy LZP block tables,
+match lengths, and buffer extents before accessing them.
 
 [libsais.c](scripts/libsais.c) and [libsais.h](scripts/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
 
@@ -97,6 +98,10 @@ changing any lookup result.
 Disk-backed builders report temporary-file write and close failures. SPRING2's
 [dictionary caller](../src/common/bitset_dictionary.h) handles empty key sets
 without invoking pthash.
+Each external build reserves its own temporary directory atomically. SPRING2
+divides half of its available-memory budget among concurrent dictionary builders;
+when that budget is unknown, each builder is capped at 64 MiB. The budget limits
+pthash's buffers, not the memory used by the rest of the compression pipeline.
 
 [bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on supported x86 GCC/Clang targets outside the MSVC ABI, SSE2 on supported x86 targets, NEON on supported ARM64 targets, and a portable scalar fallback.
 Compact-vector widths use exact integer bit widths and support values through
@@ -124,7 +129,8 @@ Unused utility/configuration scaffolding, write-only inflate state, and unread p
 The gzip trailer CRC is computed with `libdeflate_crc32` (the zlib target links libdeflate), and `inflate_fast` refills a 64-bit bit buffer with one 8-byte load per symbol and copies matches 8 or 16 bytes at a time when the distance allows. This raises the fast path's minimum input to 8 bytes and its minimum output space to 274 bytes; the output is byte-for-byte what the previous decoder produced. The public `crc32()` keeps the table implementation.
 `gzbuffer(file, size)` is provided for read handles, with the standard zlib
 contract (valid only before the first read; the size sets the input buffer and
-the doubled output buffer). SPRING2 uses it to read gzip input with 128 KiB
+the doubled output buffer). Sizes whose doubled value overflows are rejected.
+SPRING2 uses it to read gzip input with 128 KiB
 buffers instead of the 8 KiB default.
 SPRING2's [gzip size probe](../src/common/io_utils.cpp) checks zlib errors at
 end-of-input so truncated members do not produce partial size estimates.

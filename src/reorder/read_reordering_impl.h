@@ -2026,6 +2026,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
               .stream0_read_count = reorder_state.numreads_array.at(0),
               .use_external_mphf = cp.encoding.use_external_mphf,
               .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
+              .available_memory_bytes = cp.encoding.available_memory_bytes,
           });
       const auto dictionary_stage_end = std::chrono::steady_clock::now();
       SPRING_LOG_INFO(
