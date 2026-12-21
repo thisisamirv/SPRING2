@@ -310,7 +310,7 @@ The `tests/` directory also includes benchmark and comparison scripts. On GitHub
 - `tests/bench/bench_memory.py` / `bench_disk.py` / `bench_legacy.py`: Run one SPRING2 or Legacy SPRING configuration each and store JSON under `out/tests/bench/comparison/results/` (Legacy SPRING needs a `spring_legacy` conda env with `bioconda::spring`). The disk benchmark explicitly selects `--compression-route disk` and detects available memory by default; `SPRING_DISK_PATH_MEMORY_GB` optionally sets a memory budget, which must be large enough for the input's MPHF.
 - `tests/bench/bench_report.py`: Load stored comparison JSON results and print the summary / stage-timing tables.
 - `tests/bench/thread_crc.py`: Debug-oriented thread-count CRC/integrity probe (manual only; not in the Benchmark workflow).
-- `tests/bench/helpers.py` / `bench_suite.py`: Shared helpers for the runners above.
+- `tests/bench/helpers.py` / `bench_suite.py`: Shared helpers for the runners above. Checksummed downloads resume interrupted transfers in `.part` files when the server supports HTTP byte ranges; incomplete inputs are not promoted to the cache until their checksum matches.
 - `tests/smoke/*.cpp`: Lightweight CLI sanity checks split into themed smoke test units.
 - `tests/integration/*.cpp`: Archive round-trip and API-level integration coverage split into smaller themed units.
 - `tests/unit/*.cpp`: Focused tests for low-level helpers and assay detection behavior.

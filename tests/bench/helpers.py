@@ -6,6 +6,7 @@ from __future__ import annotations
 import ctypes
 import gzip
 import hashlib
+import http.client
 import os
 import pathlib
 import re
@@ -225,83 +226,155 @@ def download_file(
 ) -> None:
     """Download a file once and reuse it on later benchmark runs.
 
-    Downloads to a temporary path first and only renames into place on
-    success, so a failed or truncated transfer (e.g. an interrupted FTP
-    connection) is never mistaken for a valid cached file on a later run.
+    Resume checksummed downloads using HTTP byte ranges. The temporary file is
+    promoted only after the complete transfer and checksum have been verified.
+    ``max_attempts`` bounds consecutive failures without forward progress.
     """
 
     if destination.exists():
         return
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
     ensure_directory(destination.parent)
     tmp_destination = destination.with_suffix(destination.suffix + ".part")
-    request = urllib.request.Request(
-        url,
-        headers={
+    if not expected_md5:
+        tmp_destination.unlink(missing_ok=True)
+    digest = hashlib.md5(usedforsecurity=False)
+    if expected_md5 and tmp_destination.exists():
+        with tmp_destination.open("rb") as partial:
+            while chunk := partial.read(1024 * 1024):
+                digest.update(chunk)
+        if digest.hexdigest().lower() == expected_md5.lower():
+            tmp_destination.replace(destination)
+            print_flushed(f"Downloaded {destination.name} (verified partial file)")
+            return
+
+    retry_statuses = {403, 408, 429, 500, 502, 503, 504}
+    failures = 0
+    attempt = 0
+    while True:
+        attempt += 1
+        offset = tmp_destination.stat().st_size if tmp_destination.exists() else 0
+        starting_offset = offset
+        headers = {
             "User-Agent": "SPRING2-benchmark/1.0 (+https://github.com/thisisamirv/SPRING2)",
             "Accept": "*/*",
-        },
-    )
-    retry_statuses = {403, 408, 429, 500, 502, 503, 504}
-    for attempt in range(1, max_attempts + 1):
+            "Accept-Encoding": "identity",
+        }
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        request = urllib.request.Request(url, headers=headers)
         try:
-            digest = hashlib.md5(usedforsecurity=False)
-            bytes_written = 0
+            bytes_written = offset
             last_report = 0.0
             label = destination.name
             print_flushed(
-                f"Downloading {label}"
-                + (f" (attempt {attempt}/{max_attempts})" if attempt > 1 else "")
+                f"Downloading {label} (attempt {attempt}"
+                + (f", resuming at {offset} bytes" if offset else "")
+                + ")"
                 + f"\n  from {url}"
             )
             with urllib.request.urlopen(request, timeout=120) as response:
-                expected_size_header = response.headers.get("Content-Length")
-                expected_size = (
-                    int(expected_size_header) if expected_size_header else None
-                )
-                with tmp_destination.open("wb") as output:
-                    while chunk := response.read(1024 * 1024):
+                length_header = response.headers.get("Content-Length")
+                segment_size = int(length_header) if length_header is not None else None
+                total_size = segment_size
+                if response.status == 206:
+                    content_range = response.headers.get("Content-Range", "")
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", content_range)
+                    if not match:
+                        raise OSError(
+                            f"Invalid Content-Range from {url}: {content_range}"
+                        )
+                    start, end, total_size = (int(value) for value in match.groups())
+                    if start != offset or end < start or end >= total_size:
+                        raise OSError(
+                            f"Unexpected Content-Range from {url}: {content_range}"
+                        )
+                    range_size = end - start + 1
+                    if segment_size is not None and segment_size != range_size:
+                        raise OSError(f"Conflicting Content-Length from {url}")
+                    segment_size = range_size
+                elif response.status == 200:
+                    if offset:
+                        print_flushed("Server ignored Range; restarting download.")
+                    offset = 0
+                    bytes_written = 0
+                    digest = hashlib.md5(usedforsecurity=False)
+                else:
+                    raise OSError(
+                        f"Unexpected HTTP status {response.status} from {url}"
+                    )
+                with tmp_destination.open("ab" if offset else "wb") as output:
+                    while True:
+                        try:
+                            chunk = response.read(1024 * 1024)
+                        except http.client.IncompleteRead as error:
+                            if error.partial:
+                                output.write(error.partial)
+                                digest.update(error.partial)
+                            raise
+                        if not chunk:
+                            break
                         output.write(chunk)
                         digest.update(chunk)
                         bytes_written += len(chunk)
                         now = time.perf_counter()
                         if now - last_report < 2.0 and (
-                            expected_size is None or bytes_written < expected_size
+                            total_size is None or bytes_written < total_size
                         ):
                             continue
                         last_report = now
                         mb = bytes_written / (1024 * 1024)
-                        if expected_size:
-                            total_mb = expected_size / (1024 * 1024)
-                            pct = 100.0 * bytes_written / expected_size
+                        if total_size:
+                            total_mb = total_size / (1024 * 1024)
+                            pct = 100.0 * bytes_written / total_size
                             print_flushed(
                                 f"  {label}: {mb:.0f}/{total_mb:.0f} MB ({pct:.0f}%)"
                             )
                         else:
                             print_flushed(f"  {label}: {mb:.0f} MB")
 
-            if expected_size is not None and bytes_written != expected_size:
+            if segment_size is not None and bytes_written - offset != segment_size:
                 raise OSError(
                     f"Incomplete download from {url}: received {bytes_written} "
-                    f"of {expected_size} bytes"
+                    f"of {total_size} bytes"
+                )
+            if total_size is not None and bytes_written != total_size:
+                raise OSError(
+                    f"Incomplete download from {url}: received {bytes_written} "
+                    f"of {total_size} bytes"
                 )
             if expected_md5 and digest.hexdigest().lower() != expected_md5.lower():
+                actual_md5 = digest.hexdigest()
+                tmp_destination.unlink(missing_ok=True)
+                digest = hashlib.md5(usedforsecurity=False)
                 raise OSError(
                     f"Checksum mismatch for {url}: expected {expected_md5}, "
-                    f"received {digest.hexdigest()}"
+                    f"received {actual_md5}"
                 )
             tmp_destination.replace(destination)
             print_flushed(f"Downloaded {label}")
             return
         except urllib.error.HTTPError as error:
-            if error.code not in retry_statuses or attempt == max_attempts:
+            if error.code == 416 and offset:
+                tmp_destination.unlink(missing_ok=True)
+                digest = hashlib.md5(usedforsecurity=False)
+            elif error.code not in retry_statuses:
                 raise
-        except (OSError, TimeoutError, urllib.error.URLError):
-            if attempt == max_attempts:
-                raise
-        finally:
-            tmp_destination.unlink(missing_ok=True)
+            failure = error
+        except (OSError, urllib.error.URLError, http.client.IncompleteRead) as error:
+            failure = error
 
-        time.sleep(min(2 ** (attempt - 1), 8))
+        current_size = tmp_destination.stat().st_size if tmp_destination.exists() else 0
+        if not expected_md5:
+            tmp_destination.unlink(missing_ok=True)
+            digest = hashlib.md5(usedforsecurity=False)
+            current_size = 0
+        failures = 0 if current_size > starting_offset else failures + 1
+        print_flushed(f"Download interrupted: {failure}")
+        if failures >= max_attempts:
+            raise failure
+        time.sleep(min(2 ** max(failures - 1, 0), 8))
 
 
 def _get_windows_peak_rss_kb(pid: int) -> int | None:
