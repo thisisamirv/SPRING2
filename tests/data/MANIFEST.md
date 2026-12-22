@@ -80,8 +80,9 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     long.
   - **Assay:** Single-cell bisulfite sequencing from mouse run
     [SRR2876096](https://www.ebi.ac.uk/ena/browser/view/SRR2876096).
-  - **Tests:** Investigating bisulfite assay detection on this dataset. Current
-    automatic detection classifies it as DNA with low default confidence.
+  - **Tests:** Mixed-strand bisulfite assay detection. Its layout lacks
+    detectable single-cell markers, so chemistry alone does not establish a
+    single-cell assay.
 
 Frozen archive compatibility fixtures are documented separately in
 [`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).

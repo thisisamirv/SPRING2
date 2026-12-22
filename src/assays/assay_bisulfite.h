@@ -7,7 +7,12 @@
 #include "assay_detector.h"
 #include "params.h"
 
+#include <string_view>
+
 namespace spring {
+
+void note_bisulfite_pair(AssayDetectionStats &stats, std::string_view r1,
+                         std::string_view r2);
 
 [[nodiscard]] auto score_bisulfite_assay(const AssayDetectionStats &stats)
     -> BisulfiteDetectionScore;

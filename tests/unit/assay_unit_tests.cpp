@@ -33,6 +33,7 @@ using spring::has_poly_a_tail;
 using spring::kAtacAdapterStripMinSampleReads;
 using spring::kMinLaneSamplesForSignalRate;
 using spring::max_lane_signal_rate;
+using spring::note_bisulfite_pair;
 using spring::pick_specialty_assay;
 using spring::score_atac_assay;
 using spring::score_bisulfite_assay;
@@ -430,6 +431,60 @@ TEST_CASE("Mixed-strand bisulfite survives adapter contamination") {
   std::filesystem::remove(i1);
 }
 
+TEST_CASE("Mixed-strand evidence requires sufficient paired observations") {
+  AssayDetectionStats stats;
+  stats.total_reads = 199;
+  stats.bisulfite_cg_pairs = 100;
+  stats.bisulfite_gc_pairs = 99;
+  CHECK(score_bisulfite_assay(stats).breakdown.score == 0.0);
+
+  stats.total_reads = 200;
+  stats.bisulfite_cg_pairs = 9;
+  stats.bisulfite_gc_pairs = 100;
+  CHECK(score_bisulfite_assay(stats).breakdown.score == 0.0);
+
+  stats.total_reads = 1000;
+  stats.bisulfite_cg_pairs = 49;
+  stats.bisulfite_gc_pairs = 100;
+  CHECK(score_bisulfite_assay(stats).breakdown.score == 0.0);
+
+  stats.bisulfite_cg_pairs = 50;
+  CHECK(score_bisulfite_assay(stats).breakdown.score >=
+        spring::kMinimumSpecialtyAssayScore);
+}
+
+TEST_CASE("Mixed-strand evidence excludes low-complexity reads") {
+  AssayDetectionStats stats;
+  const std::string at_rich =
+      "ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT";
+  for (int i = 0; i < 200; ++i) {
+    note_bisulfite_pair(stats, std::string(60, 'A'), std::string(60, 'T'));
+    note_bisulfite_pair(stats, at_rich, at_rich);
+  }
+  CHECK(stats.bisulfite_cg_pairs == 0);
+  CHECK(stats.bisulfite_gc_pairs == 0);
+}
+
+TEST_CASE("Mixed-strand evidence disables uniform bisulfite alphabets") {
+  AssayDetectionStats stats;
+  stats.total_reads = 200;
+  stats.bisulfite_cg_pairs = 100;
+  stats.bisulfite_gc_pairs = 100;
+  stats.r1_T = stats.r2_T = 10000;
+  stats.r1_G = stats.r2_G = 1000;
+  const auto score = score_bisulfite_assay(stats);
+  CHECK(score.depleted_base_by_stream.at(0) == 'N');
+  CHECK(score.depleted_base_by_stream.at(1) == 'N');
+  AssayDetector::DetectionResult detection;
+  detection.assay = "bisulfite";
+  detection.c_ratio = score.c_ratio;
+  detection.g_ratio = score.g_ratio;
+  detection.depleted_base_by_stream = score.depleted_base_by_stream;
+  compression_params cp{};
+  apply_bisulfite_auto_config(cp, detection);
+  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+}
+
 TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
   AssayDetector detector;
   const std::string test_r1 = "test_sc_bisulfite_R1.fq";
@@ -500,6 +555,20 @@ TEST_CASE("Testing AssayDetector with Real Data") {
         detector.detect(r1, r2, "", "", "");
     CHECK(res.assay == "bisulfite");
     CHECK(res.confidence.find("-depletion") != std::string::npos);
+  }
+
+  SUBCASE("Detect mixed-strand bisulfite (fixture_14)") {
+    const std::string r1 = data_dir + "fixture_14_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_14_R2.fastq.gz";
+    INFO("Missing mixed-strand bisulfite fixtures under " << data_dir);
+    REQUIRE(std::filesystem::exists(r1));
+    REQUIRE(std::filesystem::exists(r2));
+    const AssayDetector::DetectionResult res =
+        detector.detect(r1, r2, "", "", "");
+    CHECK(res.assay == "bisulfite");
+    CHECK(res.confidence.find("mixed-strand") != std::string::npos);
+    CHECK(res.depleted_base_by_stream.at(0) == 'N');
+    CHECK(res.depleted_base_by_stream.at(1) == 'N');
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {

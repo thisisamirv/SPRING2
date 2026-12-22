@@ -26,6 +26,8 @@ struct AssayDetectionStats {
   uint64_t total_reads = 0;
   uint64_t r1_C = 0, r1_T = 0, r1_G = 0, r1_A = 0;
   uint64_t r2_C = 0, r2_T = 0, r2_G = 0, r2_A = 0;
+  uint64_t bisulfite_cg_pairs = 0;
+  uint64_t bisulfite_gc_pairs = 0;
   std::vector<int> r1_lengths;
   std::vector<int> r2_lengths;
   std::vector<int> r3_lengths; // chemistry-only sample (not used for PE layout)

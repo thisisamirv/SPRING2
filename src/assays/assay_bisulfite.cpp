@@ -5,11 +5,14 @@
 
 #include "assay_detector.h"
 #include "bounded_access.h"
+#include "dna_utils.h"
 #include "params.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace spring {
@@ -18,6 +21,50 @@ namespace {
 
 constexpr double kStrongDepletionScore = 80.0;
 constexpr double kModerateDepletionScore = 40.0;
+
+auto read_depleted_base(std::string_view read) -> char {
+  if (read.size() < 40) {
+    return 'N';
+  }
+  // Ignore common Illumina adapter read-through when scoring composition.
+  constexpr std::string_view kAdapterPrefix = "AGATCGGAAGAGC";
+  const auto adapter = std::search(
+      read.begin(), read.end(), kAdapterPrefix.begin(), kAdapterPrefix.end(),
+      [](char base, char expected) { return dna_ascii_upper(base) == expected; });
+  read = read.substr(0, static_cast<std::size_t>(adapter - read.begin()));
+
+  std::uint64_t c = 0, t = 0, g = 0, a = 0;
+  for (const char base : read) {
+    switch (dna_ascii_upper(base)) {
+    case 'C':
+      ++c;
+      break;
+    case 'T':
+      ++t;
+      break;
+    case 'G':
+      ++g;
+      break;
+    case 'A':
+      ++a;
+      break;
+    default:
+      break;
+    }
+  }
+  if (c + t < 20 || g + a < 20) {
+    return 'N';
+  }
+  const double c_ratio = static_cast<double>(c) / static_cast<double>(c + t);
+  const double g_ratio = static_cast<double>(g) / static_cast<double>(g + a);
+  if (c_ratio <= 0.10 && g_ratio >= 0.20) {
+    return 'C';
+  }
+  if (g_ratio <= 0.10 && c_ratio >= 0.20) {
+    return 'G';
+  }
+  return 'N';
+}
 
 // Prefer the stream's own ratio when the mate has no observations of that
 // alphabet pair; never let 0/(0+1) collapse min() to 0 for SE / sparse mates.
@@ -41,12 +88,22 @@ auto combine_stream_ratios(double r1_ratio, uint64_t r1_obs, double r2_ratio,
 
 } // namespace
 
+void note_bisulfite_pair(AssayDetectionStats &stats, std::string_view r1,
+                         std::string_view r2) {
+  const char first = read_depleted_base(r1);
+  const char second = read_depleted_base(r2);
+  if (first == 'C' && second == 'G') {
+    ++stats.bisulfite_cg_pairs;
+  } else if (first == 'G' && second == 'C') {
+    ++stats.bisulfite_gc_pairs;
+  }
+}
+
 auto score_bisulfite_assay(const AssayDetectionStats &stats)
     -> BisulfiteDetectionScore {
   BisulfiteDetectionScore result;
-  // No fragment-count floor (unlike a previous >=500 gate): ATAC/RNA have none,
-  // and the per-stream base-count checks below already require enough C/T or
-  // G/A observations for a reliable depletion ratio.
+  // Aggregate depletion has no fragment-count floor; its base-count checks
+  // already require enough C/T or G/A observations for a reliable ratio.
 
   const double r1_c_ratio =
       static_cast<double>(stats.r1_C) /
@@ -135,6 +192,23 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
       (stats.r2_C + stats.r2_T + stats.r2_G + stats.r2_A) == 0;
   if (r2_absent) {
     result.depleted_base_by_stream.at(1) = result.depleted_base_by_stream.at(0);
+  }
+
+  constexpr uint64_t kMinMixedSamplePairs = 200;
+  constexpr uint64_t kMinMixedOrientationPairs = 10;
+  constexpr double kMinMixedOrientationFraction = 0.05;
+  const uint64_t smaller_orientation =
+      std::min(stats.bisulfite_cg_pairs, stats.bisulfite_gc_pairs);
+  if (stats.total_reads >= kMinMixedSamplePairs &&
+      smaller_orientation >= kMinMixedOrientationPairs &&
+      static_cast<double>(smaller_orientation) /
+              static_cast<double>(stats.total_reads) >=
+          kMinMixedOrientationFraction) {
+    result.breakdown.score =
+        std::max(result.breakdown.score, kStrongDepletionScore);
+    result.breakdown.evidence.emplace_back("mixed-strand C/G-depletion");
+    // A mixed population cannot use one depleted alphabet per stream.
+    result.depleted_base_by_stream = {'N', 'N'};
   }
 
   result.c_ratio = combine_stream_ratios(r1_c_ratio, stats.r1_C + stats.r1_T,

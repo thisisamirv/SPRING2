@@ -580,6 +580,7 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
       }
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
+      note_bisulfite_pair(stats, seq_1, seq_2);
     }
 
     stats.total_reads++;
@@ -633,6 +634,7 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
       }
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
+      note_bisulfite_pair(stats, seq_1, seq_2);
     }
 
     stats.total_reads++;
