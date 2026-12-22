@@ -141,6 +141,51 @@ TEST_CASE("Secondary index preserves the candidate snapshot limit") {
   }
 }
 
+TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
+  constexpr std::size_t kReadCount = 129;
+  constexpr uint64_t kIndexedBits = 0x00ff00ff00ff00ffULL;
+  constexpr uint64_t kSeed = 1234;
+  constexpr int kTrials = 100;
+  std::mt19937_64 random(kSeed); // NOLINT: repeatable test data
+  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<uint32_t> ids(kReadCount);
+  std::vector<bool> active(kReadCount, true);
+  for (std::size_t i = 0; i < kReadCount; ++i) {
+    ids.at(i) = static_cast<uint32_t>(i);
+    reads.at(i) = std::bitset<64>(random());
+  }
+  spring::detail::ReorderSecondaryBucket bucket(ids, reads, kIndexedBits);
+  bucket.erase(64);
+  active.at(64) = false;
+  for (int trial = 0; trial < kTrials; ++trial) {
+    const uint64_t reference = random();
+    const uint64_t mask = random() & kIndexedBits;
+    std::vector<uint32_t> actual;
+    CHECK_FALSE(
+        bucket.find(reference, mask, 0, kReadCount - 1, [&](uint32_t id) {
+          actual.push_back(id);
+          return false;
+        }));
+    CHECK(actual == expected_secondary_matches(reads, active, reference, mask,
+                                               0, kReadCount - 1));
+  }
+}
+
+TEST_CASE("Secondary index applies the exact mismatch threshold") {
+  const std::array<uint32_t, 3> ids = {0, 1, 2};
+  const std::array<std::bitset<64>, 3> reads = {
+      std::bitset<64>{0xf}, std::bitset<64>{0x1f}, std::bitset<64>{0xffff000f}};
+  constexpr uint64_t kMask = 0xff;
+  const spring::detail::ReorderSecondaryBucket bucket(ids, reads, kMask);
+  std::vector<uint32_t> matches;
+  CHECK_FALSE(bucket.find(0, kMask, 0, 2, [&](uint32_t id) {
+    matches.push_back(id);
+    return false;
+  }));
+  const std::vector<uint32_t> expected = {2, 0};
+  CHECK(matches == expected);
+}
+
 TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
   constexpr std::size_t kReadCount = 4200;
   std::vector<std::bitset<64>> reads(kReadCount);
@@ -217,20 +262,30 @@ TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
       2 * sizeof(std::pair<uint32_t, uint32_t>);
   constexpr uint64_t kBucketBytes =
       sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
-      sizeof(spring::detail::ReorderSecondaryBucket::Planes) +
-      (2 * sizeof(uint64_t));
+      (64 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
   uint64_t tight_budget = kMetadataBytes + kCandidatesBytes + kBucketBytes;
   spring::detail::ReorderSecondaryIndex tight;
   tight.build(dictionary, reads, tight_budget);
   CHECK(tight.bucket_count() == 1);
   CHECK(tight_budget == kCandidatesBytes);
 
+  constexpr uint64_t kSparseBits = 0x0000ffffULL;
+  constexpr uint64_t kSparseBucketBytes =
+      sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
+      (16 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
+  uint64_t sparse_budget =
+      kMetadataBytes + kCandidatesBytes + (2 * kSparseBucketBytes);
+  spring::detail::ReorderSecondaryIndex sparse;
+  sparse.build(dictionary, reads, sparse_budget, kSparseBits);
+  CHECK(sparse.bucket_count() == 2);
+  CHECK(sparse_budget == kCandidatesBytes);
+
   spring::detail::ReorderSecondaryIndex index;
   constexpr uint64_t kBudget = 100000;
   uint64_t budget = kBudget;
   index.build(dictionary, reads, budget);
   CHECK(index.bucket_count() == 2);
-  CHECK(budget < kBudget);
+  CHECK(budget == kBudget - kMetadataBytes - (2 * kBucketBytes));
   REQUIRE(index.bucket(1) != nullptr);
   index.erase(1, 127);
   uint32_t found = 0;

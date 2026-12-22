@@ -977,7 +977,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         })) {
       for (int i = 0; i < reorder_state.numdict; ++i) {
         secondary_indexes.at(static_cast<std::size_t>(i))
-            .build(dict_view[static_cast<std::size_t>(i)], read_view, budget);
+            .build(dict_view[static_cast<std::size_t>(i)], read_view, budget,
+                   (length_masks.at(0).at(0) & ~index_masks.at(i)).to_ullong());
       }
       const auto bucket_count = std::accumulate(
           secondary_indexes.begin(), secondary_indexes.end(), std::size_t{0},

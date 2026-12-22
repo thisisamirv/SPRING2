@@ -25,25 +25,36 @@ static_assert(THRESH_REORDER == 4);
 
 class ReorderSecondaryBucket {
 public:
-  using Planes = std::array<uint64_t, 64>;
-
+  // Every bit omitted from indexed_bits must also be omitted from find's mask.
   ReorderSecondaryBucket(std::span<const uint32_t> ids,
-                         std::span<const std::bitset<64>> reads)
-      : ids_(ids.begin(), ids.end()), planes_((ids.size() + 63) / 64),
-        active_(planes_.size(), std::numeric_limits<uint64_t>::max()),
-        nonempty_((planes_.size() + 63) / 64,
+                         std::span<const std::bitset<64>> reads,
+                         uint64_t indexed_bits = ~uint64_t{0})
+      : ids_(ids.begin(), ids.end()),
+        plane_count_(static_cast<std::size_t>(std::popcount(indexed_bits))),
+        planes_(((ids.size() + 63) / 64) * plane_count_),
+        active_((ids.size() + 63) / 64, std::numeric_limits<uint64_t>::max()),
+        nonempty_((active_.size() + 63) / 64,
                   std::numeric_limits<uint64_t>::max()) {
     if (ids_.size() % 64 != 0) {
       active_.back() = (uint64_t{1} << (ids_.size() % 64)) - 1;
     }
-    if (planes_.size() % 64 != 0) {
-      nonempty_.back() = (uint64_t{1} << (planes_.size() % 64)) - 1;
+    if (active_.size() % 64 != 0) {
+      nonempty_.back() = (uint64_t{1} << (active_.size() % 64)) - 1;
+    }
+    uint64_t remaining_bits = indexed_bits;
+    std::size_t plane = 0;
+    while (remaining_bits != 0) {
+      const auto bit =
+          static_cast<std::size_t>(std::countr_zero(remaining_bits));
+      plane_for_bit_[bit] = static_cast<uint8_t>(plane++);
+      remaining_bits &= remaining_bits - 1;
     }
     for (std::size_t i = 0; i < ids_.size(); ++i) {
-      uint64_t value = reads[ids_[i]].to_ullong();
+      uint64_t value = reads[ids_[i]].to_ullong() & indexed_bits;
       while (value != 0) {
         const auto bit = static_cast<std::size_t>(std::countr_zero(value));
-        planes_[i / 64][bit] |= uint64_t{1} << (i % 64);
+        planes_[(i / 64) * plane_count_ + plane_for_bit_[bit]] |= uint64_t{1}
+                                                                  << (i % 64);
         value &= value - 1;
       }
     }
@@ -107,21 +118,30 @@ public:
       uint64_t low = 0;
       uint64_t middle = 0;
       uint64_t high = 0;
-      uint64_t bits = mask;
-      while (bits != 0 && eligible != 0) {
-        const auto bit = static_cast<std::size_t>(std::countr_zero(bits));
-        uint64_t difference = planes_[block][bit];
-        if ((ref & (uint64_t{1} << bit)) != 0) {
-          difference = ~difference;
+      const auto filter = [&](const auto &plane_value) {
+        uint64_t bits = mask;
+        while (bits != 0 && eligible != 0) {
+          const auto bit = static_cast<std::size_t>(std::countr_zero(bits));
+          uint64_t difference = plane_value(bit);
+          if ((ref & (uint64_t{1} << bit)) != 0) {
+            difference = ~difference;
+          }
+          const uint64_t carry_low = low & difference;
+          low ^= difference;
+          const uint64_t carry_middle = middle & carry_low;
+          middle ^= carry_low;
+          const uint64_t overflow = high & carry_middle;
+          high ^= carry_middle;
+          eligible &= ~(overflow | (high & (middle | low)));
+          bits &= bits - 1;
         }
-        const uint64_t carry_low = low & difference;
-        low ^= difference;
-        const uint64_t carry_middle = middle & carry_low;
-        middle ^= carry_low;
-        const uint64_t overflow = high & carry_middle;
-        high ^= carry_middle;
-        eligible &= ~(overflow | (high & (middle | low)));
-        bits &= bits - 1;
+      };
+      if (plane_count_ == 64) {
+        filter([&](std::size_t bit) { return planes_[block * 64 + bit]; });
+      } else {
+        filter([&](std::size_t bit) {
+          return planes_[block * plane_count_ + plane_for_bit_[bit]];
+        });
       }
       while (eligible != 0) {
         const auto bit =
@@ -141,7 +161,9 @@ public:
 
 private:
   std::vector<uint32_t> ids_;
-  std::vector<Planes> planes_;
+  std::array<uint8_t, 64> plane_for_bit_{};
+  std::size_t plane_count_ = 0;
+  std::vector<uint64_t> planes_;
   mutable std::vector<uint64_t> active_;
   mutable std::vector<uint64_t> nonempty_;
 };
@@ -149,7 +171,8 @@ private:
 class ReorderSecondaryIndex {
 public:
   void build(const bbhashdict &dictionary,
-             std::span<const std::bitset<64>> reads, uint64_t &budget) {
+             std::span<const std::bitset<64>> reads, uint64_t &budget,
+             uint64_t indexed_bits = ~uint64_t{0}) {
     constexpr uint64_t kMinReadsPerKey = 8;
     constexpr uint32_t kMinBucketSize = 64;
     if (dictionary.numkeys == 0 ||
@@ -178,15 +201,27 @@ public:
     if (candidates.empty()) {
       return;
     }
+    const auto bucket_bytes = [](uint32_t size, uint64_t plane_count) {
+      return sizeof(ReorderSecondaryBucket) +
+             uint64_t{size} * sizeof(uint32_t) +
+             ((uint64_t{size} + 63) / 64) * (plane_count + 1) *
+                 sizeof(uint64_t) +
+             ((uint64_t{size} + 4095) / 4096) * sizeof(uint64_t);
+    };
+    uint64_t dense_bytes = metadata_bytes + candidate_bytes;
+    for (const auto &[size, slot] : candidates) {
+      static_cast<void>(slot);
+      dense_bytes += bucket_bytes(size, 64);
+    }
+    if (dense_bytes <= budget) {
+      indexed_bits = ~uint64_t{0};
+    }
     std::ranges::sort(candidates, std::greater<>());
     buckets_.resize(dictionary.numkeys);
     budget -= metadata_bytes + candidate_bytes;
     for (const auto &[size, slot] : candidates) {
-      const uint64_t bytes =
-          sizeof(ReorderSecondaryBucket) + uint64_t{size} * sizeof(uint32_t) +
-          ((uint64_t{size} + 63) / 64) *
-              (sizeof(ReorderSecondaryBucket::Planes) + sizeof(uint64_t)) +
-          ((uint64_t{size} + 4095) / 4096) * sizeof(uint64_t);
+      const uint64_t bytes = bucket_bytes(
+          size, static_cast<uint64_t>(std::popcount(indexed_bits)));
       if (bytes > budget) {
         continue;
       }
@@ -194,7 +229,8 @@ public:
       dictionary.findpos(range.data(), slot);
       const auto ids = dictionary.read_ids().subspan(
           static_cast<std::size_t>(range[0]), size);
-      buckets_[slot] = std::make_unique<ReorderSecondaryBucket>(ids, reads);
+      buckets_[slot] =
+          std::make_unique<ReorderSecondaryBucket>(ids, reads, indexed_bits);
       budget -= bytes;
       ++bucket_count_;
     }
