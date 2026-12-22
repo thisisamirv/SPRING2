@@ -29,8 +29,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 ### Changed
 
 - Enable applicable RNA, ATAC, and bisulfite transforms regardless of assay confidence or read-order preservation; these transforms may increase archive size.
-- Apply sc-RNA barcode-prefix extraction in either order mode, including auto-detected assays using the default 16-base prefix. Reject R1 reads no longer than the prefix; grouped index-ID reconstruction also supports order-stripped archives.
-- Document that order-stripped grouped archives reorder read, read-3, and index groups independently, so records may not remain aligned across groups.
+- Apply sc-RNA barcode-prefix extraction in either order mode, including auto-detected assays using the default 16-base prefix. Reject R1 reads no longer than the prefix.
 - Adaptively sample up to 250,000 fragments for automatic assay detection when the initial sample is inconclusive or fewer than 10,000 have usable A/C/G/T sequence; explicit DNA, RNA and ATAC modes retain the 10,000-fragment limit.
 - When a full 250,000-fragment automatic sample has no pooled specialty match, score 25,000-fragment windows and use a unique plurality of specialty votes as a low-confidence fallback; ties retain the DNA default.
 - Improve RNA detection with low-complexity k-mer filtering and genome-screened splice-junction evidence across multiple transcripts.
@@ -55,6 +54,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Fixed
 
+- Reject order-stripped grouped compression to prevent cross-lane misalignment, and warn when restoring order-stripped grouped archives created by SPRING2 1.4.0 or earlier.
 - Apply lossy quality binning to extracted sc-RNA barcode qualities.
 - Bound legacy libbsc LZP tables, input reads, and decoded output; reject malformed stored blocks, block tables, index trailers, and truncated QLFC streams. Reject oversized gzip buffers and truncated members during size probing.
 - Reserve unique temporary directories for external pthash builds, divide the memory budget among concurrent builders, and report temporary write and close failures.

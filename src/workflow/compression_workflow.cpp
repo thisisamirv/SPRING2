@@ -515,8 +515,7 @@ void encode_short_read_members(
   const bool needs_post_encode_side_streams =
       !preserve_order &&
       (preserve_quality || preserve_id || cp.encoding.poly_at_stripped ||
-       cp.encoding.cb_prefix_stripped ||
-       cp.encoding.atac_adapter_stripped);
+       cp.encoding.cb_prefix_stripped || cp.encoding.atac_adapter_stripped);
   if (!needs_post_encode_side_streams) {
     SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
                      "(preserve_order=true or streams stripped). ");
@@ -1270,6 +1269,12 @@ void compress_grouped_bundle(const CompressOptions &options,
                              const compression_storage_plan &storage_plan,
                              ProgressBar &progress, const bool has_r3,
                              const bool has_i1, const bool has_i2) {
+  if (options.strip_order) {
+    throw std::runtime_error(
+        "Grouped compression does not currently support --strip o: "
+        "independently reordered lanes may become misaligned. "
+        "Preserve read order for grouped inputs.");
+  }
   if (has_i2 && !has_i1) {
     throw std::runtime_error(
         "Grouped compression: I2 requires I1 (set i1_path with i2_path).");

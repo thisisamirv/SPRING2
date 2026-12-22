@@ -301,6 +301,85 @@ TEST_CASE("Grouped decompression preserves all outputs on later failure") {
   fs::remove_all(test_dir);
 }
 
+TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
+  const std::string dir = "legacy_grouped_order_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  const std::string i1 = dir + "/i1.fastq";
+  create_custom_paired_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .num_records = kIntegrityRecords,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = false,
+      .r1_use_crlf = false,
+      .r2_use_crlf = false,
+  });
+  create_dummy_fastq(i1, kIntegrityRecords);
+  const std::string reads = dir + "/reads.sp";
+  const std::string index = dir + "/index.sp";
+  const std::string grouped = dir + "/grouped.sp";
+  const std::string log = dir + "/decode.log";
+  spring::bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.has_index = true;
+  manifest.index_archive_name = "index.sp";
+  manifest.r1_name = "r1.fastq";
+  manifest.r2_name = "r2.fastq";
+  manifest.i1_name = "i1.fastq";
+  for (const bool unordered : {false, true}) {
+    const std::string strip = unordered ? " --strip o" : "";
+    run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+               q(reads) + " -t 1 -y dna" + strip);
+    run_spring(spring_exe() + " -c --R1 " + q(i1) + " -o " + q(index) +
+               " -t 1 -y dna" + strip);
+    for (const auto &[version, legacy] : std::array{
+             std::pair{"1.3.0", true}, std::pair{"1.4.0-rc.1", true},
+             std::pair{"1.4.0", true}, std::pair{"1.4.1", false},
+             std::pair{"1.5.0-rc.1", false}, std::pair{"1.5.0", false}}) {
+      const auto with_version = [&](const std::string &path) {
+        auto members = spring::read_all_files_from_tar_memory(path);
+        std::istringstream input(members.at("cp.bin"), std::ios::binary);
+        spring::compression_params cp{};
+        spring::read_compression_params(input, cp);
+        cp.read_info.compressor_version = version;
+        std::ostringstream output(std::ios::binary);
+        spring::write_compression_params(output, cp);
+        members.at("cp.bin") = output.str();
+        members.erase("integrity.meta");
+        return spring::create_tar_archive_from_sources_bytes(
+            memory_tar_sources(members));
+      };
+      for (const bool alias_only : {false, true}) {
+        manifest.has_index = !alias_only;
+        manifest.has_r3 = alias_only;
+        manifest.read3_alias_source = alias_only ? "R1" : "";
+        manifest.r3_name = alias_only ? "r3.fastq" : "";
+        spring::create_tar_archive_from_sources(
+            grouped,
+            memory_tar_sources({
+                {"reads.sp", with_version(reads)},
+                {"index.sp", with_version(index)},
+                {"bundle.meta", spring::serialize_bundle_manifest(manifest)},
+            }));
+        REQUIRE(system_status(spring_exe() + " -d -i " + q(grouped) + " -o " +
+                              q(dir + "/out1.fastq") + " " +
+                              q(dir + "/out2.fastq") + " " +
+                              q(dir + "/out3.fastq") + " -t 1 > " + q(log) +
+                              " 2>&1") == 0);
+        const bool warned =
+            read_file_binary(log).find(
+                "restored records may not align across") != std::string::npos;
+        CHECK_MESSAGE(warned == (unordered && legacy), version, " ",
+                      read_file_binary(log));
+      }
+    }
+  }
+  fs::remove_all(dir);
+}
+
 TEST_CASE(
     "Public decompression thread count is independent of archive layout") {
   const std::string test_dir = "decompression_thread_count_test_tmp";

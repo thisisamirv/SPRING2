@@ -24,7 +24,6 @@
 #include <iostream>
 #include <memory>
 #include <ranges>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -193,17 +192,12 @@ private:
   std::vector<Entry> entries_;
 };
 
-auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
-                                    const int stream_index) -> bool {
-  if (stream_index < 0 || stream_index > 1) {
-    throw std::runtime_error(
-        "Invalid stream index while peeking gzip metadata.");
-  }
+auto peek_grouped_member_params(const std::string &member_archive_bytes)
+    -> compression_params {
   auto contents = read_files_from_tar_bytes(member_archive_bytes, {"cp.bin"});
   if (!contents.contains("cp.bin")) {
     throw std::runtime_error(
-        "Could not find cp.bin while peeking gzip metadata for grouped "
-        "output naming.");
+        "Could not find cp.bin while reading grouped member metadata.");
   }
   compression_params cp{};
   decompression_archive_artifact artifact;
@@ -213,9 +207,20 @@ auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
     read_archive_compression_params(artifact, cp);
   } catch (const std::exception &ex) {
     throw std::runtime_error(
-        std::string("Could not parse cp.bin while peeking gzip metadata: ") +
+        std::string("Could not parse cp.bin while reading grouped metadata: ") +
         ex.what());
   }
+  return cp;
+}
+
+auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
+                                    const int stream_index) -> bool {
+  if (stream_index < 0 || stream_index > 1) {
+    throw std::runtime_error(
+        "Invalid stream index while peeking gzip metadata.");
+  }
+  const compression_params cp =
+      peek_grouped_member_params(member_archive_bytes);
   return spring::at(cp.gzip.streams, static_cast<std::size_t>(stream_index))
       .was_gzipped;
 }
@@ -581,6 +586,34 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
     }
     return member_it->second;
   };
+  if (manifest.has_index || manifest.has_r3) {
+    const auto reads_params =
+        peek_grouped_member_params(require_member(manifest.read_archive_name));
+    const auto version =
+        build_archive_decompression_plan(reads_params).archive_version;
+    const bool legacy_grouped_version =
+        version.valid &&
+        (version.major < 1 ||
+         (version.major == 1 &&
+          (version.minor < 4 || (version.minor == 4 && version.patch == 0))));
+    const bool unordered_read3 =
+        legacy_grouped_version && manifest.has_r3 &&
+        manifest.read3_alias_source.empty() &&
+        !peek_grouped_member_params(require_member(manifest.read3_archive_name))
+             .encoding.preserve_order;
+    const bool unordered_index =
+        legacy_grouped_version && manifest.has_index &&
+        !peek_grouped_member_params(require_member(manifest.index_archive_name))
+             .encoding.preserve_order;
+    if (legacy_grouped_version && (!reads_params.encoding.preserve_order ||
+                                   unordered_read3 || unordered_index)) {
+      Logger::log_error(
+          "WARNING: This grouped archive may contain independently reordered "
+          "lanes; "
+          "restored records may not align across read, read-3, and index "
+          "groups.");
+    }
+  }
 
   // Match standard-archive behavior: generated names restore .gz from each
   // member's gzip metadata, and --unzip strips .gz from those names.

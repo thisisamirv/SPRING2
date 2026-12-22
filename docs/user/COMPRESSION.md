@@ -63,9 +63,12 @@ Rules:
 
 Grouped archives preserve all provided lanes together and restore them with a single decompression command.
 
-With `--strip o`, read, read-3, and index groups are reordered independently.
-Their restored records are not necessarily aligned across groups; retain order
-when corresponding records must remain aligned.
+Grouped compression rejects `--strip o` because independently reordered groups
+can lose cross-lane alignment. Older grouped archives created with `--strip o`
+may restore read, read-3, and index groups in different orders. Decompression
+warns for such archives created by SPRING2 1.4.0 or earlier. The absence of a
+warning does not establish that a 1.5.0 archive created before a shared-ordering
+fix has aligned lanes.
 
 When `--R3` points at the same file as `--R1` or `--R2`, SPRING2 stores R3 as an alias of that mate (no extra payload) and records the mate's digests in `bundle.meta` so audit/decompress can reject a flipped alias label.
 
