@@ -59,10 +59,8 @@ auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
   if (cp.encoding.fasta_mode) {
     return false;
   }
-  return !cp.encoding.long_flag && !cp.encoding.preserve_order &&
-         (cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna") &&
-         (cp.read_info.assay_confidence == "N/A" ||
-          cp.read_info.assay_confidence.starts_with("high"));
+  return !cp.encoding.long_flag &&
+         (cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna");
 }
 
 auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,

@@ -126,6 +126,8 @@ void release_post_encode_side_stream_artifact(
   for (std::string &stream : artifact.compressed_atac_adapter_streams) {
     release_string(stream);
   }
+  release_string(artifact.raw_cb_seq);
+  release_string(artifact.raw_cb_qual);
 }
 
 void release_reorder_encoder_artifact(reorder_encoder_artifact &artifact) {
@@ -343,6 +345,8 @@ void spill_post_encode_side_stream_artifact(
         root_dir, "atac_adapter_" + std::to_string(stream_index + 1) + ".bsc",
         artifact.compressed_atac_adapter_streams.at(stream_index));
   }
+  write_archive_member_file(root_dir, "cb_seq.raw", artifact.raw_cb_seq);
+  write_archive_member_file(root_dir, "cb_qual.raw", artifact.raw_cb_qual);
 }
 
 auto load_reordered_stream_artifact(const std::string &root_dir)
@@ -511,6 +515,7 @@ void encode_short_read_members(
   const bool needs_post_encode_side_streams =
       !preserve_order &&
       (preserve_quality || preserve_id || cp.encoding.poly_at_stripped ||
+       cp.encoding.cb_prefix_stripped ||
        cp.encoding.atac_adapter_stripped);
   if (!needs_post_encode_side_streams) {
     SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
@@ -894,9 +899,7 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
     final_confidence = inherited_assay_confidence;
   }
   if (assay_type == "bisulfite" || assay_type == "sc-bisulfite") {
-    // An explicit choice still benefits from the depletion measured in the
-    // startup sample; the helper only arms masks and ternary packing when the
-    // sample shows a uniform C- or G-depleted alphabet.
+    // Choose the ternary alphabet from the startup sample.
     apply_bisulfite_encoding_from_detection(cp, startup_sample.assay_result);
   }
 

@@ -819,6 +819,31 @@ void reorder_compress_from_file(
   std::filesystem::remove_all(scratch_root_dir, cleanup_ec);
 }
 
+void reorder_cb_prefixes(
+    const std::string &sequence, const std::string &quality,
+    const std::vector<uint32_t> &reordered_positions,
+    const compression_params &cp,
+    std::unordered_map<std::string, std::string> &archive_members) {
+  const size_t width = cp.encoding.cb_prefix_len;
+  const size_t size = reordered_positions.size() * width;
+  if (width == 0 || sequence.size() != size ||
+      (cp.encoding.preserve_quality && quality.size() != size)) {
+    throw std::runtime_error("Invalid sc-RNA barcode prefix side streams");
+  }
+  const auto reorder = [&](const std::string &input) {
+    std::vector<char> result(size);
+    for (size_t i = 0; i < reordered_positions.size(); ++i) {
+      std::copy_n(input.data() + i * width, width,
+                  result.data() + reordered_positions.at(i) * width);
+    }
+    return bsc_compress_bytes(result);
+  };
+  add_archive_member(archive_members, "cb_prefix.dna.bsc", reorder(sequence));
+  if (cp.encoding.preserve_quality) {
+    add_archive_member(archive_members, "cb_prefix.qual.bsc", reorder(quality));
+  }
+}
+
 void reorder_poly_at_tails(
     const std::array<std::string, 2> &raw_tail_streams,
     const std::vector<uint32_t> &reordered_positions, const uint32_t num_reads,
@@ -1099,6 +1124,11 @@ auto reorder_compress_quality_id(
                           num_reads, paired_end, archive_members);
   }
 
+  if (cp.encoding.cb_prefix_stripped) {
+    reorder_cb_prefixes(artifact.raw_cb_seq, artifact.raw_cb_qual,
+                        reordered_positions, cp, archive_members);
+  }
+
   if (cp.encoding.atac_adapter_stripped) {
     SPRING_LOG_INFO("Reordering ATAC adapter tails");
     reorder_atac_adapter_tails(artifact.compressed_atac_adapter_streams,
@@ -1213,6 +1243,12 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
   if (cp.encoding.poly_at_stripped) {
     reorder_poly_at_tails(tail_artifact.raw_tail_streams, reordered_positions,
                           num_reads, paired_end, archive_members);
+  }
+  if (cp.encoding.cb_prefix_stripped) {
+    reorder_cb_prefixes(
+        read_binary_file((artifact_root_dir / "cb_seq.raw").string()),
+        read_binary_file((artifact_root_dir / "cb_qual.raw").string()),
+        reordered_positions, cp, archive_members);
   }
   if (cp.encoding.atac_adapter_stripped) {
     reorder_atac_adapter_tails(tail_artifact.compressed_atac_adapter_streams,

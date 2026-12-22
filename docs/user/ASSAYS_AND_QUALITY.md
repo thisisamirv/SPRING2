@@ -40,18 +40,19 @@ Notes:
 
 - Valid range is `1..64`.
 - When `--I1` is present, barcode length is inferred from the I1 read length and `--cb-len` is ignored.
+- Otherwise, sc-RNA uses a 16-base prefix by default, including for auto-detected assays. Every R1 read must be longer than the selected prefix.
 
 ## Assay-Aware Compression Behaviors
 
-Depending on assay and confidence, SPRING2 can enable internal transforms that remain reversible for lossless archives.
+SPRING2 enables applicable internal transforms for the selected or detected assay regardless of detection confidence or read-order preservation. These transforms remain reversible for lossless archives, but may increase archive size.
 
 Examples include:
 
-- RNA and scRNA: poly-A/T tail stripping when order is discarded (`--strip o` / `--strip` including `o`) and the assay is explicit (`-y rna` / `-y sc-rna`, confidence `N/A`) or auto-detected with high confidence. Lossless order-preserving runs never strip tails.
-- ATAC and scATAC: terminal adapter read-through stripping when the overlap is strong enough
-- scRNA: cellular barcode prefix extraction from R1 when no I1 lane is used — with explicit `-y sc-rna`, or with auto-detected high-confidence sc-rna plus an explicit `--cb-len` (the default length alone is not enough for auto)
+- RNA and scRNA: eligible poly-A/T tails are stripped and stored separately.
+- ATAC and scATAC: eligible terminal adapter read-through is stripped and stored separately.
+- scRNA: cellular barcode prefix extraction from R1 when no I1 lane is used.
 - grouped scRNA with index lanes: trailing index tokens in IDs can be reconstructed from decoded I1/I2 reads
-- bisulfite / sc-bisulfite (`--assay auto`): when both mates share the same depleted base, enable C/T or G/A reorder masking plus ternary packing (`C` → `{A,G,T}`, `G` → `{A,C,T}`). Directional PE (R1 C-depleted / R2 G-depleted) and detected mixed-strand data keep DNA-equivalent encoding so mixed alphabets cannot inflate the archive; the assay label and confidence still record depletion
+- bisulfite / sc-bisulfite: C/T or G/A reorder masking and ternary packing use a shared alphabet selected from the sample, including for mixed or weak depletion. Bases outside the alphabet are retained as escapes.
 
 These behaviors are recorded in archive metadata and surfaced by preview mode.
 

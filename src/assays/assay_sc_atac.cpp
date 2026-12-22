@@ -19,9 +19,7 @@ auto should_consider_sc_atac_adapter_stripping(const compression_params &cp,
     return false;
   }
   return !fasta_input && !cp.encoding.long_flag &&
-         cp.read_info.assay == "sc-atac" &&
-         (cp.read_info.assay_confidence == "N/A" ||
-          cp.read_info.assay_confidence.starts_with("high"));
+         cp.read_info.assay == "sc-atac";
 }
 
 auto detect_sc_atac_adapter_tail_info(const std::string &read_str,

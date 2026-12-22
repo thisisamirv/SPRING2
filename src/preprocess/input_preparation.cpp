@@ -56,8 +56,6 @@ auto c_at(std::span<T, Extent> items, std::size_t index) -> T & {
   return at(items, index);
 }
 
-constexpr double kMinAtacAdapterBasesPerRead = 1.0;
-
 auto has_non_acgtn_symbol(const std::string &read) -> bool {
   // Short-read packing stores only upper-case ACGTN and does not keep case,
   // so anything else (lower-case bases, spaces, IUPAC) must use the lossless
@@ -720,7 +718,8 @@ auto load_stream_block(const prep_state &state, int stream_index,
   }
 }
 
-auto strip_poly_at_step(const prep_state &state, stream_step_data &step)
+auto strip_poly_at_step(const prep_state &state, int stream_index,
+                        stream_step_data &step)
     -> void {
   auto &cp = *state.cp;
   const auto &apply_poly_at = *state.apply_poly_at;
@@ -734,6 +733,15 @@ auto strip_poly_at_step(const prep_state &state, stream_step_data &step)
          ++read_index) {
       if (read_contains_N_array.at(read_index) != 0) {
         continue;
+      }
+      if (*state.apply_cb_strip && stream_index == 0) {
+        const uint16_t tail_info = detect_rna_tail_info(
+            read_array.at(read_index), read_lengths_array.at(read_index));
+        if (read_lengths_array.at(read_index) -
+                (static_cast<uint32_t>(tail_info) >> 1U) <=
+            cp.encoding.cb_len) {
+          continue;
+        }
       }
       const uint16_t strip_info = detect_and_strip_rna_tail(
           read_array.at(read_index), read_lengths_array.at(read_index));
@@ -841,10 +849,9 @@ auto strip_atac_adapter_step(const prep_state &state, int stream_index,
         step.reads_in_step < static_cast<uint32_t>(num_reads_per_step);
     const bool treat_as_eof =
         step_reached_eof && (!cp.encoding.paired_end || stream_index == 1);
-    if (update_atac_adapter_strip_sample(
-            atac_adapter_strip_sample, eligible_reads, stripped_bases,
-            treat_as_eof, kAtacAdapterStripMinSampleReads,
-            kMinAtacAdapterBasesPerRead)) {
+    if (update_atac_adapter_strip_sample(atac_adapter_strip_sample,
+                                         eligible_reads, stripped_bases,
+                                         treat_as_eof, 0, 0.0)) {
       atac_adapter_strip_active = atac_adapter_strip_sample.active;
       if (atac_adapter_strip_active) {
         pad_atac_adapter_records(state);
@@ -1031,9 +1038,9 @@ auto strip_cb_prefix_step(const prep_state &state, int stream_index,
   }
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
     const std::string &read_seq = read_array.at(read_index);
-    if (read_seq.size() < cp.encoding.cb_len) {
+    if (read_seq.size() <= cp.encoding.cb_len) {
       throw std::runtime_error(
-          "CB prefix stripping requires all R1 reads to be at least " +
+          "CB prefix stripping requires all R1 reads to be longer than " +
           std::to_string(cp.encoding.cb_len) +
           " bases long; lower --cb-len or choose a different -y assay.");
     }
@@ -1046,7 +1053,14 @@ auto strip_cb_prefix_step(const prep_state &state, int stream_index,
             "CB prefix stripping requires quality length to match sequence "
             "length.");
       }
-      cb_qual_buffer.append(qual.substr(0, strip_len));
+      if (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag) {
+        for (uint32_t i = 0; i < strip_len; ++i) {
+          cb_qual_buffer.push_back(state.quality_binning_table->at(
+              static_cast<unsigned char>(qual.at(i))));
+        }
+      } else {
+        cb_qual_buffer.append(qual, 0, strip_len);
+      }
       quality_array.at(read_index) = qual.substr(strip_len);
     }
     read_array.at(read_index) = read_seq.substr(strip_len);
@@ -1712,13 +1726,25 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
           .append(quality_chunk);
     }
 
-    for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
-      id_chunk.append(
-          at(std::span<std::string>(id_array, reads_in_step), read_index));
-      id_chunk.push_back('\n');
+    const bool defer_id = *state.defer_stream0_id_write_for_index_suffix;
+    if (stream_index == 1 && defer_id) {
+      for (uint32_t read_index = 0; read_index < reads_in_step; ++read_index) {
+        id_chunk.append(state.id_array_1->at(read_index));
+        id_chunk.push_back('\n');
+      }
+      output_artifact.post_encode_side_streams.raw_id_streams.at(0)
+          .append(id_chunk);
+      id_chunk.clear();
     }
-    output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
-        .append(id_chunk);
+    if (stream_index != 0 || !defer_id) {
+      for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
+        id_chunk.append(
+            at(std::span<std::string>(id_array, reads_in_step), read_index));
+        id_chunk.push_back('\n');
+      }
+      output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
+          .append(id_chunk);
+    }
   }
 }
 
@@ -1793,7 +1819,7 @@ auto ingest_prepared_input(const prep_state &base_state,
     if (stream_index == 1 && state.id_array_1->size() < step.reads_in_step) {
       state.id_array_1->resize(step.reads_in_step);
     }
-    strip_poly_at_step(state, step);
+    strip_poly_at_step(state, stream_index, step);
     strip_atac_adapter_step(state, stream_index, step);
     note_step_max_length(state, step);
     strip_index_id_suffix_step(state, stream_index, step);
@@ -1916,7 +1942,8 @@ auto finish_prepared_input(const prep_state &state) -> void {
   const auto &paired_id_match = *state.paired_id_match;
   auto &quality_header_has_id_by_stream =
       *state.quality_header_has_id_by_stream;
-  if (apply_cb_strip && cp.encoding.cb_prefix_stripped) {
+  if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
+      cp.encoding.preserve_order) {
     const std::vector<char> compressed_cb_seq = bsc_compress_bytes(
         std::vector<char>(cb_seq_bytes.begin(), cb_seq_bytes.end()));
     add_archive_member(output_artifact.archive_members, "cb_prefix.dna.bsc",
@@ -1929,11 +1956,18 @@ auto finish_prepared_input(const prep_state &state) -> void {
                          compressed_cb_qual);
     }
   }
+  if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
+      !cp.encoding.preserve_order) {
+    output_artifact.post_encode_side_streams.raw_cb_seq =
+        std::move(cb_seq_bytes);
+    output_artifact.post_encode_side_streams.raw_cb_qual =
+        std::move(cb_qual_bytes);
+  }
   if (maybe_apply_atac_adapter_strip &&
       update_atac_adapter_strip_sample(
           atac_adapter_strip_sample, /*step_eligible_reads=*/0,
           /*step_stripped_bases=*/0, /*end_of_input=*/true,
-          kAtacAdapterStripMinSampleReads, kMinAtacAdapterBasesPerRead)) {
+          /*min_sample_reads=*/0, /*min_bases_per_read=*/0.0)) {
     // No further reads remain to strip; log the sample outcome only.
     const double avg_stripped_bases_per_read =
         atac_adapter_strip_sample.eligible_reads == 0
@@ -1953,8 +1987,17 @@ auto finish_prepared_input(const prep_state &state) -> void {
     compress_finished_atac_streams(cp, output_artifact);
   }
 
-  // poly-A strip requires !preserve_order; only ATAC side streams are archived
-  // from this preserve-order path.
+  if (cp.encoding.preserve_order && cp.encoding.poly_at_stripped) {
+    for (int stream_index = 0; stream_index < 2; ++stream_index) {
+      if (stream_index == 1 && !cp.encoding.paired_end) {
+        continue;
+      }
+      output_artifact.archive_members.insert_or_assign(
+          "tail_" + std::to_string(stream_index + 1) + ".bin",
+          std::move(output_artifact.post_encode_side_streams.raw_tail_streams
+                        .at(static_cast<size_t>(stream_index))));
+    }
+  }
   if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
     archive_preserve_order_atac(cp, output_artifact);
   }
@@ -2125,9 +2168,6 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   open_preprocess_streams(input_files, input_streams, gzip_streams, paths, cp,
                           input_gzip_enabled);
 
-  // Determine whether poly-A/T tail stripping should be applied.
-  // Only active for: short-read, non-preserve_order, rna assay with
-  // high-confidence auto-detection OR explicit -y rna (confidence == "N/A").
   const bool apply_poly_at = should_enable_rna_tail_stripping(cp);
 
   const bool allow_grouped_atac_adapter_strip =
@@ -2156,16 +2196,11 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
 
   if (maybe_apply_atac_adapter_strip) {
     SPRING_LOG_DEBUG(
-        "ATAC adapter stripping under consideration (min overlap >= " +
-        std::to_string(ATAC_ADAPTER_MIN_MATCH) + " bp; sample >= " +
-        std::to_string(kAtacAdapterStripMinSampleReads) + " non-N reads)");
+        "ATAC adapter stripping enabled (min overlap >= " +
+        std::to_string(ATAC_ADAPTER_MIN_MATCH) + " bp)");
   }
 
-  // sc-RNA R1 CB prefix strip only (sc-bisulfite does not implement this —
-  // protocols disagree on whether R1 starts with barcode vs genomic sequence).
-  // Explicit `-y sc-rna` allows default/explicit --cb-len; auto-detected
-  // sc-rna also needs high confidence and an explicit --cb-len. With --I1,
-  // cb_prefix_source_external disables stripping.
+  // With --I1, cb_prefix_source_external disables R1 prefix stripping.
   const bool apply_cb_strip = should_enable_sc_rna_cb_prefix_stripping(cp);
   const bool maybe_strip_grouped_index_id_suffix =
       should_enable_grouped_sc_rna_index_suffix_stripping(cp);

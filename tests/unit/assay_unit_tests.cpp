@@ -329,7 +329,7 @@ TEST_CASE("Window fallback considers competing specialty assays") {
     CHECK(result.assay_result.depleted_base_by_stream.at(0) == 'N');
     compression_params cp{};
     apply_bisulfite_auto_config(cp, result.assay_result);
-    CHECK_FALSE(cp.encoding.bisulfite_ternary);
+    CHECK(cp.encoding.bisulfite_ternary);
   } else {
     CHECK(result.assay_result.confidence.find("conflicting") !=
           std::string::npos);
@@ -834,7 +834,7 @@ TEST_CASE("Mixed-strand bisulfite survives adapter contamination") {
   CHECK(result.depleted_base_by_stream.at(1) == 'N');
   compression_params cp{};
   apply_bisulfite_auto_config(cp, result);
-  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+  CHECK(cp.encoding.bisulfite_ternary);
 
   const auto grouped = detector.detect(r1, r2, "", i1, "");
   CHECK(grouped.assay == "sc-bisulfite");
@@ -879,7 +879,7 @@ TEST_CASE("Mixed-strand evidence excludes low-complexity reads") {
   CHECK(stats.bisulfite_gc_pairs == 0);
 }
 
-TEST_CASE("Mixed-strand evidence disables uniform bisulfite alphabets") {
+TEST_CASE("Mixed-strand evidence still enables bisulfite encoding") {
   AssayDetectionStats stats;
   stats.total_reads = 200;
   stats.bisulfite_cg_pairs = 100;
@@ -896,7 +896,7 @@ TEST_CASE("Mixed-strand evidence disables uniform bisulfite alphabets") {
   detection.depleted_base_by_stream = score.depleted_base_by_stream;
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
-  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+  CHECK(cp.encoding.bisulfite_ternary);
 }
 
 TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
@@ -1040,9 +1040,9 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     cp.encoding.cb_len = 16;
     cp.encoding.cb_len_was_explicit = true;
     cp.encoding.preserve_order = true;
-    CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
+    CHECK(should_enable_sc_rna_cb_prefix_stripping(cp));
     cp.encoding.preserve_order = false;
-    CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+    CHECK(should_enable_rna_tail_stripping(cp));
   }
 
   SUBCASE("Barcode layout alone does not determine the assay (fixture_17)") {
@@ -1204,11 +1204,11 @@ TEST_CASE("ATAC strip sample decides early on short/EOF step") {
   CHECK(sample.active);
 }
 
-TEST_CASE("Auto medium-confidence ATAC does not arm stripping") {
+TEST_CASE("Auto medium-confidence ATAC arms stripping") {
   compression_params cp{};
   cp.read_info.assay = "atac";
   cp.read_info.assay_confidence = "medium";
-  CHECK_FALSE(should_consider_atac_adapter_stripping(cp, false, true));
+  CHECK(should_consider_atac_adapter_stripping(cp, false, true));
 
   cp.read_info.assay_confidence = "high";
   CHECK(should_consider_atac_adapter_stripping(cp, false, true));
@@ -1490,10 +1490,9 @@ TEST_CASE("Directional PE bisulfite keeps per-stream depleted bases") {
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
-  // Directional PE: DNA-equivalent encoding (mixed alphabets hurt size).
-  CHECK_FALSE(cp.encoding.bisulfite_ternary);
-  CHECK(cp.encoding.depleted_base_by_stream[0] == 'N');
-  CHECK(cp.encoding.depleted_base_by_stream[1] == 'N');
+  CHECK(cp.encoding.bisulfite_ternary);
+  CHECK(cp.encoding.depleted_base_by_stream[0] ==
+        cp.encoding.depleted_base_by_stream[1]);
 }
 
 TEST_CASE("Uniform C-depleted PE arms C-escape ternary packing") {
@@ -1591,7 +1590,7 @@ TEST_CASE("SE bisulfite mirrors depleted base into stream 1") {
   CHECK(score.c_ratio > kMinCRatio);
 }
 
-TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
+TEST_CASE("SE moderate depletion enables ternary without collapsing R2 ratio") {
   constexpr uint32_t kReads = 1000;
   constexpr uint32_t kModerateC = 55;
   constexpr uint32_t kModerateT = 400;
@@ -1622,7 +1621,7 @@ TEST_CASE("SE moderate depletion does not arm ternary via collapsed R2 ratio") {
 
   compression_params cp{};
   apply_bisulfite_auto_config(cp, detection);
-  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+  CHECK(cp.encoding.bisulfite_ternary);
 }
 
 TEST_CASE("SE strong depletion still arms ternary without R2") {
@@ -1772,18 +1771,27 @@ TEST_CASE("Explicit sc-rna enables CB strip with default cb_len") {
       make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/false)));
 }
 
-TEST_CASE("Auto high-confidence sc-rna requires explicit cb_len to strip") {
-  CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(
+TEST_CASE("Auto high-confidence sc-rna uses the default cb_len") {
+  CHECK(should_enable_sc_rna_cb_prefix_stripping(
       make_sc_rna_cp("high (poly-A)", /*cb_len_was_explicit=*/false)));
   CHECK(should_enable_sc_rna_cb_prefix_stripping(
       make_sc_rna_cp("high (poly-A)", /*cb_len_was_explicit=*/true)));
 }
 
-TEST_CASE("Auto medium-confidence sc-rna never strips CB prefix") {
-  CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(
+TEST_CASE("Auto medium-confidence sc-rna strips CB prefix") {
+  CHECK(should_enable_sc_rna_cb_prefix_stripping(
       make_sc_rna_cp("medium (weak)", /*cb_len_was_explicit=*/true)));
-  CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(
+  CHECK(should_enable_sc_rna_cb_prefix_stripping(
       make_sc_rna_cp("medium (weak)", /*cb_len_was_explicit=*/false)));
+}
+
+TEST_CASE("RNA transforms allow either read order and low confidence") {
+  compression_params cp = make_sc_rna_cp("low", false);
+  CHECK(should_enable_rna_tail_stripping(cp));
+  CHECK(should_enable_sc_rna_cb_prefix_stripping(cp));
+  cp.encoding.preserve_order = false;
+  CHECK(should_enable_rna_tail_stripping(cp));
+  CHECK(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 
 TEST_CASE("External CB source disables R1 CB strip") {

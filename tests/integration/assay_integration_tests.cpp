@@ -1,10 +1,13 @@
 #include "integration_test_support.h"
+#include <algorithm>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 using integration_test_support::check_bytes_equal;
@@ -23,6 +26,71 @@ namespace {
 constexpr int kAtacLikeRecords = 50000;
 constexpr int kGroupedAtacRecords = 2000;
 constexpr int kGroupedRnaRecords = 5000;
+
+auto paired_fastq_records(const std::string &r1_path,
+                          const std::string &r2_path) -> std::vector<std::string> {
+  std::ifstream r1(r1_path, std::ios::binary);
+  std::ifstream r2(r2_path, std::ios::binary);
+  REQUIRE(r1.is_open());
+  REQUIRE(r2.is_open());
+  std::vector<std::string> records;
+  std::array<std::string, 4> a;
+  std::array<std::string, 4> b;
+  while (std::getline(r1, a[0])) {
+    REQUIRE(static_cast<bool>(std::getline(r2, b[0])));
+    for (size_t i = 1; i < 4; ++i) {
+      REQUIRE(static_cast<bool>(std::getline(r1, a[i])));
+      REQUIRE(static_cast<bool>(std::getline(r2, b[i])));
+    }
+    records.push_back(a[0] + "\n" + a[1] + "\n" + a[3] + "\n" + b[0] +
+                      "\n" + b[1] + "\n" + b[3]);
+  }
+  CHECK_FALSE(static_cast<bool>(std::getline(r2, b[0])));
+  std::ranges::sort(records);
+  return records;
+}
+
+TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
+  const std::string dir = "rna_activation_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = dir + "/i1.fastq",
+      .i2_path = dir + "/i2.fastq",
+      .num_records = kGroupedRnaRecords,
+  });
+  const auto expected = paired_fastq_records(r1, r2);
+  for (const std::string assay : {"rna", "sc-rna"}) {
+    for (const bool preserve_order : {true, false}) {
+      const std::string archive = dir + "/test.sp";
+      const std::string out1 = dir + "/out1.fastq";
+      const std::string out2 = dir + "/out2.fastq";
+      const std::string preview = dir + "/preview.json";
+      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                 " -o " + q(archive) + " -t 2 -y " + assay +
+                 (preserve_order ? "" : " --strip o --compression-route disk"));
+      REQUIRE(system_status(spring_exe() + " -p " + q(archive) +
+                            " --json > " + q(preview) + " 2>&1") == 0);
+      CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
+            std::string::npos);
+      if (assay == "sc-rna") {
+        CHECK(read_file_binary(preview).find("\"extracted\": true") !=
+              std::string::npos);
+      }
+      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                 " " + q(out2) + " -t 1");
+      CHECK(paired_fastq_records(out1, out2) == expected);
+      if (preserve_order) {
+        check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
+        check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
+      }
+    }
+  }
+  fs::remove_all(dir);
+}
 
 TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
   const std::string test_dir = "atac_test_tmp";
@@ -64,7 +132,7 @@ TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
   fs::remove_all(test_dir);
 }
 
-TEST_CASE("Sparse ATAC read-through keeps adapter stripping disabled") {
+TEST_CASE("Sparse ATAC read-through is stripped losslessly") {
   const std::string test_dir = "sparse_atac_test_tmp";
   fs::create_directories(test_dir);
 
@@ -96,7 +164,7 @@ TEST_CASE("Sparse ATAC read-through keeps adapter stripping disabled") {
         std::istreambuf_iterator<char>());
     CHECK(
         preview_output.find(
-            "ATAC Adapters:     Stripped terminal Tn5/Nextera read-through") ==
+            "ATAC Adapters:     Stripped terminal Tn5/Nextera read-through") !=
         std::string::npos);
   }
 
@@ -252,6 +320,162 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
   }
 
   fs::remove_all(test_dir);
+}
+
+TEST_CASE("Grouped sc-RNA index IDs survive unordered compression") {
+  const std::string dir = "grouped_sc_rna_unordered_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  const std::string i1 = dir + "/i1.fastq";
+  const std::string i2 = dir + "/i2.fastq";
+  const std::string out1 = dir + "/out1.fastq";
+  const std::string out2 = dir + "/out2.fastq";
+  const std::string outi1 = dir + "/outi1.fastq";
+  const std::string outi2 = dir + "/outi2.fastq";
+  const std::string archive = dir + "/test.sp";
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = i1,
+      .i2_path = i2,
+      .num_records = kGroupedRnaRecords,
+  });
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+             " --I1 " + q(i1) + " --I2 " + q(i2) + " -o " + q(archive) +
+             " -t 1 -y sc-rna --strip o --compression-route disk");
+  const std::string preview = dir + "/preview.log";
+  REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " > " +
+                        q(preview) + " 2>&1") == 0);
+  CHECK(read_file_binary(preview).find(
+            "Index IDs:         Reconstructed trailing I1/I2 token") !=
+        std::string::npos);
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) + " " +
+             q(out2) + " " + q(outi1) + " " + q(outi2) + " -t 1");
+  CHECK(paired_fastq_records(out1, out2) == paired_fastq_records(r1, r2));
+  CHECK(paired_fastq_records(outi1, outi2) == paired_fastq_records(i1, i2));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Bisulfite transforms preserve mixed paired reads") {
+  const std::string dir = "bisulfite_activation_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  for (const bool prefer_c : {true, false}) {
+    {
+      std::ofstream out1(r1);
+      std::ofstream out2(r2);
+      REQUIRE(out1.is_open());
+      REQUIRE(out2.is_open());
+      for (int i = 0; i < 2000; ++i) {
+        std::string seq1 =
+            prefer_c ? "TTTTTTTTTTTTTTTG" : "AAAAAAAAAAAAAAAC";
+        std::string seq2 =
+            prefer_c ? "AAAAAAAGCCCCTTTT" : "TTTTTTTCGGGGAAAA";
+        if (i % 7 == 0) {
+          seq1[3] = 'N';
+          seq2[4] = 'N';
+        }
+        out1 << "@read" << i << "/1\n" << seq1 << "\n+\n"
+             << std::string(seq1.size(), 'I') << "\n";
+        out2 << "@read" << i << "/2\n" << seq2 << "\n+\n"
+             << std::string(seq2.size(), 'J') << "\n";
+      }
+    }
+    const auto expected = paired_fastq_records(r1, r2);
+    for (const std::string assay : {"bisulfite", "sc-bisulfite"}) {
+      for (const bool preserve_order : {true, false}) {
+        const std::string archive = dir + "/test.sp";
+        const std::string out1 = dir + "/out1.fastq";
+        const std::string out2 = dir + "/out2.fastq";
+        run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                   " -o " + q(archive) + " -t 1 -y " + assay +
+                   (preserve_order ? "" : " --strip o --compression-route disk"));
+        run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                   " " + q(out2) + " -t 1");
+        CHECK(paired_fastq_records(out1, out2) == expected);
+        if (preserve_order) {
+          check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
+          check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
+        }
+      }
+    }
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("sc-RNA rejects reads no longer than the barcode prefix") {
+  const std::string dir = "scrna_short_cb_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  {
+    std::ofstream out(input);
+    REQUIRE(out.is_open());
+    for (int i = 0; i < 1000; ++i) {
+      out << "@read" << i << "\nACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIII\n";
+    }
+  }
+  const std::string log = dir + "/error.log";
+  CHECK(system_status(spring_exe() + " -c --R1 " + q(input) + " -o " +
+                      q(dir + "/test.sp") + " -t 1 -y sc-rna > " + q(log) +
+                      " 2>&1") != 0);
+  CHECK(read_file_binary(log).find(
+            "CB prefix stripping requires all R1 reads to be longer than 16") !=
+        std::string::npos);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA transforms respect lossy and stripped quality modes") {
+  const std::string dir = "rna_quality_activation_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = dir + "/i1.fastq",
+      .i2_path = dir + "/i2.fastq",
+      .num_records = kGroupedRnaRecords,
+  });
+  for (const std::string quality : {"-q ill_bin", "-q binary 30 40 10",
+                                    "--strip q"}) {
+    std::string baseline1;
+    std::string baseline2;
+    for (const std::string assay : {"dna", "rna", "sc-rna"}) {
+      const std::string archive = dir + "/test.sp";
+      const std::string out1 = dir + "/out1.fastq";
+      const std::string out2 = dir + "/out2.fastq";
+      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                 " -o " + q(archive) + " -t 1 -y " + assay + " " + quality);
+      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                 " " + q(out2) + " -t 1");
+      if (assay == "dna") {
+        baseline1 = read_file_binary(out1);
+        baseline2 = read_file_binary(out2);
+      } else {
+        check_bytes_equal(read_file_binary(out1), baseline1, "R1 quality mode");
+        check_bytes_equal(read_file_binary(out2), baseline2, "R2 quality mode");
+      }
+    }
+    std::vector<std::string> without_quality;
+    for (const std::string assay : {"dna", "sc-rna"}) {
+      const std::string archive = dir + "/test.sp";
+      const std::string out1 = dir + "/out1.fastq";
+      const std::string out2 = dir + "/out2.fastq";
+      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                 " -o " + q(archive) + " -t 1 -y " + assay +
+                 " --strip oq --compression-route disk");
+      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                 " " + q(out2) + " -t 1");
+      if (assay == "dna") {
+        without_quality = paired_fastq_records(out1, out2);
+      } else {
+        CHECK(paired_fastq_records(out1, out2) == without_quality);
+      }
+    }
+  }
+  fs::remove_all(dir);
 }
 
 } // namespace

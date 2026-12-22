@@ -138,13 +138,8 @@ auto should_consider_atac_adapter_stripping(const compression_params &cp,
                                             bool fasta_input,
                                             bool grouped_archive_allowed)
     -> bool {
-  // Explicit `-y atac`/`sc-atac` uses confidence "N/A". Auto mode only arms
-  // stripping on high confidence so medium Tn5 hits cannot alone enable
-  // terminal strip of genomic 12-mers.
   return !fasta_input && !cp.encoding.long_flag &&
          (cp.read_info.assay == "atac" || cp.read_info.assay == "sc-atac") &&
-         (cp.read_info.assay_confidence == "N/A" ||
-          cp.read_info.assay_confidence.starts_with("high")) &&
          grouped_archive_allowed;
 }
 
