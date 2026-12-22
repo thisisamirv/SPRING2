@@ -1045,27 +1045,22 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK_FALSE(should_enable_rna_tail_stripping(cp));
   }
 
-  SUBCASE("Sparse mouse ATAC motifs remain supporting evidence (fixture_18)") {
-    const std::string r1 = data_dir + "fixture_18_R1.fastq.gz";
-    const std::string r2 = data_dir + "fixture_18_R2.fastq.gz";
-    REQUIRE(std::filesystem::exists(r1));
-    REQUIRE(std::filesystem::exists(r2));
-    const auto res =
-        detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
-    INFO("Fixture 18 assay: " << res.assay_result.assay << ", confidence: "
-                              << res.assay_result.confidence);
-    CHECK(res.input_summary.sampled_fragments == 250000);
-    CHECK(res.assay_result.assay == "dna");
-    CHECK(res.assay_result.confidence.find("internal Tn5 motifs") !=
-          std::string::npos);
-  }
-
   SUBCASE("Barcode layout alone does not determine the assay (fixture_17)") {
     const std::string r1 = data_dir + "fixture_17_R1.fastq.gz";
     REQUIRE(std::filesystem::exists(r1));
     const auto res = detector.detect(r1, "", "", "", "");
     CHECK(res.assay == "dna");
     CHECK(res.confidence.find("barcode-like R1 prefixes") != std::string::npos);
+  }
+
+  SUBCASE("Detect bulk ATAC (fixture_18)") {
+    const std::string r1 = data_dir + "fixture_18_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_18_R2.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    REQUIRE(std::filesystem::exists(r2));
+    const auto res = detector.detect(r1, r2, "", "", "");
+    CHECK(res.assay == "atac");
+    CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {

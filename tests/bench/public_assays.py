@@ -102,19 +102,19 @@ DATASETS = (
     ),
     Dataset(
         "atac",
-        "ENCSR844TIU",
-        "https://www.encodeproject.org/experiments/ENCSR844TIU/",
-        "Mouse bulk ATAC sequencing",
+        "ENCSR868FGK",
+        "https://www.encodeproject.org/experiments/ENCSR868FGK/",
+        "Human K562 bulk ATAC sequencing",
         (
             InputFile(
-                "https://encode-public.s3.amazonaws.com/2023/11/13/63babc1d-1ea9-4683-829b-ab672d56ed98/ENCFF488RVS.fastq.gz",
-                1227795683,
-                "ce613825e138a86f52eed450bc0861b7",
+                "https://encode-public.s3.amazonaws.com/2019/08/01/09d1eda1-3fe4-4996-af40-89647d8f53aa/ENCFF774CPY.fastq.gz",
+                1482077570,
+                "fa8370b8540c63544fa9f9b7952b4c3b",
             ),
             InputFile(
-                "https://encode-public.s3.amazonaws.com/2023/11/13/7045a7a7-eaea-42c6-b5ad-18ca3990343d/ENCFF575LXK.fastq.gz",
-                1235619157,
-                "b65f99c481241ae778b7159e587b8a19",
+                "https://encode-public.s3.amazonaws.com/2019/08/01/81c255b5-790d-4f2f-ba82-978f99251be1/ENCFF160WRX.fastq.gz",
+                1564922391,
+                "d7e0e217b3ec19a47810ee6db49f2616",
             ),
         ),
     ),
