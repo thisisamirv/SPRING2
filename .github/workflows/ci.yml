@@ -937,25 +937,25 @@ jobs:
           run() { conda run -n spring2-conda-test "$@"; }
 
           echo "--- single-end FASTQ round-trip ---"
-          run spring2 -c --R1 "$DATA/test_1.fastq" -o "$TMP/single.sp"
+          run spring2 -c --R1 "$DATA/fixture_4.fastq" -o "$TMP/single.sp"
           run spring2 -d -i "$TMP/single.sp" -o "$TMP/single_out.fastq"
-          diff "$DATA/test_1.fastq" "$TMP/single_out.fastq"
+          diff "$DATA/fixture_4.fastq" "$TMP/single_out.fastq"
 
           echo "--- paired-end FASTQ round-trip ---"
-          run spring2 -c --R1 "$DATA/test_1.fastq" --R2 "$DATA/test_2.fastq" -o "$TMP/paired.sp"
+          run spring2 -c --R1 "$DATA/fixture_4.fastq" --R2 "$DATA/fixture_8.fastq" -o "$TMP/paired.sp"
           run spring2 -d -i "$TMP/paired.sp" -o "$TMP/paired_out"
-          diff "$DATA/test_1.fastq" "$TMP/paired_out.R1"
-          diff "$DATA/test_2.fastq" "$TMP/paired_out.R2"
+          diff "$DATA/fixture_4.fastq" "$TMP/paired_out.R1"
+          diff "$DATA/fixture_8.fastq" "$TMP/paired_out.R2"
 
           echo "--- single-end FASTA round-trip ---"
-          run spring2 -c --R1 "$DATA/test_1.fasta" -o "$TMP/fasta.sp"
+          run spring2 -c --R1 "$DATA/fixture_2.fasta" -o "$TMP/fasta.sp"
           run spring2 -d -i "$TMP/fasta.sp" -o "$TMP/fasta_out.fasta"
-          diff "$DATA/test_1.fasta" "$TMP/fasta_out.fasta"
+          diff "$DATA/fixture_2.fasta" "$TMP/fasta_out.fasta"
 
           echo "--- gzipped FASTQ input round-trip ---"
-          run spring2 -c --R1 "$DATA/test_1.fastq.gz" -o "$TMP/gz.sp"
+          run spring2 -c --R1 "$DATA/fixture_5.fastq.gz" -o "$TMP/gz.sp"
           run spring2 -d -i "$TMP/gz.sp" -o "$TMP/gz_out.fastq" -u
-          diff "$DATA/test_1.fastq" "$TMP/gz_out.fastq"
+          diff "$DATA/fixture_4.fastq" "$TMP/gz_out.fastq"
 
           echo "--- archive preview ---"
           run spring2 -p -i "$TMP/single.sp"

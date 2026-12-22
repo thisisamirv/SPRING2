@@ -112,7 +112,7 @@ auto bytes_to_gib(const uint64_t bytes) -> double {
 } // namespace
 
 TEST_CASE("Compression storage plan uses peak intermediate memory margin") {
-  const spring::string_list input_paths = {sample_asset_path("test_1.fastq")};
+  const spring::string_list input_paths = {sample_asset_path("fixture_4.fastq")};
   const spring::compression_storage_plan baseline_plan =
       spring::build_compression_storage_plan(input_paths, 1024.0);
 
@@ -142,7 +142,7 @@ TEST_CASE("Compression storage plan uses peak intermediate memory margin") {
 }
 
 TEST_CASE("Compression storage route override bypasses auto planner") {
-  const spring::string_list input_paths = {sample_asset_path("test_1.fastq")};
+  const spring::string_list input_paths = {sample_asset_path("fixture_4.fastq")};
   const spring::compression_storage_plan tiny_budget_memory =
       spring::build_compression_storage_plan(
           input_paths, 0.00001, spring::CompressionStorageRoute::memory);
@@ -167,7 +167,7 @@ TEST_CASE(
   }
 
   const auto rounded_to_zero = spring::build_compression_storage_plan(
-      {sample_asset_path("test_1.fastq")}, bytes_to_gib(1) / 2);
+      {sample_asset_path("fixture_4.fastq")}, bytes_to_gib(1) / 2);
   CHECK(rounded_to_zero.available_memory_bytes == 0);
   CHECK(rounded_to_zero.selected_path ==
         spring::compression_storage_path::disk_path);

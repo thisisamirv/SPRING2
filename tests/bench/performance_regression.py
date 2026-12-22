@@ -24,7 +24,7 @@ from helpers import (
     run_logged_process,
 )
 
-INPUT_FASTQ = ROOT_DIR / "tests" / "data" / "sample.fastq"
+INPUT_FASTQ = ROOT_DIR / "tests" / "data" / "fixture_1.fastq"
 RUN_COUNT = 3
 MAX_MEDIAN_SECONDS = 60.0
 RUN_TIMEOUT_SECONDS = 120.0

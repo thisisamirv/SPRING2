@@ -153,7 +153,7 @@ TEST_CASE(
 
 TEST_CASE("Single-end sample matches for memory_path and disk_path") {
   const std::string test_dir = "storage_path_single_test_tmp";
-  const std::string input_fastq = sample_asset_path("test_1.fastq");
+  const std::string input_fastq = sample_asset_path("fixture_4.fastq");
   const std::string memory_archive = test_dir + "/memory.sp";
   const std::string disk_archive = test_dir + "/disk.sp";
   const std::string memory_output = test_dir + "/memory.fastq";
@@ -205,8 +205,8 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
 
 TEST_CASE("Paired sample matches for memory_path and disk_path") {
   const std::string test_dir = "storage_path_paired_test_tmp";
-  const std::string input_r1 = sample_asset_path("test_1.fastq");
-  const std::string input_r2 = sample_asset_path("test_2.fastq");
+  const std::string input_r1 = sample_asset_path("fixture_4.fastq");
+  const std::string input_r2 = sample_asset_path("fixture_8.fastq");
   const std::string memory_archive = test_dir + "/memory_paired.sp";
   const std::string disk_archive = test_dir + "/disk_paired.sp";
   const std::string memory_r1 = test_dir + "/memory_R1.fastq";
@@ -261,7 +261,7 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
 TEST_CASE(
     "Disk-backed compression survives workspace write and cleanup failures") {
   const std::string test_dir = "compression_workspace_failure_test_tmp";
-  const std::string input_fastq = sample_asset_path("test_1.fastq");
+  const std::string input_fastq = sample_asset_path("fixture_4.fastq");
   const std::string archive = test_dir + "/output.sp";
   REQUIRE(fs::exists(input_fastq));
   fs::create_directories(test_dir);
@@ -401,7 +401,7 @@ void run_disk_path_variant(const std::string &test_dir,
 TEST_CASE(
     "All five disk-path memory-reduction variants produce correct output") {
   const std::string test_dir = "disk_path_variants_tmp";
-  const std::string input = sample_asset_path("test_1.fastq");
+  const std::string input = sample_asset_path("fixture_4.fastq");
 
   REQUIRE(fs::exists(input));
   fs::create_directories(test_dir);
@@ -486,7 +486,7 @@ TEST_CASE(
 
 TEST_CASE("Reorder stage info logs appear in verbose compression") {
   const std::string test_dir = "reorder_log_test_tmp";
-  const std::string input = sample_asset_path("test_1.fastq");
+  const std::string input = sample_asset_path("fixture_4.fastq");
   const std::string archive = test_dir + "/out.sp";
   const std::string log = test_dir + "/out.log";
 
@@ -539,7 +539,7 @@ TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
 TEST_CASE(
     "Disk-path staging log appears when preprocessing members are staged") {
   const std::string test_dir = "staging_log_test_tmp";
-  const std::string input = sample_asset_path("test_1.fastq");
+  const std::string input = sample_asset_path("fixture_4.fastq");
   const std::string archive = test_dir + "/out.sp";
   const std::string log = test_dir + "/out.log";
 

@@ -33,7 +33,7 @@ TEST_CASE("Smoke multi-threaded single-end round-trip") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
       "-t",
@@ -48,7 +48,7 @@ TEST_CASE("Smoke multi-threaded single-end round-trip") {
       "-t",
       std::to_string(smoke_decompress_threads()),
   });
-  expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke multi-threaded paired-end round-trip") {
@@ -59,9 +59,9 @@ TEST_CASE("Smoke multi-threaded paired-end round-trip") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "--R2",
-      asset_path("test_2.fastq"),
+      asset_path("fixture_8.fastq"),
       "-o",
       archive,
       "-t",
@@ -78,11 +78,11 @@ TEST_CASE("Smoke multi-threaded paired-end round-trip") {
   });
   expect_text_match({
       .actual = workspace.path("tmp.R1"),
-      .expected = asset_path("test_1.fastq"),
+      .expected = asset_path("fixture_4.fastq"),
   });
   expect_text_match({
       .actual = workspace.path("tmp.R2"),
-      .expected = asset_path("test_2.fastq"),
+      .expected = asset_path("fixture_8.fastq"),
   });
 }
 
@@ -92,10 +92,10 @@ TEST_CASE("Smoke sorted output single-end round-trip") {
   const auto output = workspace.path("tmp.fastq");
 
   run_spring(
-      {"-c", "--R1", asset_path("test_1.fastq"), "-o", archive, "-s", "o"});
+      {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-s", "o"});
   run_spring({"-d", "-i", archive, "-o", output});
   expect_sorted_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke sorted output paired-end round-trip") {
@@ -106,9 +106,9 @@ TEST_CASE("Smoke sorted output paired-end round-trip") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "--R2",
-      asset_path("test_2.fastq"),
+      asset_path("fixture_8.fastq"),
       "-o",
       archive,
       "-s",
@@ -127,11 +127,11 @@ TEST_CASE("Smoke sorted output paired-end round-trip") {
   });
   expect_sorted_match({
       .actual = workspace.path("tmp.R1"),
-      .expected = asset_path("test_1.fastq"),
+      .expected = asset_path("fixture_4.fastq"),
   });
   expect_sorted_match({
       .actual = workspace.path("tmp.R2"),
-      .expected = asset_path("test_2.fastq"),
+      .expected = asset_path("fixture_8.fastq"),
   });
 }
 
@@ -145,12 +145,12 @@ TEST_CASE("Smoke memory capping round-trip") {
       "0.1",
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-m", "0.1", "-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE(
@@ -167,20 +167,20 @@ TEST_CASE(
       "0.1",
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "--R2",
-      asset_path("test_2.fastq"),
+      asset_path("fixture_8.fastq"),
       "-o",
       archive,
   });
   run_spring({"-m", "0.1", "-d", "-i", archive, "-o", output_prefix});
   expect_text_match({
       .actual = workspace.path("tmp.R1"),
-      .expected = asset_path("test_1.fastq"),
+      .expected = asset_path("fixture_4.fastq"),
   });
   expect_text_match({
       .actual = workspace.path("tmp.R2"),
-      .expected = asset_path("test_2.fastq"),
+      .expected = asset_path("fixture_8.fastq"),
   });
 }
 
@@ -198,7 +198,7 @@ TEST_CASE("Smoke disk-path quality/ID reorder round-trip (order-stripped "
       "0.1",
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-s",
       "o",
       "-o",
@@ -206,7 +206,7 @@ TEST_CASE("Smoke disk-path quality/ID reorder round-trip (order-stripped "
   });
   run_spring({"-m", "0.1", "-d", "-i", archive, "-o", output});
   expect_sorted_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke preview preserves archive notes and filenames") {
@@ -216,7 +216,7 @@ TEST_CASE("Smoke preview preserves archive notes and filenames") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-n",
       "SMOKE_TEST_NOTE",
       "-o",
@@ -224,7 +224,7 @@ TEST_CASE("Smoke preview preserves archive notes and filenames") {
   });
   const std::string preview = run_preview_capture(archive);
   CHECK(preview.find("SMOKE_TEST_NOTE") != std::string::npos);
-  CHECK(preview.find("test_1.fastq") != std::string::npos);
+  CHECK(preview.find("fixture_4.fastq") != std::string::npos);
 }
 
 TEST_CASE("Smoke lossy ill_bin preserves record count") {
@@ -237,13 +237,13 @@ TEST_CASE("Smoke lossy ill_bin preserves record count") {
       "-q",
       "ill_bin",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
   expect_line_count_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke lossy binary preserves record count") {
@@ -259,13 +259,13 @@ TEST_CASE("Smoke lossy binary preserves record count") {
       "40",
       "10",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
   expect_line_count_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke -q lossless leaves following -o path for output") {
@@ -279,14 +279,14 @@ TEST_CASE("Smoke -q lossless leaves following -o path for output") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-q",
       "lossless",
       "-o",
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke stripping ids preserves record count") {
@@ -299,13 +299,13 @@ TEST_CASE("Smoke stripping ids preserves record count") {
       "-s",
       "i",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
   expect_line_count_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke stripping quality preserves record count") {
@@ -318,13 +318,13 @@ TEST_CASE("Smoke stripping quality preserves record count") {
       "-s",
       "q",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
   expect_line_count_match(
-      {.actual = output, .expected = asset_path("test_1.fastq")});
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke decompress with --audit runs audit then restores") {
@@ -335,19 +335,19 @@ TEST_CASE("Smoke decompress with --audit runs audit then restores") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-o",
       archive,
   });
   run_spring({"-d", "-a", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("test_1.fastq")});
+  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
   const SmokeWorkspace workspace("preview_audit_verified");
   const auto archive = workspace.path("archive.sp");
 
-  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+  run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
 
   const auto text = run_spring_capture({"--preview", "--audit", archive});
   CHECK(text.status == 0);
@@ -363,7 +363,7 @@ TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
 TEST_CASE("Smoke preview --audit reports failure on a corrupted archive") {
   const SmokeWorkspace workspace("preview_audit_corrupt");
   const auto archive = workspace.path("archive.sp");
-  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+  run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
 
   {
     // Overwrite one byte inside the first member payload (cp.bin).
@@ -397,7 +397,7 @@ TEST_CASE("Smoke preview --json emits a single JSON document") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_1.fastq"),
+      asset_path("fixture_4.fastq"),
       "-n",
       "JSON_NOTE",
       "-o",
@@ -417,14 +417,14 @@ TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {
   const SmokeWorkspace workspace("inspection_json_errors");
   const auto missing = workspace.path("missing.sp");
   const auto archive = workspace.path("archive.sp");
-  run_spring({"-c", "--R1", asset_path("test_1.fastq"), "-o", archive});
+  run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
 
   const auto error = run_spring_capture({"-p", "--json", missing});
   CHECK(error.status == 1);
   CHECK(error.output.find("\"status\": \"error\"") != std::string::npos);
 
   CHECK(run_spring_exit_code(
-            {"-c", "--json", "--R1", asset_path("test_1.fastq")}) != 0);
+            {"-c", "--json", "--R1", asset_path("fixture_4.fastq")}) != 0);
   CHECK(run_spring_exit_code({"-T", archive}) != 0);
   CHECK(run_spring_exit_code({"--test", archive}) != 0);
   CHECK(run_spring_exit_code({"-p", "-d", archive}) != 0);
@@ -433,7 +433,7 @@ TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {
 TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
   CHECK(run_spring_exit_code({"-c", "-t", "999999"}) != 0);
   CHECK(run_spring_exit_code({"-c", "-t", "2", "-t", "4", "--R1",
-                              asset_path("test_1.fastq")}) != 0);
+                              asset_path("fixture_4.fastq")}) != 0);
 }
 
 TEST_CASE("Smoke CLI parses negative --qmod binary threshold as a value") {
@@ -442,12 +442,12 @@ TEST_CASE("Smoke CLI parses negative --qmod binary threshold as a value") {
   // rejects values outside [0, 94].
   const SmokeWorkspace workspace("qmod_negative_thr");
   CHECK(run_spring_exit_code({"-c", "-q", "binary", "-5", "40", "10", "--R1",
-                              asset_path("test_1.fastq"), "-o",
+                              asset_path("fixture_4.fastq"), "-o",
                               workspace.path("archive.sp")}) != 0);
 }
 
 TEST_CASE("Smoke CLI rejects duplicate --assay") {
-  CHECK(run_spring_exit_code({"-c", "--R1", asset_path("test_1.fastq"), "-y",
+  CHECK(run_spring_exit_code({"-c", "--R1", asset_path("fixture_4.fastq"), "-y",
                               "dna", "-y", "rna"}) != 0);
 }
 
@@ -470,15 +470,15 @@ void compress_twice_expect_identical(
 }
 
 TEST_CASE("Smoke single-thread compress is bit-identical (paired bisulfite)") {
-  // test_3 exercises the short-read reorder/encode path.
+  // fixture_10 exercises the short-read reorder/encode path.
   const SmokeWorkspace workspace("determinism_paired_t1");
   compress_twice_expect_identical(
       {
           "-c",
           "--R1",
-          asset_path("test_3_R1.fastq.gz"),
+          asset_path("fixture_10_R1.fastq.gz"),
           "--R2",
-          asset_path("test_3_R2.fastq.gz"),
+          asset_path("fixture_10_R2.fastq.gz"),
           "-t",
           "1",
       },
@@ -488,14 +488,14 @@ TEST_CASE("Smoke single-thread compress is bit-identical (paired bisulfite)") {
 TEST_CASE("Smoke single-thread compress is bit-identical (single-end)") {
   const SmokeWorkspace workspace("determinism_single_t1");
   compress_twice_expect_identical(
-      {"-c", "--R1", asset_path("test_1.fastq"), "-t", "1"},
+      {"-c", "--R1", asset_path("fixture_4.fastq"), "-t", "1"},
       workspace.path("a.sp"), workspace.path("b.sp"));
 }
 
 TEST_CASE("Smoke long-read compress is bit-identical (single-thread)") {
   const SmokeWorkspace workspace("determinism_long_t1");
   compress_twice_expect_identical(
-      {"-c", "--R1", asset_path("sample.fastq"), "-t", "1"},
+      {"-c", "--R1", asset_path("fixture_1.fastq"), "-t", "1"},
       workspace.path("a.sp"), workspace.path("b.sp"));
 }
 
@@ -512,9 +512,9 @@ TEST_CASE("Smoke multi-thread round-trips like single-thread") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_3_R1.fastq.gz"),
+      asset_path("fixture_10_R1.fastq.gz"),
       "--R2",
-      asset_path("test_3_R2.fastq.gz"),
+      asset_path("fixture_10_R2.fastq.gz"),
       "-o",
       archive_t1,
       "-t",
@@ -523,9 +523,9 @@ TEST_CASE("Smoke multi-thread round-trips like single-thread") {
   run_spring({
       "-c",
       "--R1",
-      asset_path("test_3_R1.fastq.gz"),
+      asset_path("fixture_10_R1.fastq.gz"),
       "--R2",
-      asset_path("test_3_R2.fastq.gz"),
+      asset_path("fixture_10_R2.fastq.gz"),
       "-o",
       archive_mt,
       "-t",

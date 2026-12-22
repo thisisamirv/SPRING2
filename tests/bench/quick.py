@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
 
     parser = argparse.ArgumentParser(description="Run the small SPRING2 benchmark.")
     parser.add_argument(
-        "input_fastq", nargs="?", default=str(INPUT_DIR / "sample.fastq")
+        "input_fastq", nargs="?", default=str(INPUT_DIR / "fixture_1.fastq")
     )
     return parser.parse_args()
 
@@ -130,33 +130,33 @@ def assay_samples() -> list[dict[str, str | list[str]]]:
 
     return [
         {
-            "name": "Bisulfite (test_3)",
-            "files": ["test_3_R1.fastq.gz", "test_3_R2.fastq.gz"],
+            "name": "Bisulfite (fixture_10)",
+            "files": ["fixture_10_R1.fastq.gz", "fixture_10_R2.fastq.gz"],
             "expected": "bisulfite",
         },
         {
-            "name": "sc-ATAC (test_4)",
+            "name": "sc-ATAC (fixture_11)",
             "files": [
-                "test_4_R1.fastq.gz",
-                "test_4_R2.fastq.gz",
-                "test_4_R3.fastq.gz",
-                "test_4_I1.fastq.gz",
+                "fixture_11_R1.fastq.gz",
+                "fixture_11_R2.fastq.gz",
+                "fixture_11_R3.fastq.gz",
+                "fixture_11_I1.fastq.gz",
             ],
             "expected": "sc-atac",
         },
         {
-            "name": "sc-RNA (test_5)",
+            "name": "sc-RNA (fixture_12)",
             "files": [
-                "test_5_R1.fastq.gz",
-                "test_5_R2.fastq.gz",
-                "test_5_I1.fastq.gz",
-                "test_5_I2.fastq.gz",
+                "fixture_12_R1.fastq.gz",
+                "fixture_12_R2.fastq.gz",
+                "fixture_12_I1.fastq.gz",
+                "fixture_12_I2.fastq.gz",
             ],
             "expected": "sc-rna",
         },
         {
-            "name": "sc-Bisulfite (test_6)",
-            "files": ["test_6_R1.fastq.gz", "test_6_R2.fastq.gz"],
+            "name": "sc-Bisulfite (fixture_13)",
+            "files": ["fixture_13_R1.fastq.gz", "fixture_13_R2.fastq.gz"],
             "expected": "sc-bisulfite",
         },
     ]
@@ -290,8 +290,8 @@ def main() -> int:
     ensure_spring_binary(spring_bin())
     input_path = pathlib.Path(args.input_fastq)
     if (
-        args.input_fastq == str(INPUT_DIR / "sample.fastq")
-        and (INPUT_DIR / "test_3_R1.fastq.gz").exists()
+        args.input_fastq == str(INPUT_DIR / "fixture_1.fastq")
+        and (INPUT_DIR / "fixture_10_R1.fastq.gz").exists()
     ):
         return 0 if run_assay_suite() else 1
     return 0 if run_single_file_benchmark(input_path) else 1

@@ -9,7 +9,7 @@ fi
 corpus=$1
 fixture=tests/data/compat/1.5.0/dna_se_fastq.sp
 mkdir -p "$corpus"/{fastq,tar,metadata,blocks,archive,seed}
-cp tests/data/test_1.fastq tests/data/test_1.fasta "$corpus/fastq/"
+cp tests/data/fixture_4.fastq tests/data/fixture_2.fasta "$corpus/fastq/"
 cp "$fixture" "$corpus/tar/"
 cp "$fixture" tests/data/compat/1.5.0/dna_se_fasta.sp \
 	tests/data/compat/1.5.0/dna_pe_fastq.sp "$corpus/archive/"
@@ -29,7 +29,7 @@ tar -cf "$corpus/archive/bundle.tar" -C "$corpus/seed" bundle.meta reads.sp
 
 tar -xOf "$fixture" id_1.0 >"$corpus/blocks/id"
 python3 -c 'import pathlib, sys; lines = pathlib.Path(sys.argv[1]).read_text().splitlines(); sys.stdout.buffer.write(bytes(map(len, lines[1::4])))' \
-	tests/data/test_1.fastq >"$corpus/blocks/quality"
+	tests/data/fixture_4.fastq >"$corpus/blocks/quality"
 tar -xOf "$fixture" quality_1.0 >>"$corpus/blocks/quality"
 printf 'read-id\0' >"$corpus/blocks/packed-id"
 printf '\001\000\144\000\000\000' >"$corpus/blocks/fasta-layout"

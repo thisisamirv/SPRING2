@@ -1,0 +1,87 @@
+# Test data manifest
+
+These are small sequencing fixtures for tests and benchmarks. Record counts are
+per file; multi-lane files with the same fixture number are aligned by read ID.
+R1, R2 and R3 denote read files, while I1 and I2 denote index files.
+
+## Fixtures
+
+- **`fixture_1.fastq`**
+  - **Reads:** 29,170 variable-length reads (127–962 bases).
+  - **Assay:** Unknown; original source is not documented.
+  - **Tests:** Long-read compression round trips and performance regression.
+
+Fixtures 2–9 contain 100 records each from paired DNA whole-genome reads;
+their headers identify [SRR554369](https://www.ebi.ac.uk/ena/browser/view/SRR554369),
+a *Pseudomonas* sequencing run. The two-line FASTA-style files contain the
+corresponding FASTQ headers and sequences without quality lines. Their legacy
+headers start with `@`, **not** the `>` used in standard FASTA.
+
+- **`fixture_2.fasta`**
+  - **Reads:** 100, read 1.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Single-end and paired-end FASTA-style round trips.
+- **`fixture_3.fasta.gz`**
+  - **Reads:** 100, read 1; gzip-compressed `fixture_2.fasta`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Gzipped paired-end FASTA-style input.
+- **`fixture_4.fastq`**
+  - **Reads:** 100, read 1.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Single-end and paired-end round trips, CLI and workflow behavior.
+- **`fixture_5.fastq.gz`**
+  - **Reads:** 100, read 1; gzip-compressed `fixture_4.fastq`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** DNA assay detection and gzipped FASTQ input.
+- **`fixture_6.fasta`**
+  - **Reads:** 100, read 2 paired with `fixture_2.fasta`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Paired-end FASTA-style round trips.
+- **`fixture_7.fasta.gz`**
+  - **Reads:** 100, read 2; gzip-compressed `fixture_6.fasta`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Gzipped paired-end FASTA-style input.
+- **`fixture_8.fastq`**
+  - **Reads:** 100, read 2 paired with `fixture_4.fastq`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Paired-end FASTQ round trips and CLI behavior.
+- **`fixture_9.fastq.gz`**
+  - **Reads:** 100, read 2; gzip-compressed `fixture_8.fastq`.
+  - **Assay:** DNA whole-genome sequencing.
+  - **Tests:** Gzipped paired-end FASTQ input.
+
+- **`fixture_10_R1.fastq.gz`, `fixture_10_R2.fastq.gz`**
+  - **Reads:** 10,000 paired reads per file.
+  - **Assay:** Bisulfite sequencing; original source is not documented.
+  - **Tests:** Bisulfite assay detection, short-read compression and assay
+    benchmarks.
+
+- **`fixture_11_R1.fastq.gz`, `fixture_11_R2.fastq.gz`, `fixture_11_R3.fastq.gz`,
+  `fixture_11_I1.fastq.gz`**
+  - **Reads:** 20,000 per file.
+  - **Assay:** Single-cell ATAC sequencing; original source is not documented.
+  - **Tests:** Single-cell ATAC assay detection and multi-lane assay benchmarks.
+
+- **`fixture_12_R1.fastq.gz`, `fixture_12_R2.fastq.gz`, `fixture_12_I1.fastq.gz`,
+  `fixture_12_I2.fastq.gz`**
+  - **Reads:** 50,000 per file.
+  - **Assay:** Single-cell RNA sequencing; original source is not documented.
+  - **Tests:** Single-cell RNA assay detection and multi-lane assay benchmarks.
+
+- **`fixture_13_R1.fastq.gz`, `fixture_13_R2.fastq.gz`**
+  - **Reads:** 20,000 paired reads per file.
+  - **Assay:** Single-cell bisulfite sequencing; headers identify
+    [SRR16559779](https://www.ebi.ac.uk/ena/browser/view/SRR16559779), a human
+    K562 single-cell whole-genome bisulfite sequencing run.
+  - **Tests:** Single-cell bisulfite assay benchmarks and archive compatibility.
+
+- **`fixture_14_R1.fastq.gz`, `fixture_14_R2.fastq.gz`**
+  - **Reads:** The first 50,000 paired reads per file, untrimmed and 125 bases
+    long.
+  - **Assay:** Single-cell bisulfite sequencing from mouse run
+    [SRR2876096](https://www.ebi.ac.uk/ena/browser/view/SRR2876096).
+  - **Tests:** Investigating bisulfite assay detection on this dataset. Current
+    automatic detection classifies it as DNA with low default confidence.
+
+Frozen archive compatibility fixtures are documented separately in
+[`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).

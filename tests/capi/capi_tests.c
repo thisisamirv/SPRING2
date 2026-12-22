@@ -149,7 +149,7 @@ static void test_argument_and_file_errors(const char *data_dir) {
   spring2_record record;
   char *json = (char *)&sentinel;
   char *missing = join_path(data_dir, "compat/does_not_exist.sp");
-  char *not_an_archive = join_path(data_dir, "test_1.fastq");
+  char *not_an_archive = join_path(data_dir, "fixture_4.fastq");
   char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
 
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
@@ -195,7 +195,7 @@ static void test_argument_and_file_errors(const char *data_dir) {
 
 static void test_single_end_stream(const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
-  char *source_path = join_path(data_dir, "test_1.fastq");
+  char *source_path = join_path(data_dir, "fixture_4.fastq");
   size_t source_size = 0;
   char *source = read_file(source_path, &source_size);
   spring2_reader *reader = NULL;
@@ -250,8 +250,8 @@ cleanup:
 
 static void test_paired_stream(const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.5.0/dna_pe_fastq.sp");
-  char *path1 = join_path(data_dir, "test_1.fastq");
-  char *path2 = join_path(data_dir, "test_2.fastq");
+  char *path1 = join_path(data_dir, "fixture_4.fastq");
+  char *path2 = join_path(data_dir, "fixture_8.fastq");
   size_t size1 = 0;
   size_t size2 = 0;
   char *source1 = read_file(path1, &size1);
@@ -333,7 +333,7 @@ static int drain_lane(const char *archive, int lane, int expect_paired) {
 }
 
 static void test_grouped_lanes(const char *data_dir) {
-  /* test_4: R1/R2 plus R3 and I1 (sc-atac). */
+  /* fixture_11: R1/R2 plus R3 and I1 (sc-atac). */
   char *archive = join_path(data_dir, "compat/1.5.0/sc_atac.sp");
   const int reads = drain_lane(archive, SPRING2_LANE_READS, 1);
   const int read3 = drain_lane(archive, SPRING2_LANE_READ3, 0);

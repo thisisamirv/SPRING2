@@ -40,28 +40,28 @@ SPRING2_CASES = (
     {
         "suffix": "dna_se_fastq",
         "assay": "dna",
-        "lanes": {"R1": "test_1.fastq"},
+        "lanes": {"R1": "fixture_4.fastq"},
         "gzip": False,
         "checks": "decompress,preview,audit,reader",
     },
     {
         "suffix": "dna_pe_fastq",
         "assay": "dna",
-        "lanes": {"R1": "test_1.fastq", "R2": "test_2.fastq"},
+        "lanes": {"R1": "fixture_4.fastq", "R2": "fixture_8.fastq"},
         "gzip": False,
         "checks": "decompress,preview,audit",
     },
     {
         "suffix": "dna_se_fasta",
         "assay": "dna",
-        "lanes": {"R1": "test_1.fasta"},
+        "lanes": {"R1": "fixture_2.fasta"},
         "gzip": False,
         "checks": "decompress,preview,audit",
     },
     {
         "suffix": "bisulfite_pe_fastq",
         "assay": "bisulfite",
-        "lanes": {"R1": "test_3_R1.fastq.gz", "R2": "test_3_R2.fastq.gz"},
+        "lanes": {"R1": "fixture_10_R1.fastq.gz", "R2": "fixture_10_R2.fastq.gz"},
         "gzip": True,
         "checks": "decompress,preview,audit,reader",
     },
@@ -69,10 +69,10 @@ SPRING2_CASES = (
         "suffix": "sc_atac",
         "assay": "sc-atac",
         "lanes": {
-            "R1": "test_4_R1.fastq.gz",
-            "R2": "test_4_R2.fastq.gz",
-            "R3": "test_4_R3.fastq.gz",
-            "I1": "test_4_I1.fastq.gz",
+            "R1": "fixture_11_R1.fastq.gz",
+            "R2": "fixture_11_R2.fastq.gz",
+            "R3": "fixture_11_R3.fastq.gz",
+            "I1": "fixture_11_I1.fastq.gz",
         },
         "gzip": True,
         "checks": "decompress,preview,audit",
@@ -81,10 +81,10 @@ SPRING2_CASES = (
         "suffix": "sc_rna",
         "assay": "sc-rna",
         "lanes": {
-            "R1": "test_5_R1.fastq.gz",
-            "R2": "test_5_R2.fastq.gz",
-            "I1": "test_5_I1.fastq.gz",
-            "I2": "test_5_I2.fastq.gz",
+            "R1": "fixture_12_R1.fastq.gz",
+            "R2": "fixture_12_R2.fastq.gz",
+            "I1": "fixture_12_I1.fastq.gz",
+            "I2": "fixture_12_I2.fastq.gz",
         },
         "gzip": True,
         "checks": "decompress,preview,audit",
@@ -92,7 +92,7 @@ SPRING2_CASES = (
     {
         "suffix": "sc_bisulfite_pe_fastq",
         "assay": "sc-bisulfite",
-        "lanes": {"R1": "test_6_R1.fastq.gz", "R2": "test_6_R2.fastq.gz"},
+        "lanes": {"R1": "fixture_13_R1.fastq.gz", "R2": "fixture_13_R2.fastq.gz"},
         "gzip": True,
         "checks": "decompress,preview,audit",
     },
@@ -103,15 +103,15 @@ SPRING2_CASES = (
 LEGACY_ROWS = (
     (
         "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t"
-        "legacy spring\ttest_1.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n"
+        "legacy spring\tfixture_4.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n"
     ),
     (
         "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t"
-        "legacy spring\ttest_1.fasta\t\t\t\t\t0\tdecompress,preview\t\n"
+        "legacy spring\tfixture_2.fasta\t\t\t\t\t0\tdecompress,preview\t\n"
     ),
     (
         "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t"
-        "legacy spring\ttest_3_R1.fastq.gz\ttest_3_R2.fastq.gz\t\t\t\t1\t"
+        "legacy spring\tfixture_10_R1.fastq.gz\tfixture_10_R2.fastq.gz\t\t\t\t1\t"
         "decompress,reader\t\n"
     ),
 )

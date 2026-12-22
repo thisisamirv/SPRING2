@@ -385,6 +385,51 @@ TEST_CASE("Small clear bisulfite library is not forced to dna") {
   std::filesystem::remove(test_fq);
 }
 
+TEST_CASE("Mixed-strand bisulfite survives adapter contamination") {
+  const std::string r1 = "test_mixed_bisulfite_R1.fq";
+  const std::string r2 = "test_mixed_bisulfite_R2.fq";
+  const std::string i1 = "test_mixed_bisulfite_I1.fq";
+  std::ofstream out_r1(r1);
+  std::ofstream out_r2(r2);
+  std::ofstream out_i1(i1);
+  const std::string c_depleted = "GTTAGTTAGTTAGTTAGTTAGTTAGTTAGTTAGTTAGTTA";
+  const std::string g_depleted = "CAATCAATCAATCAATCAATCAATCAATCAATCAATCAAT";
+  const std::string adapter =
+      "AGATCGGAAGAGCACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT";
+  for (int i = 0; i < 200; ++i) {
+    const std::string seq1 = (i % 2 == 0 ? c_depleted : g_depleted) + adapter;
+    const std::string seq2 = (i % 2 == 0 ? g_depleted : c_depleted) + adapter;
+    out_r1 << "@read" << i << '\n'
+           << seq1 << "\n+\n"
+           << std::string(seq1.size(), 'I') << '\n';
+    out_r2 << "@read" << i << '\n'
+           << seq2 << "\n+\n"
+           << std::string(seq2.size(), 'I') << '\n';
+  }
+  out_i1 << "@index\nACGT\n+\nIIII\n";
+  out_r1.close();
+  out_r2.close();
+  out_i1.close();
+
+  AssayDetector detector;
+  const auto result = detector.detect(r1, r2, "", "", "");
+  CHECK(result.assay == "bisulfite");
+  CHECK(result.confidence.find("mixed-strand") != std::string::npos);
+  CHECK(result.depleted_base_by_stream.at(0) == 'N');
+  CHECK(result.depleted_base_by_stream.at(1) == 'N');
+  compression_params cp{};
+  apply_bisulfite_auto_config(cp, result);
+  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+
+  const auto grouped = detector.detect(r1, r2, "", i1, "");
+  CHECK(grouped.assay == "sc-bisulfite");
+  CHECK(grouped.confidence.find("explicit lanes") != std::string::npos);
+
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r2);
+  std::filesystem::remove(i1);
+}
+
 TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
   AssayDetector detector;
   const std::string test_r1 = "test_sc_bisulfite_R1.fq";
@@ -445,9 +490,9 @@ TEST_CASE("Testing AssayDetector with Real Data") {
   INFO("Missing assay reference FASTA: " << ref_path);
   REQUIRE(std::filesystem::exists(ref_path));
 
-  SUBCASE("Detect Bisulfite (test_3)") {
-    const std::string r1 = data_dir + "test_3_R1.fastq.gz";
-    const std::string r2 = data_dir + "test_3_R2.fastq.gz";
+  SUBCASE("Detect Bisulfite (fixture_10)") {
+    const std::string r1 = data_dir + "fixture_10_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_10_R2.fastq.gz";
     INFO("Missing bisulfite fixtures under " << data_dir);
     REQUIRE(std::filesystem::exists(r1));
     REQUIRE(std::filesystem::exists(r2));
@@ -457,11 +502,11 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.confidence.find("-depletion") != std::string::npos);
   }
 
-  SUBCASE("Detect sc-ATAC (test_4)") {
-    const std::string r1 = data_dir + "test_4_R1.fastq.gz";
-    const std::string r2 = data_dir + "test_4_R2.fastq.gz";
-    const std::string r3 = data_dir + "test_4_R3.fastq.gz";
-    const std::string i1 = data_dir + "test_4_I1.fastq.gz";
+  SUBCASE("Detect sc-ATAC (fixture_11)") {
+    const std::string r1 = data_dir + "fixture_11_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_11_R2.fastq.gz";
+    const std::string r3 = data_dir + "fixture_11_R3.fastq.gz";
+    const std::string i1 = data_dir + "fixture_11_I1.fastq.gz";
     INFO("Missing sc-ATAC fixtures under " << data_dir);
     REQUIRE(std::filesystem::exists(r1));
     REQUIRE(std::filesystem::exists(r2));
@@ -473,11 +518,11 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.confidence.find("Tn5 adapters") != std::string::npos);
   }
 
-  SUBCASE("Detect sc-RNA (test_5)") {
-    const std::string r1 = data_dir + "test_5_R1.fastq.gz";
-    const std::string r2 = data_dir + "test_5_R2.fastq.gz";
-    const std::string i1 = data_dir + "test_5_I1.fastq.gz";
-    const std::string i2 = data_dir + "test_5_I2.fastq.gz";
+  SUBCASE("Detect sc-RNA (fixture_12)") {
+    const std::string r1 = data_dir + "fixture_12_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_12_R2.fastq.gz";
+    const std::string i1 = data_dir + "fixture_12_I1.fastq.gz";
+    const std::string i2 = data_dir + "fixture_12_I2.fastq.gz";
     INFO("Missing sc-RNA fixtures under " << data_dir);
     REQUIRE(std::filesystem::exists(r1));
     REQUIRE(std::filesystem::exists(r2));
@@ -489,8 +534,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
   }
 
-  SUBCASE("Detect DNA (test_1)") {
-    const std::string r1 = data_dir + "test_1.fastq.gz";
+  SUBCASE("Detect DNA (fixture_5)") {
+    const std::string r1 = data_dir + "fixture_5.fastq.gz";
     INFO("Missing DNA fixture: " << r1);
     REQUIRE(std::filesystem::exists(r1));
     const AssayDetector::DetectionResult res =

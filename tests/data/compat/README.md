@@ -30,13 +30,13 @@ Current SPRING2 cases:
 
 | Archive | Assay | Inputs |
 | --- | --- | --- |
-| `dna_se_fastq.sp` | dna | `test_1.fastq` |
-| `dna_pe_fastq.sp` | dna | `test_1.fastq` + `test_2.fastq` |
-| `dna_se_fasta.sp` | dna | `test_1.fasta` |
-| `bisulfite_pe_fastq.sp` | bisulfite | `test_3_R*.fastq.gz` |
-| `sc_atac.sp` | sc-atac | `test_4` R1/R2/R3/I1 |
-| `sc_rna.sp` | sc-rna | `test_5` R1/R2/I1/I2 |
-| `sc_bisulfite_pe_fastq.sp` | sc-bisulfite | `test_6_R*.fastq.gz` |
+| `dna_se_fastq.sp` | dna | `fixture_4.fastq` |
+| `dna_pe_fastq.sp` | dna | `fixture_4.fastq` + `fixture_8.fastq` |
+| `dna_se_fasta.sp` | dna | `fixture_2.fasta` |
+| `bisulfite_pe_fastq.sp` | bisulfite | `fixture_10_R*.fastq.gz` |
+| `sc_atac.sp` | sc-atac | `fixture_11` R1/R2/R3/I1 |
+| `sc_rna.sp` | sc-rna | `fixture_12` R1/R2/I1/I2 |
+| `sc_bisulfite_pe_fastq.sp` | sc-bisulfite | `fixture_13_R*.fastq.gz` |
 
 ## Rules
 
