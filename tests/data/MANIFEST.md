@@ -84,5 +84,12 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     detectable single-cell markers, so chemistry alone does not establish a
     single-cell assay.
 
+- **`fixture_15.fastq.gz`**
+  - **Reads:** The first 50,000 single-end reads, 36 bases long.
+  - **Assay:** Reduced-representation bisulfite sequencing (RRBS) of human
+    SK-N-SH cells, from ENCODE file
+    [ENCFF000MNC](https://www.encodeproject.org/files/ENCFF000MNC/).
+  - **Tests:** Single-end RRBS assay detection.
+
 Frozen archive compatibility fixtures are documented separately in
 [`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).
