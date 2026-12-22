@@ -98,5 +98,12 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     [ENCFF312AWH](https://www.encodeproject.org/files/ENCFF312AWH/).
   - **Tests:** Single-file RNA assay detection and gzipped FASTQ input.
 
+- **`fixture_17.fastq.gz`**
+  - **Reads:** The first 250,000 read-1 records from a paired-end run, 28 bases
+    each; the mate file is not included.
+  - **Assay:** Single-nucleus RNA sequencing of human heart tissue, from ENCODE
+    file [ENCFF672ONG](https://www.encodeproject.org/files/ENCFF672ONG/).
+  - **Tests:** Single-file snRNA-seq input and assay detection.
+
 Frozen archive compatibility fixtures are documented separately in
 [`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).
