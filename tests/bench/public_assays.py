@@ -268,6 +268,8 @@ def run_dataset(
                 str(threads),
                 "-q",
                 "lossless",
+                "-v",
+                "info",
             ]
             if mode == "dna":
                 command.extend(["--assay", "dna"])
@@ -287,6 +289,8 @@ def run_dataset(
                     *(str(path) for path in restored),
                     "-t",
                     str(threads),
+                    "-v",
+                    "info",
                 ],
                 log_path=logs / f"{dataset.assay}.{mode}.decompress.log",
             )

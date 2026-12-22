@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import codecs
 import ctypes
 import gzip
 import hashlib
@@ -499,11 +500,15 @@ def _drain_process_output(
 ) -> None:
     """Copy subprocess stdout, splitting on both newline and carriage return."""
 
+    decoder = codecs.getincrementaldecoder(stream.encoding)(errors=stream.errors)
     pending = ""
+    previous_cr = False
     while True:
-        chunk = stream.read(4096)
-        if not chunk:
-            break
+        raw = stream.buffer.read1(4096)
+        chunk = decoder.decode(raw, final=not raw)
+        if previous_cr and chunk:
+            chunk = chunk.removeprefix("\n")
+            previous_cr = False
         pending += chunk
         while pending:
             index_cr = pending.find("\r")
@@ -512,16 +517,12 @@ def _drain_process_output(
                 break
             if index_lf >= 0 and (index_cr < 0 or index_lf < index_cr):
                 line, pending = pending[:index_lf], pending[index_lf + 1 :]
-                _emit_captured_line(
-                    line,
-                    echo=echo,
-                    log_handle=log_handle,
-                    output_lines=output_lines,
-                    lock=lock,
-                )
-                continue
-            line, pending = pending[:index_cr], pending[index_cr + 1 :]
-            pending = pending.removeprefix("\n")
+            else:
+                line, pending = pending[:index_cr], pending[index_cr + 1 :]
+                if pending:
+                    pending = pending.removeprefix("\n")
+                else:
+                    previous_cr = True
             _emit_captured_line(
                 line,
                 echo=echo,
@@ -529,6 +530,8 @@ def _drain_process_output(
                 output_lines=output_lines,
                 lock=lock,
             )
+        if not raw:
+            break
     if pending:
         _emit_captured_line(
             pending,
@@ -563,8 +566,6 @@ def run_logged_process(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        # Unbuffered binary pipes are unavailable in text mode; chunked reads
-        # below still surface flushed child output (progress uses std::flush).
         bufsize=1,
     )
 
@@ -609,6 +610,8 @@ def run_logged_process(
                 pass
         process.wait()
         thread.join()
+        if process.stdout is not None:
+            process.stdout.close()
         if log_handle is not None:
             log_handle.close()
     elapsed = time.perf_counter() - start
