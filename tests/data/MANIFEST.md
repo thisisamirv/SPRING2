@@ -85,7 +85,7 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     single-cell assay.
 
 - **`fixture_15.fastq.gz`**
-  - **Reads:** The first 50,000 single-end reads, 36 bases long.
+  - **Reads:** The first 250,000 single-end reads, 36 characters each.
   - **Assay:** Reduced-representation bisulfite sequencing (RRBS) of human
     SK-N-SH cells, from ENCODE file
     [ENCFF000MNC](https://www.encodeproject.org/files/ENCFF000MNC/).
