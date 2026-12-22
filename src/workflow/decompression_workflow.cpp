@@ -7,6 +7,7 @@
 #include "bundle_manifest.h"
 #include "common/test_failure_injection.h"
 #include "fs_utils.h"
+#include "grouped_lane_recovery.h"
 #include "integrity_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -586,8 +587,10 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
     }
     return member_it->second;
   };
+  compression_params reads_params{};
+  bool attempt_lane_recovery = false;
   if (manifest.has_index || manifest.has_r3) {
-    const auto reads_params =
+    reads_params =
         peek_grouped_member_params(require_member(manifest.read_archive_name));
     const auto version =
         build_archive_decompression_plan(reads_params).archive_version;
@@ -607,6 +610,9 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
              .encoding.preserve_order;
     if (legacy_grouped_version && (!reads_params.encoding.preserve_order ||
                                    unordered_read3 || unordered_index)) {
+      attempt_lane_recovery =
+          manifest.has_index ||
+          (manifest.has_r3 && manifest.read3_alias_source.empty());
       Logger::log_error(
           "WARNING: This grouped archive may contain independently reordered "
           "lanes; "
@@ -702,6 +708,46 @@ void decompress_grouped_bundle(const std::vector<std::string> &input_paths,
     decompress_standard_from_memory(require_member(manifest.index_archive_name),
                                     manifest.index_archive_name, index_outputs,
                                     num_thr, unzip_flag);
+  }
+
+  if (attempt_lane_recovery) {
+    grouped_recovery_lane reads{};
+    reads.paths = {staged_outputs.at(0), staged_outputs.at(1)};
+    reads.params = reads_params;
+    reads.paired = true;
+    std::vector<grouped_recovery_lane> lanes;
+    size_t lane_output = 2;
+    if (manifest.has_r3) {
+      if (manifest.read3_alias_source.empty()) {
+        grouped_recovery_lane lane{};
+        lane.paths.at(0) = staged_outputs.at(lane_output);
+        lane.params = peek_grouped_member_params(
+            require_member(manifest.read3_archive_name));
+        lanes.push_back(std::move(lane));
+      }
+      ++lane_output;
+    }
+    if (manifest.has_index) {
+      grouped_recovery_lane lane{};
+      lane.paths.at(0) = staged_outputs.at(lane_output++);
+      lane.paired = manifest.has_i2;
+      if (manifest.has_i2) {
+        lane.paths.at(1) = staged_outputs.at(lane_output);
+      }
+      lane.params = peek_grouped_member_params(
+          require_member(manifest.index_archive_name));
+      lanes.push_back(std::move(lane));
+    }
+    const auto recovery_dir =
+        std::filesystem::path(staged_outputs.at(0)).parent_path() / "alignment";
+    const std::string failure =
+        recover_grouped_lane_order(reads, lanes, recovery_dir, unzip_flag);
+    if (!failure.empty()) {
+      Logger::log_error("WARNING: Grouped lanes could not be realigned: " +
+                        failure + ". Restoring them in their archived order.");
+    } else {
+      Logger::log_error("Grouped lane alignment restored using read IDs.");
+    }
   }
 
   grouped_staged.commit();

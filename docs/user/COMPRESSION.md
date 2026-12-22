@@ -66,9 +66,18 @@ Grouped archives preserve all provided lanes together and restore them with a si
 Grouped compression rejects `--strip o` because independently reordered groups
 can lose cross-lane alignment. Older grouped archives created with `--strip o`
 may restore read, read-3, and index groups in different orders. Decompression
-warns for such archives created by SPRING2 1.4.0 or earlier. The absence of a
-warning does not establish that a 1.5.0 archive created before a shared-ordering
-fix has aligned lanes.
+warns for such archives created by SPRING2 1.4.0 or earlier. For these
+archives, command-line decompression attempts to align the groups to R1 using
+unique preserved read IDs. It recognizes `/1`–`/4` and Illumina mate fields,
+keeps paired lanes together, and uses temporary disk space. This does not
+restore the original sequencing order; temporary disk use may exceed the
+uncompressed output size. If IDs are missing, duplicated, or unmatched, or
+records cannot be safely reordered without changing their formatting, it warns
+and restores the lanes without realignment.
+
+The streaming API does not perform this recovery. The absence of a warning does
+not establish that a 1.5.0 archive created before a shared-ordering fix has
+aligned lanes.
 
 When `--R3` points at the same file as `--R1` or `--R2`, SPRING2 stores R3 as an alias of that mate (no extra payload) and records the mate's digests in `bundle.meta` so audit/decompress can reject a flipped alias label.
 

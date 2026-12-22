@@ -1,4 +1,5 @@
 // Merged archive / compat / grouped integration tests.
+#include "common/bgzf.h"
 #include "common/bundle_manifest.h"
 #include "common/fs_utils.h"
 #include "common/io_utils.h"
@@ -8,6 +9,7 @@
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include "workflow/archive_preview.h"
+#include "workflow/grouped_lane_recovery.h"
 #include "workflow/workflow_api.h"
 #include <algorithm>
 #include <array>
@@ -335,6 +337,9 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
                q(reads) + " -t 1 -y dna" + strip);
     run_spring(spring_exe() + " -c --R1 " + q(i1) + " -o " + q(index) +
                " -t 1 -y dna" + strip);
+    const std::string index_original = dir + "/index-original.fastq";
+    run_spring(spring_exe() + " -d -i " + q(index) + " -o " +
+               q(index_original) + " -t 1");
     for (const auto &[version, legacy] : std::array{
              std::pair{"1.3.0", true}, std::pair{"1.4.0-rc.1", true},
              std::pair{"1.4.0", true}, std::pair{"1.4.1", false},
@@ -374,9 +379,380 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
                 "restored records may not align across") != std::string::npos;
         CHECK_MESSAGE(warned == (unordered && legacy), version, " ",
                       read_file_binary(log));
+        if (unordered && !legacy && !alias_only) {
+          check_bytes_equal(read_file_binary(dir + "/out3.fastq"),
+                            read_file_binary(index_original),
+                            "newer index lane order");
+        }
       }
     }
   }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
+  const std::string dir = "legacy_grouped_recovery_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  const std::string i1 = dir + "/i1.fastq";
+  const std::string i2 = dir + "/i2.fastq";
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = i1,
+      .i2_path = i2,
+      .num_records = 5000,
+  });
+  const std::string reads = dir + "/reads.sp";
+  const std::string read3 = dir + "/read3.sp";
+  const std::string index = dir + "/index.sp";
+  const std::string grouped = dir + "/grouped.sp";
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+             q(reads) + " -t 1 -y dna --strip o");
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
+             " -t 1 -y dna --strip o");
+  run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
+             q(index) + " -t 1 -y dna --strip o");
+  const auto legacy_bytes = [&](const std::string &path) {
+    auto members = spring::read_all_files_from_tar_memory(path);
+    std::istringstream input(members.at("cp.bin"), std::ios::binary);
+    spring::compression_params cp{};
+    spring::read_compression_params(input, cp);
+    cp.read_info.compressor_version = "1.4.0";
+    std::ostringstream output(std::ios::binary);
+    spring::write_compression_params(output, cp);
+    members.at("cp.bin") = output.str();
+    members.erase("integrity.meta");
+    return spring::create_tar_archive_from_sources_bytes(
+        memory_tar_sources(members));
+  };
+  spring::bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.has_r3 = true;
+  manifest.read3_archive_name = "read3.sp";
+  manifest.has_index = true;
+  manifest.index_archive_name = "index.sp";
+  manifest.has_i2 = true;
+  manifest.r1_name = "r1.fastq";
+  manifest.r2_name = "r2.fastq";
+  manifest.r3_name = "r3.fastq";
+  manifest.i1_name = "i1.fastq";
+  manifest.i2_name = "i2.fastq";
+  const auto create_bundle = [&]() {
+    spring::create_tar_archive_from_sources(
+        grouped,
+        memory_tar_sources({
+            {"reads.sp", legacy_bytes(reads)},
+            {"read3.sp", legacy_bytes(read3)},
+            {"index.sp", legacy_bytes(index)},
+            {"bundle.meta", spring::serialize_bundle_manifest(manifest)},
+        }));
+  };
+  create_bundle();
+  const auto records = [](const std::string &content) {
+    std::istringstream input(content);
+    std::vector<std::pair<std::string, std::string>> result;
+    std::string id;
+    std::string sequence;
+    std::string plus;
+    std::string quality;
+    while (std::getline(input, id)) {
+      REQUIRE(static_cast<bool>(std::getline(input, sequence)));
+      REQUIRE(static_cast<bool>(std::getline(input, plus)));
+      REQUIRE(static_cast<bool>(std::getline(input, quality)));
+      const auto space = id.find(' ');
+      result.emplace_back(id.substr(0, space),
+                          id + "\n" + sequence + "\n" + plus + "\n" + quality);
+    }
+    return result;
+  };
+  const std::array<std::string, 5> originals{r1, r2, r1, i1, i2};
+  for (const bool gzip : {false, true}) {
+    std::array<std::string, 5> outputs;
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      outputs.at(i) =
+          dir + "/out" + std::to_string(i) + (gzip ? ".fastq.gz" : ".fastq");
+    }
+    const std::string log = dir + "/recovery.log";
+    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
+    for (const auto &output : outputs) {
+      cmd += " " + q(output);
+    }
+    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
+    CHECK(read_file_binary(log).find("Grouped lane alignment restored") !=
+          std::string::npos);
+    std::vector<std::string> ordered_keys;
+    for (size_t lane = 0; lane < outputs.size(); ++lane) {
+      const auto decoded =
+          records(gzip ? read_gzip_file_binary(outputs.at(lane))
+                       : read_file_binary(outputs.at(lane)));
+      const auto original = records(read_file_binary(originals.at(lane)));
+      std::unordered_map<std::string, std::string> expected;
+      for (const auto &[key, value] : original) {
+        REQUIRE(expected.emplace(key, value).second);
+      }
+      REQUIRE(decoded.size() == original.size());
+      for (size_t i = 0; i < decoded.size(); ++i) {
+        const auto &[key, value] = decoded.at(i);
+        REQUIRE(expected.contains(key));
+        CHECK(expected.at(key) == value);
+        if (lane == 0) {
+          ordered_keys.push_back(key);
+        } else {
+          CHECK(ordered_keys.at(i) == key);
+        }
+      }
+    }
+  }
+  const auto check_fallback = [&](const std::string &reason) {
+    create_bundle();
+    const std::string log = dir + "/fallback.log";
+    const std::array<std::string, 5> outputs{
+        dir + "/fallback1.fastq", dir + "/fallback2.fastq",
+        dir + "/fallback3.fastq", dir + "/fallbacki1.fastq",
+        dir + "/fallbacki2.fastq"};
+    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
+    for (const auto &output : outputs) {
+      cmd += " " + q(output);
+    }
+    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
+    CHECK(read_file_binary(log).find(reason) != std::string::npos);
+    CHECK(read_file_binary(log).find("Grouped lane alignment restored") ==
+          std::string::npos);
+    const std::string standalone3 = dir + "/standalone3.fastq";
+    const std::string standalone1 = dir + "/standalone1.fastq";
+    const std::string standalone2 = dir + "/standalone2.fastq";
+    run_spring(spring_exe() + " -d -i " + q(read3) + " -o " + q(standalone3) +
+               " -t 1");
+    run_spring(spring_exe() + " -d -i " + q(index) + " -o " + q(standalone1) +
+               " " + q(standalone2) + " -t 1");
+    check_bytes_equal(read_file_binary(outputs.at(2)),
+                      read_file_binary(standalone3), "unaligned R3");
+    check_bytes_equal(read_file_binary(outputs.at(3)),
+                      read_file_binary(standalone1), "unaligned I1");
+    check_bytes_equal(read_file_binary(outputs.at(4)),
+                      read_file_binary(standalone2), "unaligned I2");
+  };
+  {
+    auto duplicate = records(read_file_binary(r1));
+    const std::string first_header =
+        duplicate.at(0).second.substr(0, duplicate.at(0).second.find('\n'));
+    duplicate.at(1).second.replace(0, duplicate.at(1).second.find('\n'),
+                                   first_header);
+    std::ofstream out(dir + "/duplicate.fastq", std::ios::binary);
+    REQUIRE(out.is_open());
+    for (const auto &[key, value] : duplicate) {
+      (void)key;
+      out << value << "\n";
+    }
+    REQUIRE(static_cast<bool>(out));
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(dir + "/duplicate.fastq") + " -o " +
+             q(read3) + " -t 1 -y dna --strip o");
+  check_fallback("duplicate read IDs");
+  {
+    auto mismatch = records(read_file_binary(i1));
+    mismatch.at(0).second.replace(0, mismatch.at(0).second.find('\n'),
+                                  "@unmatched");
+    std::ofstream out(dir + "/mismatch.fastq", std::ios::binary);
+    REQUIRE(out.is_open());
+    for (const auto &[key, value] : mismatch) {
+      (void)key;
+      out << value << "\n";
+    }
+    REQUIRE(static_cast<bool>(out));
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
+             " -t 1 -y dna --strip o");
+  run_spring(spring_exe() + " -c --R1 " + q(dir + "/mismatch.fastq") +
+             " --R2 " + q(i2) + " -o " + q(index) + " -t 1 -y dna --strip o");
+  check_fallback("read IDs differ");
+  run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
+             q(index) + " -t 1 -y dna --strip io");
+  check_fallback("read IDs were stripped");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Grouped recovery partitions large ID indexes on disk") {
+  const std::string dir = "grouped_recovery_partition_test_tmp";
+  fs::create_directories(dir);
+  const std::string primary = dir + "/primary.fastq";
+  const std::string lane_path = dir + "/lane.fastq";
+  constexpr int record_count = 2150;
+  const std::string prefix(16000, 'A');
+  {
+    std::ofstream first(primary, std::ios::binary);
+    std::ofstream second(lane_path, std::ios::binary);
+    REQUIRE(first.is_open());
+    REQUIRE(second.is_open());
+    for (int i = 0; i < record_count; ++i) {
+      first << "@" << prefix << i << "\nACGT\n+\nIIII\n";
+      second << "@" << prefix << (record_count - i - 1) << "\nACGT\n+\nIIII\n";
+    }
+    REQUIRE(static_cast<bool>(first));
+    REQUIRE(static_cast<bool>(second));
+  }
+  spring::grouped_recovery_lane reads{};
+  reads.paths.at(0) = primary;
+  spring::grouped_recovery_lane lane{};
+  lane.paths.at(0) = lane_path;
+  CHECK(spring::recover_grouped_lane_order(reads, {lane},
+                                           fs::path(dir) / "scratch", false)
+            .empty());
+  check_bytes_equal(read_file_binary(lane_path), read_file_binary(primary),
+                    "partitioned lane recovery");
+  CHECK_FALSE(fs::exists(fs::path(dir) / "scratch"));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Grouped recovery preserves BGZF FASTA layout") {
+  const std::string dir = "grouped_recovery_bgzf_test_tmp";
+  fs::create_directories(dir);
+  const std::string primary = dir + "/primary.fasta.gz";
+  const std::string lane_path = dir + "/lane.fasta.gz";
+  const std::string reference =
+      ">read1/1 1:N:0:X\r\nAC\r\nGT\r\n>read2/1 1:N:0:X\r\nTG\r\n";
+  const std::string reverse =
+      ">read2/3 3:N:0:X\r\nTT\r\n\r\n>read1/3 3:N:0:X\r\nAA\r\nCC\r\n";
+  const std::string expected =
+      ">read1/3 3:N:0:X\r\nAA\r\nCC\r\n>read2/3 3:N:0:X\r\nTT\r\n\r\n";
+  const auto write_bgzf = [](const std::string &path, const std::string &data) {
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.is_open());
+    for (const auto &block : spring::bgzf_compress_buffer(data)) {
+      out.write(block.data(), static_cast<std::streamsize>(block.size()));
+    }
+    out << spring::bgzf_eof_block();
+    REQUIRE(static_cast<bool>(out));
+  };
+  write_bgzf(primary, reference);
+  write_bgzf(lane_path, reverse);
+  spring::grouped_recovery_lane reads{};
+  reads.paths.at(0) = primary;
+  reads.params.encoding.fasta_mode = true;
+  spring::grouped_recovery_lane lane{};
+  lane.paths.at(0) = lane_path;
+  lane.params.encoding.fasta_mode = true;
+  lane.params.gzip.streams[0].is_bgzf = true;
+  CHECK(spring::recover_grouped_lane_order(reads, {lane},
+                                           fs::path(dir) / "scratch", false)
+            .empty());
+  check_bytes_equal(read_gzip_file_binary(lane_path), expected,
+                    "BGZF FASTA lane recovery");
+  const std::string compressed = read_file_binary(lane_path);
+  REQUIRE(compressed.size() >= 18);
+  CHECK(compressed.at(12) == 'B');
+  CHECK(compressed.at(13) == 'C');
+  CHECK(compressed.ends_with(spring::bgzf_eof_block()));
+  CHECK_FALSE(fs::exists(fs::path(dir) / "scratch"));
+  {
+    std::ofstream out_primary(primary, std::ios::binary);
+    std::ofstream out_lane(lane_path, std::ios::binary);
+    out_primary << reference;
+    out_lane << reverse;
+    REQUIRE(static_cast<bool>(out_primary));
+    REQUIRE(static_cast<bool>(out_lane));
+  }
+  CHECK(spring::recover_grouped_lane_order(reads, {lane},
+                                           fs::path(dir) / "scratch", true)
+            .empty());
+  check_bytes_equal(read_file_binary(lane_path), expected,
+                    "uncompressed FASTA lane recovery");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Grouped recovery rejects ambiguous normalized primary IDs") {
+  const std::string dir = "grouped_recovery_duplicate_test_tmp";
+  fs::create_directories(dir);
+  const std::string primary = dir + "/primary.fastq";
+  const std::string lane_path = dir + "/lane.fastq";
+  {
+    std::ofstream out(primary, std::ios::binary);
+    out << "@read/1 1:N:0:X\nA\n+\nI\n"
+           "@read/2 2:N:0:X\nC\n+\nI\n";
+    REQUIRE(static_cast<bool>(out));
+  }
+  const std::string original =
+      "@read/3 3:N:0:X\nG\n+\nI\n@other/3 3:N:0:X\nT\n+\nI\n";
+  {
+    std::ofstream out(lane_path, std::ios::binary);
+    out << original;
+    REQUIRE(static_cast<bool>(out));
+  }
+  spring::grouped_recovery_lane reads{};
+  reads.paths.at(0) = primary;
+  spring::grouped_recovery_lane lane{};
+  lane.paths.at(0) = lane_path;
+  CHECK(spring::recover_grouped_lane_order(reads, {lane},
+                                           fs::path(dir) / "scratch", false)
+            .find("duplicate read IDs in the primary lane") !=
+        std::string::npos);
+  CHECK(read_file_binary(lane_path) == original);
+  CHECK_FALSE(fs::exists(fs::path(dir) / "scratch"));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Grouped recovery verifies paired IDs before realignment") {
+  const std::string dir = "grouped_recovery_pairs_test_tmp";
+  fs::create_directories(dir);
+  const std::array<std::string, 4> paths{dir + "/r1.fastq", dir + "/r2.fastq",
+                                         dir + "/i1.fastq", dir + "/i2.fastq"};
+  const auto write_record = [](const std::string &path, const std::string &id) {
+    std::ofstream out(path, std::ios::binary);
+    out << "@" << id << "\nA\n+\nI\n";
+    REQUIRE(static_cast<bool>(out));
+  };
+  write_record(paths.at(0), "read/1");
+  write_record(paths.at(1), "different/2");
+  write_record(paths.at(2), "read/3");
+  write_record(paths.at(3), "read/4");
+  spring::grouped_recovery_lane reads{};
+  reads.paths = {paths.at(0), paths.at(1)};
+  reads.paired = true;
+  spring::grouped_recovery_lane lane{};
+  lane.paths = {paths.at(2), paths.at(3)};
+  lane.paired = true;
+  const auto scratch = fs::path(dir) / "scratch";
+  CHECK(spring::recover_grouped_lane_order(reads, {lane}, scratch, false)
+            .find("read IDs differ between primary mates") !=
+        std::string::npos);
+  CHECK(read_file_binary(paths.at(2)) == "@read/3\nA\n+\nI\n");
+  write_record(paths.at(1), "read/2");
+  write_record(paths.at(3), "different/4");
+  CHECK(spring::recover_grouped_lane_order(reads, {lane}, scratch, false)
+            .find("read IDs differ between paired grouped lanes") !=
+        std::string::npos);
+  CHECK(read_file_binary(paths.at(2)) == "@read/3\nA\n+\nI\n");
+  CHECK(read_file_binary(paths.at(3)) == "@different/4\nA\n+\nI\n");
+  CHECK_FALSE(fs::exists(scratch));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Grouped recovery preserves records without a final newline") {
+  const std::string dir = "grouped_recovery_newline_test_tmp";
+  fs::create_directories(dir);
+  const std::string primary = dir + "/primary.fastq";
+  const std::string lane_path = dir + "/lane.fastq";
+  const std::string original = "@second\nC\n+\nI\n@first\nA\n+\nI";
+  {
+    std::ofstream out_primary(primary, std::ios::binary);
+    std::ofstream out_lane(lane_path, std::ios::binary);
+    out_primary << "@first\nA\n+\nI\n@second\nC\n+\nI\n";
+    out_lane << original;
+    REQUIRE(static_cast<bool>(out_primary));
+    REQUIRE(static_cast<bool>(out_lane));
+  }
+  spring::grouped_recovery_lane reads{};
+  reads.paths.at(0) = primary;
+  spring::grouped_recovery_lane lane{};
+  lane.paths.at(0) = lane_path;
+  CHECK(spring::recover_grouped_lane_order(reads, {lane},
+                                           fs::path(dir) / "scratch", false)
+            .find("no terminating newline") != std::string::npos);
+  CHECK(read_file_binary(lane_path) == original);
+  CHECK_FALSE(fs::exists(fs::path(dir) / "scratch"));
   fs::remove_all(dir);
 }
 

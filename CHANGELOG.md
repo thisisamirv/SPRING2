@@ -55,6 +55,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 ### Fixed
 
 - Reject order-stripped grouped compression to prevent cross-lane misalignment, and warn when restoring order-stripped grouped archives created by SPRING2 1.4.0 or earlier.
+- Realign legacy order-stripped grouped CLI outputs using unique preserved read IDs and bounded-memory disk-backed matching; warn and leave lanes unaligned when IDs cannot be matched.
 - Apply lossy quality binning to extracted sc-RNA barcode qualities.
 - Bound legacy libbsc LZP tables, input reads, and decoded output; reject malformed stored blocks, block tables, index trailers, and truncated QLFC streams. Reject oversized gzip buffers and truncated members during size probing.
 - Reserve unique temporary directories for external pthash builds, divide the memory budget among concurrent builders, and report temporary write and close failures.
