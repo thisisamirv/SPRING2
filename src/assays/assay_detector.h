@@ -131,7 +131,8 @@ public:
                               const std::string &i1_path,
                               const std::string &i2_path, bool paired_end,
                               bool fasta_input,
-                              bool adaptive_sampling = true)
+                              bool adaptive_sampling = true,
+                              bool window_fallback = true)
       -> StartupAnalysisResult;
 
 private:
@@ -160,17 +161,20 @@ private:
   [[nodiscard]] auto sample_fastq_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end, bool adaptive_sampling,
-                                        AssayDetectionStats &stats,
+                                        bool window_fallback,
+                                        std::vector<AssayDetectionStats> &stats,
                                         StartupAnalysisResult &result) -> bool;
 
   [[nodiscard]] auto sample_fasta_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end, bool adaptive_sampling,
-                                        AssayDetectionStats &stats,
+                                        bool window_fallback,
+                                        std::vector<AssayDetectionStats> &stats,
                                         StartupAnalysisResult &result) -> bool;
 
   void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
-                         AssayDetectionStats &stats,
+                         bool window_fallback,
+                         std::vector<AssayDetectionStats> &stats,
                          StartupAnalysisResult &result);
 
   std::unordered_map<uint64_t, BlockID> kmer_index_;

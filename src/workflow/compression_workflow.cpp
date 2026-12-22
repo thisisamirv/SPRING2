@@ -33,7 +33,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -818,17 +817,18 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   const bool preserve_id = !no_ids_flag;
   const bool preserve_quality = !no_quality_flag && !fasta_input;
 
-  SPRING_LOG_INFO("Analyzing startup fragments for input properties and assay...");
+  SPRING_LOG_INFO(
+      "Analyzing startup fragments for input properties and assay...");
   AssayDetector detector;
-  const bool adaptive_assay_sampling =
-      assay_type == "auto" || assay_type == "bisulfite" ||
-      assay_type == "sc-bisulfite";
+  const bool adaptive_assay_sampling = assay_type == "auto" ||
+                                       assay_type == "bisulfite" ||
+                                       assay_type == "sc-bisulfite";
   const AssayDetector::StartupAnalysisResult startup_sample =
       detector.analyze_startup_sample(
           prepared_inputs.input_path_1,
           io_config.paired_end ? prepared_inputs.input_path_2 : "", r3_path,
           std::string(i1_path), i2_path, io_config.paired_end, fasta_input,
-          adaptive_assay_sampling);
+          adaptive_assay_sampling, assay_type == "auto");
 
   input_detection_summary detected_input = startup_sample.input_summary;
   if (detected_input.requires_long_mode()) {

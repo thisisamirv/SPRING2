@@ -142,7 +142,7 @@ TEST_CASE("Adaptive FASTQ sampling extends for sparse reads") {
   CHECK(adaptive.assay_result.assay == "bisulfite");
 
   const auto fixed = detector.analyze_startup_sample(test_fq, "", "", "", "",
-                                                      false, false, false);
+                                                     false, false, false);
   CHECK(fixed.input_summary.sampled_fragments == 10000);
   CHECK(fixed.assay_result.assay == "dna");
   std::filesystem::remove(test_fq);
@@ -219,7 +219,103 @@ TEST_CASE("Adaptive sampling stops at 250,000 sparse fragments") {
   const auto result =
       detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
   CHECK(result.input_summary.sampled_fragments == 250000);
+  CHECK(result.assay_result.assay == "dna");
   std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Window fallback considers competing specialty assays") {
+  const std::string test_fq = "test_window_assays.fq";
+  const std::string balanced = "ACGT" + std::string(36, 'N');
+  const std::string converted = "GTTT" + std::string(36, 'N');
+  const std::string rna = std::string(17, 'N') + "CG" + std::string(21, 'A');
+  int bisulfite_windows = 1;
+  bool include_rna = false;
+  std::string expected = "bisulfite";
+  SUBCASE("One positive window") {}
+  SUBCASE("Conflicting windows tie") {
+    include_rna = true;
+    expected = "dna";
+  }
+  SUBCASE("A plurality wins") {
+    bisulfite_windows = 2;
+    include_rna = true;
+  }
+
+  std::ofstream out(test_fq, std::ios::binary);
+  for (int i = 0; i < bisulfite_windows; ++i) {
+    write_sampling_fastq_records(out, converted, 25000);
+  }
+  if (include_rna) {
+    write_sampling_fastq_records(out, rna, 500);
+    write_sampling_fastq_records(out, balanced, 24500);
+  }
+  for (int i = bisulfite_windows + (include_rna ? 1 : 0); i < 10; ++i) {
+    write_sampling_fastq_records(out, balanced, 25000);
+  }
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 250000);
+  CHECK(result.assay_result.assay == expected);
+  if (expected == "bisulfite") {
+    CHECK(result.assay_result.confidence.find("low (25,000-fragment window") ==
+          0);
+    CHECK(result.assay_result.c_ratio > 0.15);
+    CHECK(result.assay_result.depleted_base_by_stream.at(0) == 'N');
+    compression_params cp{};
+    apply_bisulfite_auto_config(cp, result.assay_result);
+    CHECK_FALSE(cp.encoding.bisulfite_ternary);
+  } else {
+    CHECK(result.assay_result.confidence.find("conflicting") !=
+          std::string::npos);
+  }
+
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Window fallback includes grouped R3 chemistry") {
+  const std::string r1 = "test_window_grouped_R1.fq";
+  const std::string r3 = "test_window_grouped_R3.fq";
+  const std::string balanced = "ACGT" + std::string(36, 'N');
+  const std::string rna = std::string(17, 'N') + "CG" + std::string(21, 'A');
+  std::ofstream out1(r1, std::ios::binary);
+  std::ofstream out3(r3, std::ios::binary);
+  write_sampling_fastq_records(out1, balanced, 250000);
+  write_sampling_fastq_records(out3, balanced, 25000);
+  write_sampling_fastq_records(out3, rna, 500);
+  write_sampling_fastq_records(out3, balanced, 224500);
+  out1.close();
+  out3.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(r1, "", r3, "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 250000);
+  CHECK(result.assay_result.assay == "sc-rna");
+  CHECK(result.assay_result.confidence.find("rna=1") != std::string::npos);
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r3);
+}
+
+TEST_CASE("Window fallback works on FASTA") {
+  const std::string test_fa = "test_window_assays.fa";
+  const std::string balanced = "ACGT" + std::string(36, 'N');
+  const std::string converted = "GTTT" + std::string(36, 'N');
+  std::ofstream out(test_fa, std::ios::binary);
+  for (int i = 0; i < 250000; ++i) {
+    out << ">sample\n" << (i < 25000 ? converted : balanced) << '\n';
+  }
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fa, "", "", "", "", false, true);
+  CHECK(result.input_summary.sampled_fragments == 250000);
+  CHECK(result.assay_result.assay == "bisulfite");
+  CHECK(result.assay_result.confidence.find("bisulfite=1") != std::string::npos);
+  std::filesystem::remove(test_fa);
 }
 
 TEST_CASE("No reads parsed") {
@@ -681,7 +777,13 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     const auto res =
         detector.analyze_startup_sample(r1, "", "", "", "", false, false);
     CHECK(res.input_summary.sampled_fragments == 250000);
-    CHECK(res.assay_result.assay == "dna");
+    CHECK(res.assay_result.assay == "bisulfite");
+    CHECK(res.assay_result.confidence.find("bisulfite=1") != std::string::npos);
+    CHECK(res.assay_result.depleted_base_by_stream.at(0) == 'N');
+
+    const auto pooled = detector.analyze_startup_sample(
+        r1, "", "", "", "", false, false, true, false);
+    CHECK(pooled.assay_result.assay == "dna");
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {

@@ -101,6 +101,8 @@ The reference was indexed using samtools faidx for efficient random access (`ref
 
 This reference supports alignment sketches for assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection. Sampling normally stops after 10,000 fragments. For automatic detection, it can extend to 250,000 fragments when fewer than 10,000 have usable sequence: at least 20 A/C/G/T bases in either mate, or at least half the bases for reads shorter than 40 bases. Other characters are not removed from the reads.
 
+When automatic sampling reaches 250,000 fragments without a pooled specialty assay match, the detector also scores ten 25,000-fragment windows. Inconclusive windows cast no vote; a unique plurality selects an assay with low confidence, while a tie retains the DNA fallback. Single-cell layout and encoding decisions use the pooled sample.
+
 ## Versioning
 
 - Genome: hg38 (GRCh38)

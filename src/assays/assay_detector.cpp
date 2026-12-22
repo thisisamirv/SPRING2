@@ -44,6 +44,45 @@ constexpr std::size_t kReferenceKmerStep = 5;
 constexpr std::size_t kReadKmerStep = 10;
 constexpr std::uint64_t kDefaultSampleFragments = 10000;
 constexpr std::uint64_t kMaxSampleFragments = 250000;
+constexpr std::uint64_t kAssayWindowFragments = 25000;
+
+auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
+    -> AssayDetectionStats {
+  AssayDetectionStats merged;
+  constexpr std::array counters{
+      &AssayDetectionStats::total_reads,
+      &AssayDetectionStats::r1_C, &AssayDetectionStats::r1_T,
+      &AssayDetectionStats::r1_G, &AssayDetectionStats::r1_A,
+      &AssayDetectionStats::r2_C, &AssayDetectionStats::r2_T,
+      &AssayDetectionStats::r2_G, &AssayDetectionStats::r2_A,
+      &AssayDetectionStats::bisulfite_cg_pairs,
+      &AssayDetectionStats::bisulfite_gc_pairs,
+      &AssayDetectionStats::atac_adapters_r1,
+      &AssayDetectionStats::atac_adapters_r2,
+      &AssayDetectionStats::atac_adapters_r3,
+      &AssayDetectionStats::poly_a_tails_r1,
+      &AssayDetectionStats::poly_a_tails_r2,
+      &AssayDetectionStats::poly_a_tails_r3,
+      &AssayDetectionStats::rna_hits, &AssayDetectionStats::atac_hits,
+      &AssayDetectionStats::intron_hits,
+      &AssayDetectionStats::total_sampled_kmers,
+      &AssayDetectionStats::headers_with_cb_tag,
+      &AssayDetectionStats::headers_with_umi_tag};
+  constexpr std::array lengths{
+      &AssayDetectionStats::r1_lengths, &AssayDetectionStats::r2_lengths,
+      &AssayDetectionStats::r3_lengths};
+  for (const auto &window : windows) {
+    for (const auto member : counters) {
+      merged.*member += window.*member;
+    }
+    for (const auto member : lengths) {
+      auto &target = merged.*member;
+      const auto &source = window.*member;
+      target.insert(target.end(), source.begin(), source.end());
+    }
+  }
+  return merged;
+}
 
 auto has_usable_sample_bases(std::string_view seq) -> bool {
   if (seq.empty()) {
@@ -557,7 +596,8 @@ auto AssayDetector::record_startup_sequence(AssayDetectionStats &stats,
 auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
                                        const std::string &read2_path,
                                        bool paired_end, bool adaptive_sampling,
-                                       AssayDetectionStats &stats,
+                                       bool window_fallback,
+                                       std::vector<AssayDetectionStats> &windows,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
       std::make_tuple(std::cref(read1_path), std::cref(read2_path));
@@ -588,6 +628,11 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
                            "Invalid FASTQ while sampling startup reads.")) {
       break;
     }
+    if (window_fallback && sampled > 0 &&
+        sampled % kAssayWindowFragments == 0) {
+      windows.emplace_back();
+    }
+    AssayDetectionStats &stats = windows.back();
     record_startup_sequence(stats, result.input_summary, header_1, seq_1,
                             kSampleLaneR1);
 
@@ -622,7 +667,8 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
 auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
                                        const std::string &read2_path,
                                        bool paired_end, bool adaptive_sampling,
-                                       AssayDetectionStats &stats,
+                                       bool window_fallback,
+                                       std::vector<AssayDetectionStats> &windows,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
       std::make_tuple(std::cref(read1_path), std::cref(read2_path));
@@ -654,6 +700,11 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
                            result.input_summary.use_crlf_by_stream.at(0))) {
       break;
     }
+    if (window_fallback && sampled > 0 &&
+        sampled % kAssayWindowFragments == 0) {
+      windows.emplace_back();
+    }
+    AssayDetectionStats &stats = windows.back();
     record_startup_sequence(stats, result.input_summary, header_1, seq_1,
                             kSampleLaneR1);
 
@@ -686,7 +737,8 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
 
 auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
                                       bool fasta_input,
-                                      AssayDetectionStats &stats,
+                                      bool window_fallback,
+                                      std::vector<AssayDetectionStats> &windows,
                                       StartupAnalysisResult &result) -> void {
   // Multiome R3 carries genomic chemistry (e.g. ATAC adapters) that R1/R2 may
   // lack; sample it for assay signals. I1/I2 stay layout-only (barcodes).
@@ -709,7 +761,9 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
               "Invalid FASTQ while sampling grouped R3 reads.")) {
         break;
       }
-      record_startup_sequence(stats, result.input_summary, header, seq,
+      const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;
+      record_startup_sequence(windows.at(static_cast<std::size_t>(index)),
+                              result.input_summary, header, seq,
                               kSampleLaneR3);
     }
     return;
@@ -722,7 +776,9 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
     if (!read_fasta_record(r3_stream, pending_header, header, seq, r3_crlf)) {
       break;
     }
-    record_startup_sequence(stats, result.input_summary, header, seq,
+    const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;
+    record_startup_sequence(windows.at(static_cast<std::size_t>(index)),
+                            result.input_summary, header, seq,
                             kSampleLaneR3);
   }
 }
@@ -731,7 +787,7 @@ auto AssayDetector::analyze_startup_sample(
     const std::string &r1_path, const std::string &r2_path,
     const std::string &r3_path, const std::string &i1_path,
     const std::string &i2_path, const bool paired_end, const bool fasta_input,
-    const bool adaptive_sampling)
+    const bool adaptive_sampling, const bool window_fallback)
     -> AssayDetector::StartupAnalysisResult {
   const auto lane_paths = std::make_tuple(
       std::cref(r1_path), std::cref(r2_path), std::cref(r3_path),
@@ -749,19 +805,63 @@ auto AssayDetector::analyze_startup_sample(
   load_reference();
 
   StartupAnalysisResult result;
-  AssayDetectionStats stats;
+  const bool collect_windows = adaptive_sampling && window_fallback;
+  std::vector<AssayDetectionStats> windows(1);
   const bool parsed = fasta_input
                           ? sample_fasta_mates(read1_path, read2_path,
                                                paired_end, adaptive_sampling,
-                                               stats, result)
+                                               collect_windows, windows, result)
                           : sample_fastq_mates(read1_path, read2_path,
                                                paired_end, adaptive_sampling,
-                                               stats, result);
+                                               collect_windows, windows, result);
   if (!parsed) {
     return result;
   }
-  sample_grouped_r3(read3_path, fasta_input, stats, result);
+  sample_grouped_r3(read3_path, fasta_input, collect_windows, windows, result);
+  AssayDetectionStats stats = windows.size() == 1
+                                  ? std::move(windows.front())
+                                  : merge_sample_stats(windows);
   result.assay_result = evaluate_stages(stats, explicit_sc);
+  if (!collect_windows ||
+      result.input_summary.sampled_fragments != kMaxSampleFragments ||
+      result.assay_result.assay != "dna") {
+    return result;
+  }
+
+  constexpr std::array<std::string_view, 3> assays{"bisulfite", "atac", "rna"};
+  std::array<std::size_t, assays.size()> votes{};
+  for (const auto &window : windows) {
+    const auto window_result = evaluate_stages(window, false);
+    std::string_view assay = window_result.assay;
+    if (assay.starts_with("sc-")) {
+      assay.remove_prefix(3);
+    }
+    for (std::size_t i = 0; i < assays.size(); ++i) {
+      if (assay == assays.at(i)) {
+        ++votes.at(i);
+      }
+    }
+  }
+
+  const auto best = std::max_element(votes.begin(), votes.end());
+  if (*best == 0) {
+    return result;
+  }
+  const std::string vote_summary =
+      "25,000-fragment window votes: bisulfite=" + std::to_string(votes.at(0)) +
+      ", atac=" + std::to_string(votes.at(1)) +
+      ", rna=" + std::to_string(votes.at(2));
+  if (std::count(votes.begin(), votes.end(), *best) != 1) {
+    result.assay_result.confidence =
+        "low (conflicting " + vote_summary + "; default)";
+    return result;
+  }
+  const auto winner = static_cast<std::size_t>(best - votes.begin());
+  const bool single_cell =
+      detect_single_cell_layout(stats, explicit_sc).is_single_cell;
+  result.assay_result.assay =
+      (single_cell ? "sc-" : "") + std::string(assays.at(winner));
+  result.assay_result.confidence = "low (" + vote_summary + ")";
   return result;
 }
 
