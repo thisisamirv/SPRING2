@@ -26,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <zlib.h>
@@ -81,6 +82,15 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
   };
   for (const auto &window : windows) {
     merged.rna_junction_transcripts |= window.rna_junction_transcripts;
+    for (std::size_t lane = 0;
+         lane < merged.rna_junction_transcripts_by_lane.size(); ++lane) {
+      merged.rna_junction_transcripts_by_lane.at(lane) |=
+          window.rna_junction_transcripts_by_lane.at(lane);
+    }
+    merged.r1_barcode_observations.insert(
+        merged.r1_barcode_observations.end(),
+        window.r1_barcode_observations.begin(),
+        window.r1_barcode_observations.end());
     for (const auto member : counters) {
       merged.*member += window.*member;
     }
@@ -138,6 +148,40 @@ auto encode_kmer(const std::string &seq, std::size_t start) -> std::uint64_t {
     code = (code << 2U) | base_value;
   }
   return code;
+}
+
+auto note_barcode_observation(AssayDetectionStats &stats,
+                              const std::string &seq) -> void {
+  constexpr std::size_t kPrefixLength = 16;
+  constexpr std::size_t kMinReadLength = 26;
+  constexpr std::size_t kMaxReadLength = 32;
+  if (seq.size() < kMinReadLength || seq.size() > kMaxReadLength) {
+    return;
+  }
+  const auto prefix = encode_kmer<kPrefixLength>(seq, 0);
+  if (prefix == std::numeric_limits<std::uint64_t>::max()) {
+    return;
+  }
+  std::uint64_t suffix = 1;
+  for (std::size_t i = kPrefixLength; i < seq.size(); ++i) {
+    suffix <<= 2U;
+    switch (dna_ascii_upper(seq.at(i))) {
+    case 'A':
+      break;
+    case 'C':
+      suffix |= 1U;
+      break;
+    case 'G':
+      suffix |= 2U;
+      break;
+    case 'T':
+      suffix |= 3U;
+      break;
+    default:
+      return;
+    }
+  }
+  stats.r1_barcode_observations.emplace_back(prefix, suffix);
 }
 
 template <std::size_t KmerLength>
@@ -364,6 +408,59 @@ auto read_fasta_record(std::istream &stream, std::string &pending_header,
   return true;
 }
 
+auto has_barcode_like_r1(const AssayDetectionStats &stats) -> bool {
+  constexpr std::size_t kMinObservations = 1000;
+  constexpr std::size_t kMinDistinctPrefixes = 100;
+  constexpr std::size_t kMinDiversePrefixes = 50;
+  constexpr double kMinEligibleFraction = 0.8;
+  constexpr double kMinDiverseReadFraction = 0.25;
+  const auto &observations = stats.r1_barcode_observations;
+  const std::size_t sampled =
+      std::min(stats.r1_lengths.size(),
+               static_cast<std::size_t>(kDefaultSampleFragments));
+  if (observations.size() < kMinObservations || sampled == 0 ||
+      static_cast<double>(observations.size()) / static_cast<double>(sampled) <
+          kMinEligibleFraction) {
+    return false;
+  }
+
+  struct PrefixGroup {
+    std::uint64_t first_suffix;
+    std::size_t reads;
+    bool diverse;
+  };
+  std::unordered_map<std::uint64_t, PrefixGroup> groups;
+  for (const auto &[prefix, suffix] : observations) {
+    const auto [it, inserted] =
+        groups.try_emplace(prefix, PrefixGroup{
+                                       .first_suffix = suffix,
+                                       .reads = 1,
+                                       .diverse = false,
+                                   });
+    if (!inserted) {
+      ++it->second.reads;
+      it->second.diverse =
+          it->second.diverse || it->second.first_suffix != suffix;
+    }
+  }
+  if (groups.size() < kMinDistinctPrefixes) {
+    return false;
+  }
+  std::size_t diverse_groups = 0;
+  std::size_t diverse_reads = 0;
+  for (const auto &entry : groups) {
+    const auto &group = entry.second;
+    if (group.diverse) {
+      ++diverse_groups;
+      diverse_reads += group.reads;
+    }
+  }
+  return diverse_groups >= kMinDiversePrefixes &&
+         static_cast<double>(diverse_reads) /
+                 static_cast<double>(observations.size()) >=
+             kMinDiverseReadFraction;
+}
+
 auto mark_unparsed(AssayDetector::StartupAnalysisResult &result) -> void {
   result.assay_result.assay = "dna";
   result.assay_result.confidence = "low (no reads parsed)";
@@ -432,6 +529,12 @@ auto detect_single_cell_layout(const AssayDetectionStats &stats,
     result.is_single_cell = true;
     result.indicator_count++;
     result.evidence.emplace_back("UMI tags");
+  }
+
+  if (has_barcode_like_r1(stats)) {
+    result.is_single_cell = true;
+    result.indicator_count++;
+    result.evidence.emplace_back("barcode-like R1 prefixes");
   }
 
   if (!stats.r1_lengths.empty() && !stats.r2_lengths.empty()) {
@@ -633,6 +736,7 @@ auto AssayDetector::note_kmer_hits(AssayDetectionStats &stats,
     return;
   }
   stats.rna_junction_transcripts |= matched_transcripts;
+  stats.rna_junction_transcripts_by_lane.at(lane) |= matched_transcripts;
   if (lane == kSampleLaneR1) {
     ++stats.rna_junction_reads_r1;
   } else if (lane == kSampleLaneR2) {
@@ -681,6 +785,9 @@ auto AssayDetector::record_startup_sequence(AssayDetectionStats &stats,
 
   if (lane == kSampleLaneR1) {
     stats.r1_lengths.push_back(static_cast<int>(sequence.length()));
+    if (summary.sampled_fragments < kDefaultSampleFragments) {
+      note_barcode_observation(stats, sequence);
+    }
   } else if (lane == kSampleLaneR2) {
     stats.r2_lengths.push_back(static_cast<int>(sequence.length()));
   } else {
@@ -1040,7 +1147,12 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
   } else {
     base_assay = "rna";
     constexpr double kHighRnaScore = 60.0;
+    const bool weak_only = rna.evidence.size() == 1 &&
+                           rna.evidence.front() == kWeakCombinedRnaEvidence;
     confidence_level = (rna_score >= kHighRnaScore) ? "high" : "medium";
+    if (weak_only) {
+      confidence_level = "low";
+    }
     evidence = rna.evidence;
   }
 
@@ -1071,6 +1183,12 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
       }
       confidence_detail += sc_layout.evidence.at(index);
     }
+  }
+
+  if (base_assay == "dna" &&
+      std::ranges::find(sc_layout.evidence, "barcode-like R1 prefixes") !=
+          sc_layout.evidence.end()) {
+    confidence_detail += "; sc layout candidate: barcode-like R1 prefixes";
   }
 
   res.confidence = confidence_level + " (" + confidence_detail + ")";

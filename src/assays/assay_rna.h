@@ -8,8 +8,12 @@
 #include "params.h"
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace spring {
+
+inline constexpr std::string_view kWeakCombinedRnaEvidence =
+    "weak poly-A/T tails and splice junctions";
 
 [[nodiscard]] auto
 should_enable_rna_tail_stripping(const compression_params &cp) -> bool;

@@ -414,6 +414,74 @@ TEST_CASE("Junction scoring requires enough reads and multiple transcripts") {
   CHECK(score_rna_assay(stats, false, false).score == 0.0);
 }
 
+TEST_CASE("Weak RNA signals require corroboration in the same lane") {
+  AssayDetectionStats stats;
+  stats.r1_lengths.assign(250000, 28);
+  stats.r2_lengths.assign(250000, 90);
+  stats.rna_junction_reads_r2 = 25;
+  stats.rna_junction_transcripts = 3;
+  stats.rna_junction_transcripts_by_lane.at(1) = 3;
+  stats.poly_a_tails_r2 = 750;
+
+  SUBCASE("combined support scores RNA") {
+    const auto score = score_rna_assay(stats, false, false);
+    CHECK(score.score > 0.0);
+    REQUIRE(score.evidence.size() == 1);
+    CHECK(score.evidence.front() == spring::kWeakCombinedRnaEvidence);
+    return;
+  }
+  SUBCASE("too few junction reads") { stats.rna_junction_reads_r2 = 24; }
+  SUBCASE("too few tails") { stats.poly_a_tails_r2 = 749; }
+  SUBCASE("only one transcript") {
+    stats.rna_junction_transcripts_by_lane.at(1) = 1;
+  }
+  SUBCASE("tails are on a different lane") {
+    stats.poly_a_tails_r1 = stats.poly_a_tails_r2;
+    stats.poly_a_tails_r2 = 0;
+  }
+  SUBCASE("transcript diversity is on a different lane") {
+    stats.rna_junction_transcripts_by_lane.at(0) = 2;
+    stats.rna_junction_transcripts_by_lane.at(1) = 1;
+  }
+  SUBCASE("bisulfite suppression applies") {
+    CHECK(score_rna_assay(stats, false, true).score == 0.0);
+    return;
+  }
+  CHECK(score_rna_assay(stats, false, false).score == 0.0);
+}
+
+TEST_CASE("Barcode layout needs diverse suffixes across many prefixes") {
+  AssayDetectionStats stats;
+  stats.total_reads = 1000;
+  stats.r1_lengths.assign(1000, 28);
+  for (std::uint64_t i = 0; i < 1000; ++i) {
+    stats.r1_barcode_observations.emplace_back(i % 200, i / 200);
+  }
+  SUBCASE("diverse prefixes and suffixes") {
+    CHECK(spring::detect_single_cell_layout(stats, false).is_single_cell);
+    return;
+  }
+  SUBCASE("identical suffixes are PCR duplicates") {
+    for (auto &observation : stats.r1_barcode_observations) {
+      observation.second = 0;
+    }
+  }
+  SUBCASE("too few distinct prefixes") {
+    for (auto &observation : stats.r1_barcode_observations) {
+      observation.first %= 5;
+    }
+  }
+  SUBCASE("no repeated prefixes") {
+    for (std::size_t i = 0; i < stats.r1_barcode_observations.size(); ++i) {
+      stats.r1_barcode_observations.at(i).first = i;
+    }
+  }
+  SUBCASE("eligible reads are a small minority of the sample") {
+    stats.r1_lengths.assign(10000, 28);
+  }
+  CHECK_FALSE(spring::detect_single_cell_layout(stats, false).is_single_cell);
+}
+
 TEST_CASE("detect() sniffs FASTA and classifies poly-A tails") {
   AssayDetector detector;
   const std::string test_fa = "test_rna_detect.fa";
@@ -892,6 +960,39 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.assay_result.confidence.starts_with("medium"));
     CHECK(res.assay_result.confidence.find("genome-screened splice junctions") !=
           std::string::npos);
+  }
+
+  SUBCASE("Detect paired single-nucleus RNA (fixture_17)") {
+    const std::string r1 = data_dir + "fixture_17_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_17_R2.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    REQUIRE(std::filesystem::exists(r2));
+    const auto res =
+        detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
+    CHECK(res.input_summary.sampled_fragments == 250000);
+    CHECK(res.assay_result.assay == "sc-rna");
+    CHECK(res.assay_result.confidence.starts_with("low"));
+    CHECK(res.assay_result.confidence.find(spring::kWeakCombinedRnaEvidence) !=
+          std::string::npos);
+    CHECK(res.assay_result.confidence.find("barcode-like R1 prefixes") !=
+          std::string::npos);
+    compression_params cp{};
+    cp.read_info.assay = res.assay_result.assay;
+    cp.read_info.assay_confidence = res.assay_result.confidence;
+    cp.encoding.cb_len = 16;
+    cp.encoding.cb_len_was_explicit = true;
+    cp.encoding.preserve_order = true;
+    CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
+    cp.encoding.preserve_order = false;
+    CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+  }
+
+  SUBCASE("Barcode layout alone does not determine the assay (fixture_17)") {
+    const std::string r1 = data_dir + "fixture_17_R1.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    const auto res = detector.detect(r1, "", "", "", "");
+    CHECK(res.assay == "dna");
+    CHECK(res.confidence.find("barcode-like R1 prefixes") != std::string::npos);
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {

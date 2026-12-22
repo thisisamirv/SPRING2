@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace spring {
@@ -46,6 +47,8 @@ struct AssayDetectionStats {
   uint64_t rna_junction_reads_r2 = 0;
   uint64_t rna_junction_reads_r3 = 0;
   uint64_t rna_junction_transcripts = 0;
+  std::array<uint64_t, 3> rna_junction_transcripts_by_lane{};
+  std::vector<std::pair<uint64_t, uint64_t>> r1_barcode_observations;
   uint64_t headers_with_cb_tag = 0;
   uint64_t headers_with_umi_tag = 0;
 };

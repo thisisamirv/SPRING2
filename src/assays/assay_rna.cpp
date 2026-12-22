@@ -8,6 +8,7 @@
 #include "params.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +37,12 @@ constexpr double kExonModerateScore = 30.0;
 constexpr std::uint64_t kMinJunctionReads = 10;
 constexpr double kMinJunctionReadFraction = 0.001;
 constexpr double kJunctionScore = 40.0;
+constexpr std::size_t kMinWeakRnaLaneSamples = 25000;
+constexpr std::uint64_t kMinWeakJunctionReads = 25;
+constexpr std::uint64_t kMinWeakTailReads = 50;
+constexpr double kMinWeakJunctionFraction = 0.0001;
+constexpr double kMinWeakTailFraction = 0.003;
+constexpr double kWeakCombinedRnaScore = 25.0;
 constexpr std::uint32_t kMaxPackedTailRun = 32767U;
 
 } // namespace
@@ -100,12 +107,60 @@ auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
            static_cast<double>(reads) / static_cast<double>(lengths.size()) >=
                kMinJunctionReadFraction;
   };
-  if ((lane_has_junction_support(stats.rna_junction_reads_r1, stats.r1_lengths) ||
+  const bool strong_junctions =
+      (lane_has_junction_support(stats.rna_junction_reads_r1, stats.r1_lengths) ||
        lane_has_junction_support(stats.rna_junction_reads_r2, stats.r2_lengths) ||
        lane_has_junction_support(stats.rna_junction_reads_r3, stats.r3_lengths)) &&
-      std::popcount(stats.rna_junction_transcripts) >= 2) {
+      std::popcount(stats.rna_junction_transcripts) >= 2;
+  if (strong_junctions) {
     result.score += kJunctionScore;
     result.evidence.emplace_back("genome-screened splice junctions");
+  } else if (!suppress_poly_a_signal &&
+             result.score < kMinimumSpecialtyAssayScore) {
+    struct LaneEvidence {
+      std::uint64_t junction_reads;
+      std::uint64_t tail_reads;
+      std::uint64_t transcripts;
+      std::size_t sampled_reads;
+    };
+    const std::array lanes{
+        LaneEvidence{
+            .junction_reads = stats.rna_junction_reads_r1,
+            .tail_reads = stats.poly_a_tails_r1,
+            .transcripts = stats.rna_junction_transcripts_by_lane.at(0),
+            .sampled_reads = stats.r1_lengths.size(),
+        },
+        LaneEvidence{
+            .junction_reads = stats.rna_junction_reads_r2,
+            .tail_reads = stats.poly_a_tails_r2,
+            .transcripts = stats.rna_junction_transcripts_by_lane.at(1),
+            .sampled_reads = stats.r2_lengths.size(),
+        },
+        LaneEvidence{
+            .junction_reads = stats.rna_junction_reads_r3,
+            .tail_reads = stats.poly_a_tails_r3,
+            .transcripts = stats.rna_junction_transcripts_by_lane.at(2),
+            .sampled_reads = stats.r3_lengths.size(),
+        },
+    };
+    const bool combined =
+        std::ranges::any_of(lanes, [](const LaneEvidence &lane) {
+          if (lane.sampled_reads < kMinWeakRnaLaneSamples ||
+              lane.junction_reads < kMinWeakJunctionReads ||
+              lane.tail_reads < kMinWeakTailReads ||
+              std::popcount(lane.transcripts) < 2) {
+            return false;
+          }
+          const auto reads = static_cast<double>(lane.sampled_reads);
+          return static_cast<double>(lane.junction_reads) / reads >=
+                     kMinWeakJunctionFraction &&
+                 static_cast<double>(lane.tail_reads) / reads >=
+                     kMinWeakTailFraction;
+        });
+    if (combined) {
+      result.score += kWeakCombinedRnaScore;
+      result.evidence.emplace_back(kWeakCombinedRnaEvidence);
+    }
   }
 
   return result;

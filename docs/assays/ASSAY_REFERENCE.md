@@ -123,6 +123,16 @@ Junction evidence requires at least 10 matching reads, at least 0.1% of one
 sampled lane, and matches from at least two reference transcripts. Junction
 evidence alone gives medium confidence.
 
+For weaker RNA evidence, one lane must contain at least 25 junction-matching
+reads (0.01%), at least 50 reads with long terminal poly-A/T tails (0.3%),
+and junctions from at least two transcripts, among at least 25,000 sampled
+reads. This combined evidence gives low confidence and is suppressed by
+bisulfite evidence. The thresholds are heuristics, not proof of assay identity.
+
+Single-cell layout detection also checks the first 10,000 R1 reads for many
+repeated 16-base prefixes with diverse suffixes in 26–32-base reads. This is
+layout evidence only: barcode-like sequences do not identify RNA or ATAC.
+
 When automatic sampling reaches 250,000 fragments without a pooled specialty assay match, the detector also scores ten 25,000-fragment windows. Inconclusive windows cast no vote; a unique plurality selects an assay with low confidence, while a tie retains the DNA fallback. Single-cell layout and encoding decisions use the pooled sample.
 
 ## Versioning
