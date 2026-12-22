@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -46,6 +47,8 @@ using spring::update_atac_adapter_strip_sample;
 
 namespace {
 
+// Literal test data exposes assay decision thresholds and boundary values.
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 constexpr double kTiedAtacScore = 80.0;
 constexpr double kTiedRnaScore = 40.0;
 constexpr double kDominantBisulfiteScore = 90.0;
@@ -202,7 +205,7 @@ TEST_CASE("Adaptive sampling accepts a usable short mate") {
       detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
   CHECK(result.input_summary.sampled_fragments == 10001);
   const auto fixed = detector.analyze_startup_sample(r1, r2, "", "", "", true,
-                                                      false, true, false);
+                                                     false, true, false);
   CHECK(fixed.input_summary.sampled_fragments == 10000);
   std::filesystem::remove(r1);
   std::filesystem::remove(r2);
@@ -267,8 +270,8 @@ TEST_CASE("Grouped R3 evidence prevents unnecessary resampling") {
   std::ofstream out3(r3, std::ios::binary);
   write_sampling_fastq_records(out1, "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT",
                                10001);
-  write_sampling_fastq_records(out3, "ACGTACGTACGTACGTACGT" + std::string(21, 'A'),
-                               10001);
+  write_sampling_fastq_records(
+      out3, "ACGTACGTACGTACGTACGT" + std::string(21, 'A'), 10001);
   out1.close();
   out3.close();
 
@@ -281,6 +284,8 @@ TEST_CASE("Grouped R3 evidence prevents unnecessary resampling") {
   std::filesystem::remove(r3);
 }
 
+// The doctest assertions contribute to the reported complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Window fallback considers competing specialty assays") {
   const std::string test_fq = "test_window_assays.fq";
   const std::string balanced = "ACGT" + std::string(36, 'N');
@@ -372,7 +377,8 @@ TEST_CASE("Window fallback works on FASTA") {
       detector.analyze_startup_sample(test_fa, "", "", "", "", false, true);
   CHECK(result.input_summary.sampled_fragments == 250000);
   CHECK(result.assay_result.assay == "bisulfite");
-  CHECK(result.assay_result.confidence.find("bisulfite=1") != std::string::npos);
+  CHECK(result.assay_result.confidence.find("bisulfite=1") !=
+        std::string::npos);
   std::filesystem::remove(test_fa);
 }
 
@@ -958,8 +964,8 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.input_summary.sampled_fragments == 10000);
     CHECK(res.assay_result.assay == "rna");
     CHECK(res.assay_result.confidence.starts_with("medium"));
-    CHECK(res.assay_result.confidence.find("genome-screened splice junctions") !=
-          std::string::npos);
+    CHECK(res.assay_result.confidence.find(
+              "genome-screened splice junctions") != std::string::npos);
   }
 
   SUBCASE("Detect paired single-nucleus RNA (fixture_17)") {
@@ -1738,3 +1744,4 @@ TEST_CASE("Grouped index-ID restore throws on empty ID") {
   CHECK_THROWS_AS(append_grouped_sc_rna_index_suffix_to_id(id, i1, nullptr),
                   std::runtime_error);
 }
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

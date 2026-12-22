@@ -108,9 +108,12 @@ auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
                kMinJunctionReadFraction;
   };
   const bool strong_junctions =
-      (lane_has_junction_support(stats.rna_junction_reads_r1, stats.r1_lengths) ||
-       lane_has_junction_support(stats.rna_junction_reads_r2, stats.r2_lengths) ||
-       lane_has_junction_support(stats.rna_junction_reads_r3, stats.r3_lengths)) &&
+      (lane_has_junction_support(stats.rna_junction_reads_r1,
+                                 stats.r1_lengths) ||
+       lane_has_junction_support(stats.rna_junction_reads_r2,
+                                 stats.r2_lengths) ||
+       lane_has_junction_support(stats.rna_junction_reads_r3,
+                                 stats.r3_lengths)) &&
       std::popcount(stats.rna_junction_transcripts) >= 2;
   if (strong_junctions) {
     result.score += kJunctionScore;

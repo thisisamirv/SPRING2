@@ -55,10 +55,14 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
   AssayDetectionStats merged;
   constexpr std::array counters{
       &AssayDetectionStats::total_reads,
-      &AssayDetectionStats::r1_C, &AssayDetectionStats::r1_T,
-      &AssayDetectionStats::r1_G, &AssayDetectionStats::r1_A,
-      &AssayDetectionStats::r2_C, &AssayDetectionStats::r2_T,
-      &AssayDetectionStats::r2_G, &AssayDetectionStats::r2_A,
+      &AssayDetectionStats::r1_C,
+      &AssayDetectionStats::r1_T,
+      &AssayDetectionStats::r1_G,
+      &AssayDetectionStats::r1_A,
+      &AssayDetectionStats::r2_C,
+      &AssayDetectionStats::r2_T,
+      &AssayDetectionStats::r2_G,
+      &AssayDetectionStats::r2_A,
       &AssayDetectionStats::bisulfite_cg_pairs,
       &AssayDetectionStats::bisulfite_gc_pairs,
       &AssayDetectionStats::atac_adapters_r1,
@@ -67,7 +71,8 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
       &AssayDetectionStats::poly_a_tails_r1,
       &AssayDetectionStats::poly_a_tails_r2,
       &AssayDetectionStats::poly_a_tails_r3,
-      &AssayDetectionStats::rna_hits, &AssayDetectionStats::atac_hits,
+      &AssayDetectionStats::rna_hits,
+      &AssayDetectionStats::atac_hits,
       &AssayDetectionStats::intron_hits,
       &AssayDetectionStats::total_sampled_kmers,
       &AssayDetectionStats::rna_junction_reads_r1,
@@ -77,7 +82,8 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
       &AssayDetectionStats::headers_with_umi_tag,
   };
   constexpr std::array lengths{
-      &AssayDetectionStats::r1_lengths, &AssayDetectionStats::r2_lengths,
+      &AssayDetectionStats::r1_lengths,
+      &AssayDetectionStats::r2_lengths,
       &AssayDetectionStats::r3_lengths,
   };
   for (const auto &window : windows) {
@@ -563,7 +569,7 @@ auto detect_single_cell_layout(const AssayDetectionStats &stats,
 }
 
 auto AssayDetector::add_junction_reference(const std::string &sequence,
-                                            std::uint64_t transcript) -> void {
+                                           std::uint64_t transcript) -> void {
   if (sequence.length() != kJunctionKmerLength) {
     throw std::runtime_error("Invalid RNA junction reference sequence.");
   }
@@ -575,7 +581,8 @@ auto AssayDetector::add_junction_reference(const std::string &sequence,
   if (low_complexity_kmer<kJunctionKmerLength>(canonical)) {
     return;
   }
-  const auto [it, inserted] = junction_kmer_index_.emplace(canonical, transcript);
+  const auto [it, inserted] =
+      junction_kmer_index_.emplace(canonical, transcript);
   if (!inserted && it->second != transcript) {
     throw std::runtime_error("Ambiguous RNA junction reference k-mer.");
   }
@@ -683,8 +690,8 @@ auto AssayDetector::load_reference() -> void {
 }
 
 auto AssayDetector::note_kmer_hits(AssayDetectionStats &stats,
-                                   const std::string &seq,
-                                   std::uint8_t lane) -> void {
+                                   const std::string &seq, std::uint8_t lane)
+    -> void {
   constexpr auto kmer_length = static_cast<std::size_t>(kKmerSize);
   if (!reference_loaded_ || seq.length() < kmer_length) {
     return;
@@ -801,13 +808,12 @@ auto AssayDetector::record_startup_sequence(AssayDetectionStats &stats,
   note_kmer_hits(stats, sequence, lane);
 }
 
-auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
-                                       const std::string &read2_path,
-                                       bool paired_end, bool adaptive_sampling,
-                                       bool window_fallback, bool sample_to_limit,
-                                       bool &stopped_for_target,
-                                       std::vector<AssayDetectionStats> &windows,
-                                       StartupAnalysisResult &result) -> bool {
+auto AssayDetector::sample_fastq_mates(
+    const std::string &read1_path, const std::string &read2_path,
+    bool paired_end, bool adaptive_sampling, bool window_fallback,
+    bool sample_to_limit, bool &stopped_for_target,
+    std::vector<AssayDetectionStats> &windows, StartupAnalysisResult &result)
+    -> bool {
   const auto inputs =
       std::make_tuple(std::cref(read1_path), std::cref(read2_path));
   const std::string &input1 = std::get<0>(inputs);
@@ -858,8 +864,7 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
       note_bisulfite_pair(stats, seq_1, seq_2);
-      usable = usable ||
-               (adaptive_sampling && has_usable_sample_bases(seq_2));
+      usable = usable || (adaptive_sampling && has_usable_sample_bases(seq_2));
     }
 
     stats.total_reads++;
@@ -874,13 +879,12 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
   return true;
 }
 
-auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
-                                       const std::string &read2_path,
-                                       bool paired_end, bool adaptive_sampling,
-                                       bool window_fallback, bool sample_to_limit,
-                                       bool &stopped_for_target,
-                                       std::vector<AssayDetectionStats> &windows,
-                                       StartupAnalysisResult &result) -> bool {
+auto AssayDetector::sample_fasta_mates(
+    const std::string &read1_path, const std::string &read2_path,
+    bool paired_end, bool adaptive_sampling, bool window_fallback,
+    bool sample_to_limit, bool &stopped_for_target,
+    std::vector<AssayDetectionStats> &windows, StartupAnalysisResult &result)
+    -> bool {
   const auto inputs =
       std::make_tuple(std::cref(read1_path), std::cref(read2_path));
   const std::string &input1 = std::get<0>(inputs);
@@ -931,8 +935,7 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
       note_bisulfite_pair(stats, seq_1, seq_2);
-      usable = usable ||
-               (adaptive_sampling && has_usable_sample_bases(seq_2));
+      usable = usable || (adaptive_sampling && has_usable_sample_bases(seq_2));
     }
 
     stats.total_reads++;
@@ -948,8 +951,7 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
 }
 
 auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
-                                      bool fasta_input,
-                                      bool window_fallback,
+                                      bool fasta_input, bool window_fallback,
                                       std::vector<AssayDetectionStats> &windows,
                                       StartupAnalysisResult &result) -> void {
   // Multiome R3 carries genomic chemistry (e.g. ATAC adapters) that R1/R2 may
@@ -962,8 +964,8 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
     return;
   }
   bool r3_crlf = false;
-  const std::uint64_t limit = std::max(
-      kDefaultSampleFragments, result.input_summary.sampled_fragments);
+  const std::uint64_t limit =
+      std::max(kDefaultSampleFragments, result.input_summary.sampled_fragments);
   if (!fasta_input) {
     for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
       std::string header;
@@ -975,8 +977,7 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
       }
       const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;
       record_startup_sequence(windows.at(static_cast<std::size_t>(index)),
-                              result.input_summary, header, seq,
-                              kSampleLaneR3);
+                              result.input_summary, header, seq, kSampleLaneR3);
     }
     return;
   }
@@ -990,8 +991,7 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
     }
     const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;
     record_startup_sequence(windows.at(static_cast<std::size_t>(index)),
-                            result.input_summary, header, seq,
-                            kSampleLaneR3);
+                            result.input_summary, header, seq, kSampleLaneR3);
   }
 }
 
@@ -1021,23 +1021,21 @@ auto AssayDetector::analyze_startup_sample(
   std::vector<AssayDetectionStats> windows(1);
   bool stopped_for_target = false;
   const auto sample = [&](bool sample_to_limit) {
-    return fasta_input
-               ? sample_fasta_mates(read1_path, read2_path, paired_end,
-                                    adaptive_sampling, collect_windows,
-                                    sample_to_limit, stopped_for_target,
-                                    windows, result)
-               : sample_fastq_mates(read1_path, read2_path, paired_end,
-                                    adaptive_sampling, collect_windows,
-                                    sample_to_limit, stopped_for_target,
-                                    windows, result);
+    return fasta_input ? sample_fasta_mates(read1_path, read2_path, paired_end,
+                                            adaptive_sampling, collect_windows,
+                                            sample_to_limit, stopped_for_target,
+                                            windows, result)
+                       : sample_fastq_mates(read1_path, read2_path, paired_end,
+                                            adaptive_sampling, collect_windows,
+                                            sample_to_limit, stopped_for_target,
+                                            windows, result);
   };
   if (!sample(false)) {
     return result;
   }
   sample_grouped_r3(read3_path, fasta_input, collect_windows, windows, result);
-  AssayDetectionStats stats = windows.size() == 1
-                                  ? std::move(windows.front())
-                                  : merge_sample_stats(windows);
+  AssayDetectionStats stats = windows.size() == 1 ? std::move(windows.front())
+                                                  : merge_sample_stats(windows);
   result.assay_result = evaluate_stages(stats, explicit_sc);
   if (collect_windows && stopped_for_target &&
       result.input_summary.sampled_fragments < kMaxSampleFragments &&
@@ -1050,7 +1048,8 @@ auto AssayDetector::analyze_startup_sample(
       throw std::runtime_error(
           "Unable to reopen input for extended assay sampling.");
     }
-    sample_grouped_r3(read3_path, fasta_input, collect_windows, windows, result);
+    sample_grouped_r3(read3_path, fasta_input, collect_windows, windows,
+                      result);
     stats = windows.size() == 1 ? std::move(windows.front())
                                 : merge_sample_stats(windows);
     result.assay_result = evaluate_stages(stats, explicit_sc);

@@ -21,6 +21,8 @@ namespace {
 
 constexpr double kStrongDepletionScore = 80.0;
 constexpr double kModerateDepletionScore = 40.0;
+constexpr double kMaxDepletedFraction = 0.10;
+constexpr double kMinComplementaryFraction = 0.20;
 
 auto read_depleted_base(std::string_view read) -> char {
   if (read.size() < 40) {
@@ -28,39 +30,46 @@ auto read_depleted_base(std::string_view read) -> char {
   }
   // Ignore common Illumina adapter read-through when scoring composition.
   constexpr std::string_view kAdapterPrefix = "AGATCGGAAGAGC";
-  const auto adapter = std::search(
-      read.begin(), read.end(), kAdapterPrefix.begin(), kAdapterPrefix.end(),
-      [](char base, char expected) { return dna_ascii_upper(base) == expected; });
-  read = read.substr(0, static_cast<std::size_t>(adapter - read.begin()));
+  const auto adapter =
+      std::ranges::search(read, kAdapterPrefix, [](char base, char expected) {
+        return dna_ascii_upper(base) == expected;
+      });
+  read =
+      read.substr(0, static_cast<std::size_t>(adapter.begin() - read.begin()));
 
-  std::uint64_t c = 0, t = 0, g = 0, a = 0;
+  std::uint64_t cytosine = 0;
+  std::uint64_t thymine = 0;
+  std::uint64_t guanine = 0;
+  std::uint64_t adenine = 0;
   for (const char base : read) {
     switch (dna_ascii_upper(base)) {
     case 'C':
-      ++c;
+      ++cytosine;
       break;
     case 'T':
-      ++t;
+      ++thymine;
       break;
     case 'G':
-      ++g;
+      ++guanine;
       break;
     case 'A':
-      ++a;
+      ++adenine;
       break;
     default:
       break;
     }
   }
-  if (c + t < 20 || g + a < 20) {
+  if (cytosine + thymine < 20 || guanine + adenine < 20) {
     return 'N';
   }
-  const double c_ratio = static_cast<double>(c) / static_cast<double>(c + t);
-  const double g_ratio = static_cast<double>(g) / static_cast<double>(g + a);
-  if (c_ratio <= 0.10 && g_ratio >= 0.20) {
+  const double c_ratio =
+      static_cast<double>(cytosine) / static_cast<double>(cytosine + thymine);
+  const double g_ratio =
+      static_cast<double>(guanine) / static_cast<double>(guanine + adenine);
+  if (c_ratio <= kMaxDepletedFraction && g_ratio >= kMinComplementaryFraction) {
     return 'C';
   }
-  if (g_ratio <= 0.10 && c_ratio >= 0.20) {
+  if (g_ratio <= kMaxDepletedFraction && c_ratio >= kMinComplementaryFraction) {
     return 'G';
   }
   return 'N';

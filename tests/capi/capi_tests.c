@@ -8,36 +8,54 @@
 
 #include "spring2/spring2.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* The C test runner accumulates failures across its independent cases. */
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static int failures = 0;
+
+static void check_result(int passed, const char *description, const char *file,
+                         int line) {
+  if (!passed) {
+    /* Annex K fprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    if (fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, description) <
+        0) {
+      ++failures;
+    }
+    ++failures;
+  }
+}
+
+static void check_status(int expected, int actual, const char *file, int line) {
+  if (actual != expected) {
+    /* Annex K fprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    if (fprintf(stderr, "%s:%d: expected %s, got %s (%s)\n", file, line,
+                spring2_status_string(expected), spring2_status_string(actual),
+                spring2_last_error()) < 0) {
+      ++failures;
+    }
+    ++failures;
+  }
+}
 
 #define CHECK(condition)                                                       \
   do {                                                                         \
-    if (!(condition)) {                                                        \
-      fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__,         \
-              #condition);                                                     \
-      ++failures;                                                              \
-    }                                                                          \
+    check_result(!!(condition), #condition, __FILE__, __LINE__);               \
   } while (0)
 
 #define FAIL(message)                                                          \
   do {                                                                         \
-    fprintf(stderr, "%s:%d: FAIL: %s\n", __FILE__, __LINE__, message);         \
-    ++failures;                                                                \
+    check_result(0, message, __FILE__, __LINE__);                              \
   } while (0)
 
 #define CHECK_STATUS(expected, actual)                                         \
   do {                                                                         \
-    const int status_actual_ = (actual);                                       \
-    if (status_actual_ != (expected)) {                                        \
-      fprintf(stderr, "%s:%d: expected %s, got %s (%s)\n", __FILE__, __LINE__, \
-              spring2_status_string(expected),                                 \
-              spring2_status_string(status_actual_), spring2_last_error());    \
-      ++failures;                                                              \
-    }                                                                          \
+    check_status((expected), (actual), __FILE__, __LINE__);                    \
   } while (0)
 
 /* ------------------------------------------------------------------------ */
@@ -45,10 +63,22 @@ static int failures = 0;
 /* ------------------------------------------------------------------------ */
 
 static char *join_path(const char *directory, const char *name) {
-  const size_t length = strlen(directory) + strlen(name) + 2;
+  const size_t directory_length = strlen(directory);
+  const size_t name_length = strlen(name);
+  if (name_length > SIZE_MAX - 2 ||
+      directory_length > SIZE_MAX - name_length - 2) {
+    return NULL;
+  }
+  const size_t length = directory_length + name_length + 2;
   char *path = (char *)malloc(length);
   if (path != NULL) {
-    snprintf(path, length, "%s/%s", directory, name);
+    /* Annex K snprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    const int written = snprintf(path, length, "%s/%s", directory, name);
+    if (written < 0 || (size_t)written >= length) {
+      free(path);
+      return NULL;
+    }
   }
   return path;
 }
@@ -60,19 +90,24 @@ static char *read_file(const char *path, size_t *size_out) {
   if (file == NULL) {
     return NULL;
   }
-  if (fseek(file, 0, SEEK_END) == 0 && (size = ftell(file)) >= 0 &&
-      fseek(file, 0, SEEK_SET) == 0) {
-    buffer = (char *)malloc((size_t)size + 1);
-    if (buffer != NULL &&
-        fread(buffer, 1, (size_t)size, file) == (size_t)size) {
-      buffer[size] = '\0';
-      *size_out = (size_t)size;
-    } else {
-      free(buffer);
-      buffer = NULL;
+  if (fseek(file, 0, SEEK_END) == 0) {
+    size = ftell(file);
+    if (size >= 0 && (uintmax_t)size < SIZE_MAX &&
+        fseek(file, 0, SEEK_SET) == 0) {
+      const size_t bytes = (size_t)size;
+      buffer = (char *)calloc(bytes + 1, 1);
+      if (buffer != NULL && fread(buffer, 1, bytes, file) == bytes) {
+        *size_out = bytes;
+      } else {
+        free(buffer);
+        buffer = NULL;
+      }
     }
   }
-  fclose(file);
+  if (fclose(file) != 0) {
+    free(buffer);
+    return NULL;
+  }
   return buffer;
 }
 
@@ -89,7 +124,7 @@ typedef struct line_view {
 } line_view;
 
 static int next_line(fastq_cursor *cursor, line_view *line) {
-  const char *newline;
+  const char *newline = NULL;
   if (cursor->position >= cursor->end) {
     return 0;
   }
@@ -103,7 +138,7 @@ static int next_line(fastq_cursor *cursor, line_view *line) {
 }
 
 static int next_fastq_record(fastq_cursor *cursor, line_view lines[4]) {
-  int index;
+  int index = 0;
   for (index = 0; index < 4; ++index) {
     if (!next_line(cursor, &lines[index])) {
       return 0;
@@ -204,7 +239,7 @@ static void test_single_end_stream(const char *data_dir) {
   fastq_cursor cursor;
   line_view lines[4];
   int count = 0;
-  int status;
+  int status = SPRING2_OK;
 
   CHECK(source != NULL);
   if (source == NULL) {
@@ -264,7 +299,7 @@ static void test_paired_stream(const char *data_dir) {
   line_view lines1[4];
   line_view lines2[4];
   int count = 0;
-  int status;
+  int status = SPRING2_OK;
 
   CHECK(source1 != NULL && source2 != NULL);
   if (source1 == NULL || source2 == NULL) {
@@ -308,15 +343,22 @@ cleanup:
 }
 
 /* Reads one lane to its end and returns the number of records (or -1). */
+/* Lane IDs and the expected pairing flag follow the public C API. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static int drain_lane(const char *archive, int lane, int expect_paired) {
   spring2_reader *reader = NULL;
   spring2_record mate1;
   spring2_record mate2;
   int count = 0;
-  int status;
+  int status = SPRING2_OK;
 
   if (spring2_reader_open(archive, lane, 1, &reader) != SPRING2_OK) {
-    fprintf(stderr, "open lane %d failed: %s\n", lane, spring2_last_error());
+    /* Annex K fprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    if (fprintf(stderr, "open lane %d failed: %s\n", lane,
+                spring2_last_error()) < 0) {
+      ++failures;
+    }
     return -1;
   }
   CHECK(spring2_reader_is_paired(reader) == expect_paired);
@@ -373,11 +415,13 @@ static void test_json_documents(const char *data_dir) {
   free(grouped);
 }
 
+/* Both arguments are paths with distinct roles in this test. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void test_corrupt_archive(const char *data_dir, const char *scratch) {
   char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
   size_t size = 0;
   char *bytes = read_file(archive, &size);
-  FILE *out;
+  FILE *out = NULL;
   char *json = NULL;
   spring2_reader *reader = NULL;
 
@@ -393,7 +437,7 @@ static void test_corrupt_archive(const char *data_dir, const char *scratch) {
     goto cleanup;
   }
   CHECK(fwrite(bytes, 1, size, out) == size);
-  fclose(out);
+  CHECK(fclose(out) == 0);
 
   CHECK_STATUS(SPRING2_ERROR_INTEGRITY,
                spring2_archive_verify_json(scratch, &json));
@@ -412,7 +456,11 @@ cleanup:
 
 int main(int argc, char **argv) {
   if (argc != 3) {
-    fprintf(stderr, "usage: %s <data dir> <scratch file>\n", argv[0]);
+    /* Annex K fprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    if (fprintf(stderr, "usage: %s <data dir> <scratch file>\n", argv[0]) < 0) {
+      return 1;
+    }
     return 2;
   }
   test_versions_and_statuses();
@@ -424,10 +472,16 @@ int main(int argc, char **argv) {
   test_corrupt_archive(argv[1], argv[2]);
 
   if (failures != 0) {
-    fprintf(stderr, "%d check(s) failed\n", failures);
+    /* Annex K fprintf_s is not available on all supported platforms. */
+    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
+    if (fprintf(stderr, "%d check(s) failed\n", failures) < 0) {
+      return 1;
+    }
     return 1;
   }
-  printf("capi-tests: all checks passed (libspring2 %s, API %d)\n",
-         spring2_version(), spring2_api_version());
+  if (printf("capi-tests: all checks passed (libspring2 %s, API %d)\n",
+             spring2_version(), spring2_api_version()) < 0) {
+    return 1;
+  }
   return 0;
 }

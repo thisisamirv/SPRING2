@@ -3,6 +3,7 @@
 #include "common/fs_utils.h"
 #include "common/integrity_utils.h"
 #include "common/params.h"
+#include "common/progress.h"
 #include "common/stream_modes.h"
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
@@ -275,7 +276,8 @@ TEST_CASE(
   options.output_paths = {archive};
   options.num_threads = 1;
   options.verbosity = spring::log_level::quiet;
-  options.memory_cap_gb = 0.00001;
+  constexpr double kTinyMemoryCapGb = 0.00001;
+  options.memory_cap_gb = kTinyMemoryCapGb;
   {
     const ScopedEnvVar failure_point({
         .name = "SPRING_TEST_FAILURE_POINT",

@@ -132,15 +132,12 @@ public:
               const std::string &r3_path, const std::string &i1_path,
               const std::string &i2_path) -> DetectionResult;
 
-  auto analyze_startup_sample(const std::string &r1_path,
-                              const std::string &r2_path,
-                              const std::string &r3_path,
-                              const std::string &i1_path,
-                              const std::string &i2_path, bool paired_end,
-                              bool fasta_input,
-                              bool adaptive_sampling = true,
-                              bool window_fallback = true)
-      -> StartupAnalysisResult;
+  auto
+  analyze_startup_sample(const std::string &r1_path, const std::string &r2_path,
+                         const std::string &r3_path, const std::string &i1_path,
+                         const std::string &i2_path, bool paired_end,
+                         bool fasta_input, bool adaptive_sampling = true,
+                         bool window_fallback = true) -> StartupAnalysisResult;
 
 private:
   enum class BlockID : uint8_t {
@@ -169,21 +166,21 @@ private:
                                const std::string &header,
                                const std::string &seq, std::uint8_t lane);
 
-  [[nodiscard]] auto sample_fastq_mates(const std::string &read1_path,
-                                        const std::string &read2_path,
-                                        bool paired_end, bool adaptive_sampling,
-                                        bool window_fallback, bool sample_to_limit,
-                                        bool &stopped_for_target,
-                                        std::vector<AssayDetectionStats> &windows,
-                                        StartupAnalysisResult &result) -> bool;
+  [[nodiscard]] auto
+  sample_fastq_mates(const std::string &read1_path,
+                     const std::string &read2_path, bool paired_end,
+                     bool adaptive_sampling, bool window_fallback,
+                     bool sample_to_limit, bool &stopped_for_target,
+                     std::vector<AssayDetectionStats> &windows,
+                     StartupAnalysisResult &result) -> bool;
 
-  [[nodiscard]] auto sample_fasta_mates(const std::string &read1_path,
-                                        const std::string &read2_path,
-                                        bool paired_end, bool adaptive_sampling,
-                                        bool window_fallback, bool sample_to_limit,
-                                        bool &stopped_for_target,
-                                        std::vector<AssayDetectionStats> &windows,
-                                        StartupAnalysisResult &result) -> bool;
+  [[nodiscard]] auto
+  sample_fasta_mates(const std::string &read1_path,
+                     const std::string &read2_path, bool paired_end,
+                     bool adaptive_sampling, bool window_fallback,
+                     bool sample_to_limit, bool &stopped_for_target,
+                     std::vector<AssayDetectionStats> &windows,
+                     StartupAnalysisResult &result) -> bool;
 
   void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
                          bool window_fallback,

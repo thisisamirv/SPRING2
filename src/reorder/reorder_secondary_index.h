@@ -149,7 +149,7 @@ public:
         if (accept(ids_[block * 64 + bit])) {
           return true;
         }
-        eligible &= ~(uint64_t{1} << bit);
+        eligible &= ~std::bit_floor(eligible);
       }
       if (block == first_block) {
         break;

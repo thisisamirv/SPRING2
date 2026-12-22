@@ -38,7 +38,8 @@ TEST_CASE("Smoke fastq round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke subprocess preserves paths with spaces and shell characters") {
@@ -66,7 +67,8 @@ TEST_CASE("Smoke fasta round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_2.fasta")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_2.fasta")});
 }
 
 TEST_CASE("Smoke paired fastq round-trip") {
@@ -132,7 +134,8 @@ TEST_CASE("Smoke long-read round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_1.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_1.fastq")});
 }
 
 } // namespace
@@ -369,7 +372,8 @@ TEST_CASE("Smoke single gzipped fastq round-trip") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output, "-u"});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke single gzipped fastq input to gzipped output") {

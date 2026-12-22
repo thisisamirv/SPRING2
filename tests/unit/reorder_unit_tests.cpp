@@ -174,7 +174,10 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
 TEST_CASE("Secondary index applies the exact mismatch threshold") {
   const std::array<uint32_t, 3> ids = {0, 1, 2};
   const std::array<std::bitset<64>, 3> reads = {
-      std::bitset<64>{0xf}, std::bitset<64>{0x1f}, std::bitset<64>{0xffff000f}};
+      std::bitset<64>{0xf},
+      std::bitset<64>{0x1f},
+      std::bitset<64>{0xffff000f},
+  };
   constexpr uint64_t kMask = 0xff;
   const spring::detail::ReorderSecondaryBucket bucket(ids, reads, kMask);
   std::vector<uint32_t> matches;
@@ -241,6 +244,8 @@ TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
                           [](uint32_t) { return true; }));
 }
 
+// The doctest assertions contribute to the reported complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
   spring::bbhashdict dictionary;
   dictionary.numkeys = 2;

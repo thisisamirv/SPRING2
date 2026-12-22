@@ -48,7 +48,8 @@ TEST_CASE("Smoke multi-threaded single-end round-trip") {
       "-t",
       std::to_string(smoke_decompress_threads()),
   });
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke multi-threaded paired-end round-trip") {
@@ -150,7 +151,8 @@ TEST_CASE("Smoke memory capping round-trip") {
       archive,
   });
   run_spring({"-m", "0.1", "-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE(
@@ -286,7 +288,8 @@ TEST_CASE("Smoke -q lossless leaves following -o path for output") {
       archive,
   });
   run_spring({"-d", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke stripping ids preserves record count") {
@@ -340,7 +343,8 @@ TEST_CASE("Smoke decompress with --audit runs audit then restores") {
       archive,
   });
   run_spring({"-d", "-a", "-i", archive, "-o", output});
-  expect_text_match({.actual = output, .expected = asset_path("fixture_4.fastq")});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
 
 TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
