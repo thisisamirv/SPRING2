@@ -27,8 +27,9 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Adaptively sample up to 250,000 fragments for automatic assay detection when fewer than 10,000 have usable A/C/G/T sequence; other explicit assays retain the 10,000-fragment limit.
+- Adaptively sample up to 250,000 fragments for automatic assay detection when the initial sample is inconclusive or fewer than 10,000 have usable A/C/G/T sequence; explicit DNA, RNA and ATAC modes retain the 10,000-fragment limit.
 - When a full 250,000-fragment automatic sample has no pooled specialty match, score 25,000-fragment windows and use a unique plurality of specialty votes as a low-confidence fallback; ties retain the DNA default.
+- Improve RNA detection with low-complexity k-mer filtering and genome-screened splice-junction evidence across multiple transcripts.
 - Scan gzip input once rather than up to four times: use BGZF size trailers or a single inflate, cache the result, scan mates concurrently, and use a 128 KiB buffer.
 - Pipeline FASTQ parsing with encoding, using a second buffer set (roughly 0.5–1 GB for large inputs at default block sizes). Grow and reuse buffers as needed, with smaller initial batches and allocations only for active short-read blocks.
 - Compress ID and quality streams concurrently for single blocks and partially filled multiblock steps; avoid long-read prefix copies. Parallelize BSC blocks and plain FASTQ output, and use hardware SHA acceleration where available.

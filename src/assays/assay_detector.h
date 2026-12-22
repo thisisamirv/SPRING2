@@ -42,6 +42,10 @@ struct AssayDetectionStats {
   uint64_t atac_hits = 0;
   uint64_t intron_hits = 0;
   uint64_t total_sampled_kmers = 0;
+  uint64_t rna_junction_reads_r1 = 0;
+  uint64_t rna_junction_reads_r2 = 0;
+  uint64_t rna_junction_reads_r3 = 0;
+  uint64_t rna_junction_transcripts = 0;
   uint64_t headers_with_cb_tag = 0;
   uint64_t headers_with_umi_tag = 0;
 };
@@ -144,14 +148,18 @@ private:
     GENOME_BACKBONE = 4,
     // Kmer seen under more than one specialty label — ignored when scoring.
     AMBIGUOUS = 5,
+    RNA_JUNCTION = 6,
   };
 
   void load_reference();
+  void add_junction_reference(const std::string &sequence,
+                              std::uint64_t transcript);
   [[nodiscard]] auto evaluate_stages(const AssayDetectionStats &stats,
                                      bool explicit_sc_layout) const
       -> DetectionResult;
 
-  void note_kmer_hits(AssayDetectionStats &stats, const std::string &seq);
+  void note_kmer_hits(AssayDetectionStats &stats, const std::string &seq,
+                      std::uint8_t lane);
 
   void record_startup_sequence(AssayDetectionStats &stats,
                                input_detection_summary &summary,
@@ -161,23 +169,26 @@ private:
   [[nodiscard]] auto sample_fastq_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end, bool adaptive_sampling,
-                                        bool window_fallback,
-                                        std::vector<AssayDetectionStats> &stats,
+                                        bool window_fallback, bool sample_to_limit,
+                                        bool &stopped_for_target,
+                                        std::vector<AssayDetectionStats> &windows,
                                         StartupAnalysisResult &result) -> bool;
 
   [[nodiscard]] auto sample_fasta_mates(const std::string &read1_path,
                                         const std::string &read2_path,
                                         bool paired_end, bool adaptive_sampling,
-                                        bool window_fallback,
-                                        std::vector<AssayDetectionStats> &stats,
+                                        bool window_fallback, bool sample_to_limit,
+                                        bool &stopped_for_target,
+                                        std::vector<AssayDetectionStats> &windows,
                                         StartupAnalysisResult &result) -> bool;
 
   void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
                          bool window_fallback,
-                         std::vector<AssayDetectionStats> &stats,
+                         std::vector<AssayDetectionStats> &windows,
                          StartupAnalysisResult &result);
 
   std::unordered_map<uint64_t, BlockID> kmer_index_;
+  std::unordered_map<uint64_t, uint64_t> junction_kmer_index_;
   bool reference_loaded_ = false;
   bool reference_load_attempted_ = false;
   static constexpr int kKmerSize = 17;

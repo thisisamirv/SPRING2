@@ -20,12 +20,13 @@ The design emphasizes:
 
 ## Reference structure
 
-The checked-in reference FASTA (`tools/assay-reference/ref_hg38_gencode49.fa`) is a concatenation of four biologically and statistically distinct blocks:
+The checked-in reference FASTA (`tools/assay-reference/ref_hg38_gencode49.fa`) is a concatenation of five biologically and statistically distinct blocks:
 
 1. RNA exon block (RNA detection)
 2. ATAC promoter block (chromatin accessibility detection)
 3. Intron / intergenic control block (background normalization)
 4. Genome backbone block (fragment geometry and periodicity)
+5. Genome-screened splice-junction k-mers (RNA detection)
 
 Each block was constructed independently and validated before concatenation.
 
@@ -78,6 +79,20 @@ Each block was constructed independently and validated before concatenation.
 
 **Result.** 7 FASTA records (2.8 Mb total).
 
+### 5. Splice-junction k-mers
+
+The 11 RNA transcripts above supply 31-mers crossing annotated exon
+boundaries. Exons were ordered by strand using GENCODE v49; candidates shared
+between transcripts or matching either strand anywhere in the UCSC hg38
+genome FASTA were excluded. The resulting 642 k-mers cover eight transcripts
+and are grouped by transcript in their
+`RNA_JUNCTION_<transcript-index>_<record-index>` headers.
+
+The source [GENCODE v49 annotation](https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_49/gencode.v49.annotation.gtf.gz)
+has SHA-256 `d6e6fe0515c95b2a8cd36a853c1989cee9115c736c60237c56ae92b9daaaf7c4`;
+the [UCSC hg38 genome FASTA](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz)
+has SHA-256 `c1dd87068c254eb53d944f71e51d1311964fce8de24d6fc0effc9c61c01527d4`.
+
 ## Final reference assembly
 
 Blocks were concatenated in the following order:
@@ -86,6 +101,7 @@ Blocks were concatenated in the following order:
 2. ATAC promoter block
 3. Intron / intergenic control block
 4. Genome backbone block
+5. Splice-junction k-mers
 
 **Summary statistics:**
 
@@ -93,13 +109,19 @@ Blocks were concatenated in the following order:
 - ATAC promoters: 11 records
 - Intron / intergenic controls: 14 records
 - Genome backbone: 7 records
-- Total: 43 FASTA records
+- Splice-junction k-mers: 642 records
+- Total: 685 FASTA records
 
-The reference was indexed using samtools faidx for efficient random access (`ref_hg38_gencode49.fa.fai`).
+The reference has a FASTA index (`ref_hg38_gencode49.fa.fai`) for efficient random access.
 
 ## Intended use in SPRING2
 
-This reference supports alignment sketches for assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection. Sampling normally stops after 10,000 fragments. For automatic detection, it can extend to 250,000 fragments when fewer than 10,000 have usable sequence: at least 20 A/C/G/T bases in either mate, or at least half the bases for reads shorter than 40 bases. Other characters are not removed from the reads.
+This reference supports alignment sketches for assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection. Automatic detection normally samples 10,000 fragments, or fewer at EOF, and can extend to 250,000 when the initial sample is inconclusive or fewer than 10,000 fragments have usable sequence: at least 20 A/C/G/T bases in either mate, or at least half the bases for reads shorter than 40 bases. An inconclusive initial sample is reread during extension. Other characters are not removed from the reads.
+
+K-mers with Shannon entropy below 1.2 bits are excluded from reference scoring.
+Junction evidence requires at least 10 matching reads, at least 0.1% of one
+sampled lane, and matches from at least two reference transcripts. Junction
+evidence alone gives medium confidence.
 
 When automatic sampling reaches 250,000 fragments without a pooled specialty assay match, the detector also scores ten 25,000-fragment windows. Inconclusive windows cast no vote; a unique plurality selects an assay with low confidence, while a tie retains the DNA fallback. Single-cell layout and encoding decisions use the pooled sample.
 

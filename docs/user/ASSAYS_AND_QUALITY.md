@@ -23,6 +23,9 @@ Supported values are:
 
 `auto` is the default. During compression, SPRING2 samples the startup portion of the input and classifies the dataset using assay-specific heuristics and the bundled assay reference.
 
+If the initial sample is inconclusive, auto detection may reread the input and
+sample up to 250,000 fragments, increasing startup I/O.
+
 For technical background on the assay reference, see [../assays/ASSAY_REFERENCE.md](../assays/ASSAY_REFERENCE.md).
 
 ## Cellular Barcode Length

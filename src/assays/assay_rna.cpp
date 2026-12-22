@@ -8,12 +8,14 @@
 #include "params.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace spring {
 
@@ -31,6 +33,9 @@ constexpr double kExonStrongRatio = 10.0;
 constexpr double kExonStrongScore = 60.0;
 constexpr double kExonModerateRatio = 5.0;
 constexpr double kExonModerateScore = 30.0;
+constexpr std::uint64_t kMinJunctionReads = 10;
+constexpr double kMinJunctionReadFraction = 0.001;
+constexpr double kJunctionScore = 40.0;
 constexpr std::uint32_t kMaxPackedTailRun = 32767U;
 
 } // namespace
@@ -86,6 +91,21 @@ auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
     } else if (rna_ref_score > kExonModerateRatio) {
       result.score += kExonModerateScore;
     }
+  }
+
+  const auto lane_has_junction_support = [](std::uint64_t reads,
+                                            const std::vector<int> &lengths) {
+    return reads >= kMinJunctionReads &&
+           lengths.size() >= kMinLaneSamplesForSignalRate &&
+           static_cast<double>(reads) / static_cast<double>(lengths.size()) >=
+               kMinJunctionReadFraction;
+  };
+  if ((lane_has_junction_support(stats.rna_junction_reads_r1, stats.r1_lengths) ||
+       lane_has_junction_support(stats.rna_junction_reads_r2, stats.r2_lengths) ||
+       lane_has_junction_support(stats.rna_junction_reads_r3, stats.r3_lengths)) &&
+      std::popcount(stats.rna_junction_transcripts) >= 2) {
+    result.score += kJunctionScore;
+    result.evidence.emplace_back("genome-screened splice junctions");
   }
 
   return result;

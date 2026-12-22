@@ -6,4 +6,7 @@ RNA transcripts: MANE-based
 Promoter genes: 11 housekeeping (protein_coding)
 Intron controls: 14 regions, multi-chromosome
 Genome backbone: 7 regions, 2.8 Mb
+RNA junctions: 642 31-mers across 8 of 11 transcripts, absent from UCSC hg38
+GENCODE v49 GTF SHA-256: d6e6fe0515c95b2a8cd36a853c1989cee9115c736c60237c56ae92b9daaaf7c4
+UCSC hg38 FASTA SHA-256: c1dd87068c254eb53d944f71e51d1311964fce8de24d6fc0effc9c61c01527d4
 Build date: 2026-04-20

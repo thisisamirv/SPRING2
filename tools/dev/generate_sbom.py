@@ -157,6 +157,19 @@ def reference_data_entry() -> dict[str, object]:
                 "url": "https://www.gencodegenes.org/human/release_49.html",
             },
             {
+                "type": "distribution",
+                "url": (
+                    "https://ftp.ebi.ac.uk/pub/databases/gencode/"
+                    "Gencode_human/release_49/gencode.v49.annotation.gtf.gz"
+                ),
+                "comment": "Annotation used for splice-junction candidates.",
+            },
+            {
+                "type": "distribution",
+                "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz",
+                "comment": "Genome used to screen splice-junction candidates.",
+            },
+            {
                 "type": "documentation",
                 "url": (
                     "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/"
@@ -184,8 +197,8 @@ def reference_data_entry() -> dict[str, object]:
                 "type": "website",
                 "url": "https://genome.ucsc.edu/license/",
                 "comment": (
-                    "Relevant if UCSC-supplied hg38 sequence was used; the "
-                    "project does not record the exact source FASTA"
+                    "UCSC hg38 was used to screen junction candidates; the "
+                    "original reference FASTA source remains unrecorded"
                 ),
             },
         ],
@@ -202,8 +215,10 @@ def reference_data_entry() -> dict[str, object]:
             {
                 "name": "spring2:provenance",
                 "value": (
-                    "GRCh38.p14/hg38 and GENCODE human v49; project records "
-                    "do not pin the exact source FASTA or GTF download"
+                    "GRCh38.p14/hg38 and GENCODE human v49; original "
+                    "reference sources are not pinned. Junction screening "
+                    "sources and checksums are recorded in "
+                    "docs/assays/ASSAY_REFERENCE.md"
                 ),
             },
         ],

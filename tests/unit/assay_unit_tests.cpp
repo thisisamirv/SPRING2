@@ -106,7 +106,7 @@ auto write_sampling_fastq_records(std::ostream &out, const std::string &seq,
   }
 }
 
-TEST_CASE("Startup sampling stops at 10,000 fragments") {
+TEST_CASE("Non-window startup sampling stops at 10,000 fragments") {
   AssayDetector detector;
   const std::string test_fq = "test_startup_sample_limit.fq";
   create_sampling_fastq(test_fq, {
@@ -117,13 +117,32 @@ TEST_CASE("Startup sampling stops at 10,000 fragments") {
                                  });
 
   const AssayDetector::StartupAnalysisResult res =
-      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false,
+                                      true, false);
   CHECK(res.input_summary.sampled_fragments ==
         static_cast<uint64_t>(kStartupFragmentCap));
   CHECK(res.input_summary.max_read_length ==
         static_cast<uint32_t>(kShortSampleLength));
   CHECK_FALSE(res.input_summary.requires_long_mode());
 
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Inconclusive automatic samples extend beyond 10,000 usable reads") {
+  const std::string test_fq = "test_inconclusive_startup.fq";
+  create_sampling_fastq(test_fq, {
+                                     .total_reads = kStartupTotalReads,
+                                     .short_reads = kStartupFragmentCap,
+                                     .short_len = kShortSampleLength,
+                                     .long_len = kLongSampleLength,
+                                 });
+  AssayDetector detector;
+  const auto res =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(res.input_summary.sampled_fragments ==
+        static_cast<uint64_t>(kStartupTotalReads));
+  CHECK(res.input_summary.max_read_length ==
+        static_cast<uint32_t>(kLongSampleLength));
   std::filesystem::remove(test_fq);
 }
 
@@ -181,7 +200,10 @@ TEST_CASE("Adaptive sampling accepts a usable short mate") {
   AssayDetector detector;
   const auto result =
       detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
-  CHECK(result.input_summary.sampled_fragments == 10000);
+  CHECK(result.input_summary.sampled_fragments == 10001);
+  const auto fixed = detector.analyze_startup_sample(r1, r2, "", "", "", true,
+                                                      false, true, false);
+  CHECK(fixed.input_summary.sampled_fragments == 10000);
   std::filesystem::remove(r1);
   std::filesystem::remove(r2);
 }
@@ -221,6 +243,42 @@ TEST_CASE("Adaptive sampling stops at 250,000 sparse fragments") {
   CHECK(result.input_summary.sampled_fragments == 250000);
   CHECK(result.assay_result.assay == "dna");
   std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Inconclusive usable samples stop at 250,000 fragments") {
+  const std::string test_fq = "test_inconclusive_startup_cap.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT",
+                               250001);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 250000);
+  CHECK(result.assay_result.assay == "dna");
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Grouped R3 evidence prevents unnecessary resampling") {
+  const std::string r1 = "test_decisive_grouped_R1.fq";
+  const std::string r3 = "test_decisive_grouped_R3.fq";
+  std::ofstream out1(r1, std::ios::binary);
+  std::ofstream out3(r3, std::ios::binary);
+  write_sampling_fastq_records(out1, "ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT",
+                               10001);
+  write_sampling_fastq_records(out3, "ACGTACGTACGTACGTACGT" + std::string(21, 'A'),
+                               10001);
+  out1.close();
+  out3.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(r1, "", r3, "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 10000);
+  CHECK(result.assay_result.assay == "sc-rna");
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r3);
 }
 
 TEST_CASE("Window fallback considers competing specialty assays") {
@@ -324,6 +382,36 @@ TEST_CASE("No reads parsed") {
       detector.detect("", "", "", "", "");
   CHECK(res.assay == "dna");
   CHECK(res.confidence == "low (no reads parsed)");
+}
+
+TEST_CASE("Low-complexity k-mers do not obscure exon evidence") {
+  const std::string test_fq = "test_low_complexity_kmers.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "GTTGGCCTTGGGGTTCA", 100);
+  write_sampling_fastq_records(out, "CCCCCCCCCTTTTTTTT", 100);
+  out.close();
+
+  AssayDetector detector;
+  const auto result = detector.detect(test_fq, "", "", "", "");
+  CHECK(result.assay == "rna");
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Junction scoring requires enough reads and multiple transcripts") {
+  AssayDetectionStats stats;
+  stats.r1_lengths.assign(10000, 75);
+  stats.rna_junction_reads_r1 = 9;
+  stats.rna_junction_transcripts = 3;
+  CHECK(score_rna_assay(stats, false, false).score == 0.0);
+  stats.rna_junction_reads_r1 = 10;
+  stats.rna_junction_transcripts = 1;
+  CHECK(score_rna_assay(stats, false, false).score == 0.0);
+  stats.rna_junction_transcripts = 3;
+  CHECK(score_rna_assay(stats, false, false).score > 0.0);
+  stats.r1_lengths.assign(100000, 75);
+  stats.r2_lengths.assign(100, 75);
+  stats.rna_junction_reads_r2 = 9;
+  CHECK(score_rna_assay(stats, false, false).score == 0.0);
 }
 
 TEST_CASE("detect() sniffs FASTA and classifies poly-A tails") {
@@ -757,6 +845,14 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.confidence.find("-depletion") != std::string::npos);
   }
 
+  SUBCASE("Detect bisulfite chemistry (fixture_13)") {
+    const std::string r1 = data_dir + "fixture_13_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_13_R2.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    REQUIRE(std::filesystem::exists(r2));
+    CHECK(detector.detect(r1, r2, "", "", "").assay == "bisulfite");
+  }
+
   SUBCASE("Detect mixed-strand bisulfite (fixture_14)") {
     const std::string r1 = data_dir + "fixture_14_R1.fastq.gz";
     const std::string r2 = data_dir + "fixture_14_R2.fastq.gz";
@@ -784,6 +880,18 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     const auto pooled = detector.analyze_startup_sample(
         r1, "", "", "", "", false, false, true, false);
     CHECK(pooled.assay_result.assay == "dna");
+  }
+
+  SUBCASE("Detect total RNA (fixture_16)") {
+    const std::string r1 = data_dir + "fixture_16.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    const auto res =
+        detector.analyze_startup_sample(r1, "", "", "", "", false, false);
+    CHECK(res.input_summary.sampled_fragments == 10000);
+    CHECK(res.assay_result.assay == "rna");
+    CHECK(res.assay_result.confidence.starts_with("medium"));
+    CHECK(res.assay_result.confidence.find("genome-screened splice junctions") !=
+          std::string::npos);
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -45,6 +46,8 @@ constexpr std::size_t kReadKmerStep = 10;
 constexpr std::uint64_t kDefaultSampleFragments = 10000;
 constexpr std::uint64_t kMaxSampleFragments = 250000;
 constexpr std::uint64_t kAssayWindowFragments = 25000;
+constexpr double kMinKmerEntropy = 1.2;
+constexpr std::size_t kJunctionKmerLength = 31;
 
 auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
     -> AssayDetectionStats {
@@ -66,12 +69,18 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
       &AssayDetectionStats::rna_hits, &AssayDetectionStats::atac_hits,
       &AssayDetectionStats::intron_hits,
       &AssayDetectionStats::total_sampled_kmers,
+      &AssayDetectionStats::rna_junction_reads_r1,
+      &AssayDetectionStats::rna_junction_reads_r2,
+      &AssayDetectionStats::rna_junction_reads_r3,
       &AssayDetectionStats::headers_with_cb_tag,
-      &AssayDetectionStats::headers_with_umi_tag};
+      &AssayDetectionStats::headers_with_umi_tag,
+  };
   constexpr std::array lengths{
       &AssayDetectionStats::r1_lengths, &AssayDetectionStats::r2_lengths,
-      &AssayDetectionStats::r3_lengths};
+      &AssayDetectionStats::r3_lengths,
+  };
   for (const auto &window : windows) {
+    merged.rna_junction_transcripts |= window.rna_junction_transcripts;
     for (const auto member : counters) {
       merged.*member += window.*member;
     }
@@ -92,10 +101,9 @@ auto has_usable_sample_bases(std::string_view seq) -> bool {
   std::size_t usable = 0;
   for (const char base : seq) {
     const char upper = dna_ascii_upper(base);
-    if (upper == 'A' || upper == 'C' || upper == 'G' || upper == 'T') {
-      if (++usable >= required) {
-        return true;
-      }
+    if ((upper == 'A' || upper == 'C' || upper == 'G' || upper == 'T') &&
+        ++usable >= required) {
+      return true;
     }
   }
   return false;
@@ -146,6 +154,43 @@ template <std::size_t KmerLength>
 auto canonical_kmer(std::uint64_t code) -> std::uint64_t {
   const std::uint64_t reverse_code = reverse_complement_code<KmerLength>(code);
   return code < reverse_code ? code : reverse_code;
+}
+
+template <std::size_t KmerLength>
+auto low_complexity_kmer(std::uint64_t code) -> bool {
+  static const auto entropy_terms = [] {
+    std::array<double, KmerLength + 1> terms{};
+    for (std::size_t i = 1; i <= KmerLength; ++i) {
+      const double fraction = static_cast<double>(i) / KmerLength;
+      terms.at(i) = -fraction * std::log2(fraction);
+    }
+    return terms;
+  }();
+  std::array<std::size_t, 4> counts{};
+  for (std::size_t i = 0; i < KmerLength; ++i) {
+    ++counts.at(static_cast<std::size_t>(code & 3U));
+    code >>= 2U;
+  }
+  double entropy = 0.0;
+  for (const auto count : counts) {
+    entropy += entropy_terms.at(count);
+  }
+  return entropy < kMinKmerEntropy;
+}
+
+auto parse_junction_transcript(const std::string &header) -> std::uint64_t {
+  constexpr std::string_view prefix = ">RNA_JUNCTION_";
+  const auto end = header.find('_', prefix.size());
+  if (end == std::string::npos) {
+    throw std::runtime_error("Invalid RNA junction reference header.");
+  }
+  const auto index_text = header.substr(prefix.size(), end - prefix.size());
+  std::size_t parsed = 0;
+  const auto transcript = std::stoul(index_text, &parsed);
+  if (parsed != index_text.size() || transcript >= 64) {
+    throw std::runtime_error("Invalid RNA junction transcript index.");
+  }
+  return std::uint64_t{1} << transcript;
 }
 
 auto has_non_acgtn_symbol_for_sampling(const std::string &read) -> bool {
@@ -414,6 +459,25 @@ auto detect_single_cell_layout(const AssayDetectionStats &stats,
   return result;
 }
 
+auto AssayDetector::add_junction_reference(const std::string &sequence,
+                                            std::uint64_t transcript) -> void {
+  if (sequence.length() != kJunctionKmerLength) {
+    throw std::runtime_error("Invalid RNA junction reference sequence.");
+  }
+  const auto code = encode_kmer<kJunctionKmerLength>(sequence, 0);
+  if (code == std::numeric_limits<std::uint64_t>::max()) {
+    throw std::runtime_error("Invalid RNA junction reference bases.");
+  }
+  const auto canonical = canonical_kmer<kJunctionKmerLength>(code);
+  if (low_complexity_kmer<kJunctionKmerLength>(canonical)) {
+    return;
+  }
+  const auto [it, inserted] = junction_kmer_index_.emplace(canonical, transcript);
+  if (!inserted && it->second != transcript) {
+    throw std::runtime_error("Ambiguous RNA junction reference k-mer.");
+  }
+}
+
 auto AssayDetector::load_reference() -> void {
   if (reference_loaded_ || reference_load_attempted_) {
     return;
@@ -441,6 +505,7 @@ auto AssayDetector::load_reference() -> void {
   std::string line;
   BlockID current_block = BlockID::NONE;
   std::string current_seq;
+  std::uint64_t current_junction_transcript = 0;
   constexpr auto kmer_length = static_cast<std::size_t>(kKmerSize);
 
   const auto insert_kmer = [&](std::uint64_t canonical, BlockID block) -> void {
@@ -468,12 +533,17 @@ auto AssayDetector::load_reference() -> void {
   };
 
   const auto process_seq = [&]() -> void {
+    if (current_block == BlockID::RNA_JUNCTION) {
+      add_junction_reference(current_seq, current_junction_transcript);
+      return;
+    }
     if (current_seq.length() >= kmer_length && current_block != BlockID::NONE) {
       for (std::size_t offset = 0; offset <= current_seq.length() - kmer_length;
            offset += kReferenceKmerStep) {
         const std::uint64_t code =
             encode_kmer<kmer_length>(current_seq, offset);
-        if (code != std::numeric_limits<std::uint64_t>::max()) {
+        if (code != std::numeric_limits<std::uint64_t>::max() &&
+            !low_complexity_kmer<kmer_length>(code)) {
           insert_kmer(canonical_kmer<kmer_length>(code), current_block);
         }
       }
@@ -487,7 +557,10 @@ auto AssayDetector::load_reference() -> void {
     if (line.at(0) == '>') {
       process_seq();
       current_seq.clear();
-      if (text_contains(line, "RNA_EXON")) {
+      if (line.starts_with(">RNA_JUNCTION_")) {
+        current_junction_transcript = parse_junction_transcript(line);
+        current_block = BlockID::RNA_JUNCTION;
+      } else if (text_contains(line, "RNA_EXON")) {
         current_block = BlockID::RNA_EXON;
       } else if (text_contains(line, "ATAC_PROMOTER")) {
         current_block = BlockID::ATAC_PROMOTER;
@@ -507,7 +580,8 @@ auto AssayDetector::load_reference() -> void {
 }
 
 auto AssayDetector::note_kmer_hits(AssayDetectionStats &stats,
-                                   const std::string &seq) -> void {
+                                   const std::string &seq,
+                                   std::uint8_t lane) -> void {
   constexpr auto kmer_length = static_cast<std::size_t>(kKmerSize);
   if (!reference_loaded_ || seq.length() < kmer_length) {
     return;
@@ -538,6 +612,33 @@ auto AssayDetector::note_kmer_hits(AssayDetectionStats &stats,
       // GENOME_BACKBONE / AMBIGUOUS / NONE: no specialty credit
       break;
     }
+  }
+  if (seq.length() < kJunctionKmerLength) {
+    return;
+  }
+  std::uint64_t matched_transcripts = 0;
+  for (std::size_t offset = 0; offset <= seq.length() - kJunctionKmerLength;
+       offset += kReadKmerStep) {
+    const auto code = encode_kmer<kJunctionKmerLength>(seq, offset);
+    if (code == std::numeric_limits<std::uint64_t>::max()) {
+      continue;
+    }
+    const auto found =
+        junction_kmer_index_.find(canonical_kmer<kJunctionKmerLength>(code));
+    if (found != junction_kmer_index_.end()) {
+      matched_transcripts |= found->second;
+    }
+  }
+  if (matched_transcripts == 0) {
+    return;
+  }
+  stats.rna_junction_transcripts |= matched_transcripts;
+  if (lane == kSampleLaneR1) {
+    ++stats.rna_junction_reads_r1;
+  } else if (lane == kSampleLaneR2) {
+    ++stats.rna_junction_reads_r2;
+  } else {
+    ++stats.rna_junction_reads_r3;
   }
 }
 
@@ -590,13 +691,14 @@ auto AssayDetector::record_startup_sequence(AssayDetectionStats &stats,
     note_base_composition(stats, sequence, lane == kSampleLaneR1);
   }
   note_lane_markers(stats, sequence, lane);
-  note_kmer_hits(stats, sequence);
+  note_kmer_hits(stats, sequence, lane);
 }
 
 auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
                                        const std::string &read2_path,
                                        bool paired_end, bool adaptive_sampling,
-                                       bool window_fallback,
+                                       bool window_fallback, bool sample_to_limit,
+                                       bool &stopped_for_target,
                                        std::vector<AssayDetectionStats> &windows,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
@@ -656,8 +758,9 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
     stats.total_reads++;
     result.input_summary.sampled_fragments++;
     usable_fragments += usable ? 1 : 0;
-    if (sampled + 1 >= kDefaultSampleFragments &&
+    if (!sample_to_limit && sampled + 1 >= kDefaultSampleFragments &&
         usable_fragments >= kDefaultSampleFragments) {
+      stopped_for_target = true;
       break;
     }
   }
@@ -667,7 +770,8 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
 auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
                                        const std::string &read2_path,
                                        bool paired_end, bool adaptive_sampling,
-                                       bool window_fallback,
+                                       bool window_fallback, bool sample_to_limit,
+                                       bool &stopped_for_target,
                                        std::vector<AssayDetectionStats> &windows,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
@@ -727,8 +831,9 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
     stats.total_reads++;
     result.input_summary.sampled_fragments++;
     usable_fragments += usable ? 1 : 0;
-    if (sampled + 1 >= kDefaultSampleFragments &&
+    if (!sample_to_limit && sampled + 1 >= kDefaultSampleFragments &&
         usable_fragments >= kDefaultSampleFragments) {
+      stopped_for_target = true;
       break;
     }
   }
@@ -807,14 +912,19 @@ auto AssayDetector::analyze_startup_sample(
   StartupAnalysisResult result;
   const bool collect_windows = adaptive_sampling && window_fallback;
   std::vector<AssayDetectionStats> windows(1);
-  const bool parsed = fasta_input
-                          ? sample_fasta_mates(read1_path, read2_path,
-                                               paired_end, adaptive_sampling,
-                                               collect_windows, windows, result)
-                          : sample_fastq_mates(read1_path, read2_path,
-                                               paired_end, adaptive_sampling,
-                                               collect_windows, windows, result);
-  if (!parsed) {
+  bool stopped_for_target = false;
+  const auto sample = [&](bool sample_to_limit) {
+    return fasta_input
+               ? sample_fasta_mates(read1_path, read2_path, paired_end,
+                                    adaptive_sampling, collect_windows,
+                                    sample_to_limit, stopped_for_target,
+                                    windows, result)
+               : sample_fastq_mates(read1_path, read2_path, paired_end,
+                                    adaptive_sampling, collect_windows,
+                                    sample_to_limit, stopped_for_target,
+                                    windows, result);
+  };
+  if (!sample(false)) {
     return result;
   }
   sample_grouped_r3(read3_path, fasta_input, collect_windows, windows, result);
@@ -822,6 +932,22 @@ auto AssayDetector::analyze_startup_sample(
                                   ? std::move(windows.front())
                                   : merge_sample_stats(windows);
   result.assay_result = evaluate_stages(stats, explicit_sc);
+  if (collect_windows && stopped_for_target &&
+      result.input_summary.sampled_fragments < kMaxSampleFragments &&
+      result.assay_result.assay == "dna") {
+    result = {};
+    windows.clear();
+    windows.emplace_back();
+    stopped_for_target = false;
+    if (!sample(true)) {
+      throw std::runtime_error(
+          "Unable to reopen input for extended assay sampling.");
+    }
+    sample_grouped_r3(read3_path, fasta_input, collect_windows, windows, result);
+    stats = windows.size() == 1 ? std::move(windows.front())
+                                : merge_sample_stats(windows);
+    result.assay_result = evaluate_stages(stats, explicit_sc);
+  }
   if (!collect_windows ||
       result.input_summary.sampled_fragments != kMaxSampleFragments ||
       result.assay_result.assay != "dna") {
@@ -843,7 +969,7 @@ auto AssayDetector::analyze_startup_sample(
     }
   }
 
-  const auto best = std::max_element(votes.begin(), votes.end());
+  const auto best = std::ranges::max_element(votes);
   if (*best == 0) {
     return result;
   }
@@ -851,7 +977,7 @@ auto AssayDetector::analyze_startup_sample(
       "25,000-fragment window votes: bisulfite=" + std::to_string(votes.at(0)) +
       ", atac=" + std::to_string(votes.at(1)) +
       ", rna=" + std::to_string(votes.at(2));
-  if (std::count(votes.begin(), votes.end(), *best) != 1) {
+  if (std::ranges::count(votes, *best) != 1) {
     result.assay_result.confidence =
         "low (conflicting " + vote_summary + "; default)";
     return result;
