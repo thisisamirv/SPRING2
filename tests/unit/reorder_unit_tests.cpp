@@ -2,6 +2,7 @@
 // reorder_quality_id_unit_tests.cpp, bucket_offset_scan_unit_tests.cpp
 #include "../../src/common/bitset_dictionary.h"
 #include "../../src/reorder/reorder_chunk_config.h"
+#include "../../src/reorder/reorder_secondary_index.h"
 #include "../../src/reorder/reorder_shift_config.h"
 #include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
@@ -12,14 +13,18 @@
 #include "read_reordering_impl.h"
 #include "thread_pool.h"
 #include <array>
+#include <atomic>
+#include <bit>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <future>
+#include <latch>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -49,7 +54,192 @@ auto check_unique_slots(const spring::boophf_t &index,
   }
 }
 
+auto expected_secondary_matches(const std::vector<std::bitset<64>> &reads,
+                                const std::vector<bool> &active,
+                                uint64_t reference, uint64_t mask,
+                                uint32_t first, uint32_t last)
+    -> std::vector<uint32_t> {
+  std::vector<uint32_t> expected;
+  for (uint32_t id = last;; --id) {
+    if (active.at(id) && std::popcount((reference ^ reads.at(id).to_ullong()) &
+                                       mask) <= spring::THRESH_REORDER) {
+      expected.push_back(id);
+    }
+    if (id == first) {
+      break;
+    }
+  }
+  return expected;
+}
+
 } // namespace
+
+TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
+  constexpr std::size_t kReadCount = 257;
+  constexpr uint64_t kSeed = 741;
+  constexpr int kTrials = 200;
+  constexpr std::size_t kDeletedRead = 200;
+  std::mt19937_64 random(kSeed); // NOLINT: repeatable test data
+  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<uint32_t> ids(kReadCount);
+  std::vector<bool> active(kReadCount, true);
+  for (std::size_t i = 0; i < kReadCount; ++i) {
+    ids.at(i) = static_cast<uint32_t>(i);
+    reads.at(i) = std::bitset<64>(random());
+  }
+  spring::detail::ReorderSecondaryBucket bucket(ids, reads);
+  for (std::size_t i = 64; i < 128; ++i) {
+    bucket.erase(static_cast<uint32_t>(i));
+    active.at(i) = false;
+  }
+  bucket.erase(kDeletedRead);
+  active.at(kDeletedRead) = false;
+
+  for (int trial = 0; trial < kTrials; ++trial) {
+    const uint64_t reference = random();
+    const uint64_t random_mask = random();
+    const uint64_t mask = trial % 2 == 0 ? random_mask & random() : random_mask;
+    const auto first = static_cast<uint32_t>(random() % kReadCount);
+    const auto last =
+        first + static_cast<uint32_t>(random() % (kReadCount - first));
+    std::vector<uint32_t> actual;
+    CHECK_FALSE(bucket.find(reference, mask, first, last, [&](uint32_t id) {
+      actual.push_back(id);
+      return false;
+    }));
+    const auto expected =
+        expected_secondary_matches(reads, active, reference, mask, first, last);
+    CHECK(actual == expected);
+    if (!expected.empty()) {
+      uint32_t found = 0;
+      CHECK(bucket.find(reference, mask, first, last, [&](uint32_t id) {
+        found = id;
+        return true;
+      }));
+      CHECK(found == expected.front());
+    }
+  }
+}
+
+TEST_CASE("Secondary index preserves the candidate snapshot limit") {
+  constexpr uint32_t kReadCount = spring::MAX_SEARCH_REORDER + 128;
+  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<uint32_t> ids(kReadCount);
+  for (uint32_t id = 0; id < kReadCount; ++id) {
+    ids.at(id) = id;
+  }
+  const spring::detail::ReorderSecondaryBucket bucket(ids, reads);
+  constexpr uint32_t kFirst = kReadCount - spring::MAX_SEARCH_REORDER;
+  std::vector<uint32_t> snapshot_matches;
+  CHECK_FALSE(bucket.find(0, 0, kFirst, kReadCount - 1, [&](uint32_t id) {
+    snapshot_matches.push_back(id);
+    return false;
+  }));
+  REQUIRE(snapshot_matches.size() == spring::MAX_SEARCH_REORDER);
+  for (uint32_t i = 0; i < snapshot_matches.size(); ++i) {
+    CHECK(snapshot_matches.at(i) == kReadCount - 1 - i);
+  }
+}
+
+TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
+  constexpr std::size_t kReadCount = 4200;
+  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<uint32_t> ids(kReadCount);
+  for (std::size_t i = 0; i < kReadCount; ++i) {
+    ids.at(i) = static_cast<uint32_t>(i);
+  }
+  spring::detail::ReorderSecondaryBucket bucket(ids, reads);
+  std::atomic<bool> done{false};
+  std::latch reader_started(1);
+  auto reader = std::async(std::launch::async, [&] {
+    reader_started.count_down();
+    while (true) {
+      uint32_t previous = kReadCount;
+      bool ordered = true;
+      bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t id) {
+        ordered = ordered && id < previous;
+        previous = id;
+        return false;
+      });
+      if (!ordered) {
+        return false;
+      }
+      if (done.load(std::memory_order_relaxed)) {
+        break;
+      }
+    }
+    return true;
+  });
+  reader_started.wait();
+  std::vector<std::future<void>> workers;
+  workers.reserve(4);
+  for (uint32_t lane = 0; lane < 4; ++lane) {
+    workers.push_back(std::async(std::launch::async, [&, lane] {
+      for (uint32_t id = lane; id < kReadCount - 1; id += 4) {
+        bucket.erase(id);
+      }
+    }));
+  }
+  for (auto &worker : workers) {
+    worker.get();
+  }
+  done.store(true, std::memory_order_relaxed);
+  CHECK(reader.get());
+  uint32_t found = 0;
+  CHECK(bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t id) {
+    found = id;
+    return true;
+  }));
+  CHECK(found == kReadCount - 1);
+  bucket.erase(kReadCount - 1);
+  CHECK_FALSE(bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1,
+                          [](uint32_t) { return true; }));
+}
+
+TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 2;
+  dictionary.dict_numreads = 128;
+  dictionary.startpos = {0, 64, 128};
+  dictionary.empty_bin.assign(2, 0);
+  std::vector<std::bitset<64>> reads(128);
+  for (uint32_t i = 0; i < 128; ++i) {
+    dictionary.read_id.push_back(i);
+  }
+  spring::detail::ReorderSecondaryIndex small;
+  uint64_t small_budget = 32;
+  small.build(dictionary, reads, small_budget);
+  CHECK(small.bucket_count() == 0);
+
+  constexpr uint64_t kMetadataBytes =
+      2 * sizeof(std::unique_ptr<spring::detail::ReorderSecondaryBucket>);
+  constexpr uint64_t kCandidatesBytes =
+      2 * sizeof(std::pair<uint32_t, uint32_t>);
+  constexpr uint64_t kBucketBytes =
+      sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
+      sizeof(spring::detail::ReorderSecondaryBucket::Planes) +
+      (2 * sizeof(uint64_t));
+  uint64_t tight_budget = kMetadataBytes + kCandidatesBytes + kBucketBytes;
+  spring::detail::ReorderSecondaryIndex tight;
+  tight.build(dictionary, reads, tight_budget);
+  CHECK(tight.bucket_count() == 1);
+  CHECK(tight_budget == kCandidatesBytes);
+
+  spring::detail::ReorderSecondaryIndex index;
+  constexpr uint64_t kBudget = 100000;
+  uint64_t budget = kBudget;
+  index.build(dictionary, reads, budget);
+  CHECK(index.bucket_count() == 2);
+  CHECK(budget < kBudget);
+  REQUIRE(index.bucket(1) != nullptr);
+  index.erase(1, 127);
+  uint32_t found = 0;
+  CHECK(index.bucket(1)->find(0, ~uint64_t{0}, 64, 127, [&](uint32_t id) {
+    found = id;
+    return true;
+  }));
+  CHECK(found == 126);
+}
 
 TEST_CASE("pthash internal and external builds produce unique slots") {
   std::vector<uint64_t> keys(4096);

@@ -15,6 +15,7 @@
 #include "raii.h"
 #include "read_reordering.h"
 #include "reorder_chunk_config.h"
+#include "reorder_secondary_index.h"
 #include "reorder_shift_config.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
@@ -70,6 +71,7 @@ template <size_t bitset_size> struct reorder_global {
   int numdict{NUM_DICT_REORDER};
 
   bool paired_end{false};
+  uint64_t available_memory_bytes{0};
   std::bitset<bitset_size> mask64;
   std::bitset<bitset_size> mask_lsb;
   std::array<char, 2> depleted_base_by_stream{'N', 'N'};
@@ -601,6 +603,7 @@ inline void clear_remaining_read(std::span<uint8_t> remaining_reads,
 struct reorder_search_locks {
   std::span<SpringMutex> dictionary;
   std::span<SpringMutex> read;
+  std::span<const ReorderSecondaryIndex> secondary;
 };
 
 struct reorder_worker_context {
@@ -771,6 +774,54 @@ auto search_match(
                                                  std::max<int64_t>(1, num_thr);
     const int64_t to_copy =
         std::min(scan_limit, std::max<int64_t>(0, bucket_end - bucket_begin));
+    if constexpr (bitset_size == 64) {
+      const auto *secondary =
+          locks.secondary.empty()
+              ? nullptr
+              : locks.secondary[static_cast<std::size_t>(dictionary_index)]
+                    .bucket(bucket_start_index);
+      if (secondary != nullptr && mutate_dict && claim) {
+        const auto &length_mask =
+            !use_reverse_match
+                ? length_masks.at(0).at(
+                      reorder_state.max_readlen -
+                      std::min<int>(ref_len - shift, reorder_state.max_readlen))
+                : length_masks.at(shift).at(
+                      reorder_state.max_readlen -
+                      std::min<int>(ref_len + shift,
+                                    reorder_state.max_readlen));
+        const auto ids = spring::at(dict_view, dictionary_index).read_ids();
+        const uint32_t first_id =
+            ids[static_cast<std::size_t>(bucket_end - to_copy)];
+        const uint32_t last_id = ids[static_cast<std::size_t>(bucket_end - 1)];
+        if (lock_dict) {
+          spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
+              .unlock();
+        }
+        found_match = secondary->find(
+            ref.to_ullong(),
+            (length_mask & ~index_masks.at(dictionary_index)).to_ullong(),
+            first_id, last_id, [&](uint32_t read_id) {
+              if (!detail::is_remaining_read(remaining_reads_view, read_id) ||
+                  !spring::at(read_locks_view, detail::lock_shard(read_id))
+                       .try_lock()) {
+                return false;
+              }
+              const bool available =
+                  detail::is_remaining_read(remaining_reads_view, read_id);
+              if (available) {
+                detail::clear_remaining_read(remaining_reads_view, read_id);
+                matched_read_id = read_id;
+              }
+              spring::at(read_locks_view, detail::lock_shard(read_id)).unlock();
+              return available;
+            });
+        if (found_match) {
+          break;
+        }
+        continue;
+      }
+    }
     // Most buckets are tiny, so keep the snapshot on the stack.
     constexpr size_t kInlineCandidates = 32;
     std::array<uint32_t, kInlineCandidates> inline_candidates{};
@@ -911,6 +962,36 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       std::span<const bbhashdict>(dict,
                                   static_cast<size_t>(reorder_state.numdict)),
       2);
+  std::array<detail::ReorderSecondaryIndex, NUM_DICT_REORDER> secondary_indexes;
+  if constexpr (bitset_size == 64) {
+    constexpr uint64_t kMaxSecondaryIndexBytes = 512ULL << 20U;
+    constexpr uint64_t kMemoryBudgetDivisor = 64;
+    uint64_t budget =
+        std::min(kMaxSecondaryIndexBytes,
+                 reorder_state.available_memory_bytes / kMemoryBudgetDivisor);
+    const uint64_t initial_budget = budget;
+    if (reorder_state.depleted_base_by_stream[0] == 'N' &&
+        reorder_state.depleted_base_by_stream[1] == 'N' &&
+        std::ranges::all_of(read_lengths_view, [&](uint16_t length) {
+          return length == reorder_state.max_readlen;
+        })) {
+      for (int i = 0; i < reorder_state.numdict; ++i) {
+        secondary_indexes.at(static_cast<std::size_t>(i))
+            .build(dict_view[static_cast<std::size_t>(i)], read_view, budget);
+      }
+      const auto bucket_count = std::accumulate(
+          secondary_indexes.begin(), secondary_indexes.end(), std::size_t{0},
+          [](std::size_t total, const detail::ReorderSecondaryIndex &index) {
+            return total + index.bucket_count();
+          });
+      if (bucket_count != 0) {
+        SPRING_LOG_INFO("Reorder secondary index: " +
+                        format_uint_with_commas(bucket_count) + " buckets, " +
+                        format_uint_with_commas(initial_budget - budget) +
+                        " bytes");
+      }
+    }
+  }
   std::vector<uint8_t> remaining_reads_storage(reorder_state.numreads,
                                                uint8_t{1});
   uint8_t *remaining_reads = remaining_reads_storage.data();
@@ -1117,6 +1198,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             }
             spring::at(dict_view, dictionary_index)
                 .remove(bucket_range.data(), pending_bucket_start, read_id);
+            secondary_indexes.at(static_cast<std::size_t>(dictionary_index))
+                .erase(pending_bucket_start, read_id);
             pending_delete_it = pending_bin_deletions.at(dictionary_index)
                                     .erase(pending_delete_it);
             spring::at(dict_locks_data_view,
@@ -1214,6 +1297,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             spring::at(dict_view, dictionary_index)
                 .remove(bucket_range.data(), bucket_start_index,
                         current_read_id);
+            secondary_indexes.at(static_cast<std::size_t>(dictionary_index))
+                .erase(bucket_start_index,
+                       static_cast<uint32_t>(current_read_id));
             spring::at(dict_locks_data_view,
                        detail::lock_shard(bucket_start_index))
                 .unlock();
@@ -1309,6 +1395,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   {
                       .dictionary = dict_locks_data_view,
                       .read = read_locks_data_view,
+                      .secondary = secondary_indexes,
                   },
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, false, shift, reference_length, reorder_state,
@@ -1326,6 +1413,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   {
                       .dictionary = dict_locks_data_view,
                       .read = read_locks_data_view,
+                      .secondary = secondary_indexes,
                   },
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, true, shift, reference_length, reorder_state,
@@ -1742,6 +1830,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
   reorder_global<bitset_size> reorder_state(
       static_cast<int>(cp.read_info.max_readlen));
   reorder_state.paired_end = cp.encoding.paired_end;
+  reorder_state.available_memory_bytes = cp.encoding.available_memory_bytes;
   std::ranges::copy(cp.encoding.depleted_base_by_stream,
                     reorder_state.depleted_base_by_stream.begin());
 
