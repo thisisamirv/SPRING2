@@ -91,5 +91,12 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     [ENCFF000MNC](https://www.encodeproject.org/files/ENCFF000MNC/).
   - **Tests:** Single-end RRBS assay detection.
 
+- **`fixture_16.fastq.gz`**
+  - **Reads:** The first 250,000 read-1 records from a paired-end run, 75 bases
+    each; the mate file is not included.
+  - **Assay:** Total RNA sequencing of human GM18507 cells, from ENCODE file
+    [ENCFF312AWH](https://www.encodeproject.org/files/ENCFF312AWH/).
+  - **Tests:** Single-file RNA assay detection and gzipped FASTQ input.
+
 Frozen archive compatibility fixtures are documented separately in
 [`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).
