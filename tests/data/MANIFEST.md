@@ -106,5 +106,12 @@ headers start with `@`, **not** the `>` used in standard FASTA.
     and [ENCFF951LHO](https://www.encodeproject.org/files/ENCFF951LHO/) (R2).
   - **Tests:** Paired snRNA-seq detection and R1-only layout evidence.
 
+- **`fixture_18_R1.fastq.gz`, `fixture_18_R2.fastq.gz`**
+  - **Reads:** The first 250,000 aligned paired records per file.
+  - **Assay:** Mouse bulk ATAC sequencing from ENCODE files
+    [ENCFF488RVS](https://www.encodeproject.org/files/ENCFF488RVS/) (R1) and
+    [ENCFF575LXK](https://www.encodeproject.org/files/ENCFF575LXK/) (R2).
+  - **Tests:** Available for ATAC assay tests and benchmarks.
+
 Frozen archive compatibility fixtures are documented separately in
 [`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).
