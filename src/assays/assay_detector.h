@@ -36,6 +36,8 @@ struct AssayDetectionStats {
   uint64_t atac_adapters_r1 = 0;
   uint64_t atac_adapters_r2 = 0;
   uint64_t atac_adapters_r3 = 0;
+  // Bounded distinct full-read hashes for non-terminal full Tn5 motifs.
+  std::array<std::vector<std::size_t>, 3> internal_atac_reads;
   uint64_t poly_a_tails_r1 = 0;
   uint64_t poly_a_tails_r2 = 0;
   uint64_t poly_a_tails_r3 = 0;
@@ -159,31 +161,30 @@ private:
       -> DetectionResult;
 
   void note_kmer_hits(AssayDetectionStats &stats, const std::string &seq,
-                      std::uint8_t lane);
+                      std::uint8_t lane, bool dense_short_reads);
 
   void record_startup_sequence(AssayDetectionStats &stats,
                                input_detection_summary &summary,
                                const std::string &header,
-                               const std::string &seq, std::uint8_t lane);
+                               const std::string &seq, std::uint8_t lane,
+                               bool dense_short_reads);
 
-  [[nodiscard]] auto
-  sample_fastq_mates(const std::string &read1_path,
-                     const std::string &read2_path, bool paired_end,
-                     bool adaptive_sampling, bool window_fallback,
-                     bool sample_to_limit, bool &stopped_for_target,
-                     std::vector<AssayDetectionStats> &windows,
-                     StartupAnalysisResult &result) -> bool;
+  [[nodiscard]] auto sample_fastq_mates(
+      const std::string &read1_path, const std::string &read2_path,
+      bool paired_end, bool adaptive_sampling, bool window_fallback,
+      bool sample_to_limit, bool dense_short_reads, bool &stopped_for_target,
+      std::vector<AssayDetectionStats> &windows, StartupAnalysisResult &result)
+      -> bool;
 
-  [[nodiscard]] auto
-  sample_fasta_mates(const std::string &read1_path,
-                     const std::string &read2_path, bool paired_end,
-                     bool adaptive_sampling, bool window_fallback,
-                     bool sample_to_limit, bool &stopped_for_target,
-                     std::vector<AssayDetectionStats> &windows,
-                     StartupAnalysisResult &result) -> bool;
+  [[nodiscard]] auto sample_fasta_mates(
+      const std::string &read1_path, const std::string &read2_path,
+      bool paired_end, bool adaptive_sampling, bool window_fallback,
+      bool sample_to_limit, bool dense_short_reads, bool &stopped_for_target,
+      std::vector<AssayDetectionStats> &windows, StartupAnalysisResult &result)
+      -> bool;
 
   void sample_grouped_r3(const std::string &read3_path, bool fasta_input,
-                         bool window_fallback,
+                         bool window_fallback, bool dense_short_reads,
                          std::vector<AssayDetectionStats> &windows,
                          StartupAnalysisResult &result);
 

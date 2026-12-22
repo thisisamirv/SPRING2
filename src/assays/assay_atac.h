@@ -23,6 +23,9 @@ grouped_archive_allows_atac_adapter_stripping(const std::string &archive_note)
 // ATAC_ADAPTER_MIN_MATCH bases (same rule as terminal adapter stripping).
 [[nodiscard]] auto has_atac_adapter(const std::string &seq) -> bool;
 
+// Full mosaic-end matches require separate terminal-adapter classification.
+[[nodiscard]] auto has_full_atac_motif(const std::string &seq) -> bool;
+
 [[nodiscard]] auto
 should_consider_atac_adapter_stripping(const compression_params &cp,
                                        bool fasta_input,

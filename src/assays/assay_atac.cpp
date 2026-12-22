@@ -32,6 +32,9 @@ constexpr double kAtacAdapterMediumFraction = 0.01;
 constexpr double kAtacAdapterMediumScore = 70.0;
 constexpr double kAtacAdapterWeakFraction = 0.003;
 constexpr double kAtacAdapterWeakScore = 35.0;
+constexpr double kInternalAtacAdapterScore = 5.0;
+constexpr std::size_t kMinInternalAtacLaneSamples = 25000;
+constexpr std::size_t kMinDistinctInternalAtacReads = 2;
 constexpr double kAtacPromoterStrongRatio = 5.0;
 constexpr double kAtacPromoterStrongScore = 50.0;
 constexpr double kAtacPromoterModerateScore = 25.0;
@@ -79,6 +82,19 @@ auto score_atac_assay(const AssayDetectionStats &stats, bool reference_loaded)
     result.evidence.emplace_back("Tn5 adapters (weak)");
   }
 
+  const std::array<std::size_t, 3> lane_sizes{stats.r1_lengths.size(),
+                                              stats.r2_lengths.size(),
+                                              stats.r3_lengths.size()};
+  for (std::size_t lane = 0; lane < lane_sizes.size(); ++lane) {
+    if (lane_sizes.at(lane) >= kMinInternalAtacLaneSamples &&
+        stats.internal_atac_reads.at(lane).size() >=
+            kMinDistinctInternalAtacReads) {
+      result.score += kInternalAtacAdapterScore;
+      result.evidence.emplace_back("internal Tn5 motifs (supporting only)");
+      break;
+    }
+  }
+
   if (reference_loaded && stats.total_sampled_kmers > 0) {
     const double atac_ref_score =
         static_cast<double>(stats.atac_hits) /
@@ -103,6 +119,19 @@ auto has_atac_adapter(const std::string &seq) -> bool {
   }
   return detect_atac_adapter_tail_info(seq,
                                        static_cast<uint32_t>(seq.size())) != 0;
+}
+
+auto has_full_atac_motif(const std::string &seq) -> bool {
+  for (const std::string_view adapter : kAtacAdapters) {
+    const auto match = std::search(seq.begin(), seq.end(), adapter.begin(),
+                                   adapter.end(), [](char base, char expected) {
+                                     return dna_ascii_upper(base) == expected;
+                                   });
+    if (match != seq.end()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 auto should_consider_atac_adapter_stripping(const compression_params &cp,

@@ -403,6 +403,58 @@ TEST_CASE("Low-complexity k-mers do not obscure exon evidence") {
   std::filesystem::remove(test_fq);
 }
 
+TEST_CASE("Inconclusive short reads receive denser reference sampling") {
+  const std::string test_fq = "test_dense_short_kmers.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  const std::string read = "NGTTGGCCTTGGGGTTCAACGTACGT";
+  write_sampling_fastq_records(out, read, 100);
+  out.close();
+
+  AssayDetector detector;
+  const auto fixed = detector.analyze_startup_sample(test_fq, "", "", "", "",
+                                                     false, false, false);
+  CHECK(fixed.assay_result.assay == "dna");
+  const auto adaptive =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(adaptive.input_summary.sampled_fragments == 100);
+  CHECK(adaptive.assay_result.assay == "rna");
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Dense short-read k-mer support is counted per read") {
+  const std::string test_fq = "test_dense_short_read_counts.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "NTTCTATCACACCTCTGGGGAACCCC", 2);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.assay_result.assay == "dna");
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Dense short-read retry includes grouped FASTA R3") {
+  const std::string r1 = "test_dense_short_R1.fa";
+  const std::string r3 = "test_dense_short_R3.fa";
+  std::ofstream out1(r1, std::ios::binary);
+  std::ofstream out3(r3, std::ios::binary);
+  for (int i = 0; i < 100; ++i) {
+    out1 << ">sample\n" << std::string(26, 'N') << '\n';
+    out3 << ">sample\nNGTTGGCCTTGGGGTTCAACGTACGT\n";
+  }
+  out1.close();
+  out3.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(r1, "", r3, "", "", false, true);
+  CHECK(result.input_summary.sampled_fragments == 100);
+  CHECK(result.assay_result.assay == "sc-rna");
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r3);
+}
+
 TEST_CASE("Junction scoring requires enough reads and multiple transcripts") {
   AssayDetectionStats stats;
   stats.r1_lengths.assign(10000, 75);
@@ -993,6 +1045,21 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK_FALSE(should_enable_rna_tail_stripping(cp));
   }
 
+  SUBCASE("Sparse mouse ATAC motifs remain supporting evidence (fixture_18)") {
+    const std::string r1 = data_dir + "fixture_18_R1.fastq.gz";
+    const std::string r2 = data_dir + "fixture_18_R2.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    REQUIRE(std::filesystem::exists(r2));
+    const auto res =
+        detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
+    INFO("Fixture 18 assay: " << res.assay_result.assay << ", confidence: "
+                              << res.assay_result.confidence);
+    CHECK(res.input_summary.sampled_fragments == 250000);
+    CHECK(res.assay_result.assay == "dna");
+    CHECK(res.assay_result.confidence.find("internal Tn5 motifs") !=
+          std::string::npos);
+  }
+
   SUBCASE("Barcode layout alone does not determine the assay (fixture_17)") {
     const std::string r1 = data_dir + "fixture_17_R1.fastq.gz";
     REQUIRE(std::filesystem::exists(r1));
@@ -1040,6 +1107,27 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     const AssayDetector::DetectionResult res =
         detector.detect(r1, "", "", "", "");
     CHECK(res.assay == "dna");
+  }
+
+  SUBCASE("Shortened DNA reads do not become ATAC") {
+    std::ifstream input(data_dir + "fixture_4.fastq", std::ios::binary);
+    REQUIRE(input.is_open());
+    const std::string trimmed_path = "test_short_dna_fixture.fq";
+    std::ofstream out(trimmed_path, std::ios::binary);
+    std::string header;
+    std::string sequence;
+    std::string plus;
+    std::string quality;
+    while (std::getline(input, header) && std::getline(input, sequence) &&
+           std::getline(input, plus) && std::getline(input, quality)) {
+      out << header << '\n'
+          << sequence.substr(0, 26) << '\n'
+          << plus << '\n'
+          << quality.substr(0, 26) << '\n';
+    }
+    out.close();
+    CHECK(detector.detect(trimmed_path, "", "", "", "").assay == "dna");
+    std::filesystem::remove(trimmed_path);
   }
 }
 
@@ -1150,6 +1238,83 @@ TEST_CASE("ATAC adapter detection matches terminal strip, not internal kmers") {
   const std::string lowercase_terminal =
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaactgtctcttatacacatct";
   CHECK(has_atac_adapter(lowercase_terminal));
+}
+
+TEST_CASE("Full internal Tn5 motifs are weak supporting evidence") {
+  CHECK(spring::has_full_atac_motif("ACctgtctcttatacacatctGG"));
+  CHECK(spring::has_full_atac_motif("AGATGTGTATAAGAGACAGTT"));
+  CHECK_FALSE(spring::has_full_atac_motif("ACCTGTCTCTTATACGG"));
+
+  AssayDetectionStats stats;
+  stats.r1_lengths.assign(25000, 26);
+  stats.internal_atac_reads.at(0) = {1, 2};
+  const auto weak = score_atac_assay(stats, false);
+  CHECK(weak.score > 0.0);
+  CHECK(weak.score < spring::kMinimumSpecialtyAssayScore);
+  CHECK(pick_specialty_assay(0.0, weak.score, 0.0) == nullptr);
+  stats.atac_hits = 9;
+  stats.intron_hits = 3;
+  stats.total_sampled_kmers = 100;
+  const auto combined = score_atac_assay(stats, true);
+  stats.internal_atac_reads.at(0).clear();
+  CHECK(combined.score == score_atac_assay(stats, true).score + weak.score);
+  stats.internal_atac_reads.at(0) = {1, 2};
+  stats.r1_lengths.pop_back();
+  CHECK(score_atac_assay(stats, false).score == 0.0);
+  stats.r1_lengths.push_back(26);
+  stats.internal_atac_reads.at(0).pop_back();
+  CHECK(score_atac_assay(stats, false).score == 0.0);
+}
+
+TEST_CASE("Duplicate internal Tn5 reads cannot supply diverse evidence") {
+  const std::string test_fq = "test_duplicate_internal_tn5.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "ACCTGTCTCTTATACACATCTGG", 12500);
+  write_sampling_fastq_records(out, "acctgtctcttatacacatctgg", 12501);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.assay_result.assay == "dna");
+  CHECK(result.assay_result.confidence.find("internal Tn5") ==
+        std::string::npos);
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Terminal Tn5 matches are not also internal evidence") {
+  const std::string test_fq = "test_terminal_tn5_not_internal.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "ACGTACGTACGTACGTACGTACGT", 24998);
+  write_sampling_fastq_records(out, "AACTGTCTCTTATACACATCT", 1);
+  write_sampling_fastq_records(out, "CCAGATGTGTATAAGAGACAG", 1);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.assay_result.assay == "dna");
+  CHECK(result.assay_result.confidence.find("internal Tn5") ==
+        std::string::npos);
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE(
+    "Distinct internal Tn5 reads survive window merging but remain weak") {
+  const std::string test_fq = "test_internal_tn5_windows.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, "ACCTGTCTCTTATACACATCTGG", 1);
+  write_sampling_fastq_records(out, "ACGTACGTACGTACGTACGTACGT", 24999);
+  write_sampling_fastq_records(out, "TCCTGTCTCTTATACACATCTGT", 1);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.assay_result.assay == "dna");
+  CHECK(result.assay_result.confidence.find("internal Tn5 motifs") !=
+        std::string::npos);
+  std::filesystem::remove(test_fq);
 }
 
 TEST_CASE("ATAC adapter-only read is not stripped to empty") {

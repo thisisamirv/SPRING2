@@ -119,6 +119,16 @@ The reference has a FASTA index (`ref_hg38_gencode49.fa.fai`) for efficient rand
 This reference supports alignment sketches for assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection. Automatic detection normally samples 10,000 fragments, or fewer at EOF, and can extend to 250,000 when the initial sample is inconclusive or fewer than 10,000 fragments have usable sequence: at least 20 A/C/G/T bases in either mate, or at least half the bases for reads shorter than 40 bases. An inconclusive initial sample is reread during extension. Other characters are not removed from the reads.
 
 K-mers with Shannon entropy below 1.2 bits are excluded from reference scoring.
+When an adaptive initial sample is inconclusive, 18–26-base reads are
+rescanned at every 17-mer offset. For these short reads, each reference
+category receives at most one hit per read, rather than one per overlapping
+k-mer. Longer reads retain the normal 10-base stride.
+
+Full Tn5/Nextera mosaic-end motifs away from a strippable terminal adapter
+provide weak supporting evidence only: at least two distinct read sequences
+must occur in a lane with at least 25,000 sampled reads. They cannot select an
+assay by themselves, are not used as terminal stripping matches, and are not
+unique to ATAC.
 Junction evidence requires at least 10 matching reads, at least 0.1% of one
 sampled lane, and matches from at least two reference transcripts. Junction
 evidence alone gives medium confidence.
