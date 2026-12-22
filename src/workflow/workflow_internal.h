@@ -53,15 +53,26 @@ enum class compression_storage_path : uint8_t { memory_path, disk_path };
 struct compression_storage_resources {
   uint64_t estimated_input_bytes = 0;
   uint64_t available_memory_bytes = 0;
+  uint64_t grouped_primary_bytes = 0;
+  uint64_t grouped_secondary_bytes = 0;
+  bool grouped = false;
+  bool shared_order = false;
 };
 
 struct compression_storage_plan {
   uint64_t estimated_input_bytes = 0;
   uint64_t estimated_peak_intermediate_bytes = 0;
+  uint64_t estimated_grouped_memory_bytes = 0;
+  uint64_t estimated_grouped_disk_bytes = 0;
   uint64_t safety_margin_bytes = 0;
   uint64_t required_peak_memory_bytes = 0;
   uint64_t available_memory_bytes = 0;
   compression_storage_path selected_path = compression_storage_path::disk_path;
+};
+
+struct grouped_compression_inputs {
+  string_list secondary_paths;
+  bool shared_order = false;
 };
 
 struct archive_semantic_version {
@@ -93,19 +104,9 @@ void validate_output_targets(const std::string &archive_path,
                              const std::vector<std::string> &output_paths);
 void validate_compression_target(const std::vector<std::string> &input_paths,
                                  const std::string &archive_path);
-struct archive_assay_metadata {
-  std::string assay = "auto";
-  std::string confidence = "N/A";
-};
-
-// Read assay (+ confidence) from a member archive's cp.bin for grouped-lane
-// inheritance after the primary was compressed with -y auto.
-auto assay_metadata_from_archive_path(const std::string &archive_path,
-                                      std::string_view archive_label)
-    -> archive_assay_metadata;
 // Bind aliased R3 to the selected mate's CRCs from the primary read archive.
-void populate_read3_alias_digests_from_read_archive(
-    bundle_manifest &manifest, const std::string &read_archive_path);
+void populate_read3_alias_digests(bundle_manifest &manifest,
+                                  const compression_params &cp);
 // Verify read3_alias_source against stored mate CRCs (and/or cp.bin).
 // require_digests: audit fails when binding digests are absent; decompress
 // warns.
@@ -117,10 +118,11 @@ auto build_compression_storage_plan_from_resources(
     const compression_storage_resources &resources,
     CompressionStorageRoute compression_route =
         CompressionStorageRoute::automatic) -> compression_storage_plan;
-auto build_compression_storage_plan(const string_list &input_paths,
-                                    double memory_cap_gb,
-                                    CompressionStorageRoute compression_route =
-                                        CompressionStorageRoute::automatic)
+auto build_compression_storage_plan(
+    const string_list &input_paths, double memory_cap_gb,
+    CompressionStorageRoute compression_route =
+        CompressionStorageRoute::automatic,
+    const grouped_compression_inputs *grouped = nullptr)
     -> compression_storage_plan;
 // Resolve <archive-name><suffix> under temp_dir when set, else beside archive.
 auto resolve_compression_workspace_dir(

@@ -6,6 +6,7 @@
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
 #include "compression_dispatch.h"
+#include "fs_utils.h"
 #include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>
@@ -248,6 +249,67 @@ TEST_CASE("Compression storage explicit routes override resource boundaries") {
     CHECK(disk.selected_path == spring::compression_storage_path::disk_path);
     CHECK(disk.required_peak_memory_bytes == memory.required_peak_memory_bytes);
   }
+}
+
+TEST_CASE("Grouped compression planning accounts for additional memory") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t primary_bytes = 128 * mib;
+  constexpr uint64_t secondary_bytes = 64 * mib;
+  spring::compression_storage_resources resources{
+      .estimated_input_bytes = primary_bytes + secondary_bytes,
+      .available_memory_bytes = 8ULL * 1024ULL * mib,
+      .grouped_primary_bytes = primary_bytes,
+      .grouped_secondary_bytes = secondary_bytes,
+      .grouped = true,
+      .shared_order = true,
+  };
+  const auto shared =
+      spring::build_compression_storage_plan_from_resources(resources);
+  REQUIRE(shared.estimated_grouped_memory_bytes > 0);
+  REQUIRE(shared.estimated_grouped_disk_bytes > 0);
+  resources.shared_order = false;
+  const auto grouped =
+      spring::build_compression_storage_plan_from_resources(resources);
+  CHECK(shared.required_peak_memory_bytes > grouped.required_peak_memory_bytes);
+  resources.grouped = false;
+  const auto standard =
+      spring::build_compression_storage_plan_from_resources(resources);
+  CHECK(grouped.required_peak_memory_bytes >
+        standard.required_peak_memory_bytes);
+  resources.grouped = true;
+  resources.shared_order = true;
+  resources.available_memory_bytes = shared.required_peak_memory_bytes - 1;
+  CHECK(spring::build_compression_storage_plan_from_resources(resources)
+            .selected_path == spring::compression_storage_path::disk_path);
+  CHECK(spring::build_compression_storage_plan_from_resources(
+            resources, spring::CompressionStorageRoute::memory)
+            .selected_path == spring::compression_storage_path::memory_path);
+  resources.available_memory_bytes = shared.required_peak_memory_bytes;
+  CHECK(spring::build_compression_storage_plan_from_resources(resources)
+            .selected_path == spring::compression_storage_path::memory_path);
+  CHECK(spring::build_compression_storage_plan_from_resources(
+            resources, spring::CompressionStorageRoute::disk)
+            .selected_path == spring::compression_storage_path::disk_path);
+  resources.estimated_input_bytes = std::numeric_limits<uint64_t>::max();
+  resources.grouped_primary_bytes = std::numeric_limits<uint64_t>::max();
+  resources.grouped_secondary_bytes = std::numeric_limits<uint64_t>::max();
+  resources.available_memory_bytes = std::numeric_limits<uint64_t>::max() - 1;
+  const auto saturated =
+      spring::build_compression_storage_plan_from_resources(resources);
+  CHECK(saturated.required_peak_memory_bytes ==
+        std::numeric_limits<uint64_t>::max());
+  CHECK(saturated.selected_path == spring::compression_storage_path::disk_path);
+
+  const std::string fixture = sample_asset_path("fixture_4.fastq");
+  const spring::grouped_compression_inputs inputs{
+      .secondary_paths = {fixture},
+      .shared_order = true,
+  };
+  const auto file_plan = spring::build_compression_storage_plan(
+      {fixture}, 1024.0, spring::CompressionStorageRoute::automatic, &inputs);
+  CHECK(file_plan.estimated_input_bytes ==
+        2 * spring::estimate_total_input_size_bytes({fixture}));
+  CHECK(file_plan.estimated_grouped_memory_bytes > 0);
 }
 
 TEST_CASE("Compression storage zero input still reserves the safety margin") {

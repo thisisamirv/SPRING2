@@ -11,6 +11,7 @@
 #include "common/test_failure_injection.h"
 #include "compression_dispatch.h"
 #include "fs_utils.h"
+#include "grouped_lane_order.h"
 #include "input_preparation.h"
 #include "io_utils.h"
 #include "paired_end_mate_ordering.h"
@@ -32,6 +33,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -490,7 +492,9 @@ void encode_short_read_members(
     const std::filesystem::path &side_stream_artifact_dir,
     const uint64_t available_memory_bytes,
     const StageMembers &stage_archive_members,
-    const StageFromDir &stage_archive_members_from_dir) {
+    const StageFromDir &stage_archive_members_from_dir,
+    const std::filesystem::path &grouped_order_output,
+    std::vector<uint32_t> *memory_grouped_order) {
   reorder_encoder_artifact reorder_artifact;
   post_encode_side_stream_artifact post_encode_side_streams;
   reordered_stream_artifact reordered_streams_artifact;
@@ -598,6 +602,19 @@ void encode_short_read_members(
   });
   release_reorder_encoder_artifact(reorder_artifact);
 
+  if (memory_grouped_order != nullptr) {
+    *memory_grouped_order = make_grouped_shared_order(
+        reordered_streams_artifact.read_order_entries, cp.read_info.num_reads);
+  } else if (!grouped_order_output.empty()) {
+    write_grouped_shared_order(
+        reordered_streams_artifact.read_order_entries,
+        use_disk_workspace
+            ? std::filesystem::path(resolve_archive_entry_disk_path(
+                  encoder_artifact_dir.string(), "read_order_entries.bin"))
+            : std::filesystem::path(),
+        cp.read_info.num_reads, grouped_order_output);
+  }
+
   if (needs_post_encode_side_streams) {
     run_timed_step(
         "Reordering and compressing quality and/or ids ...",
@@ -683,7 +700,9 @@ void run_standard_preprocess_attempts(
     const compression_params &preprocess_seed_cp,
     const compression_io_config &io_config, ProgressBar &progress,
     const bool fasta_input, const bool validate_sample_during_preprocess,
-    const bool pairing_only_flag, const int num_thr) {
+    const bool pairing_only_flag, const int num_thr,
+    const string_list &staged_inputs,
+    const std::vector<std::string> *memory_inputs) {
   for (int preprocess_attempt = 0;; ++preprocess_attempt) {
     compression_params attempt_cp = preprocess_seed_cp;
     attempt_cp.encoding.long_flag =
@@ -703,7 +722,8 @@ void run_standard_preprocess_attempts(
             prepared_inputs.input_path_1, prepared_inputs.input_path_2,
             attempt_cp, fasta_input, &progress,
             validate_sample_during_preprocess ? &preprocess_seed_summary
-                                              : nullptr);
+                                              : nullptr,
+            memory_inputs);
       });
       cp = std::move(attempt_cp);
       long_flag = cp.encoding.long_flag;
@@ -726,6 +746,12 @@ void run_standard_preprocess_attempts(
 
       cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
       prepared_inputs = prepare_compression_inputs(io_config, num_thr);
+      if (!staged_inputs.empty()) {
+        prepared_inputs.input_path_1 = staged_inputs.at(0);
+        if (io_config.paired_end) {
+          prepared_inputs.input_path_2 = staged_inputs.at(1);
+        }
+      }
 
       if (preprocess_seed_summary.requires_long_mode()) {
         preprocess_seed_summary = detect_input_properties(
@@ -1071,7 +1097,12 @@ void compress_standard(
     // instead of "N/A" (used so grouped R3/index inherit auto confidence from
     // the primary rather than looking like an explicit -y selection).
     const std::string &inherited_assay_confidence = {},
-    std::string_view temp_dir = {}) {
+    std::string_view temp_dir = {},
+    const std::filesystem::path &grouped_order_output = {},
+    const string_list &staged_inputs = {},
+    const std::vector<std::string> *memory_inputs = nullptr,
+    std::vector<uint32_t> *memory_grouped_order = nullptr,
+    compression_params *output_params = nullptr) {
   const auto compression_start = clock_type::now();
 
   const compression_io_config io_config =
@@ -1139,6 +1170,15 @@ void compress_standard(
     });
     prepared_compression_inputs prepared_inputs =
         std::move(setup.prepared_inputs);
+    if (!staged_inputs.empty()) {
+      if (staged_inputs.size() != (io_config.paired_end ? 2U : 1U)) {
+        throw std::runtime_error("Invalid staged grouped input count.");
+      }
+      prepared_inputs.input_path_1 = staged_inputs.at(0);
+      if (io_config.paired_end) {
+        prepared_inputs.input_path_2 = staged_inputs.at(1);
+      }
+    }
     compression_params cp = std::move(setup.cp);
     bool long_flag = setup.long_flag;
     const bool fasta_input = setup.fasta_input;
@@ -1164,7 +1204,7 @@ void compress_standard(
         cp, long_flag, preprocess_output, prepared_inputs,
         preprocess_seed_summary, preprocess_seed_cp, io_config, progress,
         fasta_input, validate_sample_during_preprocess, pairing_only_flag,
-        num_thr);
+        num_thr, staged_inputs, memory_inputs);
     cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
 
     std::unordered_map<std::string, std::string> archive_members;
@@ -1190,7 +1230,18 @@ void compress_standard(
           preserve_order, standard_work_dir, preserve_quality,
           reorder_artifact_dir, preserve_id, encoder_artifact_dir,
           use_disk_workspace, side_stream_artifact_dir, available_memory_bytes,
-          stage_archive_members, stage_archive_members_from_dir);
+          stage_archive_members, stage_archive_members_from_dir,
+          grouped_order_output, memory_grouped_order);
+    } else if (memory_grouped_order != nullptr) {
+      *memory_grouped_order =
+          make_identity_grouped_order(cp.read_info.num_reads);
+    } else if (!grouped_order_output.empty()) {
+      write_identity_grouped_order(cp.read_info.num_reads,
+                                   grouped_order_output);
+    }
+
+    if (output_params != nullptr) {
+      *output_params = cp;
     }
 
     std::vector<tar_archive_source> archive_sources;
@@ -1265,17 +1316,73 @@ void compress_standard(
   }
 }
 
-void compress_grouped_bundle(const CompressOptions &options,
-                             const compression_storage_plan &storage_plan,
-                             ProgressBar &progress, const bool has_r3,
-                             const bool has_i1, const bool has_i2) {
+struct grouped_secondary_context {
+  std::reference_wrapper<const CompressOptions> options;
+  std::reference_wrapper<const compression_storage_plan> storage_plan;
+  std::filesystem::path temp_dir;
+  std::reference_wrapper<const std::vector<uint32_t>> memory_order;
+  std::string assay;
+  std::string confidence;
+};
+
+void compress_grouped_secondary(const grouped_secondary_context &context,
+                                const string_list &inputs,
+                                const std::filesystem::path &archive_path,
+                                std::string_view group_name,
+                                std::string &archive_bytes) {
+  const auto &options = context.options.get();
+  const auto &storage_plan = context.storage_plan.get();
+  const bool memory_route =
+      storage_plan.selected_path == compression_storage_path::memory_path;
+  string_list staged_inputs;
+  std::vector<std::string> memory_inputs;
   if (options.strip_order) {
-    throw std::runtime_error(
-        "Grouped compression does not currently support --strip o: "
-        "independently reordered lanes may become misaligned. "
-        "Preserve read order for grouped inputs.");
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      if (memory_route) {
+        memory_inputs.push_back(reorder_grouped_lane_in_memory(
+            inputs.at(i), context.memory_order.get()));
+      } else {
+        const std::string staging_name =
+            std::string(group_name) + "-" + std::to_string(i);
+        const auto staged = context.temp_dir / ("ordered-" + staging_name);
+        stage_grouped_lane_in_shared_order(
+            inputs.at(i), context.temp_dir / "shared-order.bin", staged,
+            context.temp_dir / ("stage-" + staging_name));
+        staged_inputs.push_back(staged.string());
+      }
+    }
   }
-  if (has_i2 && !has_i1) {
+  std::string note = options.note;
+  if (!note.empty()) {
+    note += " | ";
+  }
+  note += group_name;
+  compress_standard(
+      inputs, {archive_path.string()}, options.num_threads, false,
+      options.strip_quality, options.strip_ids, options.quality_options,
+      options.compression_level, note, options.verbosity, false, "", "", "",
+      context.assay, "", options.cb_len, options.cb_len_was_explicit,
+      memory_route ? &archive_bytes : nullptr, storage_plan.selected_path,
+      storage_plan.available_memory_bytes, context.confidence, {}, {},
+      staged_inputs, memory_inputs.empty() ? nullptr : &memory_inputs);
+  for (const auto &path : staged_inputs) {
+    std::filesystem::remove(path);
+  }
+}
+
+auto resolve_grouped_read3_alias(const CompressOptions &options)
+    -> std::string_view {
+  if (paths_refer_to_same_file(options.r3_path, options.input_paths.at(0))) {
+    return "R1";
+  }
+  if (paths_refer_to_same_file(options.r3_path, options.input_paths.at(1))) {
+    return "R2";
+  }
+  return {};
+}
+
+void validate_grouped_compression_inputs(const CompressOptions &options) {
+  if (!options.i2_path.empty() && options.i1_path.empty()) {
     throw std::runtime_error(
         "Grouped compression: I2 requires I1 (set i1_path with i2_path).");
   }
@@ -1287,7 +1394,13 @@ void compress_grouped_bundle(const CompressOptions &options,
     throw std::runtime_error(
         "Number of output files not equal to 1 for grouped compression.");
   }
+}
 
+void compress_grouped_bundle(const CompressOptions &options,
+                             const compression_storage_plan &storage_plan,
+                             ProgressBar &progress, const bool has_r3,
+                             const bool has_i1, const bool has_i2) {
+  validate_grouped_compression_inputs(options);
   const std::string output_archive_path =
       options.output_paths.empty()
           ? default_archive_name_from_input(options.input_paths.at(0))
@@ -1320,7 +1433,11 @@ void compress_grouped_bundle(const CompressOptions &options,
   const std::filesystem::path grouped_temp_dir =
       resolve_compression_workspace_dir(output_archive_fs_path,
                                         options.temp_dir, ".grouped-tmp");
-  create_directories_or_throw(grouped_temp_dir, "grouped temp directory");
+  const bool memory_route =
+      storage_plan.selected_path == compression_storage_path::memory_path;
+  if (!memory_route) {
+    create_directories_or_throw(grouped_temp_dir, "grouped temp directory");
+  }
 
   const std::string read_archive_path =
       (grouped_temp_dir / read_archive_name).string();
@@ -1328,8 +1445,20 @@ void compress_grouped_bundle(const CompressOptions &options,
       (grouped_temp_dir / read3_archive_name).string();
   const std::string index_archive_path =
       (grouped_temp_dir / index_archive_name).string();
+  const std::filesystem::path shared_order =
+      options.strip_order && !memory_route
+          ? grouped_temp_dir / "shared-order.bin"
+          : std::filesystem::path();
+  std::vector<uint32_t> memory_order;
+  std::string read_archive_bytes;
+  std::string read3_archive_bytes;
+  std::string index_archive_bytes;
+  compression_params primary_params{};
 
   auto const cleanup_grouped_temp = [&]() noexcept -> void {
+    if (memory_route) {
+      return;
+    }
     try {
       std::error_code cleanup_ec;
       std::filesystem::remove_all(grouped_temp_dir, cleanup_ec);
@@ -1353,8 +1482,12 @@ void compress_grouped_bundle(const CompressOptions &options,
         options.quality_options, options.compression_level, options.note,
         options.verbosity, false, options.r3_path, options.i1_path,
         options.i2_path, options.assay, options.i1_path, options.cb_len,
-        options.cb_len_was_explicit, nullptr, storage_plan.selected_path,
-        storage_plan.available_memory_bytes);
+        options.cb_len_was_explicit,
+        memory_route ? &read_archive_bytes : nullptr,
+        storage_plan.selected_path, storage_plan.available_memory_bytes, {}, {},
+        shared_order, {}, nullptr,
+        memory_route && options.strip_order ? &memory_order : nullptr,
+        &primary_params);
 
     // Keep R3/index assay labels consistent with the primary. After -y auto,
     // also inherit confidence so secondaries are not treated as explicit -y
@@ -1362,46 +1495,34 @@ void compress_grouped_bundle(const CompressOptions &options,
     std::string grouped_assay = options.assay;
     std::string grouped_confidence;
     if (options.assay == "auto") {
-      const archive_assay_metadata primary_assay =
-          assay_metadata_from_archive_path(read_archive_path,
-                                           read_archive_name);
-      grouped_assay = primary_assay.assay;
-      grouped_confidence = primary_assay.confidence;
+      grouped_assay = primary_params.read_info.assay.empty()
+                          ? "auto"
+                          : primary_params.read_info.assay;
+      grouped_confidence = primary_params.read_info.assay_confidence.empty()
+                               ? "N/A"
+                               : primary_params.read_info.assay_confidence;
     }
 
-    std::string read3_alias_source;
-    if (has_r3) {
-      if (paths_refer_to_same_file(options.r3_path,
-                                   options.input_paths.at(0))) {
-        read3_alias_source = "R1";
-      } else if (paths_refer_to_same_file(options.r3_path,
-                                          options.input_paths.at(1))) {
-        read3_alias_source = "R2";
-      } else {
-        compress_standard(
-            read3_inputs, {read3_archive_path}, options.num_threads,
-            options.strip_order, options.strip_quality, options.strip_ids,
-            options.quality_options, options.compression_level,
-            options.note.empty() ? std::string("read3-group")
-                                 : (options.note + " | read3-group"),
-            options.verbosity, false, "", "", "", grouped_assay, "",
-            options.cb_len, options.cb_len_was_explicit, nullptr,
-            storage_plan.selected_path, storage_plan.available_memory_bytes,
-            grouped_confidence);
-      }
+    const grouped_secondary_context secondary_context{
+        .options = std::cref(options),
+        .storage_plan = std::cref(storage_plan),
+        .temp_dir = grouped_temp_dir,
+        .memory_order = std::cref(memory_order),
+        .assay = grouped_assay,
+        .confidence = grouped_confidence,
+    };
+    const std::string read3_alias_source(
+        has_r3 ? resolve_grouped_read3_alias(options) : std::string_view());
+    if (has_r3 && read3_alias_source.empty()) {
+      compress_grouped_secondary(secondary_context, read3_inputs,
+                                 read3_archive_path, "read3-group",
+                                 read3_archive_bytes);
     }
 
     if (has_i1) {
-      compress_standard(
-          index_inputs, {index_archive_path}, options.num_threads,
-          options.strip_order, options.strip_quality, options.strip_ids,
-          options.quality_options, options.compression_level,
-          options.note.empty() ? std::string("index-group")
-                               : (options.note + " | index-group"),
-          options.verbosity, false, "", "", "", grouped_assay, "",
-          options.cb_len, options.cb_len_was_explicit, nullptr,
-          storage_plan.selected_path, storage_plan.available_memory_bytes,
-          grouped_confidence);
+      compress_grouped_secondary(secondary_context, index_inputs,
+                                 index_archive_path, "index-group",
+                                 index_archive_bytes);
     }
 
     bundle_manifest manifest{
@@ -1432,30 +1553,29 @@ void compress_grouped_bundle(const CompressOptions &options,
                    : std::string(),
     };
     if (!read3_alias_source.empty()) {
-      populate_read3_alias_digests_from_read_archive(manifest,
-                                                     read_archive_path);
+      populate_read3_alias_digests(manifest, primary_params);
     }
     std::vector<tar_archive_source> bundle_sources;
     bundle_sources.push_back({
         .archive_path = read_archive_name,
-        .disk_path = read_archive_path,
-        .contents = std::string(),
-        .from_memory = false,
+        .disk_path = memory_route ? std::string() : read_archive_path,
+        .contents = std::move(read_archive_bytes),
+        .from_memory = memory_route,
     });
     if (has_r3 && read3_alias_source.empty()) {
       bundle_sources.push_back({
           .archive_path = read3_archive_name,
-          .disk_path = read3_archive_path,
-          .contents = std::string(),
-          .from_memory = false,
+          .disk_path = memory_route ? std::string() : read3_archive_path,
+          .contents = std::move(read3_archive_bytes),
+          .from_memory = memory_route,
       });
     }
     if (has_i1) {
       bundle_sources.push_back({
           .archive_path = index_archive_name,
-          .disk_path = index_archive_path,
-          .contents = std::string(),
-          .from_memory = false,
+          .disk_path = memory_route ? std::string() : index_archive_path,
+          .contents = std::move(index_archive_bytes),
+          .from_memory = memory_route,
       });
     }
     bundle_sources.push_back({
@@ -1502,6 +1622,10 @@ void compress(const CompressOptions &options) {
   }
   // Cap 2-arg parallel_for sites (dictionary, stream helpers) to CLI -t.
   const ScopedParallelThreadBudget parallel_budget(options.num_threads);
+  const bool has_r3 = !options.r3_path.empty();
+  const bool has_i1 = !options.i1_path.empty();
+  const bool has_i2 = !options.i2_path.empty();
+  const bool grouped_bundle = has_r3 || has_i1 || has_i2;
   if (!options.temp_dir.empty() &&
       options.compression_route == CompressionStorageRoute::memory) {
     SPRING_LOG_INFO(
@@ -1509,8 +1633,24 @@ void compress(const CompressOptions &options) {
         "selected (no disk workspace is created).");
   }
 
+  grouped_compression_inputs grouped_inputs;
+  grouped_inputs.shared_order = options.strip_order;
+  if (has_r3 &&
+      (options.input_paths.size() < 2 ||
+       (!paths_refer_to_same_file(options.r3_path, options.input_paths.at(0)) &&
+        !paths_refer_to_same_file(options.r3_path,
+                                  options.input_paths.at(1))))) {
+    grouped_inputs.secondary_paths.push_back(options.r3_path);
+  }
+  if (has_i1) {
+    grouped_inputs.secondary_paths.push_back(options.i1_path);
+  }
+  if (has_i2) {
+    grouped_inputs.secondary_paths.push_back(options.i2_path);
+  }
   const compression_storage_plan storage_plan = build_compression_storage_plan(
-      options.input_paths, options.memory_cap_gb, options.compression_route);
+      options.input_paths, options.memory_cap_gb, options.compression_route,
+      grouped_bundle ? &grouped_inputs : nullptr);
   if (storage_plan.selected_path == compression_storage_path::disk_path) {
     if (options.compression_route == CompressionStorageRoute::disk) {
       std::cout << "Disk-backed compression path selected "
@@ -1547,17 +1687,16 @@ void compress(const CompressOptions &options) {
       format_uint_with_commas(storage_plan.estimated_input_bytes) +
       ", estimated_peak_intermediate_bytes=" +
       format_uint_with_commas(storage_plan.estimated_peak_intermediate_bytes) +
+      ", estimated_grouped_memory_bytes=" +
+      format_uint_with_commas(storage_plan.estimated_grouped_memory_bytes) +
+      ", estimated_grouped_disk_bytes=" +
+      format_uint_with_commas(storage_plan.estimated_grouped_disk_bytes) +
       ", safety_margin_bytes=" +
       format_uint_with_commas(storage_plan.safety_margin_bytes) +
       ", required_peak_memory_bytes=" +
       format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
       ", available_memory_bytes=" +
       format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
-
-  const bool has_r3 = !options.r3_path.empty();
-  const bool has_i1 = !options.i1_path.empty();
-  const bool has_i2 = !options.i2_path.empty();
-  const bool grouped_bundle = has_r3 || has_i1 || has_i2;
 
   if (grouped_bundle) {
     compress_grouped_bundle(options, storage_plan, progress, has_r3, has_i1,

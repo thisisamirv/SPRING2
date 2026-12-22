@@ -32,6 +32,7 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -152,8 +153,11 @@ void reset_input_stream(std::ifstream &file_stream, std::istream *&input_stream,
     return;
   }
 
-  file_stream.clear();
-  file_stream.seekg(0);
+  input_stream->clear();
+  input_stream->seekg(0);
+  if (!*input_stream) {
+    throw std::runtime_error("Failed to rewind compression input stream.");
+  }
 }
 
 void close_input_stream(std::ifstream &file_stream, std::istream *&input_stream,
@@ -163,7 +167,9 @@ void close_input_stream(std::ifstream &file_stream, std::istream *&input_stream,
     gzip_stream.reset();
     input_stream = nullptr;
   }
-  file_stream.close();
+  if (file_stream.is_open()) {
+    file_stream.close();
+  }
 }
 
 auto build_preprocess_paths(const std::string &input_path_1,
@@ -211,17 +217,25 @@ void open_preprocess_streams(
     std::array<std::ifstream, 2> &input_files,
     std::array<std::istream *, 2> &input_streams,
     std::array<std::unique_ptr<gzip_istream>, 2> &gzip_streams,
+    std::array<std::unique_ptr<std::istringstream>, 2> &memory_streams,
     const preprocess_paths &paths, const compression_params &compression_params,
-    const std::array<bool, 2> &gzip_enabled) {
+    const std::array<bool, 2> &gzip_enabled,
+    const std::vector<std::string> *memory_inputs) {
   for (int stream_index = 0; stream_index < 2; stream_index++) {
     if (stream_index == 1 && !compression_params.encoding.paired_end) {
       continue;
     }
 
-    open_input_stream(
-        input_files.at(stream_index), input_streams.at(stream_index),
-        gzip_streams.at(stream_index), paths.input_paths.at(stream_index),
-        gzip_enabled.at(stream_index));
+    if (memory_inputs != nullptr) {
+      memory_streams.at(stream_index) = std::make_unique<std::istringstream>(
+          memory_inputs->at(static_cast<size_t>(stream_index)), std::ios::in);
+      input_streams.at(stream_index) = memory_streams.at(stream_index).get();
+    } else {
+      open_input_stream(
+          input_files.at(stream_index), input_streams.at(stream_index),
+          gzip_streams.at(stream_index), paths.input_paths.at(stream_index),
+          gzip_enabled.at(stream_index));
+    }
   }
 }
 
@@ -719,8 +733,7 @@ auto load_stream_block(const prep_state &state, int stream_index,
 }
 
 auto strip_poly_at_step(const prep_state &state, int stream_index,
-                        stream_step_data &step)
-    -> void {
+                        stream_step_data &step) -> void {
   auto &cp = *state.cp;
   const auto &apply_poly_at = *state.apply_poly_at;
   auto &read_array = *state.read_array;
@@ -1732,8 +1745,8 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
         id_chunk.append(state.id_array_1->at(read_index));
         id_chunk.push_back('\n');
       }
-      output_artifact.post_encode_side_streams.raw_id_streams.at(0)
-          .append(id_chunk);
+      output_artifact.post_encode_side_streams.raw_id_streams.at(0).append(
+          id_chunk);
       id_chunk.clear();
     }
     if (stream_index != 0 || !defer_id) {
@@ -1994,8 +2007,9 @@ auto finish_prepared_input(const prep_state &state) -> void {
       }
       output_artifact.archive_members.insert_or_assign(
           "tail_" + std::to_string(stream_index + 1) + ".bin",
-          std::move(output_artifact.post_encode_side_streams.raw_tail_streams
-                        .at(static_cast<size_t>(stream_index))));
+          std::move(
+              output_artifact.post_encode_side_streams.raw_tail_streams.at(
+                  static_cast<size_t>(stream_index))));
     }
   }
   if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
@@ -2131,7 +2145,11 @@ auto configure_quality_binning(const compression_params &cp,
 auto throw_if_input_not_open(
     const compression_params &cp, const std::array<bool, 2> &input_gzip_enabled,
     const std::array<std::unique_ptr<gzip_istream>, 2> &gzip_streams,
-    const std::array<std::ifstream, 2> &input_files) -> void {
+    const std::array<std::ifstream, 2> &input_files,
+    const std::vector<std::string> *memory_inputs) -> void {
+  if (memory_inputs != nullptr) {
+    return;
+  }
   if ((input_gzip_enabled.at(0) &&
        (gzip_streams.at(0) == nullptr || !gzip_streams.at(0)->is_open())) ||
       (!input_gzip_enabled.at(0) && !input_files.at(0).is_open())) {
@@ -2150,23 +2168,31 @@ auto throw_if_input_not_open(
 auto preprocess(const std::string &infile_1, const std::string &infile_2,
                 compression_params &cp, const bool &fasta_input,
                 ProgressBar *progress,
-                const input_detection_summary *expected_summary)
+                const input_detection_summary *expected_summary,
+                const std::vector<std::string> *memory_inputs)
     -> preprocess_artifact {
+  if (memory_inputs != nullptr &&
+      memory_inputs->size() != (cp.encoding.paired_end ? 2U : 1U)) {
+    throw std::runtime_error("Invalid in-memory compression input count.");
+  }
   preprocess_artifact output_artifact;
   log_preprocess_start(infile_1, infile_2, cp, fasta_input);
   const preprocess_paths paths = build_preprocess_paths(infile_1, infile_2);
   const std::array<bool, 2> input_gzip_enabled = {
-      path_has_gzip_suffix(infile_1),
-      cp.encoding.paired_end && path_has_gzip_suffix(infile_2),
+      memory_inputs == nullptr && path_has_gzip_suffix(infile_1),
+      memory_inputs == nullptr && cp.encoding.paired_end &&
+          path_has_gzip_suffix(infile_2),
   };
   std::array<std::ifstream, 2> input_files;
   std::array<std::istream *, 2> input_streams = {nullptr, nullptr};
   std::array<std::unique_ptr<gzip_istream>, 2> gzip_streams{};
+  std::array<std::unique_ptr<std::istringstream>, 2> memory_streams{};
   std::array<std::string, 2> n_read_streams;
   std::array<std::vector<uint32_t>, 2> n_read_orders;
 
-  open_preprocess_streams(input_files, input_streams, gzip_streams, paths, cp,
-                          input_gzip_enabled);
+  open_preprocess_streams(input_files, input_streams, gzip_streams,
+                          memory_streams, paths, cp, input_gzip_enabled,
+                          memory_inputs);
 
   const bool apply_poly_at = should_enable_rna_tail_stripping(cp);
 
@@ -2195,9 +2221,8 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   }
 
   if (maybe_apply_atac_adapter_strip) {
-    SPRING_LOG_DEBUG(
-        "ATAC adapter stripping enabled (min overlap >= " +
-        std::to_string(ATAC_ADAPTER_MIN_MATCH) + " bp)");
+    SPRING_LOG_DEBUG("ATAC adapter stripping enabled (min overlap >= " +
+                     std::to_string(ATAC_ADAPTER_MIN_MATCH) + " bp)");
   }
 
   // With --I1, cb_prefix_source_external disables R1 prefix stripping.
@@ -2225,8 +2250,15 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
         ", cb_len=" + std::to_string(cp.encoding.cb_len) + " bp)");
   }
 
-  const uint64_t total_input_bytes =
-      input_file_bytes(infile_1, infile_2, cp.encoding.paired_end);
+  uint64_t total_input_bytes = 0;
+  if (memory_inputs != nullptr) {
+    for (const auto &input : *memory_inputs) {
+      total_input_bytes += input.size();
+    }
+  } else {
+    total_input_bytes =
+        input_file_bytes(infile_1, infile_2, cp.encoding.paired_end);
+  }
 
   uint32_t max_readlen = 0;
   input_detection_summary observed_summary;
@@ -2243,7 +2275,8 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
 
   std::array<char, 256> quality_binning_table{};
   configure_quality_binning(cp, quality_binning_table);
-  throw_if_input_not_open(cp, input_gzip_enabled, gzip_streams, input_files);
+  throw_if_input_not_open(cp, input_gzip_enabled, gzip_streams, input_files,
+                          memory_inputs);
   detect_paired_id_pattern(input_files, input_streams, gzip_streams, paths, cp,
                            input_gzip_enabled, paired_id_code, paired_id_match);
   if (cp.encoding.paired_end && cp.encoding.preserve_id) {

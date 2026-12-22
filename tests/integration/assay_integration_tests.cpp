@@ -323,7 +323,9 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
   fs::remove_all(test_dir);
 }
 
-TEST_CASE("Grouped compression rejects order stripping") {
+// Assertion macros contribute most of this end-to-end test's complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Grouped sc-RNA compression keeps lanes aligned without order") {
   const std::string dir = "grouped_sc_rna_unordered_test_tmp";
   fs::create_directories(dir);
   const std::string r1 = dir + "/r1.fastq";
@@ -338,26 +340,45 @@ TEST_CASE("Grouped compression rejects order stripping") {
       .i2_path = i2,
       .num_records = kGroupedRnaRecords,
   });
-  const std::string log = dir + "/error.log";
-  for (const std::string &extra :
-       {" --I1 " + q(i1) + " --I2 " + q(i2) + " --strip o",
-        " --R3 " + q(i1) + " --strip ioq"}) {
-    CHECK(system_status(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                        extra + " -o " + q(archive) + " -t 1 -y sc-rna > " +
-                        q(log) + " 2>&1") != 0);
-    CHECK(read_file_binary(log).find(
-              "Grouped compression does not currently support --strip o") !=
-          std::string::npos);
-    CHECK_FALSE(fs::exists(archive));
+  const std::array<std::string, 4> outputs{
+      dir + "/out1.fastq",
+      dir + "/out2.fastq",
+      dir + "/outi1.fastq",
+      dir + "/outi2.fastq",
+  };
+  for (const std::string route : {"memory", "disk"}) {
+    run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+               " --I1 " + q(i1) + " --I2 " + q(i2) + " --strip o -o " +
+               q(archive) + " -t 2 -y sc-rna --compression-route " + route +
+               (route == "memory" ? " --audit" : ""));
+    std::string cmd = spring_exe() + " -d -i " + q(archive) + " -o";
+    for (const auto &output : outputs) {
+      cmd += " " + q(output);
+    }
+    run_spring(cmd + " -t 2");
+    std::array<std::ifstream, 4> streams;
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      streams.at(i).open(outputs.at(i), std::ios::binary);
+      REQUIRE(streams.at(i).is_open());
+    }
+    for (int i = 0; i < kGroupedRnaRecords; ++i) {
+      std::string expected;
+      for (auto &stream : streams) {
+        std::string header;
+        std::string line;
+        REQUIRE(static_cast<bool>(std::getline(stream, header)));
+        const auto key = header.substr(0, header.find(' '));
+        if (expected.empty()) {
+          expected = key;
+        } else {
+          CHECK(key == expected);
+        }
+        for (int j = 0; j < 3; ++j) {
+          REQUIRE(static_cast<bool>(std::getline(stream, line)));
+        }
+      }
+    }
   }
-  {
-    std::ofstream existing(archive, std::ios::binary);
-    existing << "existing archive";
-  }
-  CHECK(system_status(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                      " --I1 " + q(i1) + " -o " + q(archive) + " --strip o > " +
-                      q(log) + " 2>&1") != 0);
-  CHECK(read_file_binary(archive) == "existing archive");
   fs::remove_all(dir);
 }
 

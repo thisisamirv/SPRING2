@@ -9,11 +9,13 @@
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include "workflow/archive_preview.h"
+#include "workflow/grouped_lane_order.h"
 #include "workflow/grouped_lane_recovery.h"
 #include "workflow/workflow_api.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -572,6 +574,340 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
              q(index) + " -t 1 -y dna --strip io");
   check_fallback("read IDs were stripped");
+  fs::remove_all(dir);
+}
+
+// Assertion macros contribute most of this end-to-end test's complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("New unordered grouped archives share one order without IDs") {
+  const std::string dir = "grouped_shared_order_test_tmp";
+  fs::create_directories(dir);
+  const std::array<std::string, 5> paths{
+      dir + "/r1.fastq", dir + "/r2.fastq", dir + "/r3.fastq",
+      dir + "/i1.fastq", dir + "/i2.fastq",
+  };
+  constexpr int count = 2500;
+  constexpr int key_stride = 73;
+  constexpr int sequence_suffix_length = 72;
+  constexpr int read_length = 80;
+  std::array<std::unordered_map<std::string, std::string>, 5> expected;
+  std::unordered_map<std::string, int> original_indexes;
+  std::vector<std::string> original_order;
+  {
+    std::array<std::ofstream, 5> outputs;
+    for (size_t lane = 0; lane < paths.size(); ++lane) {
+      outputs.at(lane).open(paths.at(lane), std::ios::binary);
+      REQUIRE(outputs.at(lane).is_open());
+    }
+    constexpr std::array bases{'A', 'C', 'G', 'T'};
+    for (int i = 0; i < count; ++i) {
+      auto value = static_cast<unsigned>((i * key_stride) % 4096);
+      std::string key(8, 'A');
+      for (char &base : key) {
+        base = bases.at(value % 4);
+        value /= 4;
+      }
+      original_order.push_back(key);
+      REQUIRE(original_indexes.emplace(key, i).second);
+      for (size_t lane = 0; lane < paths.size(); ++lane) {
+        std::string sequence = key;
+        for (int j = 0; j < sequence_suffix_length; ++j) {
+          sequence += bases.at((static_cast<unsigned>(i / 4) +
+                                static_cast<unsigned>(j / 9) +
+                                static_cast<unsigned>(lane)) %
+                               4);
+        }
+        if (i % 7 == 0) {
+          sequence.at(35) = 'N';
+        }
+        REQUIRE(expected.at(lane).emplace(key, sequence).second);
+        outputs.at(lane) << "@read" << (i % 5 == 0 ? 0 : i) << " " << (lane + 1)
+                         << ":N:0:ACGT\n"
+                         << sequence << "\n+\n"
+                         << std::string(read_length,
+                                        static_cast<char>('!' + (i % 40)))
+                         << "\n";
+      }
+    }
+  }
+  const std::string archive = dir + "/shared.sp";
+  const std::string blocked_workspace = dir + "/not-a-directory";
+  const std::string disk_workspace = dir + "/disk-work";
+  fs::create_directories(disk_workspace);
+  {
+    std::ofstream blocker(blocked_workspace, std::ios::binary);
+    blocker << "unchanged";
+    REQUIRE(static_cast<bool>(blocker));
+  }
+  struct route_case {
+    const char *route;
+    const char *strip;
+    bool disk;
+  };
+  for (const auto &[route, strip, chunked] : {
+           route_case{.route = "memory", .strip = "o", .disk = false},
+           route_case{.route = "disk", .strip = "ioq", .disk = true},
+           route_case{.route = "auto", .strip = "o", .disk = false},
+           route_case{.route = "auto", .strip = "io", .disk = true},
+       }) {
+    const ScopedEnvVar chunk_size({
+        .name = "SPRING2_REORDER_CHUNK_SIZE",
+        .value = chunked ? "500" : "50000000",
+    });
+    const std::string log = dir + "/compress.log";
+    const std::string memory_options =
+        chunked ? " --tmp-dir " + q(disk_workspace) + " -m 0.001"
+                : " --tmp-dir " + q(blocked_workspace) +
+                      (std::string(route) == "memory" ? " -m 0.001" : " -m 8");
+    REQUIRE(system_status(spring_exe() + " -c --R1 " + q(paths.at(0)) +
+                          " --R2 " + q(paths.at(1)) + " --R3 " +
+                          q(paths.at(2)) + " --I1 " + q(paths.at(3)) +
+                          " --I2 " + q(paths.at(4)) + " -o " + q(archive) +
+                          " -t 2 -y dna --strip " + strip +
+                          " --compression-route " + route + memory_options +
+                          " -v info > " + q(log) + " 2>&1") == 0);
+    if (chunked) {
+      CHECK(read_file_binary(log).find("chunks of up to 500 reads") !=
+            std::string::npos);
+      CHECK(read_file_binary(log).find("Compression storage path: disk_path") !=
+            std::string::npos);
+      CHECK(fs::is_empty(disk_workspace));
+    } else {
+      CHECK(read_file_binary(log).find(
+                "Compression storage path: memory_path") != std::string::npos);
+      CHECK(read_file_binary(blocked_workspace) == "unchanged");
+    }
+    SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
+    SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
+    SpringReader indexes(archive, spring::SpringReaderLane::Index, 2);
+    ReadRecord r1;
+    ReadRecord r2;
+    ReadRecord r3;
+    ReadRecord i1;
+    ReadRecord i2;
+    bool reordered = false;
+    for (int i = 0; i < count; ++i) {
+      REQUIRE(reads.next(r1, r2));
+      REQUIRE(read3.next(r3));
+      REQUIRE(indexes.next(i1, i2));
+      const auto key = r1.sequence.substr(0, 8);
+      reordered = reordered || key != original_order.at(static_cast<size_t>(i));
+      const std::array<const ReadRecord *, 5> records{&r1, &r2, &r3, &i1, &i2};
+      for (size_t lane = 0; lane < records.size(); ++lane) {
+        REQUIRE(expected.at(lane).contains(key));
+        CHECK(records.at(lane)->sequence == expected.at(lane).at(key));
+        if (std::string(strip) == "o") {
+          const int original = original_indexes.at(key);
+          CHECK(records.at(lane)->id ==
+                "@read" + std::to_string(original % 5 == 0 ? 0 : original) +
+                    " " + std::to_string(lane + 1) + ":N:0:ACGT");
+          CHECK(records.at(lane)->quality ==
+                std::string(read_length,
+                            static_cast<char>('!' + (original % 40))));
+        }
+      }
+    }
+    CHECK(reordered);
+    CHECK_FALSE(reads.next(r1, r2));
+    CHECK_FALSE(read3.next(r3));
+    CHECK_FALSE(indexes.next(i1, i2));
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
+             q(paths.at(1)) + " --R3 " + q(paths.at(2)) + " --I1 " +
+             q(paths.at(3)) + " --I2 " + q(paths.at(4)) + " -o " + q(archive) +
+             " -t 2 -y dna --compression-route memory --tmp-dir " +
+             q(blocked_workspace));
+  const std::array<std::string, 5> ordered_outputs{
+      dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
+      dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
+      dir + "/orderedi2.fastq",
+  };
+  std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) + " -o";
+  for (const auto &path : ordered_outputs) {
+    decompress_cmd += " " + q(path);
+  }
+  run_spring(decompress_cmd + " -t 2");
+  for (size_t i = 0; i < paths.size(); ++i) {
+    check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
+                      read_file_binary(paths.at(i)), "ordered grouped memory");
+  }
+  CHECK(read_file_binary(blocked_workspace) == "unchanged");
+  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
+             q(paths.at(1)) + " --R3 " + q(paths.at(1)) + " --I1 " +
+             q(paths.at(3)) + " -o " + q(archive) +
+             " -t 2 -y dna --strip io --audit");
+  {
+    SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
+    SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
+    SpringReader index(archive, spring::SpringReaderLane::Index, 2);
+    ReadRecord r1;
+    ReadRecord r2;
+    ReadRecord r3;
+    ReadRecord i1;
+    for (int i = 0; i < count; ++i) {
+      REQUIRE(reads.next(r1, r2));
+      REQUIRE(read3.next(r3));
+      REQUIRE(index.next(i1));
+      CHECK(r3.sequence == r2.sequence);
+      CHECK(i1.sequence.substr(0, 8) == r1.sequence.substr(0, 8));
+    }
+    CHECK_FALSE(reads.next(r1, r2));
+    CHECK_FALSE(read3.next(r3));
+    CHECK_FALSE(index.next(i1));
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
+             q(paths.at(1)) + " --R3 " + q(paths.at(0)) + " -o " + q(archive) +
+             " -t 2 -y dna --strip o");
+  const std::string alias1 = dir + "/alias1.fastq";
+  const std::string alias2 = dir + "/alias2.fastq";
+  const std::string alias3 = dir + "/alias3.fastq";
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(alias1) + " " +
+             q(alias2) + " " + q(alias3) + " -t 1");
+  check_bytes_equal(read_file_binary(alias1), read_file_binary(alias3),
+                    "unordered R1 alias");
+  const std::string short_index = dir + "/short.fastq";
+  {
+    std::ofstream out(short_index, std::ios::binary);
+    out << "@one\nACGT\n+\nIIII\n";
+    REQUIRE(static_cast<bool>(out));
+  }
+  const std::string existing = dir + "/existing.sp";
+  {
+    std::ofstream out(existing, std::ios::binary);
+    out << "existing archive";
+  }
+  const std::string log = dir + "/failure.log";
+  CHECK(system_status(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
+                      q(paths.at(1)) + " --I1 " + q(short_index) +
+                      " --strip o -o " + q(existing) + " -t 1 > " + q(log) +
+                      " 2>&1") != 0);
+  CHECK(read_file_binary(log).find("different read counts") !=
+        std::string::npos);
+  CHECK(read_file_binary(existing) == "existing archive");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Shared ordering preserves FASTQ end-of-file formatting") {
+  const std::string dir = "grouped_shared_format_test_tmp";
+  fs::create_directories(dir);
+  const auto order = fs::path(dir) / "order";
+  spring::write_grouped_shared_order({2, 3, 0, 4, 1, 5}, {}, 6, order);
+  const std::string input = dir + "/input.fastq";
+  const auto output = fs::path(dir) / "ordered.fastq";
+  const std::string first = "@a\r\nA\r\n+\r\nI\r\n";
+  const std::string second = "@b\r\nC\r\n+\r\nI\r\n";
+  const std::string third = "@c\r\nG\r\n+\r\nI";
+  {
+    std::ofstream out(input, std::ios::binary);
+    out << first << second << third;
+    REQUIRE(static_cast<bool>(out));
+  }
+  spring::stage_grouped_lane_in_shared_order(input, order, output,
+                                             fs::path(dir) / "scratch");
+  std::string expected = third;
+  expected += "\r\n";
+  expected += first;
+  expected += second.substr(0, second.size() - 2);
+  CHECK(read_file_binary(output.string()) == expected);
+  CHECK(spring::reorder_grouped_lane_in_memory(input, {2, 0, 1}) ==
+        read_file_binary(output.string()));
+  {
+    std::ofstream out(input, std::ios::binary);
+    out << first << second << third << "\r\n\r\n";
+    REQUIRE(static_cast<bool>(out));
+  }
+  spring::stage_grouped_lane_in_shared_order(input, order, output,
+                                             fs::path(dir) / "scratch");
+  expected = third;
+  expected += "\r\n";
+  expected += first;
+  expected += second;
+  expected += "\r\n";
+  CHECK(read_file_binary(output.string()) == expected);
+  CHECK(spring::reorder_grouped_lane_in_memory(input, {2, 0, 1}) ==
+        read_file_binary(output.string()));
+  fs::remove_all(dir);
+}
+
+// Assertion macros contribute most of this end-to-end test's complexity.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
+  const std::string dir = "grouped_shared_fasta_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fa";
+  const std::string r2 = dir + "/r2.fa";
+  const std::string r3 = dir + "/r3.fa.gz";
+  const std::string i1 = dir + "/i1.fa.gz";
+  const std::string archive = dir + "/test.sp";
+  std::string first;
+  std::string second;
+  for (int i = 0; i < 32; ++i) {
+    const std::string header = ">read" + std::to_string(i) + "\r\n";
+    const std::string sequence =
+        std::string(static_cast<size_t>(i + 1), 'A') + "cGTACGTACGTACGT";
+    first += header;
+    first += sequence.substr(0, 8);
+    first += "\r\n";
+    first += sequence.substr(8);
+    first += "\r\n";
+    second += header + sequence + "\r\n";
+  }
+  {
+    std::ofstream out1(r1, std::ios::binary);
+    std::ofstream out2(r2, std::ios::binary);
+    std::ofstream out3(r3, std::ios::binary);
+    std::ofstream outi(i1, std::ios::binary);
+    out1 << first;
+    out2 << second;
+    out3 << spring::gzip_compress_string(first, 1);
+    for (const auto &block : spring::bgzf_compress_buffer(second, 1)) {
+      outi << block;
+    }
+    outi << spring::bgzf_eof_block();
+    REQUIRE(static_cast<bool>(out1));
+    REQUIRE(static_cast<bool>(out2));
+    REQUIRE(static_cast<bool>(out3));
+    REQUIRE(static_cast<bool>(outi));
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
+             q(r3) + " --I1 " + q(i1) + " -o " + q(archive) +
+             " -t 1 -y dna --strip io --compression-route memory");
+  {
+    SpringReader reads(archive, spring::SpringReaderLane::Reads, 1);
+    SpringReader read3(archive, spring::SpringReaderLane::Read3, 1);
+    SpringReader index(archive, spring::SpringReaderLane::Index, 1);
+    CHECK(reads.params().encoding.long_flag);
+    CHECK(read3.params().gzip.streams[0].was_gzipped);
+    CHECK(read3.params().read_info.input_filename_1 == "r3.fa.gz");
+    CHECK(index.params().gzip.streams[0].is_bgzf);
+    ReadRecord first_read;
+    ReadRecord second_read;
+    ReadRecord third_read;
+    ReadRecord index_read;
+    for (int i = 0; i < 32; ++i) {
+      REQUIRE(reads.next(first_read, second_read));
+      REQUIRE(read3.next(third_read));
+      REQUIRE(index.next(index_read));
+      CHECK(first_read.sequence == second_read.sequence);
+      CHECK(first_read.sequence == third_read.sequence);
+      CHECK(first_read.sequence == index_read.sequence);
+    }
+    CHECK_FALSE(reads.next(first_read, second_read));
+    CHECK_FALSE(read3.next(third_read));
+    CHECK_FALSE(index.next(index_read));
+  }
+  const std::string out1 = dir + "/out1.fa";
+  const std::string out2 = dir + "/out2.fa";
+  const std::string out3 = dir + "/out3.fa.gz";
+  const std::string outi = dir + "/outi.fa.gz";
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) + " " +
+             q(out2) + " " + q(out3) + " " + q(outi) + " -t 1");
+  CHECK_FALSE(read_gzip_file_binary(out3).empty());
+  CHECK_FALSE(read_gzip_file_binary(outi).empty());
+  const std::string bgzf = read_file_binary(outi);
+  REQUIRE(bgzf.size() > 14);
+  CHECK(bgzf.at(12) == 'B');
+  CHECK(bgzf.at(13) == 'C');
   fs::remove_all(dir);
 }
 

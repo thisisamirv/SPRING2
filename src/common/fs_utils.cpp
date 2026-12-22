@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -406,6 +407,9 @@ auto estimate_total_input_size_bytes(
       1);
   uint64_t total_size = 0;
   for (const uint64_t size : sizes) {
+    if (size > std::numeric_limits<uint64_t>::max() - total_size) {
+      return std::numeric_limits<uint64_t>::max();
+    }
     total_size += size;
   }
   return total_size;

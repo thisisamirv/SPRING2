@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace spring {
 
@@ -60,7 +61,8 @@ struct preprocess_artifact {
 auto preprocess(const std::string &infile_1, const std::string &infile_2,
                 compression_params &cp, const bool &fasta_input,
                 ProgressBar *progress = nullptr,
-                const input_detection_summary *expected_summary = nullptr)
+                const input_detection_summary *expected_summary = nullptr,
+                const std::vector<std::string> *memory_inputs = nullptr)
     -> preprocess_artifact;
 
 auto detect_input_properties(const std::string &infile_1,

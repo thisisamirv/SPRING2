@@ -64,6 +64,7 @@ set(core_source_files
     ${source_dir}/workflow/compression_dispatch.cpp
     ${source_dir}/workflow/compression_workflow.cpp
     ${source_dir}/workflow/decompression_workflow.cpp
+    ${source_dir}/workflow/grouped_lane_order.cpp
     ${source_dir}/workflow/grouped_lane_recovery.cpp
     ${source_dir}/workflow/spring_audit.cpp
     ${source_dir}/workflow/workflow_shared.cpp

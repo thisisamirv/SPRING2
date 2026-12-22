@@ -410,35 +410,6 @@ void validate_compression_target(const std::vector<std::string> &input_paths,
   }
 }
 
-auto assay_metadata_from_archive_path(const std::string &archive_path,
-                                      std::string_view archive_label)
-    -> archive_assay_metadata {
-  auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
-  if (!contents.contains("cp.bin")) {
-    throw std::runtime_error(std::string("Could not find cp.bin in archive: ") +
-                             std::string(archive_label));
-  }
-
-  compression_params cp{};
-  decompression_archive_artifact artifact;
-  artifact.files = std::move(contents);
-  artifact.scratch_dir.clear();
-  try {
-    read_archive_compression_params(artifact, cp);
-  } catch (const std::exception &) {
-    throw std::runtime_error(
-        std::string("Could not parse cp.bin in archive: ") +
-        std::string(archive_label));
-  }
-  archive_assay_metadata meta;
-  meta.assay =
-      cp.read_info.assay.empty() ? std::string("auto") : cp.read_info.assay;
-  meta.confidence = cp.read_info.assay_confidence.empty()
-                        ? std::string("N/A")
-                        : cp.read_info.assay_confidence;
-  return meta;
-}
-
 namespace {
 
 auto compression_params_from_member_bytes(
@@ -476,27 +447,12 @@ auto read3_alias_stream_index(const std::string &alias_source) -> int {
 
 } // namespace
 
-void populate_read3_alias_digests_from_read_archive(
-    bundle_manifest &manifest, const std::string &read_archive_path) {
+void populate_read3_alias_digests(bundle_manifest &manifest,
+                                  const compression_params &cp) {
   if (manifest.read3_alias_source.empty()) {
     manifest.read3_alias_digests_present = false;
     return;
   }
-  const auto contents =
-      read_files_from_tar_memory(read_archive_path, {"cp.bin"});
-  if (!contents.contains("cp.bin")) {
-    throw std::runtime_error(
-        "Could not bind aliased R3 digests: missing cp.bin in " +
-        manifest.read_archive_name);
-  }
-  const std::string &cp_bytes = contents.at("cp.bin");
-  // Wrap as a one-member map for the shared reader.
-  decompression_archive_artifact artifact;
-  artifact.files = {{"cp.bin", cp_bytes}};
-  artifact.scratch_dir.clear();
-  compression_params cp{};
-  read_archive_compression_params(artifact, cp);
-
   const auto stream = static_cast<std::size_t>(
       read3_alias_stream_index(manifest.read3_alias_source));
   if (!cp.encoding.paired_end && stream != 0) {
@@ -581,12 +537,39 @@ auto build_compression_storage_plan_from_resources(
   plan.estimated_input_bytes = resources.estimated_input_bytes;
   plan.estimated_peak_intermediate_bytes =
       estimate_peak_intermediate_memory_bytes(plan.estimated_input_bytes);
+  if (resources.grouped) {
+    // Member tar archives remain in memory until the bundle is written.
+    plan.estimated_grouped_memory_bytes =
+        saturating_multiply(plan.estimated_input_bytes, 2);
+    plan.estimated_grouped_disk_bytes = plan.estimated_input_bytes;
+    if (resources.shared_order) {
+      // Reordering holds secondary bytes and stream copies plus an R1
+      // permutation and one lane's offsets. Two paired FASTA records require
+      // at least four bytes per spot, apart from a possible final newline.
+      const uint64_t max_spots =
+          saturating_add(resources.grouped_primary_bytes / 4, 1);
+      plan.estimated_grouped_memory_bytes = saturating_add(
+          plan.estimated_grouped_memory_bytes,
+          saturating_add(
+              saturating_multiply(resources.grouped_secondary_bytes, 3),
+              saturating_multiply(max_spots, 12)));
+      // The disk route keeps member archives, staged secondary records, a
+      // spool, offsets, and the shared permutation in its grouped workspace.
+      plan.estimated_grouped_disk_bytes = saturating_add(
+          plan.estimated_grouped_disk_bytes,
+          saturating_add(
+              saturating_multiply(resources.grouped_secondary_bytes, 2),
+              saturating_multiply(max_spots, 20)));
+    }
+  }
   plan.safety_margin_bytes = estimate_memory_path_safety_margin_bytes(
-      plan.estimated_peak_intermediate_bytes);
+      saturating_add(plan.estimated_peak_intermediate_bytes,
+                     plan.estimated_grouped_memory_bytes));
   plan.required_peak_memory_bytes =
       saturating_add(saturating_add(plan.estimated_input_bytes,
                                     plan.estimated_peak_intermediate_bytes),
-                     plan.safety_margin_bytes);
+                     saturating_add(plan.estimated_grouped_memory_bytes,
+                                    plan.safety_margin_bytes));
   plan.available_memory_bytes = resources.available_memory_bytes;
 
   if (compression_route == CompressionStorageRoute::memory) {
@@ -612,16 +595,26 @@ auto build_compression_storage_plan_from_resources(
 
 auto build_compression_storage_plan(
     const string_list &input_paths, const double memory_cap_gb,
-    const CompressionStorageRoute compression_route)
-    -> compression_storage_plan {
-  const uint64_t estimated_input_bytes =
+    const CompressionStorageRoute compression_route,
+    const grouped_compression_inputs *grouped) -> compression_storage_plan {
+  const uint64_t primary_input_bytes =
       estimate_total_input_size_bytes(input_paths);
+  const uint64_t secondary_input_bytes =
+      grouped == nullptr
+          ? 0
+          : estimate_total_input_size_bytes(grouped->secondary_paths);
+  const uint64_t estimated_input_bytes =
+      saturating_add(primary_input_bytes, secondary_input_bytes);
   const uint64_t available_memory_bytes =
       resolve_compression_memory_budget_bytes(memory_cap_gb);
   return build_compression_storage_plan_from_resources(
       {
           .estimated_input_bytes = estimated_input_bytes,
           .available_memory_bytes = available_memory_bytes,
+          .grouped_primary_bytes = primary_input_bytes,
+          .grouped_secondary_bytes = secondary_input_bytes,
+          .grouped = grouped != nullptr,
+          .shared_order = grouped != nullptr && grouped->shared_order,
       },
       compression_route);
 }

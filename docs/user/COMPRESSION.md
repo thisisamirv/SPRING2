@@ -63,8 +63,12 @@ Rules:
 
 Grouped archives preserve all provided lanes together and restore them with a single decompression command.
 
-Grouped compression rejects `--strip o` because independently reordered groups
-can lose cross-lane alignment. Older grouped archives created with `--strip o`
+Grouped compression supports `--strip o`: R1/R2 determine a shared order for
+R3 and index lanes, even when IDs are stripped. The memory route keeps the
+ordering, reordered inputs, and grouped members in memory; the disk route uses
+a temporary workspace. The original sequencing order is not preserved.
+
+Older grouped archives created with `--strip o`
 may restore read, read-3, and index groups in different orders. Decompression
 warns for such archives created by SPRING2 1.4.0 or earlier. For these
 archives, command-line decompression attempts to align the groups to R1 using
@@ -111,7 +115,7 @@ Set `--memory 0` to skip an explicit cap and use detected free RAM for these dec
 
 SPRING2 selects a compression route at runtime based on the available memory and disk budget:
 
-- **Memory path**: when the estimated peak working set fits within the budget, all intermediates are kept in RAM. This is the fastest route.
+- **Memory path**: when the estimated peak working set fits within the budget, compression intermediates are kept in RAM.
 - **Disk path**: when memory is tight, preprocessing intermediates are spilled to a temporary workspace on disk (beside the output archive by default as `<archive>.work-tmp`, or `<archive>.grouped-tmp` for grouped bundles). Within the disk path, SPRING2 further adapts:
   - **In-memory MPHF on the disk path**: if the RAM budget is at least about `2 × (reads × 40 bytes)`, the hash-function builder still runs in RAM to avoid temp-disk latency even though other intermediates spill.
   - **External-MPHF mode**: otherwise, if the work directory has sufficient free space (roughly 40 bytes × read count), the builder offloads its sort structures to disk, reducing peak RAM by several GB.
@@ -123,6 +127,12 @@ SPRING2 selects a compression route at runtime based on the available memory and
   - **Stream scatter buffering**: during the "Reordering and compressing streams" stage, scatter records are accumulated in per-block RAM buffers and flushed to scratch files only in large batched appends when the aggregate buffer size exceeds 40 % of the memory budget (default cap 4 GiB), rather than opening, appending, and closing a scratch file per read. When the entire scatter fits under the cap, scratch files are skipped entirely and the buffers are handed directly to the parallel block rebuild.
 
 In practice, passing `--memory 8` on a machine with 8 GB free lets SPRING2 pick the right route automatically. Lower values increase the chance of triggering disk-path routing; very low values also trigger thread capping.
+
+For grouped inputs, the estimate includes all independently stored lanes and
+additional memory for member archives. With `--strip o`, it also estimates the
+shared permutation, record offsets, and reordered secondary inputs. The
+info-level route log includes estimated grouped memory and disk workspace
+requirements. These are estimates, not hard limits.
 
 #### Advanced routing overrides
 
@@ -139,7 +149,11 @@ spring2 -c --R1 reads.fastq -o reads.sp --compression-route disk
 spring2 -c --R1 reads.fastq -o /data/reads.sp -r disk -w /dev/shm
 ```
 
-`-w` / `--tmp-dir` only affects disk-path workspaces (`.work-tmp` / `.grouped-tmp`); under a shared `-w` directory each workspace is named `<archive filename>.<hash of the archive's absolute path>.work-tmp` so concurrent runs stay isolated. It is ignored when `-r memory` / `--compression-route memory` is selected.
+`-w` / `--tmp-dir` selects the parent for disk-path workspaces (`.work-tmp` or
+`.grouped-tmp`). Shared-directory workspace names include a hash of the
+archive's absolute path so concurrent runs stay isolated. It is ignored with
+`-r memory`, which forces the memory route even if the estimate exceeds the
+available budget. The final archive is still written to the output filesystem.
 
 ### Compression Level
 
