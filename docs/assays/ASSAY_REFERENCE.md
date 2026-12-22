@@ -99,7 +99,7 @@ The reference was indexed using samtools faidx for efficient random access (`ref
 
 ## Intended use in SPRING2
 
-This reference supports small alignment sketches (up to 10k reads per scan, `kMaxReadsToScan`) to enable fast and robust assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection.
+This reference supports alignment sketches for assay inference, including RNA vs DNA and ATAC vs non-ATAC discrimination, and complements barcode-based single-cell detection. Sampling normally stops after 10,000 fragments. For automatic detection, it can extend to 250,000 fragments when fewer than 10,000 have usable sequence: at least 20 A/C/G/T bases in either mate, or at least half the bases for reads shorter than 40 bases. Other characters are not removed from the reads.
 
 ## Versioning
 

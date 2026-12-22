@@ -42,6 +42,25 @@ constexpr std::uint8_t kSampleLaneR2 = 1;
 constexpr std::uint8_t kSampleLaneR3 = 2;
 constexpr std::size_t kReferenceKmerStep = 5;
 constexpr std::size_t kReadKmerStep = 10;
+constexpr std::uint64_t kDefaultSampleFragments = 10000;
+constexpr std::uint64_t kMaxSampleFragments = 250000;
+
+auto has_usable_sample_bases(std::string_view seq) -> bool {
+  if (seq.empty()) {
+    return false;
+  }
+  const std::size_t required = std::min<std::size_t>(20, (seq.size() + 1) / 2);
+  std::size_t usable = 0;
+  for (const char base : seq) {
+    const char upper = dna_ascii_upper(base);
+    if (upper == 'A' || upper == 'C' || upper == 'G' || upper == 'T') {
+      if (++usable >= required) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 template <std::size_t KmerLength>
 auto encode_kmer(const std::string &seq, std::size_t start) -> std::uint64_t {
@@ -537,7 +556,7 @@ auto AssayDetector::record_startup_sequence(AssayDetectionStats &stats,
 
 auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
                                        const std::string &read2_path,
-                                       bool paired_end,
+                                       bool paired_end, bool adaptive_sampling,
                                        AssayDetectionStats &stats,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
@@ -558,7 +577,10 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
     }
   }
 
-  for (int sampled = 0; sampled < kMaxReadsToScan; ++sampled) {
+  const std::uint64_t limit =
+      adaptive_sampling ? kMaxSampleFragments : kDefaultSampleFragments;
+  std::uint64_t usable_fragments = 0;
+  for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
     std::string header_1;
     std::string seq_1;
     if (!read_fastq_record(r1_stream, header_1, seq_1,
@@ -569,6 +591,7 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
     record_startup_sequence(stats, result.input_summary, header_1, seq_1,
                             kSampleLaneR1);
 
+    bool usable = adaptive_sampling && has_usable_sample_bases(seq_1);
     if (paired_end) {
       std::string header_2;
       std::string seq_2;
@@ -581,17 +604,24 @@ auto AssayDetector::sample_fastq_mates(const std::string &read1_path,
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
       note_bisulfite_pair(stats, seq_1, seq_2);
+      usable = usable ||
+               (adaptive_sampling && has_usable_sample_bases(seq_2));
     }
 
     stats.total_reads++;
     result.input_summary.sampled_fragments++;
+    usable_fragments += usable ? 1 : 0;
+    if (sampled + 1 >= kDefaultSampleFragments &&
+        usable_fragments >= kDefaultSampleFragments) {
+      break;
+    }
   }
   return true;
 }
 
 auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
                                        const std::string &read2_path,
-                                       bool paired_end,
+                                       bool paired_end, bool adaptive_sampling,
                                        AssayDetectionStats &stats,
                                        StartupAnalysisResult &result) -> bool {
   const auto inputs =
@@ -614,7 +644,10 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
 
   std::string pending_header_1;
   std::string pending_header_2;
-  for (int sampled = 0; sampled < kMaxReadsToScan; ++sampled) {
+  const std::uint64_t limit =
+      adaptive_sampling ? kMaxSampleFragments : kDefaultSampleFragments;
+  std::uint64_t usable_fragments = 0;
+  for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
     std::string header_1;
     std::string seq_1;
     if (!read_fasta_record(r1_stream, pending_header_1, header_1, seq_1,
@@ -624,6 +657,7 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
     record_startup_sequence(stats, result.input_summary, header_1, seq_1,
                             kSampleLaneR1);
 
+    bool usable = adaptive_sampling && has_usable_sample_bases(seq_1);
     if (paired_end) {
       std::string header_2;
       std::string seq_2;
@@ -635,10 +669,17 @@ auto AssayDetector::sample_fasta_mates(const std::string &read1_path,
       record_startup_sequence(stats, result.input_summary, header_2, seq_2,
                               kSampleLaneR2);
       note_bisulfite_pair(stats, seq_1, seq_2);
+      usable = usable ||
+               (adaptive_sampling && has_usable_sample_bases(seq_2));
     }
 
     stats.total_reads++;
     result.input_summary.sampled_fragments++;
+    usable_fragments += usable ? 1 : 0;
+    if (sampled + 1 >= kDefaultSampleFragments &&
+        usable_fragments >= kDefaultSampleFragments) {
+      break;
+    }
   }
   return true;
 }
@@ -657,8 +698,10 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
     return;
   }
   bool r3_crlf = false;
+  const std::uint64_t limit = std::max(
+      kDefaultSampleFragments, result.input_summary.sampled_fragments);
   if (!fasta_input) {
-    for (int sampled = 0; sampled < kMaxReadsToScan; ++sampled) {
+    for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
       std::string header;
       std::string seq;
       if (!read_fastq_record(
@@ -673,7 +716,7 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
   }
 
   std::string pending_header;
-  for (int sampled = 0; sampled < kMaxReadsToScan; ++sampled) {
+  for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
     std::string header;
     std::string seq;
     if (!read_fasta_record(r3_stream, pending_header, header, seq, r3_crlf)) {
@@ -687,7 +730,8 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
 auto AssayDetector::analyze_startup_sample(
     const std::string &r1_path, const std::string &r2_path,
     const std::string &r3_path, const std::string &i1_path,
-    const std::string &i2_path, const bool paired_end, const bool fasta_input)
+    const std::string &i2_path, const bool paired_end, const bool fasta_input,
+    const bool adaptive_sampling)
     -> AssayDetector::StartupAnalysisResult {
   const auto lane_paths = std::make_tuple(
       std::cref(r1_path), std::cref(r2_path), std::cref(r3_path),
@@ -708,9 +752,11 @@ auto AssayDetector::analyze_startup_sample(
   AssayDetectionStats stats;
   const bool parsed = fasta_input
                           ? sample_fasta_mates(read1_path, read2_path,
-                                               paired_end, stats, result)
+                                               paired_end, adaptive_sampling,
+                                               stats, result)
                           : sample_fastq_mates(read1_path, read2_path,
-                                               paired_end, stats, result);
+                                               paired_end, adaptive_sampling,
+                                               stats, result);
   if (!parsed) {
     return result;
   }

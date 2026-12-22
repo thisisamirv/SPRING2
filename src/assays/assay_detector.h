@@ -130,7 +130,9 @@ public:
                               const std::string &r3_path,
                               const std::string &i1_path,
                               const std::string &i2_path, bool paired_end,
-                              bool fasta_input) -> StartupAnalysisResult;
+                              bool fasta_input,
+                              bool adaptive_sampling = true)
+      -> StartupAnalysisResult;
 
 private:
   enum class BlockID : uint8_t {
@@ -157,13 +159,13 @@ private:
 
   [[nodiscard]] auto sample_fastq_mates(const std::string &read1_path,
                                         const std::string &read2_path,
-                                        bool paired_end,
+                                        bool paired_end, bool adaptive_sampling,
                                         AssayDetectionStats &stats,
                                         StartupAnalysisResult &result) -> bool;
 
   [[nodiscard]] auto sample_fasta_mates(const std::string &read1_path,
                                         const std::string &read2_path,
-                                        bool paired_end,
+                                        bool paired_end, bool adaptive_sampling,
                                         AssayDetectionStats &stats,
                                         StartupAnalysisResult &result) -> bool;
 
@@ -175,7 +177,6 @@ private:
   bool reference_loaded_ = false;
   bool reference_load_attempted_ = false;
   static constexpr int kKmerSize = 17;
-  static constexpr int kMaxReadsToScan = 10000;
 };
 
 } // namespace spring

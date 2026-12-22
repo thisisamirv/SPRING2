@@ -97,6 +97,15 @@ auto create_sampling_fastq(const std::string &path,
   }
 }
 
+auto write_sampling_fastq_records(std::ostream &out, const std::string &seq,
+                                  int count) -> void {
+  const std::string record =
+      "@sample\n" + seq + "\n+\n" + std::string(seq.size(), 'I') + "\n";
+  for (int i = 0; i < count; ++i) {
+    out << record;
+  }
+}
+
 TEST_CASE("Startup sampling stops at 10,000 fragments") {
   AssayDetector detector;
   const std::string test_fq = "test_startup_sample_limit.fq";
@@ -115,6 +124,101 @@ TEST_CASE("Startup sampling stops at 10,000 fragments") {
         static_cast<uint32_t>(kShortSampleLength));
   CHECK_FALSE(res.input_summary.requires_long_mode());
 
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Adaptive FASTQ sampling extends for sparse reads") {
+  const std::string test_fq = "test_adaptive_startup.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  const std::string converted = "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT";
+  write_sampling_fastq_records(out, std::string(40, '.'), 10000);
+  write_sampling_fastq_records(out, converted, 10001);
+  out.close();
+
+  AssayDetector detector;
+  const auto adaptive =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(adaptive.input_summary.sampled_fragments == 20000);
+  CHECK(adaptive.assay_result.assay == "bisulfite");
+
+  const auto fixed = detector.analyze_startup_sample(test_fq, "", "", "", "",
+                                                      false, false, false);
+  CHECK(fixed.input_summary.sampled_fragments == 10000);
+  CHECK(fixed.assay_result.assay == "dna");
+  std::filesystem::remove(test_fq);
+}
+
+TEST_CASE("Adaptive FASTA sampling extends for sparse reads") {
+  const std::string test_fa = "test_adaptive_startup.fa";
+  std::ofstream out(test_fa, std::ios::binary);
+  const std::string converted = "GTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTTGTTT";
+  for (int i = 0; i < 10000; ++i) {
+    out << ">sample\n" << std::string(40, 'N') << '\n';
+  }
+  for (int i = 0; i < 10001; ++i) {
+    out << ">sample\n" << converted << '\n';
+  }
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fa, "", "", "", "", false, true);
+  CHECK(result.input_summary.sampled_fragments == 20000);
+  CHECK(result.assay_result.assay == "bisulfite");
+  std::filesystem::remove(test_fa);
+}
+
+TEST_CASE("Adaptive sampling accepts a usable short mate") {
+  const std::string r1 = "test_adaptive_pair_R1.fq";
+  const std::string r2 = "test_adaptive_pair_R2.fq";
+  std::ofstream out1(r1, std::ios::binary);
+  std::ofstream out2(r2, std::ios::binary);
+  write_sampling_fastq_records(out1, std::string(40, 'N'), 10001);
+  write_sampling_fastq_records(out2, "ACGTACGT", 10001);
+  out1.close();
+  out2.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(r1, r2, "", "", "", true, false);
+  CHECK(result.input_summary.sampled_fragments == 10000);
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r2);
+}
+
+TEST_CASE("Grouped R3 sampling follows the extended primary sample") {
+  const std::string r1 = "test_adaptive_grouped_R1.fq";
+  const std::string r3 = "test_adaptive_grouped_R3.fq";
+  std::ofstream out1(r1, std::ios::binary);
+  std::ofstream out3(r3, std::ios::binary);
+  write_sampling_fastq_records(out1, std::string(40, 'N'), 12000);
+  write_sampling_fastq_records(out3, std::string(40, 'N'), 11000);
+  write_sampling_fastq_records(out3, std::string(600, 'N'), 1);
+  write_sampling_fastq_records(out3, std::string(40, 'N'), 999);
+  write_sampling_fastq_records(out3, ".", 1);
+  out1.close();
+  out3.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(r1, "", r3, "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 12000);
+  CHECK(result.input_summary.max_read_length == 600);
+  CHECK_FALSE(result.input_summary.contains_non_acgtn_symbols);
+  std::filesystem::remove(r1);
+  std::filesystem::remove(r3);
+}
+
+TEST_CASE("Adaptive sampling stops at 250,000 sparse fragments") {
+  const std::string test_fq = "test_adaptive_startup_cap.fq";
+  std::ofstream out(test_fq, std::ios::binary);
+  write_sampling_fastq_records(out, std::string(40, 'N'), 250001);
+  out.close();
+
+  AssayDetector detector;
+  const auto result =
+      detector.analyze_startup_sample(test_fq, "", "", "", "", false, false);
+  CHECK(result.input_summary.sampled_fragments == 250000);
   std::filesystem::remove(test_fq);
 }
 
@@ -569,6 +673,15 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.confidence.find("mixed-strand") != std::string::npos);
     CHECK(res.depleted_base_by_stream.at(0) == 'N');
     CHECK(res.depleted_base_by_stream.at(1) == 'N');
+  }
+
+  SUBCASE("Bound sparse RRBS sampling (fixture_15)") {
+    const std::string r1 = data_dir + "fixture_15.fastq.gz";
+    REQUIRE(std::filesystem::exists(r1));
+    const auto res =
+        detector.analyze_startup_sample(r1, "", "", "", "", false, false);
+    CHECK(res.input_summary.sampled_fragments == 250000);
+    CHECK(res.assay_result.assay == "dna");
   }
 
   SUBCASE("Detect sc-ATAC (fixture_11)") {
