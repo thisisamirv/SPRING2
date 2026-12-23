@@ -57,6 +57,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Fixed
 
+- Check ID-block counts and reference lengths before allocation, including legacy sequence metadata.
 - Reject truncated metadata fields and unexpected bytes after versioned metadata trailers.
 - Reject malformed text-format exception records before restoring output.
 - Keep FASTA line wrapping when identifiers are stripped (`-s i`).

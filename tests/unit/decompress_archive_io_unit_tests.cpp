@@ -3,10 +3,12 @@
 
 #include "../support/doctest.h"
 #include "decompress_archive_io.h"
+#include "io_utils.h"
 #include "params.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -111,6 +113,74 @@ TEST_CASE("memory_cursor read_string validates the length before allocating") {
   cursor.read_string(value, 2, "tail");
   CHECK(value == "GT");
   cursor.ensure_exhausted("done");
+}
+
+TEST_CASE("monolithic ID block counts do not wrap or exceed metadata") {
+  spring::decompression_archive_artifact artifact;
+  artifact.files["ids.bsc"] = "";
+  const std::array<uint64_t, 256> lengths{};
+  const auto blocks = spring::slice_monolithic_id_blocks(
+      artifact, "ids.bsc", lengths, std::numeric_limits<uint32_t>::max(),
+      16'777'216);
+  CHECK(blocks.size() == 256);
+  CHECK_THROWS_AS(
+      spring::slice_monolithic_id_blocks(artifact, "ids.bsc", lengths, 1, 0),
+      std::runtime_error);
+  CHECK_THROWS_AS(
+      spring::slice_monolithic_id_blocks(artifact, "ids.bsc", lengths, 257, 1),
+      std::runtime_error);
+  const auto compressed = spring::bsc_compress_bytes({'a', 'b', 'c'});
+  artifact.files["ids.bsc"] = std::string(compressed.begin(), compressed.end());
+  const std::array<uint64_t, 2> valid_lengths{1, 2};
+  const auto valid = spring::slice_monolithic_id_blocks(artifact, "ids.bsc",
+                                                        valid_lengths, 2, 1);
+  REQUIRE(valid.size() == 2);
+  CHECK(valid.at(0) == "a");
+  CHECK(valid.at(1) == "bc");
+  const std::array<uint64_t, 2> truncated_lengths{1, 3};
+  CHECK_THROWS_AS(spring::slice_monolithic_id_blocks(artifact, "ids.bsc",
+                                                     truncated_lengths, 2, 1),
+                  std::runtime_error);
+}
+
+TEST_CASE("reference reads validate bounds before allocating") {
+  spring::decompression_archive_artifact artifact;
+  const uint64_t packed_size = 1;
+  std::vector<char> packed(sizeof(packed_size) + 1, '\0');
+  std::memcpy(packed.data(), &packed_size, sizeof(packed_size));
+  const auto compressed = spring::bsc_compress_bytes(packed);
+  artifact.files["reference.bsc"] =
+      std::string(compressed.begin(), compressed.end());
+  compression_params cp{};
+  cp.read_info.file_len_seq_thr[0] = 4;
+  spring::reference_sequence_store reference(artifact, "reference", 1, 1, cp);
+
+  CHECK(reference.read({0, 4}) == "AAAA");
+  CHECK(reference.read({2, 2}) == "AA");
+  CHECK_THROWS_WITH_AS(
+      static_cast<void>(
+          reference.read({0, std::numeric_limits<uint32_t>::max()})),
+      "Corrupt archive: reference read exceeds sequence bounds.",
+      std::runtime_error);
+  CHECK_THROWS_AS(static_cast<void>(reference.read(
+                      {std::numeric_limits<uint64_t>::max(), 1})),
+                  std::runtime_error);
+  CHECK_THROWS_AS(static_cast<void>(reference.read({4, 0})),
+                  std::runtime_error);
+}
+
+TEST_CASE("legacy reference rejects excessive declared base counts") {
+  spring::decompression_archive_artifact artifact;
+  const auto compressed = spring::bsc_compress_bytes(std::vector<char>{0});
+  artifact.files["reference.0.bsc"] =
+      std::string(compressed.begin(), compressed.end());
+  compression_params cp{};
+  cp.read_info.legacy_spring = true;
+  cp.read_info.file_len_seq_thr[0] = std::numeric_limits<uint64_t>::max();
+  CHECK_THROWS_WITH_AS(
+      spring::reference_sequence_store(artifact, "reference", 1, 1, cp),
+      "Corrupt archive: legacy sequence chunk decoded base count mismatch.",
+      std::runtime_error);
 }
 
 TEST_CASE("set_dec_noise_array zero-fills unset entries") {

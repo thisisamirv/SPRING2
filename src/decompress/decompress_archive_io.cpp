@@ -115,11 +115,24 @@ auto decode_legacy_packed_sequence_chunk_bytes(
 
   // When metadata provides a base count, stop there so padding bits in the last
   // packed byte do not become part of the reference coordinate space.
+  std::string decoded;
+  if (num_bases == 0 && packed_bytes.size() > decoded.max_size() / 4U) {
+    throw std::runtime_error(
+        "Corrupt archive: legacy sequence chunk too large.");
+  }
   const uint64_t bases_needed =
       num_bases > 0 ? num_bases
                     : static_cast<uint64_t>(packed_bytes.size()) * 4ULL;
-
-  std::string decoded;
+  if (num_bases > 0 &&
+      (num_bases / 4U + static_cast<uint64_t>(num_bases % 4U != 0)) >
+          packed_bytes.size()) {
+    throw std::runtime_error(
+        "Corrupt archive: legacy sequence chunk decoded base count mismatch.");
+  }
+  if (bases_needed > decoded.max_size()) {
+    throw std::runtime_error(
+        "Corrupt archive: legacy sequence chunk too large.");
+  }
   decoded.reserve(static_cast<size_t>(bases_needed));
   uint64_t bases_decoded = 0;
   size_t packed_offset = 0;
@@ -307,18 +320,22 @@ auto slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
     return {};
   }
 
-  const std::vector<char> packed_bytes =
-      decompress_archive_bsc_member(artifact, member_name);
-  const uint32_t num_blocks =
-      (num_reads + num_reads_per_block - 1) / num_reads_per_block;
-  if (num_blocks > compression_params::ReadMetadata::kFileLenThrSize) {
+  if (num_reads_per_block == 0) {
+    throw std::runtime_error(
+        "Invalid num_reads_per_block in archive metadata: 0");
+  }
+  const uint32_t num_blocks = num_reads / num_reads_per_block +
+                              (num_reads % num_reads_per_block != 0 ? 1U : 0U);
+  if (num_blocks > file_len_thr.size()) {
     throw std::runtime_error(
         std::string("Archive contains too many ID blocks (") +
         std::to_string(num_blocks) + ") for metadata array size (" +
-        std::to_string(compression_params::ReadMetadata::kFileLenThrSize) +
+        std::to_string(file_len_thr.size()) +
         "). Increase array size in params.h.");
   }
 
+  const std::vector<char> packed_bytes =
+      decompress_archive_bsc_member(artifact, member_name);
   std::vector<std::string> blocks(static_cast<size_t>(num_blocks));
   size_t cursor = 0;
   for (uint32_t block_index = 0; block_index < num_blocks; ++block_index) {
@@ -411,6 +428,11 @@ reference_sequence_store::reference_sequence_store(
 
 auto reference_sequence_store::read(const read_request request) const
     -> std::string {
+  if (request.start_offset >= total_size_ ||
+      request.length > total_size_ - request.start_offset) {
+    throw std::runtime_error(
+        "Corrupt archive: reference read exceeds sequence bounds.");
+  }
   std::string read;
   read.reserve(request.length);
 
