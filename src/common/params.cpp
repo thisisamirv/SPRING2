@@ -49,6 +49,9 @@ void write_bool(std::ostream &out, bool value) {
 auto read_bool(std::istream &in) -> bool {
   uint8_t byte = 0;
   in.read(byte_ptr(&byte), sizeof(uint8_t));
+  if (!in) {
+    throw std::runtime_error("Corrupt archive: truncated boolean in metadata.");
+  }
   return byte != 0;
 }
 
@@ -437,6 +440,9 @@ void read_extension_trailer_legacy_peek(
   }
   cp.encoding.barcode_sort = read_bool(in);
   in.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
+  if (!in) {
+    throw std::runtime_error("Corrupt archive: truncated cb_len in metadata.");
+  }
   if (in.peek() == std::char_traits<char>::eof()) {
     return;
   }
@@ -456,6 +462,10 @@ void read_extension_trailer_legacy_peek(
   }
   cp.encoding.cb_prefix_stripped = read_bool(in);
   in.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
+  if (!in) {
+    throw std::runtime_error(
+        "Corrupt archive: truncated cb_prefix_len in metadata.");
+  }
   if (in.peek() == std::char_traits<char>::eof()) {
     return;
   }
@@ -554,6 +564,9 @@ void read_compression_params_core(std::istream &in, compression_params &cp) {
   for (auto &stream : cp.gzip.streams) {
     in.read(byte_ptr(&stream.member_count), sizeof(uint32_t));
   }
+  if (!in) {
+    throw std::runtime_error("Corrupt archive: truncated metadata core.");
+  }
 }
 
 void read_compression_params_body(std::istream &in, compression_params &cp,
@@ -604,6 +617,10 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
     if (trailer_stream.peek() != std::char_traits<char>::eof()) {
       throw std::runtime_error(
           "Corrupt archive: metadata extension trailer has trailing junk.");
+    }
+    if (in.peek() != std::char_traits<char>::eof()) {
+      throw std::runtime_error(
+          "Corrupt archive: trailing bytes after metadata extension.");
     }
   } else {
     read_extension_trailer_legacy_peek(in, cp,

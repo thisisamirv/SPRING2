@@ -519,6 +519,63 @@ TEST_CASE("Format v2 rejects truncated digest block inside trailer") {
                   std::runtime_error);
 }
 
+TEST_CASE("Versioned metadata rejects bytes after the extension trailer") {
+  for (const bool format_v3 : {false, true}) {
+    spring::compression_params cp = make_sample_params();
+    cp.encoding.has_text_format = format_v3;
+    std::string bytes = serialize_current_archive_metadata(cp);
+    bytes.push_back('\0');
+    std::istringstream input(bytes, std::ios::binary);
+    spring::compression_params parsed{};
+    CHECK_THROWS_AS(spring::read_compression_params(input, parsed),
+                    std::runtime_error);
+  }
+}
+
+TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
+  const spring::compression_params cp = make_sample_params();
+  const std::string v2 = serialize_current_archive_metadata(cp);
+  const auto trailer = find_v2_trailer(v2);
+  REQUIRE(trailer.found);
+  const std::string v1 = serialize_v1_peek_archive_metadata(cp);
+
+  const auto check_prefix = [&](const size_t length, const bool valid) {
+    std::istringstream input(v1.substr(0, length), std::ios::binary);
+    spring::compression_params parsed{};
+    if (valid) {
+      CHECK_NOTHROW(spring::read_compression_params(input, parsed));
+    } else {
+      CHECK_THROWS_AS(spring::read_compression_params(input, parsed),
+                      std::runtime_error);
+    }
+  };
+
+  check_prefix(trailer.length_position - 1, false);
+  check_prefix(trailer.length_position, true);
+
+  std::istringstream fields(v1, std::ios::binary);
+  fields.seekg(static_cast<std::streamoff>(trailer.length_position + 24));
+  for (int i = 0; i < 3; ++i) {
+    static_cast<void>(spring::read_string(fields));
+  }
+  REQUIRE(fields.good());
+  const size_t group5 = static_cast<size_t>(fields.tellg());
+  const size_t group9 = group5 + 8;
+  const size_t group13 = group9 + 8;
+  for (const size_t start : {group5, group9}) {
+    check_prefix(start, true);
+    for (size_t length = 1; length < 5; ++length) {
+      check_prefix(start + length, false);
+    }
+    check_prefix(start + 5, true);
+  }
+  check_prefix(group13, true);
+  for (size_t length = 1; length < 4; ++length) {
+    check_prefix(group13 + length, false);
+  }
+  check_prefix(group13 + 4, true);
+}
+
 TEST_CASE("Legacy archive metadata remains readable") {
   const spring::compression_params cp = make_sample_params();
   const std::string bytes = serialize_legacy_archive_metadata(cp);
