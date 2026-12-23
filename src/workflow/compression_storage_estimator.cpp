@@ -366,18 +366,21 @@ auto recheck_auto_compression_stage_memory(compression_storage_plan &plan,
   }
 
   *observed_input_bytes_slot = observed_input_bytes;
-  if (!plan.automatic || observed_input_bytes <= *initial_input_bytes) {
+  if (!plan.automatic) {
     return false;
   }
 
-  *estimated_disk_bytes = estimate_stage_disk_bytes(
-      stage, observed_input_bytes, plan.estimated_archive_size_bytes);
+  if (observed_input_bytes > *initial_input_bytes) {
+    *estimated_disk_bytes = estimate_stage_disk_bytes(
+        stage, observed_input_bytes, plan.estimated_archive_size_bytes);
+    *estimated_memory_bytes = estimate_stage_memory_bytes(
+        observed_input_bytes, intermediate_multiplier,
+        additional_working_bytes);
+  }
   if (*stage_path != compression_storage_path::memory_path) {
     return false;
   }
 
-  *estimated_memory_bytes = estimate_stage_memory_bytes(
-      observed_input_bytes, intermediate_multiplier, additional_working_bytes);
   if (*estimated_memory_bytes <= plan.available_memory_bytes) {
     return false;
   }

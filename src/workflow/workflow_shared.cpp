@@ -491,17 +491,44 @@ auto make_uniform_compression_stage_storage_plan(
   };
 }
 
-auto resolve_compression_memory_budget_bytes(const double memory_cap_gb)
+auto resolve_compression_memory_budget_bytes(const double memory_cap_gb,
+                                             memory_detection_report *report)
     -> uint64_t {
+  const memory_detection_report detection = detect_memory_report();
+  for (const auto &source : detection.sources) {
+    SPRING_LOG_INFO(
+        "Memory detection: " + source.name + " (scope=" + source.scope +
+        ", confidence=" + source.confidence +
+        ", available_bytes=" + std::to_string(source.available_bytes) +
+        (source.limit_bytes
+             ? ", limit_bytes=" + std::to_string(*source.limit_bytes)
+             : "") +
+        ")");
+  }
+  for (const auto &warning : detection.warnings) {
+    Logger::log_warning(warning);
+  }
+  if (report != nullptr) {
+    *report = detection;
+  }
   if (memory_cap_gb > 0.0) {
     const double bytes = memory_cap_gb * 1024.0 * 1024.0 * 1024.0;
     constexpr double kUint64Limit = 18446744073709551616.0;
-    if (!(bytes < kUint64Limit)) {
-      return std::numeric_limits<uint64_t>::max();
+    const uint64_t budget =
+        !(bytes < kUint64Limit)
+            ? std::numeric_limits<uint64_t>::max()
+            : (bytes > 0.0 ? static_cast<uint64_t>(bytes) : 0);
+    for (const auto &source : detection.sources) {
+      if (source.enforced && source.limit_bytes &&
+          budget > *source.limit_bytes) {
+        Logger::log_warning("Explicit --memory exceeds the detected " +
+                            source.name +
+                            " limit; the requested budget remains in effect.");
+      }
     }
-    return bytes > 0.0 ? static_cast<uint64_t>(bytes) : 0;
+    return budget;
   }
-  return detect_available_memory_bytes();
+  return detection.available_bytes;
 }
 
 auto build_compression_storage_plan_from_resources(
@@ -526,11 +553,15 @@ auto build_compression_storage_plan(
     const string_list &input_paths, const double memory_cap_gb,
     const CompressionStorageRoute compression_route,
     const grouped_compression_inputs *grouped) -> compression_storage_plan {
+  memory_detection_report detection;
   const uint64_t available_memory_bytes =
-      resolve_compression_memory_budget_bytes(memory_cap_gb);
+      resolve_compression_memory_budget_bytes(memory_cap_gb, &detection);
   if (compression_route == CompressionStorageRoute::automatic) {
-    return estimate_auto_compression_storage_plan(
+    auto plan = estimate_auto_compression_storage_plan(
         input_paths, available_memory_bytes, grouped);
+    plan.refresh_detected_memory = memory_cap_gb <= 0.0;
+    plan.memory_detection_warnings = std::move(detection.warnings);
+    return plan;
   }
 
   compression_storage_plan plan;

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -20,7 +21,27 @@ struct tar_archive_source {
   bool from_memory = false;
 };
 
+struct memory_detection_source {
+  std::string name;
+  std::string scope;
+  std::string confidence;
+  uint64_t available_bytes = 0;
+  std::optional<uint64_t> limit_bytes;
+  bool enforced = false;
+};
+
+struct memory_detection_report {
+  uint64_t available_bytes = 0;
+  std::vector<memory_detection_source> sources;
+  std::vector<std::string> warnings;
+};
+
+auto detect_memory_report() noexcept -> memory_detection_report;
 auto detect_available_memory_bytes() noexcept -> uint64_t;
+auto detect_cgroup_available_memory_bytes(
+    const std::filesystem::path &proc_root) noexcept -> std::optional<uint64_t>;
+auto detect_cgroup_current_memory_bytes(
+    const std::filesystem::path &proc_root) noexcept -> std::optional<uint64_t>;
 // Case-insensitive ".gz" / ".GZ" / etc. suffix check for path-based gzip
 // detection (Windows-friendly; matches size planning and open paths).
 auto path_has_gzip_suffix(const std::string &path) -> bool;

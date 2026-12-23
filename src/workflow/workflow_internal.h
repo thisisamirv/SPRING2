@@ -126,6 +126,8 @@ struct compression_stage_disk_estimates {
 
 struct compression_storage_plan {
   bool automatic = false;
+  bool refresh_detected_memory = false;
+  std::vector<std::string> memory_detection_warnings;
   bool disk_space_estimates_initialized = false;
   uint64_t estimated_input_bytes = 0;
   uint64_t estimated_archive_size_bytes = 0;
@@ -186,7 +188,9 @@ void populate_read3_alias_digests(bundle_manifest &manifest,
 void verify_read3_alias_binding(const bundle_manifest &manifest,
                                 const std::string &read_archive_contents,
                                 bool require_digests);
-auto resolve_compression_memory_budget_bytes(double memory_cap_gb) -> uint64_t;
+auto resolve_compression_memory_budget_bytes(
+    double memory_cap_gb, memory_detection_report *report = nullptr)
+    -> uint64_t;
 auto build_compression_storage_plan_from_resources(
     const compression_storage_resources &resources,
     CompressionStorageRoute compression_route =

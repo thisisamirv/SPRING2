@@ -14,13 +14,26 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <vector>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 // --- from workflow_hardening_unit_tests.cpp ---
 
@@ -49,6 +62,90 @@ auto write_temp_file(const temp_file_spec &spec) -> std::filesystem::path {
   return path;
 }
 
+#ifdef __linux__
+struct environment_override {
+  std::string name;
+  std::optional<std::string> previous_value;
+
+  environment_override(const char *variable, const char *value)
+      : name(variable) {
+    if (const char *previous = std::getenv(variable)) {
+      previous_value = previous;
+    }
+    if (value == nullptr) {
+      unsetenv(variable);
+    } else {
+      setenv(variable, value, 1);
+    }
+  }
+
+  ~environment_override() {
+    if (previous_value) {
+      setenv(name.c_str(), previous_value->c_str(), 1);
+    } else {
+      unsetenv(name.c_str());
+    }
+  }
+};
+
+struct scheduler_environment_clear {
+  std::vector<environment_override> overrides;
+
+  scheduler_environment_clear() {
+    constexpr std::array scheduler_variables = {
+        "LSB_JOBID",
+        "LSB_DJOB_RUSAGE",
+        "LSB_SUB_RUSAGE",
+        "LSB_JOB_MEMLIMIT",
+        "SLURM_JOB_ID",
+        "SLURM_JOBID",
+        "SLURM_MEM_PER_NODE",
+        "SLURM_MEM_PER_CPU",
+        "SLURM_MEM_PER_GPU",
+        "SLURM_CPUS_ON_NODE",
+        "SLURM_JOB_CPUS_PER_NODE",
+        "SLURM_GPUS_ON_NODE",
+        "SLURM_GPUS_PER_NODE",
+        "PBS_JOBID",
+        "PBS_NUM_NODES",
+        "PBS_NODEFILE",
+        "PBS_TEST_OUTPUT",
+        "JOB_ID",
+        "SGE_ROOT",
+        "SGE_CELL",
+        "NSLOTS",
+        "NHOSTS",
+        "PE_HOSTFILE",
+        "SGE_TEST_OUTPUT",
+        "_CONDOR_JOB_AD",
+        "_CONDOR_MACHINE_AD",
+        "BATCH_SYSTEM",
+    };
+    overrides.reserve(scheduler_variables.size());
+    for (const char *variable : scheduler_variables) {
+      overrides.emplace_back(variable, nullptr);
+    }
+  }
+};
+
+auto write_fake_scheduler_command(const std::filesystem::path &directory,
+                                  const std::string &name,
+                                  const std::string &script)
+    -> std::filesystem::path {
+  std::filesystem::create_directories(directory);
+  const auto command = directory / name;
+  {
+    std::ofstream output(command);
+    output << script;
+  }
+  std::filesystem::permissions(command,
+                               std::filesystem::perms::owner_read |
+                                   std::filesystem::perms::owner_write |
+                                   std::filesystem::perms::owner_exec);
+  return command;
+}
+#endif
+
 } // namespace
 
 TEST_CASE("detect_input_format_from_content rejects truncated @ FASTQ") {
@@ -72,6 +169,452 @@ TEST_CASE("detect_input_format_from_content rejects truncated @ FASTQ") {
         input_record_format::fasta);
   std::filesystem::remove(fasta);
 }
+
+TEST_CASE("cgroup v2 memory detection observes the tightest ancestor limit") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_cgroup_v2_" + std::to_string(tick));
+  const auto proc = root / "proc";
+  const auto cgroup_mount = root / "sys" / "fs" / "cgroup";
+  const auto job = cgroup_mount / "user.slice" / "job.scope";
+  const auto step = job / "step";
+  std::filesystem::create_directories(proc / "self");
+  std::filesystem::create_directories(step);
+
+  const auto write_file = [](const std::filesystem::path &path,
+                             const std::string &contents) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary);
+    output << contents;
+  };
+  write_file(proc / "self" / "cgroup", "0::/user.slice/job.scope/step\n");
+  write_file(proc / "self" / "mountinfo",
+             "29 23 0:26 / " + cgroup_mount.generic_string() +
+                 " rw,nosuid,nodev - cgroup2 cgroup rw\n");
+
+  constexpr uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+  write_file(cgroup_mount / "memory.max", std::to_string(16 * gib));
+  write_file(cgroup_mount / "memory.current", std::to_string(10 * gib));
+  write_file(job / "memory.max", std::to_string(6 * gib));
+  write_file(job / "memory.current", std::to_string(4 * gib));
+  write_file(step / "memory.max", std::to_string(8 * gib));
+  write_file(step / "memory.current", std::to_string(5 * gib));
+
+  const auto available = spring::detect_cgroup_available_memory_bytes(proc);
+  REQUIRE(available.has_value());
+  CHECK(*available == 2 * gib);
+  const auto current = spring::detect_cgroup_current_memory_bytes(proc);
+  REQUIRE(current.has_value());
+  CHECK(*current == 5 * gib);
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("cgroup v1 memory detection resolves mount roots and ignores "
+          "unlimited limits") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_cgroup_v1_" + std::to_string(tick));
+  const auto proc = root / "proc";
+  const auto unified_mount = root / "sys" / "fs" / "cgroup" / "unified";
+  const auto cgroup_mount = root / "sys" / "fs" / "cgroup" / "memory";
+  const auto job = cgroup_mount / "uid_1000" / "job_42";
+  std::filesystem::create_directories(proc / "self");
+  std::filesystem::create_directories(unified_mount);
+  std::filesystem::create_directories(job);
+
+  const auto write_file = [](const std::filesystem::path &path,
+                             const std::string &contents) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary);
+    output << contents;
+  };
+  write_file(proc / "self" / "cgroup", "0::/unified/job\n"
+                                       "5:cpu,memory:/slurm/uid_1000/job_42\n");
+  write_file(proc / "self" / "mountinfo",
+             "27 23 0:25 / " + unified_mount.generic_string() +
+                 " rw,nosuid,nodev - cgroup2 cgroup rw\n"
+                 "31 23 0:27 /slurm " +
+                 cgroup_mount.generic_string() +
+                 " rw,nosuid,nodev - cgroup cgroup rw,memory\n");
+
+  constexpr uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+  write_file(cgroup_mount / "memory.limit_in_bytes",
+             std::to_string(1ULL << 62U));
+  write_file(cgroup_mount / "memory.usage_in_bytes", "0");
+  write_file(cgroup_mount / "uid_1000" / "memory.limit_in_bytes",
+             std::to_string(7 * gib));
+  write_file(cgroup_mount / "uid_1000" / "memory.usage_in_bytes",
+             std::to_string(5 * gib));
+  write_file(job / "memory.limit_in_bytes", std::to_string(5 * gib));
+  write_file(job / "memory.usage_in_bytes", std::to_string(4 * gib));
+
+  const auto available = spring::detect_cgroup_available_memory_bytes(proc);
+  REQUIRE(available.has_value());
+  CHECK(*available == gib);
+  std::filesystem::remove_all(root);
+}
+
+#ifdef __linux__
+TEST_CASE("scheduler memory environment limits cap detected Linux memory") {
+  const scheduler_environment_clear clear_scheduler_environment;
+  {
+    const environment_override slurm_node("SLURM_MEM_PER_NODE", "1");
+    const environment_override slurm_cpu("SLURM_MEM_PER_CPU", nullptr);
+    const environment_override slurm_cpus("SLURM_CPUS_ON_NODE", nullptr);
+    const environment_override lsf_limit("LSB_JOB_MEMLIMIT", nullptr);
+    const environment_override lsf_job("LSB_JOBID", nullptr);
+    const environment_override lsf_djob_rusage("LSB_DJOB_RUSAGE", nullptr);
+    const environment_override lsf_sub_rusage("LSB_SUB_RUSAGE", nullptr);
+    CHECK(spring::detect_available_memory_bytes() == 0);
+  }
+  {
+    const environment_override slurm_node("SLURM_MEM_PER_NODE", nullptr);
+    const environment_override slurm_cpu("SLURM_MEM_PER_CPU", "1");
+    const environment_override slurm_cpus("SLURM_CPUS_ON_NODE", nullptr);
+    const environment_override slurm_cpu_layout("SLURM_JOB_CPUS_PER_NODE", "1");
+    const environment_override slurm_cpus_per_task("SLURM_CPUS_PER_TASK",
+                                                   nullptr);
+    const environment_override slurm_gpu_memory("SLURM_MEM_PER_GPU", nullptr);
+    const environment_override slurm_gpus("SLURM_GPUS_ON_NODE", nullptr);
+    const environment_override lsf_limit("LSB_JOB_MEMLIMIT", nullptr);
+    const environment_override lsf_job("LSB_JOBID", nullptr);
+    const environment_override lsf_djob_rusage("LSB_DJOB_RUSAGE", nullptr);
+    const environment_override lsf_sub_rusage("LSB_SUB_RUSAGE", nullptr);
+    CHECK(spring::detect_available_memory_bytes() == 0);
+  }
+  {
+    const environment_override slurm_node("SLURM_MEM_PER_NODE", nullptr);
+    const environment_override slurm_cpu("SLURM_MEM_PER_CPU", nullptr);
+    const environment_override slurm_cpus("SLURM_CPUS_ON_NODE", nullptr);
+    const environment_override slurm_cpu_layout("SLURM_JOB_CPUS_PER_NODE",
+                                                nullptr);
+    const environment_override slurm_gpu_memory("SLURM_MEM_PER_GPU", "1");
+    const environment_override slurm_gpus("SLURM_GPUS_ON_NODE", "1");
+    const environment_override slurm_gpus_per_node("SLURM_GPUS_PER_NODE",
+                                                   nullptr);
+    const environment_override lsf_limit("LSB_JOB_MEMLIMIT", nullptr);
+    CHECK(spring::detect_available_memory_bytes() == 0);
+  }
+  {
+    const environment_override slurm_node("SLURM_MEM_PER_NODE", nullptr);
+    const environment_override slurm_cpu("SLURM_MEM_PER_CPU", nullptr);
+    const environment_override slurm_cpus("SLURM_CPUS_ON_NODE", nullptr);
+    const environment_override slurm_cpu_layout("SLURM_JOB_CPUS_PER_NODE",
+                                                nullptr);
+    const environment_override slurm_gpu_memory("SLURM_MEM_PER_GPU", nullptr);
+    const environment_override slurm_gpus("SLURM_GPUS_ON_NODE", nullptr);
+    const environment_override lsf_limit("LSB_JOB_MEMLIMIT", "1");
+    const environment_override lsf_job("LSB_JOBID", nullptr);
+    const environment_override lsf_djob_rusage("LSB_DJOB_RUSAGE", nullptr);
+    const environment_override lsf_sub_rusage("LSB_SUB_RUSAGE", nullptr);
+    CHECK(spring::detect_available_memory_bytes() == 0);
+  }
+}
+
+TEST_CASE("LSF bjobs fallback reads the configured memory limit") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_fake_bjobs_" + std::to_string(tick));
+  const scheduler_environment_clear clear_scheduler_environment;
+  write_fake_scheduler_command(
+      root, "bjobs",
+      "#!/bin/sh\n"
+      "if [ \"$1\" = \"-noheader\" ] && [ \"$2\" = \"-o\" ] && "
+      "[ \"$3\" = \"memlimit:K\" ] && [ \"$4\" = \"123\" ]; then\n"
+      "  printf '1.00\\n'\n"
+      "else\n"
+      "  exit 1\n"
+      "fi\n");
+
+  const environment_override path("PATH", root.string().c_str());
+  const environment_override job_id("LSB_JOBID", "123");
+  const environment_override lsf_limit("LSB_JOB_MEMLIMIT", nullptr);
+  const environment_override djob_rusage("LSB_DJOB_RUSAGE", nullptr);
+  const environment_override sub_rusage("LSB_SUB_RUSAGE", nullptr);
+
+  CHECK(spring::detect_available_memory_bytes() == 0);
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("PBS single-node memory request caps detected memory") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_fake_pbs_" + std::to_string(tick));
+  const auto marker = root / "qstat-called";
+  const auto nodefile = root / "nodefile";
+  const scheduler_environment_clear clear_scheduler_environment;
+  write_fake_scheduler_command(
+      root, "qstat",
+      "#!/bin/sh\n"
+      "if [ \"$1\" = \"-f\" ] && [ \"$2\" = \"-w\" ] && "
+      "[ \"$3\" = \"123.server\" ]; then\n"
+      "  printf 'called' >> \"$PBS_QSTAT_MARKER\"\n"
+      "  printf 'Job Id: 123.server\\n'\n"
+      "  case \"$PBS_TEST_OUTPUT\" in\n"
+      "    nohost) ;;\n"
+      "    multihost) printf '    exec_host = node-a/0+node-b/0\\n' ;;\n"
+      "    *) printf '    exec_host = node-a/0+node-a/1\\n' ;;\n"
+      "  esac\n"
+      "  case \"$PBS_TEST_OUTPUT\" in\n"
+      "    select) printf '    "
+      "Resource_List.select = 2:ncpus=1:mem=1mb\\n' ;;\n"
+      "    vnode) printf '    "
+      "exec_vnode = (node-a:ncpus=1:mem=1mb)+(node-a:ncpus=1:mem=1mb)\\n' "
+      ";;\n"
+      "    exact) printf '    "
+      "exec_vnode = (node-a:vmem=1mb:mem=64mb)\\n' ;;\n"
+      "    *) printf '    "
+      "Resource_List.mem = 1mb\\n' ;;\n"
+      "  esac\n"
+      "else\n"
+      "  exit 1\n"
+      "fi\n");
+  {
+    std::ofstream output(nodefile);
+    output << "node-a\nnode-a\n";
+  }
+
+  const environment_override path("PATH", root.string().c_str());
+  const environment_override job_id("PBS_JOBID", "123.server");
+  const environment_override nodes("PBS_NUM_NODES", "2");
+  const environment_override nodefile_path("PBS_NODEFILE",
+                                           nodefile.string().c_str());
+  const environment_override marker_path("PBS_QSTAT_MARKER",
+                                         marker.string().c_str());
+  {
+    const environment_override output_case("PBS_TEST_OUTPUT", "select");
+    CHECK(spring::detect_available_memory_bytes() == 0);
+    CHECK(std::filesystem::exists(marker));
+    std::filesystem::remove(marker);
+  }
+  {
+    const environment_override output_case("PBS_TEST_OUTPUT", "vnode");
+    CHECK(spring::detect_available_memory_bytes() == 0);
+    CHECK(std::filesystem::exists(marker));
+    std::filesystem::remove(marker);
+  }
+  {
+    const environment_override output_case("PBS_TEST_OUTPUT", "mem");
+    CHECK(spring::detect_available_memory_bytes() == 0);
+    CHECK(std::filesystem::exists(marker));
+    std::filesystem::remove(marker);
+  }
+  {
+    const environment_override output_case("PBS_TEST_OUTPUT", "exact");
+    const auto report = spring::detect_memory_report();
+    const auto source = std::find_if(
+        report.sources.begin(), report.sources.end(),
+        [](const auto &item) { return item.name == "scheduler allocation"; });
+    REQUIRE(source != report.sources.end());
+    CHECK(source->limit_bytes == (64ULL << 20U));
+    std::filesystem::remove(marker);
+  }
+  for (const char *output : {"nohost", "multihost"}) {
+    const environment_override output_case("PBS_TEST_OUTPUT", output);
+    const auto report = spring::detect_memory_report();
+    CHECK(std::none_of(
+        report.sources.begin(), report.sources.end(),
+        [](const auto &item) { return item.name == "scheduler allocation"; }));
+    std::filesystem::remove(marker);
+  }
+  {
+    {
+      std::ofstream output(nodefile, std::ios::trunc);
+      output << "node-a\nnode-b\n";
+    }
+    spring::detect_available_memory_bytes();
+    CHECK(std::filesystem::exists(marker));
+  }
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_fake_sge_" + std::to_string(tick));
+  const scheduler_environment_clear clear_scheduler_environment;
+  write_fake_scheduler_command(
+      root, "qstat",
+      "#!/bin/sh\n"
+      "if [ \"$1\" = \"-r\" ] && [ \"$2\" = \"-j\" ] && "
+      "[ \"$3\" = \"456\" ]; then\n"
+      "  case \"$SGE_TEST_OUTPUT\" in\n"
+      "    soft) printf 'hard resource_list: h_vmem=2G\\n"
+      "soft resource_list: h_rss=1K\\n' ;;\n"
+      "    rss) printf 'hard resource_list: h_rss=64M\\n' ;;\n"
+      "    slots) printf 'hard resource_list: h_vmem=32M\\n' ;;\n"
+      "    *) printf 'hard resource_list: h_rss=1K,h_vmem=2G\\n"
+      "soft resource_list: h_rss=1B\\n' ;;\n"
+      "  esac\n"
+      "else\n"
+      "  exit 1\n"
+      "fi\n");
+
+  const uint64_t baseline_memory = spring::detect_available_memory_bytes();
+  const environment_override path("PATH", root.string().c_str());
+  const environment_override job_id("JOB_ID", "456");
+  const environment_override sge_root("SGE_ROOT", "/opt/sge");
+  const environment_override nodes("NHOSTS", "1");
+  const environment_override slots("NSLOTS", "1");
+  CHECK(spring::detect_available_memory_bytes() == 0);
+  {
+    const environment_override output_case("SGE_TEST_OUTPUT", "soft");
+    CHECK(spring::detect_available_memory_bytes() > 0);
+  }
+  if (baseline_memory > (64ULL << 20U)) {
+    const environment_override output_case("SGE_TEST_OUTPUT", "rss");
+    const environment_override more_slots("NSLOTS", "4");
+    CHECK(spring::detect_available_memory_bytes() <= (64ULL << 20U));
+  }
+  {
+    std::array<char, 256> hostname{};
+    REQUIRE(gethostname(hostname.data(), hostname.size()) == 0);
+    const auto hostfile = root / "hostfile";
+    {
+      std::ofstream output(hostfile);
+      output << "other-host 1 all.q@other-host UNDEFINED\n"
+             << hostname.data() << " 1 all.q@local UNDEFINED\n"
+             << hostname.data() << " 2 other.q@local UNDEFINED\n";
+    }
+    const environment_override hostfile_env("PE_HOSTFILE",
+                                            hostfile.string().c_str());
+    const environment_override output_case("SGE_TEST_OUTPUT", "slots");
+    const auto report = spring::detect_memory_report();
+    const auto source = std::find_if(
+        report.sources.begin(), report.sources.end(),
+        [](const auto &item) { return item.name == "scheduler allocation"; });
+    REQUIRE(source != report.sources.end());
+    CHECK(source->limit_bytes == (96ULL << 20U));
+  }
+  std::filesystem::remove_all(root);
+}
+
+TEST_CASE("Linux address space limits constrain detected memory") {
+  const pid_t child = fork();
+  REQUIRE(child >= 0);
+  if (child == 0) {
+    struct rlimit limit{};
+    if (getrlimit(RLIMIT_AS, &limit) != 0 ||
+        (limit.rlim_max != RLIM_INFINITY && limit.rlim_max < (256ULL << 20U))) {
+      _exit(2);
+    }
+    limit.rlim_cur = 256ULL << 20U;
+    if (setrlimit(RLIMIT_AS, &limit) != 0) {
+      _exit(3);
+    }
+    const auto report = spring::detect_memory_report();
+    const auto source =
+        std::find_if(report.sources.begin(), report.sources.end(),
+                     [](const auto &item) { return item.name == "RLIMIT_AS"; });
+    _exit(source != report.sources.end() &&
+                  source->limit_bytes == (256ULL << 20U) &&
+                  report.available_bytes <= source->available_bytes
+              ? 0
+              : 4);
+  }
+  int status = 0;
+  REQUIRE(waitpid(child, &status, 0) == child);
+  REQUIRE(WIFEXITED(status));
+  CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("HTCondor request and slot memory are read from ClassAds") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto root = std::filesystem::temp_directory_path() /
+                    ("spring2_htcondor_ads_" + std::to_string(tick));
+  const scheduler_environment_clear clear_scheduler_environment;
+  std::filesystem::create_directories(root);
+  const auto job_ad = root / "job.ad";
+  const auto machine_ad = root / "machine.ad";
+  {
+    std::ofstream output(job_ad);
+    output << "ActivationRequestMemory = 1\n";
+  }
+  {
+    std::ofstream output(machine_ad);
+    output << "Memory = 64\n";
+  }
+
+  const environment_override job_ad_env("_CONDOR_JOB_AD",
+                                        job_ad.string().c_str());
+  const environment_override machine_ad_env("_CONDOR_MACHINE_AD",
+                                            machine_ad.string().c_str());
+  CHECK(spring::detect_available_memory_bytes() == 0);
+  std::filesystem::remove_all(root);
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("Windows Job Object child detection") {
+  if (std::getenv("SPRING2_TEST_JOB_MEMORY") == nullptr) {
+    return;
+  }
+  const auto report = spring::detect_memory_report();
+  const auto source = std::find_if(
+      report.sources.begin(), report.sources.end(), [](const auto &item) {
+        return item.name == "Windows Job Object commit limit";
+      });
+  REQUIRE(source != report.sources.end());
+  CHECK(source->limit_bytes == (512ULL << 20U));
+  CHECK(source->enforced);
+  CHECK(report.available_bytes <= source->available_bytes);
+}
+
+TEST_CASE("Windows Job Object limits are detected in a child process") {
+  const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+  REQUIRE(job != nullptr);
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+  limits.BasicLimitInformation.LimitFlags =
+      JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  limits.JobMemoryLimit = 512ULL << 20U;
+  const BOOL configured = SetInformationJobObject(
+      job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+  if (configured == 0) {
+    CloseHandle(job);
+  }
+  REQUIRE(configured != 0);
+
+  std::array<wchar_t, 32768> executable{};
+  const DWORD length = GetModuleFileNameW(
+      nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+  if (length == 0 || length >= executable.size()) {
+    CloseHandle(job);
+  }
+  REQUIRE(length > 0);
+  REQUIRE(length < executable.size());
+
+  std::wstring command =
+      L"\"" + std::wstring(executable.data(), length) +
+      L"\" --test-case=\"Windows Job Object child detection\"";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process{};
+  const char *previous = std::getenv("SPRING2_TEST_JOB_MEMORY");
+  const std::optional<std::string> saved =
+      previous ? std::optional<std::string>(previous) : std::nullopt;
+  _putenv_s("SPRING2_TEST_JOB_MEMORY", "1");
+  const BOOL created =
+      CreateProcessW(executable.data(), command.data(), nullptr, nullptr, FALSE,
+                     CREATE_SUSPENDED, nullptr, nullptr, &startup, &process);
+  _putenv_s("SPRING2_TEST_JOB_MEMORY", saved ? saved->c_str() : "");
+  if (created == 0) {
+    CloseHandle(job);
+  }
+  REQUIRE(created != 0);
+  const BOOL assigned = AssignProcessToJobObject(job, process.hProcess);
+  ResumeThread(process.hThread);
+  const DWORD waited = WaitForSingleObject(process.hProcess, 30000);
+  DWORD exit_code = 1;
+  const BOOL got_exit_code = GetExitCodeProcess(process.hProcess, &exit_code);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  CloseHandle(job);
+  CHECK(assigned != 0);
+  CHECK(waited == WAIT_OBJECT_0);
+  CHECK(got_exit_code != 0);
+  CHECK(exit_code == 0);
+}
+#endif
 
 TEST_CASE("rounded_bitset_size rejects zero encoded bits") {
   CHECK_THROWS_AS((void)rounded_bitset_size(0), std::runtime_error);
@@ -273,6 +816,21 @@ TEST_CASE("Automatic storage rechecks oversized stage inputs") {
         2ULL * 1024 * 1024 * mib);
   CHECK(plan.stage_disk_estimates.preprocessing_bytes ==
         2ULL * 1024 * 1024 * mib);
+}
+
+TEST_CASE(
+    "Automatic stage recheck reacts to reduced memory without larger input") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  auto plan = spring::build_compression_storage_plan_from_resources(
+      {.estimated_input_bytes = 100 * mib,
+       .available_memory_bytes = 1024 * mib});
+  REQUIRE(plan.stages.preprocessing ==
+          spring::compression_storage_path::memory_path);
+  plan.available_memory_bytes = 100 * mib;
+  CHECK(spring::recheck_auto_compression_stage_memory(
+      plan, spring::compression_stage::preprocessing, 100 * mib));
+  CHECK(plan.stages.preprocessing ==
+        spring::compression_storage_path::disk_path);
 }
 
 TEST_CASE("Explicit storage routes bypass input-size estimation") {

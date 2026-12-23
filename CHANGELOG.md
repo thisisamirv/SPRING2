@@ -18,6 +18,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
+- Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
 - Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
 - Format impact: **breaking for readers without format 3 support, only for irregularly formatted inputs**. Those archives use `cp.bin` format version 3, which earlier builds, including earlier 1.5.0 builds, reject. Uniformly formatted inputs still produce version 2 archives.
 - Add the optional read-side `libspring2` C API for streaming records and pairs, including grouped R3/index lanes, and retrieving metadata and verification reports as JSON. It uses status codes and thread-local errors, exports only `spring2_*` symbols, and has an independent experimental 0.x version. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the header, CMake package, and pkg-config support; the executable and default build are unchanged. Linux, macOS, and MinGW CI exercise C and Python bindings.

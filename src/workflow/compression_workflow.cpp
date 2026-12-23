@@ -382,12 +382,24 @@ auto recheck_stage_if_needed(compression_storage_plan &plan,
   if (!plan.automatic) {
     return false;
   }
+  if (plan.refresh_detected_memory) {
+    const auto detection = detect_memory_report();
+    plan.available_memory_bytes = detection.available_bytes;
+    for (const auto &warning : detection.warnings) {
+      if (std::find(plan.memory_detection_warnings.begin(),
+                    plan.memory_detection_warnings.end(),
+                    warning) == plan.memory_detection_warnings.end()) {
+        Logger::log_warning(warning);
+        plan.memory_detection_warnings.push_back(warning);
+      }
+    }
+  }
   const uint64_t observed_input_bytes = measure();
   const bool input_exceeded_estimate =
       observed_input_bytes > stage_input_estimate(plan, stage);
   const bool changed =
       recheck_auto_compression_stage_memory(plan, stage, observed_input_bytes);
-  if (input_exceeded_estimate) {
+  if (input_exceeded_estimate || changed) {
     check_disk_space(&stage);
   }
   if (changed) {
@@ -860,7 +872,6 @@ void encode_short_read_members(
   bool reordered_streams_loaded = false;
   bool reordered_streams_on_disk = false;
   auto &stage_storage = storage_plan.stages;
-  const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
   if (recheck_stage_if_needed(
           storage_plan, compression_stage::reordering,
           [&]() {
@@ -869,6 +880,7 @@ void encode_short_read_members(
           check_disk_space)) {
     ensure_disk_workspace();
   }
+  cp.encoding.available_memory_bytes = storage_plan.available_memory_bytes;
   const bool reorder_on_disk =
       stage_storage.reordering == compression_storage_path::disk_path;
   bool encoder_on_disk =
@@ -966,8 +978,10 @@ void encode_short_read_members(
   }
   encoder_on_disk =
       stage_storage.encoding == compression_storage_path::disk_path;
+  cp.encoding.available_memory_bytes = storage_plan.available_memory_bytes;
   if (encoder_on_disk) {
-    configure_disk_backed_mphf(cp, standard_work_dir, available_memory_bytes);
+    configure_disk_backed_mphf(cp, standard_work_dir,
+                               storage_plan.available_memory_bytes);
   }
 
   if (encoder_on_disk && !reorder_artifact_on_disk) {
@@ -1104,7 +1118,7 @@ void encode_short_read_members(
                             encoder_artifact_dir.string(),
                             "read_order_entries.bin"),
                         cp, quality_id_artifact_root.string(),
-                        available_memory_bytes)
+                        storage_plan.available_memory_bytes)
                   : reorder_compress_quality_id(
                         post_encode_side_streams,
                         reordered_streams_artifact.read_order_entries, cp);
@@ -1167,7 +1181,7 @@ void encode_short_read_members(
               cp, encoder_artifact_dir.string(),
               resolve_archive_entry_disk_path(encoder_artifact_dir.string(),
                                               "read_order_entries.bin"),
-              available_memory_bytes));
+              storage_plan.available_memory_bytes));
         } else {
           ensure_reordered_streams_loaded();
           merge_archive_members(

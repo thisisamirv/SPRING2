@@ -101,7 +101,8 @@ The default thread count is `min(max(1, hw_threads - 1), 16)` (explicit `--threa
 
 ### Memory Budget
 
-Use `--memory` to set an approximate memory budget in GB (default: detected free RAM):
+Use `--memory` to set an approximate memory budget in GB (default: detected
+available RAM):
 
 ```bash
 spring2 -c --R1 reads.fastq --R2 reads_2.fastq -o reads.sp --memory 8
@@ -109,7 +110,33 @@ spring2 -c --R1 reads.fastq --R2 reads_2.fastq -o reads.sp --memory 8
 
 That budget drives adaptive memory vs disk routing, thread capping on tight hosts, and the read-reordering chunk size. The chunk cap defaults to 50 M reads (~2 GB bitset working set) and may rise with larger budgets (up to 250 M) using half the budget at 40 bytes/read — so a high-RAM run of ~145 M reads can stay in one reorder neighborhood. The cap is never lowered below 50 M automatically. `SPRING2_REORDER_CHUNK_SIZE` remains a testing override.
 
-Set `--memory 0` to skip an explicit cap and use detected free RAM for these decisions.
+Set `--memory 0` to use the detected budget for these decisions. On Linux this
+is capped by the tightest detected cgroup v1/v2 limit and, when present, the
+Slurm or LSF memory allocation. For Slurm, this includes per-node, per-CPU,
+and per-GPU requests, using the current node's allocated CPU/GPU counts.
+On Linux, PBS Pro/OpenPBS memory requests are queried for single-node jobs,
+using `qstat -f -w` to identify allocated hosts and read the allocated vnode
+memory when reported, and otherwise the per-chunk
+`select` request. Grid Engine hard `h_rss`/`h_vmem` requests are queried with
+`qstat -r -j`; `h_rss` is treated as a per-process limit and `h_vmem` is scaled
+by local parallel slots. HTCondor job/slot memory values are read from its
+ClassAd files when available.
+Without cgroup enforcement, scheduler values are only allocation ceilings;
+SPRING2 reserves 10% and subtracts the larger of process-tree RSS and local
+cgroup usage when available. It cannot account for all sibling processes, and
+unrelated memory or shared pages can be counted. Scheduler allocation details are
+read from environment variables first, then from `scontrol`, `qstat`, or the
+LSF `bjobs` memory-limit field when available. Linux also checks the process
+address-space limit. Windows checks the immediate Job Object's memory limits,
+using peak usage conservatively; limits in inaccessible ancestor jobs may be
+missed. macOS currently uses host-level memory APIs. Detection reports sources,
+scopes, confidence, and any known gaps.
+
+With the `auto` route and `--memory 0`, available memory is checked again
+before each stage. The stage estimate includes its inputs, so comparing it with
+fresh remaining headroom can conservatively count retained inputs twice.
+An explicit `--memory` remains authoritative; SPRING2 warns if it exceeds a
+detected enforced limit, but does not reduce the requested value.
 
 ### Adaptive Memory and Disk Routing
 
