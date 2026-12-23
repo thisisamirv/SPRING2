@@ -63,17 +63,86 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #endif
 
 #ifdef _WIN32
+#include <fcntl.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <io.h> // IWYU pragma: keep
+#include <sys/stat.h>
 #include <windows.h> // IWYU pragma: keep
 
 #include <memoryapi.h>
 #include <winnt.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 // Private helpers: internal to this translation unit.
 namespace {
+
+auto open_binary_input_cloexec(const char *path) -> FILE * {
+#ifdef _WIN32
+  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>.
+  const int descriptor = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+  if (descriptor == -1) {
+    return nullptr;
+  }
+  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
+  FILE *stream = _fdopen(descriptor, "rb");
+  if (stream == nullptr) {
+    // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
+    _close(descriptor);
+  }
+  return stream;
+#else
+  int descriptor;
+  do {
+    descriptor = open(path, O_RDONLY | O_CLOEXEC);
+  } while (descriptor == -1 && errno == EINTR);
+  if (descriptor == -1) {
+    return nullptr;
+  }
+  FILE *stream = fdopen(descriptor, "rb");
+  if (stream == nullptr) {
+    close(descriptor);
+  }
+  return stream;
+#endif
+}
+
+auto open_binary_output_cloexec(const char *path) -> FILE * {
+#ifdef _WIN32
+  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>.
+  const int descriptor =
+      _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
+            _S_IREAD | _S_IWRITE);
+  if (descriptor == -1) {
+    return nullptr;
+  }
+  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
+  FILE *stream = _fdopen(descriptor, "wb");
+  if (stream == nullptr) {
+    // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
+    _close(descriptor);
+  }
+  return stream;
+#else
+  int descriptor;
+  do {
+    descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  } while (descriptor == -1 && errno == EINTR);
+  if (descriptor == -1) {
+    return nullptr;
+  }
+  FILE *stream = fdopen(descriptor, "wb");
+  if (stream == nullptr) {
+    close(descriptor);
+  }
+  return stream;
+#endif
+}
 
 auto bsc_adler32(const unsigned char *input, int length) -> unsigned int;
 
@@ -485,8 +554,8 @@ void write_block(FILE *output, const char *outfile, const BSC_BLOCK &block,
 }
 
 void Decompression(const char *infile, const char *outfile) {
-  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(fopen(infile, "rb"),
-                                                           &fclose);
+  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(
+      open_binary_input_cloexec(infile), &fclose);
   FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";
@@ -494,7 +563,7 @@ void Decompression(const char *infile, const char *outfile) {
   }
 
   const std::unique_ptr<FILE, int (*)(FILE *)> output_guard(
-      fopen(outfile, "wb"), &fclose);
+      open_binary_output_cloexec(outfile), &fclose);
   FILE *fOutput = output_guard.get();
   if (fOutput == nullptr) {
     std::cerr << "Can't create output file: " << outfile << "!\n";
@@ -748,8 +817,8 @@ void Decompression(const char *infile, std::span<std::string> strings,
   }
   strings.front().resize(lengths.front());
 
-  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(fopen(infile, "rb"),
-                                                           &fclose);
+  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(
+      open_binary_input_cloexec(infile), &fclose);
   FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";

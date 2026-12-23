@@ -16,6 +16,9 @@ endif()
 
 enable_testing()
 
+set(SPRING_TEST_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/out/tests")
+file(MAKE_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}")
+
 # Keep failure injection out of spring2 and the optional C API library. Tests
 # link a separately compiled core so their injected failures cannot affect
 # production binaries built with SPRING_BUILD_TESTS=ON.
@@ -47,7 +50,7 @@ function(
             PROPERTIES
                 TIMEOUT "${timeout}"
                 RESOURCE_LOCK "${prefix}_workdir"
-                WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+                WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
         )
     endforeach()
 endfunction()
@@ -153,14 +156,14 @@ set_tests_properties(
     PROPERTIES
         TIMEOUT 180
         RESOURCE_LOCK integration_workdir
-        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )
 set_tests_properties(
     integration_compat
     PROPERTIES
         TIMEOUT 1200
         RESOURCE_LOCK integration_workdir
-        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )
 set_tests_properties(integration_workflow PROPERTIES TIMEOUT 300)
 
@@ -183,7 +186,7 @@ target_compile_definitions(
         DOCTEST_CONFIG_USE_STD_HEADERS
         SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
         SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-        SMOKE_TEST_OUTPUT_ROOT="${CMAKE_BINARY_DIR}/tests/smoke"
+        SMOKE_TEST_OUTPUT_ROOT="${SPRING_TEST_OUTPUT_DIR}/smoke"
 )
 
 set(smoke_test_group_sources ${smoke_test_sources})
@@ -210,4 +213,7 @@ add_test(
         "${CMAKE_SOURCE_DIR}/tools/dev/check_archive_spec.py" --spring2
         $<TARGET_FILE:spring2> "${CMAKE_SOURCE_DIR}/tests/data/compat"
 )
-set_tests_properties(spec_reader PROPERTIES TIMEOUT 600)
+set_tests_properties(
+    spec_reader
+    PROPERTIES TIMEOUT 600 WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
+)

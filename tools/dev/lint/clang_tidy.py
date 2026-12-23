@@ -54,9 +54,8 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "vendor" / "scripts",
 )
 TIDY_CHECKS = (
-    # Enable all checks except the excluded policy and ecosystem families.
-    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*"
-    ",-android-*,-abseil-*,-boost-*"
+    # Enable all checks except ecosystem-specific families and local policy exclusions.
+    "*,-fuchsia-*,-zircon-*,-llvmlibc-*,-altera-*,-abseil-*"
     # Keep the existing anonymous-namespace policy enforced by misc-use-anonymous-namespace.
     ",-llvm-prefer-static-over-anonymous-namespace"
     # LLVM derives these names from absolute checkout paths, including Windows drive letters.

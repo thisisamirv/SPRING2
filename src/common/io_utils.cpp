@@ -501,8 +501,8 @@ auto note_line_ending(const fastq_digests &digests, const std::istream &input,
 }
 
 auto sequence_contains_n(const std::string &sequence) -> uint8_t {
-  return static_cast<uint8_t>(sequence.find('N') != std::string::npos ||
-                              sequence.find('n') != std::string::npos);
+  return static_cast<uint8_t>(sequence.find_first_of("Nn") !=
+                              std::string::npos);
 }
 
 auto read_fasta_sequence(std::istream &input, std::string &sequence,

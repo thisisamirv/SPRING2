@@ -17,15 +17,18 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iostream>
 #include <iterator>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -63,6 +66,36 @@ using spring::SpringReader;
 namespace {
 
 constexpr int kIntegrityRecords = 100;
+constexpr std::string_view kCompatDecompressRoot{"compat_decompress_tmp"};
+
+struct ScopedDirectoryCleanup {
+  explicit ScopedDirectoryCleanup(fs::path cleanup_path)
+      : path(std::move(cleanup_path)) {}
+
+  ScopedDirectoryCleanup(const ScopedDirectoryCleanup &) = delete;
+  auto operator=(const ScopedDirectoryCleanup &)
+      -> ScopedDirectoryCleanup & = delete;
+  ScopedDirectoryCleanup(ScopedDirectoryCleanup &&) = delete;
+  auto operator=(ScopedDirectoryCleanup &&)
+      -> ScopedDirectoryCleanup & = delete;
+
+  ~ScopedDirectoryCleanup() noexcept {
+    std::error_code error;
+    try {
+      fs::remove_all(path, error);
+    } catch (const std::bad_alloc &) {
+      static_cast<void>(std::fputs(
+          "Failed to clean up compatibility test directory.\n", stderr));
+      return;
+    }
+    if (error) {
+      static_cast<void>(std::fputs(
+          "Failed to clean up compatibility test directory.\n", stderr));
+    }
+  }
+
+  fs::path path;
+};
 
 void corrupt_sequence_digest(
     std::unordered_map<std::string, std::string> &members) {
@@ -1648,7 +1681,7 @@ void check_decompress(const CompatFixture &fixture) {
   const std::string archive_path = asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
 
-  const fs::path work = fs::path("compat_decompress_tmp") / fixture.id;
+  const fs::path work = fs::path(kCompatDecompressRoot) / fixture.id;
   fs::remove_all(work);
   fs::create_directories(work);
 
@@ -1818,6 +1851,10 @@ void check_reader(const CompatFixture &fixture) {
 } // namespace
 
 TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
+  const fs::path work_root = kCompatDecompressRoot;
+  fs::remove_all(work_root);
+  const ScopedDirectoryCleanup cleanup(work_root);
+
   const auto fixtures = load_compat_manifest();
   for (const CompatFixture &fixture : fixtures) {
     INFO("fixture id=" << fixture.id << " archive=" << fixture.archive);

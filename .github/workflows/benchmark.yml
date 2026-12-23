@@ -92,8 +92,8 @@ jobs:
         with:
           name: benchmark-inputs
           path: |
-            tests/fixtures/input/HG001.novaseq.wes_idt.50x.R1.fastq.gz
-            tests/fixtures/input/HG001.novaseq.wes_idt.50x.R2.fastq.gz
+            out/tests/fixtures/input/HG001.novaseq.wes_idt.50x.R1.fastq.gz
+            out/tests/fixtures/input/HG001.novaseq.wes_idt.50x.R2.fastq.gz
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
@@ -145,7 +145,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: benchmark-inputs
-          path: tests/fixtures/input
+          path: out/tests/fixtures/input
 
       - name: Run memory-path benchmark
         env:
@@ -184,7 +184,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: benchmark-inputs
-          path: tests/fixtures/input
+          path: out/tests/fixtures/input
 
       - name: Run disk-path benchmark
         env:
@@ -223,7 +223,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: benchmark-inputs
-          path: tests/fixtures/input
+          path: out/tests/fixtures/input
 
       - name: Install mamba
         uses: conda-incubator/setup-miniconda@v4

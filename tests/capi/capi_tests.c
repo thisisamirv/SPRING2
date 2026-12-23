@@ -12,6 +12,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h> // IWYU pragma: keep
+#include <sys/stat.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 /* The C test runner accumulates failures across its independent cases. */
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -62,6 +71,68 @@ static void check_status(int expected, int actual, const char *file, int line) {
 /* Helpers                                                                  */
 /* ------------------------------------------------------------------------ */
 
+static FILE *open_binary_input_cloexec(const char *path) {
+#ifdef _WIN32
+  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>. */
+  const int descriptor = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+  if (descriptor == -1) {
+    return NULL;
+  }
+  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>. */
+  FILE *stream = _fdopen(descriptor, "rb");
+  if (stream == NULL) {
+    /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>. */
+    _close(descriptor);
+  }
+  return stream;
+#else
+  int descriptor;
+  do {
+    descriptor = open(path, O_RDONLY | O_CLOEXEC);
+  } while (descriptor == -1 && errno == EINTR);
+  if (descriptor == -1) {
+    return NULL;
+  }
+  FILE *stream = fdopen(descriptor, "rb");
+  if (stream == NULL) {
+    close(descriptor);
+  }
+  return stream;
+#endif
+}
+
+static FILE *open_binary_output_cloexec(const char *path) {
+#ifdef _WIN32
+  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>. */
+  const int descriptor =
+      _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
+            _S_IREAD | _S_IWRITE);
+  if (descriptor == -1) {
+    return NULL;
+  }
+  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>. */
+  FILE *stream = _fdopen(descriptor, "wb");
+  if (stream == NULL) {
+    /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>. */
+    _close(descriptor);
+  }
+  return stream;
+#else
+  int descriptor;
+  do {
+    descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+  } while (descriptor == -1 && errno == EINTR);
+  if (descriptor == -1) {
+    return NULL;
+  }
+  FILE *stream = fdopen(descriptor, "wb");
+  if (stream == NULL) {
+    close(descriptor);
+  }
+  return stream;
+#endif
+}
+
 static char *join_path(const char *directory, const char *name) {
   const size_t directory_length = strlen(directory);
   const size_t name_length = strlen(name);
@@ -84,7 +155,7 @@ static char *join_path(const char *directory, const char *name) {
 }
 
 static char *read_file(const char *path, size_t *size_out) {
-  FILE *file = fopen(path, "rb");
+  FILE *file = open_binary_input_cloexec(path);
   char *buffer = NULL;
   long size = 0;
   if (file == NULL) {
@@ -431,7 +502,7 @@ static void test_corrupt_archive(const char *data_dir, const char *scratch) {
   }
   /* Flip a byte inside the first member payload (cp.bin). */
   bytes[512 + 8] = (char)(bytes[512 + 8] == 'X' ? 'Y' : 'X');
-  out = fopen(scratch, "wb");
+  out = open_binary_output_cloexec(scratch);
   CHECK(out != NULL);
   if (out == NULL) {
     goto cleanup;

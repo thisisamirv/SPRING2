@@ -45,7 +45,7 @@ BUILD_DIR = ROOT_DIR / "out" / "build"
 
 # Large paired-end benchmark inputs: Google Brain NovaSeq WES IDT 50x HG001
 # (CC0) hosted on the public AWS Open Data bucket (fast from GitHub Actions).
-BIG_BENCH_INPUT_DIR = ROOT_DIR / "tests" / "fixtures" / "input"
+BIG_BENCH_INPUT_DIR = ROOT_DIR / "out" / "tests" / "fixtures" / "input"
 BIG_BENCH_URL_R1 = (
     "https://s3.amazonaws.com/genomics-benchmark-datasets/google-brain/fastq/"
     "novaseq/wes_idt/50x/HG001.novaseq.wes_idt.50x.R1.fastq.gz"

@@ -22,7 +22,7 @@ add_test(
     NAME capi_c
     COMMAND
         capi-tests "${CMAKE_SOURCE_DIR}/tests/data"
-        "${CMAKE_BINARY_DIR}/capi_corrupt.sp"
+        "${SPRING_TEST_OUTPUT_DIR}/capi_corrupt.sp"
 )
 add_test(
     NAME capi_python
@@ -33,5 +33,5 @@ add_test(
 set_tests_properties(
     capi_c
     capi_python
-    PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    PROPERTIES TIMEOUT 300 WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )
