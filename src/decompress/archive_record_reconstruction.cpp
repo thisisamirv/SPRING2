@@ -401,6 +401,9 @@ auto decode_short_mate(const short_step_state &state,
     if (read_flag == '1' || read_flag == '4') {
       read_2_position = pos_cursor.read<uint64_t>("mate position");
       read_2_orientation = rc_cursor.read_char("mate orientation");
+      if (read_2_orientation != 'd' && read_2_orientation != 'r') {
+        throw std::runtime_error("Corrupt archive: invalid mate orientation.");
+      }
     } else {
       auto &pos_pair = engaged_cursor(pos_pair_cursor, "mate position stream");
       const auto mate_position_delta =
@@ -415,6 +418,11 @@ auto decode_short_mate(const short_step_state &state,
       auto &rc_pair = engaged_cursor(rc_pair_cursor, "mate orientation stream");
       const char relative_orientation_flag =
           rc_pair.read_char("relative mate orientation");
+      if (relative_orientation_flag != '0' &&
+          relative_orientation_flag != '1') {
+        throw std::runtime_error(
+            "Corrupt archive: invalid relative mate orientation.");
+      }
       if (relative_orientation_flag == '0') {
         read_2_orientation = (read_1_orientation == 'd') ? 'r' : 'd';
       } else {
@@ -466,6 +474,10 @@ auto decode_short_records(const short_step_state &state,
   for (auto i = static_cast<uint32_t>(buffer_offset);
        i < buffer_offset + thread_read_count; ++i) {
     const char read_flag = flag_cursor.read_char("read flag");
+    if (paired_end ? (read_flag < '0' || read_flag > '4')
+                   : (read_flag != '0' && read_flag != '2')) {
+      throw std::runtime_error("Corrupt archive: invalid read flag.");
+    }
     const auto read_length = readlength_cursor.read<uint16_t>("read length");
     read_lengths_buffer_1.at(i) = read_length;
     const bool read_1_is_singleton = (read_flag == '2') || (read_flag == '4');
@@ -491,6 +503,9 @@ auto decode_short_records(const short_step_state &state,
       }
 
       read_1_orientation = rc_cursor.read_char("read orientation");
+      if (read_1_orientation != 'd' && read_1_orientation != 'r') {
+        throw std::runtime_error("Corrupt archive: invalid read orientation.");
+      }
       std::string read = seq.read(reference_sequence_store::read_request{
           .start_offset = read_1_position,
           .length = read_lengths_buffer_1.at(i),

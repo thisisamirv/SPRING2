@@ -57,9 +57,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Fixed
 
-- Check ID-block counts and reference lengths before allocation, including legacy sequence metadata.
-- Reject truncated metadata fields and unexpected bytes after versioned metadata trailers.
-- Reject malformed text-format exception records before restoring output.
+- Harden decompression against malformed archives: reject invalid short-read flags and orientations, truncated noise lines and metadata fields, malformed text-format records, and unexpected bytes after versioned metadata trailers, and check ID-block counts and reference lengths (including legacy sequence metadata) before allocation.
 - Keep FASTA line wrapping when identifiers are stripped (`-s i`).
 - Preserve cross-lane alignment for new order-stripped grouped archives using a shared order, including when read IDs are stripped; warn when restoring affected archives created by SPRING2 1.4.0 or earlier.
 - Realign legacy order-stripped grouped CLI outputs using unique preserved read IDs and bounded-memory disk-backed matching; warn and leave lanes unaligned when IDs cannot be matched.

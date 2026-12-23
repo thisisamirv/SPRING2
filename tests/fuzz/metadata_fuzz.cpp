@@ -1,6 +1,7 @@
 #include "archive_integrity.h"
 #include "bundle_manifest.h"
 #include "params.h"
+#include "text_format.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,16 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
   } catch (const std::runtime_error &error) {
     // Invalid metadata is expected; continue testing the text formats.
     static_cast<void>(error);
+  }
+
+  for (const bool default_crlf : {false, true}) {
+    try {
+      spring::text_format_restorer restorer(bytes, default_crlf, false);
+      static_cast<void>(restorer.restore("@a\nAC\n+\nII\n"));
+      static_cast<void>(restorer.matches_original());
+    } catch (const std::runtime_error &error) {
+      static_cast<void>(error);
+    }
   }
 
   std::optional<spring::bundle_manifest> bundle;

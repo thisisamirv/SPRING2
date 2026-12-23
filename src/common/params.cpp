@@ -622,6 +622,8 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
       throw std::runtime_error(
           "Corrupt archive: trailing bytes after metadata extension.");
     }
+    // Reaching the end above must not leave the caller's stream flagged.
+    in.clear();
   } else {
     read_extension_trailer_legacy_peek(in, cp,
                                        has_stream_specific_fastq_metadata);

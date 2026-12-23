@@ -79,22 +79,19 @@ public:
   }
 
   [[nodiscard]] auto read_line(const std::string &label) -> std::string {
-    if (offset_ > bytes_.size()) {
+    if (offset_ >= bytes_.size()) {
       throw std::runtime_error("Corrupt archive: truncated " + label);
     }
     const char *begin = bytes_.subspan(offset_).data();
     const size_t remaining_bytes = remaining();
     const void *newline_ptr = std::memchr(begin, '\n', remaining_bytes);
-    const size_t line_len =
-        newline_ptr == nullptr
-            ? remaining_bytes
-            : static_cast<size_t>(static_cast<const char *>(newline_ptr) -
-                                  begin);
-    std::string line(begin, line_len);
-    offset_ += line_len;
-    if (newline_ptr != nullptr) {
-      offset_ += 1;
+    if (newline_ptr == nullptr) {
+      throw std::runtime_error("Corrupt archive: truncated " + label);
     }
+    const size_t line_len =
+        static_cast<size_t>(static_cast<const char *>(newline_ptr) - begin);
+    std::string line(begin, line_len);
+    offset_ += line_len + 1;
     return line;
   }
 

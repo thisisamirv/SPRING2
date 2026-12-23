@@ -115,6 +115,19 @@ TEST_CASE("memory_cursor read_string validates the length before allocating") {
   cursor.ensure_exhausted("done");
 }
 
+TEST_CASE("memory_cursor rejects noise lines without a terminator") {
+  const std::vector<char> bytes = {'\n', '0', '\n', '1'};
+  memory_cursor cursor(bytes);
+  CHECK(cursor.read_line("noise").empty());
+  CHECK(cursor.read_line("noise") == "0");
+  CHECK_THROWS_AS(static_cast<void>(cursor.read_line("noise")),
+                  std::runtime_error);
+  const std::vector<char> empty;
+  memory_cursor empty_cursor(empty);
+  CHECK_THROWS_AS(static_cast<void>(empty_cursor.read_line("noise")),
+                  std::runtime_error);
+}
+
 TEST_CASE("monolithic ID block counts do not wrap or exceed metadata") {
   spring::decompression_archive_artifact artifact;
   artifact.files["ids.bsc"] = "";

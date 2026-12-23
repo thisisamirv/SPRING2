@@ -21,6 +21,8 @@ tar --format=gnu -cf "$corpus/tar/gnu.tar" -C "$corpus/seed" "$long_name"
 
 tar -xOf "$fixture" cp.bin >"$corpus/metadata/cp.bin"
 tar -xOf "$fixture" integrity.meta >"$corpus/metadata/integrity.meta"
+printf '\001\000\000\004\000\000\000\000\000\000\000\000\000\000\000\001\002\001\001\001\002\000' \
+	>"$corpus/metadata/text-format"
 printf 'version=SPRING2_BUNDLE_V1\nread_archive=reads.sp\nr1_name=reads.fastq\n' \
 	>"$corpus/metadata/bundle.meta"
 cp "$corpus/metadata/bundle.meta" "$corpus/seed/bundle.meta"

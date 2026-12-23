@@ -129,6 +129,76 @@ TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   fs::remove_all(dir);
 }
 
+TEST_CASE("Invalid short-read control streams fail audit") {
+  const std::string dir = "invalid_short_streams_test_tmp";
+  fs::create_directories(dir);
+  const std::string r1 = dir + "/r1.fastq";
+  const std::string r2 = dir + "/r2.fastq";
+  const std::string archive = dir + "/archive.sp";
+  const std::string corrupt = dir + "/corrupt.sp";
+  create_custom_paired_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .num_records = 500,
+      .r1_quality_header_has_id = false,
+      .r2_quality_header_has_id = false,
+      .r1_use_crlf = false,
+      .r2_use_crlf = false,
+  });
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+             q(archive) + " -t 1 -y dna");
+  const auto original = spring::read_all_files_from_tar_memory(archive);
+  for (const auto &[member, error] :
+       std::array{std::pair{"read_flag.txt.0.bsc", "invalid read flag"},
+                  std::pair{"read_rev.txt.0.bsc", "invalid read orientation"},
+                  std::pair{"read_rev_pair.txt.0.bsc",
+                            "invalid relative mate orientation"},
+                  std::pair{"read_noise.txt.0.bsc", "noise code stream"}}) {
+    CAPTURE(member);
+    auto members = original;
+    REQUIRE(members.contains(member));
+    const std::string &compressed = members.at(member);
+    REQUIRE_FALSE(compressed.empty());
+    auto bytes = spring::bsc_decompress_bytes(
+        std::vector<char>(compressed.begin(), compressed.end()));
+    REQUIRE_FALSE(bytes.empty());
+    if (std::string_view(member) == "read_noise.txt.0.bsc") {
+      REQUIRE(bytes.back() == '\n');
+      bytes.pop_back();
+    } else {
+      bytes.front() = '?';
+    }
+    const auto invalid = spring::bsc_compress_bytes(bytes);
+    members.at(member) = std::string(invalid.begin(), invalid.end());
+    members.erase("integrity.meta");
+    spring::create_tar_archive_from_sources(corrupt,
+                                            memory_tar_sources(members));
+    std::ostringstream audit;
+    CHECK(report_archive_audit(corrupt, audit, false) ==
+          ArchiveAuditStatus::failed);
+    CHECK_MESSAGE(audit.str().find(error) != std::string::npos, audit.str());
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(archive) +
+             " -t 1 -y dna");
+  auto single_members = spring::read_all_files_from_tar_memory(archive);
+  const std::string &single_flags = single_members.at("read_flag.txt.0.bsc");
+  auto flag_bytes = spring::bsc_decompress_bytes(
+      std::vector<char>(single_flags.begin(), single_flags.end()));
+  REQUIRE_FALSE(flag_bytes.empty());
+  flag_bytes.front() = '1';
+  const auto invalid_flags = spring::bsc_compress_bytes(flag_bytes);
+  single_members.at("read_flag.txt.0.bsc") =
+      std::string(invalid_flags.begin(), invalid_flags.end());
+  single_members.erase("integrity.meta");
+  spring::create_tar_archive_from_sources(corrupt,
+                                          memory_tar_sources(single_members));
+  std::ostringstream audit;
+  CHECK(report_archive_audit(corrupt, audit, false) ==
+        ArchiveAuditStatus::failed);
+  CHECK(audit.str().find("invalid read flag") != std::string::npos);
+  fs::remove_all(dir);
+}
+
 void check_successful_replacement(const std::string &archive,
                                   const std::array<std::string, 4> &paths) {
   const auto &out1 = paths.at(0);
