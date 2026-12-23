@@ -30,6 +30,7 @@ set(core_source_files
     ${source_dir}/common/dna_utils.cpp
     ${source_dir}/common/fs_utils.cpp
     ${source_dir}/common/interrupt_watchdog.cpp
+    ${source_dir}/common/memory_manager.cpp
     ${source_dir}/common/tar_utils.cpp
     ${source_dir}/common/io_utils.cpp
     ${source_dir}/common/text_format.cpp

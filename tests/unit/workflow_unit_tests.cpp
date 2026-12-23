@@ -9,6 +9,7 @@
 #include "../support/doctest.h"
 #include "compression_dispatch.h"
 #include "fs_utils.h"
+#include "memory_manager.h"
 #include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>

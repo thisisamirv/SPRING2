@@ -7,6 +7,7 @@
 #include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "io_utils.h"
+#include "memory_manager.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"

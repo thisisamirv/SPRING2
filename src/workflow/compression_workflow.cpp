@@ -16,6 +16,7 @@
 #include "grouped_lane_order.h"
 #include "input_preparation.h"
 #include "io_utils.h"
+#include "memory_manager.h"
 #include "paired_end_mate_ordering.h"
 #include "params.h"
 #include "parse_utils.h"

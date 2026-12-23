@@ -9,6 +9,7 @@
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
+#include "memory_manager.h"
 #include "params.h"
 #include "progress.h"
 #include "workflow_api.h"
