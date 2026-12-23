@@ -687,6 +687,33 @@ auto safe_default_output_name(const std::string &name) -> std::string {
   return safe;
 }
 
+void load_text_formats(const decompression_archive_artifact &artifact,
+                       DecompressionSink &sink, const compression_params &cp) {
+  if (!cp.encoding.has_text_format) {
+    return;
+  }
+  for (int stream = 0; stream < (cp.encoding.paired_end ? 2 : 1); ++stream) {
+    const std::string member = "format_" + std::to_string(stream + 1) + ".bsc";
+    if (!artifact.contains(member)) {
+      continue;
+    }
+    const std::string &compressed = artifact.require(member);
+    const std::vector<char> bytes = bsc_decompress_bytes(
+        std::vector<char>(compressed.begin(), compressed.end()));
+    const auto index = static_cast<std::size_t>(stream);
+    const output_text_form form{
+        .use_crlf = spring::at(cp.encoding.use_crlf_by_stream, index),
+        .fasta_mode = cp.encoding.fasta_mode,
+        .quality_header_has_id =
+            spring::at(cp.read_info.quality_header_has_id_by_stream, index),
+    };
+    sink.set_text_format(
+        stream, form,
+        text_format_restorer(std::string(bytes.begin(), bytes.end()),
+                             form.use_crlf, form.quality_header_has_id));
+  }
+}
+
 } // namespace
 
 auto build_default_grouped_output_paths(const bundle_manifest &manifest)
@@ -1126,6 +1153,7 @@ void execute_archive_decompression_plan(
     const archive_decompression_plan &decompression_plan,
     const int decoding_thread_count) {
   ensure_archive_decompression_plan_supported(decompression_plan);
+  load_text_formats(artifact, sink, cp);
 
   if (decompression_plan.is_legacy_spring || decompression_plan.is_v1_0_0_rc1 ||
       is_supported_archive_decompression_version(

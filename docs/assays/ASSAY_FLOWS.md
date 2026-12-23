@@ -65,7 +65,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Consistent quality binning across residual and transformed regions (qualities are quantized before tail-quality extraction)
   - [ ] **Partial:** Avoid transform overhead when IDs/qualities are stripped (ID stripping is supported, but stripped-quality runs still store filler tail-quality bytes; stripped fields are intentionally not recoverable)
   - [x] Preserve lowercase bases through the general long-read fallback (RNA tail stripping is disabled in long-read processing mode, not specifically on the disk route)
-  - [ ] Preserve every input-format detail (mixed line endings, nonstandard plus-line forms, and missing final newlines can be normalized)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated/trailing tail streams and quality/run mismatches are rejected; packed tail values are not fully checked against valid transform lengths)
@@ -168,7 +168,7 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
   - [x] Consistent quality binning across residual and transformed regions (barcode qualities are explicitly binned; tail qualities are extracted after quality quantization)
   - [ ] **Partial:** Avoid transform overhead when IDs/qualities are stripped (barcode qualities and index-ID transforms are omitted as appropriate; tail streams still retain filler qualities; stripped fields are intentionally not recoverable)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized transforms disabled)
-  - [ ] Preserve every input-format detail (the general pipeline can normalize mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (barcode stream sizes, truncated/trailing payloads, short R1 inputs, and ambiguous index IDs are checked; inherited tail-length semantic validation remains incomplete)
@@ -281,7 +281,7 @@ Uses conversion-aware dictionary keys/read matching and ternary packing of encod
   - [x] Consistent quality binning (the ordinary quality pipeline handles all bases; there are no extracted quality regions)
   - [x] Support ID/quality stripping without transform-specific side streams (stripped fields are intentionally not recoverable)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized short-read encoding is bypassed)
-  - [ ] Preserve every input-format detail (the general pipeline can normalize mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated escape payloads, decoded base-count mismatches, trailing packed bytes, and invalid metadata escape bases are rejected; noncanonical escape-marker values and unused padding bits are not fully validated)
@@ -393,7 +393,7 @@ Bisulfite was approximately 0.5% larger on this mixed-strand sample. These are s
   - [x] Stripped IDs through the ordinary pipeline
   - [ ] Avoid adapter-side quality bytes when qualities are stripped (stripping is supported, but removed bases still get filler qualities)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized short-read encoding is bypassed)
-  - [ ] Preserve every input-format detail (the general pipeline can normalize mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (bounded cursor reads reject truncation; restoration rejects overlaps longer than the known adapter and mismatched quality lengths; stream exhaustion rejects trailing bytes, but nonzero overlaps below the compressor's 12-base minimum are not rejected)
@@ -520,7 +520,7 @@ ATAC was 512 bytes (0.2%) larger on this sample despite active stripping. These 
   - [x] Stripped IDs through the ordinary pipeline without enabling the sc-RNA index-suffix transform
   - [ ] Avoid adapter-side quality bytes when qualities are stripped (stripping is supported, but removed bases still get filler qualities)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized short-read encoding is bypassed)
-  - [ ] Preserve every input-format detail (the general pipeline can normalize mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (shared adapter decoder rejects truncation, excessive overlap, mismatched quality lengths, and trailing bytes; nonzero overlaps below the compressor's 12-base minimum are not rejected)
@@ -654,7 +654,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
   - [x] Support ID/quality stripping without transform-specific side streams (stripped fields are intentionally not recoverable)
   - [x] Preserve grouped association through shared ordering (synthetic four-lane recovery checked on memory and disk routes)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized short-read encoding is bypassed)
-  - [ ] Preserve every input-format detail (the general pipeline can normalize mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated escape payloads, decoded base-count mismatches, trailing packed bytes, and invalid metadata escape bases are rejected; noncanonical escape-marker values and unused padding bits are not fully validated)
@@ -736,7 +736,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [N/A] Minimum removable-pattern length
   - [N/A] Interrupted removable motifs
   - [N/A] Assay-specific adapter, tail, or barcode-prefix removal
-  - [ ] Overlap/contig matching for long-mode records (not implemented; would require a long-read-specific algorithm, not reuse of the fixed-size short-read matcher)
+  - [REJECT] Overlap/contig matching for long-mode records (not implemented; would require a long-read-specific algorithm, not reuse of the fixed-size short-read matcher)
 
 - **Sequence Compression**
   - [x] Reorder short reads into overlap groups using forward/reverse-complement comparisons
@@ -746,9 +746,9 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Pack ordinary short-read contig sequence with two bits per A/C/G/T base (four bases per byte, with a final partial byte)
   - [x] Compress sequence and alignment-related payloads with libbsc
   - [x] Compress long-mode sequence blocks directly with libbsc, storing per-read lengths rather than building short-read contigs
-  - [ ] Reference-based sequence encoding (the general pipeline builds its own contigs; reference evidence is used for assay detection)
+  - [REJECT] Reference-based sequence encoding (the general pipeline builds its own contigs; reference evidence is used for assay detection)
   - [N/A] Bisulfite conversion-aware dictionary matching or ternary packing under explicit DNA selection (these belong to the bisulfite workflows)
-  - [ ] Dedicated fragment, methylation, transcript, barcode, or UMI encoding
+  - [REJECT] Dedicated fragment, methylation, transcript, barcode, or UMI encoding
   - [ ] Dedicated long-mode overlap/contig encoding (not implemented; long mode currently compresses sequence blocks directly)
 
 - **Metadata and Quality Storage**
@@ -785,7 +785,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Treat weak/conflicting specialty evidence through the automatic detector's fallback policy
   - [N/A] Separate `sc-dna` assay promotion (not a supported label; single-cell-derived DNA uses the ordinary DNA workflow)
   - [N/A] Other assays' specialized transforms under explicit DNA selection (patterns alone do not enable RNA, ATAC, bisulfite, or barcode/index transforms)
-  - [ ] Adaptive archive-size comparison against specialized assays before automatic selection
+  - [REJECT] Adaptive archive-size comparison against specialized assays before automatic selection
 
 - **Data Fidelity**
   - [x] Exact lossless sequence, quality, and ID restoration for eligible inputs when those fields are preserved (record order may change with stripped order)
@@ -794,7 +794,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] User-controlled lossy quality and strip modes
   - [x] Preserve lowercase/non-ACGTN input through the general long-mode fallback
   - [x] Preserve grouped association through shared ordering
-  - [ ] Preserve every input-format detail (general normalization can affect mixed line endings, nonstandard plus-line forms, and missing final newlines)
+  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (length limits, truncated cursor reads, packed base-count mismatches, trailing packed bytes, and order-stream inconsistencies are checked; this is not exhaustive malformed-archive coverage)

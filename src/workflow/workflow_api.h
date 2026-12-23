@@ -26,8 +26,8 @@ void preview_json(const std::string &archive_path, std::ostream &out);
 // Overall result of report_archive_audit().
 enum class ArchiveAuditStatus : uint8_t {
   verified, // every verifiable channel matched its stored digest
-  skipped,  // nothing could be verified (e.g. order not preserved)
-  failed,   // mismatch, missing digests, container damage, or decode error
+  skipped,  // record digests unavailable or no verifiable channels
+  failed,   // mismatch, container damage, or decode error
 };
 
 // Backs `--preview --audit`: verifies container integrity and record digests

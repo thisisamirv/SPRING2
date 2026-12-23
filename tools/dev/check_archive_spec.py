@@ -28,7 +28,7 @@ from pathlib import Path
 
 BLOCK = 512
 CP_MAGIC = 0x32505343  # bytes "CSP2" on disk
-CURRENT_FORMAT_VERSION = 2
+CURRENT_FORMAT_VERSION = 3  # 3 is the version 2 layout plus format members
 MAX_STRING = 16 * 1024 * 1024
 LEGACY_CP_SIZE = 64  # original SPRING (pre-SPRING2) fixed-size parameter block
 INTEGRITY_VERSION = "SPRING2_INTEGRITY_V1"

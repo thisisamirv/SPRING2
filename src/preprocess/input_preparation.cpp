@@ -77,6 +77,7 @@ void report_input_format_notes(const input_detection_summary &summary,
   bool nonstandard_plus = false;
   bool mixed_line_endings = false;
   bool missing_final_newline = false;
+  bool trailing_blank_line = false;
   for (std::size_t stream_index = 0; stream_index < (paired_end ? 2U : 1U);
        ++stream_index) {
     const fastq_format_notes &notes = summary.format_notes.at(stream_index);
@@ -85,6 +86,11 @@ void report_input_format_notes(const input_detection_summary &summary,
         mixed_line_endings || (notes.saw_crlf_line && notes.saw_lf_line);
     missing_final_newline =
         missing_final_newline || notes.missing_final_newline;
+    trailing_blank_line = trailing_blank_line || notes.trailing_blank_line;
+  }
+  if (trailing_blank_line) {
+    std::cerr << "Warning: the input ends with an empty line; decompressed "
+                 "output omits it.\n";
   }
   if (nonstandard_plus) {
     std::cerr << "Warning: the '+' lines are not all a bare '+' or a copy of "
@@ -430,16 +436,11 @@ auto max_read_length_in_step(const std::vector<uint32_t> &read_lengths,
 }
 
 auto input_summary_differs(const input_detection_summary &expected,
-                           const input_detection_summary &observed,
-                           const bool paired_end) -> bool {
-  if (expected.max_read_length != observed.max_read_length ||
-      expected.contains_non_acgtn_symbols !=
-          observed.contains_non_acgtn_symbols ||
-      expected.use_crlf_by_stream.at(0) != observed.use_crlf_by_stream.at(0)) {
-    return true;
-  }
-  return paired_end &&
-         expected.use_crlf_by_stream.at(1) != observed.use_crlf_by_stream.at(1);
+                           const input_detection_summary &observed) -> bool {
+  // Line endings are not checked: they are recorded as they are read.
+  return expected.max_read_length != observed.max_read_length ||
+         expected.contains_non_acgtn_symbols !=
+             observed.contains_non_acgtn_symbols;
 }
 
 void detect_input_properties_in_file(const std::string &path,
@@ -686,6 +687,11 @@ auto load_stream_block(const prep_state &state, int stream_index,
         observed_summary.format_notes.at(stream_index);
     format_notes.plus_repeats_id =
         state.quality_header_has_id_by_stream->at(stream_index);
+    format_notes.record_format = cp.encoding.record_text_format;
+    format_notes.recorder.configure(
+        spring::at(cp.encoding.use_crlf_by_stream,
+                   static_cast<std::size_t>(stream_index)),
+        format_notes.plus_repeats_id, cp.encoding.preserve_id);
     const uint32_t batch_reads = read_fastq_block(
         input_streams.at(stream_index), std::span(ids).subspan(offset).data(),
         std::span(read_array).subspan(offset).data(),
@@ -1288,6 +1294,9 @@ auto archive_ordered_blocks(
   std::string *id_array = env.id_array;
   const uint64_t thread_id = slice.thread_id;
   const uint32_t thread_read_count = slice.thread_read_count;
+  if (include_id) {
+    archive_fasta_layout_block(state, env, thread_members, slice);
+  }
   if (include_id && cp.encoding.preserve_id) {
     if (stream_index != 0 || !defer_stream0_id_write_for_index_suffix) {
       add_archive_member(
@@ -1304,7 +1313,6 @@ auto archive_ordered_blocks(
                   thread_id, num_reads_per_block),
               thread_read_count));
     }
-    archive_fasta_layout_block(state, env, thread_members, slice);
     if (stream_index == 1 && defer_stream0_id_write_for_index_suffix) {
       const uint32_t deferred_thread_read_count = reads_for_thread_step(
           deferred_stream0_id_reads_in_step, num_reads_per_block, thread_id);
@@ -1929,6 +1937,32 @@ auto archive_preserve_order_atac(const compression_params &cp,
   }
 }
 
+// Stores, for each stream that departs from its default text form, what is
+// needed to restore the original bytes.
+auto archive_text_format(compression_params &cp,
+                         const input_detection_summary &summary,
+                         preprocess_artifact &output_artifact) -> void {
+  // A checksum of the original bytes only applies when nothing is discarded.
+  const bool reproduces_input =
+      cp.encoding.preserve_id &&
+      (cp.encoding.fasta_mode ||
+       (cp.encoding.preserve_quality && !cp.quality.ill_bin_flag &&
+        !cp.quality.bin_thr_flag));
+  for (std::size_t stream = 0; stream < (cp.encoding.paired_end ? 2U : 1U);
+       ++stream) {
+    const text_format_recorder &recorder =
+        summary.format_notes.at(stream).recorder;
+    if (!recorder.has_exceptions()) {
+      continue;
+    }
+    add_archive_member(
+        output_artifact.archive_members,
+        "format_" + std::to_string(stream + 1) + ".bsc",
+        bsc_compress_bytes(recorder.serialize(reproduces_input)));
+    cp.encoding.has_text_format = true;
+  }
+}
+
 auto finish_prepared_input(const prep_state &state) -> void {
   auto &cp = *state.cp;
   const auto &paths = *state.paths;
@@ -2041,10 +2075,13 @@ auto finish_prepared_input(const prep_state &state) -> void {
       quality_header_has_id_by_stream.at(0);
   cp.read_info.quality_header_has_id_by_stream[1] =
       cp.encoding.paired_end ? quality_header_has_id_by_stream.at(1) : false;
-  cp.encoding.use_crlf_by_stream[0] = observed_summary.use_crlf_by_stream.at(0);
-  cp.encoding.use_crlf_by_stream[1] =
-      cp.encoding.paired_end ? observed_summary.use_crlf_by_stream.at(1)
-                             : false;
+  if (!cp.encoding.record_text_format) {
+    cp.encoding.use_crlf_by_stream[0] =
+        observed_summary.use_crlf_by_stream.at(0);
+    cp.encoding.use_crlf_by_stream[1] =
+        cp.encoding.paired_end ? observed_summary.use_crlf_by_stream.at(1)
+                               : false;
+  }
   cp.encoding.use_crlf =
       cp.encoding.use_crlf_by_stream[0] ||
       (cp.encoding.paired_end && cp.encoding.use_crlf_by_stream[1]);
@@ -2057,12 +2094,15 @@ auto finish_prepared_input(const prep_state &state) -> void {
   cp.read_info.max_readlen = max_readlen;
 
   if (expected_summary != nullptr && !cp.encoding.long_flag &&
-      input_summary_differs(*expected_summary, observed_summary,
-                            cp.encoding.paired_end)) {
+      input_summary_differs(*expected_summary, observed_summary)) {
     throw preprocess_retry_exception(observed_summary);
   }
 
-  report_input_format_notes(observed_summary, cp.encoding.paired_end);
+  if (cp.encoding.record_text_format) {
+    archive_text_format(cp, observed_summary, output_artifact);
+  } else {
+    report_input_format_notes(observed_summary, cp.encoding.paired_end);
+  }
 
   SPRING_LOG_DEBUG(
       "Preprocess complete: num_reads=" +
@@ -2291,6 +2331,13 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   detect_quality_header_format(input_files, input_streams, gzip_streams, paths,
                                cp, input_gzip_enabled,
                                quality_header_has_id_by_stream);
+  if (cp.encoding.record_text_format) {
+    // Use the sampled majority; records that differ are stored as exceptions.
+    for (std::size_t stream = 0; stream < 2; ++stream) {
+      quality_header_has_id_by_stream.at(stream) =
+          spring::at(cp.read_info.quality_header_has_id_by_stream, stream);
+    }
+  }
   SPRING_LOG_DEBUG(
       "Quality header formats: stream1=" +
       std::string(quality_header_has_id_by_stream.at(0) ? "+ID" : "+") +

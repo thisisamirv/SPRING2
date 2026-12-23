@@ -7,15 +7,18 @@
 #include "bounded_access.h"
 #include "integrity_utils.h"
 #include "io_utils.h"
+#include "text_format.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace spring {
@@ -55,6 +58,13 @@ struct decompression_digest_buffers {
   std::span<uint32_t, 2> id;
 };
 
+// The canonical form records are written in before formatting is restored.
+struct output_text_form {
+  bool use_crlf = false;
+  bool fasta_mode = false;
+  bool quality_header_has_id = false;
+};
+
 /**
  * @brief Abstract sink for receiving decompressed records.
  */
@@ -77,10 +87,27 @@ public:
                             std::string *read_buffer, uint32_t count,
                             const std::string *quality_buffer) = 0;
 
-  // Optional FASTA blank/wrap layout for the next consume_step. Default:
-  // ignore.
-  virtual void
-  set_fasta_layout_for_next_step(const FastaLineSegments * /*unused*/) {}
+  // Optional FASTA blank/wrap layout for the next consume_step. Cleared by the
+  // sinks that format records. DNA stays clean; layout restores line breaks.
+  void set_fasta_layout_for_next_step(const FastaLineSegments *layout) {
+    pending_fasta_layout_ = layout;
+  }
+
+  // Restores one stream's original text form (archive format version 3).
+  void set_text_format(int stream_index, const output_text_form &form,
+                       text_format_restorer restorer) {
+    text_formats_.at(static_cast<size_t>(stream_index))
+        .emplace(
+            text_format_state{.form = form, .restorer = std::move(restorer)});
+  }
+
+  // False when a restored stream does not reproduce its recorded lines or
+  // checksum. Content digests are checked separately.
+  [[nodiscard]] auto text_format_matches() const -> bool {
+    return std::ranges::all_of(text_formats_, [](const auto &state) -> bool {
+      return !state || !state->used || state->restorer.matches_original();
+    });
+  }
 
   /**
    * @brief Finalizes and returns the computed integrity digests.
@@ -96,6 +123,32 @@ public:
   }
 
 protected:
+  [[nodiscard]] auto take_fasta_layout() -> const FastaLineSegments * {
+    return std::exchange(pending_fasta_layout_, nullptr);
+  }
+
+  [[nodiscard]] auto has_text_format(int stream_index) const -> bool {
+    return text_formats_.at(static_cast<size_t>(stream_index)).has_value();
+  }
+
+  // Formats records [start, end) of a step in the stream's original form.
+  [[nodiscard]] auto
+  format_original_text(int stream_index, const std::string *ids,
+                       const std::string *reads, const std::string *qualities,
+                       uint32_t start, uint32_t end,
+                       const FastaLineSegments *layout) -> std::string {
+    text_format_state &state =
+        *text_formats_.at(static_cast<size_t>(stream_index));
+    state.used = true;
+    std::string canonical;
+    append_fastq_records(canonical, ids, reads, qualities, start, end,
+                         state.form.use_crlf, state.form.fasta_mode,
+                         state.form.quality_header_has_id, layout);
+    return state.restorer.restore(canonical);
+  }
+
+  static constexpr uint32_t kTextFormatWindow = 1U << 16U;
+
   void update_stream_digests(int stream_index, const std::string &sequence,
                              const std::string *quality,
                              const std::string &id) {
@@ -110,10 +163,18 @@ protected:
   }
 
 private:
+  struct text_format_state {
+    output_text_form form;
+    text_format_restorer restorer;
+    bool used = false;
+  };
+
   bool digest_length_framed_ = true;
   std::array<uint32_t, 2> sequence_crc_{};
   std::array<uint32_t, 2> quality_crc_{};
   std::array<uint32_t, 2> id_crc_{};
+  const FastaLineSegments *pending_fasta_layout_ = nullptr;
+  std::array<std::optional<text_format_state>, 2> text_formats_{};
 };
 
 /**
@@ -141,13 +202,6 @@ public:
                     std::string *read_buffer, uint32_t count,
                     const std::string *quality_buffer) override;
 
-  // Optional per-read FASTA line-segment layout for the next consume_step.
-  // Cleared after consume. DNA stays clean; layout restores blank/wrap lines.
-  void
-  set_fasta_layout_for_next_step(const FastaLineSegments *layout) override {
-    pending_fasta_layout_ = layout;
-  }
-
 private:
   std::array<std::ofstream, 2> output_streams;
   std::array<bool, 2> should_gzip{};
@@ -159,7 +213,6 @@ private:
   std::array<int, 2> compression_level_{};
   int num_thr = 0;
   bool paired_end = false;
-  const FastaLineSegments *pending_fasta_layout_ = nullptr;
 };
 
 /**
@@ -180,6 +233,15 @@ public:
                             qualities.empty() ? nullptr
                                               : &spring::at(qualities, i),
                             spring::at(ids, i));
+    }
+    const FastaLineSegments *layout = take_fasta_layout();
+    if (has_text_format(stream_index)) {
+      // Formatted only so that the restored bytes can be verified.
+      for (uint32_t start = 0; start < count; start += kTextFormatWindow) {
+        static_cast<void>(format_original_text(
+            stream_index, id_buffer, read_buffer, quality_buffer, start,
+            start + std::min(kTextFormatWindow, count - start), layout));
+      }
     }
   }
 };

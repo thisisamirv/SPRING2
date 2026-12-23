@@ -37,10 +37,13 @@ It checks the container `integrity.meta` SHA-256 digests (when present), then re
 | Result | Meaning | Exit code |
 | --- | --- | --- |
 | `VERIFIED` | every verifiable channel matches its stored digest | 0 |
-| `SKIPPED` | nothing could be verified by design (for example read order was stripped with `-s o`) | 0 |
-| `FAILED` | a container or record digest mismatched, an archive has verifiable channels but no stored digests (archives written before digests existed), or the archive is unreadable | 1 |
+| `SKIPPED` | record checksums are missing for at least one verifiable member, or no channels are verifiable (for example read order was stripped with `-s o`) | 0 |
+| `FAILED` | a container or record digest mismatched, or the archive is unreadable | 1 |
 
-(`--audit` with `--decompress` or `--compress` is unchanged: it still stops with an error if verification fails.)
+Container integrity is reported separately. An exit code of 0 does not imply
+`VERIFIED`; pipelines that require verification should check the reported status.
+With `--decompress` or `--compress`, `--audit` skips missing record checksums
+and still stops with an error if verification fails.
 
 ## Machine-Readable Output
 
@@ -126,6 +129,7 @@ Rules that make the output safe to parse:
 - `status` is `verified`, `skipped` or `failed`.
 - `members` has one entry for a standard archive and one per lane (`reads_group.sp`, `read3_group.sp`, `index_group.sp`) for a grouped archive; `kind` is `archive`, or `aliased_lane` with `alias_of` when R3 duplicates R1/R2.
 - A channel `status` is `verified`, `mismatch`, `not_checked` (not stored or not verifiable, with a `reason`) or `unverifiable`; `streams` lists `match`/`mismatch` per read stream.
+- A member also has `status: "failed"` when its original text formatting could not be reproduced (see [Exact Text Restoration](DECOMPRESSION.md#exact-text-restoration)). The preview field `line_endings.crlf` reports the default line ending; individual lines may differ.
 - `container.integrity` is `verified`, `absent` (no `integrity.meta`, older archives) or `mismatch`; `container` is `null` only when the archive could not be read far enough to check it.
 
 ## Archive Format

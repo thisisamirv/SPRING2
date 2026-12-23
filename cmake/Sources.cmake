@@ -31,6 +31,7 @@ set(core_source_files
     ${source_dir}/common/fs_utils.cpp
     ${source_dir}/common/tar_utils.cpp
     ${source_dir}/common/io_utils.cpp
+    ${source_dir}/common/text_format.cpp
     ${source_dir}/common/legacy_id_codec.cpp
     ${source_dir}/common/params.cpp
     ${source_dir}/common/parse_utils.cpp

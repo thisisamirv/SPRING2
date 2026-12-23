@@ -4,6 +4,7 @@
 #ifndef SPRING_IO_UTILS_H_
 #define SPRING_IO_UTILS_H_
 
+#include "text_format.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -83,16 +84,19 @@ void decode_fasta_layout_block_bytes(std::string_view bytes,
                                      FastaLineSegments &segments_out,
                                      uint32_t num_reads);
 
-// Input forms the archive does not reproduce byte for byte. Content and record
-// digests are unaffected; the readers observe these so the normalisation is
-// reported instead of happening silently.
+// Per-input-stream observations made while records are ingested. Content and
+// record digests are unaffected by any of these.
 struct fastq_format_notes {
-  // The '+' line form the archive stores (taken from the first record).
+  // The '+' line form the archive stores as the default.
   bool plus_repeats_id = false;
   bool saw_crlf_line = false;
   bool saw_lf_line = false;
   bool nonstandard_plus = false;
   bool missing_final_newline = false;
+  bool trailing_blank_line = false;
+  // Set to capture departures from the default form for byte-exact output.
+  bool record_format = false;
+  text_format_recorder recorder;
 };
 
 // True when the stream has no more input (peeks only, never consumes).
@@ -117,6 +121,23 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        const int &compression_level, bool use_crlf,
                        bool fasta_mode, bool quality_header_has_id = false,
                        const FastaLineSegments *fasta_line_segments = nullptr);
+
+// Appends records [start, end) in the canonical output form.
+void append_fastq_records(std::string &output_buffer,
+                          const std::string *id_array,
+                          const std::string *read_array,
+                          const std::string *quality_array, uint32_t start,
+                          uint32_t end, bool use_crlf, bool fasta_mode,
+                          bool quality_header_has_id,
+                          const FastaLineSegments *fasta_line_segments);
+
+// Writes already formatted text, compressing it on up to num_thr threads. A
+// BGZF stream still needs write_bgzf_eof() after the last chunk of a step.
+void write_text_block(std::ofstream &output_stream, const std::string &text,
+                      int num_thr, bool gzip_flag, bool bgzf_flag,
+                      int compression_level);
+
+void write_bgzf_eof(std::ofstream &output_stream);
 
 void write_bgzf_fastq_block(
     std::ofstream &output_stream, std::string *id_array,

@@ -161,8 +161,7 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
                                          std::string *read_buffer,
                                          uint32_t count,
                                          const std::string *quality_buffer) {
-  const FastaLineSegments *layout = pending_fasta_layout_;
-  pending_fasta_layout_ = nullptr;
+  const FastaLineSegments *layout = take_fasta_layout();
   const std::span<std::string> ids(id_buffer, count);
   const std::span<std::string> reads(read_buffer, count);
   std::span<const std::string> qualities;
@@ -180,14 +179,32 @@ void FileDecompressionSink::consume_step(std::string *id_buffer,
   }
   auto &output_stream =
       spring::at(output_streams, static_cast<size_t>(stream_index));
-  write_fastq_block(
-      output_stream, id_buffer, read_buffer, quality_buffer, count, num_thr,
-      spring::at(should_gzip, static_cast<size_t>(stream_index)),
-      spring::at(should_bgzf, static_cast<size_t>(stream_index)),
-      spring::at(compression_level_, static_cast<size_t>(stream_index)),
-      spring::at(use_crlf_, static_cast<size_t>(stream_index)), fasta_mode,
-      spring::at(quality_header_has_id_, static_cast<size_t>(stream_index)),
-      layout);
+  if (has_text_format(stream_index)) {
+    const bool bgzf =
+        spring::at(should_bgzf, static_cast<size_t>(stream_index));
+    for (uint32_t start = 0; start < count; start += kTextFormatWindow) {
+      write_text_block(
+          output_stream,
+          format_original_text(
+              stream_index, id_buffer, read_buffer, quality_buffer, start,
+              start + std::min(kTextFormatWindow, count - start), layout),
+          num_thr, spring::at(should_gzip, static_cast<size_t>(stream_index)),
+          bgzf,
+          spring::at(compression_level_, static_cast<size_t>(stream_index)));
+    }
+    if (bgzf && count > 0) {
+      write_bgzf_eof(output_stream);
+    }
+  } else {
+    write_fastq_block(
+        output_stream, id_buffer, read_buffer, quality_buffer, count, num_thr,
+        spring::at(should_gzip, static_cast<size_t>(stream_index)),
+        spring::at(should_bgzf, static_cast<size_t>(stream_index)),
+        spring::at(compression_level_, static_cast<size_t>(stream_index)),
+        spring::at(use_crlf_, static_cast<size_t>(stream_index)), fasta_mode,
+        spring::at(quality_header_has_id_, static_cast<size_t>(stream_index)),
+        layout);
+  }
   if (spring::test_hooks::failure_requested("decompression-write")) {
     output_stream.setstate(std::ios::badbit);
   }

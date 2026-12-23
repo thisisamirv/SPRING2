@@ -1683,6 +1683,45 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
   }
 }
 
+TEST_CASE("Grouped audit skips missing record digests but detects mismatches") {
+  const std::string dir = "grouped_audit_missing_digests_test_tmp";
+  fs::create_directories(dir);
+  const std::string archive = dir + "/grouped.sp";
+  const std::string modern = asset_path("compat/1.5.0/dna_se_fastq.sp");
+  const std::string legacy = asset_path("compat/legacy/se_fasta.spring");
+
+  spring::bundle_manifest manifest{};
+  manifest.version = spring::kBundleVersion;
+  manifest.read_archive_name = "reads.sp";
+  manifest.has_index = true;
+  manifest.index_archive_name = "index.sp";
+  manifest.r1_name = "r1.fastq";
+  manifest.i1_name = "i1.fasta";
+
+  for (const bool corrupt : {false, true}) {
+    auto reads = spring::read_all_files_from_tar_memory(modern);
+    if (corrupt) {
+      corrupt_sequence_digest(reads);
+    }
+    spring::create_tar_archive_from_sources(
+        archive,
+        memory_tar_sources({
+            {"reads.sp", spring::create_tar_archive_from_sources_bytes(
+                             memory_tar_sources(reads))},
+            {"index.sp", read_file_binary(legacy)},
+            {"bundle.meta", spring::serialize_bundle_manifest(manifest)},
+        }));
+
+    std::ostringstream json;
+    const auto status = report_archive_audit(archive, json, true);
+    CHECK(status ==
+          (corrupt ? ArchiveAuditStatus::failed : ArchiveAuditStatus::skipped));
+    CHECK(json.str().find("\"reason\": \"no_stored_digests\"") !=
+          std::string::npos);
+  }
+  fs::remove_all(dir);
+}
+
 // --- from grouped_archive_integration_tests.cpp ---
 
 namespace fs = std::filesystem;

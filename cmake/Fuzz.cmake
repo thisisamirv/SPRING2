@@ -41,6 +41,7 @@ spring_add_parser_fuzzer(
     ${source_dir}/common/parse_utils.cpp
     ${source_dir}/common/progress.cpp
     ${source_dir}/common/thread_pool.cpp
+    ${source_dir}/common/text_format.cpp
 )
 spring_add_parser_fuzzer(
     fuzz-tar
@@ -64,6 +65,7 @@ add_library(
     ${source_dir}/common/progress.cpp
     ${source_dir}/common/sha256.cpp
     ${source_dir}/common/tar_utils.cpp
+    ${source_dir}/common/text_format.cpp
     ${source_dir}/common/thread_pool.cpp
     ${source_dir}/assays/assay_atac.cpp
     ${source_dir}/assays/assay_rna.cpp

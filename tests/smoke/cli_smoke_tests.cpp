@@ -364,6 +364,31 @@ TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
   CHECK(json.output.find("\"status\": \"verified\"") != std::string::npos);
 }
 
+TEST_CASE("Smoke audit skips archives without record digests") {
+  const SmokeWorkspace workspace("audit_without_digests");
+  const auto archive = asset_path("compat/legacy/se_fasta.spring");
+
+  const auto text = run_spring_capture({"--preview", "--audit", archive});
+  CHECK(text.status == 0);
+  CHECK(text.output.find("Result: SKIPPED") != std::string::npos);
+  CHECK(text.output.find("no stored digests") != std::string::npos);
+
+  const auto json = run_spring_capture({"-p", "-a", "--json", archive});
+  CHECK(json.status == 0);
+  CHECK(json.output.find("\"status\": \"skipped\"") != std::string::npos);
+  CHECK(json.output.find("\"reason\": \"no_stored_digests\"") !=
+        std::string::npos);
+
+  const auto restored = workspace.path("restored.fasta");
+  const auto decompressed =
+      run_spring_capture({"-d", "-a", "-i", archive, "-o", restored});
+  CHECK(decompressed.status == 0);
+  CHECK(decompressed.output.find("digest check skipped: no stored digests") !=
+        std::string::npos);
+  expect_text_match(
+      {.actual = restored, .expected = asset_path("fixture_2.fasta")});
+}
+
 TEST_CASE("Smoke preview --audit reports failure on a corrupted archive") {
   const SmokeWorkspace workspace("preview_audit_corrupt");
   const auto archive = workspace.path("archive.sp");

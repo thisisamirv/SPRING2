@@ -18,6 +18,9 @@ constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
 constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION = ARCHIVE_FORMAT_VERSION_V2;
+// v3: v2 layout plus format_<stream>.bin.bsc members needed for byte-exact
+// output. Written only for inputs that depart from the default text form.
+constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
 
 // Shared bounds and sentinel values used across the compression pipeline.
 constexpr uint16_t MAX_READ_LEN = 511;
@@ -91,6 +94,11 @@ struct compression_params {
     bool fasta_mode = false;
     bool use_crlf = false;
     bool use_crlf_by_stream[2] = {false, false};
+    // Compression-time only: capture departures from the default text form so
+    // that order-preserving archives restore the input byte for byte.
+    bool record_text_format = false;
+    // Stored as archive format version 3.
+    bool has_text_format = false;
     uint32_t cb_len = 16; // CB length for extraction/display.
     // Compression-time only (not archived): true when the caller set --cb-len
     // / CompressOptions.cb_len_was_explicit. Auto-detected sc-rna requires

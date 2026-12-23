@@ -269,6 +269,21 @@ auto remove_sample_cr(std::string &line, bool &stream_saw_crlf) -> void {
   }
 }
 
+// As remove_sample_cr, also counting the line's ending towards the default the
+// archive will use for this stream.
+auto take_sample_line_ending(const std::istream &stream, std::string &line,
+                             bool &stream_saw_crlf, line_form_counts *forms)
+    -> void {
+  if (forms != nullptr && !stream.eof()) {
+    if (!line.empty() && line.back() == '\r') {
+      ++forms->crlf;
+    } else {
+      ++forms->lf;
+    }
+  }
+  remove_sample_cr(line, stream_saw_crlf);
+}
+
 // True only when the lane path opens and yields at least one non-empty line.
 // A non-empty path string alone must not force sc-* (missing/empty/unreadable).
 auto readable_grouped_lane_present(const std::string &path) -> bool {
@@ -380,29 +395,40 @@ auto note_lane_markers(AssayDetectionStats &stats, const std::string &seq,
 
 auto read_fastq_record(std::istream &stream, std::string &header,
                        std::string &seq, bool &stream_saw_crlf,
-                       const char *invalid_message) -> bool {
+                       line_form_counts *forms, const char *invalid_message)
+    -> bool {
   std::string plus_line;
   std::string quality_line;
   if (!std::getline(stream, header)) {
     return false;
   }
-  remove_sample_cr(header, stream_saw_crlf);
+  take_sample_line_ending(stream, header, stream_saw_crlf, forms);
   if (header.empty() && input_exhausted(stream)) {
     return false;
   }
-  if (!std::getline(stream, seq) || !std::getline(stream, plus_line) ||
-      !std::getline(stream, quality_line)) {
+  const auto next_line = [&](std::string &line) -> bool {
+    if (!std::getline(stream, line)) {
+      return false;
+    }
+    take_sample_line_ending(stream, line, stream_saw_crlf, forms);
+    return true;
+  };
+  if (!next_line(seq) || !next_line(plus_line) || !next_line(quality_line)) {
     throw std::runtime_error(invalid_message);
   }
-  remove_sample_cr(seq, stream_saw_crlf);
-  remove_sample_cr(plus_line, stream_saw_crlf);
-  remove_sample_cr(quality_line, stream_saw_crlf);
+  if (forms != nullptr) {
+    if (plus_line == "+") {
+      ++forms->bare_plus;
+    } else if (plus_repeats_header(plus_line, header)) {
+      ++forms->repeated_plus;
+    }
+  }
   return true;
 }
 
 auto read_fasta_record(std::istream &stream, std::string &pending_header,
                        std::string &header, std::string &seq,
-                       bool &stream_saw_crlf) -> bool {
+                       bool &stream_saw_crlf, line_form_counts *forms) -> bool {
   header.clear();
   seq.clear();
   std::string line;
@@ -411,7 +437,7 @@ auto read_fasta_record(std::istream &stream, std::string &pending_header,
     pending_header.clear();
   } else {
     while (std::getline(stream, line)) {
-      remove_sample_cr(line, stream_saw_crlf);
+      take_sample_line_ending(stream, line, stream_saw_crlf, forms);
       if (!line.empty() && line.front() == '>') {
         header = line;
         break;
@@ -422,7 +448,7 @@ auto read_fasta_record(std::istream &stream, std::string &pending_header,
     return false;
   }
   while (std::getline(stream, line)) {
-    remove_sample_cr(line, stream_saw_crlf);
+    take_sample_line_ending(stream, line, stream_saw_crlf, forms);
     if (!line.empty() && line.front() == '>') {
       pending_header = line;
       break;
@@ -887,6 +913,7 @@ auto AssayDetector::sample_fastq_mates(
     std::string seq_1;
     if (!read_fastq_record(r1_stream, header_1, seq_1,
                            result.input_summary.use_crlf_by_stream.at(0),
+                           &result.input_summary.sampled_forms.at(0),
                            "Invalid FASTQ while sampling startup reads.")) {
       break;
     }
@@ -904,6 +931,7 @@ auto AssayDetector::sample_fastq_mates(
       std::string seq_2;
       if (!read_fastq_record(r2_stream, header_2, seq_2,
                              result.input_summary.use_crlf_by_stream.at(1),
+                             &result.input_summary.sampled_forms.at(1),
                              "Invalid FASTQ while sampling startup reads.")) {
         throw std::runtime_error(
             "Paired-end input truncated during startup sampling.");
@@ -959,7 +987,8 @@ auto AssayDetector::sample_fasta_mates(
     std::string header_1;
     std::string seq_1;
     if (!read_fasta_record(r1_stream, pending_header_1, header_1, seq_1,
-                           result.input_summary.use_crlf_by_stream.at(0))) {
+                           result.input_summary.use_crlf_by_stream.at(0),
+                           &result.input_summary.sampled_forms.at(0))) {
       break;
     }
     if (window_fallback && sampled > 0 &&
@@ -975,7 +1004,8 @@ auto AssayDetector::sample_fasta_mates(
       std::string header_2;
       std::string seq_2;
       if (!read_fasta_record(r2_stream, pending_header_2, header_2, seq_2,
-                             result.input_summary.use_crlf_by_stream.at(1))) {
+                             result.input_summary.use_crlf_by_stream.at(1),
+                             &result.input_summary.sampled_forms.at(1))) {
         throw std::runtime_error(
             "Paired-end FASTA input truncated during startup sampling.");
       }
@@ -1019,7 +1049,7 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
       std::string header;
       std::string seq;
       if (!read_fastq_record(
-              r3_stream, header, seq, r3_crlf,
+              r3_stream, header, seq, r3_crlf, nullptr,
               "Invalid FASTQ while sampling grouped R3 reads.")) {
         break;
       }
@@ -1035,7 +1065,8 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
   for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
     std::string header;
     std::string seq;
-    if (!read_fasta_record(r3_stream, pending_header, header, seq, r3_crlf)) {
+    if (!read_fasta_record(r3_stream, pending_header, header, seq, r3_crlf,
+                           nullptr)) {
       break;
     }
     const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;

@@ -76,6 +76,33 @@ spring2 -d -u -i reads.sp
 spring2 -d -u -i reads.sp -o restored.fastq
 ```
 
+## Exact Text Restoration
+
+When read order is kept (the default), decompression reproduces the original
+uncompressed text byte for byte, including mixed LF and CRLF line endings, any
+FASTQ `+` line text, a missing final newline and a single trailing blank line.
+Gzipped inputs match after decompression; the gzip bytes themselves may differ.
+
+SPRING2 takes each stream's default line ending and `+` form from the records it
+samples at the start of compression, and stores only the lines that differ.
+Archives that need this use archive format version 3, which builds without
+format 3 support cannot read, including earlier SPRING2 1.5.0 builds. Uniformly
+formatted inputs are unaffected.
+
+Exceptions:
+
+- `--strip o` normalizes line endings (CRLF if any line used it), `+` lines and
+  the end of the file, and warns about it.
+- `--strip i`, `--strip q` and quality binning keep line formatting, but the
+  stripped or binned values differ. With `--strip i`, free-form `+` line text is
+  not stored.
+- The streaming library API returns records without line endings, so it does not
+  apply text formatting.
+
+A CRC-32 of the original text is checked when nothing was stripped or binned. A
+formatting difference produces a warning on decompression, since record content
+is verified separately, and fails `--audit`.
+
 ## Integrity Verification
 
 Decompression checks two layers:

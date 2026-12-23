@@ -18,6 +18,8 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
+- Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
+- Format impact: **breaking for readers without format 3 support, only for irregularly formatted inputs**. Those archives use `cp.bin` format version 3, which earlier builds, including earlier 1.5.0 builds, reject. Uniformly formatted inputs still produce version 2 archives.
 - Add the optional read-side `libspring2` C API for streaming records and pairs, including grouped R3/index lanes, and retrieving metadata and verification reports as JSON. It uses status codes and thread-local errors, exports only `spring2_*` symbols, and has an independent experimental 0.x version. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the header, CMake package, and pkg-config support; the executable and default build are unchanged. Linux, macOS, and MinGW CI exercise C and Python bindings.
 - Add release SHA-256 checksums, a CycloneDX SBOM for vendored libraries and licenses, and build-provenance and SBOM attestations for every binary. Workflow permissions default to read-only; only the publish job can write.
 - Add `--preview --audit` verification without restoration: it checks container integrity and stored record CRCs, reports `VERIFIED`, `SKIPPED`, or `FAILED`, and exits non-zero on failure instead of printing metadata. Add `--preview --json`, including audit mode, for versioned JSON results and errors.
@@ -28,6 +30,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- A CRLF line first seen after the startup sample no longer restarts preprocessing.
 - Enable applicable RNA, ATAC, and bisulfite transforms regardless of assay confidence or read-order preservation; these transforms may increase archive size.
 - Apply sc-RNA barcode-prefix extraction in either order mode, including auto-detected assays using the default 16-base prefix. Reject R1 reads no longer than the prefix.
 - Adaptively sample up to 250,000 fragments for automatic assay detection when the initial sample is inconclusive or fewer than 10,000 have usable A/C/G/T sequence; explicit DNA, RNA and ATAC modes retain the 10,000-fragment limit.
@@ -54,6 +57,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Fixed
 
+- Keep FASTA line wrapping when identifiers are stripped (`-s i`).
 - Preserve cross-lane alignment for new order-stripped grouped archives using a shared order, including when read IDs are stripped; warn when restoring affected archives created by SPRING2 1.4.0 or earlier.
 - Realign legacy order-stripped grouped CLI outputs using unique preserved read IDs and bounded-memory disk-backed matching; warn and leave lanes unaligned when IDs cannot be matched.
 - Apply lossy quality binning to extracted sc-RNA barcode qualities.

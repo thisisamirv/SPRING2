@@ -629,18 +629,22 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
 } // namespace
 
 void write_compression_params(std::ostream &out, const compression_params &cp) {
-  write_archive_metadata_header(out, CURRENT_ARCHIVE_FORMAT_VERSION);
+  write_archive_metadata_header(out, cp.encoding.has_text_format
+                                         ? ARCHIVE_FORMAT_VERSION_V3
+                                         : CURRENT_ARCHIVE_FORMAT_VERSION);
   write_compression_params_body(out, cp);
 }
 
 void read_compression_params(std::istream &in, compression_params &cp) {
   const uint32_t archive_format_version = read_archive_metadata_header(in);
-  if (archive_format_version > CURRENT_ARCHIVE_FORMAT_VERSION) {
+  if (archive_format_version > ARCHIVE_FORMAT_VERSION_V3) {
     throw std::runtime_error("Unsupported archive metadata format version: " +
                              std::to_string(archive_format_version));
   }
 
   read_compression_params_body(in, cp, archive_format_version);
+  cp.encoding.has_text_format =
+      archive_format_version >= ARCHIVE_FORMAT_VERSION_V3;
 }
 
 } // namespace spring

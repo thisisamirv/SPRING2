@@ -1464,6 +1464,23 @@ TEST_CASE("read_fastq_block reports inputs the archive normalises") {
   CHECK(mixed.saw_lf_line);
 }
 
+TEST_CASE("text_format_recorder drops free-form '+' text with stripped IDs") {
+  const auto record = [](const bool keep_plus_text) -> std::string {
+    spring::text_format_recorder recorder;
+    recorder.configure(false, false, keep_plus_text);
+    for (const char *line : {"@secret", "AC", "+secret note", "II"}) {
+      recorder.note_line(line, true);
+      if (*line == '+') {
+        recorder.note_plus_line(line, "@secret");
+      }
+    }
+    const std::vector<char> bytes = recorder.serialize(false);
+    return {bytes.begin(), bytes.end()};
+  };
+  CHECK(record(true).find("secret note") != std::string::npos);
+  CHECK(record(false).find("secret") == std::string::npos);
+}
+
 TEST_CASE("bundle_manifest rejects file names that carry a path") {
   const auto manifest_with_name = [](const std::string &name) -> std::string {
     return "version=SPRING2_BUNDLE_V1\nread_archive=reads.sp\nhas_r3=0\n"

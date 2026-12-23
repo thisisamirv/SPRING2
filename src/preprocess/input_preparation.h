@@ -23,6 +23,8 @@ struct compression_params;
 struct input_detection_summary {
   uint32_t max_read_length = 0;
   std::array<bool, 2> use_crlf_by_stream = {false, false};
+  // Line forms counted by startup sampling; they choose each stream's defaults.
+  std::array<line_form_counts, 2> sampled_forms{};
   bool contains_non_acgtn_symbols = false;
   // Per-stream input forms the archive does not reproduce byte for byte,
   // observed while the records are ingested.

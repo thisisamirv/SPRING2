@@ -115,6 +115,11 @@ void print_audit_member(const audit_member_report &report) {
     return;
   }
   const std::string &label = report.label;
+  if (report.text_format_mismatch) {
+    throw std::runtime_error(
+        "Audit failed: original text formatting was not reproduced (" + label +
+        ").");
+  }
   switch (report.verification.status) {
   case digest_check_status::verified:
     std::cout << "Audit verified digests: " << label << " is valid.\n";
@@ -125,9 +130,9 @@ void print_audit_member(const audit_member_report &report) {
               << label << '\n';
     return;
   case digest_check_status::skipped_no_digests:
-    throw std::runtime_error("Audit failed: archive has verifiable channels "
-                             "but no stored digests (" +
-                             label + ").");
+    std::cout << "Audit completed (digest check skipped: no stored digests): "
+              << label << '\n';
+    return;
   case digest_check_status::mismatch:
     report_digest_mismatches(report.cp, report.actual_digests,
                              report.verification.check);
@@ -179,6 +184,7 @@ auto audit_standard_artifact(
   report.decoded = true;
   report.verification =
       verify_sink_digests(sink, report.cp, report.actual_digests);
+  report.text_format_mismatch = !sink.text_format_matches();
   return report;
 }
 

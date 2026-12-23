@@ -886,12 +886,13 @@ TEST_CASE("Late overlength read escalates sampled short input into long mode") {
   fs::remove_all(test_dir);
 }
 
-TEST_CASE("Late CRLF updates metadata after startup sample") {
+TEST_CASE("Late CRLF is restored without changing the sampled default") {
   const std::string test_dir = "late_crlf_retry_test_tmp";
   fs::create_directories(test_dir);
 
   const std::string input_fastq = test_dir + "/input.fastq";
   const std::string archive_path = test_dir + "/late_crlf.sp";
+  const std::string output_fastq = test_dir + "/restored.fastq";
 
   constexpr int kLateCrlfRecords = 10040;
   constexpr int kLateCrlfLfRecords = 10000;
@@ -904,6 +905,8 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
   run_spring(compress_cmd);
+  run_spring(spring_exe() + " -d -i " + q(archive_path) + " -o " +
+             q(output_fastq) + " -t 1");
 
   auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
   REQUIRE(contents.contains("cp.bin"));
@@ -911,8 +914,91 @@ TEST_CASE("Late CRLF updates metadata after startup sample") {
   std::istringstream cp_input(contents["cp.bin"], std::ios::binary);
   read_compression_params(cp_input, cp);
   REQUIRE(cp_input.good());
-  CHECK(cp.encoding.use_crlf_by_stream[0]);
-  CHECK(cp.encoding.use_crlf);
+  CHECK_FALSE(cp.encoding.use_crlf_by_stream[0]);
+  CHECK(cp.encoding.has_text_format);
+  check_bytes_equal(read_file_binary(output_fastq),
+                    read_file_binary(input_fastq), "late CRLF round-trip");
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Irregular text formatting is restored byte for byte") {
+  const std::string test_dir = "irregular_format_test_tmp";
+  fs::create_directories(test_dir);
+
+  // R1: mostly LF with bare '+'; R2: mostly CRLF with '+ID'. Both carry
+  // exceptions, and each ends differently.
+  const auto irregular_fastq = [](const bool crlf_majority) -> std::string {
+    std::string text;
+    int line = 0;
+    for (int record = 0; record < 200; ++record) {
+      const std::string name = "pair" + std::to_string(record);
+      std::string plus = crlf_majority ? "+" + name : "+";
+      if (record % 9 == 4) {
+        plus = crlf_majority ? "+" : "+" + name;
+      } else if (record % 17 == 5) {
+        plus = "+comment " + std::to_string(record);
+      }
+      std::string sequence;
+      for (int base = 0; base < 60; ++base) {
+        sequence.push_back("ACGT"[(record * 7 + base * 3 + base / 5) % 4]);
+      }
+      for (const std::string &content :
+           {"@" + name, sequence, plus, std::string(60, 'I')}) {
+        const bool minority = ++line % 11 == 0;
+        text += content + (crlf_majority != minority ? "\r\n" : "\n");
+      }
+    }
+    return text;
+  };
+  const std::string r1 = test_dir + "/r1.fastq";
+  const std::string r2 = test_dir + "/r2.fastq";
+  std::string r1_text = irregular_fastq(false);
+  r1_text.pop_back(); // missing final newline
+  const std::string r2_text = irregular_fastq(true) + "\r\n"; // blank line
+  std::ofstream(r1, std::ios::binary) << r1_text;
+  std::ofstream(r2, std::ios::binary) << r2_text;
+
+  const std::string archive = test_dir + "/irregular.sp";
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+             q(archive) + " -t 2 -a");
+  const std::string out_r1 = test_dir + "/out_r1.fastq";
+  const std::string out_r2 = test_dir + "/out_r2.fastq";
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + out_r1 + " " +
+             out_r2);
+  check_bytes_equal(read_file_binary(out_r1), r1_text, "R1 round-trip");
+  check_bytes_equal(read_file_binary(out_r2), r2_text, "R2 round-trip");
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Stripping IDs keeps wrapped FASTA line structure") {
+  const std::string test_dir = "stripped_fasta_layout_test_tmp";
+  fs::create_directories(test_dir);
+
+  std::string input_text;
+  std::string expected_text;
+  for (int record = 0; record < 20; ++record) {
+    const std::string body = "ACGTACGTAC\r\nGGTTAACC\nTTGG\n";
+    input_text += ">r" + std::to_string(record) + "\n" + body;
+    expected_text += body;
+  }
+  const std::string input = test_dir + "/input.fasta";
+  const std::string archive = test_dir + "/stripped.sp";
+  const std::string output = test_dir + "/output.fasta";
+  std::ofstream(input, std::ios::binary) << input_text;
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -s i -o " + q(archive));
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output));
+
+  std::istringstream restored(read_file_binary(output));
+  std::string sequence_lines;
+  for (std::string line; std::getline(restored, line);) {
+    // Stripped IDs are replaced by generated '@' headers.
+    if (line.empty() || (line.front() != '>' && line.front() != '@')) {
+      sequence_lines += line + "\n";
+    }
+  }
+  CHECK(sequence_lines == expected_text);
 
   fs::remove_all(test_dir);
 }

@@ -707,12 +707,6 @@ void run_standard_preprocess_attempts(
     compression_params attempt_cp = preprocess_seed_cp;
     attempt_cp.encoding.long_flag =
         preprocess_seed_summary.requires_long_mode();
-    attempt_cp.encoding.use_crlf = preprocess_seed_summary.use_crlf();
-    spring::at(attempt_cp.encoding.use_crlf_by_stream, std::size_t{0}) =
-        preprocess_seed_summary.use_crlf_by_stream.at(0);
-    spring::at(attempt_cp.encoding.use_crlf_by_stream, std::size_t{1}) =
-        io_config.paired_end ? preprocess_seed_summary.use_crlf_by_stream.at(1)
-                             : false;
 
     try {
       run_timed_step("Preprocessing ...", "Preprocessing", [&]() -> void {
@@ -898,10 +892,18 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   cp.encoding.preserve_id = preserve_id;
   cp.encoding.long_flag = long_flag;
   cp.encoding.use_crlf = use_crlf;
-  spring::at(cp.encoding.use_crlf_by_stream, std::size_t{0}) =
-      detected_input.use_crlf_by_stream.at(0);
-  spring::at(cp.encoding.use_crlf_by_stream, std::size_t{1}) =
-      io_config.paired_end ? detected_input.use_crlf_by_stream.at(1) : false;
+  for (std::size_t stream = 0; stream < 2; ++stream) {
+    const bool used = stream == 0 || io_config.paired_end;
+    const line_form_counts &forms =
+        startup_sample.input_summary.sampled_forms.at(stream);
+    // Order-preserving archives restore exceptions to the sampled majority;
+    // otherwise any CRLF makes the whole stream CRLF.
+    spring::at(cp.encoding.use_crlf_by_stream, stream) =
+        used && (preserve_order ? forms.prefers_crlf()
+                                : detected_input.use_crlf_by_stream.at(stream));
+    spring::at(cp.read_info.quality_header_has_id_by_stream, stream) =
+        used && forms.prefers_repeated_plus();
+  }
   cp.encoding.num_reads_per_block = NUM_READS_PER_BLOCK;
   cp.encoding.num_reads_per_block_long = NUM_READS_PER_BLOCK_LONG;
   cp.encoding.num_thr = num_thr;
@@ -1180,6 +1182,10 @@ void compress_standard(
       }
     }
     compression_params cp = std::move(setup.cp);
+    // Order-stripped grouped lanes arrive already rewritten in shared order.
+    cp.encoding.record_text_format = setup.preserve_order &&
+                                     staged_inputs.empty() &&
+                                     memory_inputs == nullptr;
     bool long_flag = setup.long_flag;
     const bool fasta_input = setup.fasta_input;
     const bool preserve_order = setup.preserve_order;

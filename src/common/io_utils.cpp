@@ -488,6 +488,9 @@ auto note_line_ending(const fastq_digests &digests, const std::istream &input,
   if (notes == nullptr) {
     return;
   }
+  if (notes->record_format) {
+    notes->recorder.note_line(line, !input.eof());
+  }
   if (input.eof()) {
     notes->missing_final_newline = true;
   } else if (!line.empty() && line.back() == '\r') {
@@ -619,6 +622,9 @@ auto read_fastq_record(std::istream &input, const std::string &id,
             : plus.size() == 1;
     if (!matches_stored_form) {
       digests.notes->nonstandard_plus = true;
+    }
+    if (digests.notes->record_format) {
+      digests.notes->recorder.note_plus_line(plus, id);
     }
   }
   if (!std::getline(input, quality)) {
@@ -908,6 +914,12 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
     if (!fasta_flag && id.empty() && input_exhausted(*input_stream)) {
       // A single empty line where a record header belongs, with nothing after
       // it, is just a trailing blank line at the end of the file.
+      if (format_notes != nullptr) {
+        format_notes->trailing_blank_line = true;
+        if (format_notes->record_format) {
+          format_notes->recorder.note_trailing_blank_line();
+        }
+      }
       break;
     }
     if (digests.id != nullptr) {
@@ -1032,6 +1044,81 @@ void write_plain_fastq_block(std::ofstream &output_stream,
 }
 
 } // namespace
+
+void append_fastq_records(std::string &output_buffer,
+                          const std::string *id_array,
+                          const std::string *read_array,
+                          const std::string *quality_array,
+                          const uint32_t start, const uint32_t end,
+                          const bool use_crlf, const bool fasta_mode,
+                          const bool quality_header_has_id,
+                          const FastaLineSegments *fasta_line_segments) {
+  append_fastq_records_range(output_buffer, id_array, read_array, quality_array,
+                             read_range{.start = start, .end = end}, use_crlf,
+                             fasta_mode, quality_header_has_id,
+                             fasta_line_segments);
+}
+
+void write_bgzf_eof(std::ofstream &output_stream) {
+  const std::string eof_block = bgzf_eof_block();
+  output_stream.write(eof_block.data(),
+                      static_cast<std::streamsize>(eof_block.size()));
+}
+
+void write_text_block(std::ofstream &output_stream, const std::string &text,
+                      const int num_thr, const bool gzip_flag,
+                      const bool bgzf_flag, const int compression_level) {
+  if (text.empty()) {
+    return;
+  }
+  if (!gzip_flag && !bgzf_flag) {
+    output_stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+  } else {
+    const auto slices = static_cast<std::size_t>(std::max(1, num_thr));
+    std::vector<std::vector<std::string>> compressed(slices);
+    std::string parallel_error;
+    std::mutex error_mutex;
+    parallel_for(
+        0, static_cast<int64_t>(slices), static_cast<int>(slices),
+        [&](int64_t tid) -> void {
+          try {
+            const auto slot = static_cast<std::size_t>(tid);
+            const std::size_t begin = text.size() * slot / slices;
+            const std::size_t end = text.size() * (slot + 1) / slices;
+            if (begin == end) {
+              return;
+            }
+            const std::string slice = text.substr(begin, end - begin);
+            if (bgzf_flag) {
+              compressed.at(slot) =
+                  bgzf_compress_buffer(slice, compression_level);
+            } else {
+              compressed.at(slot) = {
+                  gzip_compress_string(slice, compression_level)};
+            }
+          } catch (const std::exception &ex) {
+            std::scoped_lock const lock(error_mutex);
+            parallel_error = ex.what();
+          } catch (...) {
+            std::scoped_lock const lock(error_mutex);
+            parallel_error = "Unknown FASTQ compression failure.";
+          }
+        },
+        1);
+    if (!parallel_error.empty()) {
+      throw std::runtime_error(parallel_error);
+    }
+    for (const auto &blocks : compressed) {
+      for (const std::string &block : blocks) {
+        output_stream.write(block.data(),
+                            static_cast<std::streamsize>(block.size()));
+      }
+    }
+  }
+  if (!output_stream || output_stream.bad()) {
+    throw std::runtime_error("Failed to write FASTQ block");
+  }
+}
 
 void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
                        std::string *read_array,

@@ -231,6 +231,8 @@ struct audit_member_report {
   compression_params cp{};
   reconstructed_stream_digests actual_digests{};
   digest_verification_result verification{};
+  // True when the original text formatting could not be reproduced.
+  bool text_format_mismatch = false;
 };
 
 struct audit_policy {

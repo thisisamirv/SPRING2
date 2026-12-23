@@ -100,12 +100,15 @@ struct audit_run {
   if (!member.decoded) {
     return "not_decoded";
   }
+  if (member.text_format_mismatch) {
+    return "failed";
+  }
   switch (member.verification.status) {
   case digest_check_status::verified:
     return "verified";
   case digest_check_status::skipped_lossy:
-    return "skipped";
   case digest_check_status::skipped_no_digests:
+    return "skipped";
   case digest_check_status::mismatch:
     return "failed";
   }
@@ -125,12 +128,11 @@ struct audit_run {
   if (member.is_alias_binding) {
     return {};
   }
+  if (member.text_format_mismatch) {
+    return "original text formatting not reproduced in " + member.label;
+  }
   if (member.verification.status == digest_check_status::mismatch) {
     return "record digest mismatch in " + member.label;
-  }
-  if (member.verification.status == digest_check_status::skipped_no_digests) {
-    return member.label +
-           " has verifiable channels but no stored digests (cannot verify)";
   }
   return {};
 }
@@ -141,9 +143,14 @@ struct audit_run {
     return ArchiveAuditStatus::failed;
   }
   bool any_verified = false;
+  bool missing_digests = false;
   for (const audit_member_report &member : run.members) {
     if (!member_failure(member).empty()) {
       return ArchiveAuditStatus::failed;
+    }
+    if (!member.is_alias_binding &&
+        member.verification.status == digest_check_status::skipped_no_digests) {
+      missing_digests = true;
     }
     if (member_status(member) == "verified") {
       any_verified = true;
@@ -152,8 +159,8 @@ struct audit_run {
   if (run.members.empty()) {
     return ArchiveAuditStatus::failed;
   }
-  return any_verified ? ArchiveAuditStatus::verified
-                      : ArchiveAuditStatus::skipped;
+  return any_verified && !missing_digests ? ArchiveAuditStatus::verified
+                                          : ArchiveAuditStatus::skipped;
 }
 
 [[nodiscard]] auto status_name(const ArchiveAuditStatus status)
@@ -385,8 +392,8 @@ void write_audit_text(std::ostream &out, const std::string &archive_path,
            "digest.\n";
     break;
   case ArchiveAuditStatus::skipped:
-    out << "Result: SKIPPED - no channel could be verified (for example "
-           "order not preserved); container integrity is reported above.\n";
+    out << "Result: SKIPPED - record digest verification is incomplete or "
+           "unavailable; details and container integrity are reported above.\n";
     break;
   case ArchiveAuditStatus::failed:
     out << "Result: FAILED - " << first_failure(run) << '\n';

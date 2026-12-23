@@ -226,6 +226,16 @@ auto peek_member_stream_was_gzipped(const std::string &member_archive_bytes,
       .was_gzipped;
 }
 
+// Content digests are enforced separately, so a formatting difference warns
+// instead of withholding otherwise verified records.
+void warn_if_text_format_differs(const DecompressionSink &sink) {
+  if (!sink.text_format_matches()) {
+    Logger::log_warning(
+        "Record content was verified, but the output does not reproduce the "
+        "original text formatting.");
+  }
+}
+
 void verify_decompression_digests(DecompressionSink &sink,
                                   const compression_params &cp,
                                   const digest_channel_mask channels) {
@@ -235,8 +245,7 @@ void verify_decompression_digests(DecompressionSink &sink,
     SPRING_LOG_DEBUG("Integrity digest check skipped: no verifiable "
                      "channels (e.g. order stripped).");
   } else if (!cp.read_info.digests_present) {
-    // Legacy Spring / pre-digest SPRING2 archives: decompress still succeeds;
-    // --audit is the hard gate for missing digests on lossless channels.
+    // Legacy Spring / pre-digest SPRING2 archives cannot verify record digests.
     Logger::log_warning(
         "Archive has verifiable channels but no stored digests; skipping "
         "reconstructed-digest verification.");
@@ -389,6 +398,7 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
       cp.encoding.preserve_id, cp.quality.ill_bin_flag,
       cp.quality.bin_thr_flag);
   verify_decompression_digests(*sink, cp, channels);
+  warn_if_text_format_differs(*sink);
   sink->close();
   staged.commit();
 
@@ -529,6 +539,7 @@ void materialize_aliased_group_output_from_memory(
         "ARCHIVE INTEGRITY CHECK FAILED: Reconstructed data does not match "
         "original digests. The archive may be corrupted.");
   }
+  warn_if_text_format_differs(sink);
   sink.close();
   staged.commit();
 }

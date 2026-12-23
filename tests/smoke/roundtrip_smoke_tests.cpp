@@ -619,7 +619,7 @@ TEST_CASE("Smoke FASTA records without sequence lines are preserved") {
   });
 }
 
-TEST_CASE("Smoke FASTQ with a trailing blank line compresses") {
+TEST_CASE("Smoke FASTQ with a trailing blank line round-trips exactly") {
   constexpr int kRecords = 100;
   BaseGenerator generator(17);
   const std::string text =
@@ -631,12 +631,10 @@ TEST_CASE("Smoke FASTQ with a trailing blank line compresses") {
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("output.fastq");
-  const auto expected = workspace.path("expected.fastq");
   write_text({.path = input, .text = text + "\n"});
-  write_text({.path = expected, .text = text});
   run_spring({"-c", "--R1", input, "-o", archive});
   run_spring({"-d", "-i", archive, "-o", output});
-  smoke_test_support::expect_files_identical(output, expected);
+  smoke_test_support::expect_files_identical(output, input);
 }
 
 TEST_CASE(

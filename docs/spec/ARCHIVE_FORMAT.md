@@ -5,7 +5,7 @@ digest scheme and the versioning rules. Informative for payload member
 internals (see [Payload members](#10-payload-members-informative)).
 
 **Applies to:** archives written by SPRING2 1.0.0 and later (`cp.bin` format
-versions 1 and 2) and by the pre-release `1.0.0-rc.1` (format version 0,
+versions 1 to 3) and by the pre-release `1.0.0-rc.1` (format version 0,
 headerless).
 
 **Reference implementation:** the `spring2` executable. The independent reader
@@ -105,6 +105,7 @@ index. Payload members MAY be empty; an empty member is not by itself an error.
 | `quality_<s>.<N>` | short reads unless quality is stripped (`-s q`) | quality stream |
 | `read_*.bsc`, `read_seq.bin.bsc` | short reads | sequence and layout streams |
 | `fasta_layout_<s>.<N>` | FASTA input | record-layout stream |
+| `format_<s>.bsc` | `format_version` 3, only for streams that depart from the default text form | text formatting exceptions |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | assay-specific transforms (see the `cp.bin` transform flags) | side streams for stripped barcode prefixes, tails and adapters |
 
@@ -186,12 +187,17 @@ versions, then a version-dependent **trailer**.
 
 ```text
 offset 0  uint32  magic           0x32505343 (bytes 43 53 50 32, "CSP2")
-offset 4  uint32  format_version  1 or 2
+offset 4  uint32  format_version  1, 2 or 3
 ```
 
 If the first four bytes are not the magic the block is **format version 0**
-(headerless) and the core starts at offset 0. A `format_version` greater than 2
+(headerless) and the core starts at offset 0. A `format_version` greater than 3
 MUST be rejected.
+
+Version 3 has exactly the version 2 layout. It signals that the archive carries
+`format_<s>.bsc` members which a reader needs to reproduce the original text
+byte for byte (§10). Writers emit it only when an input stream departs from its
+default text form; all other archives are version 2.
 
 Original SPRING (pre-SPRING2) archives have a fixed 64-byte `cp.bin` of an
 unrelated layout. They are a separate legacy family outside this specification;
@@ -341,21 +347,25 @@ Three independent version axes exist; each fails differently.
 
 | Axis | Where | Values | On an unknown value |
 | --- | --- | --- | --- |
-| `cp.bin` layout | `format_version` | 0 (headerless), 1, 2 | reject when greater than 2 |
+| `cp.bin` layout | `format_version` | 0 (headerless), 1, 2, 3 | reject when greater than 3 |
 | Creator version | `compressor_version` | `MAJOR.MINOR[.PATCH]`; a trailing suffix such as `-rc.1` is ignored | decoder policy, below |
 | Side-car formats | `integrity.meta`, `bundle.meta` | `SPRING2_INTEGRITY_V1`, `SPRING2_BUNDLE_V1` | reject (fail closed) |
 
 **Format version history.** In the frozen fixtures, creators 1.0.0 through
 1.3.6 write format version 1 and creators 1.4.0 and later write format version
 2. Format version 0 predates the header; such archives carry no creator version
-unless one is stored and are treated as `1.0.0-rc.1`.
+unless one is stored and are treated as `1.0.0-rc.1`. SPRING2 1.5.0 also
+supports format version 3 for archives requiring text-format metadata. Builds
+from before that support was added, including earlier 1.5.0 builds, reject
+version 3 archives. The application version and archive format version are
+independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2
 release decodes a bounded family of creator versions. SPRING2 1.5.x decodes
 creator versions `1.0` through `1.5` (any patch) and format-version-0
 archives; it rejects any other creator version (including a future `1.6` or
 `2.0`) and rejects a missing or malformed creator version for format versions 1
-and 2. The reference implementation applies this gate to decoding only;
+through 3. The reference implementation applies this gate to decoding only;
 inspection reads `cp.bin` without it.
 
 ### Guarantees
@@ -402,6 +412,12 @@ orientation and is **not** part of the contract.
   quality) selected by `long_flag`.
 - Block counts per member derive from the numeric fields in `cp.bin`
   (`num_reads`, `num_reads_per_block`, `num_reads_per_block_long`).
+- `format_<s>.bsc` (version 3) is one libbsc-compressed record: a version byte,
+  flags, the final-terminator kind, the line count, a CRC-32 of the original
+  uncompressed text (when every field is preserved), runs of lines whose LF or
+  CRLF ending differs from `use_crlf_by_stream`, and the FASTQ `+` lines that
+  differ from `quality_header_has_id_by_stream`. With identifiers stripped,
+  free-form `+` text is not stored. See `src/common/text_format.cpp`.
 
 A stream-level specification is future work; an independent decoder would
 currently have to be derived from the source.
