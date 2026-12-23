@@ -4,6 +4,7 @@
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/bundle_manifest.h"
 #include "../../src/common/hamming_bitset.h"
+#include "../../src/common/interrupt_watchdog.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/json_writer.h"
 #include "../../src/common/text_format.h"
@@ -16,6 +17,7 @@
 #include "../support/doctest.h"
 #include "dna_utils.h"
 #include "parse_utils.h"
+#include "progress.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -84,6 +86,11 @@ constexpr std::size_t kGzipHeaderFieldSize = 9000;
 constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
     static_cast<unsigned int>(std::ios::binary) |
     static_cast<unsigned int>(std::ios::trunc));
+std::atomic<bool> interrupt_watchdog_timed_out{false};
+
+void mark_interrupt_watchdog_timeout() noexcept {
+  interrupt_watchdog_timed_out.store(true, std::memory_order_relaxed);
+}
 
 struct pthash_counting_merger {
   template <typename... Args> void add(Args... /*unused*/) {
@@ -1554,6 +1561,26 @@ TEST_CASE("parallel_for nested three levels deep completes") {
       },
       1);
   CHECK(leaves.load() == outer * 16);
+}
+
+TEST_CASE("interrupt watchdog invokes its timeout handler") {
+  constexpr auto kWatchdogTimeout = std::chrono::milliseconds(40);
+  spring::clear_interrupt();
+  interrupt_watchdog_timed_out.store(false, std::memory_order_relaxed);
+  const auto start = std::chrono::steady_clock::now();
+  {
+    spring::InterruptWatchdog watchdog(kWatchdogTimeout,
+                                       mark_interrupt_watchdog_timeout);
+    spring::request_interrupt();
+    const auto test_deadline = start + std::chrono::seconds(2);
+    while (!interrupt_watchdog_timed_out.load(std::memory_order_relaxed) &&
+           std::chrono::steady_clock::now() < test_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(interrupt_watchdog_timed_out.load(std::memory_order_relaxed));
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+  }
+  spring::clear_interrupt();
 }
 
 } // namespace

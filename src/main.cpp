@@ -2,6 +2,7 @@
 // including option parsing and dispatch to compress/decompress modes.
 
 #include "bounded_access.h"
+#include "interrupt_watchdog.h"
 #include "json_writer.h"
 #include "params.h"
 #include "parse_utils.h"
@@ -9,6 +10,7 @@
 #include "version.h"
 #include "workflow_api.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
@@ -59,6 +61,10 @@ constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
 constexpr int kMaxNumThreads = 512;
 // Conventional shell status for Ctrl+C: 128 + SIGINT.
 constexpr int kInterruptExitCode = 130;
+// Leave headroom for polling within the requested one-second response budget.
+constexpr auto kInterruptWatchdogTimeout = std::chrono::milliseconds(850);
+
+void force_interrupt_exit() noexcept { std::_Exit(kInterruptExitCode); }
 
 auto default_num_threads() -> int {
   const unsigned int hardware_threads = std::thread::hardware_concurrency();
@@ -1116,7 +1122,6 @@ auto report_inspection_error(const command_line_options &options,
 auto run_inspection_mode(const command_line_options &options) -> int {
   const std::string &archive_path = options.input_paths.front();
   try {
-    spring::clear_interrupt();
     int exit_code = 0;
     if (options.audit_flag) {
       const spring::ArchiveAuditStatus status = spring::report_archive_audit(
@@ -1177,6 +1182,8 @@ auto run_command_line(int argc, char **argv) -> int {
     return print_unexpected_error_and_exit("Cannot install SIGTERM handler");
   }
 #endif
+  spring::InterruptWatchdog watchdog(kInterruptWatchdogTimeout,
+                                     force_interrupt_exit);
 
 #ifdef _WIN32
   // Make stdout/stderr fully unbuffered so every write is immediately
@@ -1269,7 +1276,6 @@ auto run_command_line(int argc, char **argv) -> int {
   apply_memory_cap(options);
   log_options_for_debugging(options);
   try {
-    spring::clear_interrupt();
     run_requested_mode(options);
     if (spring::interrupt_requested()) {
       return print_interrupt_and_exit();

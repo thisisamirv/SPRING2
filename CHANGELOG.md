@@ -27,6 +27,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 - Preserve FASTA wrapping and blank lines when read order is kept, using optional compressed layout metadata; older archives without it retain single-line output.
 - Add deterministic resource-routing tests for unknown or zero memory, safety margins, forced routes, and saturated size estimates. Pin host-tool and doctest versions and check upstream releases monthly.
 - Add `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` overrides. Unset values use the automatic level/read-length policy; maximum shift `0` allows up to half the read length. Invalid values are ignored and logged.
+- Bound CLI interrupt response across assay workflows with cooperative checks and a watchdog that force-exits with status 130 after 850 ms if cancellation remains pending. OS scheduling can delay exit; forced termination skips cleanup and may leave partial outputs or temporary files.
 
 ### Changed
 

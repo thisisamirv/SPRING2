@@ -12,9 +12,10 @@ namespace spring {
 
 enum class log_level : uint8_t { quiet = 0, info = 1, debug = 2 };
 
-// Cooperative Ctrl+C / SIGINT handling. The signal handler may only call
+// Cooperative interrupt handling. The signal handler may only call
 // request_interrupt() (async-signal-safe). Long-running work polls via
-// throw_if_interrupted() from sequential stage boundaries.
+// throw_if_interrupted(); the CLI watchdog force-exits if a request is still
+// pending after its deadline.
 void request_interrupt() noexcept;
 auto interrupt_requested() noexcept -> bool;
 void clear_interrupt() noexcept;

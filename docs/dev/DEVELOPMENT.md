@@ -60,6 +60,10 @@ done
 
 The seed script generates valid short-/long-read, FASTQ/FASTA, single-/paired-end, ordered/unordered DNA archives and grouped paired-end layouts (grouped side streams require paired-end input), plus representative legacy/current fixtures. LibFuzzer mutates its corpus: use copies of fixtures, retain the corpus for future runs, and pass a saved crash file to the matching fuzzer to reproduce it. Project decoder and harness code is instrumented; vendored libraries are not. The archive fuzzer removes integrity manifests to reach nested payloads; the metadata fuzzer tests manifest parsing separately. These are broad seeded dimensions, not exhaustive coverage of every possible malformed archive.
 
+### CLI cancellation
+
+The CLI handles the first interrupt cooperatively and polls during supported work. A watchdog checks the interrupt flag every 10 ms and force-exits with status 130 if the request remains pending for 850 ms after the watchdog observes it. This applies to every CLI assay and operation, but is not a real-time guarantee: OS scheduling can delay the watchdog. A forced exit bypasses destructors and cleanup, so outputs or temporary files can remain incomplete. Embedded/library callers do not install this process-level watchdog.
+
 ## Archive compatibility
 
 The [archive format specification](../spec/ARCHIVE_FORMAT.md) is authoritative. When changing archive members, `cp.bin`, sidecars, or version gating:

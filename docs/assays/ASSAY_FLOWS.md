@@ -802,7 +802,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] CLI and streaming-reader support through the general reconstruction pipeline
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use shared ordering, not ID-based input realignment; affected legacy archives require recoverable IDs)
   - [x] Broad malformed-archive fuzz seeds across short/long, FASTQ/FASTA, single/paired, ordered/unordered, and grouped paired-end DNA layouts, plus representative legacy/current archives (not exhaustive coverage of every malformed archive)
-  - [ ] Guaranteed fixed cancellation latency for every input and stage
+  - [x] CLI cancellation watchdog across assay workflows (cooperative checks plus forced process exit after 850 ms from watchdog observation; OS scheduling can defer exit, and forced exit skips cleanup and may leave partial outputs)
 
 - **Resource Usage**
   - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard planning and disk-workspace support apply; estimates are not hard memory/disk limits)
