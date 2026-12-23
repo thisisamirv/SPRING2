@@ -16,6 +16,7 @@
 #include "parse_utils.h"
 #include "progress.h"
 #include "thread_pool.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>

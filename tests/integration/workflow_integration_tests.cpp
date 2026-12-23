@@ -236,27 +236,48 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
     spring::compression_storage_path spring::compression_stage_storage_plan::*
         stage;
   };
-  const std::array<stage_route_case, 6> cases = {{
-      {"preprocessing", &spring::compression_stage_storage_plan::preprocessing},
-      {"reordering", &spring::compression_stage_storage_plan::reordering},
-      {"encoding", &spring::compression_stage_storage_plan::encoding},
-      {"quality-id", &spring::compression_stage_storage_plan::quality_id},
-      {"stream-compression",
-       &spring::compression_stage_storage_plan::stream_compression},
-      {"archive-staging",
-       &spring::compression_stage_storage_plan::archive_staging},
-  }};
+  const std::array<stage_route_case, 6> cases = {
+      {
+          {
+              .name = "preprocessing",
+              .stage = &spring::compression_stage_storage_plan::preprocessing,
+          },
+          {
+              .name = "reordering",
+              .stage = &spring::compression_stage_storage_plan::reordering,
+          },
+          {
+              .name = "encoding",
+              .stage = &spring::compression_stage_storage_plan::encoding,
+          },
+          {
+              .name = "quality-id",
+              .stage = &spring::compression_stage_storage_plan::quality_id,
+          },
+          {
+              .name = "stream-compression",
+              .stage =
+                  &spring::compression_stage_storage_plan::stream_compression,
+          },
+          {
+              .name = "archive-staging",
+              .stage = &spring::compression_stage_storage_plan::archive_staging,
+          },
+      },
+  };
 
   for (const stage_route_case &route_case : cases) {
     const std::string case_name = route_case.name;
-    options.output_paths = {test_dir + "/" + case_name + ".sp"};
+    std::string case_path = test_dir + "/";
+    case_path += case_name;
+    options.output_paths = {case_path + ".sp"};
     auto stage_plan = plan;
-    stage_plan.stages.*(route_case.stage) =
+    stage_plan.stages.*route_case.stage =
         spring::compression_storage_path::disk_path;
     CHECK(stage_plan.stages.requires_disk_workspace());
 
     spring::compress_standard_with_storage_plan(options, stage_plan);
-    const std::string output_path = test_dir + "/" + case_name + ".fastq";
+    const std::string output_path = case_path + ".fastq";
     spring::decompress({options.output_paths.at(0)}, {output_path}, 1,
                        spring::log_level::quiet);
     check_bytes_equal(read_file_binary(output_path), baseline_bytes,
@@ -1022,7 +1043,9 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
   const auto irregular_fastq = [](const bool crlf_majority) -> std::string {
     std::string text;
     int line = 0;
-    for (int record = 0; record < 200; ++record) {
+    constexpr int record_count = 200;
+    constexpr int read_length = 60;
+    for (int record = 0; record < record_count; ++record) {
       const std::string name = "pair" + std::to_string(record);
       std::string plus = crlf_majority ? "+" + name : "+";
       if (record % 9 == 4) {
@@ -1031,11 +1054,12 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
         plus = "+comment " + std::to_string(record);
       }
       std::string sequence;
-      for (int base = 0; base < 60; ++base) {
-        sequence.push_back("ACGT"[(record * 7 + base * 3 + base / 5) % 4]);
+      for (int base = 0; base < read_length; ++base) {
+        sequence.push_back(
+            "ACGT"[((record * 7) + (base * 3) + (base / 5)) % 4]);
       }
       for (const std::string &content :
-           {"@" + name, sequence, plus, std::string(60, 'I')}) {
+           {"@" + name, sequence, plus, std::string(read_length, 'I')}) {
         const bool minority = ++line % 11 == 0;
         text += content + (crlf_majority != minority ? "\r\n" : "\n");
       }

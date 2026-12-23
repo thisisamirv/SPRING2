@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -105,7 +106,7 @@ void write_preprocess_file(const std::filesystem::path &path,
 }
 
 auto read_preprocess_file(const std::filesystem::path &path) -> std::string {
-  std::ifstream input(path, spring::binary_open_mode());
+  const std::ifstream input(path, spring::binary_open_mode());
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              path.string() + "'.");
@@ -170,9 +171,8 @@ void append_preprocess_file_contents(const std::filesystem::path &source,
 }
 
 void copy_preprocess_file_to_archive_member(
-    const std::filesystem::path &source,
-    const std::filesystem::path &archive_members_dir,
-    const std::string &archive_path) {
+    const std::filesystem::path &source, const std::string &archive_path,
+    const std::filesystem::path &archive_members_dir) {
   const std::filesystem::path destination =
       resolve_archive_entry_disk_path(archive_members_dir, archive_path);
   std::error_code create_ec;
@@ -677,11 +677,19 @@ void detect_input_properties_in_file(const std::string &path,
 
 } // namespace
 
+namespace {
+
+auto copy_input_detection_summary(input_detection_summary summary)
+    -> input_detection_summary {
+  return std::move(summary);
+}
+} // namespace
+
 preprocess_retry_exception::preprocess_retry_exception(
     const input_detection_summary &summary)
     : std::runtime_error(
           "Input properties changed during preprocessing; retry required."),
-      updated_summary_(summary) {}
+      updated_summary_(copy_input_detection_summary(summary)) {}
 
 auto detect_input_properties(const std::string &infile_1,
                              const std::string &infile_2, const bool paired_end,
@@ -807,17 +815,6 @@ auto load_stream_block(const prep_state &state, int stream_index,
 
   const bool quality_binning =
       cp.quality.ill_bin_flag || cp.quality.bin_thr_flag;
-  uint32_t *quality_crc_output =
-      (cp.encoding.preserve_quality && !quality_binning)
-          ? &c_at(std::span(cp.read_info.quality_crc),
-                  static_cast<std::size_t>(stream_index))
-          : nullptr;
-  uint32_t *id_crc_output = cp.encoding.preserve_id
-                                ? &c_at(std::span(cp.read_info.id_crc),
-                                        static_cast<std::size_t>(stream_index))
-                                : nullptr;
-  uint32_t *sequence_crc_output = &c_at(std::span(cp.read_info.sequence_crc),
-                                        static_cast<std::size_t>(stream_index));
   // Grow within the logical step so archive blocks and mate IDs stay aligned.
   // Defer the full-size buffer allocation until there are more than 1024 reads.
   constexpr uint32_t kInitialReadBatchSize = 1024;
@@ -841,8 +838,7 @@ auto load_stream_block(const prep_state &state, int stream_index,
     auto &ids = (stream_index == 0) ? id_array_1 : id_array_2;
     bool batch_saw_crlf = false;
     FastaLineSegments batch_segments;
-    FastaLineSegments *segments_out =
-        (fasta_input && cp.encoding.preserve_order) ? &batch_segments : nullptr;
+    const bool collect_segments = fasta_input && cp.encoding.preserve_order;
     fastq_format_notes &format_notes =
         observed_summary.format_notes.at(stream_index);
     format_notes.plus_repeats_id =
@@ -861,10 +857,18 @@ auto load_stream_block(const prep_state &state, int stream_index,
         cp.encoding.long_flag
             ? nullptr
             : std::span(read_contains_N_array).subspan(offset).data(),
-        sequence_crc_output, quality_crc_output, id_crc_output,
-        cp.encoding.preserve_quality, &batch_saw_crlf, segments_out,
-        &format_notes);
-    if (segments_out != nullptr) {
+        &c_at(std::span(cp.read_info.sequence_crc),
+              static_cast<std::size_t>(stream_index)),
+        (cp.encoding.preserve_quality && !quality_binning)
+            ? &c_at(std::span(cp.read_info.quality_crc),
+                    static_cast<std::size_t>(stream_index))
+            : nullptr,
+        cp.encoding.preserve_id ? &c_at(std::span(cp.read_info.id_crc),
+                                        static_cast<std::size_t>(stream_index))
+                                : nullptr,
+        cp.encoding.preserve_quality, &batch_saw_crlf,
+        collect_segments ? &batch_segments : nullptr, &format_notes);
+    if (collect_segments) {
       batch_segments.resize(batch_reads);
       step.fasta_line_segments.insert(
           step.fasta_line_segments.end(),
@@ -1800,6 +1804,69 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
   }
 }
 
+void append_short_read_side_streams(
+    const prep_state &state, int stream_index, bool disk_artifacts,
+    uint32_t reads_in_step, const std::vector<std::string> &quality_array,
+    std::string &quality_chunk, std::string &id_chunk, std::string *id_array) {
+  auto &output_artifact = *state.output_artifact;
+  quality_chunk.clear();
+  id_chunk.clear();
+  if (id_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
+    id_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
+  }
+  if (!quality_array.empty()) {
+    if (quality_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
+      quality_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
+    }
+    for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
+      quality_chunk.append(quality_array.at(read_index));
+      quality_chunk.push_back('\n');
+    }
+    if (disk_artifacts) {
+      append_preprocess_file(
+          *state.disk_artifact_dir / "side_streams" /
+              ("quality_" + std::to_string(stream_index + 1) + ".raw"),
+          quality_chunk);
+    } else {
+      output_artifact.post_encode_side_streams.raw_quality_streams
+          .at(stream_index)
+          .append(quality_chunk);
+    }
+  }
+
+  const bool defer_id = *state.defer_stream0_id_write_for_index_suffix;
+  if (stream_index == 1 && defer_id) {
+    for (uint32_t read_index = 0; read_index < reads_in_step; ++read_index) {
+      id_chunk.append(state.id_array_1->at(read_index));
+      id_chunk.push_back('\n');
+    }
+    if (disk_artifacts) {
+      append_preprocess_file(
+          *state.disk_artifact_dir / "side_streams" / "id_1.raw", id_chunk);
+    } else {
+      output_artifact.post_encode_side_streams.raw_id_streams.at(0).append(
+          id_chunk);
+    }
+    id_chunk.clear();
+  }
+  if (stream_index != 0 || !defer_id) {
+    for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
+      id_chunk.append(
+          at(std::span<std::string>(id_array, reads_in_step), read_index));
+      id_chunk.push_back('\n');
+    }
+    if (disk_artifacts) {
+      append_preprocess_file(
+          *state.disk_artifact_dir / "side_streams" /
+              ("id_" + std::to_string(stream_index + 1) + ".raw"),
+          id_chunk);
+    } else {
+      output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
+          .append(id_chunk);
+    }
+  }
+}
+
 auto pack_short_reads_step(const prep_state &state, int stream_index,
                            const stream_step_data &step, std::string *id_array)
     -> void {
@@ -1813,7 +1880,7 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   auto &num_reads_clean = *state.num_reads_clean;
   auto &num_reads_per_block = *state.num_reads_per_block;
   auto &read_array = *state.read_array;
-  auto &quality_array = *state.quality_array;
+  const auto &quality_array = *state.quality_array;
   auto &read_contains_N_array = *state.read_contains_N_array;
   auto &short_read_buffers = *state.short_read_buffers;
   auto &quality_chunk = *state.quality_chunk;
@@ -1934,64 +2001,9 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
             : nullptr);
   }
   if (!cp.encoding.preserve_order) {
-    quality_chunk.clear();
-    id_chunk.clear();
-    if (id_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
-      id_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
-    }
-    // FASTA leaves quality_array empty; pairing-only still uses this
-    // !preserve_order path and must not index it.
-    if (!quality_array.empty()) {
-      if (quality_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
-        quality_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
-      }
-      for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
-        quality_chunk.append(quality_array.at(read_index));
-        quality_chunk.push_back('\n');
-      }
-      if (disk_artifacts) {
-        append_preprocess_file(
-            *state.disk_artifact_dir / "side_streams" /
-                ("quality_" + std::to_string(stream_index + 1) + ".raw"),
-            quality_chunk);
-      } else {
-        output_artifact.post_encode_side_streams.raw_quality_streams
-            .at(stream_index)
-            .append(quality_chunk);
-      }
-    }
-
-    const bool defer_id = *state.defer_stream0_id_write_for_index_suffix;
-    if (stream_index == 1 && defer_id) {
-      for (uint32_t read_index = 0; read_index < reads_in_step; ++read_index) {
-        id_chunk.append(state.id_array_1->at(read_index));
-        id_chunk.push_back('\n');
-      }
-      if (disk_artifacts) {
-        append_preprocess_file(
-            *state.disk_artifact_dir / "side_streams" / "id_1.raw", id_chunk);
-      } else {
-        output_artifact.post_encode_side_streams.raw_id_streams.at(0).append(
-            id_chunk);
-      }
-      id_chunk.clear();
-    }
-    if (stream_index != 0 || !defer_id) {
-      for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
-        id_chunk.append(
-            at(std::span<std::string>(id_array, reads_in_step), read_index));
-        id_chunk.push_back('\n');
-      }
-      if (disk_artifacts) {
-        append_preprocess_file(
-            *state.disk_artifact_dir / "side_streams" /
-                ("id_" + std::to_string(stream_index + 1) + ".raw"),
-            id_chunk);
-      } else {
-        output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
-            .append(id_chunk);
-      }
-    }
+    append_short_read_side_streams(
+        state, stream_index, !state.disk_artifact_dir->empty(), reads_in_step,
+        quality_array, quality_chunk, id_chunk, id_array);
   }
 }
 
@@ -2191,8 +2203,8 @@ auto archive_preserve_order_atac(const compression_params &cp,
                                   adapter_path, {});
       } else {
         copy_preprocess_file_to_archive_member(
-            compressed_path, output_artifact.archive_members_disk_dir,
-            adapter_path + ".bsc");
+            compressed_path, adapter_path + ".bsc",
+            output_artifact.archive_members_disk_dir);
       }
       continue;
     }
@@ -2235,32 +2247,16 @@ auto archive_text_format(compression_params &cp,
   }
 }
 
-auto finish_prepared_input(const prep_state &state) -> void {
-  auto &cp = *state.cp;
-  const auto &paths = *state.paths;
-  const auto &expected_summary = state.expected_summary;
+void finish_archive_side_streams(const prep_state &state) {
+  const auto &cp = *state.cp;
   auto &output_artifact = *state.output_artifact;
-  const auto &input_gzip_enabled = *state.input_gzip_enabled;
-  auto &input_files = *state.input_files;
-  auto &input_streams = *state.input_streams;
-  auto &gzip_streams = *state.gzip_streams;
-  auto &n_read_streams = *state.n_read_streams;
-  auto &n_read_orders = *state.n_read_orders;
-  const auto &maybe_apply_atac_adapter_strip =
-      *state.maybe_apply_atac_adapter_strip;
-  auto &atac_adapter_strip_sample = *state.atac_adapter_strip_sample;
-  const auto &apply_cb_strip = *state.apply_cb_strip;
   auto &cb_seq_bytes = *state.cb_seq_bytes;
   auto &cb_qual_bytes = *state.cb_qual_bytes;
-  const auto &max_readlen = *state.max_readlen;
-  auto &observed_summary = *state.observed_summary;
-  auto &num_reads = *state.num_reads;
-  auto &num_reads_clean = *state.num_reads_clean;
-  const auto &num_reads_per_block = *state.num_reads_per_block;
-  const auto &paired_id_code = *state.paired_id_code;
-  const auto &paired_id_match = *state.paired_id_match;
-  auto &quality_header_has_id_by_stream =
-      *state.quality_header_has_id_by_stream;
+  auto &atac_adapter_strip_sample = *state.atac_adapter_strip_sample;
+  const bool apply_cb_strip = *state.apply_cb_strip;
+  const bool maybe_apply_atac_adapter_strip =
+      *state.maybe_apply_atac_adapter_strip;
+
   if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
       cp.encoding.preserve_order) {
     const std::string cb_sequence =
@@ -2272,7 +2268,6 @@ auto finish_prepared_input(const prep_state &state) -> void {
         std::vector<char>(cb_sequence.begin(), cb_sequence.end()));
     add_archive_member(output_artifact.archive_members, "cb_prefix.dna.bsc",
                        compressed_cb_seq);
-
     if (cp.encoding.preserve_quality) {
       const std::string cb_quality =
           state.disk_artifact_dir->empty()
@@ -2286,20 +2281,15 @@ auto finish_prepared_input(const prep_state &state) -> void {
     }
   }
   if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
-      !cp.encoding.preserve_order) {
-    if (state.disk_artifact_dir->empty()) {
-      output_artifact.post_encode_side_streams.raw_cb_seq =
-          std::move(cb_seq_bytes);
-      output_artifact.post_encode_side_streams.raw_cb_qual =
-          std::move(cb_qual_bytes);
-    }
+      !cp.encoding.preserve_order && state.disk_artifact_dir->empty()) {
+    output_artifact.post_encode_side_streams.raw_cb_seq =
+        std::move(cb_seq_bytes);
+    output_artifact.post_encode_side_streams.raw_cb_qual =
+        std::move(cb_qual_bytes);
   }
   if (maybe_apply_atac_adapter_strip &&
-      update_atac_adapter_strip_sample(
-          atac_adapter_strip_sample, /*step_eligible_reads=*/0,
-          /*step_stripped_bases=*/0, /*end_of_input=*/true,
-          /*min_sample_reads=*/0, /*min_bases_per_read=*/0.0)) {
-    // No further reads remain to strip; log the sample outcome only.
+      update_atac_adapter_strip_sample(atac_adapter_strip_sample, 0, 0, true, 0,
+                                       0.0)) {
     const double avg_stripped_bases_per_read =
         atac_adapter_strip_sample.eligible_reads == 0
             ? 0.0
@@ -2313,11 +2303,9 @@ auto finish_prepared_input(const prep_state &state) -> void {
         " reads (avg stripped bases/read=" +
         std::to_string(avg_stripped_bases_per_read) + ")");
   }
-
   if (maybe_apply_atac_adapter_strip) {
     compress_finished_atac_streams(cp, output_artifact);
   }
-
   if (cp.encoding.preserve_order && cp.encoding.poly_at_stripped) {
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (stream_index == 1 && !cp.encoding.paired_end) {
@@ -2327,8 +2315,8 @@ auto finish_prepared_input(const prep_state &state) -> void {
         copy_preprocess_file_to_archive_member(
             output_artifact.side_stream_artifact_root /
                 ("tail_" + std::to_string(stream_index + 1) + ".rawbin"),
-            output_artifact.archive_members_disk_dir,
-            "tail_" + std::to_string(stream_index + 1) + ".bin");
+            "tail_" + std::to_string(stream_index + 1) + ".bin",
+            output_artifact.archive_members_disk_dir);
         continue;
       }
       output_artifact.archive_members.insert_or_assign(
@@ -2341,6 +2329,29 @@ auto finish_prepared_input(const prep_state &state) -> void {
   if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
     archive_preserve_order_atac(cp, output_artifact);
   }
+}
+
+auto finish_prepared_input(const prep_state &state) -> void {
+  auto &cp = *state.cp;
+  const auto &paths = *state.paths;
+  const auto &expected_summary = state.expected_summary;
+  auto &output_artifact = *state.output_artifact;
+  const auto &input_gzip_enabled = *state.input_gzip_enabled;
+  auto &input_files = *state.input_files;
+  auto &input_streams = *state.input_streams;
+  auto &gzip_streams = *state.gzip_streams;
+  auto &n_read_streams = *state.n_read_streams;
+  auto &n_read_orders = *state.n_read_orders;
+  const auto &max_readlen = *state.max_readlen;
+  auto &observed_summary = *state.observed_summary;
+  auto &num_reads = *state.num_reads;
+  auto &num_reads_clean = *state.num_reads_clean;
+  const auto &num_reads_per_block = *state.num_reads_per_block;
+  const auto &paired_id_code = *state.paired_id_code;
+  const auto &paired_id_match = *state.paired_id_match;
+  auto &quality_header_has_id_by_stream =
+      *state.quality_header_has_id_by_stream;
+  finish_archive_side_streams(state);
   close_preprocess_streams(input_files, input_streams, gzip_streams, cp,
                            input_gzip_enabled);
   if (num_reads.at(0) == 0) {
@@ -2503,6 +2514,94 @@ auto finish_prepared_input(const prep_state &state) -> void {
   }
 }
 
+void initialize_disk_preprocess_artifacts(
+    const std::filesystem::path &disk_artifact_dir,
+    preprocess_artifact &output_artifact) {
+  output_artifact.disk_artifact_root = disk_artifact_dir;
+  output_artifact.archive_members_disk_dir =
+      disk_artifact_dir / "archive_members";
+  output_artifact.side_stream_artifact_root =
+      disk_artifact_dir / "side_streams";
+  std::error_code side_stream_dir_ec;
+  std::filesystem::create_directories(output_artifact.side_stream_artifact_root,
+                                      side_stream_dir_ec);
+  if (side_stream_dir_ec) {
+    throw std::runtime_error(
+        "Failed to create preprocessing side-stream directory '" +
+        output_artifact.side_stream_artifact_root.string() +
+        "': " + side_stream_dir_ec.message());
+  }
+  output_artifact.reorder_inputs.clean_read_files.at(0) =
+      (disk_artifact_dir / "clean_read_1.bin").string();
+  output_artifact.reorder_inputs.clean_read_files.at(1) =
+      (disk_artifact_dir / "clean_read_2.bin").string();
+  for (const int stream_index : {0, 1}) {
+    const auto clean_path = std::filesystem::path(
+        output_artifact.reorder_inputs.clean_read_files.at(stream_index));
+    const std::ofstream clean_file(clean_path, spring::binary_open_mode());
+    if (!clean_file.is_open()) {
+      throw std::runtime_error("Failed to create preprocessing artifact '" +
+                               clean_path.string() + "'.");
+    }
+  }
+  for (int stream_index = 0; stream_index < 2; ++stream_index) {
+    for (const std::string_view kind : {"quality", "id"}) {
+      const auto path =
+          output_artifact.side_stream_artifact_root /
+          (std::string(kind) + "_" + std::to_string(stream_index + 1) + ".raw");
+      const std::ofstream file(path, spring::binary_open_mode());
+      if (!file.is_open()) {
+        throw std::runtime_error(
+            "Failed to create preprocessing side-stream artifact '" +
+            path.string() + "'.");
+      }
+    }
+    for (const std::string_view kind : {"tail", "atac_adapter"}) {
+      const auto path =
+          output_artifact.side_stream_artifact_root /
+          (std::string(kind) + "_" + std::to_string(stream_index + 1) +
+           (kind == "tail" ? ".rawbin" : ".bsc"));
+      const std::ofstream file(path, spring::binary_open_mode());
+      if (!file.is_open()) {
+        throw std::runtime_error(
+            "Failed to create preprocessing side-stream artifact '" +
+            path.string() + "'.");
+      }
+    }
+    const auto raw_adapter_path =
+        output_artifact.side_stream_artifact_root /
+        ("atac_adapter_" + std::to_string(stream_index + 1) + ".raw");
+    const std::ofstream raw_adapter_file(raw_adapter_path,
+                                         spring::binary_open_mode());
+    if (!raw_adapter_file.is_open()) {
+      throw std::runtime_error(
+          "Failed to create preprocessing side-stream artifact '" +
+          raw_adapter_path.string() + "'.");
+    }
+  }
+  for (const std::string_view name : {"cb_seq.raw", "cb_qual.raw"}) {
+    const auto path = output_artifact.side_stream_artifact_root / name;
+    const std::ofstream file(path, spring::binary_open_mode());
+    if (!file.is_open()) {
+      throw std::runtime_error(
+          "Failed to create preprocessing side-stream artifact '" +
+          path.string() + "'.");
+    }
+  }
+  for (int stream_index = 0; stream_index < 2; ++stream_index) {
+    for (const std::string_view kind : {"n_read", "n_order"}) {
+      const auto path =
+          disk_artifact_dir /
+          (std::string(kind) + "_" + std::to_string(stream_index + 1) + ".bin");
+      const std::ofstream file(path, spring::binary_open_mode());
+      if (!file.is_open()) {
+        throw std::runtime_error("Failed to create preprocessing artifact '" +
+                                 path.string() + "'.");
+      }
+    }
+  }
+}
+
 auto log_preprocess_start(const std::string &infile_1,
                           const std::string &infile_2,
                           const compression_params &cp, bool fasta_input)
@@ -2575,6 +2674,35 @@ auto throw_if_input_not_open(
 
 } // namespace
 
+namespace {
+
+void detect_and_log_quality_header_formats(
+    const preprocess_paths &paths, compression_params &cp,
+    const std::array<bool, 2> &input_gzip_enabled,
+    std::array<std::ifstream, 2> &input_files,
+    std::array<std::istream *, 2> &input_streams,
+    std::array<std::unique_ptr<gzip_istream>, 2> &gzip_streams,
+    std::array<bool, 2> &quality_header_has_id_by_stream) {
+  detect_quality_header_format(input_files, input_streams, gzip_streams, paths,
+                               cp, input_gzip_enabled,
+                               quality_header_has_id_by_stream);
+  if (cp.encoding.record_text_format) {
+    for (std::size_t stream = 0; stream < 2; ++stream) {
+      quality_header_has_id_by_stream.at(stream) =
+          spring::at(cp.read_info.quality_header_has_id_by_stream, stream);
+    }
+  }
+  SPRING_LOG_DEBUG(
+      "Quality header formats: stream1=" +
+      std::string(quality_header_has_id_by_stream.at(0) ? "+ID" : "+") +
+      (cp.encoding.paired_end
+           ? (", stream2=" +
+              std::string(quality_header_has_id_by_stream.at(1) ? "+ID" : "+"))
+           : std::string()));
+}
+
+} // namespace
+
 auto preprocess(const std::string &infile_1, const std::string &infile_2,
                 compression_params &cp, const bool &fasta_input,
                 ProgressBar *progress,
@@ -2604,89 +2732,7 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
           disk_artifact_dir.string() + "': " + create_ec.message());
     }
     active_disk_artifact_dir = disk_artifact_dir;
-    output_artifact.disk_artifact_root = disk_artifact_dir;
-    output_artifact.archive_members_disk_dir =
-        disk_artifact_dir / "archive_members";
-    output_artifact.side_stream_artifact_root =
-        disk_artifact_dir / "side_streams";
-    std::error_code side_stream_dir_ec;
-    std::filesystem::create_directories(
-        output_artifact.side_stream_artifact_root, side_stream_dir_ec);
-    if (side_stream_dir_ec) {
-      throw std::runtime_error(
-          "Failed to create preprocessing side-stream directory '" +
-          output_artifact.side_stream_artifact_root.string() +
-          "': " + side_stream_dir_ec.message());
-    }
-    output_artifact.reorder_inputs.clean_read_files.at(0) =
-        (disk_artifact_dir / "clean_read_1.bin").string();
-    output_artifact.reorder_inputs.clean_read_files.at(1) =
-        (disk_artifact_dir / "clean_read_2.bin").string();
-    for (const int stream_index : {0, 1}) {
-      const auto clean_path = std::filesystem::path(
-          output_artifact.reorder_inputs.clean_read_files.at(stream_index));
-      std::ofstream clean_file(clean_path, spring::binary_open_mode());
-      if (!clean_file.is_open()) {
-        throw std::runtime_error("Failed to create preprocessing artifact '" +
-                                 clean_path.string() + "'.");
-      }
-    }
-    for (int stream_index = 0; stream_index < 2; ++stream_index) {
-      for (const std::string_view kind : {"quality", "id"}) {
-        const auto path = output_artifact.side_stream_artifact_root /
-                          (std::string(kind) + "_" +
-                           std::to_string(stream_index + 1) + ".raw");
-        std::ofstream file(path, spring::binary_open_mode());
-        if (!file.is_open()) {
-          throw std::runtime_error(
-              "Failed to create preprocessing side-stream artifact '" +
-              path.string() + "'.");
-        }
-      }
-      for (const std::string_view kind : {"tail", "atac_adapter"}) {
-        const auto path =
-            output_artifact.side_stream_artifact_root /
-            (std::string(kind) + "_" + std::to_string(stream_index + 1) +
-             (kind == "tail" ? ".rawbin" : ".bsc"));
-        std::ofstream file(path, spring::binary_open_mode());
-        if (!file.is_open()) {
-          throw std::runtime_error(
-              "Failed to create preprocessing side-stream artifact '" +
-              path.string() + "'.");
-        }
-      }
-      const auto raw_adapter_path =
-          output_artifact.side_stream_artifact_root /
-          ("atac_adapter_" + std::to_string(stream_index + 1) + ".raw");
-      std::ofstream raw_adapter_file(raw_adapter_path,
-                                     spring::binary_open_mode());
-      if (!raw_adapter_file.is_open()) {
-        throw std::runtime_error(
-            "Failed to create preprocessing side-stream artifact '" +
-            raw_adapter_path.string() + "'.");
-      }
-    }
-    for (const std::string_view name : {"cb_seq.raw", "cb_qual.raw"}) {
-      const auto path = output_artifact.side_stream_artifact_root / name;
-      std::ofstream file(path, spring::binary_open_mode());
-      if (!file.is_open()) {
-        throw std::runtime_error(
-            "Failed to create preprocessing side-stream artifact '" +
-            path.string() + "'.");
-      }
-    }
-    for (int stream_index = 0; stream_index < 2; ++stream_index) {
-      for (const std::string_view kind : {"n_read", "n_order"}) {
-        const auto path =
-            disk_artifact_dir / (std::string(kind) + "_" +
-                                 std::to_string(stream_index + 1) + ".bin");
-        std::ofstream file(path, spring::binary_open_mode());
-        if (!file.is_open()) {
-          throw std::runtime_error("Failed to create preprocessing artifact '" +
-                                   path.string() + "'.");
-        }
-      }
-    }
+    initialize_disk_preprocess_artifacts(disk_artifact_dir, output_artifact);
   }
   log_preprocess_start(infile_1, infile_2, cp, fasta_input);
   const preprocess_paths paths = build_preprocess_paths(infile_1, infile_2);
@@ -2800,23 +2846,9 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
 
   // Detect quality header format ("+ID" vs just "+")
   std::array<bool, 2> quality_header_has_id_by_stream = {false, false};
-  detect_quality_header_format(input_files, input_streams, gzip_streams, paths,
-                               cp, input_gzip_enabled,
-                               quality_header_has_id_by_stream);
-  if (cp.encoding.record_text_format) {
-    // Use the sampled majority; records that differ are stored as exceptions.
-    for (std::size_t stream = 0; stream < 2; ++stream) {
-      quality_header_has_id_by_stream.at(stream) =
-          spring::at(cp.read_info.quality_header_has_id_by_stream, stream);
-    }
-  }
-  SPRING_LOG_DEBUG(
-      "Quality header formats: stream1=" +
-      std::string(quality_header_has_id_by_stream.at(0) ? "+ID" : "+") +
-      (cp.encoding.paired_end
-           ? (", stream2=" +
-              std::string(quality_header_has_id_by_stream.at(1) ? "+ID" : "+"))
-           : std::string()));
+  detect_and_log_quality_header_formats(
+      paths, cp, input_gzip_enabled, input_files, input_streams, gzip_streams,
+      quality_header_has_id_by_stream);
 
   // Initialize integrity digests
   for (int i = 0; i < 2; ++i) {

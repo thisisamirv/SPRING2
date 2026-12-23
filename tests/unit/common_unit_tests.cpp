@@ -86,10 +86,14 @@ constexpr std::size_t kGzipHeaderFieldSize = 9000;
 constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
     static_cast<unsigned int>(std::ios::binary) |
     static_cast<unsigned int>(std::ios::trunc));
-std::atomic<bool> interrupt_watchdog_timed_out{false};
+
+auto watchdog_timeout_state() noexcept -> std::atomic<bool> & {
+  static std::atomic<bool> timed_out{false};
+  return timed_out;
+}
 
 void mark_interrupt_watchdog_timeout() noexcept {
-  interrupt_watchdog_timed_out.store(true, std::memory_order_relaxed);
+  watchdog_timeout_state().store(true, std::memory_order_relaxed);
 }
 
 struct pthash_counting_merger {
@@ -1521,11 +1525,37 @@ TEST_CASE("text format metadata rejects malformed exception records") {
   reject(record({0, 0, 1, 2, 2}));         // Unknown plus-entry kind.
   reject(record({0, 0, 2, 2, 0, 0, 0}));   // Duplicate plus line.
   reject(record({0, 0, 1, 2, 1, 3, '+'})); // Truncated plus text.
-  reject(record({0, 0, 2, 2, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                 0xFF, 0x01, 0})); // Plus line addition overflows.
-  reject(record({0, 0, 0, 0}));    // Trailing bytes.
-  reject(record({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-                 0x02})); // A varint larger than uint64_t.
+  reject(record({
+      0,
+      0,
+      2,
+      2,
+      0,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0x01,
+      0,
+  }));                          // Plus line addition overflows.
+  reject(record({0, 0, 0, 0})); // Trailing bytes.
+  reject(record({
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0xFF,
+      0x02,
+  })); // A varint larger than uint64_t.
 }
 
 TEST_CASE("bundle_manifest rejects file names that carry a path") {
@@ -1566,18 +1596,18 @@ TEST_CASE("parallel_for nested three levels deep completes") {
 TEST_CASE("interrupt watchdog invokes its timeout handler") {
   constexpr auto kWatchdogTimeout = std::chrono::milliseconds(40);
   spring::clear_interrupt();
-  interrupt_watchdog_timed_out.store(false, std::memory_order_relaxed);
+  watchdog_timeout_state().store(false, std::memory_order_relaxed);
   const auto start = std::chrono::steady_clock::now();
   {
-    spring::InterruptWatchdog watchdog(kWatchdogTimeout,
-                                       mark_interrupt_watchdog_timeout);
+    const spring::InterruptWatchdog watchdog(kWatchdogTimeout,
+                                             mark_interrupt_watchdog_timeout);
     spring::request_interrupt();
     const auto test_deadline = start + std::chrono::seconds(2);
-    while (!interrupt_watchdog_timed_out.load(std::memory_order_relaxed) &&
+    while (!watchdog_timeout_state().load(std::memory_order_relaxed) &&
            std::chrono::steady_clock::now() < test_deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    CHECK(interrupt_watchdog_timed_out.load(std::memory_order_relaxed));
+    CHECK(watchdog_timeout_state().load(std::memory_order_relaxed));
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
   }
   spring::clear_interrupt();

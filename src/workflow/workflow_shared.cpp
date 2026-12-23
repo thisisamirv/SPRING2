@@ -515,10 +515,12 @@ auto resolve_compression_memory_budget_bytes(const double memory_cap_gb,
   if (memory_cap_gb > 0.0) {
     const double bytes = memory_cap_gb * 1024.0 * 1024.0 * 1024.0;
     constexpr double kUint64Limit = 18446744073709551616.0;
-    const uint64_t budget =
-        !(bytes < kUint64Limit)
-            ? std::numeric_limits<uint64_t>::max()
-            : (bytes > 0.0 ? static_cast<uint64_t>(bytes) : 0);
+    uint64_t budget = 0;
+    if (!(bytes < kUint64Limit)) {
+      budget = std::numeric_limits<uint64_t>::max();
+    } else if (bytes > 0.0) {
+      budget = static_cast<uint64_t>(bytes);
+    }
     for (const auto &source : detection.sources) {
       if (source.enforced && source.limit_bytes &&
           budget > *source.limit_bytes) {

@@ -3,12 +3,15 @@
 
 #include "compression_storage_estimator.h"
 #include "fs_utils.h"
+#include "workflow_api.h"
+#include "workflow_internal.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <system_error>
 
 namespace spring {
@@ -298,7 +301,7 @@ auto recheck_auto_compression_stage_memory(compression_storage_plan &plan,
                                            const compression_stage stage,
                                            const uint64_t observed_input_bytes)
     -> bool {
-  uint64_t *initial_input_bytes = nullptr;
+  const uint64_t *initial_input_bytes = nullptr;
   uint64_t *observed_input_bytes_slot = nullptr;
   uint64_t *estimated_memory_bytes = nullptr;
   uint64_t *estimated_disk_bytes = nullptr;

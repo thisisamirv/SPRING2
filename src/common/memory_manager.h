@@ -26,12 +26,12 @@ struct memory_detection_report {
   std::vector<std::string> warnings;
 };
 
-auto detect_memory_report() noexcept -> memory_detection_report;
-auto detect_available_memory_bytes() noexcept -> uint64_t;
+auto detect_memory_report() -> memory_detection_report;
+auto detect_available_memory_bytes() -> uint64_t;
 auto detect_cgroup_available_memory_bytes(
-    const std::filesystem::path &proc_root) noexcept -> std::optional<uint64_t>;
-auto detect_cgroup_current_memory_bytes(
-    const std::filesystem::path &proc_root) noexcept -> std::optional<uint64_t>;
+    const std::filesystem::path &proc_root) -> std::optional<uint64_t>;
+auto detect_cgroup_current_memory_bytes(const std::filesystem::path &proc_root)
+    -> std::optional<uint64_t>;
 
 } // namespace spring
 

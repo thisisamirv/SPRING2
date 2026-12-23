@@ -4,7 +4,6 @@
 #include "assay_bisulfite.h"
 
 #include "assay_detector.h"
-#include "bounded_access.h"
 #include "dna_utils.h"
 #include "params.h"
 
@@ -232,10 +231,11 @@ auto apply_bisulfite_encoding_from_detection(
     const AssayDetector::DetectionResult &detection_result) -> void {
   const char d0 = detection_result.depleted_base_by_stream.at(0);
   const char d1 = detection_result.depleted_base_by_stream.at(1);
-  const char depleted =
-      d0 == d1 && (d0 == 'C' || d0 == 'G')
-          ? d0
-          : (detection_result.c_ratio <= detection_result.g_ratio ? 'C' : 'G');
+  char depleted =
+      detection_result.c_ratio <= detection_result.g_ratio ? 'C' : 'G';
+  if (d0 == d1 && (d0 == 'C' || d0 == 'G')) {
+    depleted = d0;
+  }
   cp.encoding.depleted_base_by_stream[0] = depleted;
   cp.encoding.depleted_base_by_stream[1] = depleted;
   cp.encoding.bisulfite_ternary = true;

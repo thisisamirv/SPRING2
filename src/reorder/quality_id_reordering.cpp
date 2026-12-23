@@ -832,9 +832,13 @@ void reorder_cb_prefixes(
   }
   const auto reorder = [&](const std::string &input) {
     std::vector<char> result(size);
+    const std::span<const char> input_span(input.data(), input.size());
+    const std::span<char> result_span(result);
     for (size_t i = 0; i < reordered_positions.size(); ++i) {
-      std::copy_n(input.data() + i * width, width,
-                  result.data() + reordered_positions.at(i) * width);
+      const size_t source_offset = i * width;
+      const size_t destination_offset = reordered_positions.at(i) * width;
+      std::ranges::copy(input_span.subspan(source_offset, width),
+                        result_span.subspan(destination_offset, width).begin());
     }
     return bsc_compress_bytes(result);
   };

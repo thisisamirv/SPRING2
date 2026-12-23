@@ -1182,8 +1182,8 @@ auto run_command_line(int argc, char **argv) -> int {
     return print_unexpected_error_and_exit("Cannot install SIGTERM handler");
   }
 #endif
-  spring::InterruptWatchdog watchdog(kInterruptWatchdogTimeout,
-                                     force_interrupt_exit);
+  const spring::InterruptWatchdog watchdog(kInterruptWatchdogTimeout,
+                                           force_interrupt_exit);
 
 #ifdef _WIN32
   // Make stdout/stderr fully unbuffered so every write is immediately

@@ -124,7 +124,7 @@ auto decode_legacy_packed_sequence_chunk_bytes(
       num_bases > 0 ? num_bases
                     : static_cast<uint64_t>(packed_bytes.size()) * 4ULL;
   if (num_bases > 0 &&
-      (num_bases / 4U + static_cast<uint64_t>(num_bases % 4U != 0)) >
+      ((num_bases / 4U) + static_cast<uint64_t>(num_bases % 4U != 0)) >
           packed_bytes.size()) {
     throw std::runtime_error(
         "Corrupt archive: legacy sequence chunk decoded base count mismatch.");
@@ -324,7 +324,7 @@ auto slice_monolithic_id_blocks(const decompression_archive_artifact &artifact,
     throw std::runtime_error(
         "Invalid num_reads_per_block in archive metadata: 0");
   }
-  const uint32_t num_blocks = num_reads / num_reads_per_block +
+  const uint32_t num_blocks = (num_reads / num_reads_per_block) +
                               (num_reads % num_reads_per_block != 0 ? 1U : 0U);
   if (num_blocks > file_len_thr.size()) {
     throw std::runtime_error(

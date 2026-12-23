@@ -2,6 +2,7 @@
 // num_reads_per_block validation, and noise-table initialization.
 
 #include "../support/doctest.h"
+#include "archive_record_reconstruction.h"
 #include "decompress_archive_io.h"
 #include "io_utils.h"
 #include "params.h"
@@ -166,7 +167,8 @@ TEST_CASE("reference reads validate bounds before allocating") {
       std::string(compressed.begin(), compressed.end());
   compression_params cp{};
   cp.read_info.file_len_seq_thr[0] = 4;
-  spring::reference_sequence_store reference(artifact, "reference", 1, 1, cp);
+  const spring::reference_sequence_store reference(artifact, "reference", 1, 1,
+                                                   cp);
 
   CHECK(reference.read({0, 4}) == "AAAA");
   CHECK(reference.read({2, 2}) == "AA");

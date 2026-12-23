@@ -5,9 +5,14 @@
 #include "text_format.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 #include <zlib.h>
 
 namespace spring {
@@ -20,6 +25,13 @@ constexpr uint8_t kFlagTrailingBlankLine = 2;
 constexpr uint8_t kTerminatorNormal = 0;
 constexpr uint8_t kTerminatorNone = 1;
 constexpr uint8_t kTerminatorBareCr = 2;
+constexpr uint8_t kFinalVarintPayloadBits = 1;
+constexpr unsigned kVarintBitCount = std::numeric_limits<uint64_t>::digits;
+constexpr unsigned kFinalVarintByteShift = kVarintBitCount - 1U;
+constexpr unsigned kLineCountWidth = 8;
+constexpr unsigned kChecksumWidth = 4;
+
+enum class fixed_field_width : uint8_t { checksum = 4, line_count = 8 };
 
 void append_varint(std::string &out, uint64_t value) {
   while (value >= 0x80U) {
@@ -29,9 +41,10 @@ void append_varint(std::string &out, uint64_t value) {
   out.push_back(static_cast<char>(value));
 }
 
-void append_fixed(std::string &out, const uint64_t value, const int width) {
-  for (int index = 0; index < width; ++index) {
-    out.push_back(static_cast<char>((value >> (8 * index)) & 0xFFU));
+void append_fixed(std::string &out, const uint64_t value,
+                  const fixed_field_width width) {
+  for (unsigned index = 0; index < static_cast<unsigned>(width); ++index) {
+    out.push_back(static_cast<char>((value >> (8U * index)) & uint64_t{0xFF}));
   }
 }
 
@@ -42,8 +55,10 @@ auto extend_checksum(const uint32_t checksum, const std::string_view bytes)
   while (offset < bytes.size()) {
     const auto chunk = static_cast<uInt>(std::min<std::size_t>(
         bytes.size() - offset, std::numeric_limits<uInt>::max()));
-    value = crc32(value, reinterpret_cast<const Bytef *>(bytes.data() + offset),
-                  chunk);
+    const auto chunk_bytes = bytes.substr(offset, chunk);
+    value = crc32(value,
+                  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+                  reinterpret_cast<const Bytef *>(chunk_bytes.data()), chunk);
     offset += chunk;
   }
   return static_cast<uint32_t>(value);
@@ -138,12 +153,13 @@ auto text_format_recorder::serialize(const bool include_checksum) const
 
   std::string out;
   out.push_back(static_cast<char>(kFormatVersion));
-  out.push_back(
-      static_cast<char>((include_checksum ? kFlagChecksum : 0) |
-                        (trailing_blank_line_ ? kFlagTrailingBlankLine : 0)));
+  out.push_back(static_cast<char>(
+      (include_checksum ? kFlagChecksum : uint8_t{0}) |
+      (trailing_blank_line_ ? kFlagTrailingBlankLine : uint8_t{0})));
   out.push_back(static_cast<char>(final_terminator_));
-  append_fixed(out, line_count_, 8);
-  append_fixed(out, include_checksum ? checksum_ : 0, 4);
+  append_fixed(out, line_count_, fixed_field_width::line_count);
+  append_fixed(out, include_checksum ? checksum_ : 0,
+               fixed_field_width::checksum);
   append_varint(out, run_count);
   append_varint(out, runs.size());
   out += runs;
@@ -163,7 +179,8 @@ text_format_restorer::text_format_restorer(std::string bytes,
         "Unsupported text format record version in archive.");
   }
   const uint8_t flags = read_byte(cursor);
-  if ((flags & ~(kFlagChecksum | kFlagTrailingBlankLine)) != 0) {
+  constexpr uint8_t kKnownFlags = kFlagChecksum | kFlagTrailingBlankLine;
+  if ((flags & static_cast<uint8_t>(~kKnownFlags)) != 0) {
     throw_corrupt();
   }
   has_checksum_ = (flags & kFlagChecksum) != 0;
@@ -172,8 +189,9 @@ text_format_restorer::text_format_restorer(std::string bytes,
   if (final_terminator_ > kTerminatorBareCr) {
     throw_corrupt();
   }
-  expected_lines_ = read_fixed(cursor, 8);
-  expected_checksum_ = static_cast<uint32_t>(read_fixed(cursor, 4));
+  expected_lines_ = read_fixed(cursor, kLineCountWidth);
+  expected_checksum_ =
+      static_cast<uint32_t>(read_fixed(cursor, kChecksumWidth));
   runs_left_ = read_varint(cursor);
   const uint64_t runs_size = read_varint(cursor);
   if (runs_size > bytes_.size() - cursor) {
@@ -223,18 +241,19 @@ auto text_format_restorer::read_byte(std::size_t &cursor) const -> uint8_t {
   if (cursor >= bytes_.size()) {
     throw_corrupt();
   }
-  return static_cast<uint8_t>(bytes_[cursor++]);
+  return static_cast<uint8_t>(bytes_.at(cursor++));
 }
 
 auto text_format_restorer::read_varint(std::size_t &cursor) const -> uint64_t {
   uint64_t value = 0;
-  for (unsigned shift = 0; shift < 64U; shift += 7U) {
+  for (unsigned shift = 0; shift < kVarintBitCount; shift += 7U) {
     const uint8_t byte = read_byte(cursor);
-    if (shift == 63U && (byte & 0x7FU) > 1U) {
+    if (shift == kFinalVarintByteShift &&
+        (byte & uint8_t{0x7F}) > kFinalVarintPayloadBits) {
       throw_corrupt();
     }
-    value |= static_cast<uint64_t>(byte & 0x7FU) << shift;
-    if ((byte & 0x80U) == 0) {
+    value |= static_cast<uint64_t>(byte & uint8_t{0x7F}) << shift;
+    if ((byte & uint8_t{0x80}) == 0) {
       return value;
     }
   }
@@ -242,10 +261,10 @@ auto text_format_restorer::read_varint(std::size_t &cursor) const -> uint64_t {
 }
 
 auto text_format_restorer::read_fixed(std::size_t &cursor,
-                                      const int width) const -> uint64_t {
+                                      const unsigned width) const -> uint64_t {
   uint64_t value = 0;
-  for (int index = 0; index < width; ++index) {
-    value |= static_cast<uint64_t>(read_byte(cursor)) << (8 * index);
+  for (unsigned index = 0; index < width; ++index) {
+    value |= static_cast<uint64_t>(read_byte(cursor)) << (8U * index);
   }
   return value;
 }

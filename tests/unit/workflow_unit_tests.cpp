@@ -13,6 +13,7 @@
 #include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -20,9 +21,11 @@
 #include <fstream>
 #include <ios>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 #ifdef __linux__
@@ -33,7 +36,17 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
+#include <handleapi.h>
+#include <jobapi.h>
+#include <jobapi2.h>
+#include <libloaderapi.h>
+#include <minwindef.h>
+#include <processthreadsapi.h>
+#include <synchapi.h>
+#include <winbase.h>
+#include <winnt.h>
 #endif
 
 // --- from workflow_hardening_unit_tests.cpp ---
@@ -45,6 +58,9 @@ using spring::input_record_format;
 using spring::rounded_bitset_size;
 
 namespace {
+
+constexpr uint64_t kHundredMiB = 100ULL * 1024ULL * 1024ULL;
+constexpr std::string_view kCgroupV1UnlimitedMemory = "4611686018427387904";
 
 struct temp_file_spec {
   std::string name;
@@ -203,10 +219,17 @@ TEST_CASE("cgroup v2 memory detection observes the tightest ancestor limit") {
 
   const auto available = spring::detect_cgroup_available_memory_bytes(proc);
   REQUIRE(available.has_value());
-  CHECK(*available == 2 * gib);
+  CHECK(available.value_or(0) == 2 * gib);
   const auto current = spring::detect_cgroup_current_memory_bytes(proc);
   REQUIRE(current.has_value());
-  CHECK(*current == 5 * gib);
+  CHECK(current.value_or(0) == 5 * gib);
+
+  write_file(job / "memory.max", "max");
+  write_file(step / "memory.current", "invalid");
+  CHECK(spring::detect_cgroup_available_memory_bytes(proc).value_or(0) ==
+        6 * gib);
+  write_file(cgroup_mount / "memory.max", "max");
+  CHECK_FALSE(spring::detect_cgroup_available_memory_bytes(proc).has_value());
   std::filesystem::remove_all(root);
 }
 
@@ -240,7 +263,7 @@ TEST_CASE("cgroup v1 memory detection resolves mount roots and ignores "
 
   constexpr uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
   write_file(cgroup_mount / "memory.limit_in_bytes",
-             std::to_string(1ULL << 62U));
+             std::string(kCgroupV1UnlimitedMemory));
   write_file(cgroup_mount / "memory.usage_in_bytes", "0");
   write_file(cgroup_mount / "uid_1000" / "memory.limit_in_bytes",
              std::to_string(7 * gib));
@@ -251,7 +274,7 @@ TEST_CASE("cgroup v1 memory detection resolves mount roots and ignores "
 
   const auto available = spring::detect_cgroup_available_memory_bytes(proc);
   REQUIRE(available.has_value());
-  CHECK(*available == gib);
+  CHECK(available.value_or(0) == gib);
   std::filesystem::remove_all(root);
 }
 
@@ -403,9 +426,10 @@ TEST_CASE("PBS single-node memory request caps detected memory") {
   {
     const environment_override output_case("PBS_TEST_OUTPUT", "exact");
     const auto report = spring::detect_memory_report();
-    const auto source = std::find_if(
-        report.sources.begin(), report.sources.end(),
-        [](const auto &item) { return item.name == "scheduler allocation"; });
+    const auto source =
+        std::ranges::find_if(report.sources, [](const auto &item) {
+          return item.name == "scheduler allocation";
+        });
     REQUIRE(source != report.sources.end());
     CHECK(source->limit_bytes == (64ULL << 20U));
     std::filesystem::remove(marker);
@@ -481,9 +505,10 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
                                             hostfile.string().c_str());
     const environment_override output_case("SGE_TEST_OUTPUT", "slots");
     const auto report = spring::detect_memory_report();
-    const auto source = std::find_if(
-        report.sources.begin(), report.sources.end(),
-        [](const auto &item) { return item.name == "scheduler allocation"; });
+    const auto source =
+        std::ranges::find_if(report.sources, [](const auto &item) {
+          return item.name == "scheduler allocation";
+        });
     REQUIRE(source != report.sources.end());
     CHECK(source->limit_bytes == (96ULL << 20U));
   }
@@ -505,8 +530,9 @@ TEST_CASE("Linux address space limits constrain detected memory") {
     }
     const auto report = spring::detect_memory_report();
     const auto source =
-        std::find_if(report.sources.begin(), report.sources.end(),
-                     [](const auto &item) { return item.name == "RLIMIT_AS"; });
+        std::ranges::find_if(report.sources, [](const auto &item) {
+          return item.name == "RLIMIT_AS";
+        });
     _exit(source != report.sources.end() &&
                   source->limit_bytes == (256ULL << 20U) &&
                   report.available_bytes <= source->available_bytes
@@ -546,41 +572,40 @@ TEST_CASE("HTCondor request and slot memory are read from ClassAds") {
 #endif
 
 #ifdef _WIN32
-TEST_CASE("Windows Job Object child detection") {
-  if (std::getenv("SPRING2_TEST_JOB_MEMORY") == nullptr) {
-    return;
-  }
-  const auto report = spring::detect_memory_report();
-  const auto source = std::find_if(
-      report.sources.begin(), report.sources.end(), [](const auto &item) {
-        return item.name == "Windows Job Object commit limit";
-      });
-  REQUIRE(source != report.sources.end());
-  CHECK(source->limit_bytes == (512ULL << 20U));
-  CHECK(source->enforced);
-  CHECK(report.available_bytes <= source->available_bytes);
-}
+namespace {
 
-TEST_CASE("Windows Job Object limits are detected in a child process") {
-  const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+struct windows_handle_closer {
+  void operator()(void *handle) const noexcept {
+    if (handle != nullptr) {
+      CloseHandle(handle);
+    }
+  }
+};
+
+struct job_memory_child_result {
+  BOOL assigned;
+  DWORD waited;
+  BOOL got_exit_code;
+  DWORD exit_code;
+};
+
+auto run_job_memory_child() -> job_memory_child_result {
+  const std::unique_ptr<void, windows_handle_closer> job(
+      CreateJobObjectW(nullptr, nullptr));
   REQUIRE(job != nullptr);
+
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags =
       JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
   limits.JobMemoryLimit = 512ULL << 20U;
   const BOOL configured = SetInformationJobObject(
-      job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
-  if (configured == 0) {
-    CloseHandle(job);
-  }
+      job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
   REQUIRE(configured != 0);
 
-  std::array<wchar_t, 32768> executable{};
+  constexpr std::size_t kExecutablePathCapacity = 1U << 15U;
+  std::array<wchar_t, kExecutablePathCapacity> executable{};
   const DWORD length = GetModuleFileNameW(
       nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-  if (length == 0 || length >= executable.size()) {
-    CloseHandle(job);
-  }
   REQUIRE(length > 0);
   REQUIRE(length < executable.size());
 
@@ -590,30 +615,63 @@ TEST_CASE("Windows Job Object limits are detected in a child process") {
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process{};
-  const char *previous = std::getenv("SPRING2_TEST_JOB_MEMORY");
-  const std::optional<std::string> saved =
-      previous ? std::optional<std::string>(previous) : std::nullopt;
-  _putenv_s("SPRING2_TEST_JOB_MEMORY", "1");
   const BOOL created =
       CreateProcessW(executable.data(), command.data(), nullptr, nullptr, FALSE,
                      CREATE_SUSPENDED, nullptr, nullptr, &startup, &process);
-  _putenv_s("SPRING2_TEST_JOB_MEMORY", saved ? saved->c_str() : "");
-  if (created == 0) {
-    CloseHandle(job);
-  }
   REQUIRE(created != 0);
-  const BOOL assigned = AssignProcessToJobObject(job, process.hProcess);
-  ResumeThread(process.hThread);
-  const DWORD waited = WaitForSingleObject(process.hProcess, 30000);
+  const std::unique_ptr<void, windows_handle_closer> process_handle(
+      process.hProcess);
+  const std::unique_ptr<void, windows_handle_closer> thread_handle(
+      process.hThread);
+
+  const BOOL assigned =
+      AssignProcessToJobObject(job.get(), process_handle.get());
+  const DWORD resume_result = ResumeThread(thread_handle.get());
+  const DWORD waited = WaitForSingleObject(process_handle.get(), 30000);
   DWORD exit_code = 1;
-  const BOOL got_exit_code = GetExitCodeProcess(process.hProcess, &exit_code);
-  CloseHandle(process.hThread);
-  CloseHandle(process.hProcess);
-  CloseHandle(job);
-  CHECK(assigned != 0);
-  CHECK(waited == WAIT_OBJECT_0);
-  CHECK(got_exit_code != 0);
-  CHECK(exit_code == 0);
+  const BOOL got_exit_code =
+      GetExitCodeProcess(process_handle.get(), &exit_code);
+  CHECK(resume_result != static_cast<DWORD>(-1));
+  return {
+      .assigned = assigned,
+      .waited = waited,
+      .got_exit_code = got_exit_code,
+      .exit_code = exit_code,
+  };
+}
+
+} // namespace
+
+TEST_CASE("Windows Job Object child detection") {
+  BOOL in_job = FALSE;
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION job_limits{};
+  if (IsProcessInJob(GetCurrentProcess(), nullptr, &in_job) == 0 ||
+      in_job == FALSE ||
+      QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation,
+                                &job_limits, sizeof(job_limits),
+                                nullptr) == 0 ||
+      (job_limits.BasicLimitInformation.LimitFlags &
+       JOB_OBJECT_LIMIT_JOB_MEMORY) == 0 ||
+      job_limits.JobMemoryLimit != (512ULL << 20U)) {
+    return;
+  }
+  const auto report = spring::detect_memory_report();
+  const auto source =
+      std::ranges::find_if(report.sources, [](const auto &item) {
+        return item.name == "Windows Job Object commit limit";
+      });
+  REQUIRE(source != report.sources.end());
+  CHECK(source->limit_bytes == (512ULL << 20U));
+  CHECK(source->enforced);
+  CHECK(report.available_bytes <= source->available_bytes);
+}
+
+TEST_CASE("Windows Job Object limits are detected in a child process") {
+  const auto result = run_job_memory_child();
+  CHECK(result.assigned != 0);
+  CHECK(result.waited == WAIT_OBJECT_0);
+  CHECK(result.got_exit_code != 0);
+  CHECK(result.exit_code == 0);
 }
 #endif
 
@@ -762,9 +820,11 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
         spring::compression_storage_path::memory_path);
   CHECK(mixed.selected_path == spring::compression_storage_path::disk_path);
 
-  const auto all_memory = spring::build_compression_storage_plan_from_resources(
-      {.estimated_input_bytes = 100 * mib,
-       .available_memory_bytes = 1012 * mib});
+  const auto all_memory =
+      spring::build_compression_storage_plan_from_resources({
+          .estimated_input_bytes = kHundredMiB,
+          .available_memory_bytes = 1012 * mib,
+      });
   CHECK_FALSE(all_memory.stages.requires_disk_workspace());
   CHECK(all_memory.selected_path ==
         spring::compression_storage_path::memory_path);
@@ -774,16 +834,20 @@ TEST_CASE("Archive size estimates use compressed and plain input sizes") {
   constexpr uint64_t kib = 1024ULL;
   constexpr uint64_t mib = 1024ULL * kib;
 
-  CHECK(spring::estimate_archive_output_size_bytes(100 * mib) ==
-        50 * mib + 64 * kib);
-  CHECK(spring::estimate_archive_output_size_bytes(100 * mib, 20 * mib, 0) ==
-        14 * mib + 64 * kib);
+  CHECK(spring::estimate_archive_output_size_bytes(kHundredMiB) ==
+        (uint64_t{50} * mib) + (uint64_t{64} * kib));
+  CHECK(spring::estimate_archive_output_size_bytes(kHundredMiB,
+                                                   uint64_t{20} * mib, 0) ==
+        (uint64_t{14} * mib) + (uint64_t{64} * kib));
   CHECK(spring::estimate_archive_output_size_bytes(
-            100 * mib, 20 * mib, 40 * mib) == 34 * mib + 64 * kib);
+            kHundredMiB, uint64_t{20} * mib, uint64_t{40} * mib) ==
+        (uint64_t{34} * mib) + (uint64_t{64} * kib));
   const uint64_t maximum = std::numeric_limits<uint64_t>::max();
-  const uint64_t scaled_maximum = (maximum / 10) * 7 + (maximum % 10) * 7 / 10;
+  const uint64_t scaled_maximum =
+      ((maximum / uint64_t{10}) * uint64_t{7}) +
+      (((maximum % uint64_t{10}) * uint64_t{7}) / uint64_t{10});
   CHECK(spring::estimate_archive_output_size_bytes(maximum, maximum, 0) ==
-        scaled_maximum + 64 * kib);
+        scaled_maximum + (uint64_t{64} * kib));
 
   const auto gzip_fixture = sample_asset_path("fixture_10_R1.fastq.gz");
   const uint64_t gzip_bytes = std::filesystem::file_size(gzip_fixture);
@@ -796,40 +860,41 @@ TEST_CASE("Archive size estimates use compressed and plain input sizes") {
 TEST_CASE("Automatic storage rechecks oversized stage inputs") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
   const spring::compression_storage_resources resources{
-      .estimated_input_bytes = 100 * mib,
-      .available_memory_bytes = 750 * mib,
+      .estimated_input_bytes = kHundredMiB,
+      .available_memory_bytes = uint64_t{750} * mib,
   };
   auto plan = spring::build_compression_storage_plan_from_resources(resources);
 
   CHECK_FALSE(spring::recheck_auto_compression_stage_memory(
-      plan, spring::compression_stage::preprocessing, 200 * mib));
+      plan, spring::compression_stage::preprocessing, uint64_t{200} * mib));
   CHECK(plan.stages.preprocessing ==
         spring::compression_storage_path::memory_path);
-  CHECK(plan.observed_stage_input_bytes.preprocessing_bytes == 200 * mib);
+  CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
+        uint64_t{200} * mib);
 
   CHECK(spring::recheck_auto_compression_stage_memory(
-      plan, spring::compression_stage::preprocessing,
-      2ULL * 1024 * 1024 * mib));
+      plan, spring::compression_stage::preprocessing, uint64_t{2} * mib * mib));
   CHECK(plan.stages.preprocessing ==
         spring::compression_storage_path::disk_path);
   CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
   CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
-        2ULL * 1024 * 1024 * mib);
+        uint64_t{2} * mib * mib);
   CHECK(plan.stage_disk_estimates.preprocessing_bytes ==
-        2ULL * 1024 * 1024 * mib);
+        uint64_t{2} * mib * mib);
 }
 
 TEST_CASE(
     "Automatic stage recheck reacts to reduced memory without larger input") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
-  auto plan = spring::build_compression_storage_plan_from_resources(
-      {.estimated_input_bytes = 100 * mib,
-       .available_memory_bytes = 1024 * mib});
+  auto plan = spring::build_compression_storage_plan_from_resources({
+      .estimated_input_bytes = kHundredMiB,
+      .available_memory_bytes = uint64_t{1024} * mib,
+  });
   REQUIRE(plan.stages.preprocessing ==
           spring::compression_storage_path::memory_path);
-  plan.available_memory_bytes = 100 * mib;
+  plan.available_memory_bytes = kHundredMiB;
   CHECK(spring::recheck_auto_compression_stage_memory(
-      plan, spring::compression_stage::preprocessing, 100 * mib));
+      plan, spring::compression_stage::preprocessing, kHundredMiB));
   CHECK(plan.stages.preprocessing ==
         spring::compression_storage_path::disk_path);
 }

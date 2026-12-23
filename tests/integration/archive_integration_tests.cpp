@@ -25,6 +25,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -113,7 +114,8 @@ TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   auto format = spring::bsc_decompress_bytes(
       std::vector<char>(compressed.begin(), compressed.end()));
   REQUIRE(format.size() > 1);
-  format.at(1) = static_cast<char>(format.at(1) | 4);
+  format.at(1) =
+      static_cast<char>(static_cast<unsigned char>(format.at(1)) | 4U);
   const auto invalid = spring::bsc_compress_bytes(format);
   members.at("format_1.bsc") = std::string(invalid.begin(), invalid.end());
   members.erase("integrity.meta");
@@ -129,6 +131,35 @@ TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   fs::remove_all(dir);
 }
 
+void check_invalid_short_stream(
+    const std::unordered_map<std::string, std::string> &original,
+    const std::string &corrupt,
+    const std::pair<const char *, const char *> &test_case) {
+  const auto &[member, error] = test_case;
+  CAPTURE(member);
+  auto members = original;
+  REQUIRE(members.contains(member));
+  const std::string &compressed = members.at(member);
+  REQUIRE_FALSE(compressed.empty());
+  auto bytes = spring::bsc_decompress_bytes(
+      std::vector<char>(compressed.begin(), compressed.end()));
+  REQUIRE_FALSE(bytes.empty());
+  if (std::string_view(member) == "read_noise.txt.0.bsc") {
+    REQUIRE(bytes.back() == '\n');
+    bytes.pop_back();
+  } else {
+    bytes.front() = '?';
+  }
+  const auto invalid = spring::bsc_compress_bytes(bytes);
+  members.at(member) = std::string(invalid.begin(), invalid.end());
+  members.erase("integrity.meta");
+  spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
+  std::ostringstream audit;
+  CHECK(report_archive_audit(corrupt, audit, false) ==
+        ArchiveAuditStatus::failed);
+  CHECK_MESSAGE(audit.str().find(error) != std::string::npos, audit.str());
+}
+
 TEST_CASE("Invalid short-read control streams fail audit") {
   const std::string dir = "invalid_short_streams_test_tmp";
   fs::create_directories(dir);
@@ -136,10 +167,11 @@ TEST_CASE("Invalid short-read control streams fail audit") {
   const std::string r2 = dir + "/r2.fastq";
   const std::string archive = dir + "/archive.sp";
   const std::string corrupt = dir + "/corrupt.sp";
+  constexpr int record_count = 500;
   create_custom_paired_fastqs({
       .r1_path = r1,
       .r2_path = r2,
-      .num_records = 500,
+      .num_records = record_count,
       .r1_quality_header_has_id = false,
       .r2_quality_header_has_id = false,
       .r1_use_crlf = false,
@@ -148,35 +180,14 @@ TEST_CASE("Invalid short-read control streams fail audit") {
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
              q(archive) + " -t 1 -y dna");
   const auto original = spring::read_all_files_from_tar_memory(archive);
-  for (const auto &[member, error] :
-       std::array{std::pair{"read_flag.txt.0.bsc", "invalid read flag"},
-                  std::pair{"read_rev.txt.0.bsc", "invalid read orientation"},
-                  std::pair{"read_rev_pair.txt.0.bsc",
-                            "invalid relative mate orientation"},
-                  std::pair{"read_noise.txt.0.bsc", "noise code stream"}}) {
-    CAPTURE(member);
-    auto members = original;
-    REQUIRE(members.contains(member));
-    const std::string &compressed = members.at(member);
-    REQUIRE_FALSE(compressed.empty());
-    auto bytes = spring::bsc_decompress_bytes(
-        std::vector<char>(compressed.begin(), compressed.end()));
-    REQUIRE_FALSE(bytes.empty());
-    if (std::string_view(member) == "read_noise.txt.0.bsc") {
-      REQUIRE(bytes.back() == '\n');
-      bytes.pop_back();
-    } else {
-      bytes.front() = '?';
-    }
-    const auto invalid = spring::bsc_compress_bytes(bytes);
-    members.at(member) = std::string(invalid.begin(), invalid.end());
-    members.erase("integrity.meta");
-    spring::create_tar_archive_from_sources(corrupt,
-                                            memory_tar_sources(members));
-    std::ostringstream audit;
-    CHECK(report_archive_audit(corrupt, audit, false) ==
-          ArchiveAuditStatus::failed);
-    CHECK_MESSAGE(audit.str().find(error) != std::string::npos, audit.str());
+  for (const auto &[member, error] : std::array{
+           std::pair{"read_flag.txt.0.bsc", "invalid read flag"},
+           std::pair{"read_rev.txt.0.bsc", "invalid read orientation"},
+           std::pair{"read_rev_pair.txt.0.bsc",
+                     "invalid relative mate orientation"},
+           std::pair{"read_noise.txt.0.bsc", "noise code stream"},
+       }) {
+    check_invalid_short_stream(original, corrupt, {member, error});
   }
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(archive) +
              " -t 1 -y dna");
@@ -449,9 +460,13 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
     run_spring(spring_exe() + " -d -i " + q(index) + " -o " +
                q(index_original) + " -t 1");
     for (const auto &[version, legacy] : std::array{
-             std::pair{"1.3.0", true}, std::pair{"1.4.0-rc.1", true},
-             std::pair{"1.4.0", true}, std::pair{"1.4.1", false},
-             std::pair{"1.5.0-rc.1", false}, std::pair{"1.5.0", false}}) {
+             std::pair{"1.3.0", true},
+             std::pair{"1.4.0-rc.1", true},
+             std::pair{"1.4.0", true},
+             std::pair{"1.4.1", false},
+             std::pair{"1.5.0-rc.1", false},
+             std::pair{"1.5.0", false},
+         }) {
       const auto with_version = [&](const std::string &path) {
         auto members = spring::read_all_files_from_tar_memory(path);
         std::istringstream input(members.at("cp.bin"), std::ios::binary);
@@ -498,6 +513,79 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
   fs::remove_all(dir);
 }
 
+auto fastq_records(const std::string &content)
+    -> std::vector<std::pair<std::string, std::string>> {
+  std::istringstream input(content);
+  std::vector<std::pair<std::string, std::string>> result;
+  std::string id;
+  std::string sequence;
+  std::string plus;
+  std::string quality;
+  while (std::getline(input, id)) {
+    REQUIRE(static_cast<bool>(std::getline(input, sequence)));
+    REQUIRE(static_cast<bool>(std::getline(input, plus)));
+    REQUIRE(static_cast<bool>(std::getline(input, quality)));
+    const auto space = id.find(' ');
+    std::string record = id;
+    record += '\n';
+    record += sequence;
+    record += '\n';
+    record += plus;
+    record += '\n';
+    record += quality;
+    result.emplace_back(id.substr(0, space), record);
+  }
+  return result;
+}
+
+void check_recovered_lane(const std::array<std::string, 2> &paths, bool gzip,
+                          size_t lane, std::vector<std::string> &ordered_keys) {
+  const auto decoded = fastq_records(gzip ? read_gzip_file_binary(paths.at(0))
+                                          : read_file_binary(paths.at(0)));
+  const auto original = fastq_records(read_file_binary(paths.at(1)));
+  std::unordered_map<std::string, std::string> expected;
+  for (const auto &[key, value] : original) {
+    REQUIRE(expected.emplace(key, value).second);
+  }
+  REQUIRE(decoded.size() == original.size());
+  for (size_t i = 0; i < decoded.size(); ++i) {
+    const auto &[key, value] = decoded.at(i);
+    REQUIRE(expected.contains(key));
+    CHECK(expected.at(key) == value);
+    if (lane == 0) {
+      ordered_keys.push_back(key);
+    } else {
+      CHECK(ordered_keys.at(i) == key);
+    }
+  }
+}
+
+void check_recovered_lanes(const std::array<std::string, 2> &paths,
+                           const std::array<std::string, 5> &originals) {
+  const auto &dir = paths.at(0);
+  const auto &grouped = paths.at(1);
+  for (const bool gzip : {false, true}) {
+    std::array<std::string, 5> outputs;
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      outputs.at(i) =
+          dir + "/out" + std::to_string(i) + (gzip ? ".fastq.gz" : ".fastq");
+    }
+    const std::string log = dir + "/recovery.log";
+    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
+    for (const auto &output : outputs) {
+      cmd += " " + q(output);
+    }
+    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
+    CHECK(read_file_binary(log).find("Grouped lane alignment restored") !=
+          std::string::npos);
+    std::vector<std::string> ordered_keys;
+    for (size_t lane = 0; lane < outputs.size(); ++lane) {
+      check_recovered_lane({outputs.at(lane), originals.at(lane)}, gzip, lane,
+                           ordered_keys);
+    }
+  }
+}
+
 TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const std::string dir = "legacy_grouped_recovery_test_tmp";
   fs::create_directories(dir);
@@ -505,12 +593,13 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const std::string r2 = dir + "/r2.fastq";
   const std::string i1 = dir + "/i1.fastq";
   const std::string i2 = dir + "/i2.fastq";
+  constexpr int record_count = 5000;
   create_grouped_sc_rna_like_fastqs({
       .r1_path = r1,
       .r2_path = r2,
       .i1_path = i1,
       .i2_path = i2,
-      .num_records = 5000,
+      .num_records = record_count,
   });
   const std::string reads = dir + "/reads.sp";
   const std::string read3 = dir + "/read3.sp";
@@ -548,7 +637,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   manifest.r3_name = "r3.fastq";
   manifest.i1_name = "i1.fastq";
   manifest.i2_name = "i2.fastq";
-  const auto create_bundle = [&]() {
+  const auto create_bundle = [&] {
     spring::create_tar_archive_from_sources(
         grouped,
         memory_tar_sources({
@@ -559,68 +648,16 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
         }));
   };
   create_bundle();
-  const auto records = [](const std::string &content) {
-    std::istringstream input(content);
-    std::vector<std::pair<std::string, std::string>> result;
-    std::string id;
-    std::string sequence;
-    std::string plus;
-    std::string quality;
-    while (std::getline(input, id)) {
-      REQUIRE(static_cast<bool>(std::getline(input, sequence)));
-      REQUIRE(static_cast<bool>(std::getline(input, plus)));
-      REQUIRE(static_cast<bool>(std::getline(input, quality)));
-      const auto space = id.find(' ');
-      result.emplace_back(id.substr(0, space),
-                          id + "\n" + sequence + "\n" + plus + "\n" + quality);
-    }
-    return result;
-  };
   const std::array<std::string, 5> originals{r1, r2, r1, i1, i2};
-  for (const bool gzip : {false, true}) {
-    std::array<std::string, 5> outputs;
-    for (size_t i = 0; i < outputs.size(); ++i) {
-      outputs.at(i) =
-          dir + "/out" + std::to_string(i) + (gzip ? ".fastq.gz" : ".fastq");
-    }
-    const std::string log = dir + "/recovery.log";
-    std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
-    for (const auto &output : outputs) {
-      cmd += " " + q(output);
-    }
-    REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
-    CHECK(read_file_binary(log).find("Grouped lane alignment restored") !=
-          std::string::npos);
-    std::vector<std::string> ordered_keys;
-    for (size_t lane = 0; lane < outputs.size(); ++lane) {
-      const auto decoded =
-          records(gzip ? read_gzip_file_binary(outputs.at(lane))
-                       : read_file_binary(outputs.at(lane)));
-      const auto original = records(read_file_binary(originals.at(lane)));
-      std::unordered_map<std::string, std::string> expected;
-      for (const auto &[key, value] : original) {
-        REQUIRE(expected.emplace(key, value).second);
-      }
-      REQUIRE(decoded.size() == original.size());
-      for (size_t i = 0; i < decoded.size(); ++i) {
-        const auto &[key, value] = decoded.at(i);
-        REQUIRE(expected.contains(key));
-        CHECK(expected.at(key) == value);
-        if (lane == 0) {
-          ordered_keys.push_back(key);
-        } else {
-          CHECK(ordered_keys.at(i) == key);
-        }
-      }
-    }
-  }
+  check_recovered_lanes({dir, grouped}, originals);
   const auto check_fallback = [&](const std::string &reason) {
     create_bundle();
     const std::string log = dir + "/fallback.log";
     const std::array<std::string, 5> outputs{
-        dir + "/fallback1.fastq", dir + "/fallback2.fastq",
-        dir + "/fallback3.fastq", dir + "/fallbacki1.fastq",
-        dir + "/fallbacki2.fastq"};
+        dir + "/fallback1.fastq",  dir + "/fallback2.fastq",
+        dir + "/fallback3.fastq",  dir + "/fallbacki1.fastq",
+        dir + "/fallbacki2.fastq",
+    };
     std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
     for (const auto &output : outputs) {
       cmd += " " + q(output);
@@ -644,7 +681,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
                       read_file_binary(standalone2), "unaligned I2");
   };
   {
-    auto duplicate = records(read_file_binary(r1));
+    auto duplicate = fastq_records(read_file_binary(r1));
     const std::string first_header =
         duplicate.at(0).second.substr(0, duplicate.at(0).second.find('\n'));
     duplicate.at(1).second.replace(0, duplicate.at(1).second.find('\n'),
@@ -661,7 +698,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
              q(read3) + " -t 1 -y dna --strip o");
   check_fallback("duplicate read IDs");
   {
-    auto mismatch = records(read_file_binary(i1));
+    auto mismatch = fastq_records(read_file_binary(i1));
     mismatch.at(0).second.replace(0, mismatch.at(0).second.find('\n'),
                                   "@unmatched");
     std::ofstream out(dir + "/mismatch.fastq", std::ios::binary);
@@ -1056,6 +1093,16 @@ TEST_CASE("Grouped recovery partitions large ID indexes on disk") {
   fs::remove_all(dir);
 }
 
+void write_bgzf_file(const fs::path &path, const std::string &data) {
+  std::ofstream out(path, std::ios::binary);
+  REQUIRE(out.is_open());
+  for (const auto &block : spring::bgzf_compress_buffer(data)) {
+    out.write(block.data(), static_cast<std::streamsize>(block.size()));
+  }
+  out << spring::bgzf_eof_block();
+  REQUIRE(static_cast<bool>(out));
+}
+
 TEST_CASE("Grouped recovery preserves BGZF FASTA layout") {
   const std::string dir = "grouped_recovery_bgzf_test_tmp";
   fs::create_directories(dir);
@@ -1067,17 +1114,8 @@ TEST_CASE("Grouped recovery preserves BGZF FASTA layout") {
       ">read2/3 3:N:0:X\r\nTT\r\n\r\n>read1/3 3:N:0:X\r\nAA\r\nCC\r\n";
   const std::string expected =
       ">read1/3 3:N:0:X\r\nAA\r\nCC\r\n>read2/3 3:N:0:X\r\nTT\r\n\r\n";
-  const auto write_bgzf = [](const std::string &path, const std::string &data) {
-    std::ofstream out(path, std::ios::binary);
-    REQUIRE(out.is_open());
-    for (const auto &block : spring::bgzf_compress_buffer(data)) {
-      out.write(block.data(), static_cast<std::streamsize>(block.size()));
-    }
-    out << spring::bgzf_eof_block();
-    REQUIRE(static_cast<bool>(out));
-  };
-  write_bgzf(primary, reference);
-  write_bgzf(lane_path, reverse);
+  write_bgzf_file(primary, reference);
+  write_bgzf_file(lane_path, reverse);
   spring::grouped_recovery_lane reads{};
   reads.paths.at(0) = primary;
   reads.params.encoding.fasta_mode = true;
@@ -1146,8 +1184,12 @@ TEST_CASE("Grouped recovery rejects ambiguous normalized primary IDs") {
 TEST_CASE("Grouped recovery verifies paired IDs before realignment") {
   const std::string dir = "grouped_recovery_pairs_test_tmp";
   fs::create_directories(dir);
-  const std::array<std::string, 4> paths{dir + "/r1.fastq", dir + "/r2.fastq",
-                                         dir + "/i1.fastq", dir + "/i2.fastq"};
+  const std::array<std::string, 4> paths{
+      dir + "/r1.fastq",
+      dir + "/r2.fastq",
+      dir + "/i1.fastq",
+      dir + "/i2.fastq",
+  };
   const auto write_record = [](const std::string &path, const std::string &id) {
     std::ofstream out(path, std::ios::binary);
     out << "@" << id << "\nA\n+\nI\n";
@@ -1819,8 +1861,11 @@ TEST_CASE("Grouped audit skips missing record digests but detects mismatches") {
     spring::create_tar_archive_from_sources(
         archive,
         memory_tar_sources({
-            {"reads.sp", spring::create_tar_archive_from_sources_bytes(
-                             memory_tar_sources(reads))},
+            {
+                "reads.sp",
+                spring::create_tar_archive_from_sources_bytes(
+                    memory_tar_sources(reads)),
+            },
             {"index.sp", read_file_binary(legacy)},
             {"bundle.meta", spring::serialize_bundle_manifest(manifest)},
         }));

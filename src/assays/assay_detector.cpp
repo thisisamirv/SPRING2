@@ -10,6 +10,7 @@
 #include "input_preparation.h"
 #include "io_utils.h"
 #include "progress.h"
+#include "text_format.h"
 
 #include <algorithm>
 #include <array>
@@ -393,17 +394,21 @@ auto note_lane_markers(AssayDetectionStats &stats, const std::string &seq,
   }
 }
 
-auto read_fastq_record(std::istream &stream, std::string &header,
-                       std::string &seq, bool &stream_saw_crlf,
-                       line_form_counts *forms, const char *invalid_message)
-    -> bool {
+struct sampled_fastq_record {
+  std::string header;
+  std::string sequence;
+};
+
+auto read_fastq_record(std::istream &stream, sampled_fastq_record &record,
+                       bool &stream_saw_crlf, line_form_counts *forms,
+                       const char *invalid_message) -> bool {
   std::string plus_line;
   std::string quality_line;
-  if (!std::getline(stream, header)) {
+  if (!std::getline(stream, record.header)) {
     return false;
   }
-  take_sample_line_ending(stream, header, stream_saw_crlf, forms);
-  if (header.empty() && input_exhausted(stream)) {
+  take_sample_line_ending(stream, record.header, stream_saw_crlf, forms);
+  if (record.header.empty() && input_exhausted(stream)) {
     return false;
   }
   const auto next_line = [&](std::string &line) -> bool {
@@ -413,13 +418,14 @@ auto read_fastq_record(std::istream &stream, std::string &header,
     take_sample_line_ending(stream, line, stream_saw_crlf, forms);
     return true;
   };
-  if (!next_line(seq) || !next_line(plus_line) || !next_line(quality_line)) {
+  if (!next_line(record.sequence) || !next_line(plus_line) ||
+      !next_line(quality_line)) {
     throw std::runtime_error(invalid_message);
   }
   if (forms != nullptr) {
     if (plus_line == "+") {
       ++forms->bare_plus;
-    } else if (plus_repeats_header(plus_line, header)) {
+    } else if (plus_repeats_header(plus_line, record.header)) {
       ++forms->repeated_plus;
     }
   }
@@ -909,9 +915,8 @@ auto AssayDetector::sample_fastq_mates(
       adaptive_sampling ? kMaxSampleFragments : kDefaultSampleFragments;
   std::uint64_t usable_fragments = 0;
   for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
-    std::string header_1;
-    std::string seq_1;
-    if (!read_fastq_record(r1_stream, header_1, seq_1,
+    sampled_fastq_record record_1;
+    if (!read_fastq_record(r1_stream, record_1,
                            result.input_summary.use_crlf_by_stream.at(0),
                            &result.input_summary.sampled_forms.at(0),
                            "Invalid FASTQ while sampling startup reads.")) {
@@ -922,24 +927,27 @@ auto AssayDetector::sample_fastq_mates(
       windows.emplace_back();
     }
     AssayDetectionStats &stats = windows.back();
-    record_startup_sequence(stats, result.input_summary, header_1, seq_1,
-                            kSampleLaneR1, dense_short_reads);
+    record_startup_sequence(stats, result.input_summary, record_1.header,
+                            record_1.sequence, kSampleLaneR1,
+                            dense_short_reads);
 
-    bool usable = adaptive_sampling && has_usable_sample_bases(seq_1);
+    bool usable =
+        adaptive_sampling && has_usable_sample_bases(record_1.sequence);
     if (paired_end) {
-      std::string header_2;
-      std::string seq_2;
-      if (!read_fastq_record(r2_stream, header_2, seq_2,
+      sampled_fastq_record record_2;
+      if (!read_fastq_record(r2_stream, record_2,
                              result.input_summary.use_crlf_by_stream.at(1),
                              &result.input_summary.sampled_forms.at(1),
                              "Invalid FASTQ while sampling startup reads.")) {
         throw std::runtime_error(
             "Paired-end input truncated during startup sampling.");
       }
-      record_startup_sequence(stats, result.input_summary, header_2, seq_2,
-                              kSampleLaneR2, dense_short_reads);
-      note_bisulfite_pair(stats, seq_1, seq_2);
-      usable = usable || (adaptive_sampling && has_usable_sample_bases(seq_2));
+      record_startup_sequence(stats, result.input_summary, record_2.header,
+                              record_2.sequence, kSampleLaneR2,
+                              dense_short_reads);
+      note_bisulfite_pair(stats, record_1.sequence, record_2.sequence);
+      usable = usable || (adaptive_sampling &&
+                          has_usable_sample_bases(record_2.sequence));
     }
 
     stats.total_reads++;
@@ -1046,17 +1054,16 @@ auto AssayDetector::sample_grouped_r3(const std::string &read3_path,
       std::max(kDefaultSampleFragments, result.input_summary.sampled_fragments);
   if (!fasta_input) {
     for (std::uint64_t sampled = 0; sampled < limit; ++sampled) {
-      std::string header;
-      std::string seq;
+      sampled_fastq_record record;
       if (!read_fastq_record(
-              r3_stream, header, seq, r3_crlf, nullptr,
+              r3_stream, record, r3_crlf, nullptr,
               "Invalid FASTQ while sampling grouped R3 reads.")) {
         break;
       }
       const auto index = window_fallback ? sampled / kAssayWindowFragments : 0;
-      record_startup_sequence(windows.at(static_cast<std::size_t>(index)),
-                              result.input_summary, header, seq, kSampleLaneR3,
-                              dense_short_reads);
+      record_startup_sequence(
+          windows.at(static_cast<std::size_t>(index)), result.input_summary,
+          record.header, record.sequence, kSampleLaneR3, dense_short_reads);
     }
     return;
   }

@@ -1094,7 +1094,8 @@ void write_text_block(std::ofstream &output_stream, const std::string &text,
                   bgzf_compress_buffer(slice, compression_level);
             } else {
               compressed.at(slot) = {
-                  gzip_compress_string(slice, compression_level)};
+                  gzip_compress_string(slice, compression_level),
+              };
             }
           } catch (const std::exception &ex) {
             std::scoped_lock const lock(error_mutex);

@@ -88,7 +88,7 @@ public:
 private:
   [[nodiscard]] auto read_byte(std::size_t &cursor) const -> uint8_t;
   [[nodiscard]] auto read_varint(std::size_t &cursor) const -> uint64_t;
-  [[nodiscard]] auto read_fixed(std::size_t &cursor, int width) const
+  [[nodiscard]] auto read_fixed(std::size_t &cursor, unsigned width) const
       -> uint64_t;
   void load_run();
   void load_plus_entry();

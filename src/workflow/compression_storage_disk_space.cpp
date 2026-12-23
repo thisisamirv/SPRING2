@@ -5,6 +5,8 @@
 #include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "progress.h"
+#include "workflow_api.h"
+#include "workflow_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -165,29 +167,28 @@ auto stage_name(const compression_stage stage) -> const char * {
 
 auto has_disk_stage(const compression_storage_plan &plan,
                     const compression_stage *candidate_disk_stage) -> bool {
-  for (const compression_stage stage :
-       {compression_stage::preprocessing, compression_stage::reordering,
-        compression_stage::encoding, compression_stage::quality_id,
-        compression_stage::stream_compression,
-        compression_stage::archive_staging}) {
-    if (stage_storage_path(plan.stages, stage) ==
-            compression_storage_path::disk_path ||
-        (candidate_disk_stage != nullptr && *candidate_disk_stage == stage)) {
-      return true;
-    }
-  }
-  return false;
+  constexpr std::array stages{
+      compression_stage::preprocessing,      compression_stage::reordering,
+      compression_stage::encoding,           compression_stage::quality_id,
+      compression_stage::stream_compression, compression_stage::archive_staging,
+  };
+  return std::ranges::any_of(stages, [&](const compression_stage stage) {
+    return stage_storage_path(plan.stages, stage) ==
+               compression_storage_path::disk_path ||
+           (candidate_disk_stage != nullptr && *candidate_disk_stage == stage);
+  });
 }
 
 auto estimate_workspace_bytes(const compression_storage_plan &plan,
                               const compression_stage *candidate_disk_stage)
     -> uint64_t {
   uint64_t bytes = 0;
-  for (const compression_stage stage :
-       {compression_stage::preprocessing, compression_stage::reordering,
-        compression_stage::encoding, compression_stage::quality_id,
-        compression_stage::stream_compression,
-        compression_stage::archive_staging}) {
+  constexpr std::array stages{
+      compression_stage::preprocessing,      compression_stage::reordering,
+      compression_stage::encoding,           compression_stage::quality_id,
+      compression_stage::stream_compression, compression_stage::archive_staging,
+  };
+  for (const compression_stage stage : stages) {
     if (stage_storage_path(plan.stages, stage) ==
             compression_storage_path::disk_path ||
         (candidate_disk_stage != nullptr && *candidate_disk_stage == stage)) {
@@ -261,9 +262,8 @@ void initialize_compression_disk_space_estimates(
       plan.stage_disk_estimates.stream_compression_bytes,
       plan.stage_disk_estimates.archive_staging_bytes,
   };
-  const bool estimates_uninitialized =
-      std::all_of(disk_estimates.begin(), disk_estimates.end(),
-                  [](const uint64_t value) { return value == 0; });
+  const bool estimates_uninitialized = std::ranges::all_of(
+      disk_estimates, [](const uint64_t value) { return value == 0; });
   if (estimates_uninitialized) {
     plan.stage_disk_estimates = {
         .preprocessing_bytes = estimate_compression_stage_disk_bytes(

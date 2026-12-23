@@ -82,9 +82,11 @@ auto score_atac_assay(const AssayDetectionStats &stats, bool reference_loaded)
     result.evidence.emplace_back("Tn5 adapters (weak)");
   }
 
-  const std::array<std::size_t, 3> lane_sizes{stats.r1_lengths.size(),
-                                              stats.r2_lengths.size(),
-                                              stats.r3_lengths.size()};
+  const std::array<std::size_t, 3> lane_sizes{
+      stats.r1_lengths.size(),
+      stats.r2_lengths.size(),
+      stats.r3_lengths.size(),
+  };
   for (std::size_t lane = 0; lane < lane_sizes.size(); ++lane) {
     if (lane_sizes.at(lane) >= kMinInternalAtacLaneSamples &&
         stats.internal_atac_reads.at(lane).size() >=
@@ -123,11 +125,9 @@ auto has_atac_adapter(const std::string &seq) -> bool {
 
 auto has_full_atac_motif(const std::string &seq) -> bool {
   for (const std::string_view adapter : kAtacAdapters) {
-    const auto match = std::search(seq.begin(), seq.end(), adapter.begin(),
-                                   adapter.end(), [](char base, char expected) {
-                                     return dna_ascii_upper(base) == expected;
-                                   });
-    if (match != seq.end()) {
+    if (!std::ranges::search(seq, adapter, [](char base, char expected) {
+           return dna_ascii_upper(base) == expected;
+         }).empty()) {
       return true;
     }
   }

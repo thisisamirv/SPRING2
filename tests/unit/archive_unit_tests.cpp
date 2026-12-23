@@ -9,6 +9,7 @@
 #include "../../src/decompress/archive_record_reconstruction.h"
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -363,6 +364,31 @@ auto find_v2_trailer(const std::string &v2_bytes) -> v2_trailer_search {
   return best;
 }
 
+auto is_valid_v1_metadata_prefix(const std::string &bytes, const size_t length)
+    -> bool {
+  std::istringstream input(bytes.substr(0, length), std::ios::binary);
+  spring::compression_params parsed{};
+  try {
+    spring::read_compression_params(input, parsed);
+  } catch (const std::runtime_error &) {
+    return false;
+  }
+  return true;
+}
+
+struct metadata_prefix_expectation {
+  size_t length;
+  bool valid;
+};
+
+auto v1_metadata_prefixes_match(
+    const std::string &bytes,
+    const std::vector<metadata_prefix_expectation> &prefixes) -> bool {
+  return std::ranges::all_of(prefixes, [&](const auto &prefix) {
+    return is_valid_v1_metadata_prefix(bytes, prefix.length) == prefix.valid;
+  });
+}
+
 auto serialize_v1_peek_archive_metadata(const spring::compression_params &cp)
     -> std::string {
   // Format v1 layout: core + digests + extensions without a length prefix or
@@ -539,19 +565,10 @@ TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
   REQUIRE(trailer.found);
   const std::string v1 = serialize_v1_peek_archive_metadata(cp);
 
-  const auto check_prefix = [&](const size_t length, const bool valid) {
-    std::istringstream input(v1.substr(0, length), std::ios::binary);
-    spring::compression_params parsed{};
-    if (valid) {
-      CHECK_NOTHROW(spring::read_compression_params(input, parsed));
-    } else {
-      CHECK_THROWS_AS(spring::read_compression_params(input, parsed),
-                      std::runtime_error);
-    }
+  std::vector<metadata_prefix_expectation> prefix_expectations = {
+      {.length = trailer.length_position - 1, .valid = false},
+      {.length = trailer.length_position, .valid = true},
   };
-
-  check_prefix(trailer.length_position - 1, false);
-  check_prefix(trailer.length_position, true);
 
   std::istringstream fields(v1, std::ios::binary);
   fields.seekg(static_cast<std::streamoff>(trailer.length_position + 24));
@@ -563,17 +580,18 @@ TEST_CASE("Format v1 rejects truncated metadata core and optional groups") {
   const size_t group9 = group5 + 8;
   const size_t group13 = group9 + 8;
   for (const size_t start : {group5, group9}) {
-    check_prefix(start, true);
+    prefix_expectations.push_back({.length = start, .valid = true});
     for (size_t length = 1; length < 5; ++length) {
-      check_prefix(start + length, false);
+      prefix_expectations.push_back({.length = start + length, .valid = false});
     }
-    check_prefix(start + 5, true);
+    prefix_expectations.push_back({.length = start + 5, .valid = true});
   }
-  check_prefix(group13, true);
+  prefix_expectations.push_back({.length = group13, .valid = true});
   for (size_t length = 1; length < 4; ++length) {
-    check_prefix(group13 + length, false);
+    prefix_expectations.push_back({.length = group13 + length, .valid = false});
   }
-  check_prefix(group13 + 4, true);
+  prefix_expectations.push_back({.length = group13 + 4, .valid = true});
+  CHECK(v1_metadata_prefixes_match(v1, prefix_expectations));
 }
 
 TEST_CASE("Legacy archive metadata remains readable") {

@@ -3,14 +3,13 @@
 #include "memory_manager.h"
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <cerrno>
+
 #include <charconv>
-#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -29,10 +28,18 @@
 // windows.h supplies types required by the leaf Win32 header.
 #include <windows.h> // IWYU pragma: keep
 
+#include <jobapi.h>
+#ifdef _MSC_VER
+#include <jobapi2.h>
+#endif
+#include <minwindef.h>
+#include <processthreadsapi.h>
 #include <sysinfoapi.h>
+#include <winnt.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h> // IWYU pragma: keep
 #elif defined(__linux__)
+#include <cerrno>
 #include <chrono>
 #include <fcntl.h>
 #include <poll.h>
@@ -71,10 +78,14 @@ struct cgroup_mount {
 };
 
 auto parse_uint64(const std::string_view text) -> std::optional<uint64_t> {
+  if (text.empty()) {
+    return std::nullopt;
+  }
   uint64_t value = 0;
-  const auto [end, error] =
-      std::from_chars(text.data(), text.data() + text.size(), value);
-  if (error != std::errc{} || end != text.data() + text.size()) {
+  const char *const text_begin = std::to_address(text.begin());
+  const char *const text_end = std::to_address(text.end());
+  const auto [end, error] = std::from_chars(text_begin, text_end, value);
+  if (error != std::errc{} || end != text_end) {
     return std::nullopt;
   }
   return value;
@@ -90,12 +101,11 @@ auto read_first_token(const std::filesystem::path &path)
   return token;
 }
 
-auto contains_csv_value(const std::string_view values,
-                        const std::string_view wanted) -> bool {
+auto contains_memory_controller(const std::string_view values) -> bool {
   std::istringstream stream{std::string(values)};
   std::string value;
   while (std::getline(stream, value, ',')) {
-    if (value == wanted) {
+    if (value == "memory") {
       return true;
     }
   }
@@ -103,12 +113,14 @@ auto contains_csv_value(const std::string_view values,
 }
 
 auto decode_mountinfo_path(std::string value) -> std::string {
-  constexpr std::array<std::pair<std::string_view, char>, 4> escapes{{
-      {"\\040", ' '},
-      {"\\011", '\t'},
-      {"\\012", '\n'},
-      {"\\134", '\\'},
-  }};
+  constexpr std::array<std::pair<std::string_view, char>, 4> escapes{
+      {
+          {"\\040", ' '},
+          {"\\011", '\t'},
+          {"\\012", '\n'},
+          {"\\134", '\\'},
+      },
+  };
   for (size_t index = 0; index < value.size();) {
     bool replaced = false;
     for (const auto &[escape, decoded] : escapes) {
@@ -139,18 +151,18 @@ auto read_cgroup_memberships(const std::filesystem::path &proc_root)
     if (first_colon == std::string::npos || second_colon == std::string::npos) {
       continue;
     }
-    const std::string_view hierarchy(line.data(), first_colon);
-    const std::string_view controllers(line.data() + first_colon + 1,
-                                       second_colon - first_colon - 1);
-    const std::string_view path(line.data() + second_colon + 1,
-                                line.size() - second_colon - 1);
+    const std::string_view line_view(line);
+    const auto hierarchy = line_view.substr(0, first_colon);
+    const auto controllers =
+        line_view.substr(first_colon + 1, second_colon - first_colon - 1);
+    const auto path = line_view.substr(second_colon + 1);
     if (hierarchy == "0" && controllers.empty()) {
       memberships.push_back(cgroup_membership{
           .path = std::filesystem::path(path),
           .unified = true,
       });
     }
-    if (contains_csv_value(controllers, "memory")) {
+    if (contains_memory_controller(controllers)) {
       memberships.push_back(
           cgroup_membership{.path = std::filesystem::path(path)});
     }
@@ -211,8 +223,8 @@ auto read_cgroup_mount(const std::filesystem::path &proc_root,
       };
     }
     if (!unified && filesystem_type == "cgroup" &&
-        (contains_csv_value(mount_options, "memory") ||
-         contains_csv_value(super_options, "memory"))) {
+        (contains_memory_controller(mount_options) ||
+         contains_memory_controller(super_options))) {
       return cgroup_mount{
           .root = decoded_root,
           .mount_point = decoded_mount_point,
@@ -251,6 +263,30 @@ auto resolve_cgroup_directory(const cgroup_membership &membership,
   return (mount.mount_point / relative).lexically_normal();
 }
 
+auto read_cgroup_limit_and_usage(const std::filesystem::path &directory,
+                                 const bool unified)
+    -> std::optional<std::pair<uint64_t, uint64_t>> {
+  const auto token = read_first_token(
+      directory / (unified ? "memory.max" : "memory.limit_in_bytes"));
+  if (!token || *token == "max") {
+    return std::nullopt;
+  }
+  const auto limit = parse_uint64(*token);
+  if (!limit || (!unified && *limit >= kCgroupV1UnlimitedThreshold)) {
+    return std::nullopt;
+  }
+  const auto usage_token = read_first_token(
+      directory / (unified ? "memory.current" : "memory.usage_in_bytes"));
+  if (!usage_token) {
+    return std::nullopt;
+  }
+  const auto usage = parse_uint64(*usage_token);
+  if (!usage) {
+    return std::nullopt;
+  }
+  return std::pair{*limit, *usage};
+}
+
 auto read_cgroup_available_memory_bytes(
     const std::filesystem::path &proc_root,
     std::optional<uint64_t> *minimum_limit = nullptr)
@@ -270,27 +306,17 @@ auto read_cgroup_available_memory_bytes(
 
     auto directory = *current_directory;
     while (is_path_within(directory, mount->mount_point)) {
-      const auto limit_token = read_first_token(
-          directory /
-          (mount->unified ? "memory.max" : "memory.limit_in_bytes"));
-      if (limit_token && *limit_token != "max") {
-        const auto limit = parse_uint64(*limit_token);
-        const auto usage = parse_uint64(
-            read_first_token(directory / (mount->unified
-                                              ? "memory.current"
-                                              : "memory.usage_in_bytes"))
-                .value_or(""));
-        if (limit && usage &&
-            (mount->unified || *limit < kCgroupV1UnlimitedThreshold)) {
-          if (minimum_limit != nullptr) {
-            *minimum_limit =
-                *minimum_limit ? std::min(**minimum_limit, *limit) : limit;
-          }
-          const uint64_t available = *usage >= *limit ? 0 : *limit - *usage;
-          minimum_available = minimum_available
-                                  ? std::min(*minimum_available, available)
-                                  : available;
+      if (const auto memory =
+              read_cgroup_limit_and_usage(directory, mount->unified)) {
+        const auto [limit, usage] = *memory;
+        if (minimum_limit != nullptr) {
+          *minimum_limit =
+              *minimum_limit ? std::min(**minimum_limit, limit) : limit;
         }
+        const uint64_t available = usage >= limit ? 0 : limit - usage;
+        minimum_available = minimum_available
+                                ? std::min(*minimum_available, available)
+                                : available;
       }
       if (directory == mount->mount_point) {
         break;
@@ -1275,18 +1301,16 @@ auto process_tree_resident_memory_bytes() -> std::optional<uint64_t> {
 } // namespace
 
 auto detect_cgroup_available_memory_bytes(
-    const std::filesystem::path &proc_root) noexcept
-    -> std::optional<uint64_t> {
+    const std::filesystem::path &proc_root) -> std::optional<uint64_t> {
   return read_cgroup_available_memory_bytes(proc_root);
 }
 
-auto detect_cgroup_current_memory_bytes(
-    const std::filesystem::path &proc_root) noexcept
+auto detect_cgroup_current_memory_bytes(const std::filesystem::path &proc_root)
     -> std::optional<uint64_t> {
   return read_cgroup_current_memory_bytes(proc_root);
 }
 
-auto detect_memory_report() noexcept -> memory_detection_report {
+auto detect_memory_report() -> memory_detection_report {
   memory_detection_report report;
   uint64_t available_memory_bytes = 0;
 #ifdef _WIN32
@@ -1351,11 +1375,13 @@ auto detect_memory_report() noexcept -> memory_detection_report {
   }
 #endif
 
-  report.sources.push_back({.name = "host available memory",
-                            .scope = "host",
-                            .confidence = "estimate",
-                            .available_bytes = available_memory_bytes,
-                            .limit_bytes = std::nullopt});
+  report.sources.push_back({
+      .name = "host available memory",
+      .scope = "host",
+      .confidence = "estimate",
+      .available_bytes = available_memory_bytes,
+      .limit_bytes = std::nullopt,
+  });
   if (available_memory_bytes == 0) {
     report.warnings.emplace_back("Host available memory is unknown or zero.");
   }
@@ -1375,13 +1401,14 @@ auto detect_memory_report() noexcept -> memory_detection_report {
                                      const uint64_t limit,
                                      const uint64_t peak) {
         const uint64_t remaining = peak < limit ? limit - peak : 0;
-        report.sources.push_back(
-            {.name = name,
-             .scope = scope,
-             .confidence = "conservative peak-based estimate",
-             .available_bytes = remaining,
-             .limit_bytes = limit,
-             .enforced = true});
+        report.sources.push_back({
+            .name = name,
+            .scope = scope,
+            .confidence = "conservative peak-based estimate",
+            .available_bytes = remaining,
+            .limit_bytes = limit,
+            .enforced = true,
+        });
         available_memory_bytes = std::min(available_memory_bytes, remaining);
       };
       const DWORD flags = limits.BasicLimitInformation.LimitFlags;
@@ -1494,7 +1521,7 @@ auto detect_memory_report() noexcept -> memory_detection_report {
   return report;
 }
 
-auto detect_available_memory_bytes() noexcept -> uint64_t {
+auto detect_available_memory_bytes() -> uint64_t {
   return detect_memory_report().available_bytes;
 }
 

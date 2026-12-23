@@ -1,6 +1,7 @@
 #include "integration_test_support.h"
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -27,28 +28,65 @@ constexpr int kAtacLikeRecords = 50000;
 constexpr int kGroupedAtacRecords = 2000;
 constexpr int kGroupedRnaRecords = 5000;
 
-auto paired_fastq_records(const std::string &r1_path,
-                          const std::string &r2_path)
+auto paired_fastq_records(const std::array<std::string, 2> &paths)
     -> std::vector<std::string> {
-  std::ifstream r1(r1_path, std::ios::binary);
-  std::ifstream r2(r2_path, std::ios::binary);
+  std::ifstream r1(paths.at(0), std::ios::binary);
+  std::ifstream r2(paths.at(1), std::ios::binary);
   REQUIRE(r1.is_open());
   REQUIRE(r2.is_open());
   std::vector<std::string> records;
-  std::array<std::string, 4> a;
-  std::array<std::string, 4> b;
-  while (std::getline(r1, a[0])) {
-    REQUIRE(static_cast<bool>(std::getline(r2, b[0])));
-    for (size_t i = 1; i < 4; ++i) {
-      REQUIRE(static_cast<bool>(std::getline(r1, a[i])));
-      REQUIRE(static_cast<bool>(std::getline(r2, b[i])));
+  std::array<std::string, 4> first;
+  std::array<std::string, 4> second;
+  while (std::getline(r1, first.at(0))) {
+    REQUIRE(static_cast<bool>(std::getline(r2, second.at(0))));
+    for (size_t i = 1; i < first.size(); ++i) {
+      REQUIRE(static_cast<bool>(std::getline(r1, first.at(i))));
+      REQUIRE(static_cast<bool>(std::getline(r2, second.at(i))));
     }
-    records.push_back(a[0] + "\n" + a[1] + "\n" + a[3] + "\n" + b[0] + "\n" +
-                      b[1] + "\n" + b[3]);
+    records.push_back(first.at(0) + "\n" + first.at(1) + "\n" + first.at(3) +
+                      "\n" + second.at(0) + "\n" + second.at(1) + "\n" +
+                      second.at(3));
   }
-  CHECK_FALSE(static_cast<bool>(std::getline(r2, b[0])));
+  CHECK_FALSE(static_cast<bool>(std::getline(r2, second.at(0))));
   std::ranges::sort(records);
   return records;
+}
+
+void check_rna_transform(const std::array<std::string, 3> &paths,
+                         const std::vector<std::string> &expected,
+                         const std::string &assay, bool preserve_order,
+                         bool disk_route) {
+  const auto &dir = paths.at(0);
+  const auto &r1 = paths.at(1);
+  const auto &r2 = paths.at(2);
+  const std::string case_name = assay +
+                                (preserve_order ? "_ordered" : "_reordered") +
+                                (disk_route ? "_disk" : "_memory");
+  std::string prefix = dir + "/";
+  prefix += case_name;
+  const std::string archive = prefix + ".sp";
+  const std::string out1 = prefix + "_out1.fastq";
+  const std::string out2 = prefix + "_out2.fastq";
+  const std::string preview = prefix + "_preview.json";
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
+             q(archive) + " -t 2 -y " + assay +
+             (preserve_order ? "" : " --strip o") +
+             (disk_route ? " --compression-route disk" : ""));
+  REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
+                        q(preview) + " 2>&1") == 0);
+  CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
+        std::string::npos);
+  if (assay == "sc-rna") {
+    CHECK(read_file_binary(preview).find("\"extracted\": true") !=
+          std::string::npos);
+  }
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) + " " +
+             q(out2) + " -t 1");
+  CHECK(paired_fastq_records({out1, out2}) == expected);
+  if (preserve_order) {
+    check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
+    check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
+  }
 }
 
 TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
@@ -63,36 +101,12 @@ TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
       .i2_path = dir + "/i2.fastq",
       .num_records = kGroupedRnaRecords,
   });
-  const auto expected = paired_fastq_records(r1, r2);
+  const auto expected = paired_fastq_records({r1, r2});
   for (const std::string assay : {"rna", "sc-rna"}) {
     for (const bool preserve_order : {true, false}) {
       for (const bool disk_route : {false, true}) {
-        const std::string case_name =
-            assay + (preserve_order ? "_ordered" : "_reordered") +
-            (disk_route ? "_disk" : "_memory");
-        const std::string archive = dir + "/" + case_name + ".sp";
-        const std::string out1 = dir + "/" + case_name + "_out1.fastq";
-        const std::string out2 = dir + "/" + case_name + "_out2.fastq";
-        const std::string preview = dir + "/" + case_name + "_preview.json";
-        run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                   " -o " + q(archive) + " -t 2 -y " + assay +
-                   (preserve_order ? "" : " --strip o") +
-                   (disk_route ? " --compression-route disk" : ""));
-        REQUIRE(system_status(spring_exe() + " -p " + q(archive) +
-                              " --json > " + q(preview) + " 2>&1") == 0);
-        CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
-              std::string::npos);
-        if (assay == "sc-rna") {
-          CHECK(read_file_binary(preview).find("\"extracted\": true") !=
-                std::string::npos);
-        }
-        run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
-                   " " + q(out2) + " -t 1");
-        CHECK(paired_fastq_records(out1, out2) == expected);
-        if (preserve_order) {
-          check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
-          check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
-        }
+        check_rna_transform({dir, r1, r2}, expected, assay, preserve_order,
+                            disk_route);
       }
     }
   }
@@ -388,33 +402,37 @@ TEST_CASE("Grouped sc-RNA compression keeps lanes aligned without order") {
   fs::remove_all(dir);
 }
 
+void write_bisulfite_reads(const std::array<std::string, 2> &paths,
+                           bool prefer_c) {
+  std::ofstream out1(paths.at(0));
+  std::ofstream out2(paths.at(1));
+  REQUIRE(out1.is_open());
+  REQUIRE(out2.is_open());
+  constexpr int record_count = 2000;
+  for (int i = 0; i < record_count; ++i) {
+    std::string seq1 = prefer_c ? "TTTTTTTTTTTTTTTG" : "AAAAAAAAAAAAAAAC";
+    std::string seq2 = prefer_c ? "AAAAAAAGCCCCTTTT" : "TTTTTTTCGGGGAAAA";
+    if (i % 7 == 0) {
+      seq1.at(3) = 'N';
+      seq2.at(4) = 'N';
+    }
+    out1 << "@read" << i << "/1\n"
+         << seq1 << "\n+\n"
+         << std::string(seq1.size(), 'I') << "\n";
+    out2 << "@read" << i << "/2\n"
+         << seq2 << "\n+\n"
+         << std::string(seq2.size(), 'J') << "\n";
+  }
+}
+
 TEST_CASE("Bisulfite transforms preserve mixed paired reads") {
   const std::string dir = "bisulfite_activation_test_tmp";
   fs::create_directories(dir);
   const std::string r1 = dir + "/r1.fastq";
   const std::string r2 = dir + "/r2.fastq";
   for (const bool prefer_c : {true, false}) {
-    {
-      std::ofstream out1(r1);
-      std::ofstream out2(r2);
-      REQUIRE(out1.is_open());
-      REQUIRE(out2.is_open());
-      for (int i = 0; i < 2000; ++i) {
-        std::string seq1 = prefer_c ? "TTTTTTTTTTTTTTTG" : "AAAAAAAAAAAAAAAC";
-        std::string seq2 = prefer_c ? "AAAAAAAGCCCCTTTT" : "TTTTTTTCGGGGAAAA";
-        if (i % 7 == 0) {
-          seq1[3] = 'N';
-          seq2[4] = 'N';
-        }
-        out1 << "@read" << i << "/1\n"
-             << seq1 << "\n+\n"
-             << std::string(seq1.size(), 'I') << "\n";
-        out2 << "@read" << i << "/2\n"
-             << seq2 << "\n+\n"
-             << std::string(seq2.size(), 'J') << "\n";
-      }
-    }
-    const auto expected = paired_fastq_records(r1, r2);
+    write_bisulfite_reads({r1, r2}, prefer_c);
+    const auto expected = paired_fastq_records({r1, r2});
     for (const std::string assay : {"bisulfite", "sc-bisulfite"}) {
       for (const bool preserve_order : {true, false}) {
         const std::string archive = dir + "/test.sp";
@@ -426,7 +444,7 @@ TEST_CASE("Bisulfite transforms preserve mixed paired reads") {
             (preserve_order ? "" : " --strip o --compression-route disk"));
         run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
                    " " + q(out2) + " -t 1");
-        CHECK(paired_fastq_records(out1, out2) == expected);
+        CHECK(paired_fastq_records({out1, out2}) == expected);
         if (preserve_order) {
           check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
           check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
@@ -444,7 +462,8 @@ TEST_CASE("sc-RNA rejects reads no longer than the barcode prefix") {
   {
     std::ofstream out(input);
     REQUIRE(out.is_open());
-    for (int i = 0; i < 1000; ++i) {
+    constexpr int record_count = 1000;
+    for (int i = 0; i < record_count; ++i) {
       out << "@read" << i << "\nACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIII\n";
     }
   }
@@ -478,8 +497,12 @@ TEST_CASE("RNA transforms respect lossy and stripped quality modes") {
       const std::string archive = dir + "/test.sp";
       const std::string out1 = dir + "/out1.fastq";
       const std::string out2 = dir + "/out2.fastq";
-      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                 " -o " + q(archive) + " -t 1 -y " + assay + " " + quality);
+      std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1) + " --R2 " +
+                                 q(r2) + " -o " + q(archive) + " -t 1 -y " +
+                                 assay;
+      compress_cmd += ' ';
+      compress_cmd += quality;
+      run_spring(compress_cmd);
       run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
                  " " + q(out2) + " -t 1");
       if (assay == "dna") {
@@ -501,9 +524,9 @@ TEST_CASE("RNA transforms respect lossy and stripped quality modes") {
       run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
                  " " + q(out2) + " -t 1");
       if (assay == "dna") {
-        without_quality = paired_fastq_records(out1, out2);
+        without_quality = paired_fastq_records({out1, out2});
       } else {
-        CHECK(paired_fastq_records(out1, out2) == without_quality);
+        CHECK(paired_fastq_records({out1, out2}) == without_quality);
       }
     }
   }

@@ -938,26 +938,34 @@ TEST_CASE("Infer sc-Bisulfite from paired layout heuristic") {
 
 namespace {
 
-TEST_CASE("Testing AssayDetector with Real Data") {
-  AssayDetector detector;
-
+auto real_data_dir() -> std::string {
 #ifdef UNIT_TEST_ASSET_DIR
-  const std::string data_dir =
-      (std::filesystem::path(UNIT_TEST_ASSET_DIR)).generic_string() + "/";
+  return (std::filesystem::path(UNIT_TEST_ASSET_DIR)).generic_string() + "/";
 #else
-  const std::string data_dir = "tests/data/";
+  return "tests/data/";
 #endif
+}
 
+auto assay_reference_path() -> std::string {
 #ifdef UNIT_TEST_REFERENCE_DIR
-  const std::string ref_path =
-      (std::filesystem::path(UNIT_TEST_REFERENCE_DIR) / "ref_hg38_gencode49.fa")
-          .generic_string();
+  return (std::filesystem::path(UNIT_TEST_REFERENCE_DIR) /
+          "ref_hg38_gencode49.fa")
+      .generic_string();
 #else
-  const std::string ref_path = "tools/assay-reference/ref_hg38_gencode49.fa";
+  return "tools/assay-reference/ref_hg38_gencode49.fa";
 #endif
+}
 
+void require_assay_reference() {
+  const std::string ref_path = assay_reference_path();
   INFO("Missing assay reference FASTA: " << ref_path);
   REQUIRE(std::filesystem::exists(ref_path));
+}
+
+TEST_CASE("Testing AssayDetector with real bisulfite and RRBS data") {
+  AssayDetector detector;
+  const std::string data_dir = real_data_dir();
+  require_assay_reference();
 
   SUBCASE("Detect Bisulfite (fixture_10)") {
     const std::string r1 = data_dir + "fixture_10_R1.fastq.gz";
@@ -1007,6 +1015,12 @@ TEST_CASE("Testing AssayDetector with Real Data") {
         r1, "", "", "", "", false, false, true, false);
     CHECK(pooled.assay_result.assay == "dna");
   }
+}
+
+TEST_CASE("Testing AssayDetector with real RNA data") {
+  AssayDetector detector;
+  const std::string data_dir = real_data_dir();
+  require_assay_reference();
 
   SUBCASE("Detect total RNA (fixture_16)") {
     const std::string r1 = data_dir + "fixture_16.fastq.gz";
@@ -1052,6 +1066,12 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.assay == "dna");
     CHECK(res.confidence.find("barcode-like R1 prefixes") != std::string::npos);
   }
+}
+
+TEST_CASE("Testing AssayDetector with real ATAC data") {
+  AssayDetector detector;
+  const std::string data_dir = real_data_dir();
+  require_assay_reference();
 
   SUBCASE("Detect bulk ATAC (fixture_18)") {
     const std::string r1 = data_dir + "fixture_18_R1.fastq.gz";
@@ -1094,6 +1114,12 @@ TEST_CASE("Testing AssayDetector with Real Data") {
     CHECK(res.assay == "sc-rna");
     CHECK(res.confidence.find("poly-A/T tails") != std::string::npos);
   }
+}
+
+TEST_CASE("Testing AssayDetector with real DNA data") {
+  AssayDetector detector;
+  const std::string data_dir = real_data_dir();
+  require_assay_reference();
 
   SUBCASE("Detect DNA (fixture_5)") {
     const std::string r1 = data_dir + "fixture_5.fastq.gz";
