@@ -51,14 +51,14 @@ On Linux with Clang and libFuzzer, build the ASan/UBSan-instrumented parser and 
 ```bash
 cmake --preset fuzz
 cmake --build --preset fuzz
-bash tests/fuzz/seed_corpus.sh out/fuzz-corpus
+bash tests/fuzz/seed_corpus.sh out/fuzz-corpus out/build/fuzz/spring2
 for target in fastq tar metadata blocks archive; do
   out/build/fuzz/fuzz-"$target" -runs=10000 -max_total_time=60 \
     -max_len=65536 -timeout=10 -rss_limit_mb=2048 "out/fuzz-corpus/$target"
 done
 ```
 
-LibFuzzer mutates its corpus: use copies of fixtures, retain the corpus for future runs, and pass a saved crash file to the matching fuzzer to reproduce it. Project decoder and harness code is instrumented; vendored libraries are not. The archive fuzzer removes integrity manifests to reach nested payloads; the metadata fuzzer tests manifest parsing separately.
+The seed script generates valid short-/long-read, FASTQ/FASTA, single-/paired-end, ordered/unordered DNA archives and grouped paired-end layouts (grouped side streams require paired-end input), plus representative legacy/current fixtures. LibFuzzer mutates its corpus: use copies of fixtures, retain the corpus for future runs, and pass a saved crash file to the matching fuzzer to reproduce it. Project decoder and harness code is instrumented; vendored libraries are not. The archive fuzzer removes integrity manifests to reach nested payloads; the metadata fuzzer tests manifest parsing separately. These are broad seeded dimensions, not exhaustive coverage of every possible malformed archive.
 
 ## Archive compatibility
 

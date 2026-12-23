@@ -801,7 +801,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Backward-compatible decoding and versioned format changes (historical DNA cases are included in the compatibility manifest; creator/parameter versions are checked)
   - [x] CLI and streaming-reader support through the general reconstruction pipeline
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use shared ordering, not ID-based input realignment; affected legacy archives require recoverable IDs)
-  - [ ] Exhaustive malformed-archive/fuzz coverage across all DNA formats, modes, and grouped layouts
+  - [x] Broad malformed-archive fuzz seeds across short/long, FASTQ/FASTA, single/paired, ordered/unordered, and grouped paired-end DNA layouts, plus representative legacy/current archives (not exhaustive coverage of every malformed archive)
   - [ ] Guaranteed fixed cancellation latency for every input and stage
 
 - **Resource Usage**

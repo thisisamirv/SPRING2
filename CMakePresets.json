@@ -62,6 +62,7 @@
             "configurePreset": "fuzz",
             "jobs": 2,
             "targets": [
+                "spring2",
                 "fuzz-fastq",
                 "fuzz-tar",
                 "fuzz-metadata",

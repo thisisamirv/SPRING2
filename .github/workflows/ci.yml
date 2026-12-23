@@ -995,7 +995,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSPRING_BUILD_FUZZERS=ON \
             -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_FAST_LINKER=OFF
           cmake --build out/build-fuzz --parallel 2 --target \
-            fuzz-fastq fuzz-tar fuzz-metadata fuzz-blocks fuzz-archive
+            spring2 fuzz-fastq fuzz-tar fuzz-metadata fuzz-blocks fuzz-archive
 
       - name: Restore evolved fuzz corpora
         if: github.event_name == 'schedule'
@@ -1007,14 +1007,15 @@ jobs:
             ${{ runner.temp }}/fuzz/metadata
             ${{ runner.temp }}/fuzz/blocks
             ${{ runner.temp }}/fuzz/archive
-          key: parser-fuzz-corpus-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: parser-fuzz-corpus-v2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            parser-fuzz-corpus-v1-
+            parser-fuzz-corpus-v
 
       - name: Seed fuzz corpora
         id: seed_corpus
         run: |
-          bash tests/fuzz/seed_corpus.sh "$RUNNER_TEMP/fuzz"
+          bash tests/fuzz/seed_corpus.sh "$RUNNER_TEMP/fuzz" \
+            "$GITHUB_WORKSPACE/out/build-fuzz/spring2"
           mkdir -p "$RUNNER_TEMP/fuzz/crashes"
 
       - name: Run seeded fuzz campaigns
@@ -1040,7 +1041,7 @@ jobs:
             ${{ runner.temp }}/fuzz/metadata
             ${{ runner.temp }}/fuzz/blocks
             ${{ runner.temp }}/fuzz/archive
-          key: parser-fuzz-corpus-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: parser-fuzz-corpus-v2-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Retain evolved fuzz corpora
         if: always() && github.event_name == 'schedule' && steps.seed_corpus.outcome == 'success'
