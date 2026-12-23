@@ -126,6 +126,35 @@ SPRING2 selects a compression route at runtime based on the available memory and
   - **Metadata spill**: per-thread encoder metadata (positions, orientations, read orders, noise) is written incrementally to disk during encoding and merged after the encoding loop, rather than accumulating in RAM until the loop completes.
   - **Stream scatter buffering**: during the "Reordering and compressing streams" stage, scatter records are accumulated in per-block RAM buffers and flushed to scratch files only in large batched appends when the aggregate buffer size exceeds 40 % of the memory budget (default cap 4 GiB), rather than opening, appending, and closing a scratch file per read. When the entire scatter fits under the cap, scratch files are skipped entirely and the buffers are handed directly to the parallel block rebuild.
 
+With `--compression-route auto` (the default), SPRING2 estimates the
+uncompressed input size, including gzip inputs, and records an initial input
+estimate for preprocessing, reordering, encoding, quality/ID processing, stream
+compression, and archive staging. It compares a separate working-memory
+estimate for each stage against the memory budget. Before each stage starts,
+SPRING2 measures that stage's available input; if it exceeds the initial input
+estimate, SPRING2 recalculates the stage's memory requirement and switches that
+stage from memory to disk when the revised requirement does not fit. A stage
+already assigned to disk is not moved back to memory. The route log reports
+the initial per-stage input and memory estimates, and runtime downgrades are
+logged when they occur. These are planning estimates, not hard memory limits.
+The estimator also predicts archive output size using the uncompressed input
+size plus a conservative overhead. A disk-space advisor checks available space
+on the output filesystem and, when disk-backed stages are planned, on the
+workspace filesystem. It warns but does not stop compression if the estimates
+suggest that space may be insufficient. The advisor rechecks after stage input
+estimates grow or a stage falls back to disk. Explicit `memory` and `disk`
+routes bypass memory planning, but still receive archive/workspace disk-space
+checks; they continue to select one route uniformly for all stages.
+
+Internally, preprocessing, reordering, encoding, quality/ID processing, stream
+compression, and archive staging each have an independent memory/disk route.
+There is no per-stage CLI setting; automatic selection is internal. Disk-backed
+preprocessing stores its clean-read inputs, N-read data, generated
+archive members, and quality/ID, CB-prefix, poly-A/T-tail, and ATAC-adapter
+side streams in the workspace as they are produced. Batch parsing and
+side-stream transform/codecs can still use working memory, so these routes are
+storage choices rather than hard memory limits.
+
 In practice, passing `--memory 8` on a machine with 8 GB free lets SPRING2 pick the right route automatically. Lower values increase the chance of triggering disk-path routing; very low values also trigger thread capping.
 
 For grouped inputs, the estimate includes all independently stored lanes and

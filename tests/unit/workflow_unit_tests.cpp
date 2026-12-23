@@ -3,6 +3,8 @@
 // disk_path_memory_reduction_unit_tests.cpp
 #include "../../src/common/bundle_manifest.h"
 #include "../../src/common/params.h"
+#include "../../src/workflow/compression_storage_disk_space.h"
+#include "../../src/workflow/compression_storage_estimator.h"
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
 #include "compression_dispatch.h"
@@ -159,6 +161,124 @@ TEST_CASE("Compression storage route override bypasses auto planner") {
           input_paths, 1024.0, spring::CompressionStorageRoute::disk);
   CHECK(huge_budget_disk.selected_path ==
         spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.preprocessing ==
+        spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.reordering ==
+        spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.encoding ==
+        spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.quality_id ==
+        spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.stream_compression ==
+        spring::compression_storage_path::disk_path);
+  CHECK(huge_budget_disk.stages.archive_staging ==
+        spring::compression_storage_path::disk_path);
+
+  const spring::compression_storage_plan forced_memory =
+      spring::build_compression_storage_plan(
+          input_paths, 0.00001, spring::CompressionStorageRoute::memory);
+  CHECK_FALSE(forced_memory.stages.requires_disk_workspace());
+  CHECK(forced_memory.stages.preprocessing ==
+        spring::compression_storage_path::memory_path);
+}
+
+TEST_CASE("Automatic storage planning allocates stages independently") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  const spring::compression_storage_resources resources{
+      .estimated_input_bytes = 100 * mib,
+      .available_memory_bytes = 950 * mib,
+  };
+  const auto mixed =
+      spring::build_compression_storage_plan_from_resources(resources);
+
+  CHECK(mixed.automatic);
+  CHECK(mixed.estimated_archive_size_bytes > mixed.estimated_input_bytes);
+  CHECK(mixed.stage_disk_estimates.preprocessing_bytes > 0);
+  CHECK(mixed.stage_input_estimates.preprocessing_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.reordering_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.encoding_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.quality_id_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.stream_compression_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.archive_staging_bytes == 100 * mib);
+  CHECK(mixed.stage_memory_estimates.preprocessing_bytes == 712 * mib);
+  CHECK(mixed.stage_memory_estimates.reordering_bytes == 1012 * mib);
+  CHECK(mixed.stage_memory_estimates.encoding_bytes == 912 * mib);
+  CHECK(mixed.stage_memory_estimates.quality_id_bytes == 812 * mib);
+  CHECK(mixed.stage_memory_estimates.stream_compression_bytes == 812 * mib);
+  CHECK(mixed.stage_memory_estimates.archive_staging_bytes == 712 * mib);
+  CHECK(mixed.stages.preprocessing ==
+        spring::compression_storage_path::memory_path);
+  CHECK(mixed.stages.reordering == spring::compression_storage_path::disk_path);
+  CHECK(mixed.stages.encoding == spring::compression_storage_path::memory_path);
+  CHECK(mixed.stages.quality_id ==
+        spring::compression_storage_path::memory_path);
+  CHECK(mixed.stages.stream_compression ==
+        spring::compression_storage_path::memory_path);
+  CHECK(mixed.stages.archive_staging ==
+        spring::compression_storage_path::memory_path);
+  CHECK(mixed.selected_path == spring::compression_storage_path::disk_path);
+
+  const auto all_memory = spring::build_compression_storage_plan_from_resources(
+      {.estimated_input_bytes = 100 * mib,
+       .available_memory_bytes = 1012 * mib});
+  CHECK_FALSE(all_memory.stages.requires_disk_workspace());
+  CHECK(all_memory.selected_path ==
+        spring::compression_storage_path::memory_path);
+}
+
+TEST_CASE("Automatic storage rechecks oversized stage inputs") {
+  constexpr uint64_t mib = 1024ULL * 1024ULL;
+  const spring::compression_storage_resources resources{
+      .estimated_input_bytes = 100 * mib,
+      .available_memory_bytes = 950 * mib,
+  };
+  auto plan = spring::build_compression_storage_plan_from_resources(resources);
+
+  CHECK_FALSE(spring::recheck_auto_compression_stage_memory(
+      plan, spring::compression_stage::preprocessing, 200 * mib));
+  CHECK(plan.stages.preprocessing ==
+        spring::compression_storage_path::memory_path);
+  CHECK(plan.observed_stage_input_bytes.preprocessing_bytes == 200 * mib);
+
+  CHECK(spring::recheck_auto_compression_stage_memory(
+      plan, spring::compression_stage::preprocessing,
+      2ULL * 1024 * 1024 * mib));
+  CHECK(plan.stages.preprocessing ==
+        spring::compression_storage_path::disk_path);
+  CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
+  CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
+        2ULL * 1024 * 1024 * mib);
+  CHECK(plan.stage_disk_estimates.preprocessing_bytes ==
+        2ULL * 1024 * 1024 * mib);
+}
+
+TEST_CASE("Explicit storage routes bypass input-size estimation") {
+  const spring::string_list nonexistent_input = {
+      "missing-compression-estimator-input.fastq",
+  };
+  const auto memory_plan = spring::build_compression_storage_plan(
+      nonexistent_input, 1.0, spring::CompressionStorageRoute::memory);
+  CHECK(memory_plan.estimated_input_bytes == 0);
+  CHECK(memory_plan.selected_path ==
+        spring::compression_storage_path::memory_path);
+  auto explicit_memory_plan = memory_plan;
+  CHECK_FALSE(spring::recheck_auto_compression_stage_memory(
+      explicit_memory_plan, spring::compression_stage::preprocessing,
+      std::numeric_limits<uint64_t>::max()));
+  CHECK(explicit_memory_plan.stages.preprocessing ==
+        spring::compression_storage_path::memory_path);
+
+  auto disk_estimates_plan = memory_plan;
+  spring::initialize_compression_disk_space_estimates(
+      disk_estimates_plan, {sample_asset_path("fixture_4.fastq")}, nullptr);
+  CHECK(disk_estimates_plan.disk_space_estimates_initialized);
+  CHECK(disk_estimates_plan.estimated_archive_size_bytes >
+        disk_estimates_plan.estimated_input_bytes);
+
+  const auto disk_plan = spring::build_compression_storage_plan(
+      nonexistent_input, 1.0, spring::CompressionStorageRoute::disk);
+  CHECK(disk_plan.estimated_input_bytes == 0);
+  CHECK(disk_plan.selected_path == spring::compression_storage_path::disk_path);
 }
 
 TEST_CASE(

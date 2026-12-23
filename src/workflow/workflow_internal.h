@@ -49,6 +49,38 @@ struct prepared_compression_inputs {
 
 enum class input_record_format : uint8_t { fastq, fasta };
 enum class compression_storage_path : uint8_t { memory_path, disk_path };
+enum class compression_stage : uint8_t {
+  preprocessing,
+  reordering,
+  encoding,
+  quality_id,
+  stream_compression,
+  archive_staging
+};
+
+struct compression_stage_storage_plan {
+  compression_storage_path preprocessing =
+      compression_storage_path::memory_path;
+  compression_storage_path reordering = compression_storage_path::memory_path;
+  compression_storage_path encoding = compression_storage_path::memory_path;
+  compression_storage_path quality_id = compression_storage_path::memory_path;
+  compression_storage_path stream_compression =
+      compression_storage_path::memory_path;
+  compression_storage_path archive_staging =
+      compression_storage_path::memory_path;
+
+  [[nodiscard]] auto requires_disk_workspace() const -> bool {
+    return preprocessing == compression_storage_path::disk_path ||
+           reordering == compression_storage_path::disk_path ||
+           encoding == compression_storage_path::disk_path ||
+           quality_id == compression_storage_path::disk_path ||
+           stream_compression == compression_storage_path::disk_path ||
+           archive_staging == compression_storage_path::disk_path;
+  }
+};
+
+auto make_uniform_compression_stage_storage_plan(compression_storage_path path)
+    -> compression_stage_storage_plan;
 
 struct compression_storage_resources {
   uint64_t estimated_input_bytes = 0;
@@ -59,15 +91,50 @@ struct compression_storage_resources {
   bool shared_order = false;
 };
 
+struct compression_stage_memory_estimates {
+  uint64_t preprocessing_bytes = 0;
+  uint64_t reordering_bytes = 0;
+  uint64_t encoding_bytes = 0;
+  uint64_t quality_id_bytes = 0;
+  uint64_t stream_compression_bytes = 0;
+  uint64_t archive_staging_bytes = 0;
+};
+
+struct compression_stage_input_estimates {
+  uint64_t preprocessing_bytes = 0;
+  uint64_t reordering_bytes = 0;
+  uint64_t encoding_bytes = 0;
+  uint64_t quality_id_bytes = 0;
+  uint64_t stream_compression_bytes = 0;
+  uint64_t archive_staging_bytes = 0;
+};
+
+struct compression_stage_disk_estimates {
+  uint64_t preprocessing_bytes = 0;
+  uint64_t reordering_bytes = 0;
+  uint64_t encoding_bytes = 0;
+  uint64_t quality_id_bytes = 0;
+  uint64_t stream_compression_bytes = 0;
+  uint64_t archive_staging_bytes = 0;
+};
+
 struct compression_storage_plan {
+  bool automatic = false;
+  bool disk_space_estimates_initialized = false;
   uint64_t estimated_input_bytes = 0;
+  uint64_t estimated_archive_size_bytes = 0;
   uint64_t estimated_peak_intermediate_bytes = 0;
   uint64_t estimated_grouped_memory_bytes = 0;
   uint64_t estimated_grouped_disk_bytes = 0;
   uint64_t safety_margin_bytes = 0;
   uint64_t required_peak_memory_bytes = 0;
   uint64_t available_memory_bytes = 0;
+  compression_stage_input_estimates stage_input_estimates{};
+  compression_stage_input_estimates observed_stage_input_bytes{};
+  compression_stage_memory_estimates stage_memory_estimates{};
+  compression_stage_disk_estimates stage_disk_estimates{};
   compression_storage_path selected_path = compression_storage_path::disk_path;
+  compression_stage_storage_plan stages{};
 };
 
 struct grouped_compression_inputs {
@@ -124,6 +191,13 @@ auto build_compression_storage_plan(
         CompressionStorageRoute::automatic,
     const grouped_compression_inputs *grouped = nullptr)
     -> compression_storage_plan;
+auto recheck_auto_compression_stage_memory(compression_storage_plan &plan,
+                                           compression_stage stage,
+                                           uint64_t observed_input_bytes)
+    -> bool;
+void compress_standard_with_storage_plan(
+    const CompressOptions &options,
+    const compression_storage_plan &storage_plan);
 // Resolve <archive-name><suffix> under temp_dir when set, else beside archive.
 auto resolve_compression_workspace_dir(
     const std::filesystem::path &archive_path, const std::string &temp_dir,

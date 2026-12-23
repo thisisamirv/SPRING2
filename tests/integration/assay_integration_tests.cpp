@@ -66,27 +66,33 @@ TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
   const auto expected = paired_fastq_records(r1, r2);
   for (const std::string assay : {"rna", "sc-rna"}) {
     for (const bool preserve_order : {true, false}) {
-      const std::string archive = dir + "/test.sp";
-      const std::string out1 = dir + "/out1.fastq";
-      const std::string out2 = dir + "/out2.fastq";
-      const std::string preview = dir + "/preview.json";
-      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
-                 " -o " + q(archive) + " -t 2 -y " + assay +
-                 (preserve_order ? "" : " --strip o --compression-route disk"));
-      REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
-                            q(preview) + " 2>&1") == 0);
-      CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
-            std::string::npos);
-      if (assay == "sc-rna") {
-        CHECK(read_file_binary(preview).find("\"extracted\": true") !=
+      for (const bool disk_route : {false, true}) {
+        const std::string case_name =
+            assay + (preserve_order ? "_ordered" : "_reordered") +
+            (disk_route ? "_disk" : "_memory");
+        const std::string archive = dir + "/" + case_name + ".sp";
+        const std::string out1 = dir + "/" + case_name + "_out1.fastq";
+        const std::string out2 = dir + "/" + case_name + "_out2.fastq";
+        const std::string preview = dir + "/" + case_name + "_preview.json";
+        run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                   " -o " + q(archive) + " -t 2 -y " + assay +
+                   (preserve_order ? "" : " --strip o") +
+                   (disk_route ? " --compression-route disk" : ""));
+        REQUIRE(system_status(spring_exe() + " -p " + q(archive) +
+                              " --json > " + q(preview) + " 2>&1") == 0);
+        CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
               std::string::npos);
-      }
-      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
-                 " " + q(out2) + " -t 1");
-      CHECK(paired_fastq_records(out1, out2) == expected);
-      if (preserve_order) {
-        check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
-        check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
+        if (assay == "sc-rna") {
+          CHECK(read_file_binary(preview).find("\"extracted\": true") !=
+                std::string::npos);
+        }
+        run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                   " " + q(out2) + " -t 1");
+        CHECK(paired_fastq_records(out1, out2) == expected);
+        if (preserve_order) {
+          check_bytes_equal(read_file_binary(out1), read_file_binary(r1), "R1");
+          check_bytes_equal(read_file_binary(out2), read_file_binary(r2), "R2");
+        }
       }
     }
   }
@@ -104,9 +110,9 @@ TEST_CASE("ATAC adapter stripping round-trips and is recorded") {
 
   create_atac_like_fastq(input_fastq, kAtacLikeRecords);
 
-  const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
-                                        q(input_fastq) + " -o " +
-                                        q(archive_atac) + " -t 1 -y atac";
+  const std::string compress_atac_cmd =
+      spring_exe() + " -c --R1 " + q(input_fastq) + " -o " + q(archive_atac) +
+      " -t 1 -y atac --compression-route disk";
   const std::string decompress_atac_cmd = spring_exe() + " -d -i " +
                                           q(archive_atac) + " -o " +
                                           q(output_fastq) + " -t 1";
@@ -144,9 +150,9 @@ TEST_CASE("Sparse ATAC read-through is stripped losslessly") {
 
   create_sparse_atac_like_fastq(input_fastq, kAtacLikeRecords);
 
-  const std::string compress_atac_cmd = spring_exe() + " -c --R1 " +
-                                        q(input_fastq) + " -o " +
-                                        q(archive_atac) + " -t 1 -y atac";
+  const std::string compress_atac_cmd =
+      spring_exe() + " -c --R1 " + q(input_fastq) + " -o " + q(archive_atac) +
+      " -t 1 -y atac --compression-route disk";
   const std::string decompress_atac_cmd = spring_exe() + " -d -i " +
                                           q(archive_atac) + " -o " +
                                           q(output_fastq) + " -t 1";

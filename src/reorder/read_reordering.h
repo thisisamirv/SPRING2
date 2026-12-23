@@ -18,6 +18,9 @@ struct reorder_input_artifact {
   std::array<std::string, 2> clean_read_streams;
   std::string n_read_bytes;
   std::string n_read_order_bytes;
+  std::array<std::string, 2> clean_read_files;
+  std::string n_read_file;
+  std::string n_read_order_file;
 };
 
 struct reorder_encoder_shard {

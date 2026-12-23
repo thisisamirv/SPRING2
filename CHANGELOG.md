@@ -31,6 +31,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- Change the default `auto` compression route from one pipeline-wide choice to independent memory/disk decisions for each processing stage. Recheck stage inputs before execution and switch an in-memory stage to disk when its updated memory estimate exceeds the available budget; estimate archive and workspace disk needs and warn when space may be insufficient.
 - A CRLF line first seen after the startup sample no longer restarts preprocessing.
 - Enable applicable RNA, ATAC, and bisulfite transforms regardless of assay confidence or read-order preservation; these transforms may increase archive size.
 - Apply sc-RNA barcode-prefix extraction in either order mode, including auto-detected assays using the default 16-base prefix. Reject R1 reads no longer than the prefix.

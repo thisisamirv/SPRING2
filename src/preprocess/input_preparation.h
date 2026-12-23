@@ -10,6 +10,7 @@
 #include "read_reordering.h"
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -57,6 +58,9 @@ struct preprocess_artifact {
   reorder_input_artifact reorder_inputs;
   post_encode_side_stream_artifact post_encode_side_streams;
   std::unordered_map<std::string, std::string> archive_members;
+  std::filesystem::path disk_artifact_root;
+  std::filesystem::path archive_members_disk_dir;
+  std::filesystem::path side_stream_artifact_root;
 };
 
 // Normalize input reads into Spring's temporary block files and side streams.
@@ -64,7 +68,8 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
                 compression_params &cp, const bool &fasta_input,
                 ProgressBar *progress = nullptr,
                 const input_detection_summary *expected_summary = nullptr,
-                const std::vector<std::string> *memory_inputs = nullptr)
+                const std::vector<std::string> *memory_inputs = nullptr,
+                const std::filesystem::path &disk_artifact_dir = {})
     -> preprocess_artifact;
 
 auto detect_input_properties(const std::string &infile_1,

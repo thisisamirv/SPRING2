@@ -10,6 +10,8 @@
 #include "bundle_manifest.h"
 #include "common/test_failure_injection.h"
 #include "compression_dispatch.h"
+#include "compression_storage_disk_space.h"
+#include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "grouped_lane_order.h"
 #include "input_preparation.h"
@@ -96,6 +98,310 @@ constexpr float kStageStreamsEnd = 0.95F;
                              path.string() + "': " + file_ec.message());
   }
   return size;
+}
+
+[[nodiscard]] auto saturated_byte_sum(const uint64_t left, const uint64_t right)
+    -> uint64_t {
+  return right > std::numeric_limits<uint64_t>::max() - left
+             ? std::numeric_limits<uint64_t>::max()
+             : left + right;
+}
+
+[[nodiscard]] auto saturated_byte_product(const uint64_t count,
+                                          const uint64_t element_size)
+    -> uint64_t {
+  return count != 0 &&
+                 element_size > std::numeric_limits<uint64_t>::max() / count
+             ? std::numeric_limits<uint64_t>::max()
+             : count * element_size;
+}
+
+[[nodiscard]] auto directory_size_or_throw(const std::filesystem::path &root,
+                                           const char *label) -> uint64_t {
+  std::error_code iterator_ec;
+  std::filesystem::recursive_directory_iterator current(root, iterator_ec);
+  if (iterator_ec) {
+    throw std::runtime_error(std::string("Failed to inspect ") + label + " '" +
+                             root.string() + "': " + iterator_ec.message());
+  }
+
+  uint64_t bytes = 0;
+  const std::filesystem::recursive_directory_iterator end;
+  while (current != end) {
+    std::error_code type_ec;
+    const bool is_regular_file = current->is_regular_file(type_ec);
+    if (type_ec) {
+      throw std::runtime_error(std::string("Failed to inspect ") + label +
+                               " '" + current->path().string() +
+                               "': " + type_ec.message());
+    }
+    if (is_regular_file) {
+      bytes =
+          saturated_byte_sum(bytes, file_size_or_throw(current->path(), label));
+    }
+    current.increment(iterator_ec);
+    if (iterator_ec) {
+      throw std::runtime_error(std::string("Failed to inspect ") + label +
+                               " '" + root.string() +
+                               "': " + iterator_ec.message());
+    }
+  }
+  return bytes;
+}
+
+[[nodiscard]] auto string_or_file_size(const std::string &contents,
+                                       const std::string &path,
+                                       const char *label) -> uint64_t {
+  if (!contents.empty() || path.empty()) {
+    return static_cast<uint64_t>(contents.size());
+  }
+  return file_size_or_throw(path, label);
+}
+
+[[nodiscard]] auto
+measure_preprocess_inputs(const prepared_compression_inputs &prepared_inputs,
+                          const std::vector<std::string> *memory_inputs)
+    -> uint64_t {
+  if (memory_inputs != nullptr) {
+    uint64_t bytes = 0;
+    for (const std::string &input : *memory_inputs) {
+      bytes = saturated_byte_sum(bytes, static_cast<uint64_t>(input.size()));
+    }
+    return bytes;
+  }
+
+  uint64_t bytes = estimate_input_file_size_bytes(prepared_inputs.input_path_1);
+  if (!prepared_inputs.input_path_2.empty()) {
+    bytes = saturated_byte_sum(
+        bytes, estimate_input_file_size_bytes(prepared_inputs.input_path_2));
+  }
+  return bytes;
+}
+
+[[nodiscard]] auto
+measure_reorder_inputs(const reorder_input_artifact &artifact) -> uint64_t {
+  uint64_t bytes = 0;
+  for (std::size_t stream = 0; stream < artifact.clean_read_streams.size();
+       ++stream) {
+    bytes = saturated_byte_sum(
+        bytes, string_or_file_size(artifact.clean_read_streams.at(stream),
+                                   artifact.clean_read_files.at(stream),
+                                   "reordering input"));
+  }
+  bytes = saturated_byte_sum(bytes, string_or_file_size(artifact.n_read_bytes,
+                                                        artifact.n_read_file,
+                                                        "reordering input"));
+  return saturated_byte_sum(bytes,
+                            string_or_file_size(artifact.n_read_order_bytes,
+                                                artifact.n_read_order_file,
+                                                "reordering input"));
+}
+
+[[nodiscard]] auto
+measure_reorder_encoder_inputs(const reorder_encoder_artifact &artifact)
+    -> uint64_t {
+  uint64_t bytes = 0;
+  for (const reorder_encoder_shard &shard : artifact.aligned_shards) {
+    bytes = saturated_byte_sum(bytes, string_or_file_size(shard.read_bytes,
+                                                          shard.read_file,
+                                                          "encoding input"));
+    bytes = saturated_byte_sum(
+        bytes, string_or_file_size(shard.orientation_bytes,
+                                   shard.orientation_file, "encoding input"));
+    bytes = saturated_byte_sum(bytes, string_or_file_size(shard.flag_bytes,
+                                                          shard.flag_file,
+                                                          "encoding input"));
+    bytes = saturated_byte_sum(bytes, string_or_file_size(shard.position_bytes,
+                                                          shard.position_file,
+                                                          "encoding input"));
+    bytes = saturated_byte_sum(bytes, string_or_file_size(shard.order_bytes,
+                                                          shard.order_file,
+                                                          "encoding input"));
+    bytes = saturated_byte_sum(
+        bytes, string_or_file_size(shard.read_length_bytes,
+                                   shard.read_length_file, "encoding input"));
+  }
+  bytes = saturated_byte_sum(bytes,
+                             string_or_file_size(artifact.singleton_read_bytes,
+                                                 artifact.singleton_read_file,
+                                                 "encoding input"));
+  bytes = saturated_byte_sum(bytes,
+                             string_or_file_size(artifact.singleton_order_bytes,
+                                                 artifact.singleton_order_file,
+                                                 "encoding input"));
+  bytes = saturated_byte_sum(bytes, string_or_file_size(artifact.n_read_bytes,
+                                                        artifact.n_read_file,
+                                                        "encoding input"));
+  return saturated_byte_sum(
+      bytes, string_or_file_size(artifact.n_read_order_bytes,
+                                 artifact.n_read_order_file, "encoding input"));
+}
+
+[[nodiscard]] auto measure_post_encode_side_streams(
+    const post_encode_side_stream_artifact &artifact,
+    const std::filesystem::path &artifact_root) -> uint64_t {
+  uint64_t memory_bytes = 0;
+  for (const std::string &stream : artifact.raw_id_streams) {
+    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
+  }
+  for (const std::string &stream : artifact.raw_quality_streams) {
+    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
+  }
+  for (const std::string &stream : artifact.raw_tail_streams) {
+    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
+  }
+  for (const std::string &stream : artifact.compressed_atac_adapter_streams) {
+    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
+  }
+  memory_bytes = saturated_byte_sum(memory_bytes, artifact.raw_cb_seq.size());
+  memory_bytes = saturated_byte_sum(memory_bytes, artifact.raw_cb_qual.size());
+  if (memory_bytes != 0 || artifact_root.empty()) {
+    return memory_bytes;
+  }
+  std::error_code exists_ec;
+  const bool root_exists = std::filesystem::exists(artifact_root, exists_ec);
+  if (exists_ec) {
+    throw std::runtime_error("Failed to inspect quality/id input '" +
+                             artifact_root.string() +
+                             "': " + exists_ec.message());
+  }
+  if (!root_exists) {
+    return 0;
+  }
+  return directory_size_or_throw(artifact_root, "quality/id input");
+}
+
+[[nodiscard]] auto measure_reordered_streams(
+    const reordered_stream_artifact &artifact, const bool streams_on_disk,
+    const std::filesystem::path &artifact_root) -> uint64_t {
+  if (streams_on_disk) {
+    return directory_size_or_throw(artifact_root, "stream-compression input");
+  }
+
+  uint64_t bytes = artifact.orientation_entries.size();
+  bytes = saturated_byte_sum(
+      bytes, saturated_byte_product(artifact.position_entries.size(),
+                                    sizeof(uint64_t)));
+  bytes = saturated_byte_sum(
+      bytes, saturated_byte_product(artifact.read_length_entries.size(),
+                                    sizeof(uint16_t)));
+  bytes = saturated_byte_sum(
+      bytes, saturated_byte_product(artifact.read_order_entries.size(),
+                                    sizeof(uint32_t)));
+  bytes = saturated_byte_sum(bytes, artifact.noise_serialized.size());
+  bytes = saturated_byte_sum(
+      bytes, saturated_byte_product(artifact.noise_positions.size(),
+                                    sizeof(uint16_t)));
+  bytes = saturated_byte_sum(bytes, artifact.unaligned_serialized.size());
+  for (const auto &[name, contents] : artifact.archive_members) {
+    (void)name;
+    bytes = saturated_byte_sum(bytes, contents.size());
+  }
+  return bytes;
+}
+
+[[nodiscard]] auto measure_archive_staging_inputs(
+    const std::unordered_map<std::string, std::string> &archive_members,
+    const std::unordered_map<std::string, std::string> &staged_paths)
+    -> uint64_t {
+  uint64_t bytes = 0;
+  for (const auto &[name, contents] : archive_members) {
+    (void)name;
+    bytes = saturated_byte_sum(bytes, contents.size());
+  }
+  for (const auto &[name, path] : staged_paths) {
+    (void)name;
+    bytes = saturated_byte_sum(
+        bytes, file_size_or_throw(path, "archive-staging input"));
+  }
+  return bytes;
+}
+
+[[nodiscard]] auto stage_input_estimate(const compression_storage_plan &plan,
+                                        const compression_stage stage)
+    -> uint64_t {
+  switch (stage) {
+  case compression_stage::preprocessing:
+    return plan.stage_input_estimates.preprocessing_bytes;
+  case compression_stage::reordering:
+    return plan.stage_input_estimates.reordering_bytes;
+  case compression_stage::encoding:
+    return plan.stage_input_estimates.encoding_bytes;
+  case compression_stage::quality_id:
+    return plan.stage_input_estimates.quality_id_bytes;
+  case compression_stage::stream_compression:
+    return plan.stage_input_estimates.stream_compression_bytes;
+  case compression_stage::archive_staging:
+    return plan.stage_input_estimates.archive_staging_bytes;
+  }
+  return 0;
+}
+
+[[nodiscard]] auto stage_memory_estimate(const compression_storage_plan &plan,
+                                         const compression_stage stage)
+    -> uint64_t {
+  switch (stage) {
+  case compression_stage::preprocessing:
+    return plan.stage_memory_estimates.preprocessing_bytes;
+  case compression_stage::reordering:
+    return plan.stage_memory_estimates.reordering_bytes;
+  case compression_stage::encoding:
+    return plan.stage_memory_estimates.encoding_bytes;
+  case compression_stage::quality_id:
+    return plan.stage_memory_estimates.quality_id_bytes;
+  case compression_stage::stream_compression:
+    return plan.stage_memory_estimates.stream_compression_bytes;
+  case compression_stage::archive_staging:
+    return plan.stage_memory_estimates.archive_staging_bytes;
+  }
+  return 0;
+}
+
+[[nodiscard]] auto stage_name(const compression_stage stage) -> const char * {
+  switch (stage) {
+  case compression_stage::preprocessing:
+    return "preprocessing";
+  case compression_stage::reordering:
+    return "reordering";
+  case compression_stage::encoding:
+    return "encoding";
+  case compression_stage::quality_id:
+    return "quality/id";
+  case compression_stage::stream_compression:
+    return "stream compression";
+  case compression_stage::archive_staging:
+    return "archive staging";
+  }
+  return "unknown";
+}
+
+template <typename Measure, typename DiskCheck>
+auto recheck_stage_if_needed(compression_storage_plan &plan,
+                             const compression_stage stage, Measure &&measure,
+                             const DiskCheck &check_disk_space) -> bool {
+  if (!plan.automatic) {
+    return false;
+  }
+  const uint64_t observed_input_bytes = measure();
+  const bool input_exceeded_estimate =
+      observed_input_bytes > stage_input_estimate(plan, stage);
+  const bool changed =
+      recheck_auto_compression_stage_memory(plan, stage, observed_input_bytes);
+  if (input_exceeded_estimate) {
+    check_disk_space(&stage);
+  }
+  if (changed) {
+    Logger::log_warning(std::string("Automatic route changed stage '") +
+                        stage_name(stage) + "' to disk: observed_input_bytes=" +
+                        std::to_string(observed_input_bytes) +
+                        ", initial_input_estimate_bytes=" +
+                        std::to_string(stage_input_estimate(plan, stage)) +
+                        ", reestimated_memory_bytes=" +
+                        std::to_string(stage_memory_estimate(plan, stage)) +
+                        ", available_memory_bytes=" +
+                        std::to_string(plan.available_memory_bytes));
+  }
+  return changed;
 }
 
 void create_directories_or_throw(const std::filesystem::path &path,
@@ -351,6 +657,31 @@ void spill_post_encode_side_stream_artifact(
   write_archive_member_file(root_dir, "cb_qual.raw", artifact.raw_cb_qual);
 }
 
+auto load_post_encode_side_stream_artifact(const std::string &root_dir)
+    -> post_encode_side_stream_artifact {
+  post_encode_side_stream_artifact artifact;
+  for (int stream_index = 0; stream_index < 2; ++stream_index) {
+    const std::string stream_suffix = std::to_string(stream_index + 1);
+    artifact.raw_quality_streams.at(stream_index) =
+        read_binary_file(resolve_archive_entry_disk_path(
+            root_dir, "quality_" + stream_suffix + ".raw"));
+    artifact.raw_id_streams.at(stream_index) =
+        read_binary_file(resolve_archive_entry_disk_path(
+            root_dir, "id_" + stream_suffix + ".raw"));
+    artifact.raw_tail_streams.at(stream_index) =
+        read_binary_file(resolve_archive_entry_disk_path(
+            root_dir, "tail_" + stream_suffix + ".rawbin"));
+    artifact.compressed_atac_adapter_streams.at(stream_index) =
+        read_binary_file(resolve_archive_entry_disk_path(
+            root_dir, "atac_adapter_" + stream_suffix + ".bsc"));
+  }
+  artifact.raw_cb_seq =
+      read_binary_file(resolve_archive_entry_disk_path(root_dir, "cb_seq.raw"));
+  artifact.raw_cb_qual = read_binary_file(
+      resolve_archive_entry_disk_path(root_dir, "cb_qual.raw"));
+  return artifact;
+}
+
 auto load_reordered_stream_artifact(const std::string &root_dir)
     -> reordered_stream_artifact {
   reordered_stream_artifact artifact;
@@ -407,6 +738,32 @@ auto load_reordered_stream_artifact(const std::string &root_dir)
   }
 
   return artifact;
+}
+
+void spill_reordered_stream_artifact(const reordered_stream_artifact &artifact,
+                                     const std::string &root_dir) {
+  reset_directory(root_dir);
+  write_archive_member_file(root_dir, "meta/unaligned_char_count.txt",
+                            std::to_string(artifact.unaligned_char_count));
+  write_archive_member_file(root_dir, "orientation_entries.bin",
+                            vector_to_bytes(artifact.orientation_entries));
+  write_archive_member_file(root_dir, "position_entries.bin",
+                            vector_to_bytes(artifact.position_entries));
+  write_archive_member_file(root_dir, "read_length_entries.bin",
+                            vector_to_bytes(artifact.read_length_entries));
+  write_archive_member_file(root_dir, "read_order_entries.bin",
+                            vector_to_bytes(artifact.read_order_entries));
+  write_archive_member_file(root_dir, "noise_serialized.bin",
+                            vector_to_bytes(artifact.noise_serialized));
+  write_archive_member_file(root_dir, "noise_positions.bin",
+                            vector_to_bytes(artifact.noise_positions));
+  write_archive_member_file(root_dir, "unaligned_serialized.bin",
+                            vector_to_bytes(artifact.unaligned_serialized));
+  for (const auto &[archive_path, contents] : artifact.archive_members) {
+    write_archive_member_file(
+        (std::filesystem::path(root_dir) / "archive_members").string(),
+        archive_path, contents);
+  }
 }
 
 void configure_disk_backed_mphf(compression_params &cp,
@@ -479,7 +836,8 @@ void configure_disk_backed_mphf(compression_params &cp,
   }
 }
 
-template <typename StageMembers, typename StageFromDir>
+template <typename StageMembers, typename StageFromDir,
+          typename EnsureWorkspace, typename DiskCheck>
 void encode_short_read_members(
     compression_params &cp, preprocess_artifact &preprocess_output,
     std::unordered_map<std::string, std::string> &archive_members,
@@ -488,19 +846,40 @@ void encode_short_read_members(
     const bool preserve_quality,
     const std::filesystem::path &reorder_artifact_dir, const bool preserve_id,
     const std::filesystem::path &encoder_artifact_dir,
-    const bool use_disk_workspace,
+    compression_storage_plan &storage_plan,
     const std::filesystem::path &side_stream_artifact_dir,
-    const uint64_t available_memory_bytes,
     const StageMembers &stage_archive_members,
     const StageFromDir &stage_archive_members_from_dir,
     const std::filesystem::path &grouped_order_output,
-    std::vector<uint32_t> *memory_grouped_order) {
+    std::vector<uint32_t> *memory_grouped_order,
+    const EnsureWorkspace &ensure_disk_workspace,
+    const DiskCheck &check_disk_space) {
   reorder_encoder_artifact reorder_artifact;
   post_encode_side_stream_artifact post_encode_side_streams;
   reordered_stream_artifact reordered_streams_artifact;
   bool reordered_streams_loaded = false;
+  bool reordered_streams_on_disk = false;
+  auto &stage_storage = storage_plan.stages;
+  const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
+  if (recheck_stage_if_needed(
+          storage_plan, compression_stage::reordering,
+          [&]() {
+            return measure_reorder_inputs(preprocess_output.reorder_inputs);
+          },
+          check_disk_space)) {
+    ensure_disk_workspace();
+  }
+  const bool reorder_on_disk =
+      stage_storage.reordering == compression_storage_path::disk_path;
+  bool encoder_on_disk =
+      stage_storage.encoding == compression_storage_path::disk_path;
+  bool quality_id_on_disk =
+      stage_storage.quality_id == compression_storage_path::disk_path;
+  bool stream_compression_on_disk =
+      stage_storage.stream_compression == compression_storage_path::disk_path;
+  bool reorder_artifact_on_disk = false;
   auto ensure_reordered_streams_loaded = [&]() -> void {
-    if (reordered_streams_loaded || !use_disk_workspace) {
+    if (reordered_streams_loaded || !reordered_streams_on_disk) {
       return;
     }
 
@@ -520,6 +899,7 @@ void encode_short_read_members(
       !preserve_order &&
       (preserve_quality || preserve_id || cp.encoding.poly_at_stripped ||
        cp.encoding.cb_prefix_stripped || cp.encoding.atac_adapter_stripped);
+  std::filesystem::path quality_id_artifact_root = side_stream_artifact_dir;
   if (!needs_post_encode_side_streams) {
     SPRING_LOG_DEBUG("Skipping post-encode quality/id reordering stage "
                      "(preserve_order=true or streams stripped). ");
@@ -527,24 +907,35 @@ void encode_short_read_members(
   if (needs_post_encode_side_streams) {
     post_encode_side_streams =
         std::move(preprocess_output.post_encode_side_streams);
-    if (use_disk_workspace) {
+    if (!preprocess_output.side_stream_artifact_root.empty()) {
+      quality_id_artifact_root = preprocess_output.side_stream_artifact_root;
+    } else if (quality_id_on_disk) {
       spill_post_encode_side_stream_artifact(post_encode_side_streams,
                                              side_stream_artifact_dir.string());
       release_post_encode_side_stream_artifact(post_encode_side_streams);
     }
   }
 
-  // disk_path memory reduction: choose between external-MPHF (B) and
-  // thread reduction (C) based on available temp-disk capacity.
-  if (use_disk_workspace) {
-    configure_disk_backed_mphf(cp, standard_work_dir, available_memory_bytes);
-  }
-
-  if (use_disk_workspace) {
+  if (reorder_on_disk) {
     // Chunked reorder will write streams and per-chunk singleton sequences
     // directly to reorder_artifact_dir to avoid accumulating ~29 GB of
     // stream data + ~7 GB/chunk of singleton bytes in RAM.
     cp.encoding.reorder_spill_dir = reorder_artifact_dir.string();
+  }
+
+  if (!preprocess_output.disk_artifact_root.empty() && !reorder_on_disk) {
+    for (std::size_t stream_index = 0; stream_index < 2; ++stream_index) {
+      if (stream_index == 1 && !cp.encoding.paired_end) {
+        continue;
+      }
+      preprocess_output.reorder_inputs.clean_read_streams.at(stream_index) =
+          read_binary_file(preprocess_output.reorder_inputs.clean_read_files.at(
+              stream_index));
+    }
+    preprocess_output.reorder_inputs.n_read_bytes =
+        read_binary_file(preprocess_output.reorder_inputs.n_read_file);
+    preprocess_output.reorder_inputs.n_read_order_bytes =
+        read_binary_file(preprocess_output.reorder_inputs.n_read_order_file);
   }
 
   run_timed_step("Reordering ...", "Reordering", [&]() -> void {
@@ -554,7 +945,7 @@ void encode_short_read_members(
                                      });
     reorder_artifact =
         call_reorder(std::move(preprocess_output.reorder_inputs), cp);
-    if (use_disk_workspace) {
+    if (reorder_on_disk) {
       // reorder_main pre-spills singleton_read_bytes when use_chunked &&
       // reorder_spill_dir is set, so spill_reorder_encoder_artifact (which
       // calls reset_directory and would wipe those files) must be skipped.
@@ -563,15 +954,35 @@ void encode_short_read_members(
                                        reorder_artifact_dir.string());
       }
       release_reorder_encoder_artifact(reorder_artifact);
+      reorder_artifact_on_disk = true;
     }
   });
+
+  if (recheck_stage_if_needed(
+          storage_plan, compression_stage::encoding,
+          [&]() { return measure_reorder_encoder_inputs(reorder_artifact); },
+          check_disk_space)) {
+    ensure_disk_workspace();
+  }
+  encoder_on_disk =
+      stage_storage.encoding == compression_storage_path::disk_path;
+  if (encoder_on_disk) {
+    configure_disk_backed_mphf(cp, standard_work_dir, available_memory_bytes);
+  }
+
+  if (encoder_on_disk && !reorder_artifact_on_disk) {
+    spill_reorder_encoder_artifact(reorder_artifact,
+                                   reorder_artifact_dir.string());
+    release_reorder_encoder_artifact(reorder_artifact);
+    reorder_artifact_on_disk = true;
+  }
 
   run_timed_step("Encoding ...", "Encoding", [&]() -> void {
     progress.set_stage("Encoding", {
                                        .start_pct = kStageReorderEnd,
                                        .end_pct = kStageEncodeEnd,
                                    });
-    if (use_disk_workspace) {
+    if (encoder_on_disk) {
       // stream_from_disk=true: file paths are recorded in the artifact
       // instead of loading raw bytes into RAM, so both readsingletons()
       // and the aligned-shard encoder loop stream directly from disk —
@@ -590,57 +1001,124 @@ void encode_short_read_members(
       release_reorder_encoder_artifact(encoder_input);
       std::error_code cleanup_ec;
       std::filesystem::remove_all(reorder_artifact_dir, cleanup_ec);
-      // encoder_main already wrote all metadata to encoder_artifact_dir;
-      // skip spill_reordered_stream_artifact (it would call
-      // reset_directory and delete the files we just wrote).
       release_reordered_stream_artifact(reordered_streams_artifact);
       reordered_streams_loaded = false;
+      reordered_streams_on_disk = true;
     } else {
-      reordered_streams_artifact = call_encoder(reorder_artifact, cp);
+      if (reorder_artifact_on_disk) {
+        reorder_encoder_artifact encoder_input =
+            load_reorder_encoder_artifact(reorder_artifact_dir.string());
+        reordered_streams_artifact = call_encoder(encoder_input, cp);
+        release_reorder_encoder_artifact(encoder_input);
+      } else {
+        reordered_streams_artifact = call_encoder(reorder_artifact, cp);
+      }
       reordered_streams_loaded = true;
     }
   });
   release_reorder_encoder_artifact(reorder_artifact);
 
+  const bool downstream_requires_disk_artifact =
+      quality_id_on_disk || stream_compression_on_disk;
+  if (!encoder_on_disk && downstream_requires_disk_artifact) {
+    spill_reordered_stream_artifact(reordered_streams_artifact,
+                                    encoder_artifact_dir.string());
+    release_reordered_stream_artifact(reordered_streams_artifact);
+    reordered_streams_loaded = false;
+    reordered_streams_on_disk = true;
+  }
+
   if (memory_grouped_order != nullptr) {
+    ensure_reordered_streams_loaded();
     *memory_grouped_order = make_grouped_shared_order(
         reordered_streams_artifact.read_order_entries, cp.read_info.num_reads);
   } else if (!grouped_order_output.empty()) {
     write_grouped_shared_order(
         reordered_streams_artifact.read_order_entries,
-        use_disk_workspace
+        reordered_streams_on_disk
             ? std::filesystem::path(resolve_archive_entry_disk_path(
                   encoder_artifact_dir.string(), "read_order_entries.bin"))
             : std::filesystem::path(),
         cp.read_info.num_reads, grouped_order_output);
   }
 
+  if (needs_post_encode_side_streams &&
+      recheck_stage_if_needed(
+          storage_plan, compression_stage::quality_id,
+          [&]() {
+            uint64_t bytes = measure_post_encode_side_streams(
+                post_encode_side_streams, quality_id_artifact_root);
+            const uint64_t order_bytes =
+                reordered_streams_on_disk
+                    ? file_size_or_throw(resolve_archive_entry_disk_path(
+                                             encoder_artifact_dir.string(),
+                                             "read_order_entries.bin"),
+                                         "quality/id input")
+                    : saturated_byte_product(
+                          reordered_streams_artifact.read_order_entries.size(),
+                          sizeof(uint32_t));
+            return saturated_byte_sum(bytes, order_bytes);
+          },
+          check_disk_space)) {
+    ensure_disk_workspace();
+    quality_id_on_disk = true;
+    std::error_code root_ec;
+    const bool side_streams_exist =
+        std::filesystem::exists(quality_id_artifact_root, root_ec);
+    if (root_ec) {
+      throw std::runtime_error("Failed to inspect quality/id input '" +
+                               quality_id_artifact_root.string() +
+                               "': " + root_ec.message());
+    }
+    if (!side_streams_exist) {
+      spill_post_encode_side_stream_artifact(post_encode_side_streams,
+                                             side_stream_artifact_dir.string());
+      release_post_encode_side_stream_artifact(post_encode_side_streams);
+      quality_id_artifact_root = side_stream_artifact_dir;
+    }
+    if (!reordered_streams_on_disk) {
+      spill_reordered_stream_artifact(reordered_streams_artifact,
+                                      encoder_artifact_dir.string());
+      release_reordered_stream_artifact(reordered_streams_artifact);
+      reordered_streams_loaded = false;
+      reordered_streams_on_disk = true;
+    }
+  }
+
   if (needs_post_encode_side_streams) {
     run_timed_step(
         "Reordering and compressing quality and/or ids ...",
         "Reordering and compressing quality and/or ids", [&]() -> void {
+          if (stage_storage.preprocessing ==
+                  compression_storage_path::disk_path &&
+              !quality_id_on_disk) {
+            post_encode_side_streams = load_post_encode_side_stream_artifact(
+                quality_id_artifact_root.string());
+          }
+          ensure_reordered_streams_loaded();
           auto quality_id_members =
-              use_disk_workspace
+              quality_id_on_disk
                   ? reorder_compress_quality_id(
-                        side_stream_artifact_dir.string(),
+                        quality_id_artifact_root,
                         resolve_archive_entry_disk_path(
                             encoder_artifact_dir.string(),
                             "read_order_entries.bin"),
-                        cp, side_stream_artifact_dir.string(),
+                        cp, quality_id_artifact_root.string(),
                         available_memory_bytes)
                   : reorder_compress_quality_id(
                         post_encode_side_streams,
                         reordered_streams_artifact.read_order_entries, cp);
-          if (use_disk_workspace) {
+          if (quality_id_on_disk) {
             stage_archive_members(quality_id_members);
           } else {
             merge_archive_members(archive_members,
                                   std::move(quality_id_members));
           }
         });
-    if (use_disk_workspace) {
+    if (stage_storage.preprocessing == compression_storage_path::disk_path ||
+        quality_id_on_disk) {
       std::error_code cleanup_ec;
-      std::filesystem::remove_all(side_stream_artifact_dir, cleanup_ec);
+      std::filesystem::remove_all(quality_id_artifact_root, cleanup_ec);
     }
   }
 
@@ -650,7 +1128,7 @@ void encode_short_read_members(
         [&]() -> void {
           ensure_reordered_streams_loaded();
           pe_encode(reordered_streams_artifact.read_order_entries, cp);
-          if (use_disk_workspace) {
+          if (reordered_streams_on_disk) {
             write_archive_member_file(
                 encoder_artifact_dir.string(), "read_order_entries.bin",
                 vector_to_bytes(reordered_streams_artifact.read_order_entries));
@@ -658,13 +1136,31 @@ void encode_short_read_members(
         });
   }
 
+  if (recheck_stage_if_needed(
+          storage_plan, compression_stage::stream_compression,
+          [&]() {
+            return measure_reordered_streams(reordered_streams_artifact,
+                                             reordered_streams_on_disk,
+                                             encoder_artifact_dir);
+          },
+          check_disk_space)) {
+    ensure_disk_workspace();
+  }
+  stream_compression_on_disk =
+      stage_storage.stream_compression == compression_storage_path::disk_path;
+
   run_timed_step(
       "Reordering and compressing streams ...",
       "Reordering and compressing streams", [&]() -> void {
         progress.set_stage(
             "Compressing streams",
             {.start_pct = kStageEncodeEnd, .end_pct = kStageStreamsEnd});
-        if (use_disk_workspace) {
+        if (stream_compression_on_disk) {
+          if (!reordered_streams_on_disk) {
+            spill_reordered_stream_artifact(reordered_streams_artifact,
+                                            encoder_artifact_dir.string());
+            reordered_streams_on_disk = true;
+          }
           stage_archive_members_from_dir(encoder_artifact_dir /
                                          "archive_members");
           stage_archive_members(reorder_compress_streams(
@@ -686,7 +1182,7 @@ void encode_short_read_members(
       });
 
   release_reordered_streams();
-  if (use_disk_workspace) {
+  if (reordered_streams_on_disk) {
     std::error_code cleanup_ec;
     std::filesystem::remove_all(encoder_artifact_dir, cleanup_ec);
   }
@@ -702,7 +1198,8 @@ void run_standard_preprocess_attempts(
     const bool fasta_input, const bool validate_sample_during_preprocess,
     const bool pairing_only_flag, const int num_thr,
     const string_list &staged_inputs,
-    const std::vector<std::string> *memory_inputs) {
+    const std::vector<std::string> *memory_inputs,
+    const std::filesystem::path &disk_artifact_dir) {
   for (int preprocess_attempt = 0;; ++preprocess_attempt) {
     compression_params attempt_cp = preprocess_seed_cp;
     attempt_cp.encoding.long_flag =
@@ -717,7 +1214,7 @@ void run_standard_preprocess_attempts(
             attempt_cp, fasta_input, &progress,
             validate_sample_during_preprocess ? &preprocess_seed_summary
                                               : nullptr,
-            memory_inputs);
+            memory_inputs, disk_artifact_dir);
       });
       cp = std::move(attempt_cp);
       long_flag = cp.encoding.long_flag;
@@ -1081,6 +1578,16 @@ void stage_archive_members_from_directory(
   }
 }
 
+auto load_staged_archive_members(
+    const std::unordered_map<std::string, std::string> &staged_paths)
+    -> std::unordered_map<std::string, std::string> {
+  std::unordered_map<std::string, std::string> archive_members;
+  for (const auto &[archive_path, disk_path] : staged_paths) {
+    archive_members.insert_or_assign(archive_path, read_binary_file(disk_path));
+  }
+  return archive_members;
+}
+
 void compress_standard(
     const string_list &input_paths, const string_list &output_paths,
     const int num_thr, const bool pairing_only_flag, const bool no_quality_flag,
@@ -1090,11 +1597,8 @@ void compress_standard(
     const std::string &r3_path, std::string_view i1_path,
     const std::string &i2_path, std::string_view assay_type,
     const std::string &cb_source_path, uint32_t cb_len,
-    bool cb_len_was_explicit = false,
+    compression_storage_plan &storage_plan, bool cb_len_was_explicit = false,
     std::string *archive_bytes_output = nullptr,
-    const compression_storage_path storage_path =
-        compression_storage_path::memory_path,
-    const uint64_t available_memory_bytes = 0,
     // When non-empty and assay_type is not "auto", store this confidence
     // instead of "N/A" (used so grouped R3/index inherit auto confidence from
     // the primary rather than looking like an explicit -y selection).
@@ -1106,18 +1610,21 @@ void compress_standard(
     std::vector<uint32_t> *memory_grouped_order = nullptr,
     compression_params *output_params = nullptr) {
   const auto compression_start = clock_type::now();
+  auto &stage_storage = storage_plan.stages;
+  const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
 
   const compression_io_config io_config =
       resolve_compression_io(input_paths, output_paths);
   validate_compression_target(input_paths, io_config.archive_path);
-  const bool use_disk_workspace =
-      storage_path == compression_storage_path::disk_path &&
-      archive_bytes_output == nullptr;
+  bool use_disk_workspace = false;
+  bool disk_workspace_initialized = false;
   const std::filesystem::path standard_work_dir =
       resolve_compression_workspace_dir(io_config.archive_path,
                                         std::string(temp_dir), ".work-tmp");
   const std::filesystem::path reorder_artifact_dir =
       standard_work_dir / "intermediate" / "reorder";
+  const std::filesystem::path preprocess_artifact_dir =
+      standard_work_dir / "intermediate" / "preprocess";
   const std::filesystem::path encoder_artifact_dir =
       standard_work_dir / "intermediate" / "encoder";
   const std::filesystem::path side_stream_artifact_dir =
@@ -1125,6 +1632,23 @@ void compress_standard(
   std::unordered_map<std::string, std::string> staged_archive_member_paths;
   const auto cleanup_standard_work_dir = [&]() noexcept -> void {
     remove_standard_work_dir(use_disk_workspace, standard_work_dir);
+  };
+  const auto ensure_disk_workspace = [&]() -> void {
+    if (disk_workspace_initialized ||
+        !stage_storage.requires_disk_workspace()) {
+      return;
+    }
+    use_disk_workspace = true;
+    cleanup_standard_work_dir();
+    create_directories_or_throw(standard_work_dir,
+                                "disk-backed work directory");
+    disk_workspace_initialized = true;
+    SPRING_LOG_INFO("Using disk-backed work directory: " +
+                    standard_work_dir.string());
+  };
+  const auto check_disk_space = [&](const compression_stage *candidate_stage) {
+    evaluate_compression_disk_space(storage_plan, io_config.archive_path,
+                                    std::string(temp_dir), candidate_stage);
   };
   const auto stage_archive_member = [&](const std::string &archive_path,
                                         const std::string &contents) -> void {
@@ -1142,15 +1666,8 @@ void compress_standard(
     stage_archive_members_from_directory(
         standard_work_dir, staged_archive_member_paths, archive_root_dir);
   };
-  if (use_disk_workspace) {
-    cleanup_standard_work_dir();
-    create_directories_or_throw(standard_work_dir,
-                                "disk-backed work directory");
-    SPRING_LOG_INFO("Using disk-backed work directory: " +
-                    standard_work_dir.string());
-  }
-
   try {
+    ensure_disk_workspace();
     standard_compression_setup setup = configure_standard_compression({
         .io_config = io_config,
         .num_thr = num_thr,
@@ -1206,19 +1723,34 @@ void compress_standard(
         !startup_sample.input_summary.requires_long_mode();
     preprocess_artifact preprocess_output;
 
+    if (recheck_stage_if_needed(
+            storage_plan, compression_stage::preprocessing,
+            [&]() {
+              return measure_preprocess_inputs(prepared_inputs, memory_inputs);
+            },
+            check_disk_space)) {
+      ensure_disk_workspace();
+    }
+
     run_standard_preprocess_attempts(
         cp, long_flag, preprocess_output, prepared_inputs,
         preprocess_seed_summary, preprocess_seed_cp, io_config, progress,
         fasta_input, validate_sample_during_preprocess, pairing_only_flag,
-        num_thr, staged_inputs, memory_inputs);
+        num_thr, staged_inputs, memory_inputs,
+        stage_storage.preprocessing == compression_storage_path::disk_path
+            ? preprocess_artifact_dir
+            : std::filesystem::path());
     cleanup_prepared_compression_inputs(prepared_inputs, pairing_only_flag);
 
     std::unordered_map<std::string, std::string> archive_members;
-    if (use_disk_workspace) {
+    if (stage_storage.preprocessing == compression_storage_path::disk_path) {
       const auto stage_start = clock_type::now();
-      SPRING_LOG_INFO("Staging " +
-                      std::to_string(preprocess_output.archive_members.size()) +
-                      " preprocess archive members to work directory...");
+      SPRING_LOG_INFO(
+          "Staging preprocess archive members to work directory...");
+      if (!preprocess_output.archive_members_disk_dir.empty()) {
+        stage_archive_members_from_dir(
+            preprocess_output.archive_members_disk_dir);
+      }
       stage_archive_members(preprocess_output.archive_members);
       SPRING_LOG_INFO(
           "Staging done. Time: " +
@@ -1234,10 +1766,10 @@ void compress_standard(
       encode_short_read_members(
           cp, preprocess_output, archive_members, io_config, progress,
           preserve_order, standard_work_dir, preserve_quality,
-          reorder_artifact_dir, preserve_id, encoder_artifact_dir,
-          use_disk_workspace, side_stream_artifact_dir, available_memory_bytes,
-          stage_archive_members, stage_archive_members_from_dir,
-          grouped_order_output, memory_grouped_order);
+          reorder_artifact_dir, preserve_id, encoder_artifact_dir, storage_plan,
+          side_stream_artifact_dir, stage_archive_members,
+          stage_archive_members_from_dir, grouped_order_output,
+          memory_grouped_order, ensure_disk_workspace, check_disk_space);
     } else if (memory_grouped_order != nullptr) {
       *memory_grouped_order =
           make_identity_grouped_order(cp.read_info.num_reads);
@@ -1251,14 +1783,31 @@ void compress_standard(
     }
 
     std::vector<tar_archive_source> archive_sources;
-    if (use_disk_workspace) {
-      stage_archive_member("cp.bin", serialize_compression_params(cp));
+    const std::string serialized_params = serialize_compression_params(cp);
+    if (recheck_stage_if_needed(
+            storage_plan, compression_stage::archive_staging,
+            [&]() {
+              return saturated_byte_sum(
+                  measure_archive_staging_inputs(archive_members,
+                                                 staged_archive_member_paths),
+                  serialized_params.size());
+            },
+            check_disk_space)) {
+      ensure_disk_workspace();
+    }
+    if (stage_storage.archive_staging == compression_storage_path::disk_path) {
+      stage_archive_members(archive_members);
+      stage_archive_member("cp.bin", serialized_params);
       print_compressed_stream_sizes_from_disk(staged_archive_member_paths);
       archive_sources =
           build_archive_sources_from_disk(staged_archive_member_paths);
     } else {
-      archive_members.insert_or_assign("cp.bin",
-                                       serialize_compression_params(cp));
+      if (!staged_archive_member_paths.empty()) {
+        auto staged_members =
+            load_staged_archive_members(staged_archive_member_paths);
+        merge_archive_members(archive_members, std::move(staged_members));
+      }
+      archive_members.insert_or_assign("cp.bin", serialized_params);
       print_compressed_stream_sizes(archive_members);
       archive_sources = build_archive_sources(archive_members);
     }
@@ -1324,7 +1873,8 @@ void compress_standard(
 
 struct grouped_secondary_context {
   std::reference_wrapper<const CompressOptions> options;
-  std::reference_wrapper<const compression_storage_plan> storage_plan;
+  std::reference_wrapper<compression_storage_plan> storage_plan;
+  bool memory_route = false;
   std::filesystem::path temp_dir;
   std::reference_wrapper<const std::vector<uint32_t>> memory_order;
   std::string assay;
@@ -1337,9 +1887,8 @@ void compress_grouped_secondary(const grouped_secondary_context &context,
                                 std::string_view group_name,
                                 std::string &archive_bytes) {
   const auto &options = context.options.get();
-  const auto &storage_plan = context.storage_plan.get();
-  const bool memory_route =
-      storage_plan.selected_path == compression_storage_path::memory_path;
+  auto &storage_plan = context.storage_plan.get();
+  const bool memory_route = context.memory_route;
   string_list staged_inputs;
   std::vector<std::string> memory_inputs;
   if (options.strip_order) {
@@ -1363,14 +1912,14 @@ void compress_grouped_secondary(const grouped_secondary_context &context,
     note += " | ";
   }
   note += group_name;
-  compress_standard(
-      inputs, {archive_path.string()}, options.num_threads, false,
-      options.strip_quality, options.strip_ids, options.quality_options,
-      options.compression_level, note, options.verbosity, false, "", "", "",
-      context.assay, "", options.cb_len, options.cb_len_was_explicit,
-      memory_route ? &archive_bytes : nullptr, storage_plan.selected_path,
-      storage_plan.available_memory_bytes, context.confidence, {}, {},
-      staged_inputs, memory_inputs.empty() ? nullptr : &memory_inputs);
+  compress_standard(inputs, {archive_path.string()}, options.num_threads, false,
+                    options.strip_quality, options.strip_ids,
+                    options.quality_options, options.compression_level, note,
+                    options.verbosity, false, "", "", "", context.assay, "",
+                    options.cb_len, storage_plan, options.cb_len_was_explicit,
+                    memory_route ? &archive_bytes : nullptr, context.confidence,
+                    {}, {}, staged_inputs,
+                    memory_inputs.empty() ? nullptr : &memory_inputs);
   for (const auto &path : staged_inputs) {
     std::filesystem::remove(path);
   }
@@ -1403,7 +1952,7 @@ void validate_grouped_compression_inputs(const CompressOptions &options) {
 }
 
 void compress_grouped_bundle(const CompressOptions &options,
-                             const compression_storage_plan &storage_plan,
+                             compression_storage_plan &storage_plan,
                              ProgressBar &progress, const bool has_r3,
                              const bool has_i1, const bool has_i2) {
   validate_grouped_compression_inputs(options);
@@ -1439,6 +1988,14 @@ void compress_grouped_bundle(const CompressOptions &options,
   const std::filesystem::path grouped_temp_dir =
       resolve_compression_workspace_dir(output_archive_fs_path,
                                         options.temp_dir, ".grouped-tmp");
+  std::error_code grouped_temp_exists_ec;
+  const bool grouped_temp_preexisted =
+      std::filesystem::exists(grouped_temp_dir, grouped_temp_exists_ec);
+  if (grouped_temp_exists_ec) {
+    throw std::runtime_error("Failed to inspect grouped temp directory '" +
+                             grouped_temp_dir.string() +
+                             "': " + grouped_temp_exists_ec.message());
+  }
   const bool memory_route =
       storage_plan.selected_path == compression_storage_path::memory_path;
   if (!memory_route) {
@@ -1462,7 +2019,7 @@ void compress_grouped_bundle(const CompressOptions &options,
   compression_params primary_params{};
 
   auto const cleanup_grouped_temp = [&]() noexcept -> void {
-    if (memory_route) {
+    if (memory_route && grouped_temp_preexisted) {
       return;
     }
     try {
@@ -1488,11 +2045,9 @@ void compress_grouped_bundle(const CompressOptions &options,
         options.quality_options, options.compression_level, options.note,
         options.verbosity, false, options.r3_path, options.i1_path,
         options.i2_path, options.assay, options.i1_path, options.cb_len,
-        options.cb_len_was_explicit,
-        memory_route ? &read_archive_bytes : nullptr,
-        storage_plan.selected_path, storage_plan.available_memory_bytes, {}, {},
-        shared_order, {}, nullptr,
-        memory_route && options.strip_order ? &memory_order : nullptr,
+        storage_plan, options.cb_len_was_explicit,
+        memory_route ? &read_archive_bytes : nullptr, {}, {}, shared_order, {},
+        nullptr, memory_route && options.strip_order ? &memory_order : nullptr,
         &primary_params);
 
     // Keep R3/index assay labels consistent with the primary. After -y auto,
@@ -1511,7 +2066,8 @@ void compress_grouped_bundle(const CompressOptions &options,
 
     const grouped_secondary_context secondary_context{
         .options = std::cref(options),
-        .storage_plan = std::cref(storage_plan),
+        .storage_plan = std::ref(storage_plan),
+        .memory_route = memory_route,
         .temp_dir = grouped_temp_dir,
         .memory_order = std::cref(memory_order),
         .assay = grouped_assay,
@@ -1616,6 +2172,36 @@ void compress_grouped_bundle(const CompressOptions &options,
 
 } // namespace
 
+void compress_standard_with_storage_plan(
+    const CompressOptions &options,
+    const compression_storage_plan &storage_plan) {
+  compression_storage_plan runtime_storage_plan = storage_plan;
+  Logger::set_level(options.verbosity);
+  if (options.num_threads <= 0) {
+    throw std::runtime_error("Number of compression threads must be positive.");
+  }
+  if (options.compression_level < 1 || options.compression_level > 9) {
+    throw std::runtime_error(
+        "Compression level must be between 1 and 9 (inclusive).");
+  }
+
+  const ScopedParallelThreadBudget parallel_budget(options.num_threads);
+  const compression_io_config io_config =
+      resolve_compression_io(options.input_paths, options.output_paths);
+  initialize_compression_disk_space_estimates(runtime_storage_plan,
+                                              options.input_paths, nullptr);
+  evaluate_compression_disk_space(runtime_storage_plan, io_config.archive_path,
+                                  options.temp_dir);
+  compress_standard(
+      options.input_paths, options.output_paths, options.num_threads,
+      options.strip_order, options.strip_quality, options.strip_ids,
+      options.quality_options, options.compression_level, options.note,
+      options.verbosity, options.audit, options.r3_path, options.i1_path,
+      options.i2_path, options.assay, options.cb_source_path, options.cb_len,
+      runtime_storage_plan, options.cb_len_was_explicit, nullptr, {},
+      options.temp_dir);
+}
+
 void compress(const CompressOptions &options) {
   Logger::set_level(options.verbosity);
   throw_if_interrupted();
@@ -1654,9 +2240,19 @@ void compress(const CompressOptions &options) {
   if (has_i2) {
     grouped_inputs.secondary_paths.push_back(options.i2_path);
   }
-  const compression_storage_plan storage_plan = build_compression_storage_plan(
+  compression_storage_plan storage_plan = build_compression_storage_plan(
       options.input_paths, options.memory_cap_gb, options.compression_route,
       grouped_bundle ? &grouped_inputs : nullptr);
+  if (grouped_bundle) {
+    const std::string output_archive_path =
+        options.output_paths.empty()
+            ? default_archive_name_from_input(options.input_paths.at(0))
+            : options.output_paths.at(0);
+    initialize_compression_disk_space_estimates(
+        storage_plan, options.input_paths, &grouped_inputs);
+    evaluate_compression_disk_space(storage_plan, output_archive_path,
+                                    options.temp_dir);
+  }
   if (storage_plan.selected_path == compression_storage_path::disk_path) {
     if (options.compression_route == CompressionStorageRoute::disk) {
       std::cout << "Disk-backed compression path selected "
@@ -1683,26 +2279,76 @@ void compress(const CompressOptions &options) {
       ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
       ", audit=" + std::string(options.audit ? "true" : "false"));
 
-  SPRING_LOG_INFO(
-      "Compression storage path: " +
-      std::string(storage_plan.selected_path ==
-                          compression_storage_path::memory_path
-                      ? "memory_path"
-                      : "disk_path") +
-      " (estimated_input_bytes=" +
-      format_uint_with_commas(storage_plan.estimated_input_bytes) +
-      ", estimated_peak_intermediate_bytes=" +
-      format_uint_with_commas(storage_plan.estimated_peak_intermediate_bytes) +
-      ", estimated_grouped_memory_bytes=" +
-      format_uint_with_commas(storage_plan.estimated_grouped_memory_bytes) +
-      ", estimated_grouped_disk_bytes=" +
-      format_uint_with_commas(storage_plan.estimated_grouped_disk_bytes) +
-      ", safety_margin_bytes=" +
-      format_uint_with_commas(storage_plan.safety_margin_bytes) +
-      ", required_peak_memory_bytes=" +
-      format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
-      ", available_memory_bytes=" +
-      format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
+  const std::string selected_path_name =
+      storage_plan.selected_path == compression_storage_path::memory_path
+          ? "memory_path"
+          : "disk_path";
+  if (options.compression_route == CompressionStorageRoute::automatic) {
+    SPRING_LOG_INFO(
+        "Compression storage path: " + selected_path_name +
+        " (estimated_input_bytes=" +
+        format_uint_with_commas(storage_plan.estimated_input_bytes) +
+        ", estimated_archive_size_bytes=" +
+        format_uint_with_commas(storage_plan.estimated_archive_size_bytes) +
+        ", estimated_peak_intermediate_bytes=" +
+        format_uint_with_commas(
+            storage_plan.estimated_peak_intermediate_bytes) +
+        ", estimated_grouped_memory_bytes=" +
+        format_uint_with_commas(storage_plan.estimated_grouped_memory_bytes) +
+        ", estimated_grouped_disk_bytes=" +
+        format_uint_with_commas(storage_plan.estimated_grouped_disk_bytes) +
+        ", safety_margin_bytes=" +
+        format_uint_with_commas(storage_plan.safety_margin_bytes) +
+        ", required_peak_memory_bytes=" +
+        format_uint_with_commas(storage_plan.required_peak_memory_bytes) +
+        ", available_memory_bytes=" +
+        format_uint_with_commas(storage_plan.available_memory_bytes) + ")");
+
+    const auto stage_storage_name = [](const compression_storage_path path) {
+      return path == compression_storage_path::memory_path ? "memory" : "disk";
+    };
+    const auto stage_estimate_text = [&](const compression_storage_path path,
+                                         const uint64_t input_bytes,
+                                         const uint64_t memory_bytes) {
+      return std::string(stage_storage_name(path)) +
+             "(input=" + format_uint_with_commas(input_bytes) +
+             ",required=" + format_uint_with_commas(memory_bytes) + ")";
+    };
+    const compression_stage_input_estimates &inputs =
+        storage_plan.stage_input_estimates;
+    const compression_stage_memory_estimates &estimates =
+        storage_plan.stage_memory_estimates;
+    SPRING_LOG_INFO(
+        "Automatic per-stage storage plan (estimated input/required bytes; "
+        "available_memory_bytes=" +
+        format_uint_with_commas(storage_plan.available_memory_bytes) +
+        "): preprocessing=" +
+        stage_estimate_text(storage_plan.stages.preprocessing,
+                            inputs.preprocessing_bytes,
+                            estimates.preprocessing_bytes) +
+        ", reordering=" +
+        stage_estimate_text(storage_plan.stages.reordering,
+                            inputs.reordering_bytes,
+                            estimates.reordering_bytes) +
+        ", encoding=" +
+        stage_estimate_text(storage_plan.stages.encoding, inputs.encoding_bytes,
+                            estimates.encoding_bytes) +
+        ", quality_id=" +
+        stage_estimate_text(storage_plan.stages.quality_id,
+                            inputs.quality_id_bytes,
+                            estimates.quality_id_bytes) +
+        ", stream_compression=" +
+        stage_estimate_text(storage_plan.stages.stream_compression,
+                            inputs.stream_compression_bytes,
+                            estimates.stream_compression_bytes) +
+        ", archive_staging=" +
+        stage_estimate_text(storage_plan.stages.archive_staging,
+                            inputs.archive_staging_bytes,
+                            estimates.archive_staging_bytes));
+  } else {
+    SPRING_LOG_INFO("Compression storage path: " + selected_path_name +
+                    " (explicit route; auto estimator bypassed)");
+  }
 
   if (grouped_bundle) {
     compress_grouped_bundle(options, storage_plan, progress, has_r3, has_i1,
@@ -1710,14 +2356,7 @@ void compress(const CompressOptions &options) {
     return;
   }
 
-  compress_standard(
-      options.input_paths, options.output_paths, options.num_threads,
-      options.strip_order, options.strip_quality, options.strip_ids,
-      options.quality_options, options.compression_level, options.note,
-      options.verbosity, options.audit, options.r3_path, options.i1_path,
-      options.i2_path, options.assay, options.cb_source_path, options.cb_len,
-      options.cb_len_was_explicit, nullptr, storage_plan.selected_path,
-      storage_plan.available_memory_bytes, {}, options.temp_dir);
+  compress_standard_with_storage_plan(options, storage_plan);
 }
 
 } // namespace spring

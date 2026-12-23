@@ -4,6 +4,7 @@
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "params.h"
@@ -47,41 +48,6 @@ constexpr size_t kLegacyPairedIdCodeOffset = 44;
 constexpr size_t kLegacyPairedIdMatchOffset = 45;
 constexpr size_t kLegacyReadsPerBlockLongOffset = 52;
 constexpr unsigned kMaxQualityScore = 94;
-
-constexpr uint64_t kPeakIntermediateMultiplier = 4;
-constexpr uint64_t kSafetyMarginDivisor = 2;
-constexpr uint64_t kMinimumSafetyMarginBytes = 512ULL * 1024ULL * 1024ULL;
-
-auto saturating_add(const uint64_t left, const uint64_t right) -> uint64_t {
-  if (left > std::numeric_limits<uint64_t>::max() - right) {
-    return std::numeric_limits<uint64_t>::max();
-  }
-  return left + right;
-}
-
-auto saturating_multiply(const uint64_t value, const uint64_t multiplier)
-    -> uint64_t {
-  if (value == 0 || multiplier == 0) {
-    return 0;
-  }
-  if (value > std::numeric_limits<uint64_t>::max() / multiplier) {
-    return std::numeric_limits<uint64_t>::max();
-  }
-  return value * multiplier;
-}
-
-auto estimate_peak_intermediate_memory_bytes(
-    const uint64_t estimated_input_bytes) -> uint64_t {
-  return saturating_multiply(estimated_input_bytes,
-                             kPeakIntermediateMultiplier);
-}
-
-auto estimate_memory_path_safety_margin_bytes(
-    const uint64_t estimated_peak_intermediate_bytes) -> uint64_t {
-  const uint64_t peak_based_margin =
-      estimated_peak_intermediate_bytes / kSafetyMarginDivisor;
-  return std::max(kMinimumSafetyMarginBytes, peak_based_margin);
-}
 
 auto parse_archive_semantic_version(const std::string &version_text)
     -> archive_semantic_version {
@@ -513,19 +479,28 @@ void verify_read3_alias_binding(const bundle_manifest &manifest,
   }
 }
 
+auto make_uniform_compression_stage_storage_plan(
+    const compression_storage_path path) -> compression_stage_storage_plan {
+  return {
+      .preprocessing = path,
+      .reordering = path,
+      .encoding = path,
+      .quality_id = path,
+      .stream_compression = path,
+      .archive_staging = path,
+  };
+}
+
 auto resolve_compression_memory_budget_bytes(const double memory_cap_gb)
     -> uint64_t {
   if (memory_cap_gb > 0.0) {
     const double bytes = memory_cap_gb * 1024.0 * 1024.0 * 1024.0;
-    // 2^64 is the first double above the uint64_t range; saturate instead of
-    // converting an out-of-range value (undefined behaviour).
     constexpr double kUint64Limit = 18446744073709551616.0;
     if (!(bytes < kUint64Limit)) {
       return std::numeric_limits<uint64_t>::max();
     }
     return bytes > 0.0 ? static_cast<uint64_t>(bytes) : 0;
   }
-
   return detect_available_memory_bytes();
 }
 
@@ -533,63 +508,17 @@ auto build_compression_storage_plan_from_resources(
     const compression_storage_resources &resources,
     const CompressionStorageRoute compression_route)
     -> compression_storage_plan {
+  if (compression_route == CompressionStorageRoute::automatic) {
+    return estimate_auto_compression_storage_plan_from_resources(resources);
+  }
+
   compression_storage_plan plan;
   plan.estimated_input_bytes = resources.estimated_input_bytes;
-  plan.estimated_peak_intermediate_bytes =
-      estimate_peak_intermediate_memory_bytes(plan.estimated_input_bytes);
-  if (resources.grouped) {
-    // Member tar archives remain in memory until the bundle is written.
-    plan.estimated_grouped_memory_bytes =
-        saturating_multiply(plan.estimated_input_bytes, 2);
-    plan.estimated_grouped_disk_bytes = plan.estimated_input_bytes;
-    if (resources.shared_order) {
-      // Reordering holds secondary bytes and stream copies plus an R1
-      // permutation and one lane's offsets. Two paired FASTA records require
-      // at least four bytes per spot, apart from a possible final newline.
-      const uint64_t max_spots =
-          saturating_add(resources.grouped_primary_bytes / 4, 1);
-      plan.estimated_grouped_memory_bytes = saturating_add(
-          plan.estimated_grouped_memory_bytes,
-          saturating_add(
-              saturating_multiply(resources.grouped_secondary_bytes, 3),
-              saturating_multiply(max_spots, 12)));
-      // The disk route keeps member archives, staged secondary records, a
-      // spool, offsets, and the shared permutation in its grouped workspace.
-      plan.estimated_grouped_disk_bytes = saturating_add(
-          plan.estimated_grouped_disk_bytes,
-          saturating_add(
-              saturating_multiply(resources.grouped_secondary_bytes, 2),
-              saturating_multiply(max_spots, 20)));
-    }
-  }
-  plan.safety_margin_bytes = estimate_memory_path_safety_margin_bytes(
-      saturating_add(plan.estimated_peak_intermediate_bytes,
-                     plan.estimated_grouped_memory_bytes));
-  plan.required_peak_memory_bytes =
-      saturating_add(saturating_add(plan.estimated_input_bytes,
-                                    plan.estimated_peak_intermediate_bytes),
-                     saturating_add(plan.estimated_grouped_memory_bytes,
-                                    plan.safety_margin_bytes));
   plan.available_memory_bytes = resources.available_memory_bytes;
-
-  if (compression_route == CompressionStorageRoute::memory) {
-    plan.selected_path = compression_storage_path::memory_path;
-    return plan;
-  }
-  if (compression_route == CompressionStorageRoute::disk) {
-    plan.selected_path = compression_storage_path::disk_path;
-    return plan;
-  }
-
-  if (plan.available_memory_bytes == 0) {
-    plan.selected_path = compression_storage_path::disk_path;
-    return plan;
-  }
-
-  plan.selected_path =
-      plan.required_peak_memory_bytes <= plan.available_memory_bytes
-          ? compression_storage_path::memory_path
-          : compression_storage_path::disk_path;
+  plan.selected_path = compression_route == CompressionStorageRoute::memory
+                           ? compression_storage_path::memory_path
+                           : compression_storage_path::disk_path;
+  plan.stages = make_uniform_compression_stage_storage_plan(plan.selected_path);
   return plan;
 }
 
@@ -597,26 +526,20 @@ auto build_compression_storage_plan(
     const string_list &input_paths, const double memory_cap_gb,
     const CompressionStorageRoute compression_route,
     const grouped_compression_inputs *grouped) -> compression_storage_plan {
-  const uint64_t primary_input_bytes =
-      estimate_total_input_size_bytes(input_paths);
-  const uint64_t secondary_input_bytes =
-      grouped == nullptr
-          ? 0
-          : estimate_total_input_size_bytes(grouped->secondary_paths);
-  const uint64_t estimated_input_bytes =
-      saturating_add(primary_input_bytes, secondary_input_bytes);
   const uint64_t available_memory_bytes =
       resolve_compression_memory_budget_bytes(memory_cap_gb);
-  return build_compression_storage_plan_from_resources(
-      {
-          .estimated_input_bytes = estimated_input_bytes,
-          .available_memory_bytes = available_memory_bytes,
-          .grouped_primary_bytes = primary_input_bytes,
-          .grouped_secondary_bytes = secondary_input_bytes,
-          .grouped = grouped != nullptr,
-          .shared_order = grouped != nullptr && grouped->shared_order,
-      },
-      compression_route);
+  if (compression_route == CompressionStorageRoute::automatic) {
+    return estimate_auto_compression_storage_plan(
+        input_paths, available_memory_bytes, grouped);
+  }
+
+  compression_storage_plan plan;
+  plan.available_memory_bytes = available_memory_bytes;
+  plan.selected_path = compression_route == CompressionStorageRoute::memory
+                           ? compression_storage_path::memory_path
+                           : compression_storage_path::disk_path;
+  plan.stages = make_uniform_compression_stage_storage_plan(plan.selected_path);
+  return plan;
 }
 
 auto resolve_compression_workspace_dir(

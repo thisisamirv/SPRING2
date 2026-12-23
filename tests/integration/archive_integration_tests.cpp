@@ -772,6 +772,13 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
                           " -t 2 -y dna --strip " + strip +
                           " --compression-route " + route + memory_options +
                           " -v info > " + q(log) + " 2>&1") == 0);
+    if (std::string(route) == "auto") {
+      CHECK(read_file_binary(log).find("Automatic per-stage storage plan") !=
+            std::string::npos);
+    } else {
+      CHECK(read_file_binary(log).find("Automatic per-stage storage plan") ==
+            std::string::npos);
+    }
     if (chunked) {
       CHECK(read_file_binary(log).find("chunks of up to 500 reads") !=
             std::string::npos);

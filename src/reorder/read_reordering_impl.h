@@ -1962,6 +1962,8 @@ auto reorder_main(reorder_input_artifact input_artifact,
   // ~29 GB (streams) + ~7 GB/chunk (singleton_read_bytes) in RAM.
   const std::string &spill_dir = cp.encoding.reorder_spill_dir;
   const bool use_spill = use_chunked && !spill_dir.empty();
+  const bool input_streams_on_disk =
+      !input_artifact.clean_read_files.at(0).empty();
 
   // Helpers for writing output files in spill mode (same layout as
   // spill_reorder_encoder_artifact so load_reorder_encoder_artifact can read
@@ -1999,6 +2001,52 @@ auto reorder_main(reorder_input_artifact input_artifact,
     }
   };
 
+  auto spill_copy_file = [&spill_dir](const std::string &name,
+                                      const std::string &source_path) {
+    const std::filesystem::path destination =
+        std::filesystem::path(spill_dir) / name;
+    std::filesystem::create_directories(destination.parent_path());
+    std::ifstream input(source_path, spring::binary_open_mode());
+    if (!input.is_open()) {
+      throw std::runtime_error("Cannot open preprocessing stream: " +
+                               source_path);
+    }
+    std::ofstream output(destination, spring::binary_open_mode());
+    if (!output.is_open()) {
+      throw std::runtime_error("Cannot write spill file: " +
+                               destination.string());
+    }
+    std::array<char, 1U << 16U> buffer{};
+    while (input) {
+      input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      const std::streamsize count = input.gcount();
+      if (count > 0) {
+        output.write(buffer.data(), count);
+        if (!output) {
+          throw std::runtime_error("Failed writing spill file: " +
+                                   destination.string());
+        }
+      }
+    }
+    if (input.bad()) {
+      throw std::runtime_error("Failed reading preprocessing stream: " +
+                               source_path);
+    }
+  };
+
+  auto read_file_contents = [](const std::string &path) -> std::string {
+    std::ifstream input(path, spring::binary_open_mode());
+    if (!input.is_open()) {
+      throw std::runtime_error("Cannot open preprocessing stream: " + path);
+    }
+    std::ostringstream contents(std::ios::binary);
+    contents << input.rdbuf();
+    if (input.bad()) {
+      throw std::runtime_error("Failed reading preprocessing stream: " + path);
+    }
+    return contents.str();
+  };
+
   struct stream_closer {
     void operator()(std::FILE *stream) const noexcept {
       // unique_ptr owns the FILE and invokes this C-API deleter.
@@ -2009,13 +2057,14 @@ auto reorder_main(reorder_input_artifact input_artifact,
   };
   std::unique_ptr<std::FILE, stream_closer> stream_file0;
   std::unique_ptr<std::FILE, stream_closer> stream_file1;
+  bool created_chunk_streams = false;
 
   if (use_spill) {
     namespace fs = std::filesystem;
     fs::create_directories(spill_dir);
     const std::string s0 = spill_dir + "/chunk_stream_0.bin";
     const std::string s1 = spill_dir + "/chunk_stream_1.bin";
-    {
+    if (!input_streams_on_disk) {
       auto write_stream = [](const std::string &path, const std::string &data) {
         std::ofstream file(path, spring::binary_open_mode());
         if (!file) {
@@ -2039,15 +2088,31 @@ auto reorder_main(reorder_input_artifact input_artifact,
       SPRING_LOG_INFO("Spilled read stream 1 (" +
                       std::to_string(fs::file_size(s1) >> 20U) +
                       " MiB) to disk; freed from RAM");
+      created_chunk_streams = true;
     }
-    stream_file0.reset(std::fopen(s0.c_str(), "rb"));
-    stream_file1.reset(std::fopen(s1.c_str(), "rb"));
+    stream_file0.reset(std::fopen(
+        input_streams_on_disk ? input_artifact.clean_read_files.at(0).c_str()
+                              : s0.c_str(),
+        "rb"));
+    stream_file1.reset(std::fopen(
+        input_streams_on_disk ? input_artifact.clean_read_files.at(1).c_str()
+                              : s1.c_str(),
+        "rb"));
     if (!stream_file0 || !stream_file1) {
       throw std::runtime_error(
           "Failed to open spilled stream files for reading.");
     }
     // Truncate so append mode starts fresh on re-runs.
     spill_write("singleton_read_bytes.bin", "");
+  } else if (input_streams_on_disk) {
+    stream_file0.reset(
+        std::fopen(input_artifact.clean_read_files.at(0).c_str(), "rb"));
+    stream_file1.reset(
+        std::fopen(input_artifact.clean_read_files.at(1).c_str(), "rb"));
+    if (!stream_file0 || !stream_file1) {
+      throw std::runtime_error(
+          "Failed to open preprocessing streams for reading.");
+    }
   }
 
   reorder_encoder_artifact artifact;
@@ -2094,7 +2159,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     std::vector<std::bitset<bitset_size>> chunk_read(reorder_state.numreads);
     std::vector<uint16_t> chunk_read_lengths(reorder_state.numreads);
 
-    if (use_spill) {
+    if (stream_file0 != nullptr) {
       readDnaFileChunkFromFile<bitset_size>(
           chunk_read.data(), chunk_read_lengths.data(), stream_file0.get(),
           stream_file1.get(), reorder_state);
@@ -2233,12 +2298,14 @@ auto reorder_main(reorder_input_artifact input_artifact,
   if (use_spill) {
     stream_file0.reset();
     stream_file1.reset();
-    // Remove the temp stream files now that all chunks are read.
-    std::error_code ec;
-    std::filesystem::remove(
-        std::filesystem::path(spill_dir) / "chunk_stream_0.bin", ec);
-    std::filesystem::remove(
-        std::filesystem::path(spill_dir) / "chunk_stream_1.bin", ec);
+    if (created_chunk_streams) {
+      // Remove the temporary copies now that all chunks are read.
+      std::error_code ec;
+      std::filesystem::remove(
+          std::filesystem::path(spill_dir) / "chunk_stream_0.bin", ec);
+      std::filesystem::remove(
+          std::filesystem::path(spill_dir) / "chunk_stream_1.bin", ec);
+    }
 
     // Write all remaining in-memory buffers to their spill files.
     // This completes the same layout that spill_reorder_encoder_artifact
@@ -2248,11 +2315,18 @@ auto reorder_main(reorder_input_artifact input_artifact,
     spill_write("meta/singleton_count.txt",
                 std::to_string(artifact.singleton_count));
 
-    artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
-    artifact.n_read_order_bytes = std::move(input_artifact.n_read_order_bytes);
     spill_write("singleton_order_bytes.bin", artifact.singleton_order_bytes);
-    spill_write("n_read_bytes.bin", artifact.n_read_bytes);
-    spill_write("n_read_order_bytes.bin", artifact.n_read_order_bytes);
+    if (!input_artifact.n_read_file.empty()) {
+      spill_copy_file("n_read_bytes.bin", input_artifact.n_read_file);
+      spill_copy_file("n_read_order_bytes.bin",
+                      input_artifact.n_read_order_file);
+    } else {
+      artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
+      artifact.n_read_order_bytes =
+          std::move(input_artifact.n_read_order_bytes);
+      spill_write("n_read_bytes.bin", artifact.n_read_bytes);
+      spill_write("n_read_order_bytes.bin", artifact.n_read_order_bytes);
+    }
 
     for (int tid = 0; tid < reorder_state.num_thr; ++tid) {
       const std::string prefix = "aligned_shards/" + std::to_string(tid) + "/";
@@ -2278,8 +2352,14 @@ auto reorder_main(reorder_input_artifact input_artifact,
     std::string().swap(input_artifact.clean_read_streams.at(1));
   }
 
-  artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
-  artifact.n_read_order_bytes = std::move(input_artifact.n_read_order_bytes);
+  if (!input_artifact.n_read_file.empty()) {
+    artifact.n_read_bytes = read_file_contents(input_artifact.n_read_file);
+    artifact.n_read_order_bytes =
+        read_file_contents(input_artifact.n_read_order_file);
+  } else {
+    artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
+    artifact.n_read_order_bytes = std::move(input_artifact.n_read_order_bytes);
+  }
   SPRING_LOG_INFO("Done!");
   return artifact;
 }

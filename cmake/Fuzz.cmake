@@ -74,6 +74,8 @@ add_library(
     ${source_dir}/decompress/archive_record_reconstruction.cpp
     ${source_dir}/decompress/archive_stream_reader.cpp
     ${source_dir}/decompress/decompress_archive_io.cpp
+    ${source_dir}/workflow/compression_storage_estimator.cpp
+    ${source_dir}/workflow/compression_storage_disk_space.cpp
     ${source_dir}/workflow/workflow_shared.cpp
 )
 target_include_directories(

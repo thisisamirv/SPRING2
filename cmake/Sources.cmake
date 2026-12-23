@@ -64,6 +64,8 @@ set(core_source_files
     ${source_dir}/workflow/archive_preview.cpp
     ${source_dir}/workflow/archive_audit_report.cpp
     ${source_dir}/workflow/compression_dispatch.cpp
+    ${source_dir}/workflow/compression_storage_estimator.cpp
+    ${source_dir}/workflow/compression_storage_disk_space.cpp
     ${source_dir}/workflow/compression_workflow.cpp
     ${source_dir}/workflow/decompression_workflow.cpp
     ${source_dir}/workflow/grouped_lane_order.cpp

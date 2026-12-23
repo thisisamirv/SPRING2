@@ -9,6 +9,7 @@
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include "workflow/workflow_api.h"
+#include "workflow/workflow_internal.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -200,6 +201,95 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
             "Disk-backed compression path selected based on estimated peak "
             "working memory and available memory.") != std::string::npos);
   CHECK_FALSE(fs::exists(disk_archive + ".work-tmp"));
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Each compression stage can independently use disk-backed storage") {
+  const std::string test_dir = "independent_stage_storage_test_tmp";
+  const std::string input = sample_asset_path("fixture_4.fastq");
+  REQUIRE(fs::exists(input));
+  fs::create_directories(test_dir);
+
+  spring::CompressOptions options;
+  options.input_paths = {input};
+  options.output_paths = {test_dir + "/memory.sp"};
+  options.num_threads = 1;
+  options.strip_order = true;
+  options.verbosity = spring::log_level::quiet;
+  options.assay = "dna";
+  options.temp_dir = test_dir;
+  spring::compression_storage_plan plan =
+      spring::build_compression_storage_plan(
+          options.input_paths, 1024.0, spring::CompressionStorageRoute::memory);
+  plan.stages = spring::make_uniform_compression_stage_storage_plan(
+      spring::compression_storage_path::memory_path);
+
+  spring::compress_standard_with_storage_plan(options, plan);
+  const std::string baseline_output = test_dir + "/memory.fastq";
+  spring::decompress({options.output_paths.at(0)}, {baseline_output}, 1,
+                     spring::log_level::quiet);
+  const std::string baseline_bytes = read_file_binary(baseline_output);
+
+  struct stage_route_case {
+    const char *name;
+    spring::compression_storage_path spring::compression_stage_storage_plan::*
+        stage;
+  };
+  const std::array<stage_route_case, 6> cases = {{
+      {"preprocessing", &spring::compression_stage_storage_plan::preprocessing},
+      {"reordering", &spring::compression_stage_storage_plan::reordering},
+      {"encoding", &spring::compression_stage_storage_plan::encoding},
+      {"quality-id", &spring::compression_stage_storage_plan::quality_id},
+      {"stream-compression",
+       &spring::compression_stage_storage_plan::stream_compression},
+      {"archive-staging",
+       &spring::compression_stage_storage_plan::archive_staging},
+  }};
+
+  for (const stage_route_case &route_case : cases) {
+    const std::string case_name = route_case.name;
+    options.output_paths = {test_dir + "/" + case_name + ".sp"};
+    auto stage_plan = plan;
+    stage_plan.stages.*(route_case.stage) =
+        spring::compression_storage_path::disk_path;
+    CHECK(stage_plan.stages.requires_disk_workspace());
+
+    spring::compress_standard_with_storage_plan(options, stage_plan);
+    const std::string output_path = test_dir + "/" + case_name + ".fastq";
+    spring::decompress({options.output_paths.at(0)}, {output_path}, 1,
+                       spring::log_level::quiet);
+    check_bytes_equal(read_file_binary(output_path), baseline_bytes,
+                      (case_name + " disk-backed output").c_str());
+    CHECK_FALSE(fs::exists(options.output_paths.at(0) + ".work-tmp"));
+  }
+
+  spring::CompressOptions ordered_options = options;
+  ordered_options.strip_order = false;
+  ordered_options.output_paths = {test_dir + "/ordered_memory.sp"};
+  const auto ordered_plan = spring::build_compression_storage_plan(
+      ordered_options.input_paths, 1024.0,
+      spring::CompressionStorageRoute::memory);
+  spring::compress_standard_with_storage_plan(ordered_options, ordered_plan);
+  const std::string ordered_baseline_path = test_dir + "/ordered_memory.fastq";
+  spring::decompress({ordered_options.output_paths.at(0)},
+                     {ordered_baseline_path}, 1, spring::log_level::quiet);
+  const std::string ordered_baseline_bytes =
+      read_file_binary(ordered_baseline_path);
+
+  auto ordered_disk_plan = ordered_plan;
+  ordered_disk_plan.stages.preprocessing =
+      spring::compression_storage_path::disk_path;
+  ordered_options.output_paths = {test_dir + "/ordered_preprocessing_disk.sp"};
+  spring::compress_standard_with_storage_plan(ordered_options,
+                                              ordered_disk_plan);
+  const std::string ordered_disk_path =
+      test_dir + "/ordered_preprocessing_disk.fastq";
+  spring::decompress({ordered_options.output_paths.at(0)}, {ordered_disk_path},
+                     1, spring::log_level::quiet);
+  check_bytes_equal(read_file_binary(ordered_disk_path), ordered_baseline_bytes,
+                    "ordered preprocessing disk-backed output");
+  CHECK_FALSE(fs::exists(ordered_options.output_paths.at(0) + ".work-tmp"));
 
   fs::remove_all(test_dir);
 }
@@ -730,12 +820,13 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   constexpr int kSpillReadLength = 75;
   create_custom_fastq(input, kSpillRecords, false, false, kSpillReadLength);
 
-  // Chunk size 10 → 30 chunks; -m 0.00001 forces disk_path mode → use_spill.
+  // Keep preprocessing in memory while forcing reordering to disk; this
+  // exercises spilling the in-memory read streams at the reorder boundary.
   const integration_test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +
+                          q(archive) + " -t 1 -m 0.5002 -v info > " + q(log) +
                           " 2>&1";
   REQUIRE(system_status(cmd) == 0);
 
