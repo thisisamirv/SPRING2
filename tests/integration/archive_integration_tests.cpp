@@ -93,6 +93,42 @@ auto memory_tar_sources(
   return sources;
 }
 
+TEST_CASE("Malformed text-format metadata fails audit and decompression") {
+  const std::string dir = "malformed_text_format_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  const std::string archive = dir + "/archive.sp";
+  const std::string corrupt = dir + "/corrupt.sp";
+  const std::string output = dir + "/output.fastq";
+  {
+    std::ofstream file(input, std::ios::binary);
+    file << "@a\nACGT\n+comment\nIIII\n@b\nTGCA\n+\nIIII\n";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1 -y dna");
+
+  auto members = spring::read_all_files_from_tar_memory(archive);
+  REQUIRE(members.contains("format_1.bsc"));
+  const std::string &compressed = members.at("format_1.bsc");
+  auto format = spring::bsc_decompress_bytes(
+      std::vector<char>(compressed.begin(), compressed.end()));
+  REQUIRE(format.size() > 1);
+  format.at(1) = static_cast<char>(format.at(1) | 4);
+  const auto invalid = spring::bsc_compress_bytes(format);
+  members.at("format_1.bsc") = std::string(invalid.begin(), invalid.end());
+  members.erase("integrity.meta");
+  spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
+
+  std::ostringstream audit;
+  CHECK(report_archive_audit(corrupt, audit, false) ==
+        ArchiveAuditStatus::failed);
+  CHECK(audit.str().find("invalid text format record") != std::string::npos);
+  std::ofstream(output, std::ios::binary) << "sentinel";
+  CHECK_THROWS_AS(decompress({corrupt}, {output}, 1), std::runtime_error);
+  CHECK(read_file_binary(output) == "sentinel");
+  fs::remove_all(dir);
+}
+
 void check_successful_replacement(const std::string &archive,
                                   const std::array<std::string, 4> &paths) {
   const auto &out1 = paths.at(0);

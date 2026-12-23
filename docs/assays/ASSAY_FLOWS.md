@@ -797,7 +797,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
-  - [ ] **Partial:** Bounds checking and malformed-metadata rejection (length limits, truncated cursor reads and metadata groups, packed base-count mismatches, trailing packed or versioned-metadata bytes, and order-stream inconsistencies are checked; this is not exhaustive malformed-archive coverage)
+  - [ ] **Partial:** Bounds checking and malformed-metadata rejection (length limits, truncated cursor reads and metadata groups, malformed text-format exception records, packed base-count mismatches, trailing packed or versioned-metadata bytes, and order-stream inconsistencies are checked; this is not exhaustive malformed-archive coverage)
   - [x] Backward-compatible decoding and versioned format changes (historical DNA cases are included in the compatibility manifest; creator/parameter versions are checked)
   - [x] CLI and streaming-reader support through the general reconstruction pipeline
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use shared ordering, not ID-based input realignment; affected legacy archives require recoverable IDs)

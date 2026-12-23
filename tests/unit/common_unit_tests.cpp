@@ -6,6 +6,7 @@
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/json_writer.h"
+#include "../../src/common/text_format.h"
 #include "../../src/common/thread_pool.h"
 #include "../../vendor/scripts/bits.hpp"
 #include "../../vendor/scripts/libbsc.h"
@@ -27,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <ios>
 #include <latch>
 #include <libdeflate.h>
@@ -1479,6 +1481,44 @@ TEST_CASE("text_format_recorder drops free-form '+' text with stripped IDs") {
   };
   CHECK(record(true).find("secret note") != std::string::npos);
   CHECK(record(false).find("secret") == std::string::npos);
+}
+
+TEST_CASE("text format metadata rejects malformed exception records") {
+  const auto record = [](const std::initializer_list<uint8_t> tail) {
+    std::string bytes(15, '\0');
+    bytes.at(0) = 1;
+    bytes.at(3) = 4;
+    for (const uint8_t byte : tail) {
+      bytes.push_back(static_cast<char>(byte));
+    }
+    return bytes;
+  };
+  const auto reject = [](const std::string &bytes) {
+    CHECK_THROWS_AS(spring::text_format_restorer(bytes, false, false),
+                    std::runtime_error);
+  };
+
+  spring::text_format_restorer valid(record({1, 2, 1, 1, 1, 2, 0}), false,
+                                     false);
+  CHECK(valid.restore("@a\nAC\n+\nII\n") == "@a\nAC\r\n+a\nII\n");
+  CHECK(valid.matches_original());
+
+  auto unknown_flags = record({0, 0, 0});
+  unknown_flags.at(1) = 4;
+  reject(unknown_flags);
+  reject(record({1, 1, 0, 0}));            // Run crosses its declared section.
+  reject(record({0, 1, 0, 0}));            // Unused byte in the run section.
+  reject(record({1, 2, 0, 0, 0}));         // Zero-length run.
+  reject(record({1, 2, 4, 1, 0}));         // Run extends beyond the stream.
+  reject(record({0, 0, 1, 4, 0}));         // Plus line outside the stream.
+  reject(record({0, 0, 1, 2, 2}));         // Unknown plus-entry kind.
+  reject(record({0, 0, 2, 2, 0, 0, 0}));   // Duplicate plus line.
+  reject(record({0, 0, 1, 2, 1, 3, '+'})); // Truncated plus text.
+  reject(record({0, 0, 2, 2, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                 0xFF, 0x01, 0})); // Plus line addition overflows.
+  reject(record({0, 0, 0, 0}));    // Trailing bytes.
+  reject(record({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                 0x02})); // A varint larger than uint64_t.
 }
 
 TEST_CASE("bundle_manifest rejects file names that carry a path") {

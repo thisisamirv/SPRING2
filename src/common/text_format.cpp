@@ -163,6 +163,9 @@ text_format_restorer::text_format_restorer(std::string bytes,
         "Unsupported text format record version in archive.");
   }
   const uint8_t flags = read_byte(cursor);
+  if ((flags & ~(kFlagChecksum | kFlagTrailingBlankLine)) != 0) {
+    throw_corrupt();
+  }
   has_checksum_ = (flags & kFlagChecksum) != 0;
   trailing_blank_line_ = (flags & kFlagTrailingBlankLine) != 0;
   final_terminator_ = read_byte(cursor);
@@ -178,8 +181,42 @@ text_format_restorer::text_format_restorer(std::string bytes,
   }
   run_cursor_ = cursor;
   cursor += static_cast<std::size_t>(runs_size);
+  const std::size_t run_end_cursor = cursor;
   plus_left_ = read_varint(cursor);
   plus_cursor_ = cursor;
+
+  const uint64_t run_count = runs_left_;
+  const uint64_t plus_count = plus_left_;
+  const std::size_t run_start_cursor = run_cursor_;
+  const std::size_t plus_start_cursor = plus_cursor_;
+  while (runs_left_ > 0) {
+    load_run();
+    if (run_cursor_ > run_end_cursor) {
+      throw_corrupt();
+    }
+  }
+  if (run_cursor_ != run_end_cursor) {
+    throw_corrupt();
+  }
+  while (plus_left_ > 0) {
+    const uint64_t previous_line = plus_line_;
+    const bool first = plus_left_ == plus_count;
+    load_plus_entry();
+    if (!first && plus_line_ == previous_line) {
+      throw_corrupt();
+    }
+  }
+  if (plus_cursor_ != bytes_.size()) {
+    throw_corrupt();
+  }
+  run_cursor_ = run_start_cursor;
+  runs_left_ = run_count;
+  run_start_ = 0;
+  run_end_ = 0;
+  plus_cursor_ = plus_start_cursor;
+  plus_left_ = plus_count;
+  plus_line_ = 0;
+  plus_pending_ = false;
 }
 
 auto text_format_restorer::read_byte(std::size_t &cursor) const -> uint8_t {
@@ -193,6 +230,9 @@ auto text_format_restorer::read_varint(std::size_t &cursor) const -> uint64_t {
   uint64_t value = 0;
   for (unsigned shift = 0; shift < 64U; shift += 7U) {
     const uint8_t byte = read_byte(cursor);
+    if (shift == 63U && (byte & 0x7FU) > 1U) {
+      throw_corrupt();
+    }
     value |= static_cast<uint64_t>(byte & 0x7FU) << shift;
     if ((byte & 0x80U) == 0) {
       return value;
@@ -213,14 +253,31 @@ auto text_format_restorer::read_fixed(std::size_t &cursor,
 void text_format_restorer::load_run() {
   const uint64_t gap = read_varint(run_cursor_);
   const uint64_t length = read_varint(run_cursor_);
+  if (gap > expected_lines_ - run_end_) {
+    throw_corrupt();
+  }
   run_start_ = run_end_ + gap;
+  if (length == 0 || length > expected_lines_ - run_start_) {
+    throw_corrupt();
+  }
   run_end_ = run_start_ + length;
   --runs_left_;
 }
 
 void text_format_restorer::load_plus_entry() {
-  plus_line_ += read_varint(plus_cursor_);
-  plus_has_text_ = read_byte(plus_cursor_) != 0;
+  const uint64_t gap = read_varint(plus_cursor_);
+  if (gap > std::numeric_limits<uint64_t>::max() - plus_line_) {
+    throw_corrupt();
+  }
+  plus_line_ += gap;
+  if (plus_line_ >= expected_lines_) {
+    throw_corrupt();
+  }
+  const uint8_t kind = read_byte(plus_cursor_);
+  if (kind > 1) {
+    throw_corrupt();
+  }
+  plus_has_text_ = kind == 1;
   if (plus_has_text_) {
     const uint64_t size = read_varint(plus_cursor_);
     if (size > bytes_.size() - plus_cursor_) {
