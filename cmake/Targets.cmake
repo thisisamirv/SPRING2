@@ -87,14 +87,18 @@ function(spring_link_windows_system_libraries target_name)
     endif()
 endfunction()
 
-# compression_dispatch_encoder.cpp instantiates encoder_main<> for 24 bitset
-# sizes; each instantiation now includes substantial inline disk-spill logic.
-# On MSVC/ClangCL the resulting object file can exceed the default COFF section
-# limit - raise it with /bigobj.
+# The template-heavy compression dispatch files can exceed the default COFF
+# section limit. Use the extended object format without reducing debug info.
 if(MSVC)
     set_source_files_properties(
         ${source_dir}/encode/compression_dispatch_encoder.cpp
         PROPERTIES COMPILE_OPTIONS "/bigobj"
+    )
+elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(
+        ${source_dir}/encode/compression_dispatch_encoder.cpp
+        ${source_dir}/reorder/compression_dispatch_reorder.cpp
+        PROPERTIES COMPILE_OPTIONS "-Wa,-mbig-obj"
     )
 endif()
 
