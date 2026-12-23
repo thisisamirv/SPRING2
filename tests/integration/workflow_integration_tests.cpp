@@ -826,7 +826,7 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 0.5002 -v info > " + q(log) +
+                          q(archive) + " -t 1 -m 0.2502 -v info > " + q(log) +
                           " 2>&1";
   REQUIRE(system_status(cmd) == 0);
 

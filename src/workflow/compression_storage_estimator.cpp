@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
+#include <stdexcept>
+#include <system_error>
 
 namespace spring {
 
@@ -14,9 +17,12 @@ namespace {
 
 constexpr uint64_t kPeakIntermediateMultiplier = 4;
 constexpr uint64_t kSafetyMarginDivisor = 2;
-constexpr uint64_t kMinimumSafetyMarginBytes = 512ULL * 1024ULL * 1024ULL;
-constexpr uint64_t kMinimumArchiveOverheadBytes = 16ULL * 1024ULL * 1024ULL;
-constexpr uint64_t kArchiveOverheadDivisor = 10;
+constexpr uint64_t kMinimumSafetyMarginBytes = 256ULL * 1024ULL * 1024ULL;
+constexpr uint64_t kMinimumArchiveOverheadBytes = 64ULL * 1024ULL;
+constexpr uint64_t kGzipArchiveSizeNumerator = 7;
+constexpr uint64_t kGzipArchiveSizeDenominator = 10;
+constexpr uint64_t kPlainArchiveSizeNumerator = 1;
+constexpr uint64_t kPlainArchiveSizeDenominator = 2;
 constexpr uint64_t kPreprocessingIntermediateMultiplier = 1;
 constexpr uint64_t kReorderingIntermediateMultiplier = 4;
 constexpr uint64_t kEncodingIntermediateMultiplier = 3;
@@ -40,6 +46,30 @@ auto saturating_multiply(const uint64_t value, const uint64_t multiplier)
     return std::numeric_limits<uint64_t>::max();
   }
   return value * multiplier;
+}
+
+auto scale_fraction(const uint64_t value, const uint64_t numerator,
+                    const uint64_t denominator) -> uint64_t {
+  const uint64_t whole = saturating_multiply(value / denominator, numerator);
+  const uint64_t remainder = (value % denominator) * numerator / denominator;
+  return saturating_add(whole, remainder);
+}
+
+auto add_archive_input_file_sizes(const string_list &paths,
+                                  uint64_t &gzip_compressed_bytes,
+                                  uint64_t &plain_bytes) -> void {
+  for (const std::string &path : paths) {
+    std::error_code file_ec;
+    const uint64_t file_bytes = std::filesystem::file_size(path, file_ec);
+    if (file_ec) {
+      throw std::runtime_error("Failed to stat input file '" + path +
+                               "': " + file_ec.message());
+    }
+
+    uint64_t &total_bytes =
+        path_has_gzip_suffix(path) ? gzip_compressed_bytes : plain_bytes;
+    total_bytes = saturating_add(total_bytes, file_bytes);
+  }
 }
 
 auto estimate_peak_intermediate_memory_bytes(
@@ -100,8 +130,10 @@ auto estimate_auto_compression_storage_plan_from_resources(
   compression_storage_plan plan;
   plan.automatic = true;
   plan.estimated_input_bytes = resources.estimated_input_bytes;
-  plan.estimated_archive_size_bytes =
-      estimate_archive_output_size_bytes(plan.estimated_input_bytes);
+  plan.estimated_archive_size_bytes = estimate_archive_output_size_bytes(
+      plan.estimated_input_bytes,
+      resources.archive_input_sizes.gzip_compressed_bytes,
+      resources.archive_input_sizes.plain_bytes);
   plan.available_memory_bytes = resources.available_memory_bytes;
   plan.stage_input_estimates = {
       .preprocessing_bytes = plan.estimated_input_bytes,
@@ -221,10 +253,38 @@ auto estimate_auto_compression_storage_plan_from_resources(
 
 auto estimate_archive_output_size_bytes(const uint64_t input_bytes)
     -> uint64_t {
-  const uint64_t proportional_overhead = input_bytes / kArchiveOverheadDivisor;
-  const uint64_t overhead =
-      std::max(kMinimumArchiveOverheadBytes, proportional_overhead);
-  return saturating_add(input_bytes, overhead);
+  return estimate_archive_output_size_bytes(input_bytes, 0, input_bytes);
+}
+
+auto estimate_archive_output_size_bytes(const uint64_t input_bytes,
+                                        uint64_t gzip_compressed_input_bytes,
+                                        uint64_t plain_input_bytes)
+    -> uint64_t {
+  if (gzip_compressed_input_bytes == 0 && plain_input_bytes == 0) {
+    plain_input_bytes = input_bytes;
+  }
+  const uint64_t gzip_archive_bytes =
+      scale_fraction(gzip_compressed_input_bytes, kGzipArchiveSizeNumerator,
+                     kGzipArchiveSizeDenominator);
+  const uint64_t plain_archive_bytes =
+      scale_fraction(plain_input_bytes, kPlainArchiveSizeNumerator,
+                     kPlainArchiveSizeDenominator);
+  return saturating_add(saturating_add(gzip_archive_bytes, plain_archive_bytes),
+                        kMinimumArchiveOverheadBytes);
+}
+
+auto estimate_compression_archive_input_sizes(
+    const string_list &input_paths, const grouped_compression_inputs *grouped)
+    -> compression_archive_input_sizes {
+  compression_archive_input_sizes sizes;
+  add_archive_input_file_sizes(input_paths, sizes.gzip_compressed_bytes,
+                               sizes.plain_bytes);
+  if (grouped != nullptr) {
+    add_archive_input_file_sizes(grouped->secondary_paths,
+                                 sizes.gzip_compressed_bytes,
+                                 sizes.plain_bytes);
+  }
+  return sizes;
 }
 
 auto estimate_compression_stage_disk_bytes(const compression_stage stage,
@@ -336,6 +396,8 @@ auto estimate_auto_compression_storage_plan(
       grouped == nullptr
           ? 0
           : estimate_total_input_size_bytes(grouped->secondary_paths);
+  const compression_archive_input_sizes archive_input_sizes =
+      estimate_compression_archive_input_sizes(input_paths, grouped);
   uint64_t estimated_input_bytes = primary_input_bytes;
   if (secondary_input_bytes >
       std::numeric_limits<uint64_t>::max() - estimated_input_bytes) {
@@ -346,6 +408,7 @@ auto estimate_auto_compression_storage_plan(
 
   return estimate_auto_compression_storage_plan_from_resources({
       .estimated_input_bytes = estimated_input_bytes,
+      .archive_input_sizes = archive_input_sizes,
       .available_memory_bytes = available_memory_bytes,
       .grouped_primary_bytes = primary_input_bytes,
       .grouped_secondary_bytes = secondary_input_bytes,

@@ -186,13 +186,13 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
   const spring::compression_storage_resources resources{
       .estimated_input_bytes = 100 * mib,
-      .available_memory_bytes = 950 * mib,
+      .available_memory_bytes = 750 * mib,
   };
   const auto mixed =
       spring::build_compression_storage_plan_from_resources(resources);
 
   CHECK(mixed.automatic);
-  CHECK(mixed.estimated_archive_size_bytes > mixed.estimated_input_bytes);
+  CHECK(mixed.estimated_archive_size_bytes < mixed.estimated_input_bytes);
   CHECK(mixed.stage_disk_estimates.preprocessing_bytes > 0);
   CHECK(mixed.stage_input_estimates.preprocessing_bytes == 100 * mib);
   CHECK(mixed.stage_input_estimates.reordering_bytes == 100 * mib);
@@ -200,12 +200,12 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
   CHECK(mixed.stage_input_estimates.quality_id_bytes == 100 * mib);
   CHECK(mixed.stage_input_estimates.stream_compression_bytes == 100 * mib);
   CHECK(mixed.stage_input_estimates.archive_staging_bytes == 100 * mib);
-  CHECK(mixed.stage_memory_estimates.preprocessing_bytes == 712 * mib);
-  CHECK(mixed.stage_memory_estimates.reordering_bytes == 1012 * mib);
-  CHECK(mixed.stage_memory_estimates.encoding_bytes == 912 * mib);
-  CHECK(mixed.stage_memory_estimates.quality_id_bytes == 812 * mib);
-  CHECK(mixed.stage_memory_estimates.stream_compression_bytes == 812 * mib);
-  CHECK(mixed.stage_memory_estimates.archive_staging_bytes == 712 * mib);
+  CHECK(mixed.stage_memory_estimates.preprocessing_bytes == 456 * mib);
+  CHECK(mixed.stage_memory_estimates.reordering_bytes == 756 * mib);
+  CHECK(mixed.stage_memory_estimates.encoding_bytes == 656 * mib);
+  CHECK(mixed.stage_memory_estimates.quality_id_bytes == 556 * mib);
+  CHECK(mixed.stage_memory_estimates.stream_compression_bytes == 556 * mib);
+  CHECK(mixed.stage_memory_estimates.archive_staging_bytes == 456 * mib);
   CHECK(mixed.stages.preprocessing ==
         spring::compression_storage_path::memory_path);
   CHECK(mixed.stages.reordering == spring::compression_storage_path::disk_path);
@@ -226,11 +226,34 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
         spring::compression_storage_path::memory_path);
 }
 
+TEST_CASE("Archive size estimates use compressed and plain input sizes") {
+  constexpr uint64_t kib = 1024ULL;
+  constexpr uint64_t mib = 1024ULL * kib;
+
+  CHECK(spring::estimate_archive_output_size_bytes(100 * mib) ==
+        50 * mib + 64 * kib);
+  CHECK(spring::estimate_archive_output_size_bytes(100 * mib, 20 * mib, 0) ==
+        14 * mib + 64 * kib);
+  CHECK(spring::estimate_archive_output_size_bytes(
+            100 * mib, 20 * mib, 40 * mib) == 34 * mib + 64 * kib);
+  const uint64_t maximum = std::numeric_limits<uint64_t>::max();
+  const uint64_t scaled_maximum = (maximum / 10) * 7 + (maximum % 10) * 7 / 10;
+  CHECK(spring::estimate_archive_output_size_bytes(maximum, maximum, 0) ==
+        scaled_maximum + 64 * kib);
+
+  const auto gzip_fixture = sample_asset_path("fixture_10_R1.fastq.gz");
+  const uint64_t gzip_bytes = std::filesystem::file_size(gzip_fixture);
+  const auto archive_sizes =
+      spring::estimate_compression_archive_input_sizes({gzip_fixture}, nullptr);
+  CHECK(archive_sizes.gzip_compressed_bytes == gzip_bytes);
+  CHECK(archive_sizes.plain_bytes == 0);
+}
+
 TEST_CASE("Automatic storage rechecks oversized stage inputs") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
   const spring::compression_storage_resources resources{
       .estimated_input_bytes = 100 * mib,
-      .available_memory_bytes = 950 * mib,
+      .available_memory_bytes = 750 * mib,
   };
   auto plan = spring::build_compression_storage_plan_from_resources(resources);
 
@@ -300,7 +323,7 @@ TEST_CASE(
 
 TEST_CASE("Compression storage auto route includes the full safety margin") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
-  constexpr uint64_t minimum_peak_bytes = 1152 * mib;
+  constexpr uint64_t minimum_peak_bytes = 896 * mib;
   constexpr uint64_t transition_peak_bytes = 1792 * mib;
   constexpr uint64_t larger_peak_bytes = 3584 * mib;
   uint64_t input_bytes = 128 * mib;
@@ -433,7 +456,7 @@ TEST_CASE("Grouped compression planning accounts for additional memory") {
 }
 
 TEST_CASE("Compression storage zero input still reserves the safety margin") {
-  constexpr uint64_t minimum_margin = 512ULL * 1024ULL * 1024ULL;
+  constexpr uint64_t minimum_margin = 256ULL * 1024ULL * 1024ULL;
   const auto below = spring::build_compression_storage_plan_from_resources({
       .estimated_input_bytes = 0,
       .available_memory_bytes = minimum_margin - 1,

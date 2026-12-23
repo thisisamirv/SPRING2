@@ -137,14 +137,17 @@ stage from memory to disk when the revised requirement does not fit. A stage
 already assigned to disk is not moved back to memory. The route log reports
 the initial per-stage input and memory estimates, and runtime downgrades are
 logged when they occur. These are planning estimates, not hard memory limits.
-The estimator also predicts archive output size using the uncompressed input
-size plus a conservative overhead. A disk-space advisor checks available space
-on the output filesystem and, when disk-backed stages are planned, on the
-workspace filesystem. It warns but does not stop compression if the estimates
-suggest that space may be insufficient. The advisor rechecks after stage input
-estimates grow or a stage falls back to disk. Explicit `memory` and `disk`
-routes bypass memory planning, but still receive archive/workspace disk-space
-checks; they continue to select one route uniformly for all stages.
+The estimator predicts archive output size from compressed gzip input sizes
+and plain input sizes, with a metadata allowance. This estimate was calibrated
+against local assay fixtures and a public DNA benchmark; different data can
+produce different compression ratios, so it is not a hard disk-space limit. A
+disk-space advisor checks available space on the output filesystem and, when
+disk-backed stages are planned, on the workspace filesystem. It warns but does
+not stop compression if the estimates suggest that space may be insufficient.
+The advisor rechecks after stage input estimates grow or a stage falls back to
+disk. Explicit `memory` and `disk` routes bypass memory planning, but still
+receive archive/workspace disk-space checks; they continue to select one route
+uniformly for all stages.
 
 Internally, preprocessing, reordering, encoding, quality/ID processing, stream
 compression, and archive staging each have an independent memory/disk route.
@@ -162,6 +165,11 @@ additional memory for member archives. With `--strip o`, it also estimates the
 shared permutation, record offsets, and reordered secondary inputs. The
 info-level route log includes estimated grouped memory and disk workspace
 requirements. These are estimates, not hard limits.
+
+The archive-size estimate uses 70% of compressed gzip input bytes and 50% of
+plain input bytes, plus 64 KiB of overhead. Actual archive sizes vary with
+read content and the selected storage route, so treat this as a planning
+estimate rather than a bound.
 
 #### Advanced routing overrides
 

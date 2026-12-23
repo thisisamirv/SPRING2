@@ -82,8 +82,14 @@ struct compression_stage_storage_plan {
 auto make_uniform_compression_stage_storage_plan(compression_storage_path path)
     -> compression_stage_storage_plan;
 
+struct compression_archive_input_sizes {
+  uint64_t gzip_compressed_bytes = 0;
+  uint64_t plain_bytes = 0;
+};
+
 struct compression_storage_resources {
   uint64_t estimated_input_bytes = 0;
+  compression_archive_input_sizes archive_input_sizes{};
   uint64_t available_memory_bytes = 0;
   uint64_t grouped_primary_bytes = 0;
   uint64_t grouped_secondary_bytes = 0;

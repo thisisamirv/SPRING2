@@ -236,8 +236,11 @@ void initialize_compression_disk_space_estimates(
 
   plan.estimated_input_bytes = input_bytes;
   if (plan.estimated_archive_size_bytes == 0) {
-    plan.estimated_archive_size_bytes =
-        estimate_archive_output_size_bytes(input_bytes);
+    const compression_archive_input_sizes archive_input_sizes =
+        estimate_compression_archive_input_sizes(input_paths, grouped);
+    plan.estimated_archive_size_bytes = estimate_archive_output_size_bytes(
+        input_bytes, archive_input_sizes.gzip_compressed_bytes,
+        archive_input_sizes.plain_bytes);
   }
   if (!plan.automatic) {
     plan.stage_input_estimates = {
