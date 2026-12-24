@@ -8,6 +8,7 @@
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "resource/memory_budget.h"
 #include "workflow/workflow_api.h"
 #include "workflow/workflow_internal.h"
 #include <algorithm>
@@ -422,6 +423,46 @@ TEST_CASE(
   }
   CHECK(fs::file_size(archive) > 0);
   CHECK_FALSE(fs::exists(archive + ".work-tmp"));
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Automatic compression retries on tracked memory-budget denial") {
+  const std::string test_dir = "compression_memory_fallback_test_tmp";
+  const std::string input_fastq = sample_asset_path("fixture_4.fastq");
+  const std::string archive = test_dir + "/output.sp";
+  const std::string restored = test_dir + "/restored.fastq";
+  REQUIRE(fs::exists(input_fastq));
+  fs::create_directories(test_dir);
+
+  spring::CompressOptions options;
+  options.input_paths = {input_fastq};
+  options.output_paths = {archive};
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::quiet;
+  options.memory_cap_gb = 1;
+  {
+    const ScopedEnvVar failure_point({
+        .name = "SPRING_TEST_FAILURE_POINT",
+        .value = "compression-memory-budget",
+    });
+    CHECK_NOTHROW(spring::compress(options));
+  }
+  CHECK(fs::file_size(archive) > 0);
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
+  spring::decompress({archive}, {restored}, 1, spring::log_level::quiet);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input_fastq),
+                    "automatic disk fallback output");
+
+  options.output_paths = {test_dir + "/forced-memory.sp"};
+  options.compression_route = spring::CompressionStorageRoute::memory;
+  {
+    const ScopedEnvVar failure_point({
+        .name = "SPRING_TEST_FAILURE_POINT",
+        .value = "compression-memory-budget",
+    });
+    CHECK_THROWS_AS(spring::compress(options), std::runtime_error);
+  }
+  CHECK_FALSE(fs::exists(options.output_paths.at(0)));
   fs::remove_all(test_dir);
 }
 

@@ -42,6 +42,7 @@ auto memory_budget_used_bytes() noexcept -> uint64_t;
 auto memory_budget_reserved_bytes() noexcept -> uint64_t;
 auto memory_budget_thread_stack_bytes() noexcept -> uint64_t;
 auto memory_budget_available_bytes() noexcept -> uint64_t;
+auto memory_budget_denied_allocation_count() noexcept -> uint64_t;
 auto estimate_thread_stack_reservation_bytes(
     std::size_t worker_threads) noexcept -> uint64_t;
 

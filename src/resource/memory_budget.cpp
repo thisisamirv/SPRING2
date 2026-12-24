@@ -33,6 +33,7 @@ std::atomic<uint64_t> g_used_bytes{0};
 std::atomic<uint64_t> g_limit_bytes{kUnlimitedBytes};
 std::atomic<uint64_t> g_reserved_bytes{0};
 std::atomic<uint64_t> g_thread_stack_bytes{0};
+std::atomic<uint64_t> g_denied_allocation_count{0};
 std::atomic<unsigned> g_budget_state{0};
 std::atomic_flag g_budget_lock = ATOMIC_FLAG_INIT;
 
@@ -63,6 +64,7 @@ auto try_reserve(const std::size_t bytes) noexcept -> bool {
   const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
   const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
   if (!fits_budget(used, reserved, stacks, charge, limit)) {
+    g_denied_allocation_count.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
   g_used_bytes.fetch_add(charge, std::memory_order_relaxed);
@@ -259,6 +261,10 @@ auto memory_budget_available_bytes() noexcept -> uint64_t {
     return 0;
   }
   return limit - reserved - stacks - used;
+}
+
+auto memory_budget_denied_allocation_count() noexcept -> uint64_t {
+  return g_denied_allocation_count.load(std::memory_order_relaxed);
 }
 
 auto estimate_thread_stack_reservation_bytes(

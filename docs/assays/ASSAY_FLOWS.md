@@ -813,7 +813,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Fully in-memory operation on the memory route, including grouped shared-order processing (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (parallel preprocessing, short-read reorder/encoder shards, and compressed output blocks)
   - [N/A] Assay-specific tail/prefix side-stream permutation (DNA has no such side streams to permute)
-  - [ ] Fully streaming constant-memory short-read compression (read dictionaries, ordering structures, and accumulated artifacts require additional storage)
+  - [REJECT] Fully streaming constant-memory short-read compression (read dictionaries, ordering structures, and accumulated artifacts require additional storage)
   - [ ] Exact peak-resource prediction across read lengths, overlap/singleton rates, and grouped layouts
   - [ ] **Partial:** Cancellation responsiveness (pipeline interruption checks exist; there is no universal responsiveness bound)
   - [x] Failure cleanup (shared exception paths clean disk workspaces)

@@ -114,6 +114,20 @@ TEST_CASE("shrinking a tracked allocation needs no additional budget") {
   spring_memory_budget_free(regrown);
 }
 
+TEST_CASE("tracked allocation denials are observable") {
+  const uint64_t denied_before =
+      spring::memory_budget_denied_allocation_count();
+  const uint64_t limit = spring::memory_budget_used_bytes() +
+                         spring::memory_budget_thread_stack_bytes();
+  void *allocation = nullptr;
+  {
+    const spring::ScopedMemoryBudget budget(limit, 0);
+    allocation = spring_memory_budget_malloc(64);
+  }
+  CHECK(allocation == nullptr);
+  CHECK(spring::memory_budget_denied_allocation_count() == denied_before + 1);
+}
+
 TEST_CASE("thread stack reservations persist across memory budgets") {
   const uint64_t initial_stacks = spring::memory_budget_thread_stack_bytes();
   {
