@@ -34,6 +34,8 @@ auto read_depleted_base(std::string_view read) -> char {
         return dna_ascii_upper(base) == expected;
       });
   read =
+      // The search result's iterator points into read.
+      // cppcheck-suppress mismatchingContainerExpression
       read.substr(0, static_cast<std::size_t>(adapter.begin() - read.begin()));
 
   std::uint64_t cytosine = 0;

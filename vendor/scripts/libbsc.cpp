@@ -147,7 +147,10 @@ auto open_binary_output_cloexec(const char *path) -> std::FILE * {
   return stream;
 #else
   // The creation mode is filtered by the process umask.
+  // POSIX <sys/types.h> and <sys/stat.h> directly provide these declarations.
+  // NOLINTNEXTLINE(misc-include-cleaner)
   constexpr mode_t mode =
+      // NOLINTNEXTLINE(misc-include-cleaner)
       S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
   // NOLINTNEXTLINE(misc-include-cleaner): Flags are declared by POSIX <fcntl.h>.
   constexpr int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
