@@ -4,9 +4,9 @@
 
 #include "fs_utils.h"
 #include "bounded_access.h"
-#include "disk_manager.h"
 #include "io_utils.h"
 #include "progress.h"
+#include "resource/disk_manager.h"
 #include "tar_utils.h"
 #include "test_failure_injection.h"
 #include "thread_pool.h"

@@ -1,7 +1,7 @@
 #ifndef SPRING_INTERRUPT_WATCHDOG_H
 #define SPRING_INTERRUPT_WATCHDOG_H
 
-#include "memory_budget.h"
+#include "resource/memory_budget.h"
 #include <chrono>
 #include <thread>
 

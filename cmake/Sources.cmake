@@ -24,24 +24,10 @@ add_custom_command(
 
 set(core_source_files
     # Common
-    ${source_dir}/common/bitset_dictionary.cpp
-    ${source_dir}/common/bgzf.cpp
-    ${source_dir}/common/archive_integrity.cpp
-    ${source_dir}/common/dna_utils.cpp
-    ${source_dir}/common/disk_budget.cpp
-    ${source_dir}/common/disk_manager.cpp
-    ${source_dir}/common/fs_utils.cpp
-    ${source_dir}/common/interrupt_watchdog.cpp
-    ${source_dir}/common/memory_manager.cpp
-    ${source_dir}/common/tar_utils.cpp
     ${source_dir}/common/io_utils.cpp
-    ${source_dir}/common/text_format.cpp
-    ${source_dir}/common/legacy_id_codec.cpp
     ${source_dir}/common/params.cpp
     ${source_dir}/common/parse_utils.cpp
     ${source_dir}/common/progress.cpp
-    ${source_dir}/common/sha256.cpp
-    ${source_dir}/common/thread_pool.cpp
     # Assays
     ${source_dir}/assays/assay_atac.cpp
     ${source_dir}/assays/assay_detector.cpp
@@ -79,14 +65,38 @@ set(core_source_files
     ${REFERENCE_GENERATED}
 )
 
+# Archive, compression, concurrency, and resource management
+list(
+    APPEND core_source_files
+    ${source_dir}/archive/archive_integrity.cpp
+    ${source_dir}/archive/fs_utils.cpp
+    ${source_dir}/archive/sha256.cpp
+    ${source_dir}/archive/tar_utils.cpp
+    ${source_dir}/compression/bgzf.cpp
+    ${source_dir}/compression/bitset_dictionary.cpp
+    ${source_dir}/compression/dna_utils.cpp
+    ${source_dir}/compression/legacy_id_codec.cpp
+    ${source_dir}/compression/text_format.cpp
+    ${source_dir}/concurrency/interrupt.cpp
+    ${source_dir}/concurrency/interrupt_watchdog.cpp
+    ${source_dir}/concurrency/thread_pool.cpp
+    ${source_dir}/resource/disk_budget.cpp
+    ${source_dir}/resource/disk_manager.cpp
+    ${source_dir}/resource/memory_manager.cpp
+)
+
 set(spring_src_include_dirs
     ${source_dir}
     ${source_dir}/assays
+    ${source_dir}/archive
     ${source_dir}/common
+    ${source_dir}/compression
+    ${source_dir}/concurrency
     ${source_dir}/decompress
     ${source_dir}/encode
     ${source_dir}/preprocess
     ${source_dir}/reorder
+    ${source_dir}/resource
     ${source_dir}/workflow
 )
 

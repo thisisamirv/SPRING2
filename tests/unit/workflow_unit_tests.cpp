@@ -1,7 +1,7 @@
 // Merged unit tests. Sources: workflow_hardening_unit_tests.cpp,
 // compression_storage_plan_unit_tests.cpp,
 // disk_path_memory_reduction_unit_tests.cpp
-#include "../../src/common/bundle_manifest.h"
+#include "../../src/archive/bundle_manifest.h"
 #include "../../src/common/params.h"
 #include "../../src/workflow/compression_storage_disk_space.h"
 #include "../../src/workflow/compression_storage_estimator.h"
@@ -9,7 +9,7 @@
 #include "../support/doctest.h"
 #include "compression_dispatch.h"
 #include "fs_utils.h"
-#include "memory_manager.h"
+#include "resource/memory_manager.h"
 #include "workflow_api.h"
 #include "workflow_internal.h"
 #include <algorithm>

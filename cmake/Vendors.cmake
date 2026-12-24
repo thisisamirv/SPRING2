@@ -66,11 +66,11 @@ endmacro()
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
 
 add_library(spring_memory_budget STATIC
-    "${CMAKE_SOURCE_DIR}/src/common/memory_budget.cpp"
+    "${CMAKE_SOURCE_DIR}/src/resource/memory_budget.cpp"
 )
 target_include_directories(
     spring_memory_budget
-    PUBLIC "${CMAKE_SOURCE_DIR}/src/common"
+    PUBLIC "${CMAKE_SOURCE_DIR}/src"
 )
 if(MSVC)
     target_compile_options(spring_memory_budget PRIVATE /W4 /WX)

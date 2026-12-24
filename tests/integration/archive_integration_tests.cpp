@@ -1,10 +1,10 @@
 // Merged archive / compat / grouped integration tests.
-#include "common/bgzf.h"
-#include "common/bundle_manifest.h"
-#include "common/fs_utils.h"
+#include "archive/bundle_manifest.h"
+#include "archive/fs_utils.h"
 #include "common/io_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
+#include "compression/bgzf.h"
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"

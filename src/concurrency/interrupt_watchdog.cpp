@@ -1,6 +1,6 @@
 #include "interrupt_watchdog.h"
 
-#include "progress.h"
+#include "interrupt.h"
 
 #include <chrono>
 #include <new>

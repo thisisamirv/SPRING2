@@ -3,7 +3,7 @@
 
 #include "thread_pool.h"
 
-#include "memory_budget.h"
+#include "resource/memory_budget.h"
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>

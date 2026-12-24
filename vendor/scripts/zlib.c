@@ -26,7 +26,7 @@
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"
-#include "memory_budget.h"
+#include "resource/memory_budget.h"
 #ifdef HAVE_HIDDEN
 #define ZLIB_INTERNAL __attribute__((visibility("hidden")))
 #else

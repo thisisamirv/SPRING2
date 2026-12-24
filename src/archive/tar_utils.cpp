@@ -2,7 +2,7 @@
 // small ustar + pax-restricted tar codec used by fs_utils.
 
 #include "tar_utils.h"
-#include "disk_manager.h"
+#include "resource/disk_manager.h"
 
 #include "bounded_access.h"
 

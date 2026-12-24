@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "disk_manager.h"
+#include "resource/disk_manager.h"
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
 #include <intrin.h>

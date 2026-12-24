@@ -9,6 +9,7 @@
 #include "fs_utils.h"
 #include "grouped_lane_recovery.h"
 #include "integrity_utils.h"
+#include "interrupt.h"
 #include "params.h"
 #include "progress.h"
 #include "thread_pool.h"

@@ -4,7 +4,7 @@
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
-#include "common/bundle_manifest.h"
+#include "bundle_manifest.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
 #include "params.h"

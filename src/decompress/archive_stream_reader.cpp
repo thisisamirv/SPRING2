@@ -5,12 +5,12 @@
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
-#include "common/bundle_manifest.h"
+#include "bundle_manifest.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
-#include "memory_budget.h"
 #include "params.h"
 #include "progress.h"
+#include "resource/memory_budget.h"
 #include "workflow_internal.h"
 #include <algorithm>
 #include <array>

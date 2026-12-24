@@ -16,7 +16,7 @@ endif()
 add_executable(
     spring2
     ${source_dir}/main.cpp
-    ${source_dir}/common/memory_budget_operators.cpp
+    ${source_dir}/resource/memory_budget_operators.cpp
     ${win_resources}
 )
 

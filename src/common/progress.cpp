@@ -27,11 +27,6 @@ auto global_progress_bar() -> std::atomic<ProgressBar *> & {
   return bar;
 }
 
-auto interrupt_flag() -> std::atomic<bool> & {
-  static std::atomic<bool> flag{false};
-  return flag;
-}
-
 auto error_output_enabled() -> std::atomic<bool> & {
   static std::atomic<bool> enabled{true};
   return enabled;
@@ -42,24 +37,6 @@ constexpr int kProgressBarWidth = 40;
 constexpr int kProgressLabelWidth = 20;
 constexpr double kProgressPercentScale = 100.0;
 } // namespace
-
-void request_interrupt() noexcept {
-  interrupt_flag().store(true, std::memory_order_relaxed);
-}
-
-auto interrupt_requested() noexcept -> bool {
-  return interrupt_flag().load(std::memory_order_relaxed);
-}
-
-void clear_interrupt() noexcept {
-  interrupt_flag().store(false, std::memory_order_relaxed);
-}
-
-void throw_if_interrupted() {
-  if (interrupt_requested()) {
-    throw std::runtime_error("Interrupted");
-  }
-}
 
 void Logger::set_level(log_level level) { log_level_state() = level; }
 

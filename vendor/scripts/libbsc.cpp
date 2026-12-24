@@ -30,7 +30,7 @@ See also the bsc and libbsc web site:
 /* License: ../LICENSE (libbsc). */
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
-#include "memory_budget.h"
+#include "resource/memory_budget.h"
 #undef LIBBSC_INTERNAL
 #include "libsais.h"
 
@@ -2643,9 +2643,7 @@ auto bsc_zero_malloc(size_t size) -> void * {
 
 } // namespace
 
-void bsc_free(void *address) {
-  spring_memory_budget_free(address);
-}
+void bsc_free(void *address) { spring_memory_budget_free(address); }
 // NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 
 namespace {

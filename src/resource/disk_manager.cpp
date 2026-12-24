@@ -1,8 +1,8 @@
 // Applies the disk budget to writes managed by Spring.
 
-#include "disk_manager.h"
+#include "resource/disk_manager.h"
 
-#include "disk_budget.h"
+#include "resource/disk_budget.h"
 
 #include <algorithm>
 #include <limits>

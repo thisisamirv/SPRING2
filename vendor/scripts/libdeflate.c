@@ -101,7 +101,7 @@
 #endif
 
 #include "libdeflate.h"
-#include "memory_budget.h"
+#include "resource/memory_budget.h"
 
 #include <stdbool.h>
 #include <stddef.h>

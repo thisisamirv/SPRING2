@@ -3,7 +3,7 @@
 #include "archive_preview.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
-#include "common/bundle_manifest.h"
+#include "bundle_manifest.h"
 #include "fs_utils.h"
 #include "json_writer.h"
 #include "params.h"

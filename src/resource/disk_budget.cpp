@@ -1,6 +1,6 @@
 // Reserves live filesystem capacity for concurrent Spring-owned writes.
 
-#include "disk_budget.h"
+#include "resource/disk_budget.h"
 
 #include <algorithm>
 #include <limits>

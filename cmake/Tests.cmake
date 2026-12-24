@@ -68,12 +68,15 @@ set(unit_test_sources
     tests/unit/preprocess_unit_tests.cpp
     tests/unit/encoder_unit_tests.cpp
     tests/unit/decompress_archive_io_unit_tests.cpp
+    tests/unit/resource_unit_tests.cpp
+    tests/unit/compression_unit_tests.cpp
+    tests/unit/concurrency_unit_tests.cpp
 )
 
 add_executable(unit-tests ${unit_test_sources})
 target_sources(
     unit-tests
-    PRIVATE ${source_dir}/common/memory_budget_operators.cpp
+    PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
 )
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
@@ -101,6 +104,9 @@ spring_add_doctest_source_groups(
 )
 set_tests_properties(unit_assay PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_common PROPERTIES TIMEOUT 300)
+set_tests_properties(unit_resource PROPERTIES TIMEOUT 300)
+set_tests_properties(unit_compression PROPERTIES TIMEOUT 300)
+set_tests_properties(unit_concurrency PROPERTIES TIMEOUT 300)
 
 set(integration_test_sources
     tests/integration/integration_tests.cpp
@@ -112,7 +118,7 @@ set(integration_test_sources
 add_executable(integration-tests ${integration_test_sources})
 target_sources(
     integration-tests
-    PRIVATE ${source_dir}/common/memory_budget_operators.cpp
+    PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
 )
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)

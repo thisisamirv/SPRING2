@@ -1,16 +1,15 @@
 // Merged unit tests. Sources: archive_integrity_unit_tests.cpp,
 // archive_metadata_version_unit_tests.cpp, bundle_manifest_unit_tests.cpp
-#include "../../src/common/archive_integrity.h"
+#include "../../src/archive/archive_integrity.h"
+#include "../../src/archive/bundle_manifest.h"
+#include "../../src/archive/fs_utils.h"
+#include "../../src/archive/sha256.h"
 #include "../../src/common/bounded_access.h"
-#include "../../src/common/bundle_manifest.h"
-#include "../../src/common/disk_budget.h"
-#include "../../src/common/disk_manager.h"
-#include "../../src/common/fs_utils.h"
 #include "../../src/common/params.h"
-#include "../../src/common/sha256.h"
 #include "../../src/decompress/archive_record_reconstruction.h"
 #include "../../src/workflow/workflow_internal.h"
 #include "../support/doctest.h"
+#include "io_utils.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -38,32 +37,6 @@ TEST_CASE("unsupported outer compression signature is rejected") {
       spring::read_all_files_from_tar_bytes(compressed),
       "Compressed tar archives are not supported; expected plain ustar.",
       std::runtime_error);
-}
-
-TEST_CASE("temporary disk reserve scales conservatively with filesystem size") {
-  constexpr uint64_t mebibyte = 1024ULL * 1024ULL;
-  CHECK(spring::disk_space_safety_reserve_bytes(100 * mebibyte) ==
-        16 * mebibyte);
-  CHECK(spring::disk_space_safety_reserve_bytes(10ULL * 1024ULL * mebibyte) ==
-        (10ULL * 1024ULL * mebibyte) / 100);
-  CHECK(spring::disk_space_safety_reserve_bytes(
-            200ULL * 1024ULL * 1024ULL * mebibyte) == 1024ULL * mebibyte);
-}
-
-TEST_CASE("disk write guard permits writes that preserve filesystem reserve") {
-  std::ostringstream output;
-  const auto path =
-      std::filesystem::temp_directory_path() / "spring-disk-guard-test";
-  spring::write_disk_bytes(output, path, "guarded data");
-  CHECK(output.str() == "guarded data");
-}
-
-TEST_CASE("disk budget rejects writes that would consume the safety reserve") {
-  const auto path =
-      std::filesystem::temp_directory_path() / "spring-disk-budget-test";
-  CHECK_THROWS_AS(static_cast<void>(spring::reserve_disk_write(
-                      path, std::numeric_limits<uint64_t>::max())),
-                  std::runtime_error);
 }
 
 TEST_CASE("SHA-256 matches NIST empty and abc digests") {
@@ -810,4 +783,76 @@ TEST_CASE("verify_read3_alias_binding fails audit when mate digests absent") {
   CHECK_THROWS_AS(spring::verify_read3_alias_binding(manifest, "not-a-tar",
                                                      /*require_digests=*/true),
                   std::runtime_error);
+}
+
+TEST_CASE("bundle_manifest rejects trailing junk in alias CRC fields") {
+  const std::string text = "version=SPRING2_BUNDLE_V1\n"
+                           "read_archive=reads.sp\n"
+                           "has_r3=1\n"
+                           "read3_archive=\n"
+                           "read3_alias_source=R1\n"
+                           "read3_alias_digests=1\n"
+                           "read3_alias_sequence_crc=12abc\n"
+                           "read3_alias_quality_crc=22\n"
+                           "read3_alias_id_crc=33\n"
+                           "has_index=0\n"
+                           "index_archive=\n"
+                           "has_i2=0\n"
+                           "r1_name=r1.fastq\n"
+                           "r2_name=r2.fastq\n"
+                           "r3_name=r3.fastq\n"
+                           "i1_name=\n"
+                           "i2_name=\n";
+  CHECK_THROWS_AS(spring::read_bundle_manifest_from_string(text),
+                  std::runtime_error);
+}
+
+TEST_CASE("read_fastq_block reports inputs the archive normalises") {
+  const auto observe =
+      [](const std::string &text,
+         const bool plus_has_id) -> spring::fastq_format_notes {
+    std::istringstream input(text);
+    std::array<std::string, 3> ids;
+    std::array<std::string, 3> reads;
+    std::array<std::string, 3> qualities;
+    spring::fastq_format_notes notes;
+    notes.plus_repeats_id = plus_has_id;
+    bool saw_crlf = false;
+    (void)spring::read_fastq_block(
+        &input, ids.data(), reads.data(), qualities.data(), 3, false, nullptr,
+        nullptr, nullptr, nullptr, nullptr, false, &saw_crlf, nullptr, &notes);
+    return notes;
+  };
+  const auto canonical = observe("@a\nAC\n+\nII\n@b\nGT\n+\nII\n", false);
+  CHECK_FALSE(canonical.nonstandard_plus);
+  CHECK_FALSE(canonical.missing_final_newline);
+  CHECK_FALSE(canonical.saw_crlf_line);
+
+  CHECK(observe("@a\nAC\n+\nII\n@b\nGT\n+b\nII\n", false).nonstandard_plus);
+  CHECK(observe("@a\nAC\n+a\nII\n@b\nGT\n+\nII\n", true).nonstandard_plus);
+  CHECK_FALSE(
+      observe("@a\nAC\n+a\nII\n@b\nGT\n+b\nII\n", true).nonstandard_plus);
+  CHECK(observe("@a\nAC\n+\nII", false).missing_final_newline);
+
+  const auto mixed = observe("@a\r\nAC\r\n+\r\nII\r\n@b\nGT\n+\nII\n", false);
+  CHECK(mixed.saw_crlf_line);
+  CHECK(mixed.saw_lf_line);
+}
+
+TEST_CASE("bundle_manifest rejects file names that carry a path") {
+  const auto manifest_with_name = [](const std::string &name) -> std::string {
+    return "version=SPRING2_BUNDLE_V1\nread_archive=reads.sp\nhas_r3=0\n"
+           "read3_archive=\nread3_alias_source=\nhas_index=0\nindex_archive=\n"
+           "has_i2=0\nr1_name=" +
+           name + "\nr2_name=r2.fastq\nr3_name=\ni1_name=\ni2_name=\n";
+  };
+  CHECK_NOTHROW(spring::read_bundle_manifest_from_string(
+      manifest_with_name("sample:1.fastq")));
+  for (const char *unsafe :
+       {"../escape.fq", "dir/r1.fq", "dir\\r1.fq", "..", "."}) {
+    CAPTURE(unsafe);
+    CHECK_THROWS_AS(
+        spring::read_bundle_manifest_from_string(manifest_with_name(unsafe)),
+        std::runtime_error);
+  }
 }

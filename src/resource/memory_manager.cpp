@@ -1,6 +1,6 @@
 // Implements platform, cgroup, and scheduler memory availability detection.
 
-#include "memory_manager.h"
+#include "resource/memory_manager.h"
 #include "environment.h"
 #include <algorithm>
 #include <array>

@@ -1,7 +1,7 @@
 // Merged workflow / storage-path / reader integration tests.
-#include "common/archive_integrity.h"
-#include "common/fs_utils.h"
-#include "common/integrity_utils.h"
+#include "archive/archive_integrity.h"
+#include "archive/fs_utils.h"
+#include "archive/integrity_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/stream_modes.h"

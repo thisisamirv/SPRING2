@@ -7,11 +7,11 @@
 #include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "io_utils.h"
-#include "memory_budget.h"
-#include "memory_manager.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
+#include "resource/memory_budget.h"
+#include "resource/memory_manager.h"
 #include "workflow_api.h"
 #include "workflow_internal.h"
 

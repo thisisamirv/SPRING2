@@ -1,10 +1,10 @@
 #include "grouped_lane_recovery.h"
 
 #include "bgzf.h"
-#include "disk_manager.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "progress.h"
+#include "resource/disk_manager.h"
 #include "workflow_internal.h"
 #include <algorithm>
 #include <array>

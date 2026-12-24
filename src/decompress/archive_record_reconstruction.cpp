@@ -11,6 +11,7 @@
 #include "common/test_failure_injection.h"
 #include "decompress_archive_io.h"
 #include "dna_utils.h"
+#include "interrupt.h"
 #include "io_utils.h"
 #include "params.h"
 #include "parse_utils.h"

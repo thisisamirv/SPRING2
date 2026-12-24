@@ -1,6 +1,6 @@
 // Merged unit tests. Sources: reorder_performance_unit_tests.cpp,
 // reorder_quality_id_unit_tests.cpp, bucket_offset_scan_unit_tests.cpp
-#include "../../src/common/bitset_dictionary.h"
+#include "../../src/compression/bitset_dictionary.h"
 #include "../../src/reorder/reorder_chunk_config.h"
 #include "../../src/reorder/reorder_secondary_index.h"
 #include "../../src/reorder/reorder_shift_config.h"

@@ -6,12 +6,13 @@
 
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
-#include "common/bundle_manifest.h"
+#include "bundle_manifest.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
-#include "memory_manager.h"
+#include "interrupt.h"
 #include "params.h"
 #include "progress.h"
+#include "resource/memory_manager.h"
 #include "workflow_api.h"
 #include <array>
 #include <chrono>

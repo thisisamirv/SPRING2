@@ -6,7 +6,6 @@
 
 #include "bitset_dictionary.h"
 #include "bounded_access.h"
-#include "disk_manager.h"
 #include "dna_utils.h"
 #include "encoder.h"
 #include "fs_utils.h"
@@ -16,6 +15,7 @@
 #include "progress.h"
 #include "raii.h"
 #include "read_reordering.h"
+#include "resource/disk_manager.h"
 #include "stream_modes.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"

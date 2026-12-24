@@ -5,12 +5,12 @@
 #define SPRING_BITSET_DICTIONARY_H_
 
 #include "bounded_access.h"
-#include "disk_manager.h"
 #include "dna_utils.h"
-#include "memory_budget.h"
 #include "parse_utils.h"
 #include "progress.h"
 #include "pthash.hpp"
+#include "resource/disk_manager.h"
+#include "resource/memory_budget.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <atomic>

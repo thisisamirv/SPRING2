@@ -5,11 +5,11 @@
 #include "quality_id_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
-#include "disk_manager.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
+#include "resource/disk_manager.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"
 #include <algorithm>

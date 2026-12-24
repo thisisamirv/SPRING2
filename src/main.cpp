@@ -2,6 +2,7 @@
 // including option parsing and dispatch to compress/decompress modes.
 
 #include "bounded_access.h"
+#include "interrupt.h"
 #include "interrupt_watchdog.h"
 #include "json_writer.h"
 #include "params.h"
