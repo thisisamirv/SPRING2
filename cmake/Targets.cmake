@@ -116,6 +116,82 @@ target_link_libraries(spring2 PRIVATE spring_core)
 spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)
 
+if(WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    execute_process(
+        COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs
+        RESULT_VARIABLE spring_gcc_specs_result
+        OUTPUT_VARIABLE spring_gcc_specs
+        ERROR_VARIABLE spring_gcc_specs_error
+    )
+    if(NOT "${spring_gcc_specs_result}" STREQUAL "0")
+        message(
+            FATAL_ERROR
+            "Unable to inspect MinGW GCC linker specs: ${spring_gcc_specs_error}"
+        )
+    endif()
+
+    set(spring_default_manifest_spec "%:if-exists(default-manifest.o%s)")
+    string(
+        FIND "${spring_gcc_specs}"
+        "${spring_default_manifest_spec}"
+        spring_default_manifest_spec_index
+    )
+    if(NOT spring_default_manifest_spec_index EQUAL -1)
+        string(FIND "${spring_gcc_specs}" "*endfile:" spring_endfile_start)
+        if(spring_endfile_start EQUAL -1)
+            message(FATAL_ERROR "MinGW GCC specs have no *endfile: section")
+        endif()
+
+        string(LENGTH "*endfile:" spring_endfile_header_length)
+        math(
+            EXPR spring_endfile_body_start
+            "${spring_endfile_start} + ${spring_endfile_header_length}"
+        )
+        string(
+            SUBSTRING "${spring_gcc_specs}"
+            ${spring_endfile_body_start}
+            -1
+            spring_endfile_tail
+        )
+        string(FIND "${spring_endfile_tail}" "\n*" spring_next_spec_start)
+        if(spring_next_spec_start EQUAL -1)
+            set(spring_endfile_body "${spring_endfile_tail}")
+        else()
+            string(
+                SUBSTRING "${spring_endfile_tail}"
+                0
+                ${spring_next_spec_start}
+                spring_endfile_body
+            )
+        endif()
+        string(
+            FIND "${spring_endfile_body}"
+            "${spring_default_manifest_spec}"
+            spring_default_manifest_endfile_index
+        )
+        if(spring_default_manifest_endfile_index EQUAL -1)
+            message(
+                FATAL_ERROR
+                "MinGW GCC injects default-manifest.o outside its *endfile spec"
+            )
+        endif()
+        string(
+            REPLACE "${spring_default_manifest_spec}"
+            ""
+            spring_endfile_body
+            "${spring_endfile_body}"
+        )
+
+        set(spring2_mingw_specs
+            "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2-mingw.specs"
+        )
+        file(WRITE "${spring2_mingw_specs}" "*endfile:${spring_endfile_body}\n")
+        # Some MinGW GCC toolchains inject default-manifest.o from *endfile.
+        # Drop only that token because spring2.rc embeds the app manifest.
+        target_link_options(spring2 PRIVATE "-specs=${spring2_mingw_specs}")
+    endif()
+endif()
+
 if(WIN32)
     # Merge UTF-8 activeCodePage into the linker-embedded app manifest so
     # narrow main() argv uses UTF-8 on Windows 10 1903+ (avoid embedding the
