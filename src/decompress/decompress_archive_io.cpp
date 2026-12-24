@@ -9,6 +9,7 @@
 #include "libbsc.h"
 #include "params.h"
 #include "progress.h"
+#include "resource/disk_manager.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
@@ -71,7 +72,7 @@ void write_binary_temp_file(const std::filesystem::path &path,
                              path.generic_string());
   }
   if (!bytes.empty()) {
-    output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    write_disk_bytes(output, path, bytes);
   }
   if (!output.good()) {
     throw std::runtime_error("Failed writing legacy decode temp file: " +

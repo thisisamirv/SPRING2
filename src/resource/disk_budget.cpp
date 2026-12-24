@@ -3,6 +3,7 @@
 #include "resource/disk_budget.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -11,7 +12,15 @@
 #include <unordered_map>
 #include <utility>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #endif
 
@@ -32,13 +41,42 @@ std::unordered_map<std::string, disk_write_state> disk_write_states;
 auto disk_space_reservation_key(const std::filesystem::path &path)
     -> std::string {
 #ifdef _WIN32
-  std::error_code canonical_ec;
-  const auto canonical_parent = std::filesystem::weakly_canonical(
-      path.has_parent_path() ? path.parent_path() : std::filesystem::path("."),
-      canonical_ec);
-  const std::filesystem::path identity_path =
-      canonical_ec ? path.lexically_normal() : canonical_parent;
-  return identity_path.root_name().string();
+  const std::filesystem::path parent =
+      path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+  std::array<wchar_t, 32768> volume_path{};
+  if (!GetVolumePathNameW(parent.c_str(), volume_path.data(),
+                          static_cast<DWORD>(volume_path.size()))) {
+    const DWORD error = GetLastError();
+    throw std::system_error(
+        static_cast<int>(error), std::system_category(),
+        "Unable to identify the filesystem for disk reservation '" +
+            path.string() + "'.");
+  }
+
+  std::array<wchar_t, 32768> volume_name{};
+  if (GetVolumeNameForVolumeMountPointW(
+          volume_path.data(), volume_name.data(),
+          static_cast<DWORD>(volume_name.size()))) {
+    return std::filesystem::path(volume_name.data()).string();
+  }
+
+  const DWORD volume_name_error = GetLastError();
+  if (GetDriveTypeW(volume_path.data()) == DRIVE_REMOTE) {
+    std::wstring network_root(volume_path.data());
+    std::transform(network_root.begin(), network_root.end(),
+                   network_root.begin(), [](const wchar_t character) {
+                     if (character >= L'a' && character <= L'z') {
+                       return static_cast<wchar_t>(character - (L'a' - L'A'));
+                     }
+                     return character;
+                   });
+    return std::filesystem::path(network_root).string();
+  }
+
+  throw std::system_error(
+      static_cast<int>(volume_name_error), std::system_category(),
+      "Unable to identify the volume for disk reservation '" + path.string() +
+          "'.");
 #else
   struct stat filesystem_status{};
   const std::filesystem::path parent =

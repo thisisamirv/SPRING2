@@ -17,6 +17,7 @@
 #include "reorder_chunk_config.h"
 #include "reorder_secondary_index.h"
 #include "reorder_shift_config.h"
+#include "resource/disk_manager.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -1978,7 +1979,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
       throw std::runtime_error("Cannot write spill file: " + path.string());
     }
     if (!data.empty()) {
-      file.write(data.data(), static_cast<std::streamsize>(data.size()));
+      write_disk_bytes(file, path, data);
     }
     if (!file) {
       throw std::runtime_error("Failed writing spill file: " + path.string());
@@ -1995,7 +1996,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     if (!file) {
       throw std::runtime_error("Cannot append to spill file: " + path.string());
     }
-    file.write(data.data(), static_cast<std::streamsize>(data.size()));
+    write_disk_bytes(file, path, data);
     if (!file) {
       throw std::runtime_error("Failed appending spill file: " + path.string());
     }
@@ -2021,7 +2022,9 @@ auto reorder_main(reorder_input_artifact input_artifact,
       input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const std::streamsize count = input.gcount();
       if (count > 0) {
-        output.write(buffer.data(), count);
+        write_disk_bytes(
+            output, destination,
+            std::string_view(buffer.data(), static_cast<std::size_t>(count)));
         if (!output) {
           throw std::runtime_error("Failed writing spill file: " +
                                    destination.string());
@@ -2071,7 +2074,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
           throw std::runtime_error("Cannot spill read stream: " + path);
         }
         if (!data.empty()) {
-          file.write(data.data(), static_cast<std::streamsize>(data.size()));
+          write_disk_bytes(file, path, data);
         }
         if (!file) {
           throw std::runtime_error("Failed writing spilled read stream: " +
