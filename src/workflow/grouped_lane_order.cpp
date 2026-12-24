@@ -289,12 +289,9 @@ void write_identity_grouped_order(uint32_t num_reads, const fs::path &output) {
   }
 }
 
-// The three paths identify distinct files in the caller's grouped workspace.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-void stage_grouped_lane_in_shared_order(const std::string &input_path,
-                                        const fs::path &order_path,
-                                        const fs::path &output_path,
-                                        const fs::path &scratch_dir) {
+void stage_grouped_lane_in_shared_order(
+    const grouped_lane_staging_paths &paths) {
+  const auto &[input_path, order_path, output_path, scratch_dir] = paths;
   if (!fs::create_directory(scratch_dir)) {
     throw std::runtime_error("Failed to create grouped ordering workspace.");
   }
@@ -400,6 +397,4 @@ void stage_grouped_lane_in_shared_order(const std::string &input_path,
   fs::remove(offsets_path);
   fs::remove(scratch_dir);
 }
-// NOLINTEND(bugprone-easily-swappable-parameters)
-
 } // namespace spring

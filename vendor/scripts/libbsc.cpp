@@ -94,7 +94,6 @@ auto open_binary_input_cloexec(const char *path) -> std::FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
   // FILE is returned for mutable I/O by the caller.
   // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
   std::FILE *stream = _fdopen(descriptor, "rb");
@@ -136,7 +135,6 @@ auto open_binary_output_cloexec(const char *path) -> std::FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
   // FILE is returned for mutable I/O by the caller.
   // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
   std::FILE *stream = _fdopen(descriptor, "wb");

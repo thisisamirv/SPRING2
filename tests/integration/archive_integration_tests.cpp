@@ -987,8 +987,12 @@ TEST_CASE("Shared ordering preserves FASTQ end-of-file formatting") {
     out << first << second << third;
     REQUIRE(static_cast<bool>(out));
   }
-  spring::stage_grouped_lane_in_shared_order(input, order, output,
-                                             fs::path(dir) / "scratch");
+  spring::stage_grouped_lane_in_shared_order({
+      .input = input,
+      .order = order,
+      .output = output,
+      .scratch = fs::path(dir) / "scratch",
+  });
   std::string expected = third;
   expected += "\r\n";
   expected += first;
@@ -1001,8 +1005,12 @@ TEST_CASE("Shared ordering preserves FASTQ end-of-file formatting") {
     out << first << second << third << "\r\n\r\n";
     REQUIRE(static_cast<bool>(out));
   }
-  spring::stage_grouped_lane_in_shared_order(input, order, output,
-                                             fs::path(dir) / "scratch");
+  spring::stage_grouped_lane_in_shared_order({
+      .input = input,
+      .order = order,
+      .output = output,
+      .scratch = fs::path(dir) / "scratch",
+  });
   expected = third;
   expected += "\r\n";
   expected += first;

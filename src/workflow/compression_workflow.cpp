@@ -2071,9 +2071,12 @@ void compress_grouped_secondary(const grouped_secondary_context &context,
         const std::string staging_name =
             std::string(group_name) + "-" + std::to_string(i);
         const auto staged = context.temp_dir / ("ordered-" + staging_name);
-        stage_grouped_lane_in_shared_order(
-            inputs.at(i), context.temp_dir / "shared-order.bin", staged,
-            context.temp_dir / ("stage-" + staging_name));
+        stage_grouped_lane_in_shared_order({
+            .input = inputs.at(i),
+            .order = context.temp_dir / "shared-order.bin",
+            .output = staged,
+            .scratch = context.temp_dir / ("stage-" + staging_name),
+        });
         staged_inputs.push_back(staged.string());
       }
     }

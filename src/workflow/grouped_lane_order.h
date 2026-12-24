@@ -20,10 +20,14 @@ void write_grouped_shared_order(const std::vector<uint32_t> &entries,
                                 const std::filesystem::path &output);
 void write_identity_grouped_order(uint32_t num_reads,
                                   const std::filesystem::path &output);
-void stage_grouped_lane_in_shared_order(const std::string &input,
-                                        const std::filesystem::path &order,
-                                        const std::filesystem::path &output,
-                                        const std::filesystem::path &scratch);
+struct grouped_lane_staging_paths {
+  const std::string &input;
+  const std::filesystem::path &order;
+  const std::filesystem::path &output;
+  const std::filesystem::path &scratch;
+};
+void stage_grouped_lane_in_shared_order(
+    const grouped_lane_staging_paths &paths);
 
 } // namespace spring
 #endif
