@@ -70,8 +70,7 @@ constexpr uint32_t DICT_SINGLE_STAGE_READ_THRESHOLD = 50000;
 constexpr int NUM_READS_PER_BLOCK = 256000;
 constexpr int NUM_READS_PER_BLOCK_LONG = 10000;
 
-// Default compression level (1-9) used by the CLI. This value is passed
-// directly to gzip (1-9) and scaled to Zstd (1-22) where Zstd is used.
+// Default compression level (1-9) for gzip output and read-reordering search.
 static constexpr int DEFAULT_COMPRESSION_LEVEL = 6;
 
 // Maximum allowed growth (in bases) for a single consensus contig before

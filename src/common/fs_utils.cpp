@@ -184,16 +184,13 @@ auto normalize_archive_entry_name(std::string entry_name) -> std::string {
 }
 
 constexpr unsigned char kGzipId2 = 0x8B;
-constexpr unsigned char kZstdMagic1 = 0xB5;
-constexpr unsigned char kZstdMagic2 = 0x2F;
-constexpr unsigned char kZstdMagic3 = 0xFD;
+constexpr std::string_view kUnsupportedFrameMagic = "\x28\xb5\x2f\xfd";
 constexpr unsigned char kXzMagic0 = 0xFD;
 constexpr unsigned char kXzMagic1 = 0x37;
 constexpr unsigned char kXzMagic2 = 0x7A;
 constexpr unsigned char kXzMagic3 = 0x58;
 constexpr unsigned char kXzMagic4 = 0x5A;
 constexpr std::size_t kGzipMagicBytes = 2;
-constexpr std::size_t kZstdMagicBytes = 4;
 constexpr std::size_t kXzMagicBytes = 6;
 
 void reject_compressed_outer_tar(std::string_view probe) {
@@ -203,13 +200,9 @@ void reject_compressed_outer_tar(std::string_view probe) {
     throw std::runtime_error(
         "Gzip-wrapped tar archives are not supported; expected plain ustar.");
   }
-  if (probe.size() >= kZstdMagicBytes &&
-      static_cast<unsigned char>(spring::at(probe, 0)) == 0x28 &&
-      static_cast<unsigned char>(spring::at(probe, 1)) == kZstdMagic1 &&
-      static_cast<unsigned char>(spring::at(probe, 2)) == kZstdMagic2 &&
-      static_cast<unsigned char>(spring::at(probe, 3)) == kZstdMagic3) {
+  if (probe.starts_with(kUnsupportedFrameMagic)) {
     throw std::runtime_error(
-        "Zstd-wrapped tar archives are not supported; expected plain ustar.");
+        "Compressed tar archives are not supported; expected plain ustar.");
   }
   // xz: FD 37 7A 58 5A 00
   if (probe.size() >= kXzMagicBytes &&

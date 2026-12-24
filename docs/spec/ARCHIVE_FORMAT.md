@@ -49,7 +49,8 @@ empty.
 
 An archive (extension `.sp` by convention) is a **plain, uncompressed POSIX tar**
 stream. There is no outer magic number and no outer compression: a stream
-starting with a gzip, Zstandard or XZ signature MUST be rejected.
+starting with a gzip or XZ signature, or the bytes `28 B5 2F FD`, MUST be
+rejected.
 
 Writers produce:
 

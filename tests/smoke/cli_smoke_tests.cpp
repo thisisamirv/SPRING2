@@ -25,6 +25,16 @@ using smoke_test_support::SmokeWorkspace;
 
 namespace {
 
+TEST_CASE("Smoke help describes compression level") {
+  const auto help = run_spring_capture({"--help"});
+  CHECK(help.status == 0);
+  CHECK(
+      smoke_test_support::normalize_text(help.output)
+          .find("compression level (1-9) for gzip output\n"
+                "                                  and read-reordering search\n"
+                "  -s [ --strip ]") != std::string::npos);
+}
+
 TEST_CASE("Smoke multi-threaded single-end round-trip") {
   const SmokeWorkspace workspace("threaded_single_roundtrip");
   const auto archive = workspace.path("archive.sp");

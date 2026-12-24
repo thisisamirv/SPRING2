@@ -111,9 +111,8 @@ Allowed options:
   -R3 [ --R3 ] arg                input read-3 file (optional; requires --R2)
   -I1 [ --I1 ] arg                input index-read-1 file (optional; requires --R2)
   -I2 [ --I2 ] arg                input index-read-2 file (optional; requires --I1)
-  -l [ --level ] arg (=6)         compression level (1-9) to use for output
-                                  (.gz) formatting (passed to gzip unchanged
-                                  and scaled to Zstd 1-22 internally)
+  -l [ --level ] arg (=6)         compression level (1-9) for gzip output
+                                  and read-reordering search
   -s [ --strip ] arg              discard data: i (ids), o (order), q (quality)
                                   Example: --strip io to drop ids and order.
   -q [ --qmod ] arg               quality mode: possible modes are

@@ -29,6 +29,14 @@ using spring::archive_integrity_status;
 using spring::sha256_digest;
 using spring::tar_archive_source;
 
+TEST_CASE("unsupported outer compression signature is rejected") {
+  const std::string compressed("\x28\xb5\x2f\xfd", 4);
+  CHECK_THROWS_WITH_AS(
+      spring::read_all_files_from_tar_bytes(compressed),
+      "Compressed tar archives are not supported; expected plain ustar.",
+      std::runtime_error);
+}
+
 TEST_CASE("SHA-256 matches NIST empty and abc digests") {
   CHECK(spring::sha256_to_hex(spring::sha256_bytes("")) ==
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
