@@ -60,6 +60,27 @@ TEST_CASE("parallel_for propagates worker exceptions") {
                   std::runtime_error);
 }
 
+TEST_CASE("parallel_for observes interruption between work items") {
+  std::atomic<int> completed{0};
+  spring::clear_interrupt();
+  CHECK_THROWS_AS(parallel_for(0, 100, 1,
+                               [&](int64_t) {
+                                 ++completed;
+                                 spring::request_interrupt();
+                               }),
+                  std::runtime_error);
+  CHECK(completed.load() == 1);
+
+  spring::request_interrupt();
+  CHECK_THROWS_AS(parallel_for(0, 100, 4, [&](int64_t) { ++completed; }),
+                  std::runtime_error);
+  spring::clear_interrupt();
+  CHECK(completed.load() == 1);
+
+  parallel_for(0, 1, 1, [&](int64_t) { ++completed; });
+  CHECK(completed.load() == 2);
+}
+
 TEST_CASE("ThreadPool propagates task exceptions and remains usable") {
   spring::ThreadPool pool(1);
   auto failed_task =

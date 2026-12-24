@@ -6,7 +6,7 @@
 #include "bounded_access.h"
 #include "common/test_failure_injection.h"
 #include "dna_utils.h"
-#include "fs_utils.h"
+#include "interrupt.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -210,6 +210,9 @@ namespace {
 
     sequence_length += record_len;
     for (uint32_t input_index = 0; input_index < record_len; ++input_index) {
+      if ((input_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       trailing_bases.at(trailing_count) = spring::at(dna, input_index);
       ++trailing_count;
       if (trailing_count < bases_per_byte) {

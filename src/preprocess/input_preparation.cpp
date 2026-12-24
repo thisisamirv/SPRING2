@@ -902,6 +902,9 @@ auto strip_poly_at_step(const prep_state &state, int stream_index,
     bool any_stripped = false;
     for (uint32_t read_index = 0; read_index < step.reads_in_step;
          ++read_index) {
+      if ((read_index & 0xffU) == 0) {
+        throw_if_interrupted();
+      }
       if (read_contains_N_array.at(read_index) != 0) {
         continue;
       }
@@ -958,6 +961,9 @@ auto apply_atac_adapter_strips(const prep_state &state, stream_step_data &step)
   auto &read_lengths_array = *state.read_lengths_array;
   bool any_stripped = false;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     const uint32_t strip_len =
         static_cast<unsigned>(step.step_atac_adapter_info.at(read_index)) >> 1U;
     if (strip_len == 0) {
@@ -1001,6 +1007,9 @@ auto strip_atac_adapter_step(const prep_state &state, int stream_index,
     uint64_t stripped_bases = 0;
     for (uint32_t read_index = 0; read_index < step.reads_in_step;
          ++read_index) {
+      if ((read_index & 0xffU) == 0) {
+        throw_if_interrupted();
+      }
       if (read_contains_N_array.at(read_index) != 0) {
         continue;
       }
@@ -1060,6 +1069,9 @@ auto note_step_max_length(const prep_state &state, const stream_step_data &step)
   auto &observed_summary = *state.observed_summary;
   auto &read_lengths_array = *state.read_lengths_array;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     observed_summary.max_read_length = std::max(
         observed_summary.max_read_length, read_lengths_array.at(read_index));
   }
@@ -1076,6 +1088,9 @@ auto index_suffix_batch_matches(const prep_state &state, int stream_index,
     -> bool {
   auto &read_array = *state.read_array;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     std::string candidate_id = at(strip_id_span, read_index);
     const std::string &seq1 = (i1_seqs != nullptr) ? i1_seqs->at(read_index)
                                                    : read_array.at(read_index);
@@ -1096,6 +1111,9 @@ auto apply_index_suffix_strips(const prep_state &state, int stream_index,
   auto &cp = *state.cp;
   auto &read_array = *state.read_array;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     const std::string &seq1 = (i1_seqs != nullptr) ? i1_seqs->at(read_index)
                                                    : read_array.at(read_index);
     const std::string *seq2 =
@@ -1128,10 +1146,15 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
     return;
   }
   if (stream_index == 0 && defer_stream0_id_write_for_index_suffix) {
-    index_id_strip_i1_seqs.assign(
-        read_array.begin(),
-        std::next(read_array.begin(),
-                  static_cast<std::ptrdiff_t>(step.reads_in_step)));
+    index_id_strip_i1_seqs.clear();
+    index_id_strip_i1_seqs.reserve(step.reads_in_step);
+    for (uint32_t read_index = 0; read_index < step.reads_in_step;
+         ++read_index) {
+      if ((read_index & 0xffU) == 0) {
+        throw_if_interrupted();
+      }
+      index_id_strip_i1_seqs.push_back(read_array.at(read_index));
+    }
     deferred_stream0_id_reads_in_step = step.reads_in_step;
     return;
   }
@@ -1173,10 +1196,17 @@ auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
                               i1_seqs);
     return;
   }
-  const bool has_colon_ending_id =
-      std::ranges::any_of(strip_id_span, [](const std::string &id) -> bool {
-        return !id.empty() && id.back() == ':';
-      });
+  bool has_colon_ending_id = false;
+  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
+    const std::string &id = at(strip_id_span, read_index);
+    if (!id.empty() && id.back() == ':') {
+      has_colon_ending_id = true;
+      break;
+    }
+  }
   if (has_colon_ending_id) {
     if (grouped_index_id_suffix_strip_active) {
       throw std::runtime_error(
@@ -1208,6 +1238,9 @@ auto strip_cb_prefix_step(const prep_state &state, int stream_index,
                            static_cast<size_t>(cp.encoding.cb_len));
   }
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    if ((read_index & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     const std::string &read_seq = read_array.at(read_index);
     if (read_seq.size() <= cp.encoding.cb_len) {
       throw std::runtime_error(

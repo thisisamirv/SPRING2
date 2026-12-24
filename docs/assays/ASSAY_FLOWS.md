@@ -78,7 +78,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [ ] **Partial:** Bounded disk-route memory for tail reordering (tail reordering still loads complete streams and per-read records, even on the disk route)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; the final archive is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel side-stream packing are implemented; tail reordering is not fully chunked)
-  - [ ] **Partial:** Cancellation responsiveness (pipeline cancellation checks exist, but large tail-processing loops lack their own interruption checks)
+  - [x] Cooperative cancellation checks in input and RNA-tail loops every 256 records and tail permutation every 4096 records; individual blocking operations and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
 
 - **Effectiveness and Validation**
@@ -182,7 +182,7 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
   - [ ] **Partial:** Bounded disk-route memory for barcode and tail reordering (both still load full side streams, even on the disk route)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; final archive output is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel encoding exist; barcode and tail side streams are not fully chunked)
-  - [ ] **Partial:** Cancellation responsiveness (pipeline checks exist; barcode/tail processing loops lack their own interruption checks)
+  - [x] Cooperative cancellation checks in barcode, index-suffix, and tail preprocessing every 256 records and side-stream permutation every 4096 records; blocking BSC calls and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
 
 - **Effectiveness and Validation**
@@ -295,7 +295,7 @@ Uses conversion-aware dictionary keys/read matching and ternary packing of encod
   - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (standard reorder/encoder shards and parallel packed-chunk processing)
-  - [ ] **Partial:** Cancellation responsiveness (pipeline checks exist; inner sequence-packing loops do not have their own interruption checks)
+  - [x] Cooperative cancellation checks in shared sequence packing every 4096 bases; blocking operations and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
 
 - **Effectiveness and Validation**
@@ -413,7 +413,7 @@ Bisulfite was approximately 0.5% larger on this mixed-strand sample. These are s
   - [ ] Avoid repeated side-stream compression (stripped-order processing expands the completed libbsc stream, permutes records, and recompresses it)
   - [ ] Fully streaming adapter handling on the disk route (whole-stream reorder allocations remain)
   - [ ] Exact ATAC-specific resource model including all marker bytes, quality strings, and permutation copies
-  - [ ] **Partial:** Cancellation responsiveness (surrounding pipeline checks exist; inner adapter matching and side-stream permutation/rebuilding loops do not have their own interruption checks)
+  - [x] Cooperative cancellation checks in adapter matching every 256 records and side-stream permutation every 4096 records; BSC calls cannot be interrupted mid-call, so overall response time remains unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
   - [ ] Comprehensive peak-memory/disk profiling across read lengths, adapter rates, and thread counts
 
@@ -541,7 +541,7 @@ ATAC was 512 bytes (0.2%) larger on this sample despite active stripping. These 
   - [ ] Avoid repeated side-stream compression (stripped-order processing expands the completed libbsc stream, permutes records, and recompresses it)
   - [ ] Fully streaming adapter handling on the disk route (whole-stream reorder allocations remain)
   - [ ] Exact sc-ATAC-specific resource model including all marker bytes, quality strings, and permutation copies
-  - [ ] **Partial:** Cancellation responsiveness (surrounding pipeline checks exist; inner adapter matching and side-stream permutation/rebuilding loops lack their own interruption checks)
+  - [x] Cooperative cancellation checks in adapter matching every 256 records and side-stream permutation every 4096 records; BSC calls cannot be interrupted mid-call, so overall response time remains unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
   - [ ] Comprehensive peak-memory/disk profiling across barcode layouts, adapter rates, sizes, and thread counts
 
@@ -675,7 +675,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
   - [N/A] Stripped-region side-stream permutation (there are no transform-specific tail/prefix side streams to permute)
   - [x] Known raw packing costs (a full quintet costs one byte without escapes or three bytes with an escape; a final partial group costs three bytes)
   - [ ] Exact escape-rate-specific resource model
-  - [ ] **Partial:** Cancellation responsiveness (surrounding pipeline checks exist; inner sequence-packing loops do not have their own interruption checks)
+  - [x] Cooperative cancellation checks in shared sequence packing every 4096 bases; blocking operations and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
   - [ ] Comprehensive peak-memory/disk profiling across depletion, barcode layouts, sizes, and thread counts
 
@@ -814,8 +814,8 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] Chunked processing and parallelism (parallel preprocessing, short-read reorder/encoder shards, and compressed output blocks)
   - [N/A] Assay-specific tail/prefix side-stream permutation (DNA has no such side streams to permute)
   - [REJECT] Fully streaming constant-memory short-read compression (read dictionaries, ordering structures, and accumulated artifacts require additional storage)
-  - [ ] Exact peak-resource prediction across read lengths, overlap/singleton rates, and grouped layouts
-  - [ ] **Partial:** Cancellation responsiveness (pipeline interruption checks exist; there is no universal responsiveness bound)
+  - [REJECT] Exact peak-resource prediction across read lengths, overlap/singleton rates, and grouped layouts
+  - [x] Cooperative cancellation checks between parallel work items, every 256 input records, every 4096 bases during sequence packing, every 4096 records during side-stream permutation, and at workflow stages; the CLI watchdog force-exits 850 ms after observing cancellation, but OS scheduling and blocking calls prevent a universal response-time bound, and forced exit skips cleanup
   - [x] Failure cleanup (shared exception paths clean disk workspaces)
   - [ ] Comprehensive peak-memory/disk profiling across all routes and thread counts
 

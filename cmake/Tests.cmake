@@ -179,6 +179,7 @@ set_tests_properties(
         RESOURCE_LOCK integration_workdir
         WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )
+set_tests_properties(integration_assay PROPERTIES TIMEOUT 300)
 set_tests_properties(integration_workflow PROPERTIES TIMEOUT 300)
 
 set(smoke_test_sources

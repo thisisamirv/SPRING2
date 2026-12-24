@@ -5,7 +5,7 @@
 #include "quality_id_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
-#include "fs_utils.h"
+#include "interrupt.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -833,12 +833,18 @@ void reorder_cb_prefixes(
     const std::span<const char> input_span(input.data(), input.size());
     const std::span<char> result_span(result);
     for (size_t i = 0; i < reordered_positions.size(); ++i) {
+      if ((i & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       const size_t source_offset = i * width;
       const size_t destination_offset = reordered_positions.at(i) * width;
       std::ranges::copy(input_span.subspan(source_offset, width),
                         result_span.subspan(destination_offset, width).begin());
     }
-    return bsc_compress_bytes(result);
+    throw_if_interrupted();
+    std::vector<char> compressed = bsc_compress_bytes(result);
+    throw_if_interrupted();
+    return compressed;
   };
   add_archive_member(archive_members, "cb_prefix.dna.bsc", reorder(sequence));
   if (cp.encoding.preserve_quality) {
@@ -871,6 +877,9 @@ void reorder_poly_at_tails(
     std::vector<TailRecord> tails(file_read_count);
     size_t tail_cursor = 0;
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       uint16_t info = 0;
       if (tail_cursor + sizeof(uint16_t) > raw_tails.size()) {
         throw std::runtime_error("Truncated poly-A/T tail stream: " +
@@ -894,6 +903,9 @@ void reorder_poly_at_tails(
 
     std::vector<TailRecord> reordered_tails(file_read_count);
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       reordered_tails.at(reordered_positions.at(read_index)) =
           std::move(tails.at(read_index));
     }
@@ -901,6 +913,9 @@ void reorder_poly_at_tails(
     std::string tail_bytes;
     tail_bytes.reserve(raw_tails.size());
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       tail_bytes.append(byte_ptr(&reordered_tails.at(read_index).info),
                         sizeof(uint16_t));
       const uint32_t tail_len =
@@ -937,10 +952,15 @@ void reorder_atac_adapter_tails(
       std::string qual;
     };
     std::vector<AdapterRecord> adapters(file_read_count);
+    throw_if_interrupted();
     const std::vector<char> adapter_bytes = bsc_decompress_bytes(
         std::vector<char>(compressed.begin(), compressed.end()));
+    throw_if_interrupted();
     size_t adapter_cursor = 0;
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       uint8_t info = 0;
       if (adapter_cursor + sizeof(uint8_t) > adapter_bytes.size()) {
         throw std::runtime_error("Truncated ATAC adapter stream: " +
@@ -965,6 +985,9 @@ void reorder_atac_adapter_tails(
 
     std::vector<AdapterRecord> reordered_adapters(file_read_count);
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       reordered_adapters.at(reordered_positions.at(read_index)) =
           std::move(adapters.at(read_index));
     }
@@ -972,6 +995,9 @@ void reorder_atac_adapter_tails(
     std::string reordered_adapter_bytes;
     reordered_adapter_bytes.reserve(adapter_bytes.size());
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
+      if ((read_index & 0xfffU) == 0) {
+        throw_if_interrupted();
+      }
       reordered_adapter_bytes.push_back(
           static_cast<char>(reordered_adapters.at(read_index).info));
       const uint32_t overlap =
@@ -980,9 +1006,11 @@ void reorder_atac_adapter_tails(
         reordered_adapter_bytes.append(reordered_adapters.at(read_index).qual);
       }
     }
+    throw_if_interrupted();
     const std::vector<char> compressed_adapter_bytes =
         bsc_compress_bytes(std::vector<char>(reordered_adapter_bytes.begin(),
                                              reordered_adapter_bytes.end()));
+    throw_if_interrupted();
     add_archive_member(archive_members, adapter_path + ".bsc",
                        compressed_adapter_bytes);
   }

@@ -14,6 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "interrupt.h"
+
 namespace spring {
 
 // Default worker count from hardware_concurrency (at least 1).
@@ -147,6 +149,7 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
       num_threads, {.count = count, .min_grain = min_grain});
   if (threads <= 1) {
     for (int64_t index = begin; index < end; ++index) {
+      throw_if_interrupted();
       task(index);
     }
     return;
@@ -169,6 +172,7 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
         begin + ((count * static_cast<int64_t>(shard + 1)) / threads);
     try {
       for (int64_t index = shard_begin; index < shard_end; ++index) {
+        throw_if_interrupted();
         task(index);
       }
     } catch (...) {

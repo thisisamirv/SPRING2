@@ -8,6 +8,7 @@
 #include "bounded_access.h"
 #include "core_utils.h"
 #include "integrity_utils.h"
+#include "interrupt.h"
 #include "libbsc.h"
 #include "params.h"
 #include "parse_utils.h"
@@ -895,6 +896,9 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
 
   uint32_t reads_processed = 0;
   for (; reads_processed < num_reads; reads_processed++) {
+    if ((reads_processed & 0xffU) == 0) {
+      throw_if_interrupted();
+    }
     std::string &id = nth(columns.ids, num_reads, reads_processed);
     if (!std::getline(*input_stream, id)) {
       if (input_stream->bad() ||
