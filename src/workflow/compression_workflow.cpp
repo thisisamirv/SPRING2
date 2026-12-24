@@ -2393,6 +2393,7 @@ void compress(const CompressOptions &options) {
   const uint64_t requested_budget_bytes =
       resolve_compression_memory_budget_bytes(options.memory_cap_gb);
   const uint64_t current_heap_bytes = memory_budget_used_bytes();
+  const uint64_t current_thread_stacks = memory_budget_thread_stack_bytes();
   const bool has_explicit_budget = options.memory_cap_gb > 0.0;
   if (!has_explicit_budget && requested_budget_bytes == 0) {
     throw std::runtime_error(
@@ -2406,25 +2407,35 @@ void compress(const CompressOptions &options) {
                      std::numeric_limits<uint64_t>::max() - current_heap_bytes
                  ? std::numeric_limits<uint64_t>::max()
                  : current_heap_bytes + requested_budget_bytes);
+  const uint64_t already_used =
+      saturated_byte_sum(current_heap_bytes, current_thread_stacks);
   const uint64_t available_before_stacks =
-      total_budget_bytes > current_heap_bytes
-          ? total_budget_bytes - current_heap_bytes
-          : 0;
+      total_budget_bytes > already_used ? total_budget_bytes - already_used : 0;
   const int worker_limit =
       std::min(options.num_threads, default_parallel_thread_count());
   int effective_worker_count = worker_limit;
+  const bool shared_pool_exists =
+      ThreadPool::shared_existing_worker_count() > 0;
+  const auto estimated_additional_stacks = [&](const int workers) -> uint64_t {
+    const int pool_workers = shared_pool_exists ? 0 : workers;
+    const int builders =
+        workers > 1
+            ? std::min(workers, std::max(NUM_DICT_REORDER, NUM_DICT_ENCODER))
+            : 0;
+    return estimate_thread_stack_reservation_bytes(
+        static_cast<std::size_t>(pool_workers + builders + 1));
+  };
   while (effective_worker_count > 0 &&
-         estimate_thread_stack_reservation_bytes(static_cast<std::size_t>(
-             effective_worker_count + 1)) > available_before_stacks) {
+         estimated_additional_stacks(effective_worker_count) >
+             available_before_stacks) {
     --effective_worker_count;
   }
   if (effective_worker_count == 0) {
     throw std::runtime_error(
-        "The strict memory budget cannot cover the main, watchdog, and "
-        "minimum worker thread stacks.");
+        "The strict memory budget cannot cover the estimated thread stacks.");
   }
-  const uint64_t reserved_stack_bytes = estimate_thread_stack_reservation_bytes(
-      static_cast<std::size_t>(effective_worker_count + 1));
+  const uint64_t reserved_stack_bytes =
+      estimate_thread_stack_reservation_bytes(0);
   ScopedMemoryBudget memory_budget(total_budget_bytes, reserved_stack_bytes);
   CompressOptions runtime_options = options;
   runtime_options.num_threads =

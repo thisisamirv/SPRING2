@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iostream>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -44,6 +45,18 @@ using integration_test_support::system_status;
 using integration_test_support::write_fastq_record;
 
 namespace {
+
+class ScopedCoutCapture {
+public:
+  explicit ScopedCoutCapture(std::ostream &output)
+      : previous_(std::cout.rdbuf(output.rdbuf())) {}
+  ~ScopedCoutCapture() { std::cout.rdbuf(previous_); }
+  ScopedCoutCapture(const ScopedCoutCapture &) = delete;
+  auto operator=(const ScopedCoutCapture &) -> ScopedCoutCapture & = delete;
+
+private:
+  std::streambuf *previous_;
+};
 
 auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef INTEGRATION_TEST_ASSET_DIR
@@ -171,7 +184,7 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
       " -t 1 -m 1024 > " + q(memory_log) + " 2>&1";
   const std::string disk_compress_cmd =
       spring_exe() + " -c --R1 " + q(input_fastq) + " -o " + q(disk_archive) +
-      " -t 1 -m 0.00001 > " + q(disk_log) + " 2>&1";
+      " -t 1 -m 1 -r disk > " + q(disk_log) + " 2>&1";
   const std::string memory_decompress_cmd = spring_exe() + " -d -i " +
                                             q(memory_archive) + " -o " +
                                             q(memory_output) + " -t 1";
@@ -197,9 +210,9 @@ TEST_CASE("Single-end sample matches for memory_path and disk_path") {
   CHECK(memory_log_output.find(
             "Disk-backed compression path selected based on estimated peak "
             "working memory and available memory.") == std::string::npos);
-  CHECK(disk_log_output.find(
-            "Disk-backed compression path selected based on estimated peak "
-            "working memory and available memory.") != std::string::npos);
+  CHECK(disk_log_output.find("Disk-backed compression path selected "
+                             "(--compression-route disk).") !=
+        std::string::npos);
   CHECK_FALSE(fs::exists(disk_archive + ".work-tmp"));
 
   fs::remove_all(test_dir);
@@ -337,7 +350,8 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
       " -o " + q(memory_archive) + " -t 1 -m 1024 > " + q(memory_log) + " 2>&1";
   const std::string disk_compress_cmd =
       spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
-      " -o " + q(disk_archive) + " -t 1 -m 0.00001 > " + q(disk_log) + " 2>&1";
+      " -o " + q(disk_archive) + " -t 1 -m 1 -r disk > " + q(disk_log) +
+      " 2>&1";
   const std::string memory_decompress_cmd =
       spring_exe() + " -d -i " + q(memory_archive) + " -o " + memory_r1 + " " +
       memory_r2 + " -t 1";
@@ -362,9 +376,9 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
   CHECK(memory_log_output.find(
             "Disk-backed compression path selected based on estimated peak "
             "working memory and available memory.") == std::string::npos);
-  CHECK(disk_log_output.find(
-            "Disk-backed compression path selected based on estimated peak "
-            "working memory and available memory.") != std::string::npos);
+  CHECK(disk_log_output.find("Disk-backed compression path selected "
+                             "(--compression-route disk).") !=
+        std::string::npos);
   CHECK_FALSE(fs::exists(disk_archive + ".work-tmp"));
 
   fs::remove_all(test_dir);
@@ -387,8 +401,8 @@ TEST_CASE(
   options.output_paths = {archive};
   options.num_threads = 1;
   options.verbosity = spring::log_level::quiet;
-  constexpr double kTinyMemoryCapGb = 0.00001;
-  options.memory_cap_gb = kTinyMemoryCapGb;
+  options.memory_cap_gb = 1;
+  options.compression_route = spring::CompressionStorageRoute::disk;
   {
     const ScopedEnvVar failure_point({
         .name = "SPRING_TEST_FAILURE_POINT",
@@ -422,7 +436,7 @@ TEST_CASE(
 //
 //   disk_path_external_mphf
 //                         : disk-backed path that exercises MPHF selection
-//                           policy (-m 0.00001 -v debug). With RAM-first
+//                           policy (-r disk -m 1 -v debug). With RAM-first
 //                           selection enabled, this can choose either the
 //                           in-memory MPHF route or the external-memory route
 //                           depending on available memory and dataset size.
@@ -430,20 +444,12 @@ TEST_CASE(
 //                           banner.
 //
 //   disk_path_thread_capped
-//                         : disk-backed path with thread-count capping in
-//                           effect. Forced via -t 4 combined with -m 0.00001;
-//                           available_memory_bytes is ~107 MB (0.1 GiB),
-//                           giving safe_threads = floor(0.1 / 2 / 4) = 0
-//                           → clamped to 1. NOTE: thread capping only fires
-//                           when disk space is insufficient for the external-
-//                           MPHF path; on most machines the external-MPHF
-//                           path is taken instead. The sub-test verifies
-//                           round-trip correctness regardless of which branch
-//                           fires.
+//                         : disk-backed path with CLI thread-count capping,
+//                           requested via -t 4 combined with -m 1.
 //
 //   disk_path_order_stripped
 //                         : disk-backed path with read-order discarded
-//                           (-m 0.00001 -s o), exercising the quality/ID
+//                           (-r disk -m 1 -s o), exercising the quality/ID
 //                           streaming-from-disk path. Decompressed output is
 //                           compared by line count only (order is not
 //                           preserved by design).
@@ -452,7 +458,7 @@ TEST_CASE(
 //                         : disk-backed path where both the aligned shards
 //                           and singleton reads are streamed directly from
 //                           their spilled files during encoding instead of
-//                           being loaded into RAM first (-m 0.00001 -v info).
+//                           being loaded into RAM first (-r disk -m 1 -v info).
 //                           The info log is checked for the
 //                           "Streaming aligned shard" banner to confirm the
 //                           new code path was taken.
@@ -529,7 +535,7 @@ TEST_CASE(
       },
       {
           .name = "disk_path_external_mphf",
-          .compress_extra_flags = "-m 0.00001 -v debug",
+          .compress_extra_flags = "-r disk -m 1 -v debug",
           .decompress_extra_flags = "",
           .sorted = false,
           .expected_log_fragments =
@@ -540,7 +546,7 @@ TEST_CASE(
       },
       {
           .name = "disk_path_thread_capped",
-          .compress_extra_flags = "-m 0.00001 -t 4 -v debug",
+          .compress_extra_flags = "-r disk -m 1 -t 4 -v debug",
           .decompress_extra_flags = "",
           .sorted = false,
           // On most machines the external-MPHF path fires instead of thread
@@ -549,14 +555,14 @@ TEST_CASE(
       },
       {
           .name = "disk_path_order_stripped",
-          .compress_extra_flags = "-m 0.00001 -s o",
+          .compress_extra_flags = "-r disk -m 1 -s o",
           .decompress_extra_flags = "",
           .sorted = true,
           .expected_log_fragments = {},
       },
       {
           .name = "disk_path_disk_streaming",
-          .compress_extra_flags = "-m 0.00001 -v info",
+          .compress_extra_flags = "-r disk -m 1 -v info",
           .decompress_extra_flags = "",
           .sorted = false,
           .expected_log_fragments = {"Streaming aligned shard"},
@@ -660,8 +666,8 @@ TEST_CASE(
   fs::create_directories(test_dir);
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 0.00001 -v info > " + q(log) +
-                          " 2>&1";
+                          q(archive) + " -t 1 -m 1 -r disk -v info > " +
+                          q(log) + " 2>&1";
   REQUIRE(system_status(cmd) == 0);
 
   const std::string log_contents = read_file_binary(log);
@@ -768,7 +774,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
       {
           .name = "aligned_disk",
           .fixture = ChunkOrderFixture::Aligned,
-          .memory = "0.00001",
+          .memory = "4",
           .threads = 4,
           .expect_disk_path = true,
       },
@@ -803,7 +809,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     const std::string compress_cmd =
         spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
         " -o " + q(archive) + " -t " + std::to_string(variant.threads) +
-        " -m " + variant.memory +
+        " -m " + variant.memory + (variant.expect_disk_path ? " -r disk" : "") +
         " --assay dna -q lossless --audit -v info > " + q(log) + " 2>&1";
     const int compress_status = system_status(compress_cmd);
 
@@ -832,7 +838,6 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   const std::string test_dir = "chunked_reorder_spill_test_tmp";
   const std::string input = test_dir + "/reads.fastq";
   const std::string archive = test_dir + "/out.sp";
-  const std::string log = test_dir + "/out.log";
   const std::string restored = test_dir + "/decomp/out.fastq";
 
   fs::create_directories(test_dir);
@@ -846,21 +851,28 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   const integration_test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
-  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
-                          q(archive) + " -t 1 -m 0.2502 -v info > " + q(log) +
-                          " 2>&1";
-  REQUIRE(system_status(cmd) == 0);
-
-  const std::string log_contents = read_file_binary(log);
+  spring::CompressOptions options;
+  options.input_paths = {input};
+  options.output_paths = {archive};
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::info;
+  auto plan = spring::build_compression_storage_plan(
+      options.input_paths, 1024.0, spring::CompressionStorageRoute::memory);
+  plan.stages.reordering = spring::compression_storage_path::disk_path;
+  std::ostringstream captured_output;
+  {
+    const ScopedCoutCapture capture(captured_output);
+    spring::compress_standard_with_storage_plan(options, plan);
+  }
+  const std::string log_contents = captured_output.str();
   CHECK(log_contents.find("Spilled read stream 0") != std::string::npos);
   CHECK(log_contents.find("freed from RAM") != std::string::npos);
   CHECK(log_contents.find("pre-spilled to") != std::string::npos);
 
   // Verify round-trip correctness after chunked spill reorder.
   fs::create_directories(test_dir + "/decomp");
-  const std::string decomp_cmd = spring_exe() + " -d -i " + q(archive) +
-                                 " -o " + q(restored) + " > " + q(log) +
-                                 " 2>&1";
+  const std::string decomp_cmd =
+      spring_exe() + " -d -i " + q(archive) + " -o " + q(restored);
   REQUIRE(system_status(decomp_cmd) == 0);
   check_bytes_equal(read_file_binary(restored), read_file_binary(input),
                     "chunked spill reorder round-trip");

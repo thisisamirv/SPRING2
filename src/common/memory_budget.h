@@ -19,10 +19,28 @@ public:
   ~ScopedMemoryBudget();
 };
 
+class ScopedThreadStackReservation {
+public:
+  ScopedThreadStackReservation() = default;
+  ScopedThreadStackReservation(const ScopedThreadStackReservation &) = delete;
+  auto operator=(const ScopedThreadStackReservation &)
+      -> ScopedThreadStackReservation & = delete;
+  ScopedThreadStackReservation(ScopedThreadStackReservation &&) = delete;
+  auto operator=(ScopedThreadStackReservation &&)
+      -> ScopedThreadStackReservation & = delete;
+  ~ScopedThreadStackReservation();
+
+  [[nodiscard]] auto try_reserve(std::size_t thread_count) noexcept -> bool;
+
+private:
+  uint64_t bytes_ = 0;
+};
+
 auto memory_budget_is_active() noexcept -> bool;
 auto memory_budget_limit_bytes() noexcept -> uint64_t;
 auto memory_budget_used_bytes() noexcept -> uint64_t;
 auto memory_budget_reserved_bytes() noexcept -> uint64_t;
+auto memory_budget_thread_stack_bytes() noexcept -> uint64_t;
 auto memory_budget_available_bytes() noexcept -> uint64_t;
 auto estimate_thread_stack_reservation_bytes(
     std::size_t worker_threads) noexcept -> uint64_t;

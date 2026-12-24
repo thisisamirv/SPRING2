@@ -3,6 +3,7 @@
 #include "progress.h"
 
 #include <chrono>
+#include <new>
 #include <stdexcept>
 #include <stop_token>
 #include <thread>
@@ -21,6 +22,9 @@ InterruptWatchdog::InterruptWatchdog(const std::chrono::milliseconds timeout,
   }
   if (timeout_handler == nullptr) {
     throw std::invalid_argument("Interrupt watchdog handler cannot be null.");
+  }
+  if (!stack_reservation_.try_reserve(1)) {
+    throw std::bad_alloc();
   }
 
   worker_ =

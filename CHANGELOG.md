@@ -32,7 +32,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations. Reduce worker counts when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
+- Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
 - Change the default `auto` compression route from one pipeline-wide choice to independent memory/disk decisions for each processing stage. Recheck stage inputs before execution and switch an in-memory stage to disk when its updated memory estimate exceeds the available budget; estimate archive and workspace disk needs and warn when space may be insufficient.
 - A CRLF line first seen after the startup sample no longer restarts preprocessing.
 - Enable applicable RNA, ATAC, and bisulfite transforms regardless of assay confidence or read-order preservation; these transforms may increase archive size.

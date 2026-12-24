@@ -110,8 +110,11 @@ spring2 -c --R1 reads.fastq --R2 reads_2.fastq -o reads.sp --memory 8
 
 The budget accounts for C++ heap allocations and bundled C-library allocations,
 including tracking headers and alignment padding. It also reserves estimated
-main, watchdog, and worker-thread stack space. Worker threads are reduced when
-needed to fit the stack reservation. Automatic routing may spill stages to
+main and SPRING2-created thread stack space, including existing pool workers,
+the watchdog, dictionary builders, and the preprocessing loader. Stack space is
+estimated and reserved before creating threads; dictionary construction and
+preprocessing can fall back to serial work if a reservation does not fit.
+Worker threads are reduced when needed. Automatic routing may spill stages to
 disk; if a runtime allocation still cannot fit, it is rejected and compression
 fails rather than exceeding the tracked budget. OS/runtime allocations,
 memory-mapped pages, and memory used by unrelated processes are outside this
@@ -123,6 +126,9 @@ it. `--memory 0` uses detected available memory as additional headroom above
 those existing allocations and fails if available memory cannot be detected.
 Nested parallel work reuses its current worker instead of creating additional
 worker stacks.
+
+Shrinking a tracked `realloc` can retain its original storage and budget charge
+until the allocation is freed.
 
 The budget also drives adaptive memory vs disk routing, thread capping on tight
 hosts, and the read-reordering chunk size. The chunk cap defaults to 50 M reads

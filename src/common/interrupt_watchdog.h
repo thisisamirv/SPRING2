@@ -1,6 +1,7 @@
 #ifndef SPRING_INTERRUPT_WATCHDOG_H
 #define SPRING_INTERRUPT_WATCHDOG_H
 
+#include "memory_budget.h"
 #include <chrono>
 #include <thread>
 
@@ -20,6 +21,7 @@ public:
   auto operator=(InterruptWatchdog &&) -> InterruptWatchdog & = delete;
 
 private:
+  ScopedThreadStackReservation stack_reservation_;
   std::jthread worker_;
 };
 

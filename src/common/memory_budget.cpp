@@ -32,37 +32,41 @@ constexpr uint64_t kFallbackThreadStackBytes = 8ULL * 1024ULL * 1024ULL;
 std::atomic<uint64_t> g_used_bytes{0};
 std::atomic<uint64_t> g_limit_bytes{kUnlimitedBytes};
 std::atomic<uint64_t> g_reserved_bytes{0};
+std::atomic<uint64_t> g_thread_stack_bytes{0};
 std::atomic<unsigned> g_budget_state{0};
+std::atomic_flag g_budget_lock = ATOMIC_FLAG_INIT;
+
+class BudgetLock {
+public:
+  BudgetLock() noexcept {
+    while (g_budget_lock.test_and_set(std::memory_order_acquire)) {
+    }
+  }
+  ~BudgetLock() { g_budget_lock.clear(std::memory_order_release); }
+  BudgetLock(const BudgetLock &) = delete;
+  auto operator=(const BudgetLock &) -> BudgetLock & = delete;
+};
+
+auto fits_budget(const uint64_t used, const uint64_t reserved,
+                 const uint64_t stacks, const uint64_t charge,
+                 const uint64_t limit) noexcept -> bool {
+  return reserved <= limit && stacks <= limit - reserved &&
+         used <= limit - reserved - stacks &&
+         charge <= limit - reserved - stacks - used;
+}
 
 auto try_reserve(const std::size_t bytes) noexcept -> bool {
   const uint64_t charge = static_cast<uint64_t>(bytes);
-  for (;;) {
-    unsigned state = g_budget_state.load(std::memory_order_acquire);
-    while (state == 1) {
-      state = g_budget_state.load(std::memory_order_acquire);
-    }
-    uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
-    if (charge > kUnlimitedBytes - used) {
-      return false;
-    }
-    if (state == 2) {
-      const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
-      const uint64_t reserved =
-          g_reserved_bytes.load(std::memory_order_relaxed);
-      if (reserved > limit || charge > limit - reserved ||
-          used > limit - reserved - charge) {
-        return false;
-      }
-    }
-    if (g_used_bytes.compare_exchange_weak(used, used + charge,
-                                           std::memory_order_acq_rel,
-                                           std::memory_order_relaxed)) {
-      if (g_budget_state.load(std::memory_order_acquire) == state) {
-        return true;
-      }
-      g_used_bytes.fetch_sub(charge, std::memory_order_release);
-    }
+  const BudgetLock lock;
+  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
+  if (!fits_budget(used, reserved, stacks, charge, limit)) {
+    return false;
   }
+  g_used_bytes.fetch_add(charge, std::memory_order_relaxed);
+  return true;
 }
 
 auto try_allocate(const std::size_t requested_bytes,
@@ -161,31 +165,63 @@ auto main_thread_stack_bytes() noexcept -> uint64_t {
 
 ScopedMemoryBudget::ScopedMemoryBudget(const uint64_t limit_bytes,
                                        const uint64_t reserved_bytes) {
-  unsigned expected_state = 0;
-  if (!g_budget_state.compare_exchange_strong(expected_state, 1,
-                                              std::memory_order_acq_rel,
-                                              std::memory_order_relaxed)) {
+  bool already_active = false;
+  bool insufficient = false;
+  {
+    const BudgetLock lock;
+    already_active = g_budget_state.load(std::memory_order_relaxed) != 0;
+    const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+    const uint64_t stacks =
+        g_thread_stack_bytes.load(std::memory_order_relaxed);
+    insufficient = !fits_budget(used, reserved_bytes, stacks, 0, limit_bytes);
+    if (!already_active && !insufficient) {
+      g_reserved_bytes.store(reserved_bytes, std::memory_order_relaxed);
+      g_limit_bytes.store(limit_bytes, std::memory_order_relaxed);
+      g_budget_state.store(2, std::memory_order_release);
+    }
+  }
+  if (already_active) {
     throw std::runtime_error("A strict memory budget is already active.");
   }
-  const uint64_t used = g_used_bytes.load(std::memory_order_acquire);
-  if (reserved_bytes > limit_bytes || used > limit_bytes - reserved_bytes) {
-    g_limit_bytes.store(kUnlimitedBytes, std::memory_order_relaxed);
-    g_reserved_bytes.store(0, std::memory_order_relaxed);
-    g_budget_state.store(0, std::memory_order_release);
+  if (insufficient) {
     throw std::runtime_error(
         "The strict memory budget cannot cover current allocations and "
         "reserved thread stacks.");
   }
-  g_reserved_bytes.store(reserved_bytes, std::memory_order_relaxed);
-  g_limit_bytes.store(limit_bytes, std::memory_order_relaxed);
-  g_budget_state.store(2, std::memory_order_release);
 }
 
 ScopedMemoryBudget::~ScopedMemoryBudget() {
-  g_budget_state.store(1, std::memory_order_release);
+  const BudgetLock lock;
   g_limit_bytes.store(kUnlimitedBytes, std::memory_order_relaxed);
   g_reserved_bytes.store(0, std::memory_order_relaxed);
   g_budget_state.store(0, std::memory_order_release);
+}
+
+auto ScopedThreadStackReservation::try_reserve(
+    const std::size_t thread_count) noexcept -> bool {
+  if (bytes_ != 0) {
+    return false;
+  }
+  const uint64_t bytes =
+      saturating_multiply(default_thread_stack_bytes(), thread_count);
+  if (bytes == kUnlimitedBytes) {
+    return false;
+  }
+  const BudgetLock lock;
+  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
+  if (!fits_budget(used, reserved, stacks, bytes, limit)) {
+    return false;
+  }
+  g_thread_stack_bytes.fetch_add(bytes, std::memory_order_relaxed);
+  bytes_ = bytes;
+  return true;
+}
+
+ScopedThreadStackReservation::~ScopedThreadStackReservation() {
+  g_thread_stack_bytes.fetch_sub(bytes_, std::memory_order_relaxed);
 }
 
 auto memory_budget_is_active() noexcept -> bool {
@@ -201,20 +237,28 @@ auto memory_budget_used_bytes() noexcept -> uint64_t {
 }
 
 auto memory_budget_reserved_bytes() noexcept -> uint64_t {
-  return g_reserved_bytes.load(std::memory_order_relaxed);
+  const BudgetLock lock;
+  return g_reserved_bytes.load(std::memory_order_relaxed) +
+         g_thread_stack_bytes.load(std::memory_order_relaxed);
+}
+
+auto memory_budget_thread_stack_bytes() noexcept -> uint64_t {
+  return g_thread_stack_bytes.load(std::memory_order_relaxed);
 }
 
 auto memory_budget_available_bytes() noexcept -> uint64_t {
-  if (!memory_budget_is_active()) {
+  const BudgetLock lock;
+  if (g_budget_state.load(std::memory_order_relaxed) == 0) {
     return kUnlimitedBytes;
   }
-  const uint64_t limit = memory_budget_limit_bytes();
-  const uint64_t reserved = memory_budget_reserved_bytes();
-  const uint64_t used = memory_budget_used_bytes();
-  if (reserved >= limit || used >= limit - reserved) {
+  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+  if (!fits_budget(used, reserved, stacks, 0, limit)) {
     return 0;
   }
-  return limit - reserved - used;
+  return limit - reserved - stacks - used;
 }
 
 auto estimate_thread_stack_reservation_bytes(
@@ -265,6 +309,9 @@ void *spring_memory_budget_realloc(void *address, const size_t size) {
   }
   const auto *const old_header = spring::allocation_header_for(address);
   const size_t old_size = old_header->payload_bytes;
+  if (size <= old_size) {
+    return address;
+  }
   void *const replacement = spring_memory_budget_malloc(size);
   if (replacement == nullptr) {
     return nullptr;

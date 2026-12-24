@@ -6,6 +6,7 @@
 
 #include "bounded_access.h"
 #include "dna_utils.h"
+#include "memory_budget.h"
 #include "parse_utils.h"
 #include "progress.h"
 #include "pthash.hpp"
@@ -740,12 +741,21 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   // thread-local budget; hand each its share of the caller's -t value so -t 1
   // stays single-threaded and larger values are not exceeded.
   const int thread_budget = ScopedParallelThreadBudget::current();
-  if (numdict <= 1 || thread_budget <= 1) {
+  const int builder_count = std::min(numdict, thread_budget);
+  ScopedThreadStackReservation builder_stacks;
+  const bool use_parallel_builders =
+      builder_count > 1 &&
+      builder_stacks.try_reserve(static_cast<std::size_t>(builder_count));
+  if (!use_parallel_builders) {
+    if (builder_count > 1) {
+      Logger::log_warning(
+          "Insufficient memory for dictionary-builder stacks; building "
+          "dictionaries serially.");
+    }
     for (int dict_index = 0; dict_index < numdict; dict_index++) {
       build_dictionary(dict_index);
     }
   } else {
-    const int builder_count = std::min(numdict, thread_budget);
     const int per_builder_budget = std::max(1, thread_budget / builder_count);
     std::vector<std::exception_ptr> failures(static_cast<std::size_t>(numdict));
     std::atomic<int> next_dictionary{0};

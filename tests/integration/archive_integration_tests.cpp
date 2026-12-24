@@ -834,9 +834,9 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     });
     const std::string log = dir + "/compress.log";
     const std::string memory_options =
-        chunked ? " --tmp-dir " + q(disk_workspace) + " -m 0.001"
-                : " --tmp-dir " + q(blocked_workspace) +
-                      (std::string(route) == "memory" ? " -m 0.001" : " -m 8");
+        chunked ? " --tmp-dir " + q(disk_workspace) +
+                      (std::string(route) == "auto" ? " -m 0.2" : " -m 2")
+                : " --tmp-dir " + q(blocked_workspace) + " -m 8";
     REQUIRE(system_status(spring_exe() + " -c --R1 " + q(paths.at(0)) +
                           " --R2 " + q(paths.at(1)) + " --R3 " +
                           q(paths.at(2)) + " --I1 " + q(paths.at(3)) +

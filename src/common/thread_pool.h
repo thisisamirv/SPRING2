@@ -83,6 +83,7 @@ public:
   [[nodiscard]] auto submit(std::function<void()> task) -> std::future<void>;
 
   static auto shared() -> ThreadPool &;
+  static auto shared_existing_worker_count() noexcept -> int;
 
   // True while executing a task on a shared-pool worker (for nest detection).
   static auto on_worker_thread() noexcept -> bool;

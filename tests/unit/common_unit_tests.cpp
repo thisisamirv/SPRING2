@@ -217,7 +217,8 @@ TEST_CASE("zlib CRC handles null and unaligned buffers") {
 }
 
 TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
-  const uint64_t baseline = spring::memory_budget_used_bytes();
+  const uint64_t baseline = spring::memory_budget_used_bytes() +
+                            spring::memory_budget_thread_stack_bytes();
   REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
   {
     const spring::ScopedMemoryBudget budget(baseline + 512, 0);
@@ -251,8 +252,121 @@ TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
                        static_cast<int>(bwt_data.size()), 0,
                        0) == LIBBSC_NOT_ENOUGH_MEMORY);
   }
-  CHECK(spring::memory_budget_used_bytes() == baseline);
+  CHECK(spring::memory_budget_used_bytes() +
+            spring::memory_budget_thread_stack_bytes() ==
+        baseline);
   CHECK(spring::estimate_thread_stack_reservation_bytes(1) > 0);
+}
+
+TEST_CASE("shrinking a tracked allocation needs no additional budget") {
+  auto *allocation =
+      static_cast<unsigned char *>(spring_memory_budget_malloc(256));
+  REQUIRE(allocation != nullptr);
+  allocation[0] = 0x5a;
+  const uint64_t limit = spring::memory_budget_used_bytes() +
+                         spring::memory_budget_thread_stack_bytes();
+  unsigned char *resized = nullptr;
+  unsigned char *regrown = nullptr;
+  uint64_t used_after = 0;
+  {
+    const spring::ScopedMemoryBudget budget(limit, 0);
+    resized = static_cast<unsigned char *>(
+        spring_memory_budget_realloc(allocation, 16));
+    if (resized != nullptr) {
+      regrown = static_cast<unsigned char *>(
+          spring_memory_budget_realloc(resized, 128));
+    }
+    used_after = spring::memory_budget_used_bytes();
+  }
+  REQUIRE(resized == allocation);
+  REQUIRE(regrown == allocation);
+  CHECK(regrown[0] == 0x5a);
+  CHECK(used_after + spring::memory_budget_thread_stack_bytes() == limit);
+  spring_memory_budget_free(regrown);
+}
+
+TEST_CASE("thread stack reservations persist across memory budgets") {
+  const uint64_t initial_stacks = spring::memory_budget_thread_stack_bytes();
+  {
+    spring::ScopedThreadStackReservation existing;
+    REQUIRE(existing.try_reserve(1));
+    const uint64_t existing_stacks = spring::memory_budget_thread_stack_bytes();
+    const uint64_t limit = spring::memory_budget_used_bytes() + existing_stacks;
+    bool extra_admitted = true;
+    uint64_t recorded_reserved = 0;
+    {
+      const spring::ScopedMemoryBudget budget(limit, 0);
+      spring::ScopedThreadStackReservation extra;
+      extra_admitted = extra.try_reserve(1);
+      recorded_reserved = spring::memory_budget_reserved_bytes();
+    }
+    CHECK_FALSE(extra_admitted);
+    CHECK(recorded_reserved == existing_stacks);
+    CHECK(existing_stacks > initial_stacks);
+  }
+  CHECK(spring::memory_budget_thread_stack_bytes() == initial_stacks);
+}
+
+TEST_CASE("thread pool reserves stacks for its lifetime") {
+  const uint64_t initial_stacks = spring::memory_budget_thread_stack_bytes();
+  {
+    spring::ThreadPool pool(1);
+    CHECK(spring::memory_budget_thread_stack_bytes() > initial_stacks);
+  }
+  CHECK(spring::memory_budget_thread_stack_bytes() == initial_stacks);
+}
+
+TEST_CASE("concurrent allocations respect successive memory budgets") {
+  constexpr std::size_t kLargeAllocation = 16384;
+  constexpr uint64_t kLowHeadroom = 1024;
+  std::atomic<bool> started{false};
+  std::atomic<unsigned> low_epoch{0};
+  std::atomic<unsigned> acknowledged{0};
+  std::atomic<bool> exceeded{false};
+  std::jthread allocator([&](const std::stop_token stop) {
+    while (!started.load(std::memory_order_acquire) && !stop.stop_requested()) {
+      std::this_thread::yield();
+    }
+    while (!stop.stop_requested()) {
+      void *const allocation = spring_memory_budget_malloc(kLargeAllocation);
+      const unsigned epoch = low_epoch.load(std::memory_order_acquire);
+      if (allocation != nullptr && epoch != 0) {
+        exceeded.store(true, std::memory_order_relaxed);
+      }
+      spring_memory_budget_free(allocation);
+      if (epoch != 0) {
+        acknowledged.store(epoch, std::memory_order_release);
+        while (low_epoch.load(std::memory_order_acquire) == epoch &&
+               !stop.stop_requested()) {
+          std::this_thread::yield();
+        }
+      }
+    }
+  });
+  const uint64_t baseline = spring::memory_budget_used_bytes() +
+                            spring::memory_budget_thread_stack_bytes();
+  started.store(true, std::memory_order_release);
+  unsigned completed = 0;
+  for (unsigned epoch = 1; epoch <= 1000; ++epoch) {
+    {
+      const spring::ScopedMemoryBudget high(baseline + 65536, 0);
+    }
+    try {
+      const spring::ScopedMemoryBudget low(baseline + kLowHeadroom, 0);
+      low_epoch.store(epoch, std::memory_order_release);
+      while (acknowledged.load(std::memory_order_acquire) != epoch) {
+        std::this_thread::yield();
+      }
+      low_epoch.store(0, std::memory_order_release);
+      ++completed;
+    } catch (const std::runtime_error &) {
+      // An allocation already admitted under the previous budget may be live.
+    }
+  }
+  allocator.request_stop();
+  allocator.join();
+  CHECK(completed > 0);
+  CHECK_FALSE(exceeded.load(std::memory_order_relaxed));
 }
 
 TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {

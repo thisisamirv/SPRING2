@@ -11,6 +11,7 @@
 #include "core_utils.h"
 #include "fs_utils.h"
 #include "io_utils.h"
+#include "memory_budget.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "preprocess_artifacts.h"
@@ -2066,6 +2067,7 @@ auto ingest_prepared_input(const prep_state &base_state,
 
   uint64_t pass = 0;
   int stream_index = 0;
+  bool warned_serial_loading = false;
   stream_step_data step = load_item(pass, stream_index);
   std::array<bool, 2> done = {true, true};
   while (true) {
@@ -2093,10 +2095,17 @@ auto ingest_prepared_input(const prep_state &base_state,
     const bool has_next = !pass_ends || !(done.at(0) && done.at(1));
     const uint64_t next_pass = pass_ends ? pass + 1 : pass;
     const int next_stream = (paired_end && stream_index == 0) ? 1 : 0;
+    ScopedThreadStackReservation loader_stack;
     std::future<stream_step_data> next_step;
-    if (has_next) {
+    const bool load_async = has_next && loader_stack.try_reserve(1);
+    if (load_async) {
       next_step =
           std::async(std::launch::async, load_item, next_pass, next_stream);
+    } else if (has_next && !warned_serial_loading) {
+      Logger::log_warning(
+          "Insufficient memory for the preprocessing loader stack; loading "
+          "blocks serially.");
+      warned_serial_loading = true;
     }
 
     if (reads_in_step != 0) {
@@ -2119,7 +2128,7 @@ auto ingest_prepared_input(const prep_state &base_state,
       num_blocks_done += cp.encoding.num_thr;
       throw_if_interrupted();
     }
-    step = next_step.get();
+    step = load_async ? next_step.get() : load_item(next_pass, next_stream);
     if (pass_ends) {
       // The loader is idle here, so the stream offsets are safe to read.
       update_ingest_progress(base_state);

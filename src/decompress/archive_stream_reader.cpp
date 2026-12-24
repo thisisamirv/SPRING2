@@ -8,6 +8,7 @@
 #include "common/bundle_manifest.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
+#include "memory_budget.h"
 #include "params.h"
 #include "progress.h"
 #include "workflow_internal.h"
@@ -21,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <queue>
 #include <span>
 #include <stdexcept>
@@ -288,6 +290,9 @@ public:
         ", decoding_threads=" + std::to_string(decode_num_thr_));
 
     // Start worker thread
+    if (!worker_stack_.try_reserve(1)) {
+      throw std::bad_alloc();
+    }
     worker_thread_ = std::thread(&Impl::run_worker, this);
   }
 
@@ -598,6 +603,7 @@ private:
   int emit_stream_only_ = -1;
   bool expose_as_single_end_ = false;
 
+  ScopedThreadStackReservation worker_stack_;
   std::thread worker_thread_;
   std::queue<BufferDecompressionSink::StepPair> queue_;
   std::mutex mutex_;

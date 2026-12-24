@@ -3,13 +3,16 @@
 
 #include "thread_pool.h"
 
+#include "memory_budget.h"
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
 #include <functional>
 #include <future>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <stop_token>
 #include <thread>
@@ -19,6 +22,8 @@
 namespace spring {
 
 namespace {
+
+std::atomic<int> g_shared_worker_count{0};
 
 auto clamp_worker_count(int requested) -> int {
   if (requested <= 0) {
@@ -69,6 +74,10 @@ struct ThreadPool::Impl {
 
   explicit Impl(int worker_count)
       : worker_count_(clamp_worker_count(worker_count)) {
+    if (!stack_reservation_.try_reserve(
+            static_cast<std::size_t>(worker_count_))) {
+      throw std::bad_alloc();
+    }
     workers_.reserve(static_cast<std::size_t>(worker_count_));
     for (int index = 0; index < worker_count_; ++index) {
       workers_.emplace_back([this](const std::stop_token &stop_token) {
@@ -127,6 +136,7 @@ struct ThreadPool::Impl {
 
 private:
   int worker_count_;
+  ScopedThreadStackReservation stack_reservation_;
   std::mutex mutex_;
   std::condition_variable_any condition_;
   std::deque<Task> tasks_;
@@ -161,7 +171,12 @@ auto ThreadPool::shared() -> ThreadPool & {
   static ThreadPool pool(std::min(default_parallel_thread_count(),
                                   ScopedParallelThreadBudget::current()),
                          ThreadPoolLifetime::kLeakAtExit);
+  g_shared_worker_count.store(pool.worker_count(), std::memory_order_relaxed);
   return pool;
+}
+
+auto ThreadPool::shared_existing_worker_count() noexcept -> int {
+  return g_shared_worker_count.load(std::memory_order_relaxed);
 }
 
 auto default_parallel_thread_count() -> int {
