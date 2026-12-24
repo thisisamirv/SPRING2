@@ -1,12 +1,17 @@
 #include "app/command_internal.h"
+#include "fs_utils.h"
+#include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <ios>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>

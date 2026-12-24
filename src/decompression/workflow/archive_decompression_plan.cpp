@@ -1,4 +1,5 @@
 #include "decompression/workflow/archive_decompression_plan.h"
+#include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "io_utils.h"
 #include "params.h"

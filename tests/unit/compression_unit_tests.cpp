@@ -15,6 +15,8 @@
 #include "../../vendor/scripts/libsais.h"
 #include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
+#include "compression_storage_types.h"
+#include "fs_utils.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -30,6 +32,7 @@
 #include <libdeflate.h>
 #include <limits>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -302,9 +305,15 @@ TEST_CASE("zlib gzip input handles a large member") {
   const auto dir = make_test_directory("gzip-large-input");
   std::filesystem::create_directories(dir);
   const auto path = dir / "input";
-  std::string input(2U * 1024U * 1024U, '\0');
-  for (std::size_t i = 0; i < input.size(); ++i) {
-    input[i] = static_cast<char>((i * 131U + i / 127U) & 0xffU);
+  constexpr std::size_t kLargeInputSize = std::size_t{2} * 1024U * 1024U;
+  std::string input(kLargeInputSize, '\0');
+  constexpr std::size_t kPatternMultiplier = 131U;
+  constexpr std::size_t kPatternDivisor = 127U;
+  std::size_t index = 0;
+  for (char &byte : input) {
+    byte = static_cast<char>(
+        ((index * kPatternMultiplier) + (index / kPatternDivisor)) & 0xffU);
+    ++index;
   }
   const std::string compressed = gzip_compress_string(input, 6);
   {

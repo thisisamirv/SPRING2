@@ -49,6 +49,7 @@
 namespace spring {
 
 namespace {
+constexpr uint32_t kInterruptionCheckMask = 0xfffU;
 
 template <typename T>
 auto thread_block_data(std::span<T> items, uint64_t thread_id,
@@ -138,8 +139,8 @@ void append_preprocess_file(const std::filesystem::path &path,
 }
 
 void append_preprocess_file_contents(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination_path, std::ofstream &destination) {
+    const std::filesystem::path &source, std::ofstream &destination,
+    const std::filesystem::path &destination_path) {
   std::ifstream input(source, spring::binary_open_mode());
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open preprocessing artifact '" +
@@ -177,13 +178,12 @@ void copy_preprocess_file_to_archive_member(
     throw std::runtime_error("Failed to create preprocessing archive member '" +
                              destination.string() + "'.");
   }
-  append_preprocess_file_contents(source, destination, output);
+  append_preprocess_file_contents(source, output, destination);
 }
 
 void append_adjusted_preprocess_order(
-    const std::filesystem::path &source,
-    const std::filesystem::path &destination_path, std::ofstream &destination,
-    const uint32_t offset) {
+    const std::filesystem::path &source, std::ofstream &destination,
+    const std::filesystem::path &destination_path, const uint32_t offset) {
   std::ifstream input(source, spring::binary_open_mode());
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open preprocessing artifact '" +
@@ -193,7 +193,7 @@ void append_adjusted_preprocess_order(
   uint32_t read_count = 0;
   uint32_t value = 0;
   while (input.read(spring::byte_ptr(&value), sizeof(value))) {
-    if ((read_count & 0xfffU) == 0) {
+    if ((read_count & kInterruptionCheckMask) == 0) {
       throw_if_interrupted();
     }
     if (value > std::numeric_limits<uint32_t>::max() - offset) {
@@ -2409,10 +2409,10 @@ auto finish_prepared_input(const prep_state &state) -> void {
                                  n_read_output.string() + "'.");
       }
       append_preprocess_file_contents(*state.disk_artifact_dir / "n_read_1.bin",
-                                      n_read_output, output);
+                                      output, n_read_output);
       if (cp.encoding.paired_end) {
         append_preprocess_file_contents(
-            *state.disk_artifact_dir / "n_read_2.bin", n_read_output, output);
+            *state.disk_artifact_dir / "n_read_2.bin", output, n_read_output);
       }
     }
     {
@@ -2422,10 +2422,10 @@ auto finish_prepared_input(const prep_state &state) -> void {
                                  n_order_output.string() + "'.");
       }
       append_preprocess_file_contents(
-          *state.disk_artifact_dir / "n_order_1.bin", n_order_output, output);
+          *state.disk_artifact_dir / "n_order_1.bin", output, n_order_output);
       if (cp.encoding.paired_end) {
         append_adjusted_preprocess_order(
-            *state.disk_artifact_dir / "n_order_2.bin", n_order_output, output,
+            *state.disk_artifact_dir / "n_order_2.bin", output, n_order_output,
             static_cast<uint32_t>(num_reads.at(0)));
       }
     }

@@ -72,8 +72,6 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #include <sys/stat.h>
 #include <windows.h> // IWYU pragma: keep
 
-#include <memoryapi.h>
-#include <winnt.h>
 #else
 #include <cerrno>
 #include <fcntl.h>

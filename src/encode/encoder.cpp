@@ -37,6 +37,8 @@
 namespace spring {
 
 namespace {
+constexpr uint32_t kInterruptionCheckMask = 0xfffU;
+
 // 255 marks bytes that are not ACGT. 3^5 is the first value that is not a
 // 5-digit base-3 packing, and is stored as the ternary escape marker (243).
 constexpr uint8_t kInvalidDnaDigit = 255;
@@ -210,7 +212,7 @@ namespace {
 
     sequence_length += record_len;
     for (uint32_t input_index = 0; input_index < record_len; ++input_index) {
-      if ((input_index & 0xfffU) == 0) {
+      if ((input_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       trailing_bases.at(trailing_count) = spring::at(dna, input_index);

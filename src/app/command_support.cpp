@@ -5,10 +5,12 @@
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "decompression/workflow/archive_decompression_plan.h"
+#include "fs_utils.h"
 #include "progress.h"
 
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <filesystem>

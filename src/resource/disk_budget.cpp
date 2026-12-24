@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -19,7 +23,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windows.h>
+#include <windef.h> // IWYU pragma: keep
+
+#include <errhandlingapi.h>
+#include <fileapi.h>
+#include <minwindef.h>
+#include <winbase.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -35,17 +44,25 @@ struct disk_write_state {
   bool initialized = false;
 };
 
-std::mutex disk_write_reservations_mutex;
-std::unordered_map<std::string, disk_write_state> disk_write_states;
+struct disk_write_registry {
+  std::mutex mutex;
+  std::unordered_map<std::string, disk_write_state> states;
+};
+
+auto disk_write_registry_instance() -> disk_write_registry & {
+  static disk_write_registry registry;
+  return registry;
+}
 
 auto disk_space_reservation_key(const std::filesystem::path &path)
     -> std::string {
 #ifdef _WIN32
+  constexpr std::size_t kWindowsVolumePathCapacity = 32768;
   const std::filesystem::path parent =
       path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
-  std::array<wchar_t, 32768> volume_path{};
-  if (!GetVolumePathNameW(parent.c_str(), volume_path.data(),
-                          static_cast<DWORD>(volume_path.size()))) {
+  std::array<wchar_t, kWindowsVolumePathCapacity> volume_path{};
+  if (GetVolumePathNameW(parent.c_str(), volume_path.data(),
+                         static_cast<DWORD>(volume_path.size())) == 0) {
     const DWORD error = GetLastError();
     throw std::system_error(
         static_cast<int>(error), std::system_category(),
@@ -53,23 +70,23 @@ auto disk_space_reservation_key(const std::filesystem::path &path)
             path.string() + "'.");
   }
 
-  std::array<wchar_t, 32768> volume_name{};
+  std::array<wchar_t, kWindowsVolumePathCapacity> volume_name{};
   if (GetVolumeNameForVolumeMountPointW(
           volume_path.data(), volume_name.data(),
-          static_cast<DWORD>(volume_name.size()))) {
+          static_cast<DWORD>(volume_name.size())) != 0) {
     return std::filesystem::path(volume_name.data()).string();
   }
 
   const DWORD volume_name_error = GetLastError();
   if (GetDriveTypeW(volume_path.data()) == DRIVE_REMOTE) {
     std::wstring network_root(volume_path.data());
-    std::transform(network_root.begin(), network_root.end(),
-                   network_root.begin(), [](const wchar_t character) {
-                     if (character >= L'a' && character <= L'z') {
-                       return static_cast<wchar_t>(character - (L'a' - L'A'));
-                     }
-                     return character;
-                   });
+    std::ranges::transform(
+        network_root, network_root.begin(), [](const wchar_t character) {
+          if (character >= L'a' && character <= L'z') {
+            return static_cast<wchar_t>(character - (L'a' - L'A'));
+          }
+          return character;
+        });
     return std::filesystem::path(network_root).string();
   }
 
@@ -104,26 +121,32 @@ DiskWriteReservation::DiskWriteReservation(std::string key,
     : key_(std::move(key)), bytes_(bytes) {}
 
 DiskWriteReservation::~DiskWriteReservation() {
-  std::lock_guard lock(disk_write_reservations_mutex);
-  const auto found = disk_write_states.find(key_);
-  if (found == disk_write_states.end()) {
-    return;
+  try {
+    auto &registry = disk_write_registry_instance();
+    std::scoped_lock const lock(registry.mutex);
+    const auto found = registry.states.find(key_);
+    if (found == registry.states.end()) {
+      return;
+    }
+    auto &state = found->second;
+    state.active_bytes =
+        state.active_bytes <= bytes_ ? 0 : state.active_bytes - bytes_;
+    state.unchecked_bytes =
+        bytes_ > std::numeric_limits<uint64_t>::max() - state.unchecked_bytes
+            ? std::numeric_limits<uint64_t>::max()
+            : state.unchecked_bytes + bytes_;
+  } catch (...) {
+    std::terminate();
   }
-  auto &state = found->second;
-  state.active_bytes =
-      state.active_bytes <= bytes_ ? 0 : state.active_bytes - bytes_;
-  state.unchecked_bytes =
-      bytes_ > std::numeric_limits<uint64_t>::max() - state.unchecked_bytes
-          ? std::numeric_limits<uint64_t>::max()
-          : state.unchecked_bytes + bytes_;
 }
 
 auto reserve_disk_write(const std::filesystem::path &path,
                         const uint64_t requested_bytes)
     -> DiskWriteReservation {
   const std::string key = disk_space_reservation_key(path);
-  std::lock_guard lock(disk_write_reservations_mutex);
-  auto &state = disk_write_states[key];
+  auto &registry = disk_write_registry_instance();
+  std::scoped_lock const lock(registry.mutex);
+  auto &state = registry.states[key];
   const std::filesystem::path parent =
       path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   constexpr uint64_t kSpaceRecheckIntervalBytes = 8ULL * 1024ULL * 1024ULL;
@@ -171,7 +194,7 @@ auto reserve_disk_write(const std::filesystem::path &path,
                              path.string() + "'.");
   }
   state.active_bytes += requested_bytes;
-  return DiskWriteReservation(key, requested_bytes);
+  return {key, requested_bytes};
 }
 
 } // namespace spring

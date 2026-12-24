@@ -4,6 +4,7 @@
 #include "archive_audit.h"
 #include "app/command_internal.h"
 #include "archive_audit_internal.h"
+#include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"

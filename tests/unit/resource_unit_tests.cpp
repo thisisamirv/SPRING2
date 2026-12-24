@@ -11,14 +11,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <libdeflate.h>
 #include <limits>
+#include <memory>
 #include <new>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -76,7 +81,7 @@ TEST_CASE("disk budget rejects writes that would consume the safety reserve") {
                   std::runtime_error);
 }
 
-TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
+TEST_CASE("strict memory budget accounts C heap allocations") {
   const uint64_t baseline = spring::memory_budget_used_bytes() +
                             spring::memory_budget_thread_stack_bytes();
   REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
@@ -85,16 +90,31 @@ TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
     auto *allocation =
         static_cast<unsigned char *>(spring_memory_budget_calloc(8, 1));
     REQUIRE(allocation != nullptr);
-    CHECK(std::all_of(allocation, allocation + 8,
-                      [](const unsigned char byte) { return byte == 0; }));
-    allocation[0] = 0x5a;
+    const std::span<unsigned char> allocated_bytes(allocation, 8);
+    CHECK(std::ranges::all_of(
+        allocated_bytes, [](const unsigned char byte) { return byte == 0; }));
+    constexpr unsigned char kPatternByte = 0x5a;
+    std::memcpy(allocation, &kPatternByte, sizeof(kPatternByte));
 
     auto *resized = static_cast<unsigned char *>(
         spring_memory_budget_realloc(allocation, 32));
     REQUIRE(resized != nullptr);
-    CHECK(resized[0] == 0x5a);
+    unsigned char resized_byte = 0;
+    std::memcpy(&resized_byte, resized, sizeof(resized_byte));
+    CHECK(resized_byte == kPatternByte);
     spring_memory_budget_free(resized);
+  }
+  CHECK(spring::memory_budget_used_bytes() +
+            spring::memory_budget_thread_stack_bytes() ==
+        baseline);
+}
 
+TEST_CASE("strict memory budget rejects over-budget heap allocations") {
+  const uint64_t baseline = spring::memory_budget_used_bytes() +
+                            spring::memory_budget_thread_stack_bytes();
+  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
+  {
+    const spring::ScopedMemoryBudget budget(baseline + 512, 0);
     CHECK(spring_memory_budget_malloc(1024) == nullptr);
     const auto allocate_large = [] {
       void *const large = ::operator new(1024);
@@ -119,10 +139,11 @@ TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
 }
 
 TEST_CASE("shrinking a tracked allocation needs no additional budget") {
+  constexpr unsigned char kPatternByte = 0x5a;
   auto *allocation =
       static_cast<unsigned char *>(spring_memory_budget_malloc(256));
   REQUIRE(allocation != nullptr);
-  allocation[0] = 0x5a;
+  std::memcpy(allocation, &kPatternByte, sizeof(kPatternByte));
   const uint64_t limit = spring::memory_budget_used_bytes() +
                          spring::memory_budget_thread_stack_bytes();
   unsigned char *resized = nullptr;
@@ -132,17 +153,29 @@ TEST_CASE("shrinking a tracked allocation needs no additional budget") {
     const spring::ScopedMemoryBudget budget(limit, 0);
     resized = static_cast<unsigned char *>(
         spring_memory_budget_realloc(allocation, 16));
-    if (resized != nullptr) {
-      regrown = static_cast<unsigned char *>(
-          spring_memory_budget_realloc(resized, 128));
+    if (resized == nullptr) {
+      CHECK(resized != nullptr);
+      spring_memory_budget_free(allocation);
+      return;
     }
+    regrown = static_cast<unsigned char *>(
+        spring_memory_budget_realloc(resized, 128));
     used_after = spring::memory_budget_used_bytes();
   }
-  REQUIRE(resized == allocation);
-  REQUIRE(regrown == allocation);
-  CHECK(regrown[0] == 0x5a);
-  CHECK(used_after + spring::memory_budget_thread_stack_bytes() == limit);
+  CHECK(regrown != nullptr);
+  if (regrown == nullptr) {
+    spring_memory_budget_free(resized);
+    return;
+  }
+  const bool shrink_kept_address = resized == allocation;
+  const bool regrow_kept_address = regrown == allocation;
+  unsigned char regrown_byte = 0;
+  std::memcpy(&regrown_byte, regrown, sizeof(regrown_byte));
   spring_memory_budget_free(regrown);
+  CHECK(shrink_kept_address);
+  CHECK(regrow_kept_address);
+  CHECK(regrown_byte == kPatternByte);
+  CHECK(used_after + spring::memory_budget_thread_stack_bytes() == limit);
 }
 
 TEST_CASE("tracked allocation denials are observable") {
@@ -184,7 +217,7 @@ TEST_CASE("thread stack reservations persist across memory budgets") {
 TEST_CASE("thread pool reserves stacks for its lifetime") {
   const uint64_t initial_stacks = spring::memory_budget_thread_stack_bytes();
   {
-    spring::ThreadPool pool(1);
+    spring::ThreadPool const pool(1);
     CHECK(spring::memory_budget_thread_stack_bytes() > initial_stacks);
   }
   CHECK(spring::memory_budget_thread_stack_bytes() == initial_stacks);
@@ -197,7 +230,7 @@ TEST_CASE("concurrent allocations respect successive memory budgets") {
   std::atomic<unsigned> low_epoch{0};
   std::atomic<unsigned> acknowledged{0};
   std::atomic<bool> exceeded{false};
-  std::jthread allocator([&](const std::stop_token stop) {
+  std::jthread allocator([&](const std::stop_token &stop) {
     while (!started.load(std::memory_order_acquire) && !stop.stop_requested()) {
       std::this_thread::yield();
     }
@@ -221,7 +254,8 @@ TEST_CASE("concurrent allocations respect successive memory budgets") {
                             spring::memory_budget_thread_stack_bytes();
   started.store(true, std::memory_order_release);
   unsigned completed = 0;
-  for (unsigned epoch = 1; epoch <= 1000; ++epoch) {
+  constexpr unsigned kBudgetEpochCount = 1000;
+  for (unsigned epoch = 1; epoch <= kBudgetEpochCount; ++epoch) {
     {
       const spring::ScopedMemoryBudget high(baseline + 65536, 0);
     }
@@ -233,8 +267,8 @@ TEST_CASE("concurrent allocations respect successive memory budgets") {
       }
       low_epoch.store(0, std::memory_order_release);
       ++completed;
-    } catch (const std::runtime_error &) {
-      // An allocation already admitted under the previous budget may be live.
+    } catch (const std::runtime_error &error) {
+      CHECK_FALSE(std::string_view(error.what()).empty());
     }
   }
   allocator.request_stop();

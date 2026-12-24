@@ -35,6 +35,8 @@ namespace spring {
 
 namespace {
 
+constexpr uint32_t kInterruptionCheckMask = 0xfffU;
+
 struct batch_record {
   uint32_t relative_position;
   uint32_t string_length;
@@ -833,7 +835,7 @@ void reorder_cb_prefixes(
     const std::span<const char> input_span(input.data(), input.size());
     const std::span<char> result_span(result);
     for (size_t i = 0; i < reordered_positions.size(); ++i) {
-      if ((i & 0xfffU) == 0) {
+      if ((i & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       const size_t source_offset = i * width;
@@ -877,7 +879,7 @@ void reorder_poly_at_tails(
     std::vector<TailRecord> tails(file_read_count);
     size_t tail_cursor = 0;
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       uint16_t info = 0;
@@ -903,7 +905,7 @@ void reorder_poly_at_tails(
 
     std::vector<TailRecord> reordered_tails(file_read_count);
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       reordered_tails.at(reordered_positions.at(read_index)) =
@@ -913,7 +915,7 @@ void reorder_poly_at_tails(
     std::string tail_bytes;
     tail_bytes.reserve(raw_tails.size());
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       tail_bytes.append(byte_ptr(&reordered_tails.at(read_index).info),
@@ -958,7 +960,7 @@ void reorder_atac_adapter_tails(
     throw_if_interrupted();
     size_t adapter_cursor = 0;
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       uint8_t info = 0;
@@ -985,7 +987,7 @@ void reorder_atac_adapter_tails(
 
     std::vector<AdapterRecord> reordered_adapters(file_read_count);
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       reordered_adapters.at(reordered_positions.at(read_index)) =
@@ -995,7 +997,7 @@ void reorder_atac_adapter_tails(
     std::string reordered_adapter_bytes;
     reordered_adapter_bytes.reserve(adapter_bytes.size());
     for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & 0xfffU) == 0) {
+      if ((read_index & kInterruptionCheckMask) == 0) {
         throw_if_interrupted();
       }
       reordered_adapter_bytes.push_back(

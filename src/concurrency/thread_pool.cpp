@@ -23,7 +23,10 @@ namespace spring {
 
 namespace {
 
-std::atomic<int> g_shared_worker_count{0};
+auto shared_worker_count() -> std::atomic<int> & {
+  static std::atomic<int> count{0};
+  return count;
+}
 
 auto clamp_worker_count(int requested) -> int {
   if (requested <= 0) {
@@ -171,12 +174,12 @@ auto ThreadPool::shared() -> ThreadPool & {
   static ThreadPool pool(std::min(default_parallel_thread_count(),
                                   ScopedParallelThreadBudget::current()),
                          ThreadPoolLifetime::kLeakAtExit);
-  g_shared_worker_count.store(pool.worker_count(), std::memory_order_relaxed);
+  shared_worker_count().store(pool.worker_count(), std::memory_order_relaxed);
   return pool;
 }
 
 auto ThreadPool::shared_existing_worker_count() noexcept -> int {
-  return g_shared_worker_count.load(std::memory_order_relaxed);
+  return shared_worker_count().load(std::memory_order_relaxed);
 }
 
 auto default_parallel_thread_count() -> int {

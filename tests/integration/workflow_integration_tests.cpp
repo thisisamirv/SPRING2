@@ -7,6 +7,7 @@
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/stream_modes.h"
+#include "compression_storage_types.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
@@ -14,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -50,9 +52,17 @@ class ScopedCoutCapture {
 public:
   explicit ScopedCoutCapture(std::ostream &output)
       : previous_(std::cout.rdbuf(output.rdbuf())) {}
-  ~ScopedCoutCapture() { std::cout.rdbuf(previous_); }
+  ~ScopedCoutCapture() noexcept {
+    try {
+      std::cout.rdbuf(previous_);
+    } catch (...) {
+      std::terminate();
+    }
+  }
   ScopedCoutCapture(const ScopedCoutCapture &) = delete;
   auto operator=(const ScopedCoutCapture &) -> ScopedCoutCapture & = delete;
+  ScopedCoutCapture(ScopedCoutCapture &&) = delete;
+  auto operator=(ScopedCoutCapture &&) -> ScopedCoutCapture & = delete;
 
 private:
   std::streambuf *previous_;

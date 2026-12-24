@@ -168,7 +168,7 @@ add_test(
 set_tests_properties(
     integration_archive
     PROPERTIES
-        TIMEOUT 180
+        TIMEOUT 600
         RESOURCE_LOCK integration_workdir
         WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )

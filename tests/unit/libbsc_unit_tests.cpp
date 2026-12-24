@@ -279,7 +279,7 @@ TEST_CASE("libbsc default BWT in-memory round trip") {
   constexpr std::size_t kPeriod = 199;
   std::vector<unsigned char> input(kInputSize, 'A');
   for (std::size_t i = 0; i < input.size(); i += kPeriod) {
-    input[i] = 'C';
+    input.at(i) = 'C';
   }
 
   std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);

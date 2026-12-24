@@ -17,6 +17,7 @@
 #include "compression/workflow/grouped_lanes/grouped_lane_order.h"
 #include "compression/workflow/storage/compression_storage_disk_space.h"
 #include "compression/workflow/storage/compression_storage_estimator.h"
+#include "compression_storage_types.h"
 #include "fs_utils.h"
 #include "input_preparation.h"
 #include "interrupt.h"
@@ -2393,16 +2394,16 @@ void compress_standard_with_storage_plan(
       options.temp_dir);
 }
 
-void compress(const CompressOptions &options) {
-  Logger::set_level(options.verbosity);
-  throw_if_interrupted();
-  if (options.num_threads <= 0) {
-    throw std::runtime_error("Number of compression threads must be positive.");
-  }
-  if (options.compression_level < 1 || options.compression_level > 9) {
-    throw std::runtime_error(
-        "Compression level must be between 1 and 9 (inclusive).");
-  }
+namespace {
+
+struct compression_memory_runtime_plan {
+  uint64_t total_budget_bytes = 0;
+  int effective_worker_count = 0;
+  uint64_t reserved_stack_bytes = 0;
+};
+
+auto resolve_compression_memory_runtime_plan(const CompressOptions &options)
+    -> compression_memory_runtime_plan {
   const uint64_t requested_budget_bytes =
       resolve_compression_memory_budget_bytes(options.memory_cap_gb);
   const uint64_t current_heap_bytes = memory_budget_used_bytes();
@@ -2413,13 +2414,15 @@ void compress(const CompressOptions &options) {
         "Cannot enforce --memory 0 because available memory could not be "
         "detected.");
   }
-  const uint64_t total_budget_bytes =
-      has_explicit_budget
-          ? requested_budget_bytes
-          : (requested_budget_bytes >
-                     std::numeric_limits<uint64_t>::max() - current_heap_bytes
-                 ? std::numeric_limits<uint64_t>::max()
-                 : current_heap_bytes + requested_budget_bytes);
+  uint64_t total_budget_bytes = requested_budget_bytes;
+  if (!has_explicit_budget) {
+    if (requested_budget_bytes >
+        std::numeric_limits<uint64_t>::max() - current_heap_bytes) {
+      total_budget_bytes = std::numeric_limits<uint64_t>::max();
+    } else {
+      total_budget_bytes = current_heap_bytes + requested_budget_bytes;
+    }
+  }
   const uint64_t already_used =
       saturated_byte_sum(current_heap_bytes, current_thread_stacks);
   const uint64_t available_before_stacks =
@@ -2436,7 +2439,8 @@ void compress(const CompressOptions &options) {
             ? std::min(workers, std::max(NUM_DICT_REORDER, NUM_DICT_ENCODER))
             : 0;
     return estimate_thread_stack_reservation_bytes(
-        static_cast<std::size_t>(pool_workers + builders + 1));
+        static_cast<std::size_t>(pool_workers) +
+        static_cast<std::size_t>(builders) + 1U);
   };
   while (effective_worker_count > 0 &&
          estimated_additional_stacks(effective_worker_count) >
@@ -2447,62 +2451,72 @@ void compress(const CompressOptions &options) {
     throw std::runtime_error(
         "The strict memory budget cannot cover the estimated thread stacks.");
   }
-  const uint64_t reserved_stack_bytes =
-      estimate_thread_stack_reservation_bytes(0);
-  ScopedMemoryBudget memory_budget(total_budget_bytes, reserved_stack_bytes);
-  CompressOptions runtime_options = options;
-  runtime_options.num_threads =
-      std::min(options.num_threads, effective_worker_count);
-  if (runtime_options.num_threads != options.num_threads) {
-    Logger::log_warning("Strict memory budget reduced compression threads "
-                        "from " +
-                        std::to_string(options.num_threads) + " to " +
-                        std::to_string(runtime_options.num_threads) +
-                        " to reserve thread-stack memory.");
-  }
-  // Cap parallel_for sites to the effective thread budget.
-  const ScopedParallelThreadBudget parallel_budget(runtime_options.num_threads);
-  const bool has_r3 = !options.r3_path.empty();
-  const bool has_i1 = !options.i1_path.empty();
-  const bool has_i2 = !options.i2_path.empty();
-  const bool grouped_bundle = has_r3 || has_i1 || has_i2;
-  if (!options.temp_dir.empty() &&
-      options.compression_route == CompressionStorageRoute::memory) {
-    SPRING_LOG_INFO(
-        "--tmp-dir/-w is ignored when --compression-route/-r memory is "
-        "selected (no disk workspace is created).");
-  }
+  return {
+      .total_budget_bytes = total_budget_bytes,
+      .effective_worker_count = effective_worker_count,
+      .reserved_stack_bytes = estimate_thread_stack_reservation_bytes(0),
+  };
+}
 
-  grouped_compression_inputs grouped_inputs;
-  grouped_inputs.shared_order = options.strip_order;
-  if (has_r3 &&
+struct grouped_compression_context {
+  grouped_compression_inputs inputs;
+  std::string output_archive_path;
+  bool has_r3 = false;
+  bool has_i1 = false;
+  bool has_i2 = false;
+  bool bundle = false;
+};
+
+auto make_grouped_compression_context(const CompressOptions &options)
+    -> grouped_compression_context {
+  grouped_compression_context context;
+  context.has_r3 = !options.r3_path.empty();
+  context.has_i1 = !options.i1_path.empty();
+  context.has_i2 = !options.i2_path.empty();
+  context.bundle = context.has_r3 || context.has_i1 || context.has_i2;
+  context.inputs.shared_order = options.strip_order;
+  if (context.has_r3 &&
       (options.input_paths.size() < 2 ||
        (!paths_refer_to_same_file(options.r3_path, options.input_paths.at(0)) &&
         !paths_refer_to_same_file(options.r3_path,
                                   options.input_paths.at(1))))) {
-    grouped_inputs.secondary_paths.push_back(options.r3_path);
+    context.inputs.secondary_paths.push_back(options.r3_path);
   }
-  if (has_i1) {
-    grouped_inputs.secondary_paths.push_back(options.i1_path);
+  if (context.has_i1) {
+    context.inputs.secondary_paths.push_back(options.i1_path);
   }
-  if (has_i2) {
-    grouped_inputs.secondary_paths.push_back(options.i2_path);
+  if (context.has_i2) {
+    context.inputs.secondary_paths.push_back(options.i2_path);
   }
-  compression_storage_plan storage_plan = build_compression_storage_plan(
+  if (context.bundle) {
+    if (options.output_paths.empty()) {
+      context.output_archive_path =
+          default_archive_name_from_input(options.input_paths.at(0));
+    } else {
+      context.output_archive_path = options.output_paths.at(0);
+    }
+  }
+  return context;
+}
+
+auto build_runtime_compression_storage_plan(
+    const CompressOptions &options, const grouped_compression_context &context)
+    -> compression_storage_plan {
+  auto storage_plan = build_compression_storage_plan(
       options.input_paths, options.memory_cap_gb, options.compression_route,
-      grouped_bundle ? &grouped_inputs : nullptr);
-  const std::string grouped_output_archive_path =
-      grouped_bundle
-          ? (options.output_paths.empty()
-                 ? default_archive_name_from_input(options.input_paths.at(0))
-                 : options.output_paths.at(0))
-          : std::string();
-  if (grouped_bundle) {
+      context.bundle ? &context.inputs : nullptr);
+  if (context.bundle) {
     initialize_compression_disk_space_estimates(
-        storage_plan, options.input_paths, &grouped_inputs);
-    evaluate_compression_disk_space(storage_plan, grouped_output_archive_path,
+        storage_plan, options.input_paths, &context.inputs);
+    evaluate_compression_disk_space(storage_plan, context.output_archive_path,
                                     options.temp_dir);
   }
+  return storage_plan;
+}
+
+void log_compression_path_selection(
+    const CompressOptions &options,
+    const compression_storage_plan &storage_plan) {
   if (storage_plan.selected_path == compression_storage_path::disk_path) {
     if (options.compression_route == CompressionStorageRoute::disk) {
       std::cout << "Disk-backed compression path selected "
@@ -2515,17 +2529,11 @@ void compress(const CompressOptions &options) {
     std::cout << "In-memory compression path selected "
                  "(--compression-route memory).\n";
   }
-  SPRING_LOG_INFO("Starting compression...");
-  SPRING_LOG_DEBUG(
-      "Compression request: num_threads=" +
-      std::to_string(runtime_options.num_threads) +
-      ", level=" + std::to_string(options.compression_level) +
-      ", strip_order=" + std::string(options.strip_order ? "true" : "false") +
-      ", strip_quality=" +
-      std::string(options.strip_quality ? "true" : "false") +
-      ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
-      ", audit=" + std::string(options.audit ? "true" : "false"));
+}
 
+void log_compression_storage_plan(
+    const CompressOptions &options,
+    const compression_storage_plan &storage_plan) {
   const std::string selected_path_name =
       storage_plan.selected_path == compression_storage_path::memory_path
           ? "memory_path"
@@ -2596,35 +2604,44 @@ void compress(const CompressOptions &options) {
     SPRING_LOG_INFO("Compression storage path: " + selected_path_name +
                     " (explicit route; auto estimator bypassed)");
   }
+}
 
+void run_compression_attempt(const log_level verbosity,
+                             const CompressOptions &runtime_options,
+                             compression_storage_plan &attempt_plan,
+                             const grouped_compression_context &context) {
+  if (has_memory_compression_stage(attempt_plan.stages) &&
+      test_hooks::failure_requested("compression-memory-budget")) {
+    const uint64_t available = memory_budget_available_bytes();
+    if (available < std::numeric_limits<std::size_t>::max()) {
+      void *allocation =
+          spring_memory_budget_malloc(static_cast<std::size_t>(available + 1));
+      spring_memory_budget_free(allocation);
+    }
+    throw std::runtime_error(
+        "Injected tracked memory-budget allocation denial.");
+  }
+  ProgressBar progress(verbosity == log_level::quiet);
+  ProgressBar::SetGlobalInstance(&progress);
+  if (context.bundle) {
+    compress_grouped_bundle(runtime_options, attempt_plan, progress,
+                            context.has_r3, context.has_i1, context.has_i2);
+    return;
+  }
+  compress_standard_with_storage_plan(runtime_options, attempt_plan);
+}
+
+void run_compression_with_memory_fallback(
+    const CompressOptions &options, const CompressOptions &runtime_options,
+    const grouped_compression_context &context,
+    compression_storage_plan &storage_plan) {
   const bool initially_has_memory_stage =
       has_memory_compression_stage(storage_plan.stages);
-  const auto run_compression_attempt =
-      [&](compression_storage_plan &attempt_plan) {
-        if (has_memory_compression_stage(attempt_plan.stages) &&
-            test_hooks::failure_requested("compression-memory-budget")) {
-          const uint64_t available = memory_budget_available_bytes();
-          if (available < std::numeric_limits<std::size_t>::max()) {
-            void *allocation = spring_memory_budget_malloc(
-                static_cast<std::size_t>(available + 1));
-            spring_memory_budget_free(allocation);
-          }
-          throw std::runtime_error(
-              "Injected tracked memory-budget allocation denial.");
-        }
-        ProgressBar progress(options.verbosity == log_level::quiet);
-        ProgressBar::SetGlobalInstance(&progress);
-        if (grouped_bundle) {
-          compress_grouped_bundle(runtime_options, attempt_plan, progress,
-                                  has_r3, has_i1, has_i2);
-          return;
-        }
-        compress_standard_with_storage_plan(runtime_options, attempt_plan);
-      };
   const uint64_t denied_allocations_before =
       memory_budget_denied_allocation_count();
   try {
-    run_compression_attempt(storage_plan);
+    run_compression_attempt(options.verbosity, runtime_options, storage_plan,
+                            context);
   } catch (const std::exception &) {
     if (options.compression_route != CompressionStorageRoute::automatic ||
         !initially_has_memory_stage || interrupt_requested() ||
@@ -2640,14 +2657,65 @@ void compress(const CompressOptions &options) {
     storage_plan.selected_path = compression_storage_path::disk_path;
     storage_plan.stages = make_uniform_compression_stage_storage_plan(
         compression_storage_path::disk_path);
-    if (grouped_bundle) {
+    if (context.bundle) {
       initialize_compression_disk_space_estimates(
-          storage_plan, options.input_paths, &grouped_inputs);
-      evaluate_compression_disk_space(storage_plan, grouped_output_archive_path,
+          storage_plan, options.input_paths, &context.inputs);
+      evaluate_compression_disk_space(storage_plan, context.output_archive_path,
                                       options.temp_dir);
     }
-    run_compression_attempt(storage_plan);
+    run_compression_attempt(options.verbosity, runtime_options, storage_plan,
+                            context);
   }
+}
+
+} // namespace
+
+void compress(const CompressOptions &options) {
+  Logger::set_level(options.verbosity);
+  throw_if_interrupted();
+  if (options.num_threads <= 0) {
+    throw std::runtime_error("Number of compression threads must be positive.");
+  }
+  if (options.compression_level < 1 || options.compression_level > 9) {
+    throw std::runtime_error(
+        "Compression level must be between 1 and 9 (inclusive).");
+  }
+  const auto memory_plan = resolve_compression_memory_runtime_plan(options);
+  const ScopedMemoryBudget memory_budget(memory_plan.total_budget_bytes,
+                                         memory_plan.reserved_stack_bytes);
+  CompressOptions runtime_options = options;
+  runtime_options.num_threads =
+      std::min(options.num_threads, memory_plan.effective_worker_count);
+  if (runtime_options.num_threads != options.num_threads) {
+    Logger::log_warning("Strict memory budget reduced compression threads "
+                        "from " +
+                        std::to_string(options.num_threads) + " to " +
+                        std::to_string(runtime_options.num_threads) +
+                        " to reserve thread-stack memory.");
+  }
+  const ScopedParallelThreadBudget parallel_budget(runtime_options.num_threads);
+  const auto context = make_grouped_compression_context(options);
+  if (!options.temp_dir.empty() &&
+      options.compression_route == CompressionStorageRoute::memory) {
+    SPRING_LOG_INFO(
+        "--tmp-dir/-w is ignored when --compression-route/-r memory is "
+        "selected (no disk workspace is created).");
+  }
+  auto storage_plan = build_runtime_compression_storage_plan(options, context);
+  log_compression_path_selection(options, storage_plan);
+  SPRING_LOG_INFO("Starting compression...");
+  SPRING_LOG_DEBUG(
+      "Compression request: num_threads=" +
+      std::to_string(runtime_options.num_threads) +
+      ", level=" + std::to_string(options.compression_level) +
+      ", strip_order=" + std::string(options.strip_order ? "true" : "false") +
+      ", strip_quality=" +
+      std::string(options.strip_quality ? "true" : "false") +
+      ", strip_ids=" + std::string(options.strip_ids ? "true" : "false") +
+      ", audit=" + std::string(options.audit ? "true" : "false"));
+  log_compression_storage_plan(options, storage_plan);
+  run_compression_with_memory_fallback(options, runtime_options, context,
+                                       storage_plan);
 }
 
 } // namespace spring

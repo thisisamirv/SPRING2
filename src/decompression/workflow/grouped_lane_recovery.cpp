@@ -432,8 +432,8 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
 
 auto spool_record(BufferedDiskWriter &out, uint64_t &offset,
                   const std::string &record) -> std::array<uint64_t, 2> {
-  const uint64_t record_size = static_cast<uint64_t>(record.size());
-  const uint64_t max_spool_position =
+  const auto record_size = static_cast<uint64_t>(record.size());
+  const auto max_spool_position =
       static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
   if (offset > max_spool_position ||
       record_size > max_spool_position - offset) {
@@ -685,7 +685,7 @@ auto reorder_lane(const grouped_recovery_lane &lane, const staged_lane &staged,
   if (!positions) {
     throw std::runtime_error("Failed to create grouped recovery positions.");
   }
-  const uint64_t max_positions_size =
+  const auto max_positions_size =
       static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
   if (count > max_positions_size / sizeof(location)) {
     throw std::runtime_error("Grouped recovery index is too large.");
@@ -785,7 +785,9 @@ auto recover_grouped_lane_order(
     if (!input) {
       throw std::runtime_error("Failed to open grouped recovery replacement.");
     }
-    std::ofstream output_stream(output, std::ios::binary | std::ios::trunc);
+    std::ofstream output_stream(
+        output,
+        std::ios::binary | std::ios::trunc); // NOLINT(bugprone-signed-bitwise)
     if (!output_stream) {
       throw std::runtime_error("Failed to create grouped recovery output.");
     }

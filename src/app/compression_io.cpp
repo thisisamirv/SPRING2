@@ -1,9 +1,14 @@
 #include "app/command_internal.h"
+#include "command_api.h"
+#include "fs_utils.h"
 #include "io_utils.h"
+#include "params.h"
 #include "parse_utils.h"
+#include "progress.h"
 
 #include <cctype>
 #include <fstream>
+#include <istream>
 #include <memory>
 #include <stdexcept>
 #include <string>

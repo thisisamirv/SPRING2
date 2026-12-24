@@ -22,8 +22,8 @@ constexpr uint32_t kFuzzStringLength = 100;
 constexpr uint32_t kSingleStringCount = 1;
 constexpr uint32_t kEncodedLengthPrefixBytes = kMaxFuzzStrings;
 
-void check_string_array(std::string_view bytes, uint32_t count,
-                        const uint32_t *source_lengths) {
+void check_string_array(std::string_view bytes, const uint32_t *source_lengths,
+                        uint32_t count) {
   std::array<std::string, kMaxFuzzStrings> strings;
   std::array<uint32_t, kMaxFuzzStrings> lengths{};
   std::copy_n(source_lengths, count, lengths.begin());
@@ -66,7 +66,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
 
     std::array<uint32_t, kMaxFuzzStrings> fixed_lengths{};
     fixed_lengths.fill(kFuzzStringLength);
-    check_string_array(bytes, count, fixed_lengths.data());
+    check_string_array(bytes, fixed_lengths.data(), count);
 
     try {
       spring::FastaLineSegments segments;
@@ -88,8 +88,8 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
     for (std::size_t index = 0; index < lengths.size(); ++index) {
       lengths.at(index) = spring::at(data_bytes, index);
     }
-    check_string_array(bytes.substr(lengths.size()), kMaxFuzzStrings,
-                       lengths.data());
+    check_string_array(bytes.substr(lengths.size()), lengths.data(),
+                       kMaxFuzzStrings);
   }
 
   try {

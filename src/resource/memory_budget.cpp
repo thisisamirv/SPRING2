@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -12,7 +13,6 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
 #else
 #include <pthread.h>
 #include <sys/resource.h>
@@ -29,23 +29,36 @@ struct allocation_header {
 
 constexpr uint64_t kUnlimitedBytes = std::numeric_limits<uint64_t>::max();
 constexpr uint64_t kFallbackThreadStackBytes = 8ULL * 1024ULL * 1024ULL;
-std::atomic<uint64_t> g_used_bytes{0};
-std::atomic<uint64_t> g_limit_bytes{kUnlimitedBytes};
-std::atomic<uint64_t> g_reserved_bytes{0};
-std::atomic<uint64_t> g_thread_stack_bytes{0};
-std::atomic<uint64_t> g_denied_allocation_count{0};
-std::atomic<unsigned> g_budget_state{0};
-std::atomic_flag g_budget_lock = ATOMIC_FLAG_INIT;
+
+struct memory_budget_state {
+  std::atomic<uint64_t> used_bytes{0};
+  std::atomic<uint64_t> limit_bytes{kUnlimitedBytes};
+  std::atomic<uint64_t> reserved_bytes{0};
+  std::atomic<uint64_t> thread_stack_bytes{0};
+  std::atomic<uint64_t> denied_allocation_count{0};
+  std::atomic<unsigned> active_state{0};
+  std::atomic_flag lock;
+};
+
+auto memory_budget_state_instance() noexcept -> memory_budget_state & {
+  static memory_budget_state state;
+  return state;
+}
 
 class BudgetLock {
 public:
   BudgetLock() noexcept {
-    while (g_budget_lock.test_and_set(std::memory_order_acquire)) {
+    auto &state = memory_budget_state_instance();
+    while (state.lock.test_and_set(std::memory_order_acquire)) {
     }
   }
-  ~BudgetLock() { g_budget_lock.clear(std::memory_order_release); }
+  ~BudgetLock() {
+    memory_budget_state_instance().lock.clear(std::memory_order_release);
+  }
   BudgetLock(const BudgetLock &) = delete;
   auto operator=(const BudgetLock &) -> BudgetLock & = delete;
+  BudgetLock(BudgetLock &&) = delete;
+  auto operator=(BudgetLock &&) -> BudgetLock & = delete;
 };
 
 auto fits_budget(const uint64_t used, const uint64_t reserved,
@@ -57,20 +70,25 @@ auto fits_budget(const uint64_t used, const uint64_t reserved,
 }
 
 auto try_reserve(const std::size_t bytes) noexcept -> bool {
-  const uint64_t charge = static_cast<uint64_t>(bytes);
+  const auto charge = static_cast<uint64_t>(bytes);
+  auto &state = memory_budget_state_instance();
   const BudgetLock lock;
-  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
-  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
-  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
-  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
+  const uint64_t used = state.used_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved =
+      state.reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks =
+      state.thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t limit = state.limit_bytes.load(std::memory_order_relaxed);
   if (!fits_budget(used, reserved, stacks, charge, limit)) {
-    g_denied_allocation_count.fetch_add(1, std::memory_order_relaxed);
+    state.denied_allocation_count.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
-  g_used_bytes.fetch_add(charge, std::memory_order_relaxed);
+  state.used_bytes.fetch_add(charge, std::memory_order_relaxed);
   return true;
 }
 
+// The aligned allocator relies on a manually managed in-band allocation header.
+// NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 auto try_allocate(const std::size_t requested_bytes,
                   const std::size_t requested_alignment) noexcept -> void * {
   const std::size_t payload_bytes = std::max<std::size_t>(requested_bytes, 1);
@@ -90,8 +108,8 @@ auto try_allocate(const std::size_t requested_bytes,
 
   void *const base = std::malloc(allocation_bytes);
   if (base == nullptr) {
-    g_used_bytes.fetch_sub(static_cast<uint64_t>(allocation_bytes),
-                           std::memory_order_release);
+    memory_budget_state_instance().used_bytes.fetch_sub(
+        static_cast<uint64_t>(allocation_bytes), std::memory_order_release);
     return nullptr;
   }
 
@@ -101,7 +119,13 @@ auto try_allocate(const std::size_t requested_bytes,
                                     ~(static_cast<uintptr_t>(alignment) - 1);
   auto *const header =
       reinterpret_cast<allocation_header *>(aligned_payload) - 1;
-  *header = {base, allocation_bytes, payload_bytes};
+  *header = {
+      .base = base,
+      .allocation_bytes = allocation_bytes,
+      .payload_bytes = payload_bytes,
+  };
+  // The original allocation pointer is retained in the header for release.
+  // cppcheck-suppress memleak
   return reinterpret_cast<void *>(aligned_payload);
 }
 
@@ -115,12 +139,13 @@ void release_allocation(void *address) noexcept {
   }
   allocation_header *const header = allocation_header_for(address);
   void *const base = header->base;
-  const uint64_t allocation_bytes =
-      static_cast<uint64_t>(header->allocation_bytes);
+  const auto allocation_bytes = static_cast<uint64_t>(header->allocation_bytes);
   header->base = nullptr;
   std::free(base);
-  g_used_bytes.fetch_sub(allocation_bytes, std::memory_order_release);
+  memory_budget_state_instance().used_bytes.fetch_sub(
+      allocation_bytes, std::memory_order_release);
 }
+// NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
 auto saturating_multiply(const uint64_t value,
                          const uint64_t multiplier) noexcept -> uint64_t {
@@ -167,19 +192,20 @@ auto main_thread_stack_bytes() noexcept -> uint64_t {
 
 ScopedMemoryBudget::ScopedMemoryBudget(const uint64_t limit_bytes,
                                        const uint64_t reserved_bytes) {
+  auto &state = memory_budget_state_instance();
   bool already_active = false;
   bool insufficient = false;
   {
     const BudgetLock lock;
-    already_active = g_budget_state.load(std::memory_order_relaxed) != 0;
-    const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+    already_active = state.active_state.load(std::memory_order_relaxed) != 0;
+    const uint64_t used = state.used_bytes.load(std::memory_order_relaxed);
     const uint64_t stacks =
-        g_thread_stack_bytes.load(std::memory_order_relaxed);
+        state.thread_stack_bytes.load(std::memory_order_relaxed);
     insufficient = !fits_budget(used, reserved_bytes, stacks, 0, limit_bytes);
     if (!already_active && !insufficient) {
-      g_reserved_bytes.store(reserved_bytes, std::memory_order_relaxed);
-      g_limit_bytes.store(limit_bytes, std::memory_order_relaxed);
-      g_budget_state.store(2, std::memory_order_release);
+      state.reserved_bytes.store(reserved_bytes, std::memory_order_relaxed);
+      state.limit_bytes.store(limit_bytes, std::memory_order_relaxed);
+      state.active_state.store(2, std::memory_order_release);
     }
   }
   if (already_active) {
@@ -193,10 +219,11 @@ ScopedMemoryBudget::ScopedMemoryBudget(const uint64_t limit_bytes,
 }
 
 ScopedMemoryBudget::~ScopedMemoryBudget() {
+  auto &state = memory_budget_state_instance();
   const BudgetLock lock;
-  g_limit_bytes.store(kUnlimitedBytes, std::memory_order_relaxed);
-  g_reserved_bytes.store(0, std::memory_order_relaxed);
-  g_budget_state.store(0, std::memory_order_release);
+  state.limit_bytes.store(kUnlimitedBytes, std::memory_order_relaxed);
+  state.reserved_bytes.store(0, std::memory_order_relaxed);
+  state.active_state.store(0, std::memory_order_release);
 }
 
 auto ScopedThreadStackReservation::try_reserve(
@@ -209,54 +236,66 @@ auto ScopedThreadStackReservation::try_reserve(
   if (bytes == kUnlimitedBytes) {
     return false;
   }
+  auto &state = memory_budget_state_instance();
   const BudgetLock lock;
-  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
-  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
-  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
-  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
+  const uint64_t used = state.used_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved =
+      state.reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks =
+      state.thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t limit = state.limit_bytes.load(std::memory_order_relaxed);
   if (!fits_budget(used, reserved, stacks, bytes, limit)) {
     return false;
   }
-  g_thread_stack_bytes.fetch_add(bytes, std::memory_order_relaxed);
+  state.thread_stack_bytes.fetch_add(bytes, std::memory_order_relaxed);
   bytes_ = bytes;
   return true;
 }
 
 ScopedThreadStackReservation::~ScopedThreadStackReservation() {
-  g_thread_stack_bytes.fetch_sub(bytes_, std::memory_order_relaxed);
+  memory_budget_state_instance().thread_stack_bytes.fetch_sub(
+      bytes_, std::memory_order_relaxed);
 }
 
 auto memory_budget_is_active() noexcept -> bool {
-  return g_budget_state.load(std::memory_order_acquire) == 2;
+  return memory_budget_state_instance().active_state.load(
+             std::memory_order_acquire) == 2;
 }
 
 auto memory_budget_limit_bytes() noexcept -> uint64_t {
-  return g_limit_bytes.load(std::memory_order_relaxed);
+  return memory_budget_state_instance().limit_bytes.load(
+      std::memory_order_relaxed);
 }
 
 auto memory_budget_used_bytes() noexcept -> uint64_t {
-  return g_used_bytes.load(std::memory_order_relaxed);
+  return memory_budget_state_instance().used_bytes.load(
+      std::memory_order_relaxed);
 }
 
 auto memory_budget_reserved_bytes() noexcept -> uint64_t {
+  const auto &state = memory_budget_state_instance();
   const BudgetLock lock;
-  return g_reserved_bytes.load(std::memory_order_relaxed) +
-         g_thread_stack_bytes.load(std::memory_order_relaxed);
+  return state.reserved_bytes.load(std::memory_order_relaxed) +
+         state.thread_stack_bytes.load(std::memory_order_relaxed);
 }
 
 auto memory_budget_thread_stack_bytes() noexcept -> uint64_t {
-  return g_thread_stack_bytes.load(std::memory_order_relaxed);
+  return memory_budget_state_instance().thread_stack_bytes.load(
+      std::memory_order_relaxed);
 }
 
 auto memory_budget_available_bytes() noexcept -> uint64_t {
+  const auto &state = memory_budget_state_instance();
   const BudgetLock lock;
-  if (g_budget_state.load(std::memory_order_relaxed) == 0) {
+  if (state.active_state.load(std::memory_order_relaxed) == 0) {
     return kUnlimitedBytes;
   }
-  const uint64_t limit = g_limit_bytes.load(std::memory_order_relaxed);
-  const uint64_t reserved = g_reserved_bytes.load(std::memory_order_relaxed);
-  const uint64_t stacks = g_thread_stack_bytes.load(std::memory_order_relaxed);
-  const uint64_t used = g_used_bytes.load(std::memory_order_relaxed);
+  const uint64_t limit = state.limit_bytes.load(std::memory_order_relaxed);
+  const uint64_t reserved =
+      state.reserved_bytes.load(std::memory_order_relaxed);
+  const uint64_t stacks =
+      state.thread_stack_bytes.load(std::memory_order_relaxed);
+  const uint64_t used = state.used_bytes.load(std::memory_order_relaxed);
   if (!fits_budget(used, reserved, stacks, 0, limit)) {
     return 0;
   }
@@ -264,7 +303,8 @@ auto memory_budget_available_bytes() noexcept -> uint64_t {
 }
 
 auto memory_budget_denied_allocation_count() noexcept -> uint64_t {
-  return g_denied_allocation_count.load(std::memory_order_relaxed);
+  return memory_budget_state_instance().denied_allocation_count.load(
+      std::memory_order_relaxed);
 }
 
 auto estimate_thread_stack_reservation_bytes(
@@ -283,16 +323,17 @@ auto estimate_thread_stack_reservation_bytes(
 
 extern "C" {
 
-void *spring_memory_budget_malloc(const size_t size) {
+auto spring_memory_budget_malloc(const size_t size) -> void * {
   return spring::try_allocate(size, alignof(std::max_align_t));
 }
 
-void *spring_memory_budget_aligned_malloc(const size_t size,
-                                          const size_t alignment) {
+auto spring_memory_budget_aligned_malloc(const size_t size,
+                                         const size_t alignment) -> void * {
   return spring::try_allocate(size, alignment);
 }
 
-void *spring_memory_budget_calloc(const size_t count, const size_t size) {
+auto spring_memory_budget_calloc(const size_t count, const size_t size)
+    -> void * {
   if (size != 0 && count > std::numeric_limits<size_t>::max() / size) {
     return nullptr;
   }
@@ -305,7 +346,7 @@ void *spring_memory_budget_calloc(const size_t count, const size_t size) {
   return allocation;
 }
 
-void *spring_memory_budget_realloc(void *address, const size_t size) {
+auto spring_memory_budget_realloc(void *address, const size_t size) -> void * {
   if (address == nullptr) {
     return spring_memory_budget_malloc(size);
   }

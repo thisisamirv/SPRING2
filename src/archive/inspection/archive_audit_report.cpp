@@ -5,7 +5,10 @@
 
 #include "archive_audit.h"
 #include "archive_audit_internal.h"
+#include "archive_integrity.h"
+#include "integrity_utils.h"
 #include "json_writer.h"
+#include "params.h"
 #include <cstddef>
 #include <cstdint>
 #include <exception>

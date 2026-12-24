@@ -43,13 +43,22 @@ IS_WINDOWS = os.name == "nt" or IS_MSYS_WINDOWS
 
 EXTRA_INCLUDES = (
     ROOT_DIR / "src",
-    ROOT_DIR / "src" / "common",
+    ROOT_DIR / "src" / "app",
     ROOT_DIR / "src" / "assays",
-    ROOT_DIR / "src" / "decompress",
+    ROOT_DIR / "src" / "archive",
+    ROOT_DIR / "src" / "archive" / "inspection",
+    ROOT_DIR / "src" / "common",
+    ROOT_DIR / "src" / "compression",
+    ROOT_DIR / "src" / "compression" / "workflow",
+    ROOT_DIR / "src" / "compression" / "workflow" / "storage",
+    ROOT_DIR / "src" / "compression" / "workflow" / "grouped_lanes",
+    ROOT_DIR / "src" / "concurrency",
+    ROOT_DIR / "src" / "decompression",
+    ROOT_DIR / "src" / "decompression" / "workflow",
     ROOT_DIR / "src" / "encode",
     ROOT_DIR / "src" / "preprocess",
     ROOT_DIR / "src" / "reorder",
-    ROOT_DIR / "src" / "workflow",
+    ROOT_DIR / "src" / "resource",
     ROOT_DIR / "include",
     ROOT_DIR / "vendor" / "scripts",
 )
@@ -86,6 +95,12 @@ VENDOR_FILE_TIDY_EXCLUSIONS = {
     "vendor/scripts/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
     # XXH64_uint64 keeps its established (value, seed) C API with same-typed parameters.
     "vendor/scripts/xxhash.h": ("bugprone-easily-swappable-parameters",),
+}
+FILE_TIDY_EXCLUSIONS = {
+    # Replacement allocation operators are compared against MSVC declarations.
+    "src/resource/memory_budget_operators.cpp": (
+        "readability-inconsistent-declaration-parameter-name",
+    ),
 }
 
 
@@ -169,25 +184,24 @@ def clang_tidy_args_for_file(
     language_exclusions = (
         ",-bugprone-casting-through-void" if file_path.suffix.lower() == ".c" else ""
     )
+    relative_path = file_path.relative_to(ROOT_DIR).as_posix()
     try:
         file_path.relative_to(ROOT_DIR / "vendor")
+        is_vendor = True
     except ValueError:
-        return [
-            (
-                f"{argument}{language_exclusions}"
-                if argument.startswith("-checks=")
-                else argument
-            )
-            for argument in common_args
-        ]
-
-    relative_path = file_path.relative_to(ROOT_DIR).as_posix()
+        is_vendor = False
     file_exclusions = "".join(
-        f",-{check}" for check in VENDOR_FILE_TIDY_EXCLUSIONS.get(relative_path, ())
+        f",-{check}"
+        for check in (
+            VENDOR_FILE_TIDY_EXCLUSIONS.get(relative_path, ())
+            if is_vendor
+            else FILE_TIDY_EXCLUSIONS.get(relative_path, ())
+        )
     )
+    exclusions = f"{vendor_exclusions if is_vendor else ''}{file_exclusions}"
     return [
         (
-            f"-checks={TIDY_CHECKS}{vendor_exclusions}{file_exclusions}{language_exclusions}"
+            f"-checks={TIDY_CHECKS}{exclusions}{language_exclusions}"
             if argument.startswith("-checks=")
             else argument
         )
@@ -1182,12 +1196,16 @@ def main() -> int:
         file_clang_tidy_args = clang_tidy_args_for_file(
             clang_tidy_common_args, file_path, vendor_tidy_exclusions
         )
+        include_args = [
+            f"--extra-arg=-I{include_dir}" for include_dir in EXTRA_INCLUDES
+        ]
         jobs.append(
             LintJob(
                 label=f"Running clang-tidy on compile-db file {file_path}.",
                 command=[
                     clang_tidy_bin,
                     *file_clang_tidy_args,
+                    *include_args,
                     "-p",
                     str(tidy_db_dir),
                     str(file_path),

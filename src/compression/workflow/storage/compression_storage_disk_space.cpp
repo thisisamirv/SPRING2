@@ -4,6 +4,7 @@
 #include "app/command_api.h"
 
 #include "compression/workflow/storage/compression_storage_estimator.h"
+#include "compression_storage_types.h"
 #include "fs_utils.h"
 #include "progress.h"
 #include "resource/disk_budget.h"

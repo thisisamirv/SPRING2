@@ -1,11 +1,16 @@
 #include "app/command_internal.h"
+#include "command_api.h"
 #include "compression/workflow/storage/compression_storage_estimator.h"
+#include "compression_storage_types.h"
+#include "progress.h"
 #include "resource/memory_budget.h"
 #include "resource/memory_manager.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <ios>
 #include <limits>
 #include <sstream>
 #include <string>

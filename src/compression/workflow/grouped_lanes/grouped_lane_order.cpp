@@ -321,8 +321,8 @@ void stage_grouped_lane_in_shared_order(
         static_cast<size_t>(std::numeric_limits<std::streamsize>::max())) {
       throw std::runtime_error("Grouped input record is too large.");
     }
-    const uint64_t record_size = static_cast<uint64_t>(record.size());
-    const uint64_t max_spool_position =
+    const auto record_size = static_cast<uint64_t>(record.size());
+    const auto max_spool_position =
         static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
     if (spool_position > max_spool_position ||
         record_size > max_spool_position - spool_position) {

@@ -1,9 +1,14 @@
 #include "app/command_internal.h"
 #include "bundle_manifest.h"
+#include "command_api.h"
 #include "fs_utils.h"
+#include "params.h"
+#include "progress.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
