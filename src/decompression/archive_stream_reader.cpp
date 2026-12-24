@@ -2,16 +2,17 @@
 // archive reader utilities and DecompressionSink implementations used to pull
 // records out of SPRING archives for library-style consumers.
 #include "archive_stream_reader.h"
+#include "app/command_internal.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "decompression/workflow/archive_decompression_plan.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
 #include "params.h"
 #include "progress.h"
 #include "resource/memory_budget.h"
-#include "workflow_internal.h"
 #include <algorithm>
 #include <array>
 #include <chrono>

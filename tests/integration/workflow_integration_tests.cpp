@@ -1,15 +1,15 @@
 // Merged workflow / storage-path / reader integration tests.
+#include "app/command_api.h"
+#include "app/command_internal.h"
 #include "archive/archive_integrity.h"
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/stream_modes.h"
-#include "decompress/archive_record_reconstruction.h"
-#include "decompress/archive_stream_reader.h"
+#include "decompression/archive_record_reconstruction.h"
+#include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
-#include "workflow/workflow_api.h"
-#include "workflow/workflow_internal.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>

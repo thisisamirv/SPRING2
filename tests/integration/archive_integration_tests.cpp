@@ -1,17 +1,18 @@
 // Merged archive / compat / grouped integration tests.
+#include "app/command_api.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
+#include "archive/inspection/archive_audit.h"
+#include "archive/inspection/archive_preview.h"
 #include "common/io_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "compression/bgzf.h"
-#include "decompress/archive_record_reconstruction.h"
-#include "decompress/archive_stream_reader.h"
+#include "compression/workflow/grouped_lanes/grouped_lane_order.h"
+#include "decompression/archive_record_reconstruction.h"
+#include "decompression/archive_stream_reader.h"
+#include "decompression/workflow/grouped_lane_recovery.h"
 #include "integration_test_support.h"
-#include "workflow/archive_preview.h"
-#include "workflow/grouped_lane_order.h"
-#include "workflow/grouped_lane_recovery.h"
-#include "workflow/workflow_api.h"
 #include <algorithm>
 #include <array>
 #include <cctype>

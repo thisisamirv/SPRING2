@@ -72,10 +72,10 @@ endif()
 if(WIN32)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set(SPRING_WINDOWS_ICON_BLOCK "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/resources/icons/logo.ico")
         file(
             TO_NATIVE_PATH
-            "${CMAKE_SOURCE_DIR}/docs/assets/icons/logo.ico"
+            "${CMAKE_SOURCE_DIR}/resources/icons/logo.ico"
             SPRING_WINDOWS_ICON_NATIVE_PATH
         )
         string(
@@ -90,7 +90,7 @@ if(WIN32)
     else()
         message(
             NOTICE
-            "logo.ico not found in docs/assets/icons; embedding VERSIONINFO without icon"
+            "logo.ico not found in resources/icons; embedding VERSIONINFO without icon"
         )
     endif()
     # MSVC-frontend builds merge the manifest at link time (Targets.cmake);
@@ -98,11 +98,11 @@ if(WIN32)
     set(SPRING_WINDOWS_MANIFEST_BLOCK "")
     if(NOT MSVC)
         set(SPRING_WINDOWS_MANIFEST_BLOCK
-            "1 24 \"${CMAKE_SOURCE_DIR}/src/spring2.manifest\""
+            "1 24 \"${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest\""
         )
     endif()
     configure_file(
-        "${CMAKE_SOURCE_DIR}/src/spring2.rc"
+        "${CMAKE_SOURCE_DIR}/resources/windows/spring2.rc"
         "${CMAKE_CURRENT_BINARY_DIR}/generated/spring2.rc"
         @ONLY
     )

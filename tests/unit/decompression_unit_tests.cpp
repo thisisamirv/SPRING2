@@ -1,4 +1,4 @@
-// Unit tests for decompress archive I/O hardening: memory_cursor bounds,
+// Unit tests for decompression archive I/O hardening: memory_cursor bounds,
 // num_reads_per_block validation, and noise-table initialization.
 
 #include "../support/doctest.h"

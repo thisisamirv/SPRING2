@@ -3,12 +3,9 @@
 // human-readable text or a JSON document, without writing any reconstructed
 // output.
 
-#include "archive_integrity.h"
-#include "integrity_utils.h"
+#include "archive_audit.h"
+#include "archive_audit_internal.h"
 #include "json_writer.h"
-#include "params.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 #include <cstddef>
 #include <cstdint>
 #include <exception>

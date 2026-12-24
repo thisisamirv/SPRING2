@@ -1,6 +1,9 @@
 // DNA/archive I/O / pipeline TUs Implements the Spring command-line entrypoint,
 // including option parsing and dispatch to compress/decompress modes.
 
+#include "app/command_api.h"
+#include "archive/inspection/archive_audit.h"
+#include "archive/inspection/archive_preview.h"
 #include "bounded_access.h"
 #include "interrupt.h"
 #include "interrupt_watchdog.h"
@@ -9,7 +12,6 @@
 #include "parse_utils.h"
 #include "progress.h"
 #include "version.h"
-#include "workflow_api.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

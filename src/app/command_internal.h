@@ -1,24 +1,20 @@
-// Declares internal workflow helpers shared by the top-level compression,
-// decompression, and audit entrypoint files.
+// Declares application-level helpers shared by compression and decompression.
 
-#ifndef SPRING_WORKFLOW_INTERNAL_H_
-#define SPRING_WORKFLOW_INTERNAL_H_
+#ifndef SPRING_COMMAND_INTERNAL_H_
+#define SPRING_COMMAND_INTERNAL_H_
 
-#include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bundle_manifest.h"
+#include "command_api.h"
+#include "compression/workflow/storage/compression_storage_types.h"
 #include "fs_utils.h"
-#include "integrity_utils.h"
 #include "interrupt.h"
 #include "params.h"
 #include "progress.h"
 #include "resource/memory_manager.h"
-#include "workflow_api.h"
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -50,127 +46,8 @@ struct prepared_compression_inputs {
 };
 
 enum class input_record_format : uint8_t { fastq, fasta };
-enum class compression_storage_path : uint8_t { memory_path, disk_path };
-enum class compression_stage : uint8_t {
-  preprocessing,
-  reordering,
-  encoding,
-  quality_id,
-  stream_compression,
-  archive_staging
-};
-
-struct compression_stage_storage_plan {
-  compression_storage_path preprocessing =
-      compression_storage_path::memory_path;
-  compression_storage_path reordering = compression_storage_path::memory_path;
-  compression_storage_path encoding = compression_storage_path::memory_path;
-  compression_storage_path quality_id = compression_storage_path::memory_path;
-  compression_storage_path stream_compression =
-      compression_storage_path::memory_path;
-  compression_storage_path archive_staging =
-      compression_storage_path::memory_path;
-
-  [[nodiscard]] auto requires_disk_workspace() const -> bool {
-    return preprocessing == compression_storage_path::disk_path ||
-           reordering == compression_storage_path::disk_path ||
-           encoding == compression_storage_path::disk_path ||
-           quality_id == compression_storage_path::disk_path ||
-           stream_compression == compression_storage_path::disk_path ||
-           archive_staging == compression_storage_path::disk_path;
-  }
-};
-
 auto make_uniform_compression_stage_storage_plan(compression_storage_path path)
     -> compression_stage_storage_plan;
-
-struct compression_archive_input_sizes {
-  uint64_t gzip_compressed_bytes = 0;
-  uint64_t plain_bytes = 0;
-};
-
-struct compression_storage_resources {
-  uint64_t estimated_input_bytes = 0;
-  compression_archive_input_sizes archive_input_sizes{};
-  uint64_t available_memory_bytes = 0;
-  uint64_t grouped_primary_bytes = 0;
-  uint64_t grouped_secondary_bytes = 0;
-  bool grouped = false;
-  bool shared_order = false;
-};
-
-struct compression_stage_memory_estimates {
-  uint64_t preprocessing_bytes = 0;
-  uint64_t reordering_bytes = 0;
-  uint64_t encoding_bytes = 0;
-  uint64_t quality_id_bytes = 0;
-  uint64_t stream_compression_bytes = 0;
-  uint64_t archive_staging_bytes = 0;
-};
-
-struct compression_stage_input_estimates {
-  uint64_t preprocessing_bytes = 0;
-  uint64_t reordering_bytes = 0;
-  uint64_t encoding_bytes = 0;
-  uint64_t quality_id_bytes = 0;
-  uint64_t stream_compression_bytes = 0;
-  uint64_t archive_staging_bytes = 0;
-};
-
-struct compression_stage_disk_estimates {
-  uint64_t preprocessing_bytes = 0;
-  uint64_t reordering_bytes = 0;
-  uint64_t encoding_bytes = 0;
-  uint64_t quality_id_bytes = 0;
-  uint64_t stream_compression_bytes = 0;
-  uint64_t archive_staging_bytes = 0;
-};
-
-struct compression_storage_plan {
-  bool automatic = false;
-  bool refresh_detected_memory = false;
-  std::vector<std::string> memory_detection_warnings;
-  bool disk_space_estimates_initialized = false;
-  uint64_t estimated_input_bytes = 0;
-  uint64_t estimated_archive_size_bytes = 0;
-  uint64_t estimated_peak_intermediate_bytes = 0;
-  uint64_t estimated_grouped_memory_bytes = 0;
-  uint64_t estimated_grouped_disk_bytes = 0;
-  uint64_t safety_margin_bytes = 0;
-  uint64_t required_peak_memory_bytes = 0;
-  uint64_t available_memory_bytes = 0;
-  compression_stage_input_estimates stage_input_estimates{};
-  compression_stage_input_estimates observed_stage_input_bytes{};
-  compression_stage_memory_estimates stage_memory_estimates{};
-  compression_stage_disk_estimates stage_disk_estimates{};
-  compression_storage_path selected_path = compression_storage_path::disk_path;
-  compression_stage_storage_plan stages{};
-};
-
-struct grouped_compression_inputs {
-  string_list secondary_paths;
-  bool shared_order = false;
-};
-
-struct archive_semantic_version {
-  int major = -1;
-  int minor = -1;
-  int patch = -1;
-  bool valid = false;
-};
-
-struct archive_decompression_plan {
-  uint32_t archive_format_version = LEGACY_ARCHIVE_FORMAT_VERSION;
-  std::string compressor_version;
-  archive_semantic_version archive_version;
-  bool is_legacy_spring = false;
-  bool is_v1_0_0_rc1 = true;
-};
-
-void read_archive_compression_params(
-    const decompression_archive_artifact &artifact, compression_params &cp);
-void ensure_archive_decompression_plan_supported(
-    const archive_decompression_plan &decompression_plan);
 
 auto default_archive_name_from_input(const std::string &input_path)
     -> std::string;
@@ -265,15 +142,6 @@ void merge_archive_members(
     std::unordered_map<std::string, std::string> &archive_members,
     std::unordered_map<std::string, std::string> new_members);
 auto serialize_compression_params(const compression_params &cp) -> std::string;
-auto build_archive_decompression_plan(const compression_params &cp)
-    -> archive_decompression_plan;
-auto archive_decompression_route_name(
-    const archive_decompression_plan &decompression_plan) -> std::string;
-void execute_archive_decompression_plan(
-    const decompression_archive_artifact &artifact, DecompressionSink &sink,
-    const compression_params &cp,
-    const archive_decompression_plan &decompression_plan,
-    int decoding_thread_count = 0);
 auto build_archive_sources(
     const std::unordered_map<std::string, std::string> &archive_members)
     -> std::vector<tar_archive_source>;
@@ -296,51 +164,6 @@ auto resolve_decompression_io(const string_list &input_paths,
 auto apply_generated_decompress_output_name(std::string path, bool was_gzipped,
                                             bool unzip_flag) -> std::string;
 
-void perform_audit_standard(const std::string &archive_path);
-
-// Actual per-stream record CRCs reconstructed while auditing one archive.
-struct reconstructed_stream_digests {
-  std::array<std::uint32_t, 2> sequence{};
-  std::array<std::uint32_t, 2> quality{};
-  std::array<std::uint32_t, 2> id{};
-};
-
-// Outcome of auditing one standard archive, or the aliased R3 lane binding of
-// a grouped archive (is_alias_binding).
-struct audit_member_report {
-  std::string label;
-  archive_integrity_result container;
-  // False when a container mismatch prevented decoding (non-throwing policy).
-  bool decoded = false;
-  bool is_alias_binding = false;
-  std::string alias_source;
-  compression_params cp{};
-  reconstructed_stream_digests actual_digests{};
-  digest_verification_result verification{};
-  // True when the original text formatting could not be reproduced.
-  bool text_format_mismatch = false;
-};
-
-struct audit_policy {
-  bool warn_if_absent = true;
-  // When false, a container mismatch is reported through the events and the
-  // audit stops, instead of throwing.
-  bool throw_on_container_mismatch = true;
-};
-
-struct audit_events {
-  // Called once with the outer container's integrity state, before members.
-  std::function<void(const archive_integrity_result &, bool grouped)>
-      on_container;
-  // Called after each member is audited, in archive order. May throw to stop.
-  std::function<void(const audit_member_report &)> on_member;
-};
-
-// Shared audit core behind --audit (decompress/compress) and the
-// `--preview --audit` report.
-void audit_archive(const std::string &archive_path, const audit_policy &policy,
-                   const audit_events &events);
-
 } // namespace spring
 
-#endif // SPRING_WORKFLOW_INTERNAL_H_
+#endif // SPRING_COMMAND_INTERNAL_H_

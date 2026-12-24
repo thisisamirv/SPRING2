@@ -147,7 +147,7 @@ jobs:
               'Categories=Science;Utility;' \
               'Terminal=true' \
               > io.github.thisisamirv.spring2.desktop && \
-            cp docs/assets/icons/logo.png \
+            cp resources/icons/logo.png \
               AppDir/usr/share/icons/hicolor/512x512/apps/spring2.png && \
             ./linuxdeploy --appimage-extract-and-run \
               --appdir AppDir \
@@ -355,16 +355,16 @@ jobs:
           chmod +x "$CONTENTS_DIR/MacOS/spring2"
 
           mkdir -p spring2.iconset
-          sips -z 16 16 docs/assets/icons/logo.png --out spring2.iconset/icon_16x16.png
-          sips -z 32 32 docs/assets/icons/logo.png --out spring2.iconset/icon_16x16@2x.png
-          sips -z 32 32 docs/assets/icons/logo.png --out spring2.iconset/icon_32x32.png
-          sips -z 64 64 docs/assets/icons/logo.png --out spring2.iconset/icon_32x32@2x.png
-          sips -z 128 128 docs/assets/icons/logo.png --out spring2.iconset/icon_128x128.png
-          sips -z 256 256 docs/assets/icons/logo.png --out spring2.iconset/icon_128x128@2x.png
-          sips -z 256 256 docs/assets/icons/logo.png --out spring2.iconset/icon_256x256.png
-          sips -z 512 512 docs/assets/icons/logo.png --out spring2.iconset/icon_256x256@2x.png
-          sips -z 512 512 docs/assets/icons/logo.png --out spring2.iconset/icon_512x512.png
-          cp docs/assets/icons/logo.png spring2.iconset/icon_512x512@2x.png
+          sips -z 16 16 resources/icons/logo.png --out spring2.iconset/icon_16x16.png
+          sips -z 32 32 resources/icons/logo.png --out spring2.iconset/icon_16x16@2x.png
+          sips -z 32 32 resources/icons/logo.png --out spring2.iconset/icon_32x32.png
+          sips -z 64 64 resources/icons/logo.png --out spring2.iconset/icon_32x32@2x.png
+          sips -z 128 128 resources/icons/logo.png --out spring2.iconset/icon_128x128.png
+          sips -z 256 256 resources/icons/logo.png --out spring2.iconset/icon_128x128@2x.png
+          sips -z 256 256 resources/icons/logo.png --out spring2.iconset/icon_256x256.png
+          sips -z 512 512 resources/icons/logo.png --out spring2.iconset/icon_256x256@2x.png
+          sips -z 512 512 resources/icons/logo.png --out spring2.iconset/icon_512x512.png
+          cp resources/icons/logo.png spring2.iconset/icon_512x512@2x.png
           iconutil -c icns spring2.iconset
           rm -rf spring2.iconset
           mv spring2.icns "$CONTENTS_DIR/Resources/spring2.icns"
@@ -452,9 +452,9 @@ jobs:
         if: matrix.name == 'windows' && matrix.arch == 'x86_64'
         shell: powershell
         run: |
-          magick docs/assets/icons/logo.png `
+          magick resources/icons/logo.png `
             -define icon:auto-resize=16,32,48,64,128,256 `
-            docs/assets/icons/logo.ico
+            resources/icons/logo.ico
           $env:CC="gcc"
           $env:CXX="g++"
           cmake --build out/build --parallel

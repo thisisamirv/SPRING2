@@ -57,20 +57,20 @@ endfunction()
 
 set(unit_test_sources
     tests/unit/unit_tests.cpp
-    tests/unit/assay_unit_tests.cpp
+    tests/unit/app_unit_tests.cpp
     tests/unit/archive_unit_tests.cpp
-    tests/unit/reorder_unit_tests.cpp
-    tests/unit/workflow_unit_tests.cpp
+    tests/unit/assay_unit_tests.cpp
     tests/unit/common_unit_tests.cpp
+    tests/unit/compression_unit_tests.cpp
+    tests/unit/concurrency_unit_tests.cpp
+    tests/unit/decompression_unit_tests.cpp
+    tests/unit/encode_unit_tests.cpp
+    tests/unit/preprocess_unit_tests.cpp
+    tests/unit/reorder_unit_tests.cpp
+    tests/unit/resource_unit_tests.cpp
     tests/unit/libbsc_unit_tests.cpp
     tests/unit/libsais_unit_tests.cpp
     tests/unit/libdeflate_unit_tests.cpp
-    tests/unit/preprocess_unit_tests.cpp
-    tests/unit/encoder_unit_tests.cpp
-    tests/unit/decompress_archive_io_unit_tests.cpp
-    tests/unit/resource_unit_tests.cpp
-    tests/unit/compression_unit_tests.cpp
-    tests/unit/concurrency_unit_tests.cpp
 )
 
 add_executable(unit-tests ${unit_test_sources})
@@ -90,7 +90,7 @@ target_compile_definitions(
     PRIVATE
         DOCTEST_CONFIG_USE_STD_HEADERS
         UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-        UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/tools/assay-reference"
+        UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/data/assay-reference"
 )
 
 set(unit_test_group_sources ${unit_test_sources})

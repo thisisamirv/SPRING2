@@ -20,7 +20,7 @@ The design emphasizes:
 
 ## Reference structure
 
-The checked-in reference FASTA (`tools/assay-reference/ref_hg38_gencode49.fa`) is a concatenation of five biologically and statistically distinct blocks:
+The checked-in reference FASTA (`data/assay-reference/ref_hg38_gencode49.fa`) is a concatenation of five biologically and statistically distinct blocks:
 
 1. RNA exon block (RNA detection)
 2. ATAC promoter block (chromatin accessibility detection)

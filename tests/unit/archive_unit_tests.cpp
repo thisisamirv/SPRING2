@@ -1,13 +1,14 @@
 // Merged unit tests. Sources: archive_integrity_unit_tests.cpp,
 // archive_metadata_version_unit_tests.cpp, bundle_manifest_unit_tests.cpp
+#include "../../src/app/command_internal.h"
 #include "../../src/archive/archive_integrity.h"
 #include "../../src/archive/bundle_manifest.h"
 #include "../../src/archive/fs_utils.h"
 #include "../../src/archive/sha256.h"
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/params.h"
-#include "../../src/decompress/archive_record_reconstruction.h"
-#include "../../src/workflow/workflow_internal.h"
+#include "../../src/decompression/archive_record_reconstruction.h"
+#include "../../src/decompression/workflow/archive_decompression_plan.h"
 #include "../support/doctest.h"
 #include "io_utils.h"
 #include <algorithm>
@@ -16,7 +17,6 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
-#include <limits>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>

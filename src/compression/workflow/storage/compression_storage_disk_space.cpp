@@ -1,13 +1,12 @@
 // Estimates archive/workspace disk requirements and warns when space looks low.
 
-#include "compression_storage_disk_space.h"
+#include "compression/workflow/storage/compression_storage_disk_space.h"
+#include "app/command_api.h"
 
-#include "compression_storage_estimator.h"
+#include "compression/workflow/storage/compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "progress.h"
 #include "resource/disk_budget.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 
 #include <algorithm>
 #include <array>

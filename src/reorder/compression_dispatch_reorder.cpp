@@ -2,10 +2,10 @@
 // in a dedicated translation unit so they do not force encoder code into the
 // same compile.
 
+#include "compression/workflow/compression_dispatch_internal.h"
 #include "params.h"
 #include "read_reordering.h"
 #include "read_reordering_impl.h"
-#include "workflow/compression_dispatch_internal.h"
 #include <array>
 #include <cstddef>
 #include <utility>

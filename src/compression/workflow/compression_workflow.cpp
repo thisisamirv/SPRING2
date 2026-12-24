@@ -2,6 +2,10 @@
 // workflows, including grouped bundle orchestration on top of the shared
 // workflow helpers.
 
+#include "app/command_api.h"
+#include "app/command_internal.h"
+#include "archive/inspection/archive_audit.h"
+#include "archive/inspection/archive_audit_internal.h"
 #include "archive_integrity.h"
 #include "assay_bisulfite.h"
 #include "assay_detector.h"
@@ -9,11 +13,11 @@
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "common/test_failure_injection.h"
-#include "compression_dispatch.h"
-#include "compression_storage_disk_space.h"
-#include "compression_storage_estimator.h"
+#include "compression/workflow/compression_dispatch.h"
+#include "compression/workflow/grouped_lanes/grouped_lane_order.h"
+#include "compression/workflow/storage/compression_storage_disk_space.h"
+#include "compression/workflow/storage/compression_storage_estimator.h"
 #include "fs_utils.h"
-#include "grouped_lane_order.h"
 #include "input_preparation.h"
 #include "interrupt.h"
 #include "io_utils.h"
@@ -29,8 +33,6 @@
 #include "text_format.h"
 #include "thread_pool.h"
 #include "version.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>

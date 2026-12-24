@@ -15,7 +15,7 @@ cmake --build --preset tests
 ctest --preset tests
 
 # Run a specific CTest group
-ctest --test-dir out/build --output-on-failure -R '^unit_workflow$'
+ctest --test-dir out/build --output-on-failure -R '^unit_concurrency$'
 ```
 
 The presets use Ninja. An existing `out/build` configured with another generator must be moved aside or kept as a separate build tree. Tests are otherwise disabled by default (`SPRING_BUILD_TESTS=OFF`). The test build also supplies the default compilation database and smoke/benchmark binaries; the stable compilation database path is `out/clangd/compile_commands.json` when present.
@@ -26,17 +26,20 @@ Compiler caching, fast-linker selection, and precompiled headers are enabled by 
 
 ## Code and tools
 
-- `src/`: C++ implementation. `src/common/thread_pool.*` provides the shared work queue; `src/common/tar_utils.*` implements archive tar I/O.
+- `src/`: C++ implementation. `src/concurrency/thread_pool.*` provides the shared work queue; `src/archive/tar_utils.*` implements archive tar I/O.
 - `cmake/`: toolchain, dependencies, targets, installation, and test configuration.
 - `include/spring2/`: public C API; `src/capi/` implements it.
 - `vendor/`: modified third-party code; see [vendor maintenance](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md).
-- `tests/`: tests, fixtures, fuzzers, and benchmarks. `tools/dev/` contains maintenance tools; `tools/assay-reference/` and `tools/codegen/` provide assay reference assets and generators.
+- `tests/`: tests, fixtures, fuzzers, and benchmarks.
+- `resources/`: application packaging assets; `docs/assets/`: documentation
+  artwork; `data/assay-reference/`: embedded assay data.
+- `tools/dev/`: maintenance tools; `tools/codegen/`: build-time generators.
 
 Format C++ with `clang-format`. Run the linters from the repository root:
 
 ```bash
 python tools/dev/lint/clang_tidy.py
-python tools/dev/lint/clang_tidy.py src/common/thread_pool.cpp vendor/scripts/xxhash.h
+python tools/dev/lint/clang_tidy.py src/concurrency/thread_pool.cpp vendor/scripts/xxhash.h
 python tools/dev/lint/cppcheck.py
 ```
 
@@ -117,4 +120,4 @@ The pinned sources are [HG001](https://registry.opendata.aws/genomics-benchmark-
 - Run `python tools/dev/check_vendor_versions.py` to compare host-tool and doctest versions with upstream. Dependabot covers Actions and docs Python dependencies, not vendored C++ sources or host binaries.
 - Update all platform binaries together when upgrading host tools. Preserve doctest's local compatibility fixes and keep its license and `tests/support/VERSION.txt` in sync.
 - GitHub Actions produces Linux AppImages, macOS app bundles, and Windows executables. Linux uses AlmaLinux 8 for a GLIBC 2.28 baseline. Release artifacts include `SHA256SUMS`, a CycloneDX SBOM, and attestations; verification instructions are in [Installing SPRING2](../user/INSTALLING.md#verify-your-download).
-- Update `VENDORED_COMPONENTS` in `tools/dev/generate_sbom.py` when vendored libraries change, and keep the embedded assay-reference entry aligned with `tools/assay-reference/`. Generate a local SBOM with `python tools/dev/generate_sbom.py --output out/sbom.cdx.json`. The reference entry links its sources and terms without asserting a named license.
+- Update `VENDORED_COMPONENTS` in `tools/dev/generate_sbom.py` when vendored libraries change, and keep the embedded assay-reference entry aligned with `data/assay-reference/`. Generate a local SBOM with `python tools/dev/generate_sbom.py --output out/sbom.cdx.json`. The reference entry links its sources and terms without asserting a named license.

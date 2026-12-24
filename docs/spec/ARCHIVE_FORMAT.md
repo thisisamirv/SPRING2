@@ -438,7 +438,7 @@ side-car manifest, the digest scheme or version gating.
       rejecting unknown versions.
     - New release: update the creator version in `src/common/version.h` and,
       if the release should decode it, the accepted-version gate in
-      `src/workflow/workflow_shared.cpp`.
+      `src/app/command_support.cpp`.
 3. **Update this document**, including the version history (§9), the field
    tables and the defaults for older archives. Do not promote implementation
    quirks to guarantees.
@@ -453,8 +453,8 @@ side-car manifest, the digest scheme or version gating.
    compat and round-trip cases in
    `tests/integration/archive_integration_tests.cpp`, and fuzz seeds in
    `tests/fuzz` for the metadata and archive targets.
-7. **Update `--preview` output** (`src/workflow/archive_preview.cpp`,
-   `src/workflow/archive_audit_report.cpp`) and the JSON schema in
+7. **Update `--preview` output** (`src/archive/inspection/archive_preview.cpp`,
+   `src/archive/inspection/archive_audit_report.cpp`) and the JSON schema in
    [Archive Inspection](../user/ARCHIVE_INSPECTION.md) if the change is
    user-visible.
 8. **Changelog.** Add an entry that names the format impact (none, additive or

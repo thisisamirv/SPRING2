@@ -10,12 +10,13 @@
 
 #include "spring2/spring2.h"
 
+#include "archive/inspection/archive_audit.h"
+#include "archive/inspection/archive_preview.h"
 #include "archive_record_reconstruction.h"
 #include "archive_stream_reader.h"
 #include "integrity_utils.h"
 #include "progress.h"
 #include "version.h"
-#include "workflow_api.h"
 
 #include <algorithm>
 #include <cctype>

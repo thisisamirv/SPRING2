@@ -956,7 +956,7 @@ auto assay_reference_path() -> std::string {
           "ref_hg38_gencode49.fa")
       .generic_string();
 #else
-  return "tools/assay-reference/ref_hg38_gencode49.fa";
+  return "data/assay-reference/ref_hg38_gencode49.fa";
 #endif
 }
 

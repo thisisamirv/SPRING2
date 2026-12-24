@@ -30,7 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 VERSION_HEADER = REPO_ROOT / "src" / "common" / "version.h"
 DEFAULT_REPOSITORY = "thisisamirv/SPRING2"
 ARTIFACT_GLOB = "spring2-*"
-REFERENCE_FASTA = "tools/assay-reference/ref_hg38_gencode49.fa"
+REFERENCE_FASTA = "data/assay-reference/ref_hg38_gencode49.fa"
 PROJECT_LICENSE_NAME = (
     "SPRING2 non-commercial research use (see LICENSE and REDISTRIBUTION_PERMISSION.md)"
 )

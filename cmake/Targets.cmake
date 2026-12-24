@@ -15,7 +15,7 @@ endif()
 
 add_executable(
     spring2
-    ${source_dir}/main.cpp
+    ${source_dir}/app/main.cpp
     ${source_dir}/resource/memory_budget_operators.cpp
     ${win_resources}
 )
@@ -203,7 +203,8 @@ if(WIN32)
     if(MSVC)
         target_link_options(
             spring2
-            PRIVATE "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/src/spring2.manifest"
+            PRIVATE
+                "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest"
         )
     endif()
 endif()

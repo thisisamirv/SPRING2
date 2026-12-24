@@ -1,4 +1,4 @@
-// Unit tests for encoder hardening: metadata underflow, order bounds,
+// Unit tests for encode hardening: metadata underflow, order bounds,
 // writecontig range/noise checks, and encoder dict window clamping.
 
 #include "../support/doctest.h"

@@ -1,19 +1,20 @@
 // pipeline TUs enable-all remainder Implements the top-level decompression
 // workflows on top of the shared workflow helpers.
 
+#include "app/command_internal.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "common/test_failure_injection.h"
+#include "decompression/workflow/archive_decompression_plan.h"
+#include "decompression/workflow/grouped_lane_recovery.h"
 #include "fs_utils.h"
-#include "grouped_lane_recovery.h"
 #include "integrity_utils.h"
 #include "interrupt.h"
 #include "params.h"
 #include "progress.h"
 #include "thread_pool.h"
-#include "workflow_internal.h"
 
 #include <array>
 #include <atomic>

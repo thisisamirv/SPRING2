@@ -653,10 +653,10 @@ jobs:
         if: matrix.windows_toolchain == 'mingw' || matrix.windows_toolchain == 'msys2-clang'
         shell: powershell
         run: |
-          if (Test-Path 'docs/assets/icons/logo.png') {
-            magick docs/assets/icons/logo.png `
+          if (Test-Path 'resources/icons/logo.png') {
+            magick resources/icons/logo.png `
               -define icon:auto-resize=16,32,48,64,128,256 `
-              docs/assets/icons/logo.ico
+              resources/icons/logo.ico
             if ($LASTEXITCODE -ne 0) {
               Write-Host "ImageMagick failed (exit $LASTEXITCODE); skipping icon conversion."
               $global:LASTEXITCODE = 0
@@ -673,10 +673,10 @@ jobs:
           # ARM64 runners ship an x64 ImageMagick that cannot locate its
           # CoderModulesPath registry key under an ARM64 process, so skip
           # icon conversion there entirely.
-          if ('${{ matrix.windows_toolchain }}' -ne 'msvc-arm64' -and (Test-Path 'docs/assets/icons/logo.png')) {
-            magick docs/assets/icons/logo.png `
+          if ('${{ matrix.windows_toolchain }}' -ne 'msvc-arm64' -and (Test-Path 'resources/icons/logo.png')) {
+            magick resources/icons/logo.png `
               -define icon:auto-resize=16,32,48,64,128,256 `
-              docs/assets/icons/logo.ico
+              resources/icons/logo.ico
             if ($LASTEXITCODE -ne 0) {
               Write-Host "ImageMagick failed (exit $LASTEXITCODE); skipping icon conversion."
               $global:LASTEXITCODE = 0

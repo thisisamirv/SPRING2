@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD024 -->
 # Assay Compression Workflows
 
-The [CLI assay choices](../../src/main.cpp) are `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`; all seven have checklists below. `auto` selects one of these workflows rather than defining another assay. There is no separate `sc-dna` CLI assay.
+The [CLI assay choices](../../src/app/main.cpp) are `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`; all seven have checklists below. `auto` selects one of these workflows rather than defining another assay. There is no separate `sc-dna` CLI assay.
 
 These checklists describe current capabilities and evaluation evidence, not a list of changes that must be implemented. Checked items are supported or implemented; unchecked items without a status label are unsupported or not implemented in the stated scope. **Partial** means only part is supported, **Not verified** means assessment is pending, and `[N/A]` means the item does not apply.
 
@@ -91,7 +91,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 ### Evaluation Evidence
 
 - Passed `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` during the RNA evaluation.
-- Inspected [RNA transform rules](../../src/assays/assay_rna.cpp), [preprocessing](../../src/preprocess/input_preparation.cpp), [tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompress/archive_record_reconstruction.cpp).
+- Inspected [RNA transform rules](../../src/assays/assay_rna.cpp), [preprocessing](../../src/preprocess/input_preparation.cpp), [tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp).
 - Compared the first 5,000 reads of [fixture_16.fastq.gz](../../tests/data/fixture_16.fastq.gz), expanded to a 929,668-byte FASTQ sample: forced memory route, two threads, preserved order, default compression level, one timed run per assay. Both decoded outputs matched the sample's SHA-256.
 
 | Selected assay | Archive bytes | Compression seconds | Decompression seconds |
@@ -196,7 +196,7 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
 ### Evaluation Evidence
 
 - The `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` suites passed during the preceding RNA evaluation; those suites include sc-RNA activation, quality, prefix, and grouped-index cases.
-- Inspected [sc-RNA activation and index helpers](../../src/assays/assay_sc_rna.cpp), [prefix/index preprocessing](../../src/preprocess/input_preparation.cpp), [barcode/tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompress/archive_record_reconstruction.cpp).
+- Inspected [sc-RNA activation and index helpers](../../src/assays/assay_sc_rna.cpp), [prefix/index preprocessing](../../src/preprocess/input_preparation.cpp), [barcode/tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp).
 - Verified an exact SHA-256 round trip for a two-record short FASTA input with `sc-rna`: preview confirmed a 16-base extracted prefix and no tail stripping.
 - Compared the first 5,000 fragments of [fixture_12_R1.fastq.gz](../../tests/data/fixture_12_R1.fastq.gz) and [fixture_12_R2.fastq.gz](../../tests/data/fixture_12_R2.fastq.gz), with and without [I1](../../tests/data/fixture_12_I1.fastq.gz)/[I2](../../tests/data/fixture_12_I2.fastq.gz). Inputs were expanded to FASTQ; each run used forced memory routing, two threads, preserved order, and the default compression level. Every decoded lane matched its sample's SHA-256.
 - Preview confirmed prefix extraction and tail stripping in the paired sc-RNA archive. In the grouped archive, external I1 disabled prefix extraction; tail stripping and index-ID reconstruction were active.
@@ -310,7 +310,7 @@ Uses conversion-aware dictionary keys/read matching and ternary packing of encod
 ### Evaluation Evidence
 
 - The preceding `unit_assay` and `integration_assay` runs passed, including depletion-selection and mixed paired bisulfite round-trip cases. Also passed `unit_reorder`, `unit_encoder`, and `unit_decompress_archive_io` during this evaluation.
-- Inspected [bisulfite selection](../../src/assays/assay_bisulfite.cpp), [dictionary masking](../../src/common/bitset_dictionary.h), [distance masking](../../src/common/hamming_bitset.h), [ternary packing](../../src/encode/encoder.cpp), and [packed decoding](../../src/decompress/decompress_archive_io.cpp).
+- Inspected [bisulfite selection](../../src/assays/assay_bisulfite.cpp), [dictionary masking](../../src/common/bitset_dictionary.h), [distance masking](../../src/common/hamming_bitset.h), [ternary packing](../../src/encode/encoder.cpp), and [packed decoding](../../src/decompression/decompress_archive_io.cpp).
 - Verified an exact SHA-256 round trip for a two-record short FASTA input with `bisulfite`.
 - Compared the first 5,000 fragments of [fixture_14_R1.fastq.gz](../../tests/data/fixture_14_R1.fastq.gz) and [fixture_14_R2.fastq.gz](../../tests/data/fixture_14_R2.fastq.gz). Inputs were expanded to FASTQ; each run used forced memory routing, two threads, preserved order, and the default compression level. Both decoded mates matched their samples' SHA-256.
 
@@ -429,7 +429,7 @@ Bisulfite was approximately 0.5% larger on this mixed-strand sample. These are s
 
 ### Evaluation Evidence
 
-- Inspected [adapter eligibility, detection, sampling, and restoration](../../src/assays/assay_atac.cpp), [ATAC preprocessing and side-stream storage](../../src/preprocess/input_preparation.cpp), [adapter side-stream reordering](../../src/reorder/quality_id_reordering.cpp), [short-read reconstruction and stream checks](../../src/decompress/archive_record_reconstruction.cpp), and [preview metadata](../../src/workflow/archive_preview.cpp).
+- Inspected [adapter eligibility, detection, sampling, and restoration](../../src/assays/assay_atac.cpp), [ATAC preprocessing and side-stream storage](../../src/preprocess/input_preparation.cpp), [adapter side-stream reordering](../../src/reorder/quality_id_reordering.cpp), [short-read reconstruction and stream checks](../../src/decompression/archive_record_reconstruction.cpp), and [preview metadata](../../src/archive/inspection/archive_preview.cpp).
 - Existing coverage reviewed: [ATAC unit tests](../../tests/unit/assay_unit_tests.cpp) and [bulk-ATAC and sparse-read-through integration tests](../../tests/integration/assay_integration_tests.cpp). The preceding `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` runs passed.
 - Compared the first 5,000 fragments of [fixture_18_R1.fastq.gz](../../tests/data/fixture_18_R1.fastq.gz) and [fixture_18_R2.fastq.gz](../../tests/data/fixture_18_R2.fastq.gz). Inputs were expanded to FASTQ; each run used forced memory routing, two threads, preserved order, and the default compression level. Both decoded mates matched their samples' SHA-256; preview confirmed adapter stripping was active.
 
@@ -557,7 +557,7 @@ ATAC was 512 bytes (0.2%) larger on this sample despite active stripping. These 
 
 ### Evaluation Evidence
 
-- Inspected [sc-ATAC wrappers](../../src/assays/assay_sc_atac.cpp), [shared ATAC helpers](../../src/assays/assay_atac.cpp), [assay and single-cell detection](../../src/assays/assay_detector.cpp), [preprocessing activation](../../src/preprocess/input_preparation.cpp), [side-stream reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompress/archive_record_reconstruction.cpp). The [sc-RNA helpers](../../src/assays/assay_sc_rna.cpp) explicitly exclude sc-ATAC from barcode-prefix and index-suffix transforms.
+- Inspected [sc-ATAC wrappers](../../src/assays/assay_sc_atac.cpp), [shared ATAC helpers](../../src/assays/assay_atac.cpp), [assay and single-cell detection](../../src/assays/assay_detector.cpp), [preprocessing activation](../../src/preprocess/input_preparation.cpp), [side-stream reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp). The [sc-RNA helpers](../../src/assays/assay_sc_rna.cpp) explicitly exclude sc-ATAC from barcode-prefix and index-suffix transforms.
 - `integration_assay` and `integration_compat` passed, including the grouped sc-ATAC automatic-detection round trip with N-containing reads and the historical archive compatibility manifest. A focused run of [ATAC unit cases](../../tests/unit/assay_unit_tests.cpp), including sc-ATAC eligibility, passed 14 cases / 54 assertions with `OMP_NUM_THREADS=2`. The broader `unit_assay` CTest run exceeded its 120-second timeout; the focused pass does not establish a full-suite pass.
 - Compared the first 5,000 fragments of [fixture_11_R1.fastq.gz](../../tests/data/fixture_11_R1.fastq.gz) and [fixture_11_R2.fastq.gz](../../tests/data/fixture_11_R2.fastq.gz), with and without [R3](../../tests/data/fixture_11_R3.fastq.gz)/[I1](../../tests/data/fixture_11_I1.fastq.gz). Inputs were expanded to FASTQ; each run used forced memory routing, two threads, preserved order, and the default compression level. Every decoded lane matched its sample's SHA-256.
 - Preview confirmed adapter stripping in both sc-ATAC archives, with barcode extraction, index-ID suffix reconstruction, and legacy barcode sorting inactive. Nested archive inspection found adapter members only in `reads_group.sp`, not in `read3_group.sp` or `index_group.sp`.
@@ -693,7 +693,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
 
 ### Evaluation Evidence
 
-- Inspected [sc-bisulfite policy](../../src/assays/assay_sc_bisulfite.cpp) and its [intentional barcode-prefix omission](../../src/assays/assay_sc_bisulfite.h), [shared alphabet selection](../../src/assays/assay_bisulfite.cpp), [workflow activation](../../src/workflow/compression_workflow.cpp), [dictionary masking](../../src/common/bitset_dictionary.h), [distance masking](../../src/common/hamming_bitset.h), [ternary packing](../../src/encode/encoder.cpp), [packed decoding](../../src/decompress/decompress_archive_io.cpp), and [metadata compatibility](../../src/common/params.cpp).
+- Inspected [sc-bisulfite policy](../../src/assays/assay_sc_bisulfite.cpp) and its [intentional barcode-prefix omission](../../src/assays/assay_sc_bisulfite.h), [shared alphabet selection](../../src/assays/assay_bisulfite.cpp), [workflow activation](../../src/compression/workflow/compression_workflow.cpp), [dictionary masking](../../src/common/bitset_dictionary.h), [distance masking](../../src/common/hamming_bitset.h), [ternary packing](../../src/encode/encoder.cpp), [packed decoding](../../src/decompression/decompress_archive_io.cpp), and [metadata compatibility](../../src/common/params.cpp).
 - Focused [bisulfite/depletion/ternary assay unit cases](../../tests/unit/assay_unit_tests.cpp) passed 18 cases / 61 assertions. The [mixed paired bisulfite integration case](../../tests/integration/assay_integration_tests.cpp), which tests both `bisulfite` and `sc-bisulfite`, both ordering modes, retained bases, and N-containing reads, passed 1 case / 140,082 assertions. Both runners used `OMP_NUM_THREADS=2`.
 - The preceding `integration_compat` run passed; its [historical archive cases](../../tests/data/compat/README.md) include `sc_bisulfite_pe_fastq.sp` from fixture 13.
 - Verified an exact SHA-256 round trip for a two-record short FASTA input containing ordinary and N-containing sequences with `sc-bisulfite`.
@@ -836,7 +836,7 @@ All three complete archives had equal sizes on this sample. These are single-run
 
 ### Evaluation Evidence
 
-- Inspected [workflow and input setup](../../src/workflow/compression_workflow.cpp), [preprocessing and long-mode blocks](../../src/preprocess/input_preparation.cpp), [short-read reordering](../../src/reorder/read_reordering_impl.h), [overlap/contig and singleton encoding](../../src/encode/encoder_impl.h), [sequence packing](../../src/encode/encoder.cpp), [alignment-stream output](../../src/reorder/stream_reordering.cpp), [quality/ID reordering](../../src/reorder/quality_id_reordering.cpp), and [automatic selection](../../src/assays/assay_detector.cpp).
+- Inspected [workflow and input setup](../../src/compression/workflow/compression_workflow.cpp), [preprocessing and long-mode blocks](../../src/preprocess/input_preparation.cpp), [short-read reordering](../../src/reorder/read_reordering_impl.h), [overlap/contig and singleton encoding](../../src/encode/encoder_impl.h), [sequence packing](../../src/encode/encoder.cpp), [alignment-stream output](../../src/reorder/stream_reordering.cpp), [quality/ID reordering](../../src/reorder/quality_id_reordering.cpp), and [automatic selection](../../src/assays/assay_detector.cpp).
 - Passed `unit_reorder`, `unit_encoder`, `unit_decompress_archive_io`, and `smoke_roundtrip` with `OMP_NUM_THREADS=2`. The [round-trip smoke cases](../../tests/smoke/roundtrip_smoke_tests.cpp) cover single/paired FASTQ, legacy FASTA-style fixtures, long-mode input, grouped R3/I1/I2, and gzip input/output.
 - The preceding `integration_compat` run passed; its [historical archive cases](../../tests/data/compat/README.md) include single/paired DNA FASTQ and single-end DNA FASTA.
 - Benchmarked [fixture_4.fastq](../../tests/data/fixture_4.fastq) alone and paired with [fixture_8.fastq](../../tests/data/fixture_8.fastq), plus the first 5,000 records of [fixture_1.fastq](../../tests/data/fixture_1.fastq), normalized to LF for that extracted sample. Each run used forced memory routing, two threads, preserved order, and the default compression level. All decoded lanes matched their inputs' SHA-256.

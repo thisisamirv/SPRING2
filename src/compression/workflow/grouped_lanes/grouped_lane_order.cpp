@@ -1,11 +1,11 @@
-#include "grouped_lane_order.h"
+#include "compression/workflow/grouped_lanes/grouped_lane_order.h"
+#include "app/command_internal.h"
 
 #include "core_utils.h"
 #include "fs_utils.h"
 #include "interrupt.h"
 #include "io_utils.h"
 #include "resource/disk_manager.h"
-#include "workflow_internal.h"
 #include <array>
 #include <bit>
 #include <cstddef>

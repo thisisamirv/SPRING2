@@ -1,10 +1,10 @@
 // Estimates archive size and per-stage memory/disk requirements for automatic
 // compression routing.
 
-#include "compression_storage_estimator.h"
+#include "compression/workflow/storage/compression_storage_estimator.h"
+#include "app/command_api.h"
+#include "app/command_internal.h"
 #include "fs_utils.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 
 #include <algorithm>
 #include <cstdint>

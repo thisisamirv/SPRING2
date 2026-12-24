@@ -3,7 +3,7 @@
 #ifndef SPRING_COMPRESSION_STORAGE_ESTIMATOR_H_
 #define SPRING_COMPRESSION_STORAGE_ESTIMATOR_H_
 
-#include "workflow_internal.h"
+#include "compression/workflow/storage/compression_storage_types.h"
 
 namespace spring {
 

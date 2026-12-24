@@ -4,12 +4,11 @@
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "decompression/workflow/archive_decompression_plan.h"
 #include "fs_utils.h"
 #include "json_writer.h"
 #include "params.h"
 #include "version.h"
-#include "workflow_api.h"
-#include "workflow_internal.h"
 #include <cstddef>
 #include <cstdint>
 #include <exception>

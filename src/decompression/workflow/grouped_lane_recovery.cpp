@@ -1,11 +1,11 @@
-#include "grouped_lane_recovery.h"
+#include "decompression/workflow/grouped_lane_recovery.h"
+#include "app/command_internal.h"
 
 #include "bgzf.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
-#include "workflow_internal.h"
 #include <array>
 #include <bit>
 #include <cstddef>

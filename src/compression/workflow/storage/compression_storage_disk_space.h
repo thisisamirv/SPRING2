@@ -3,7 +3,9 @@
 #ifndef SPRING_COMPRESSION_STORAGE_DISK_SPACE_H_
 #define SPRING_COMPRESSION_STORAGE_DISK_SPACE_H_
 
-#include "workflow_internal.h"
+#include "compression/workflow/storage/compression_storage_types.h"
+#include <filesystem>
+#include <string>
 
 namespace spring {
 
