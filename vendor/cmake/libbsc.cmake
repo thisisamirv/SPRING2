@@ -48,25 +48,11 @@ if(WIN32 AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     endif()
 endif()
 
-# Workaround for MSVC ARM64 internal compiler error in libsais.c.
-# Retain optimization at /O1 while avoiding the compiler's /O2 failure.
-if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
-    target_compile_options(libbsc PRIVATE /O1)
-endif()
-
-# Workaround for MSVC-frontend miscompilation of libbsc on Windows x64.
-# ClangCL and MSVC with /O2 can miscompile libsais/BSC paths: ClangCL often
-# access-violates; MSVC x64 fails decompress with "libbsc decompression failed
-# for in-memory data" on round-trips that pass under MinGW. Use /O1 instead of
-# disabling optimization for the whole library.
+# Use full optimization for MSVC-frontend builds on Windows.
 if(
     WIN32
     AND (SPRING_LIBBSC_IS_CLANGCL OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-    AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
 )
-    target_compile_options(libbsc PRIVATE /O1)
-    message(
-        NOTICE
-        "Using /O1 for libbsc on Windows MSVC-frontend x64 to avoid miscompilation"
-    )
+    target_compile_options(libbsc PRIVATE /O2)
+    message(NOTICE "Using /O2 for libbsc on Windows MSVC-frontend builds")
 endif()

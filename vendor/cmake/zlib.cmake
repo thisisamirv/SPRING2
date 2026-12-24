@@ -21,46 +21,38 @@ if(
     target_compile_options(spring_cloudflare_zlib PRIVATE -Wno-unused-variable)
 endif()
 
-# Workaround for Windows zlib crashes with gzipped input on MSVC-like compilers.
-# Keep optimization enabled at /O1 while avoiding the problematic /O2 path.
+# Use full optimization for Windows zlib builds.
 if(WIN32)
-    set(needs_zlib_workaround FALSE)
+    set(needs_zlib_optimization FALSE)
     set(use_msvc_flag_syntax FALSE)
 
     # Determine if we should use MSVC or GCC-style optimization syntax.
     # Only use MSVC syntax for actual MSVC or clang-cl.exe
     if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
         set(use_msvc_flag_syntax TRUE)
-        set(needs_zlib_workaround TRUE)
-        set(workaround_reason "MSVC")
+        set(needs_zlib_optimization TRUE)
+        set(compiler_label "MSVC")
     elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # Check if the compiler executable is clang-cl (not just any Clang)
         get_filename_component(compiler_name "${CMAKE_C_COMPILER}" NAME_WE)
         if(compiler_name STREQUAL "clang-cl")
             set(use_msvc_flag_syntax TRUE)
-            set(needs_zlib_workaround TRUE)
-            set(workaround_reason "ClangCL")
+            set(needs_zlib_optimization TRUE)
+            set(compiler_label "ClangCL")
         else()
             # Regular Clang on Windows (not ClangCL)
-            set(needs_zlib_workaround TRUE)
-            set(workaround_reason "Windows Clang")
+            set(needs_zlib_optimization TRUE)
+            set(compiler_label "Windows Clang")
         endif()
     endif()
 
-    if(needs_zlib_workaround)
+    if(needs_zlib_optimization)
         if(use_msvc_flag_syntax)
-            target_compile_options(spring_cloudflare_zlib PRIVATE /O1)
-            message(
-                NOTICE
-                "Using /O1 for zlib on Windows (${workaround_reason}) to avoid access violations"
-            )
+            target_compile_options(spring_cloudflare_zlib PRIVATE /O2)
+            message(NOTICE "Using /O2 for zlib on Windows (${compiler_label})")
         else()
-            # Use -O1 for regular Clang on Windows
-            target_compile_options(spring_cloudflare_zlib PRIVATE -O1)
-            message(
-                NOTICE
-                "Using -O1 for zlib on Windows (${workaround_reason}) to avoid access violations"
-            )
+            target_compile_options(spring_cloudflare_zlib PRIVATE -O2)
+            message(NOTICE "Using -O2 for zlib on Windows (${compiler_label})")
         endif()
     endif()
 endif()
