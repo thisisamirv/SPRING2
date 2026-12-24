@@ -1,6 +1,7 @@
 // Implements platform, cgroup, and scheduler memory availability detection.
 
 #include "memory_manager.h"
+#include "environment.h"
 #include <algorithm>
 #include <array>
 
@@ -43,10 +44,14 @@
 #elif defined(__linux__)
 #include <cerrno>
 #include <chrono>
+#include <limits>
+
 #include <fcntl.h>
-#include <poll.h>
+// POSIX kill is declared by <signal.h>, not the C++ signal interface.
+// NOLINTNEXTLINE(hicpp-deprecated-headers,modernize-deprecated-headers)
 #include <signal.h>
 #include <spawn.h>
+#include <sys/poll.h>
 #include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <sys/types.h>
@@ -54,7 +59,6 @@
 #include <unistd.h>
 #include <unordered_map>
 #include <unordered_set>
-extern char **environ;
 #else
 #include <unistd.h>
 #endif
@@ -377,6 +381,8 @@ auto parse_memory_amount_bytes(const std::string_view text,
                                const char default_unit)
     -> std::optional<uint64_t> {
   const std::string value(text);
+  // strtold requires a mutable pointer for its end-position output.
+  // NOLINTNEXTLINE(misc-const-correctness)
   char *suffix_start = nullptr;
   errno = 0;
   const long double amount = std::strtold(value.c_str(), &suffix_start);
@@ -386,10 +392,9 @@ auto parse_memory_amount_bytes(const std::string_view text,
   }
 
   std::string unit(suffix_start);
-  std::transform(unit.begin(), unit.end(), unit.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::toupper(character));
-                 });
+  std::ranges::transform(unit, unit.begin(), [](const unsigned char character) {
+    return static_cast<char>(std::toupper(character));
+  });
   if (unit.empty()) {
     unit = default_unit;
   }
@@ -415,8 +420,7 @@ auto parse_memory_amount_bytes(const std::string_view text,
 }
 
 auto environment_value(const char *name) -> std::string {
-  const char *value = std::getenv(name);
-  return value == nullptr ? std::string{} : std::string(value);
+  return read_environment_variable(name).value_or(std::string{});
 }
 
 auto positive_integer(const std::string_view text) -> std::optional<uint64_t> {
@@ -427,7 +431,14 @@ auto positive_integer(const std::string_view text) -> std::optional<uint64_t> {
   return value;
 }
 
-enum class scheduler_type { unknown, slurm, lsf, pbs, grid_engine, htcondor };
+enum class scheduler_type : std::uint8_t {
+  unknown,
+  slurm,
+  lsf,
+  pbs,
+  grid_engine,
+  htcondor
+};
 
 auto active_scheduler() -> scheduler_type {
   if (!environment_value("LSB_JOBID").empty()) {
@@ -468,14 +479,22 @@ auto active_scheduler() -> scheduler_type {
   return scheduler_type::unknown;
 }
 
+void stop_scheduler_child(pid_t child, int &status, bool child_reaped) {
+  if (!child_reaped) {
+    kill(child, SIGKILL);
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+  }
+}
+
 auto run_scheduler_command(const std::vector<std::string> &arguments)
     -> std::optional<std::string> {
   if (arguments.empty()) {
     return std::nullopt;
   }
 
-  int pipe_fds[2]{};
-  if (pipe(pipe_fds) != 0) {
+  std::array<int, 2> pipe_fds{};
+  if (pipe2(pipe_fds.data(), O_CLOEXEC) != 0) {
     return std::nullopt;
   }
 
@@ -506,8 +525,9 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
 
   std::vector<char *> argv;
   argv.reserve(arguments.size() + 1);
-  for (const std::string &argument : arguments) {
-    argv.push_back(const_cast<char *>(argument.c_str()));
+  std::vector<std::string> mutable_arguments = arguments;
+  for (std::string &argument : mutable_arguments) {
+    argv.push_back(argument.data());
   }
   argv.push_back(nullptr);
 
@@ -522,7 +542,9 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
   }
 
   constexpr auto timeout = std::chrono::seconds(10);
-  constexpr size_t maximum_output_bytes = 1024 * 1024;
+  constexpr size_t maximum_output_bytes = size_t{1024} * 1024;
+  constexpr size_t read_buffer_bytes = 8192;
+  constexpr int poll_interval_ms = 100;
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   std::string output;
   bool pipe_open = true;
@@ -532,11 +554,7 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
   while (pipe_open || !child_reaped) {
     const auto now = std::chrono::steady_clock::now();
     if (now >= deadline) {
-      if (!child_reaped) {
-        kill(child, SIGKILL);
-        while (waitpid(child, &child_status, 0) < 0 && errno == EINTR) {
-        }
-      }
+      stop_scheduler_child(child, child_status, child_reaped);
       close(pipe_fds[0]);
       return std::nullopt;
     }
@@ -548,19 +566,18 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
           std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)
               .count();
       const int poll_result = poll(
-          &descriptor, 1, static_cast<int>(std::min<int64_t>(remaining, 100)));
+          &descriptor, 1,
+          static_cast<int>(std::min<int64_t>(remaining, poll_interval_ms)));
       if (poll_result < 0 && errno != EINTR) {
-        if (!child_reaped) {
-          kill(child, SIGKILL);
-          while (waitpid(child, &child_status, 0) < 0 && errno == EINTR) {
-          }
-        }
+        stop_scheduler_child(child, child_status, child_reaped);
         close(pipe_fds[0]);
         return std::nullopt;
       }
-      if (poll_result > 0 &&
-          (descriptor.revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
-        std::array<char, 8192> buffer{};
+      if (poll_result > 0 && (static_cast<unsigned int>(descriptor.revents) &
+                              (static_cast<unsigned int>(POLLIN) |
+                               static_cast<unsigned int>(POLLHUP) |
+                               static_cast<unsigned int>(POLLERR))) != 0) {
+        std::array<char, read_buffer_bytes> buffer{};
         const ssize_t count = read(pipe_fds[0], buffer.data(), buffer.size());
         if (count == 0) {
           pipe_open = false;
@@ -571,20 +588,17 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
                            std::min(output.size(), maximum_output_bytes));
           output.append(buffer.data(), captured);
         } else if (errno != EINTR && errno != EAGAIN) {
-          if (!child_reaped) {
-            kill(child, SIGKILL);
-            while (waitpid(child, &child_status, 0) < 0 && errno == EINTR) {
-            }
-          }
+          stop_scheduler_child(child, child_status, child_reaped);
           close(pipe_fds[0]);
           return std::nullopt;
         }
       }
     } else {
-      poll(nullptr, 0, 100);
+      poll(nullptr, 0, poll_interval_ms);
     }
 
     if (!child_reaped) {
+      // NOLINTNEXTLINE(misc-include-cleaner): WNOHANG is provided by <sys/wait.h>.
       const pid_t waited = waitpid(child, &child_status, WNOHANG);
       if (waited == child) {
         child_reaped = true;
@@ -596,6 +610,7 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
   }
 
   close(pipe_fds[0]);
+  // NOLINTNEXTLINE(misc-include-cleaner): Wait status macros are provided by <sys/wait.h>.
   if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
     return std::nullopt;
   }
@@ -621,10 +636,10 @@ auto parse_scheduler_job_fields(const std::string_view output)
 auto parse_rusage_memory(const std::string_view text)
     -> std::optional<uint64_t> {
   std::string upper(text);
-  std::transform(upper.begin(), upper.end(), upper.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::toupper(character));
-                 });
+  std::ranges::transform(upper, upper.begin(),
+                         [](const unsigned char character) {
+                           return static_cast<char>(std::toupper(character));
+                         });
   const size_t start_token = upper.find("MEM=");
   if (start_token == std::string::npos) {
     return std::nullopt;
@@ -664,10 +679,10 @@ auto trim_ascii(const std::string_view value) -> std::string_view {
 }
 
 auto ascii_lower(std::string value) -> std::string {
-  std::transform(value.begin(), value.end(), value.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::tolower(character));
-                 });
+  std::ranges::transform(value, value.begin(),
+                         [](const unsigned char character) {
+                           return static_cast<char>(std::tolower(character));
+                         });
   return value;
 }
 
