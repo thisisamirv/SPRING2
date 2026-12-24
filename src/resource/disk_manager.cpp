@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace spring {
 
@@ -31,6 +32,32 @@ void write_disk_bytes(std::ostream &output,
     }
     offset += chunk_size;
   }
+}
+
+BufferedDiskWriter::BufferedDiskWriter(std::ostream &output,
+                                       std::filesystem::path output_path)
+    : output_(output), output_path_(std::move(output_path)) {
+  buffer_.reserve(kBufferSize);
+}
+
+void BufferedDiskWriter::write(std::string_view bytes) {
+  while (!bytes.empty()) {
+    const std::size_t count =
+        std::min(kBufferSize - buffer_.size(), bytes.size());
+    buffer_.append(bytes.data(), count);
+    bytes.remove_prefix(count);
+    if (buffer_.size() == kBufferSize) {
+      flush();
+    }
+  }
+}
+
+void BufferedDiskWriter::flush() {
+  if (buffer_.empty()) {
+    return;
+  }
+  write_disk_bytes(output_, output_path_, buffer_);
+  buffer_.clear();
 }
 
 } // namespace spring

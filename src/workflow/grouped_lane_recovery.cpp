@@ -6,7 +6,6 @@
 #include "progress.h"
 #include "resource/disk_manager.h"
 #include "workflow_internal.h"
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -36,49 +35,9 @@ constexpr std::uintmax_t kPartitionLimit = std::uintmax_t{32} * 1024U * 1024U;
 constexpr std::size_t kFanout = 16;
 constexpr unsigned kMaxDepth = 16;
 constexpr std::size_t kOutputBufferSize = std::size_t{1024} * 1024U;
-constexpr std::size_t kIndexBufferSize = std::size_t{64} * 1024U;
 
 template <typename T>
-void write_binary(std::ostream &out, const fs::path &path, const T &value) {
-  const auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
-  write_disk_bytes(out, path, {bytes.data(), bytes.size()});
-}
-
-class buffered_disk_writer {
-public:
-  buffered_disk_writer(std::ostream &out, fs::path path)
-      : out_(out), path_(std::move(path)) {
-    buffer_.reserve(kIndexBufferSize);
-  }
-
-  void write(std::string_view bytes) {
-    while (!bytes.empty()) {
-      const std::size_t count =
-          std::min(kIndexBufferSize - buffer_.size(), bytes.size());
-      buffer_.append(bytes.data(), count);
-      bytes.remove_prefix(count);
-      if (buffer_.size() == kIndexBufferSize) {
-        flush();
-      }
-    }
-  }
-
-  void flush() {
-    if (buffer_.empty()) {
-      return;
-    }
-    write_disk_bytes(out_, path_, buffer_);
-    buffer_.clear();
-  }
-
-private:
-  std::ostream &out_;
-  fs::path path_;
-  std::string buffer_;
-};
-
-template <typename T>
-void write_binary(buffered_disk_writer &out, const T &value) {
+void write_binary(BufferedDiskWriter &out, const T &value) {
   const auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
   out.write({bytes.data(), bytes.size()});
 }
@@ -100,7 +59,7 @@ struct location {
   std::array<uint64_t, 4> value{};
 };
 
-void write_entry(buffered_disk_writer &out, const index_entry &entry) {
+void write_entry(BufferedDiskWriter &out, const index_entry &entry) {
   const uint64_t length = entry.key.size();
   write_binary(out, length);
   out.write(entry.key);
@@ -336,12 +295,12 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
     -> std::array<fs::path, kFanout> {
   std::array<fs::path, kFanout> paths;
   std::array<std::ofstream, kFanout> outputs;
-  std::array<std::unique_ptr<buffered_disk_writer>, kFanout> buffered_outputs;
+  std::array<std::unique_ptr<BufferedDiskWriter>, kFanout> buffered_outputs;
   for (std::size_t i = 0; i < kFanout; ++i) {
     paths.at(i) = scratch.next();
     outputs.at(i) = open_output(paths.at(i));
     buffered_outputs.at(i) =
-        std::make_unique<buffered_disk_writer>(outputs.at(i), paths.at(i));
+        std::make_unique<BufferedDiskWriter>(outputs.at(i), paths.at(i));
   }
   auto input = open_input(source);
   index_entry entry;
@@ -364,8 +323,7 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
 
 auto match_partition(const fs::path &reference, const fs::path &lane,
                      unsigned depth, std::fstream &locations,
-                     const fs::path &locations_path, scratch_space &scratch)
-    -> std::string_view {
+                     scratch_space &scratch) -> std::string_view {
   struct match_state {
     uint64_t position;
     bool seen;
@@ -443,7 +401,8 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
       }
       locations.seekp(static_cast<std::streamoff>(position * sizeof(location)));
       const location loc{entry.value};
-      write_binary(locations, locations_path, loc);
+      const auto bytes = std::bit_cast<std::array<char, sizeof(location)>>(loc);
+      locations.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
       if (!locations) {
         throw std::runtime_error("Failed to write grouped recovery positions.");
       }
@@ -471,16 +430,21 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
   return {};
 }
 
-auto spool_record(std::ofstream &out, const fs::path &path,
+auto spool_record(BufferedDiskWriter &out, uint64_t &offset,
                   const std::string &record) -> std::array<uint64_t, 2> {
-  const auto pos = out.tellp();
-  if (pos < 0) {
-    throw std::runtime_error("Failed to locate grouped recovery record.");
+  const uint64_t record_size = static_cast<uint64_t>(record.size());
+  const uint64_t max_spool_position =
+      static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
+  if (offset > max_spool_position ||
+      record_size > max_spool_position - offset) {
+    throw std::runtime_error("Grouped recovery spool is too large.");
   }
-  write_disk_bytes(out, path, record);
+  const uint64_t start = offset;
+  out.write(record);
+  offset += record_size;
   return {
-      static_cast<uint64_t>(pos),
-      static_cast<uint64_t>(record.size()),
+      start,
+      record_size,
   };
 }
 
@@ -512,7 +476,7 @@ auto create_reference_index(const grouped_recovery_lane &reads,
     -> reference_index {
   const auto path = scratch.next();
   auto output = open_output(path);
-  buffered_disk_writer buffered_output(output, path);
+  BufferedDiskWriter buffered_output(output, path);
   raw_reader reader(reads.paths.at(0),
                     !unzip && path_has_gzip_suffix(reads.paths.at(0)),
                     reads.params.encoding.fasta_mode);
@@ -585,13 +549,17 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
   const auto positions_path = scratch.next();
   std::array<fs::path, 2> spool_paths{scratch.next(), scratch.next()};
   auto index_out = open_output(index_path);
-  buffered_disk_writer buffered_index(index_out, index_path);
+  BufferedDiskWriter buffered_index(index_out, index_path);
   std::array<std::ofstream, 2> spools;
+  std::array<std::unique_ptr<BufferedDiskWriter>, 2> buffered_spools;
+  std::array<uint64_t, 2> spool_offsets{};
   std::array<std::unique_ptr<raw_reader>, 2> readers;
   const std::size_t stream_count = lane.paired ? 2U : 1U;
   for (std::size_t stream_index = 0; stream_index < stream_count;
        ++stream_index) {
     spools.at(stream_index) = open_output(spool_paths.at(stream_index));
+    buffered_spools.at(stream_index) = std::make_unique<BufferedDiskWriter>(
+        spools.at(stream_index), spool_paths.at(stream_index));
     readers.at(stream_index) = std::make_unique<raw_reader>(
         lane.paths.at(stream_index),
         !unzip && path_has_gzip_suffix(lane.paths.at(stream_index)),
@@ -623,7 +591,8 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
           .failure = "a grouped lane record has no terminating newline",
       };
     }
-    const auto first = spool_record(spools.at(0), spool_paths.at(0), record);
+    const auto first =
+        spool_record(*buffered_spools.at(0), spool_offsets.at(0), record);
     entry.value.at(0) = first.at(0);
     entry.value.at(1) = first.at(1);
     if (lane.paired) {
@@ -654,8 +623,8 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
             .failure = "a grouped lane record has no terminating newline",
         };
       }
-      const auto second =
-          spool_record(spools.at(1), spool_paths.at(1), mate_record);
+      const auto second = spool_record(*buffered_spools.at(1),
+                                       spool_offsets.at(1), mate_record);
       entry.value.at(2) = second.at(0);
       entry.value.at(3) = second.at(1);
     }
@@ -687,6 +656,7 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
   }
   for (std::size_t stream_index = 0; stream_index < stream_count;
        ++stream_index) {
+    buffered_spools.at(stream_index)->flush();
     spools.at(stream_index).close();
     if (!spools.at(stream_index)) {
       throw std::runtime_error("Failed to close grouped recovery spool.");
@@ -715,9 +685,26 @@ auto reorder_lane(const grouped_recovery_lane &lane, const staged_lane &staged,
   if (!positions) {
     throw std::runtime_error("Failed to create grouped recovery positions.");
   }
+  const uint64_t max_positions_size =
+      static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
+  if (count > max_positions_size / sizeof(location)) {
+    throw std::runtime_error("Grouped recovery index is too large.");
+  }
+  uint64_t bytes_remaining = count * sizeof(location);
+  std::array<char, 1U << 16U> zeroes{};
+  BufferedDiskWriter buffered_positions(positions, staged.positions_path);
+  while (bytes_remaining > 0) {
+    const std::size_t chunk_size =
+        bytes_remaining < zeroes.size()
+            ? static_cast<std::size_t>(bytes_remaining)
+            : zeroes.size();
+    buffered_positions.write({zeroes.data(), chunk_size});
+    bytes_remaining -= chunk_size;
+  }
+  buffered_positions.flush();
+  positions.seekp(0);
   const std::string_view failure =
-      match_partition(reference, staged.index_path, 0, positions,
-                      staged.positions_path, scratch);
+      match_partition(reference, staged.index_path, 0, positions, scratch);
   if (!failure.empty()) {
     return failure;
   }

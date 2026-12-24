@@ -1986,22 +1986,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
     }
   };
 
-  auto spill_append = [&spill_dir](const std::string &name,
-                                   const std::string &data) {
-    if (data.empty()) {
-      return;
-    }
-    const std::filesystem::path path = std::filesystem::path(spill_dir) / name;
-    std::ofstream file(path, spring::binary_open_mode(std::ios::app));
-    if (!file) {
-      throw std::runtime_error("Cannot append to spill file: " + path.string());
-    }
-    write_disk_bytes(file, path, data);
-    if (!file) {
-      throw std::runtime_error("Failed appending spill file: " + path.string());
-    }
-  };
-
   auto spill_copy_file = [&spill_dir](const std::string &name,
                                       const std::string &source_path) {
     const std::filesystem::path destination =
@@ -2060,6 +2044,8 @@ auto reorder_main(reorder_input_artifact input_artifact,
   };
   std::unique_ptr<std::FILE, stream_closer> stream_file0;
   std::unique_ptr<std::FILE, stream_closer> stream_file1;
+  std::ofstream singleton_read_output;
+  std::unique_ptr<BufferedDiskWriter> singleton_read_writer;
   bool created_chunk_streams = false;
 
   if (use_spill) {
@@ -2105,8 +2091,15 @@ auto reorder_main(reorder_input_artifact input_artifact,
       throw std::runtime_error(
           "Failed to open spilled stream files for reading.");
     }
-    // Truncate so append mode starts fresh on re-runs.
-    spill_write("singleton_read_bytes.bin", "");
+    const std::filesystem::path singleton_read_path =
+        std::filesystem::path(spill_dir) / "singleton_read_bytes.bin";
+    singleton_read_output.open(singleton_read_path, spring::binary_open_mode());
+    if (!singleton_read_output) {
+      throw std::runtime_error("Cannot write spill file: " +
+                               singleton_read_path.string());
+    }
+    singleton_read_writer = std::make_unique<BufferedDiskWriter>(
+        singleton_read_output, singleton_read_path);
   } else if (input_streams_on_disk) {
     stream_file0.reset(
         std::fopen(input_artifact.clean_read_files.at(0).c_str(), "rb"));
@@ -2270,8 +2263,7 @@ auto reorder_main(reorder_input_artifact input_artifact,
     if (use_spill) {
       // Flush singleton sequences to disk immediately (~7.4 GB per chunk for
       // sc-ATAC datasets) to keep RAM flat across all chunks.
-      spill_append("singleton_read_bytes.bin",
-                   chunk_artifact.singleton_read_bytes);
+      singleton_read_writer->write(chunk_artifact.singleton_read_bytes);
       std::string().swap(chunk_artifact.singleton_read_bytes);
     } else {
       artifact.singleton_read_bytes += chunk_artifact.singleton_read_bytes;
@@ -2299,6 +2291,11 @@ auto reorder_main(reorder_input_artifact input_artifact,
   }
 
   if (use_spill) {
+    singleton_read_writer->flush();
+    singleton_read_output.close();
+    if (!singleton_read_output) {
+      throw std::runtime_error("Failed closing singleton reorder spill file.");
+    }
     stream_file0.reset();
     stream_file1.reset();
     if (created_chunk_streams) {

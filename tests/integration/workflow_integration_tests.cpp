@@ -8,7 +8,6 @@
 #include "decompress/archive_record_reconstruction.h"
 #include "decompress/archive_stream_reader.h"
 #include "integration_test_support.h"
-#include "resource/memory_budget.h"
 #include "workflow/workflow_api.h"
 #include "workflow/workflow_internal.h"
 #include <algorithm>
@@ -382,6 +381,54 @@ TEST_CASE("Paired sample matches for memory_path and disk_path") {
         std::string::npos);
   CHECK_FALSE(fs::exists(disk_archive + ".work-tmp"));
 
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Paired disk preprocessing batches mate N-read order writes") {
+  const std::string test_dir = "paired_disk_n_order_test_tmp";
+  const std::string input_r1 = test_dir + "/input_R1.fastq";
+  const std::string input_r2 = test_dir + "/input_R2.fastq";
+  const std::string archive = test_dir + "/disk.sp";
+  const std::string output_r1 = test_dir + "/output_R1.fastq";
+  const std::string output_r2 = test_dir + "/output_R2.fastq";
+  constexpr int kRecords = 10000;
+  constexpr std::size_t kReadLength = 80;
+  constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
+
+  fs::create_directories(test_dir);
+  std::ofstream r1(input_r1, std::ios::binary);
+  std::ofstream r2(input_r2, std::ios::binary);
+  REQUIRE(r1.is_open());
+  REQUIRE(r2.is_open());
+  for (int record = 0; record < kRecords; ++record) {
+    std::string sequence(kReadLength, 'A');
+    for (std::size_t base = 0; base < kReadLength; ++base) {
+      sequence.at(base) = kBases.at(static_cast<std::size_t>(
+          (record + static_cast<int>(base)) % kBases.size()));
+    }
+    std::string mate_1_sequence = sequence;
+    std::string mate_2_sequence = sequence;
+    mate_1_sequence.at(7) = 'N';
+    mate_2_sequence.at(19) = 'N';
+    const std::string quality(kReadLength, 'I');
+    write_fastq_record(r1, "@n_read_" + std::to_string(record) + "/1",
+                       mate_1_sequence, quality, false, false);
+    write_fastq_record(r2, "@n_read_" + std::to_string(record) + "/2",
+                       mate_2_sequence, quality, false, false);
+  }
+  r1.close();
+  r2.close();
+
+  run_spring(spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
+             " -o " + q(archive) + " -t 1 --compression-route disk");
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output_r1) +
+             " " + q(output_r2) + " -t 1");
+
+  check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
+                    "disk-backed paired N-read R1");
+  check_bytes_equal(read_file_binary(output_r2), read_file_binary(input_r2),
+                    "disk-backed paired N-read R2");
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
   fs::remove_all(test_dir);
 }
 

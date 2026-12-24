@@ -189,19 +189,25 @@ void append_adjusted_preprocess_order(
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              source.string() + "'.");
   }
+  BufferedDiskWriter buffered_output(destination, destination_path);
+  uint32_t read_count = 0;
   uint32_t value = 0;
   while (input.read(spring::byte_ptr(&value), sizeof(value))) {
+    if ((read_count & 0xfffU) == 0) {
+      throw_if_interrupted();
+    }
     if (value > std::numeric_limits<uint32_t>::max() - offset) {
       throw std::runtime_error(
           "N-read order overflow while merging paired-end mates.");
     }
     value += offset;
-    write_disk_bytes(destination, destination_path,
-                     {spring::byte_ptr(&value), sizeof(value)});
+    buffered_output.write({spring::byte_ptr(&value), sizeof(value)});
+    ++read_count;
   }
   if (input.bad() || input.gcount() != 0) {
     throw std::runtime_error("Truncated N-read order preprocessing artifact.");
   }
+  buffered_output.flush();
 }
 
 auto has_non_acgtn_symbol(const std::string &read) -> bool {

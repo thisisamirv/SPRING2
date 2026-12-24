@@ -293,28 +293,21 @@ auto write_unaligned_range_streaming(
   constexpr std::size_t kWriteBufferSize = 1U << 16U;
   std::vector<uint32_t> buffered_read_orders;
   std::vector<uint16_t> buffered_read_lengths;
-  std::string buffered_sequences;
+  BufferedDiskWriter buffered_sequences(unaligned_out, outputs.sequences_path);
   buffered_read_orders.reserve(kWriteBufferSize / sizeof(uint32_t));
   buffered_read_lengths.reserve(kWriteBufferSize / sizeof(uint16_t));
-  buffered_sequences.reserve(kWriteBufferSize);
   auto flush_buffers = [&]() {
     if (!buffered_read_orders.empty()) {
-      write_file_values(
-          readorder_out, outputs.read_orders_path,
-          std::span<const uint32_t>(buffered_read_orders));
+      write_file_values(readorder_out, outputs.read_orders_path,
+                        std::span<const uint32_t>(buffered_read_orders));
       buffered_read_orders.clear();
     }
     if (!buffered_read_lengths.empty()) {
-      write_file_values(
-          readlen_out, outputs.read_lengths_path,
-          std::span<const uint16_t>(buffered_read_lengths));
+      write_file_values(readlen_out, outputs.read_lengths_path,
+                        std::span<const uint16_t>(buffered_read_lengths));
       buffered_read_lengths.clear();
     }
-    if (!buffered_sequences.empty()) {
-      write_disk_bytes(unaligned_out, outputs.sequences_path,
-                       buffered_sequences);
-      buffered_sequences.clear();
-    }
+    buffered_sequences.flush();
   };
   uint32_t unaligned_read_count = 0;
   for (uint32_t read_index = begin_read_index; read_index < end_read_index;
@@ -331,27 +324,8 @@ auto write_unaligned_range_streaming(
     const auto seq_size = static_cast<uint32_t>(seq.size());
     const auto serialized_size =
         std::bit_cast<std::array<char, sizeof(seq_size)>>(seq_size);
-    if (seq.size() > kWriteBufferSize - sizeof(seq_size)) {
-      flush_buffers();
-      write_disk_bytes(unaligned_out, outputs.sequences_path,
-                       {serialized_size.data(), serialized_size.size()});
-      if (!seq.empty()) {
-        write_disk_bytes(unaligned_out, outputs.sequences_path, seq);
-      }
-    } else {
-      const std::size_t serialized_sequence_size =
-          sizeof(seq_size) + seq.size();
-      if (buffered_sequences.size() >
-          kWriteBufferSize - serialized_sequence_size) {
-        flush_buffers();
-      }
-      buffered_sequences.append(serialized_size.data(),
-                                 serialized_size.size());
-      buffered_sequences.append(seq);
-      if (buffered_sequences.size() == kWriteBufferSize) {
-        flush_buffers();
-      }
-    }
+    buffered_sequences.write({serialized_size.data(), serialized_size.size()});
+    buffered_sequences.write(seq);
     unaligned_length += spring::at(read_lengths_view, read_index);
   }
   flush_buffers();

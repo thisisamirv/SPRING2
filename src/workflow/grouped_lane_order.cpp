@@ -4,7 +4,6 @@
 #include "fs_utils.h"
 #include "interrupt.h"
 #include "io_utils.h"
-#include "progress.h"
 #include "resource/disk_manager.h"
 #include "workflow_internal.h"
 #include <array>
@@ -242,6 +241,7 @@ void write_grouped_shared_order(const std::vector<uint32_t> &entries,
   }
   const uint32_t spots = num_reads / 2;
   uint32_t written = 0;
+  BufferedDiskWriter buffered_output(out, output);
   for (uint32_t i = 0; i < num_reads; ++i) {
     if ((i & kInterruptCheckMask) == 0) {
       throw_if_interrupted();
@@ -256,7 +256,7 @@ void write_grouped_shared_order(const std::vector<uint32_t> &entries,
       value = entries.at(i);
     }
     if (value < spots) {
-      write_disk_bytes(out, output, {byte_ptr(&value), sizeof(value)});
+      buffered_output.write({byte_ptr(&value), sizeof(value)});
       ++written;
     }
   }
@@ -268,6 +268,7 @@ void write_grouped_shared_order(const std::vector<uint32_t> &entries,
   if (input.bad()) {
     throw std::runtime_error("Failed to read grouped primary order.");
   }
+  buffered_output.flush();
   out.close();
   if (!out) {
     throw std::runtime_error("Failed to write grouped primary order.");
@@ -279,12 +280,14 @@ void write_identity_grouped_order(uint32_t num_reads, const fs::path &output) {
     throw std::runtime_error("Grouped primary read count is not paired.");
   }
   auto out = open_output(output);
+  BufferedDiskWriter buffered_output(out, output);
   for (uint32_t i = 0; i < num_reads / 2; ++i) {
     if ((i & kInterruptCheckMask) == 0) {
       throw_if_interrupted();
     }
-    write_disk_bytes(out, output, {byte_ptr(&i), sizeof(i)});
+    buffered_output.write({byte_ptr(&i), sizeof(i)});
   }
+  buffered_output.flush();
   out.close();
   if (!out) {
     throw std::runtime_error("Failed to write grouped primary order.");
@@ -301,10 +304,13 @@ void stage_grouped_lane_in_shared_order(
   const auto offsets_path = scratch_dir / "offsets";
   auto spool = open_output(spool_path);
   auto offsets = open_output(offsets_path);
+  BufferedDiskWriter buffered_spool(spool, spool_path);
+  BufferedDiskWriter buffered_offsets(offsets, offsets_path);
   input_records reader(input_path, detect_input_format(input_path) ==
                                        input_record_format::fasta);
   std::string record;
   uint64_t count = 0;
+  uint64_t spool_position = 0;
   bool missing_final_newline = false;
   while (reader.next(record)) {
     if ((count & kInterruptCheckMask) == 0) {
@@ -315,24 +321,29 @@ void stage_grouped_lane_in_shared_order(
         static_cast<size_t>(std::numeric_limits<std::streamsize>::max())) {
       throw std::runtime_error("Grouped input record is too large.");
     }
-    const auto position = spool.tellp();
-    if (position < 0) {
-      throw std::runtime_error("Failed to locate grouped input record.");
+    const uint64_t record_size = static_cast<uint64_t>(record.size());
+    const uint64_t max_spool_position =
+        static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max());
+    if (spool_position > max_spool_position ||
+        record_size > max_spool_position - spool_position) {
+      throw std::runtime_error("Grouped input workspace is too large.");
     }
     const std::array<uint64_t, 2> location{
-        static_cast<uint64_t>(position),
-        static_cast<uint64_t>(record.size()),
+        spool_position,
+        record_size,
     };
-    write_disk_bytes(spool, spool_path, record);
+    buffered_spool.write(record);
     const auto location_bytes =
         std::bit_cast<std::array<char, sizeof(location)>>(location);
-    write_disk_bytes(offsets, offsets_path,
-                     {location_bytes.data(), location_bytes.size()});
+    buffered_offsets.write({location_bytes.data(), location_bytes.size()});
     if (!spool || !offsets) {
       throw std::runtime_error("Failed to write grouped lane staging files.");
     }
+    spool_position += record_size;
     ++count;
   }
+  buffered_spool.flush();
+  buffered_offsets.flush();
   spool.close();
   offsets.close();
   if (!spool || !offsets) {
@@ -347,6 +358,7 @@ void stage_grouped_lane_in_shared_order(
   auto positions = open_input(offsets_path);
   auto records = open_input(spool_path);
   auto output = open_output(output_path);
+  BufferedDiskWriter buffered_output(output, output_path);
   for (uint64_t i = 0; i < count; ++i) {
     if ((i & kInterruptCheckMask) == 0) {
       throw_if_interrupted();
@@ -381,13 +393,14 @@ void stage_grouped_lane_in_shared_order(
     }
     const auto formatted =
         format_reordered_record(record, i + 1 == count, missing_final_newline);
-    write_disk_bytes(output, output_path, formatted.bytes);
-    write_disk_bytes(output, output_path, formatted.suffix);
+    buffered_output.write(formatted.bytes);
+    buffered_output.write(formatted.suffix);
     if (!output) {
       throw std::runtime_error("Failed to write reordered grouped lane.");
     }
   }
-  write_disk_bytes(output, output_path, reader.trailing());
+  buffered_output.write(reader.trailing());
+  buffered_output.flush();
   output.close();
   if (!output) {
     throw std::runtime_error("Failed to close reordered grouped lane.");
