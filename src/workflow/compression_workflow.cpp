@@ -1296,6 +1296,10 @@ void encode_short_read_members(
           .memory_grouped_order = memory_grouped_order,
           .ensure_disk_workspace = ensure_disk_workspace,
           .check_disk_space = check_disk_space,
+          .reorder_artifact = {},
+          .post_encode_side_streams = {},
+          .reordered_streams_artifact = {},
+          .quality_id_artifact_root = {},
   };
   recheck_short_read_reordering(state);
   prepare_short_read_encode(state);
@@ -1743,10 +1747,17 @@ void assign_long_read_grouped_order(
   if (!long_flag) {
     return;
   }
-  if (memory_grouped_order != nullptr) {
-    *memory_grouped_order = make_identity_grouped_order(read_count);
-  } else if (!grouped_order_output.empty()) {
-    write_identity_grouped_order(read_count, grouped_order_output);
+  if (memory_grouped_order != nullptr || !grouped_order_output.empty()) {
+    if (read_count > std::numeric_limits<uint32_t>::max()) {
+      throw std::runtime_error(
+          "Grouped primary read count exceeds the supported 32-bit limit.");
+    }
+    const auto grouped_read_count = static_cast<uint32_t>(read_count);
+    if (memory_grouped_order != nullptr) {
+      *memory_grouped_order = make_identity_grouped_order(grouped_read_count);
+    } else if (!grouped_order_output.empty()) {
+      write_identity_grouped_order(grouped_read_count, grouped_order_output);
+    }
   }
 }
 

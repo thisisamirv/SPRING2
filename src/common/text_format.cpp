@@ -358,7 +358,8 @@ auto text_format_restorer::restore(const std::string_view canonical)
         emitted =
             std::string_view(bytes_).substr(plus_text_start_, plus_text_size_);
       } else {
-        replacement = "+";
+        replacement.clear();
+        replacement.push_back('+');
         if (!default_plus_repeats_id_ && !header.empty() &&
             header.front() == '@') {
           replacement.append(header.substr(1));

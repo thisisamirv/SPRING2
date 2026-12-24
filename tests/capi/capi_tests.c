@@ -6,6 +6,10 @@
  * Usage: capi-tests <tests/data directory> <scratch file path>
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "spring2/spring2.h"
 
 #include <stdint.h>

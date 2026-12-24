@@ -290,7 +290,9 @@ TEST_CASE("Window fallback considers competing specialty assays") {
   const std::string test_fq = "test_window_assays.fq";
   const std::string balanced = "ACGT" + std::string(36, 'N');
   const std::string converted = "GTTT" + std::string(36, 'N');
-  const std::string rna = std::string(17, 'N') + "CG" + std::string(21, 'A');
+  std::string rna(17, 'N');
+  rna.append("CG");
+  rna.append(21, 'A');
   int bisulfite_windows = 1;
   bool include_rna = false;
   std::string expected = "bisulfite";
@@ -342,7 +344,9 @@ TEST_CASE("Window fallback includes grouped R3 chemistry") {
   const std::string r1 = "test_window_grouped_R1.fq";
   const std::string r3 = "test_window_grouped_R3.fq";
   const std::string balanced = "ACGT" + std::string(36, 'N');
-  const std::string rna = std::string(17, 'N') + "CG" + std::string(21, 'A');
+  std::string rna(17, 'N');
+  rna.append("CG");
+  rna.append(21, 'A');
   std::ofstream out1(r1, std::ios::binary);
   std::ofstream out3(r3, std::ios::binary);
   write_sampling_fastq_records(out1, balanced, 250000);

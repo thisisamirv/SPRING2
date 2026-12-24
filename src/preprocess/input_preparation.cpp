@@ -681,7 +681,7 @@ namespace {
 
 auto copy_input_detection_summary(input_detection_summary summary)
     -> input_detection_summary {
-  return std::move(summary);
+  return summary;
 }
 } // namespace
 
