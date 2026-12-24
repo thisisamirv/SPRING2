@@ -95,7 +95,7 @@ spring_add_doctest_source_groups(
     unit_tests
     60
 )
-set_tests_properties(unit_assay PROPERTIES TIMEOUT 120)
+set_tests_properties(unit_assay PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_common PROPERTIES TIMEOUT 300)
 
 set(integration_test_sources

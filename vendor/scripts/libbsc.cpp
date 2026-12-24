@@ -76,27 +76,28 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #else
 #include <cerrno>
 #include <fcntl.h>
-#include <stdio.h>
 #ifdef __APPLE__
 #include <sys/fcntl.h>
 #endif
-#include <sys/stat.h>
-#include <sys/types.h>
+#include <sys/stat.h>  // IWYU pragma: keep
+#include <sys/types.h> // IWYU pragma: keep
 #include <unistd.h>
 #endif
 
 // Private helpers: internal to this translation unit.
 namespace {
 
-auto open_binary_input_cloexec(const char *path) -> FILE * {
+auto open_binary_input_cloexec(const char *path) -> std::FILE * {
 #ifdef _WIN32
-  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner): MinGW declares _open in <io.h>.
   const int descriptor = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
   if (descriptor == -1) {
     return nullptr;
   }
   // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
-  FILE *stream = _fdopen(descriptor, "rb");
+  // FILE is returned for mutable I/O by the caller.
+  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
+  std::FILE *stream = _fdopen(descriptor, "rb");
   if (stream == nullptr) {
     // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
     _close(descriptor);
@@ -106,7 +107,7 @@ auto open_binary_input_cloexec(const char *path) -> FILE * {
   int descriptor = -1;
   for (;;) {
     // POSIX open is variadic even when no creation mode is needed.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,misc-include-cleaner)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
     descriptor = open(path, O_RDONLY | O_CLOEXEC);
     if (descriptor != -1 || errno != EINTR) {
       break;
@@ -115,8 +116,9 @@ auto open_binary_input_cloexec(const char *path) -> FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // NOLINTNEXTLINE(misc-include-cleaner): Declared by POSIX <stdio.h>.
-  FILE *stream = fdopen(descriptor, "rb");
+  // FILE is returned for mutable I/O by the caller.
+  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): POSIX declares fdopen.
+  std::FILE *stream = ::fdopen(descriptor, "rb");
   if (stream == nullptr) {
     close(descriptor);
   }
@@ -124,17 +126,20 @@ auto open_binary_input_cloexec(const char *path) -> FILE * {
 #endif
 }
 
-auto open_binary_output_cloexec(const char *path) -> FILE * {
+auto open_binary_output_cloexec(const char *path) -> std::FILE * {
 #ifdef _WIN32
   // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>.
   const int descriptor =
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
       _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
             _S_IREAD | _S_IWRITE);
   if (descriptor == -1) {
     return nullptr;
   }
   // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>.
-  FILE *stream = _fdopen(descriptor, "wb");
+  // FILE is returned for mutable I/O by the caller.
+  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
+  std::FILE *stream = _fdopen(descriptor, "wb");
   if (stream == nullptr) {
     // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
     _close(descriptor);
@@ -149,7 +154,7 @@ auto open_binary_output_cloexec(const char *path) -> FILE * {
   int descriptor = -1;
   for (;;) {
     // POSIX open requires a variadic argument for the creation mode.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,misc-include-cleaner)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
     descriptor = open(path, flags, mode);
     if (descriptor != -1 || errno != EINTR) {
       break;
@@ -158,8 +163,9 @@ auto open_binary_output_cloexec(const char *path) -> FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // NOLINTNEXTLINE(misc-include-cleaner): Declared by POSIX <stdio.h>.
-  FILE *stream = fdopen(descriptor, "wb");
+  // FILE is returned for mutable I/O by the caller.
+  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): POSIX declares fdopen.
+  std::FILE *stream = ::fdopen(descriptor, "wb");
   if (stream == nullptr) {
     close(descriptor);
   }
@@ -437,8 +443,8 @@ struct BSC_BLOCK_HEADER {
 };
 #pragma pack(pop)
 
-#define BSC_FSEEK fseek
-#define BSC_FTELL ftell
+#define BSC_FSEEK std::fseek
+#define BSC_FTELL std::ftell
 #define BSC_FILEOFFSET long
 
 struct BSC_BLOCK {
@@ -449,12 +455,12 @@ struct BSC_BLOCK {
   int dataSize = 0;
 };
 
-auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
+auto read_block(std::FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
                 int &bufferSize,
                 std::unique_ptr<unsigned char, decltype(&bsc_free)> &buffer)
     -> BSC_BLOCK {
   BSC_BLOCK block;
-  if ((feof(input) != 0) || (BSC_FTELL(input) == fileSize)) {
+  if ((std::feof(input) != 0) || (BSC_FTELL(input) == fileSize)) {
     return block;
   }
 
@@ -463,7 +469,7 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
       .recordSize = 0,
       .sortingContexts = 0,
   };
-  if (fread(&header, sizeof(BSC_BLOCK_HEADER), 1, input) != 1) {
+  if (std::fread(&header, sizeof(BSC_BLOCK_HEADER), 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -487,7 +493,7 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
   block.offset = static_cast<BSC_FILEOFFSET>(header.blockOffset);
 
   std::array<unsigned char, LIBBSC_HEADER_SIZE> bscBlockHeader{};
-  if (fread(bscBlockHeader.data(), LIBBSC_HEADER_SIZE, 1, input) != 1) {
+  if (std::fread(bscBlockHeader.data(), LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -515,8 +521,8 @@ auto read_block(FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
   }
 
   std::memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
-  if (fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
-            block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
+  if (std::fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
+                 block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -562,14 +568,14 @@ void decompress_block(const BSC_BLOCK &block, unsigned char *buffer) {
   }
 }
 
-void write_block(FILE *output, const char *outfile, const BSC_BLOCK &block,
+void write_block(std::FILE *output, const char *outfile, const BSC_BLOCK &block,
                  const unsigned char *buffer) {
   if (BSC_FSEEK(output, block.offset, SEEK_SET)) {
     std::cerr << "\nIO error on file: " << outfile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
-  if (std::cmp_not_equal(fwrite(buffer, 1, block.dataSize, output),
+  if (std::cmp_not_equal(std::fwrite(buffer, 1, block.dataSize, output),
                          block.dataSize)) {
     std::cerr << "\nIO error on file: " << outfile << "!\n";
     throw std::runtime_error("BSC error.");
@@ -577,17 +583,17 @@ void write_block(FILE *output, const char *outfile, const BSC_BLOCK &block,
 }
 
 void Decompression(const char *infile, const char *outfile) {
-  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(
-      open_binary_input_cloexec(infile), &fclose);
-  FILE *fInput = input_guard.get();
+  const std::unique_ptr<std::FILE, int (*)(std::FILE *)> input_guard(
+      open_binary_input_cloexec(infile), &std::fclose);
+  std::FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
 
-  const std::unique_ptr<FILE, int (*)(FILE *)> output_guard(
-      open_binary_output_cloexec(outfile), &fclose);
-  FILE *fOutput = output_guard.get();
+  const std::unique_ptr<std::FILE, int (*)(std::FILE *)> output_guard(
+      open_binary_output_cloexec(outfile), &std::fclose);
+  std::FILE *fOutput = output_guard.get();
   if (fOutput == nullptr) {
     std::cerr << "Can't create output file: " << outfile << "!\n";
     throw std::runtime_error("BSC error.");
@@ -610,7 +616,7 @@ void Decompression(const char *infile, const char *outfile) {
   }
 
   int nBlocks = 0;
-  if (fread(&nBlocks, sizeof(nBlocks), 1, fInput) != 1) {
+  if (std::fread(&nBlocks, sizeof(nBlocks), 1, fInput) != 1) {
     std::cerr << "This is not bsc archive!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -668,8 +674,8 @@ struct BSC_STR_ARRAY_BLOCK_HEADER {
 };
 #pragma pack(pop)
 
-#define BSC_FSEEK fseek
-#define BSC_FTELL ftell
+#define BSC_FSEEK std::fseek
+#define BSC_FTELL std::ftell
 #define BSC_FILEOFFSET long
 
 struct BSC_STR_ARRAY_BLOCK {
@@ -680,16 +686,17 @@ struct BSC_STR_ARRAY_BLOCK {
 };
 
 auto read_str_array_block(
-    FILE *input, const char *infile, BSC_FILEOFFSET fileSize, int &bufferSize,
+    std::FILE *input, const char *infile, BSC_FILEOFFSET fileSize,
+    int &bufferSize,
     std::unique_ptr<unsigned char, decltype(&bsc_free)> &buffer)
     -> BSC_STR_ARRAY_BLOCK {
   BSC_STR_ARRAY_BLOCK block;
-  if ((feof(input) != 0) || (BSC_FTELL(input) == fileSize)) {
+  if ((std::feof(input) != 0) || (BSC_FTELL(input) == fileSize)) {
     return block;
   }
 
   BSC_STR_ARRAY_BLOCK_HEADER header = {.recordSize = 0, .sortingContexts = 0};
-  if (fread(&header, sizeof(BSC_STR_ARRAY_BLOCK_HEADER), 1, input) != 1) {
+  if (std::fread(&header, sizeof(BSC_STR_ARRAY_BLOCK_HEADER), 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -708,7 +715,7 @@ auto read_str_array_block(
   }
 
   std::array<unsigned char, LIBBSC_HEADER_SIZE> bscBlockHeader{};
-  if (fread(bscBlockHeader.data(), LIBBSC_HEADER_SIZE, 1, input) != 1) {
+  if (std::fread(bscBlockHeader.data(), LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -731,8 +738,8 @@ auto read_str_array_block(
   }
 
   std::memcpy(buffer.get(), bscBlockHeader.data(), LIBBSC_HEADER_SIZE);
-  if (fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
-            block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
+  if (std::fread(std::next(buffer.get(), LIBBSC_HEADER_SIZE),
+                 block.blockSize - LIBBSC_HEADER_SIZE, 1, input) != 1) {
     std::cerr << "\nUnexpected end of file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -840,9 +847,9 @@ void Decompression(const char *infile, std::span<std::string> strings,
   }
   strings.front().resize(lengths.front());
 
-  const std::unique_ptr<FILE, int (*)(FILE *)> input_guard(
-      open_binary_input_cloexec(infile), &fclose);
-  FILE *fInput = input_guard.get();
+  const std::unique_ptr<std::FILE, int (*)(std::FILE *)> input_guard(
+      open_binary_input_cloexec(infile), &std::fclose);
+  std::FILE *fInput = input_guard.get();
   if (fInput == nullptr) {
     std::cerr << "Can't open input file: " << infile << "!\n";
     throw std::runtime_error("BSC error.");
@@ -865,7 +872,7 @@ void Decompression(const char *infile, std::span<std::string> strings,
   }
 
   int nBlocks = 0;
-  if (fread(&nBlocks, sizeof(nBlocks), 1, fInput) != 1) {
+  if (std::fread(&nBlocks, sizeof(nBlocks), 1, fInput) != 1) {
     std::cerr << "This is not bsc archive!\n";
     throw std::runtime_error("BSC error.");
   }
@@ -5075,18 +5082,15 @@ void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
 }
 
 auto static_model() -> const QlfcStatisticalModel1 & {
-  struct InitializedModel {
-    QlfcStatisticalModel1 value{};
-
-    InitializedModel() {
-      fill_short_pattern(std::as_writable_bytes(std::span(&value.Rank, 1)),
-                         2048);
-      fill_short_pattern(std::as_writable_bytes(std::span(&value.Run, 1)),
-                         2048);
-    }
-  };
-  static const InitializedModel model;
-  return model.value;
+  static const QlfcStatisticalModel1 model = [] {
+    QlfcStatisticalModel1 initialized{};
+    fill_short_pattern(std::as_writable_bytes(std::span(&initialized.Rank, 1)),
+                       2048);
+    fill_short_pattern(std::as_writable_bytes(std::span(&initialized.Run, 1)),
+                       2048);
+    return initialized;
+  }();
+  return model;
 }
 
 auto bsc_qlfc_init_static_model() -> int {

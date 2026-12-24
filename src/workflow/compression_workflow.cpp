@@ -859,7 +859,7 @@ void configure_disk_backed_mphf(compression_params &cp,
 template <typename StageMembers, typename StageFromDir,
           typename EnsureWorkspace, typename DiskCheck>
 struct
-    short_read_encode_state { // NOLINT(cppcoreguidelines-pro-type-member-init)
+    short_read_encode_state { // NOLINT(cppcoreguidelines-pro-type-member-init,hicpp-member-init)
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;
   std::reference_wrapper<std::unordered_map<std::string, std::string>>
@@ -2289,27 +2289,30 @@ void compress_grouped_bundle(const CompressOptions &options,
       populate_read3_alias_digests(manifest, primary_params);
     }
     std::vector<tar_archive_source> bundle_sources;
-    bundle_sources.push_back({
+    bundle_sources.emplace_back(tar_archive_source{
         .archive_path = read_archive_name,
         .disk_path = memory_route ? std::string() : read_archive_path,
-        .contents = std::move(read_archive_bytes),
+        .contents = {},
         .from_memory = memory_route,
     });
+    bundle_sources.back().contents.swap(read_archive_bytes);
     if (has_r3 && read3_alias_source.empty()) {
-      bundle_sources.push_back({
+      bundle_sources.emplace_back(tar_archive_source{
           .archive_path = read3_archive_name,
           .disk_path = memory_route ? std::string() : read3_archive_path,
-          .contents = std::move(read3_archive_bytes),
+          .contents = {},
           .from_memory = memory_route,
       });
+      bundle_sources.back().contents.swap(read3_archive_bytes);
     }
     if (has_i1) {
-      bundle_sources.push_back({
+      bundle_sources.emplace_back(tar_archive_source{
           .archive_path = index_archive_name,
           .disk_path = memory_route ? std::string() : index_archive_path,
-          .contents = std::move(index_archive_bytes),
+          .contents = {},
           .from_memory = memory_route,
       });
+      bundle_sources.back().contents.swap(index_archive_bytes);
     }
     bundle_sources.push_back({
         .archive_path = kBundleManifestName,

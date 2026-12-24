@@ -679,7 +679,7 @@ void detect_input_properties_in_file(const std::string &path,
 
 namespace {
 
-auto copy_input_detection_summary(input_detection_summary summary)
+auto copy_input_detection_summary(const input_detection_summary &summary)
     -> input_detection_summary {
   return summary;
 }

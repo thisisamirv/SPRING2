@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -671,7 +672,7 @@ auto ascii_lower(std::string value) -> std::string {
 }
 
 auto parse_scheduler_resource_value(const std::string_view output,
-                                    const std::string_view resource_name)
+                                    const char *resource_name)
     -> std::optional<std::string> {
   std::istringstream lines{std::string(output)};
   std::string line;
@@ -686,7 +687,7 @@ auto parse_scheduler_resource_value(const std::string_view output,
     const std::string_view value =
         trim_ascii(std::string_view(line).substr(equals + 1));
     const size_t end = value.find_first_of(", \t\r\n");
-    const std::string token(value.substr(0, end));
+    std::string token(value.substr(0, end));
     if (!token.empty()) {
       return token;
     }
@@ -695,13 +696,13 @@ auto parse_scheduler_resource_value(const std::string_view output,
 }
 
 auto parse_grid_engine_resource(const std::string_view output,
-                                const std::string_view resource_name)
+                                const char *resource_name)
     -> std::optional<uint64_t> {
   std::string upper(output);
-  std::transform(upper.begin(), upper.end(), upper.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::toupper(character));
-                 });
+  std::ranges::transform(upper, upper.begin(),
+                         [](const unsigned char character) {
+                           return static_cast<char>(std::toupper(character));
+                         });
   const size_t hard_resources = upper.find("HARD RESOURCE_LIST:");
   if (hard_resources == std::string::npos) {
     return std::nullopt;
@@ -718,14 +719,13 @@ auto parse_grid_engine_resource(const std::string_view output,
       std::string_view(upper).substr(resources_start,
                                      resources_end - resources_start);
   std::string key(resource_name);
-  std::transform(key.begin(), key.end(), key.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::toupper(character));
-                 });
+  std::ranges::transform(key, key.begin(), [](const unsigned char character) {
+    return static_cast<char>(std::toupper(character));
+  });
   key += '=';
   size_t key_start = upper_hard_resource_text.find(key);
   while (key_start != std::string::npos && key_start > 0) {
-    const unsigned char previous =
+    const auto previous =
         static_cast<unsigned char>(upper_hard_resource_text[key_start - 1]);
     if (std::isalnum(previous) == 0 && previous != '_') {
       break;
@@ -867,7 +867,7 @@ auto slurm_node_cpu_count() -> std::optional<uint64_t> {
   if (groups.empty()) {
     return std::nullopt;
   }
-  if (std::all_of(groups.begin(), groups.end(), [&](const cpu_group &group) {
+  if (std::ranges::all_of(groups, [&](const cpu_group &group) {
         return group.count == groups.front().count;
       })) {
     return groups.front().count;
@@ -905,11 +905,8 @@ auto slurm_is_single_node() -> bool {
     }
   }
   const std::string layout = environment_value("SLURM_JOB_CPUS_PER_NODE");
-  if (layout.find(',') != std::string::npos ||
-      layout.find("(x") != std::string::npos) {
-    return false;
-  }
-  return true;
+  return layout.find(',') == std::string::npos &&
+         layout.find("(x") == std::string::npos;
 }
 
 auto slurm_memory_limit_bytes() -> std::optional<uint64_t> {
@@ -1073,10 +1070,10 @@ auto parse_pbs_select_memory(const std::string_view selection)
 auto parse_pbs_exec_vnode_memory(const std::string_view exec_vnode)
     -> std::optional<uint64_t> {
   std::string upper(exec_vnode);
-  std::transform(upper.begin(), upper.end(), upper.begin(),
-                 [](const unsigned char character) {
-                   return static_cast<char>(std::toupper(character));
-                 });
+  std::ranges::transform(upper, upper.begin(),
+                         [](const unsigned char character) {
+                           return static_cast<char>(std::toupper(character));
+                         });
   uint64_t total_memory = 0;
   size_t search_start = 0;
   bool found_memory = false;
@@ -1239,9 +1236,10 @@ auto process_parent_pid(const uint64_t pid) -> std::optional<uint64_t> {
   return parent_pid;
 }
 
-auto process_resident_memory_bytes(const uint64_t pid, const uint64_t page_size)
+auto process_resident_memory_bytes(const std::filesystem::path &statm_path,
+                                   const uint64_t page_size)
     -> std::optional<uint64_t> {
-  std::ifstream input("/proc/" + std::to_string(pid) + "/statm");
+  std::ifstream input(statm_path);
   uint64_t total_pages = 0;
   uint64_t resident_pages = 0;
   if (page_size == 0 || !(input >> total_pages >> resident_pages)) {
@@ -1269,11 +1267,11 @@ auto process_tree_resident_memory_bytes() -> std::optional<uint64_t> {
     return std::nullopt;
   }
 
-  const long page_size = sysconf(_SC_PAGESIZE);
+  const auto page_size = sysconf(_SC_PAGESIZE);
   if (page_size <= 0) {
     return std::nullopt;
   }
-  const uint64_t own_pid = static_cast<uint64_t>(getpid());
+  const auto own_pid = static_cast<uint64_t>(getpid());
   std::vector<uint64_t> pending{own_pid};
   std::unordered_set<uint64_t> visited;
   uint64_t total_rss = 0;
@@ -1283,8 +1281,10 @@ auto process_tree_resident_memory_bytes() -> std::optional<uint64_t> {
     if (!visited.insert(pid).second) {
       continue;
     }
-    const auto resident =
-        process_resident_memory_bytes(pid, static_cast<uint64_t>(page_size));
+    const std::filesystem::path statm_path =
+        std::filesystem::path("/proc") / std::to_string(pid) / "statm";
+    const auto resident = process_resident_memory_bytes(
+        statm_path, static_cast<uint64_t>(page_size));
     if (!resident) {
       return std::nullopt;
     }
@@ -1446,10 +1446,10 @@ auto detect_memory_report() -> memory_detection_report {
       address_limit.rlim_cur != RLIM_INFINITY) {
     std::ifstream statm("/proc/self/statm");
     uint64_t pages = 0;
-    const long page_size = sysconf(_SC_PAGESIZE);
+    const auto page_size = sysconf(_SC_PAGESIZE);
     if (page_size > 0 && (statm >> pages)) {
       const uint64_t used = saturating_multiply(pages, page_size);
-      const uint64_t limit = static_cast<uint64_t>(address_limit.rlim_cur);
+      const auto limit = static_cast<uint64_t>(address_limit.rlim_cur);
       const uint64_t remaining = used < limit ? limit - used : 0;
       report.sources.push_back({.name = "RLIMIT_AS",
                                 .scope = "process virtual address space",
@@ -1466,7 +1466,7 @@ auto detect_memory_report() -> memory_detection_report {
   if (const auto scheduler_limit = scheduler_memory_limit_bytes()) {
     constexpr uint64_t scheduler_reserve_divisor = 10;
     const uint64_t scheduler_budget =
-        *scheduler_limit - *scheduler_limit / scheduler_reserve_divisor;
+        *scheduler_limit - (*scheduler_limit / scheduler_reserve_divisor);
     const auto process_tree_rss = process_tree_resident_memory_bytes();
     const auto cgroup_usage = read_cgroup_current_memory_bytes("/proc");
     const uint64_t observed_usage =
@@ -1505,7 +1505,7 @@ auto detect_memory_report() -> memory_detection_report {
                               .scope = scope,
                               .confidence = "estimate",
                               .available_bytes = scheduler_available,
-                              .limit_bytes = *scheduler_limit});
+                              .limit_bytes = scheduler_limit});
     report.warnings.emplace_back(
         "Scheduler memory uses the larger of process-tree RSS and local "
         "cgroup usage when available; other job processes may be missed and "

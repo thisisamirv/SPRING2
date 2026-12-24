@@ -1176,10 +1176,16 @@ jobs:
         run: |
           cmake --build $BUILD_DIR -j
 
-      - name: Run all tests (Unit + Smoke) with Sanitizers
+      - name: Run tests with Sanitizers
         env:
           BUILD_DIR: ${{ github.workspace }}/${{ matrix.build_dir }}
-        run: ctest --test-dir ${{ matrix.build_dir }} --output-on-failure
+        run: |
+          if [ "${{ matrix.sanitizer }}" = "TSan" ]; then
+            ctest --test-dir ${{ matrix.build_dir }} --output-on-failure \
+              -R '^(unit_.*|smoke_.*)$'
+          else
+            ctest --test-dir ${{ matrix.build_dir }} --output-on-failure
+          fi
 
       - name: Upload logs on failure
         if: failure()

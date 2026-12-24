@@ -39,6 +39,8 @@ INCLUDE_DIRS = (
 DEFINES = ("LIBBSC_NO_UNALIGNED_ACCESS",)
 
 SUPPRESSIONS = (
+    # Cppcheck's informational system-header notices still trigger --error-exitcode.
+    "missingIncludeSystem",
     "normalCheckLevelMaxBranches",
     "toomanyconfigs",
 )
