@@ -30,6 +30,7 @@ See also the bsc and libbsc web site:
 /* License: ../LICENSE (libbsc). */
 #define LIBBSC_INTERNAL
 #include "libbsc.h"
+#include "memory_budget.h"
 #undef LIBBSC_INTERNAL
 #include "libsais.h"
 
@@ -2631,34 +2632,19 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 // wrap the C allocator directly.
 // NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 auto bsc_malloc(size_t size) -> void * {
-#ifdef _WIN32
-  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
-#else
-  // Preserve the allocator ABI: a zero-size allocation may return null or
-  // unique storage.
-  // NOLINTNEXTLINE(clang-analyzer-optin.portability.UnixAPI)
-  return malloc(size);
-#endif
+  return spring_memory_budget_malloc(size);
 }
 
 namespace {
 
 auto bsc_zero_malloc(size_t size) -> void * {
-#ifdef _WIN32
-  return VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
-#else
-  return calloc(1, size);
-#endif
+  return spring_memory_budget_calloc(1, size);
 }
 
 } // namespace
 
 void bsc_free(void *address) {
-#ifdef _WIN32
-  VirtualFree(address, 0, MEM_RELEASE);
-#else
-  free(address);
-#endif
+  spring_memory_budget_free(address);
 }
 // NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 

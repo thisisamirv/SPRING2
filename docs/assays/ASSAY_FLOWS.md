@@ -805,7 +805,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] CLI cancellation watchdog across assay workflows (cooperative checks plus forced process exit after 850 ms from watchdog observation; OS scheduling can defer exit, and forced exit skips cleanup and may leave partial outputs)
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard planning and disk-workspace support apply; estimates are not hard memory/disk limits)
+  - [ ] **Partial:** Bounded memory and temporary-disk requirements (strict tracked-heap budget and thread-stack reservation apply; OS/runtime memory is excluded, and temporary-disk checks remain estimates rather than hard limits)
   - [x] Fully in-memory operation on the memory route, including grouped shared-order processing (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (parallel preprocessing, short-read reorder/encoder shards, and compressed output blocks)
   - [N/A] Assay-specific tail/prefix side-stream permutation (DNA has no such side streams to permute)

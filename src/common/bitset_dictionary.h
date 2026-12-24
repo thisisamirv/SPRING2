@@ -745,19 +745,29 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
       build_dictionary(dict_index);
     }
   } else {
-    const int per_builder_budget = std::max(1, thread_budget / numdict);
+    const int builder_count = std::min(numdict, thread_budget);
+    const int per_builder_budget = std::max(1, thread_budget / builder_count);
     std::vector<std::exception_ptr> failures(static_cast<std::size_t>(numdict));
+    std::atomic<int> next_dictionary{0};
     {
       std::vector<std::jthread> builders;
-      builders.reserve(static_cast<std::size_t>(numdict));
-      for (int dict_index = 0; dict_index < numdict; dict_index++) {
-        builders.emplace_back([&, dict_index]() -> void {
+      builders.reserve(static_cast<std::size_t>(builder_count));
+      for (int worker_index = 0; worker_index < builder_count; worker_index++) {
+        builders.emplace_back([&]() -> void {
           const ScopedParallelThreadBudget budget(per_builder_budget);
-          try {
-            build_dictionary(dict_index);
-          } catch (...) {
-            failures.at(static_cast<std::size_t>(dict_index)) =
-                std::current_exception();
+          const ScopedWorkerThreadMark worker_mark;
+          for (;;) {
+            const int dict_index =
+                next_dictionary.fetch_add(1, std::memory_order_relaxed);
+            if (dict_index >= numdict) {
+              return;
+            }
+            try {
+              build_dictionary(dict_index);
+            } catch (...) {
+              failures.at(static_cast<std::size_t>(dict_index)) =
+                  std::current_exception();
+            }
           }
         });
       }

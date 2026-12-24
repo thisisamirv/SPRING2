@@ -101,6 +101,7 @@
 #endif
 
 #include "libdeflate.h"
+#include "memory_budget.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -1129,7 +1130,8 @@ out:
  */
 
 static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
-  void *ptr = malloc(sizeof(void *) + alignment - 1 + size);
+  void *ptr =
+      spring_memory_budget_malloc(sizeof(void *) + alignment - 1 + size);
 
   if (ptr) {
     void *orig_ptr = ptr;
@@ -1142,7 +1144,9 @@ static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
   return ptr;
 }
 
-static void libdeflate_aligned_free(void *ptr) { free(((void **)ptr)[-1]); }
+static void libdeflate_aligned_free(void *ptr) {
+  spring_memory_budget_free(((void **)ptr)[-1]);
+}
 
 #ifdef LIBDEFLATE_ENABLE_ASSERTIONS
 static NORETURN void libdeflate_assertion_failed(const char *expr,
@@ -5477,9 +5481,12 @@ static inline ATTRIBUTES
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
+// On Windows, out-of-line wide-vector arguments can make unoptimized GCC
+// generate aligned stores to a stack guaranteed to be only 16-byte aligned.
 #undef fold_vec256
-static inline ATTRIBUTES
-    __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
+static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
+                                                              __m256i dst,
+                                                              __m256i mults) {
 
   return _mm256_xor_si256(
       _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
@@ -5721,8 +5728,9 @@ static inline ATTRIBUTES
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
 #undef fold_vec256
-static inline ATTRIBUTES
-    __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
+static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
+                                                              __m256i dst,
+                                                              __m256i mults) {
 
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
@@ -5966,8 +5974,9 @@ static inline ATTRIBUTES
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
 
 #undef fold_vec256
-static inline ATTRIBUTES
-    __m256i ADD_SUFFIX(fold_vec256)(__m256i src, __m256i dst, __m256i mults) {
+static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
+                                                              __m256i dst,
+                                                              __m256i mults) {
 
   return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
                                    _mm256_clmulepi64_epi128(src, mults, 0x11),
@@ -5976,8 +5985,9 @@ static inline ATTRIBUTES
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
 
 #undef fold_vec512
-static inline ATTRIBUTES
-    __m512i ADD_SUFFIX(fold_vec512)(__m512i src, __m512i dst, __m512i mults) {
+static forceinline ATTRIBUTES __m512i ADD_SUFFIX(fold_vec512)(__m512i src,
+                                                              __m512i dst,
+                                                              __m512i mults) {
 
   return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
                                    _mm512_clmulepi64_epi128(src, mults, 0x11),

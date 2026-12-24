@@ -32,6 +32,11 @@ if(NOT MSVC)
 endif()
 add_library(libdeflate_static STATIC scripts/libdeflate.c scripts/libdeflate.h)
 add_library(libdeflate::libdeflate_static ALIAS libdeflate_static)
+target_include_directories(
+    libdeflate_static
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/common
+)
+target_link_libraries(libdeflate_static PRIVATE spring_memory_budget)
 if(WIN32 AND NOT MINGW)
     set(STATIC_LIB_NAME deflatestatic)
 else()

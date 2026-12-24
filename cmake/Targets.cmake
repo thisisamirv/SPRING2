@@ -13,7 +13,12 @@ endif()
 # Main application target
 # =============================================================================
 
-add_executable(spring2 ${source_dir}/main.cpp ${win_resources})
+add_executable(
+    spring2
+    ${source_dir}/main.cpp
+    ${source_dir}/common/memory_budget_operators.cpp
+    ${win_resources}
+)
 
 # Shared target configuration helpers.
 option(
@@ -23,9 +28,8 @@ option(
 )
 
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
-find_package(Threads REQUIRED)
-
 set(spring_libs
+    spring_memory_budget
     libdeflate::libdeflate_static
     ZLIB::ZLIB
     libbsc

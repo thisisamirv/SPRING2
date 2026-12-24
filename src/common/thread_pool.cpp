@@ -156,11 +156,10 @@ auto ThreadPool::on_worker_thread() noexcept -> bool {
 }
 
 auto ThreadPool::shared() -> ThreadPool & {
-  // Size to hardware so queued work from -t <= cores stays busy; larger -t
-  // still works via the task queue. Workers are never joined at exit: joining
-  // during static destruction (or DLL_PROCESS_DETACH under the loader lock)
-  // can deadlock, and the OS reclaims the idle threads.
-  static ThreadPool pool(default_parallel_thread_count(),
+  // Create only as many workers as the active caller budget permits. Workers
+  // are never joined at exit; the OS reclaims their idle threads.
+  static ThreadPool pool(std::min(default_parallel_thread_count(),
+                                  ScopedParallelThreadBudget::current()),
                          ThreadPoolLifetime::kLeakAtExit);
   return pool;
 }

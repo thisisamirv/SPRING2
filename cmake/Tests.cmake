@@ -71,6 +71,10 @@ set(unit_test_sources
 )
 
 add_executable(unit-tests ${unit_test_sources})
+target_sources(
+    unit-tests
+    PRIVATE ${source_dir}/common/memory_budget_operators.cpp
+)
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(unit-tests)
@@ -106,6 +110,10 @@ set(integration_test_sources
     tests/integration/workflow_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
+target_sources(
+    integration-tests
+    PRIVATE ${source_dir}/common/memory_budget_operators.cpp
+)
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
 target_include_directories(

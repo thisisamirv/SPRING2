@@ -98,10 +98,9 @@ Allowed options:
                                       grouped also adds optional .R3 / .I1 / .I2
   -t [ --threads ] arg            number of threads (default:
                                   min(max(1, hw_threads - 1), 16))
-  -m [ --memory ] arg (=0)        approximate memory budget in GB; also
+  -m [ --memory ] arg (=0)        strict tracked-heap budget in GB; also
                                   caps threads at about 1 GB per worker (0 uses
-                                  detected free RAM for routing and skips that
-                                  thread cap)
+                                  detected available RAM)
   -v [ --verbose ] [arg (=info)]  logging level: info or debug (default
                                   without -v: progress bar)
 --------------------------------------------------------------------------------

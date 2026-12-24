@@ -65,6 +65,21 @@ endmacro()
 
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
 
+add_library(spring_memory_budget STATIC
+    "${CMAKE_SOURCE_DIR}/src/common/memory_budget.cpp"
+)
+target_include_directories(
+    spring_memory_budget
+    PUBLIC "${CMAKE_SOURCE_DIR}/src/common"
+)
+if(MSVC)
+    target_compile_options(spring_memory_budget PRIVATE /W4 /WX)
+else()
+    target_compile_options(spring_memory_budget PRIVATE -Wall -Wextra -Werror)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(spring_memory_budget PUBLIC Threads::Threads)
+
 # =============================================================================
 # Toolchain miscompilation workarounds
 # =============================================================================

@@ -73,6 +73,11 @@ match lengths, and buffer extents before accessing them.
 
 [libsais.c](scripts/libsais.c) and [libsais.h](scripts/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
 
+libbsc's allocation wrappers, including those used by libsais, use SPRING2's
+[tracked heap allocator](../src/common/memory_budget.h). On Windows this replaces
+the previous `VirtualAlloc`/`VirtualFree` path; zero-initialized allocations
+use the tracked `calloc` wrapper.
+
 Both libraries use serial implementations; retained internal libsais helpers
 use the `_serial` suffix. libbsc stays thread-free but exposes
 `bsc_set_parallel_for(runner)` (and `bsc_get_parallel_for()`): when SPRING2
@@ -119,11 +124,23 @@ CRC templates and the hash-table match finder are specialized to their fixed ama
 
 CPU feature probing and accelerated ARM operations use compiler intrinsics instead of local inline assembly, retaining runtime dispatch and portable software fallbacks.
 
+The aligned compressor allocator uses SPRING2's tracked heap allocator. The
+wide-vector CRC folding helpers are forced inline, including the AVX2 and
+AVX-512 variants: in unoptimized MinGW GCC builds, out-of-line vector arguments
+can otherwise generate aligned stores on a stack guaranteed to be only
+16-byte aligned, causing an AVX2 CRC32 crash. The Windows x64 regression test
+exercises both stack alignments.
+
 `libdeflate_crc32` handles inputs of 1-15 bytes (such as the 4-byte length prefixes in SPRING2's record digests) with a slice-by-8 step before the vector kernels, whose short-input path is a byte loop. The CRC value is unchanged; a zero-length call still runs the dispatcher.
 
 ### Cloudflare zlib
 
 [zlib.c](scripts/zlib.c) and [zlib.h](scripts/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
+
+The default inflate allocator and gzip-reader state and buffers use SPRING2's
+tracked heap allocator. The libbsc, libdeflate, and zlib build targets link the
+shared budget implementation, so these allocations participate in the active
+compression memory budget.
 
 Unused utility/configuration scaffolding, write-only inflate state, and unread public stream fields have been removed. Dictionary-required streams still return `Z_NEED_DICT`, and invalid distances remain errors.
 The gzip trailer CRC is computed with `libdeflate_crc32` (the zlib target links libdeflate), and `inflate_fast` refills a 64-bit bit buffer with one 8-byte load per symbol and copies matches 8 or 16 bytes at a time when the distance allows. This raises the fast path's minimum input to 8 bytes and its minimum output space to 274 bytes; the output is byte-for-byte what the previous decoder produced. The public `crc32()` keeps the table implementation.

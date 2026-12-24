@@ -7,6 +7,7 @@
 #include "compression_storage_estimator.h"
 #include "fs_utils.h"
 #include "io_utils.h"
+#include "memory_budget.h"
 #include "memory_manager.h"
 #include "params.h"
 #include "parse_utils.h"
@@ -495,22 +496,28 @@ auto make_uniform_compression_stage_storage_plan(
 auto resolve_compression_memory_budget_bytes(const double memory_cap_gb,
                                              memory_detection_report *report)
     -> uint64_t {
+  const bool strict_budget_active = memory_budget_is_active();
   const memory_detection_report detection = detect_memory_report();
-  for (const auto &source : detection.sources) {
-    SPRING_LOG_INFO(
-        "Memory detection: " + source.name + " (scope=" + source.scope +
-        ", confidence=" + source.confidence +
-        ", available_bytes=" + std::to_string(source.available_bytes) +
-        (source.limit_bytes
-             ? ", limit_bytes=" + std::to_string(*source.limit_bytes)
-             : "") +
-        ")");
-  }
-  for (const auto &warning : detection.warnings) {
-    Logger::log_warning(warning);
+  if (!strict_budget_active) {
+    for (const auto &source : detection.sources) {
+      SPRING_LOG_INFO(
+          "Memory detection: " + source.name + " (scope=" + source.scope +
+          ", confidence=" + source.confidence +
+          ", available_bytes=" + std::to_string(source.available_bytes) +
+          (source.limit_bytes
+               ? ", limit_bytes=" + std::to_string(*source.limit_bytes)
+               : "") +
+          ")");
+    }
+    for (const auto &warning : detection.warnings) {
+      Logger::log_warning(warning);
+    }
   }
   if (report != nullptr) {
     *report = detection;
+  }
+  if (strict_budget_active) {
+    return memory_budget_available_bytes();
   }
   if (memory_cap_gb > 0.0) {
     const double bytes = memory_cap_gb * 1024.0 * 1024.0 * 1024.0;

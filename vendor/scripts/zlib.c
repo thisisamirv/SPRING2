@@ -26,6 +26,7 @@
 #define _POSIX_C_SOURCE 200112L
 #endif
 #include "zlib.h"
+#include "memory_budget.h"
 #ifdef HAVE_HIDDEN
 #define ZLIB_INTERNAL __attribute__((visibility("hidden")))
 #else
@@ -517,13 +518,12 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 
 static voidpf zcalloc(voidpf opaque, unsigned items, unsigned size) {
   (void)opaque;
-  return sizeof(uInt) > 2 ? (voidpf)malloc((size_t)items * (size_t)size)
-                          : (voidpf)calloc((size_t)items, (size_t)size);
+  return (voidpf)spring_memory_budget_calloc((size_t)items, (size_t)size);
 }
 
 static void zcfree(voidpf opaque, voidpf ptr) {
   (void)opaque;
-  free(ptr);
+  spring_memory_budget_free(ptr);
 }
 
 /*
@@ -2689,7 +2689,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       return 0;
     }
 
-    state = (gz_statep)malloc(sizeof(gz_state));
+    state = (gz_statep)spring_memory_budget_malloc(sizeof(gz_state));
     if (state == 0) {
       return 0;
     }
@@ -2701,9 +2701,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     state->direct = 1;
 
     len = strlen(path);
-    state->path = (char *)malloc(len + 1);
+    state->path = (char *)spring_memory_budget_malloc(len + 1);
     if (state->path == 0) {
-      free(state);
+      spring_memory_budget_free(state);
       return 0;
     }
     zmemcpy((Bytef *)state->path, (const Bytef *)path, len + 1);
@@ -2723,8 +2723,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
     // NOLINTNEXTLINE(misc-include-cleaner)
     state->fd = open(path, (int)oflag);
     if (state->fd == -1) {
-      free(state->path);
-      free(state);
+      spring_memory_budget_free(state->path);
+      spring_memory_budget_free(state);
       return 0;
     }
     gz_reset(state);
@@ -2810,7 +2810,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     if (state->msg != 0) {
       if (state->err != Z_MEM_ERROR) {
-        free(state->msg);
+        spring_memory_budget_free(state->msg);
       }
       state->msg = 0;
     }
@@ -2828,7 +2828,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       return;
     }
 
-    state->msg = (char *)malloc(strlen(state->path) + strlen(msg) + 3);
+    state->msg = (char *)spring_memory_budget_malloc(strlen(state->path) +
+                                                     strlen(msg) + 3);
     if (state->msg == 0) {
       state->err = Z_MEM_ERROR;
       return;
@@ -2919,11 +2920,12 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     if (state->size == 0) {
 
-      state->in = (unsigned char *)malloc(state->want);
-      state->out = (unsigned char *)malloc(state->want << 1U);
+      state->in = (unsigned char *)spring_memory_budget_malloc(state->want);
+      state->out =
+          (unsigned char *)spring_memory_budget_malloc(state->want << 1U);
       if (state->in == 0 || state->out == 0) {
-        free(state->out);
-        free(state->in);
+        spring_memory_budget_free(state->out);
+        spring_memory_budget_free(state->in);
         gz_error(state, Z_MEM_ERROR, "out of memory");
         return -1;
       }
@@ -2935,8 +2937,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       state->strm.avail_in = 0;
       state->strm.next_in = Z_NULL;
       if (inflateInit2(&(state->strm), 15U + 16U) != Z_OK) {
-        free(state->out);
-        free(state->in);
+        spring_memory_budget_free(state->out);
+        spring_memory_budget_free(state->in);
         state->size = 0;
         gz_error(state, Z_MEM_ERROR, "out of memory");
         return -1;
@@ -3143,14 +3145,14 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
 
     if (state->size) {
       inflateEnd(&state->strm);
-      free(state->out);
-      free(state->in);
+      spring_memory_budget_free(state->out);
+      spring_memory_budget_free(state->in);
     }
     err = state->err == Z_BUF_ERROR ? Z_BUF_ERROR : Z_OK;
     gz_error(state, Z_OK, 0);
-    free(state->path);
+    spring_memory_budget_free(state->path);
     ret = close(state->fd);
-    free(state);
+    spring_memory_budget_free(state);
     return ret ? Z_ERRNO : err;
   }
 

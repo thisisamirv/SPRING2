@@ -7,6 +7,7 @@
 #include "../../src/common/interrupt_watchdog.h"
 #include "../../src/common/io_utils.h"
 #include "../../src/common/json_writer.h"
+#include "../../src/common/memory_budget.h"
 #include "../../src/common/text_format.h"
 #include "../../src/common/thread_pool.h"
 #include "../../vendor/scripts/bits.hpp"
@@ -35,6 +36,7 @@
 #include <latch>
 #include <libdeflate.h>
 #include <limits>
+#include <new>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -212,6 +214,45 @@ TEST_CASE("zlib CRC handles null and unaligned buffers") {
     CHECK(crc32(kCrcSeed, unaligned.data(), length) ==
           libdeflate_crc32(kCrcSeed, unaligned.data(), length));
   }
+}
+
+TEST_CASE("strict memory budget accounts C and C++ heap allocations") {
+  const uint64_t baseline = spring::memory_budget_used_bytes();
+  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
+  {
+    const spring::ScopedMemoryBudget budget(baseline + 512, 0);
+    auto *allocation =
+        static_cast<unsigned char *>(spring_memory_budget_calloc(8, 1));
+    REQUIRE(allocation != nullptr);
+    CHECK(std::all_of(allocation, allocation + 8,
+                      [](const unsigned char byte) { return byte == 0; }));
+    allocation[0] = 0x5a;
+
+    auto *resized = static_cast<unsigned char *>(
+        spring_memory_budget_realloc(allocation, 32));
+    REQUIRE(resized != nullptr);
+    CHECK(resized[0] == 0x5a);
+    spring_memory_budget_free(resized);
+
+    CHECK(spring_memory_budget_malloc(1024) == nullptr);
+    const auto allocate_large = [] {
+      void *const large = ::operator new(1024);
+      ::operator delete(large);
+    };
+    CHECK_THROWS_AS(allocate_large(), std::bad_alloc);
+
+    CHECK(libdeflate_alloc_compressor(6) == nullptr);
+    z_stream stream{};
+    CHECK(inflateInit2_(&stream, MAX_WBITS, ZLIB_VERSION,
+                        static_cast<int>(sizeof(z_stream))) == Z_MEM_ERROR);
+    std::array<unsigned char, 256> bwt_data{};
+    std::array<unsigned char, 512> bwt_output{};
+    CHECK(bsc_compress(bwt_data.data(), bwt_output.data(),
+                       static_cast<int>(bwt_data.size()), 0,
+                       0) == LIBBSC_NOT_ENOUGH_MEMORY);
+  }
+  CHECK(spring::memory_budget_used_bytes() == baseline);
+  CHECK(spring::estimate_thread_stack_reservation_bytes(1) > 0);
 }
 
 TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {

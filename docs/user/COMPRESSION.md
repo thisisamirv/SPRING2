@@ -101,14 +101,35 @@ The default thread count is `min(max(1, hw_threads - 1), 16)` (explicit `--threa
 
 ### Memory Budget
 
-Use `--memory` to set an approximate memory budget in GB (default: detected
+Use `--memory` to set a strict tracked-heap budget in GB (default: detected
 available RAM):
 
 ```bash
 spring2 -c --R1 reads.fastq --R2 reads_2.fastq -o reads.sp --memory 8
 ```
 
-That budget drives adaptive memory vs disk routing, thread capping on tight hosts, and the read-reordering chunk size. The chunk cap defaults to 50 M reads (~2 GB bitset working set) and may rise with larger budgets (up to 250 M) using half the budget at 40 bytes/read — so a high-RAM run of ~145 M reads can stay in one reorder neighborhood. The cap is never lowered below 50 M automatically. `SPRING2_REORDER_CHUNK_SIZE` remains a testing override.
+The budget accounts for C++ heap allocations and bundled C-library allocations,
+including tracking headers and alignment padding. It also reserves estimated
+main, watchdog, and worker-thread stack space. Worker threads are reduced when
+needed to fit the stack reservation. Automatic routing may spill stages to
+disk; if a runtime allocation still cannot fit, it is rejected and compression
+fails rather than exceeding the tracked budget. OS/runtime allocations,
+memory-mapped pages, and memory used by unrelated processes are outside this
+tracked-heap budget.
+
+An explicit positive value is a ceiling on tracked live heap plus the reserved
+stack allowance; allocations already live when compression starts count toward
+it. `--memory 0` uses detected available memory as additional headroom above
+those existing allocations and fails if available memory cannot be detected.
+Nested parallel work reuses its current worker instead of creating additional
+worker stacks.
+
+The budget also drives adaptive memory vs disk routing, thread capping on tight
+hosts, and the read-reordering chunk size. The chunk cap defaults to 50 M reads
+(~2 GB bitset working set) and may rise with larger budgets (up to 250 M) using
+half the budget at 40 bytes/read — so a high-RAM run of ~145 M reads can stay in
+one reorder neighborhood. The cap is never lowered below 50 M automatically.
+`SPRING2_REORDER_CHUNK_SIZE` remains a testing override.
 
 Set `--memory 0` to use the detected budget for these decisions. On Linux this
 is capped by the tightest detected cgroup v1/v2 limit and, when present, the
@@ -136,7 +157,9 @@ With the `auto` route and `--memory 0`, available memory is checked again
 before each stage. The stage estimate includes its inputs, so comparing it with
 fresh remaining headroom can conservatively count retained inputs twice.
 An explicit `--memory` remains authoritative; SPRING2 warns if it exceeds a
-detected enforced limit, but does not reduce the requested value.
+detected enforced limit, but does not reduce the requested value. The tracked
+allocation limit remains enforced even if the host or scheduler memory estimate
+is inaccurate.
 
 ### Adaptive Memory and Disk Routing
 
@@ -163,7 +186,8 @@ estimate, SPRING2 recalculates the stage's memory requirement and switches that
 stage from memory to disk when the revised requirement does not fit. A stage
 already assigned to disk is not moved back to memory. The route log reports
 the initial per-stage input and memory estimates, and runtime downgrades are
-logged when they occur. These are planning estimates, not hard memory limits.
+logged when they occur. These estimates select routes; actual heap allocations
+are separately admitted by the strict tracked-heap budget.
 The estimator predicts archive output size from compressed gzip input sizes
 and plain input sizes, with a metadata allowance. This estimate was calibrated
 against local assay fixtures and a public DNA benchmark; different data can

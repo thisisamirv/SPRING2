@@ -11,7 +11,6 @@
 #include <functional>
 #include <future>
 #include <mutex>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -176,20 +175,12 @@ void parallel_for(int64_t begin, int64_t end, int num_threads, Fn &&fn,
     }
   };
 
-  // Nested parallel_for on a pool worker must not wait on the same pool.
+  // Nested parallel_for runs on the current worker to keep the thread count
+  // and stack footprint bounded by the outer pool.
   if (ThreadPool::on_worker_thread()) {
-    std::vector<std::jthread> workers;
-    workers.reserve(static_cast<size_t>(threads - 1));
-    for (int shard = 1; shard < threads; ++shard) {
-      workers.emplace_back([&, shard] {
-        // These threads count as workers too, so a deeper parallel_for also
-        // spawns threads instead of queueing on a pool they may be blocking.
-        const ScopedWorkerThreadMark worker_mark;
-        run_shard(shard);
-      });
+    for (int shard = 0; shard < threads; ++shard) {
+      run_shard(shard);
     }
-    run_shard(0);
-    workers.clear();
   } else {
     ThreadPool &pool = ThreadPool::shared();
     std::vector<std::future<void>> futures;

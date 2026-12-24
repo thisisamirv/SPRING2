@@ -2,7 +2,11 @@ cmake_minimum_required(VERSION 3.15)
 project(spring_cloudflare_zlib C)
 # Pruned for SPRING2: gzip input, inflate, uncompress, and checksums.
 add_library(spring_cloudflare_zlib STATIC scripts/zlib.c)
-target_include_directories(spring_cloudflare_zlib PUBLIC scripts)
+target_include_directories(
+    spring_cloudflare_zlib
+    PUBLIC scripts
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/common
+)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(
         spring_cloudflare_zlib
@@ -65,7 +69,7 @@ set_target_properties(
 # The gzip trailer CRC uses libdeflate_crc32 (libdeflate is added first).
 target_link_libraries(
     spring_cloudflare_zlib
-    PRIVATE libdeflate::libdeflate_static
+    PRIVATE libdeflate::libdeflate_static spring_memory_budget
 )
 
 # MSVC ARM64 defines __aarch64__ (since VS 2019), which activates ARM64-specific

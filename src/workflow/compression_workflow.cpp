@@ -16,6 +16,7 @@
 #include "grouped_lane_order.h"
 #include "input_preparation.h"
 #include "io_utils.h"
+#include "memory_budget.h"
 #include "memory_manager.h"
 #include "paired_end_mate_ordering.h"
 #include "params.h"
@@ -393,7 +394,8 @@ auto recheck_stage_if_needed(compression_storage_plan &plan,
   }
   if (plan.refresh_detected_memory) {
     const auto detection = detect_memory_report();
-    plan.available_memory_bytes = detection.available_bytes;
+    plan.available_memory_bytes =
+        std::min(detection.available_bytes, memory_budget_available_bytes());
     for (const auto &warning : detection.warnings) {
       if (std::ranges::find(plan.memory_detection_warnings, warning) ==
           plan.memory_detection_warnings.end()) {
@@ -2388,8 +2390,54 @@ void compress(const CompressOptions &options) {
     throw std::runtime_error(
         "Compression level must be between 1 and 9 (inclusive).");
   }
-  // Cap 2-arg parallel_for sites (dictionary, stream helpers) to CLI -t.
-  const ScopedParallelThreadBudget parallel_budget(options.num_threads);
+  const uint64_t requested_budget_bytes =
+      resolve_compression_memory_budget_bytes(options.memory_cap_gb);
+  const uint64_t current_heap_bytes = memory_budget_used_bytes();
+  const bool has_explicit_budget = options.memory_cap_gb > 0.0;
+  if (!has_explicit_budget && requested_budget_bytes == 0) {
+    throw std::runtime_error(
+        "Cannot enforce --memory 0 because available memory could not be "
+        "detected.");
+  }
+  const uint64_t total_budget_bytes =
+      has_explicit_budget
+          ? requested_budget_bytes
+          : (requested_budget_bytes >
+                     std::numeric_limits<uint64_t>::max() - current_heap_bytes
+                 ? std::numeric_limits<uint64_t>::max()
+                 : current_heap_bytes + requested_budget_bytes);
+  const uint64_t available_before_stacks =
+      total_budget_bytes > current_heap_bytes
+          ? total_budget_bytes - current_heap_bytes
+          : 0;
+  const int worker_limit =
+      std::min(options.num_threads, default_parallel_thread_count());
+  int effective_worker_count = worker_limit;
+  while (effective_worker_count > 0 &&
+         estimate_thread_stack_reservation_bytes(static_cast<std::size_t>(
+             effective_worker_count + 1)) > available_before_stacks) {
+    --effective_worker_count;
+  }
+  if (effective_worker_count == 0) {
+    throw std::runtime_error(
+        "The strict memory budget cannot cover the main, watchdog, and "
+        "minimum worker thread stacks.");
+  }
+  const uint64_t reserved_stack_bytes = estimate_thread_stack_reservation_bytes(
+      static_cast<std::size_t>(effective_worker_count + 1));
+  ScopedMemoryBudget memory_budget(total_budget_bytes, reserved_stack_bytes);
+  CompressOptions runtime_options = options;
+  runtime_options.num_threads =
+      std::min(options.num_threads, effective_worker_count);
+  if (runtime_options.num_threads != options.num_threads) {
+    Logger::log_warning("Strict memory budget reduced compression threads "
+                        "from " +
+                        std::to_string(options.num_threads) + " to " +
+                        std::to_string(runtime_options.num_threads) +
+                        " to reserve thread-stack memory.");
+  }
+  // Cap parallel_for sites to the effective thread budget.
+  const ScopedParallelThreadBudget parallel_budget(runtime_options.num_threads);
   const bool has_r3 = !options.r3_path.empty();
   const bool has_i1 = !options.i1_path.empty();
   const bool has_i2 = !options.i2_path.empty();
@@ -2447,7 +2495,7 @@ void compress(const CompressOptions &options) {
   SPRING_LOG_INFO("Starting compression...");
   SPRING_LOG_DEBUG(
       "Compression request: num_threads=" +
-      std::to_string(options.num_threads) +
+      std::to_string(runtime_options.num_threads) +
       ", level=" + std::to_string(options.compression_level) +
       ", strip_order=" + std::string(options.strip_order ? "true" : "false") +
       ", strip_quality=" +
@@ -2527,12 +2575,12 @@ void compress(const CompressOptions &options) {
   }
 
   if (grouped_bundle) {
-    compress_grouped_bundle(options, storage_plan, progress, has_r3, has_i1,
-                            has_i2);
+    compress_grouped_bundle(runtime_options, storage_plan, progress, has_r3,
+                            has_i1, has_i2);
     return;
   }
 
-  compress_standard_with_storage_plan(options, storage_plan);
+  compress_standard_with_storage_plan(runtime_options, storage_plan);
 }
 
 } // namespace spring

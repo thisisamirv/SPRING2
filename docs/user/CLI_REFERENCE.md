@@ -30,7 +30,7 @@ spring2 --preview -i <archive.sp> [--audit] [--json]
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s)
 - `-t`, `--threads <arg>`: number of worker threads (`1..512`; default `min(max(1, hw_threads - 1), 16)`)
-- `-m`, `--memory <arg>`: approximate memory budget in GB; also caps threads at about 1 GB per worker. `0` uses detected available RAM for routing and skips that thread cap
+- `-m`, `--memory <arg>`: strict tracked-heap budget in GB; also caps threads at about 1 GB per worker. `0` uses detected available RAM; threads may be reduced to reserve stack space. OS/runtime memory is outside this budget
 - `-v`, `--verbose [info|debug]`: logging level
 
 ## Compression Options
