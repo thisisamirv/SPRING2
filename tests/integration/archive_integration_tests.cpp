@@ -606,7 +606,8 @@ void check_recovered_lanes(const std::array<std::string, 2> &paths,
     const std::string log = dir + "/recovery.log";
     std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
     for (const auto &output : outputs) {
-      cmd += " " + q(output);
+      cmd.push_back(' ');
+      cmd += q(output);
     }
     REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
     CHECK(read_file_binary(log).find("Grouped lane alignment restored") !=
@@ -693,7 +694,8 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     };
     std::string cmd = spring_exe() + " -d -i " + q(grouped) + " -o";
     for (const auto &output : outputs) {
-      cmd += " " + q(output);
+      cmd.push_back(' ');
+      cmd += q(output);
     }
     REQUIRE(system_status(cmd + " -t 1 > " + q(log) + " 2>&1") == 0);
     CHECK(read_file_binary(log).find(reason) != std::string::npos);

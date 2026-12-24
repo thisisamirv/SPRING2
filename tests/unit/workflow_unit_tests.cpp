@@ -40,7 +40,9 @@
 
 #include <handleapi.h>
 #include <jobapi.h>
+#ifdef _MSC_VER
 #include <jobapi2.h>
+#endif
 #include <libloaderapi.h>
 #include <minwindef.h>
 #include <processthreadsapi.h>
@@ -475,21 +477,33 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
       "  exit 1\n"
       "fi\n");
 
-  const uint64_t baseline_memory = spring::detect_available_memory_bytes();
   const environment_override path("PATH", root.string().c_str());
   const environment_override job_id("JOB_ID", "456");
   const environment_override sge_root("SGE_ROOT", "/opt/sge");
   const environment_override nodes("NHOSTS", "1");
   const environment_override slots("NSLOTS", "1");
-  CHECK(spring::detect_available_memory_bytes() == 0);
+  const auto check_scheduler_limit = [](const uint64_t expected_limit) {
+    const auto report = spring::detect_memory_report();
+    const auto source =
+        std::ranges::find_if(report.sources, [](const auto &item) {
+          return item.name == "scheduler allocation";
+        });
+    REQUIRE(source != report.sources.end());
+    CHECK(source->limit_bytes == expected_limit);
+    // Shared cgroup usage can exhaust the budget even for a large hard limit.
+    CHECK(source->available_bytes <= expected_limit - expected_limit / 10);
+    CHECK(report.available_bytes <= source->available_bytes);
+    return source->available_bytes;
+  };
+  CHECK(check_scheduler_limit(1024) == 0);
   {
     const environment_override output_case("SGE_TEST_OUTPUT", "soft");
-    CHECK(spring::detect_available_memory_bytes() > 0);
+    check_scheduler_limit(2ULL << 30U);
   }
-  if (baseline_memory > (64ULL << 20U)) {
+  {
     const environment_override output_case("SGE_TEST_OUTPUT", "rss");
     const environment_override more_slots("NSLOTS", "4");
-    CHECK(spring::detect_available_memory_bytes() <= (64ULL << 20U));
+    check_scheduler_limit(64ULL << 20U);
   }
   {
     std::array<char, 256> hostname{};
@@ -516,15 +530,28 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
 }
 
 TEST_CASE("Linux address space limits constrain detected memory") {
+  const scheduler_environment_clear clear_scheduler_environment;
+  uint64_t virtual_pages = 0;
+  {
+    std::ifstream statm("/proc/self/statm");
+    REQUIRE(static_cast<bool>(statm >> virtual_pages));
+  }
+  const long page_size = sysconf(_SC_PAGESIZE);
+  REQUIRE(page_size > 0);
+  constexpr uint64_t headroom = 256ULL << 20U;
+  const uint64_t virtual_bytes =
+      virtual_pages * static_cast<uint64_t>(page_size);
+  REQUIRE(virtual_bytes <= static_cast<uint64_t>(RLIM_INFINITY) - headroom - 1);
+  // Sanitizers reserve large virtual mappings; never cap below existing usage.
+  const auto target_limit = static_cast<rlim_t>(virtual_bytes + headroom);
+  struct rlimit limit{};
+  REQUIRE(getrlimit(RLIMIT_AS, &limit) == 0);
+  REQUIRE((limit.rlim_max == RLIM_INFINITY || limit.rlim_max >= target_limit));
+
   const pid_t child = fork();
   REQUIRE(child >= 0);
   if (child == 0) {
-    struct rlimit limit{};
-    if (getrlimit(RLIMIT_AS, &limit) != 0 ||
-        (limit.rlim_max != RLIM_INFINITY && limit.rlim_max < (256ULL << 20U))) {
-      _exit(2);
-    }
-    limit.rlim_cur = 256ULL << 20U;
+    limit.rlim_cur = target_limit;
     if (setrlimit(RLIMIT_AS, &limit) != 0) {
       _exit(3);
     }
@@ -534,7 +561,9 @@ TEST_CASE("Linux address space limits constrain detected memory") {
           return item.name == "RLIMIT_AS";
         });
     _exit(source != report.sources.end() &&
-                  source->limit_bytes == (256ULL << 20U) &&
+                  source->limit_bytes == target_limit && source->enforced &&
+                  source->available_bytes > 0 &&
+                  source->available_bytes <= headroom &&
                   report.available_bytes <= source->available_bytes
               ? 0
               : 4);

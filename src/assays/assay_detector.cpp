@@ -1176,20 +1176,21 @@ auto AssayDetector::analyze_startup_sample(
     }
   }
 
-  const auto best = std::ranges::max_element(votes);
-  if (*best == 0) {
+  const auto best = *std::ranges::max_element(votes);
+  if (best == 0) {
     return result;
   }
   const std::string vote_summary =
       "25,000-fragment window votes: bisulfite=" + std::to_string(votes.at(0)) +
       ", atac=" + std::to_string(votes.at(1)) +
       ", rna=" + std::to_string(votes.at(2));
-  if (std::ranges::count(votes, *best) != 1) {
+  if (std::ranges::count(votes, best) != 1) {
     result.assay_result.confidence =
         "low (conflicting " + vote_summary + "; default)";
     return result;
   }
-  const auto winner = static_cast<std::size_t>(best - votes.begin());
+  const auto winner =
+      static_cast<std::size_t>(std::ranges::find(votes, best) - votes.begin());
   const bool single_cell =
       detect_single_cell_layout(stats, explicit_sc).is_single_cell;
   result.assay_result.assay =

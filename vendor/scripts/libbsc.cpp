@@ -76,6 +76,12 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #else
 #include <cerrno>
 #include <fcntl.h>
+#include <stdio.h>
+#ifdef __APPLE__
+#include <sys/fcntl.h>
+#endif
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #endif
 
@@ -97,13 +103,19 @@ auto open_binary_input_cloexec(const char *path) -> FILE * {
   }
   return stream;
 #else
-  int descriptor;
-  do {
+  int descriptor = -1;
+  for (;;) {
+    // POSIX open is variadic even when no creation mode is needed.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,misc-include-cleaner)
     descriptor = open(path, O_RDONLY | O_CLOEXEC);
-  } while (descriptor == -1 && errno == EINTR);
+    if (descriptor != -1 || errno != EINTR) {
+      break;
+    }
+  }
   if (descriptor == -1) {
     return nullptr;
   }
+  // NOLINTNEXTLINE(misc-include-cleaner): Declared by POSIX <stdio.h>.
   FILE *stream = fdopen(descriptor, "rb");
   if (stream == nullptr) {
     close(descriptor);
@@ -129,13 +141,24 @@ auto open_binary_output_cloexec(const char *path) -> FILE * {
   }
   return stream;
 #else
-  int descriptor;
-  do {
-    descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
-  } while (descriptor == -1 && errno == EINTR);
+  // The creation mode is filtered by the process umask.
+  constexpr mode_t mode =
+      S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+  // NOLINTNEXTLINE(misc-include-cleaner): Flags are declared by POSIX <fcntl.h>.
+  constexpr int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
+  int descriptor = -1;
+  for (;;) {
+    // POSIX open requires a variadic argument for the creation mode.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,misc-include-cleaner)
+    descriptor = open(path, flags, mode);
+    if (descriptor != -1 || errno != EINTR) {
+      break;
+    }
+  }
   if (descriptor == -1) {
     return nullptr;
   }
+  // NOLINTNEXTLINE(misc-include-cleaner): Declared by POSIX <stdio.h>.
   FILE *stream = fdopen(descriptor, "wb");
   if (stream == nullptr) {
     close(descriptor);
@@ -5042,11 +5065,6 @@ auto bsc_qlfc_static_decode_block(const unsigned char *input, int inputSize,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-auto static_model() -> QlfcStatisticalModel1 & {
-  static QlfcStatisticalModel1 model;
-  return model;
-}
-
 void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
   const auto pattern = std::as_bytes(std::span<const std::int16_t>(&value, 1));
   for (std::size_t offset = 0; offset + pattern.size() <= destination.size();
@@ -5056,11 +5074,23 @@ void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
   }
 }
 
-auto bsc_qlfc_init_static_model() -> int {
-  auto &model = static_model();
-  fill_short_pattern(std::as_writable_bytes(std::span(&model.Rank, 1)), 2048);
-  fill_short_pattern(std::as_writable_bytes(std::span(&model.Run, 1)), 2048);
+auto static_model() -> const QlfcStatisticalModel1 & {
+  struct InitializedModel {
+    QlfcStatisticalModel1 value{};
 
+    InitializedModel() {
+      fill_short_pattern(std::as_writable_bytes(std::span(&value.Rank, 1)),
+                         2048);
+      fill_short_pattern(std::as_writable_bytes(std::span(&value.Run, 1)),
+                         2048);
+    }
+  };
+  static const InitializedModel model;
+  return model.value;
+}
+
+auto bsc_qlfc_init_static_model() -> int {
+  static_cast<void>(static_model());
   return LIBBSC_NO_ERROR;
 }
 

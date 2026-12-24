@@ -409,6 +409,18 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
       return "read IDs are missing from a grouped lane";
     }
     if (work.temporary) {
+      ref_input.clear();
+      ref_input.close();
+      if (ref_input.fail()) {
+        throw std::runtime_error(
+            "Failed to close grouped recovery reference partition.");
+      }
+      lane_input.clear();
+      lane_input.close();
+      if (lane_input.fail()) {
+        throw std::runtime_error(
+            "Failed to close grouped recovery lane partition.");
+      }
       fs::remove(work.reference_path);
       fs::remove(work.lane_path);
     }

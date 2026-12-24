@@ -324,6 +324,37 @@ TEST_CASE("zlib gzip input handles plain files") {
   std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("zlib gzip input handles a large member") {
+  const auto dir = make_test_directory("gzip-large-input");
+  std::filesystem::create_directories(dir);
+  const auto path = dir / "input";
+  std::string input(2U * 1024U * 1024U, '\0');
+  for (std::size_t i = 0; i < input.size(); ++i) {
+    input[i] = static_cast<char>((i * 131U + i / 127U) & 0xffU);
+  }
+  const std::string compressed = gzip_compress_string(input, 6);
+  {
+    std::ofstream out(path, std::ios::binary);
+    REQUIRE(out.write(compressed.data(),
+                      static_cast<std::streamsize>(compressed.size())));
+  }
+  gzFile file = gzopen(path.string().c_str(), "rb");
+  REQUIRE(file != nullptr);
+  std::string decoded;
+  decoded.reserve(input.size());
+  std::array<char, 4096> buffer{};
+  int count = 0;
+  while ((count = gzread(file, buffer.data(),
+                         static_cast<unsigned>(buffer.size()))) > 0) {
+    decoded.append(buffer.data(), static_cast<std::size_t>(count));
+  }
+  CHECK(count == 0);
+  CHECK(decoded == input);
+  CHECK(gzoffset(file) == static_cast<z_off_t>(compressed.size()));
+  CHECK(gzclose(file) == Z_OK);
+  std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("zlib gzip input reports an invalid checksum") {
   const auto dir = make_test_directory("gzip-crc");
   std::filesystem::create_directories(dir);

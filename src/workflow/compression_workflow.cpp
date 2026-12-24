@@ -858,7 +858,8 @@ void configure_disk_backed_mphf(compression_params &cp,
 
 template <typename StageMembers, typename StageFromDir,
           typename EnsureWorkspace, typename DiskCheck>
-struct short_read_encode_state {
+struct
+    short_read_encode_state { // NOLINT(cppcoreguidelines-pro-type-member-init)
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;
   std::reference_wrapper<std::unordered_map<std::string, std::string>>

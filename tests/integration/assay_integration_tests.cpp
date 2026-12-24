@@ -373,7 +373,8 @@ TEST_CASE("Grouped sc-RNA compression keeps lanes aligned without order") {
                (route == "memory" ? " --audit" : ""));
     std::string cmd = spring_exe() + " -d -i " + q(archive) + " -o";
     for (const auto &output : outputs) {
-      cmd += " " + q(output);
+      cmd.push_back(' ');
+      cmd += q(output);
     }
     run_spring(cmd + " -t 2");
     std::array<std::ifstream, 4> streams;

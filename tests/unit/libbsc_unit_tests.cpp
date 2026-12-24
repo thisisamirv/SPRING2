@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <barrier>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -161,6 +163,48 @@ void write_string_array_archive(
 
 } // namespace
 
+TEST_CASE("libbsc initialization is safe during concurrent decoding") {
+  constexpr std::size_t kThreadCount = 4;
+  constexpr int kIterations = 8;
+  constexpr std::size_t kInputSize = 20000;
+  constexpr std::size_t kPeriod = 199;
+  std::vector<unsigned char> input(kInputSize, 'A');
+  for (std::size_t i = 0; i < input.size(); i += kPeriod) {
+    input.at(i) = 'C';
+  }
+  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+  std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
+  const int compressed_size = bsc_compress(
+      input.data(), compressed.data(), static_cast<int>(input.size()), 0, 0);
+  REQUIRE(compressed_size > LIBBSC_HEADER_SIZE);
+  uint32_t mode = 0;
+  std::memcpy(&mode, std::span(compressed).subspan(8).data(), sizeof(mode));
+  REQUIRE(mode != 0);
+
+  std::barrier start(static_cast<std::ptrdiff_t>(kThreadCount));
+  std::array<bool, kThreadCount> succeeded{};
+  std::array<std::thread, kThreadCount> threads;
+  for (std::size_t i = 0; i < threads.size(); ++i) {
+    threads.at(i) = std::thread([&, i] {
+      std::vector<unsigned char> output(input.size());
+      start.arrive_and_wait();
+      bool ok = true;
+      for (int iteration = 0; iteration < kIterations; ++iteration) {
+        ok = bsc_init() == LIBBSC_NO_ERROR && ok;
+        ok = bsc_decompress(compressed.data(), compressed_size, output.data(),
+                            static_cast<int>(output.size())) ==
+                 LIBBSC_NO_ERROR &&
+             ok && output == input;
+      }
+      succeeded.at(i) = ok;
+    });
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  CHECK(std::ranges::all_of(succeeded, [](bool value) { return value; }));
+}
+
 TEST_CASE("libbsc rejects malformed stored and compressed blocks") {
   REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
   std::vector<std::vector<unsigned char>> blocks;
@@ -226,6 +270,27 @@ TEST_CASE("libbsc bounds legacy LZP output and block tables") {
         std::span(output).subspan(kSize),
         [](unsigned char value) { return value == kGuard; }));
   }
+}
+
+TEST_CASE("libbsc default BWT in-memory round trip") {
+  REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
+
+  constexpr std::size_t kInputSize = 100000;
+  constexpr std::size_t kPeriod = 199;
+  std::vector<unsigned char> input(kInputSize, 'A');
+  for (std::size_t i = 0; i < input.size(); i += kPeriod) {
+    input[i] = 'C';
+  }
+
+  std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
+  const int compressed_size = bsc_compress(
+      input.data(), compressed.data(), static_cast<int>(input.size()), 0, 0);
+  REQUIRE(compressed_size > LIBBSC_HEADER_SIZE);
+
+  std::vector<unsigned char> output(input.size());
+  REQUIRE(bsc_decompress(compressed.data(), compressed_size, output.data(),
+                         static_cast<int>(output.size())) == LIBBSC_NO_ERROR);
+  CHECK(output == input);
 }
 
 TEST_CASE("libbsc legacy LZP round trip") {

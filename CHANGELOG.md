@@ -8,7 +8,7 @@
 
 SPRING2 v1.5.0 improves performance and reliability, adds integration features, and simplifies the build:
 
-- Compression took up to ~70% less time than v1.4.0 in benchmarks. Compression was up to ~55% faster and decompression ~60% faster than legacy SPRING; results vary by input, hardware, and configuration.
+- Compression takes up to ~70% less time than v1.4.0 in benchmarks. Compression is up to ~55% faster and decompression ~60% faster than legacy SPRING; results vary by input, hardware, and configuration.
 - Archives were up to ~35% smaller than v1.4.0 on 151 bp paired-end Illumina data, and builds were ~37% faster than v1.4.0.
 - Added an optional read-side C API and JSON output for archive preview and audit.
 - Preserved FASTA wrapping and blank lines when keeping read order.
