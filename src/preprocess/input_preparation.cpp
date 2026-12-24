@@ -9,6 +9,7 @@
 #include "assay_sc_rna.h"
 #include "bounded_access.h"
 #include "core_utils.h"
+#include "disk_manager.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "memory_budget.h"
@@ -78,11 +79,7 @@ void append_preprocess_file(const std::filesystem::path &path,
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              path.string() + "'.");
   }
-  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  if (!output) {
-    throw std::runtime_error("Failed to write preprocessing artifact '" +
-                             path.string() + "'.");
-  }
+  write_disk_bytes(output, path, bytes);
 }
 
 void write_preprocess_file(const std::filesystem::path &path,
@@ -99,11 +96,7 @@ void write_preprocess_file(const std::filesystem::path &path,
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              path.string() + "'.");
   }
-  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  if (!output) {
-    throw std::runtime_error("Failed to write preprocessing artifact '" +
-                             path.string() + "'.");
-  }
+  write_disk_bytes(output, path, bytes);
 }
 
 auto read_preprocess_file(const std::filesystem::path &path) -> std::string {
@@ -138,16 +131,14 @@ void append_preprocess_file(const std::filesystem::path &path,
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              path.string() + "'.");
   }
-  output.write(spring::byte_ptr(values.data()),
-               static_cast<std::streamsize>(values.size() * sizeof(uint32_t)));
-  if (!output) {
-    throw std::runtime_error("Failed to write preprocessing artifact '" +
-                             path.string() + "'.");
-  }
+  const std::string_view bytes(spring::byte_ptr(values.data()),
+                               values.size() * sizeof(uint32_t));
+  write_disk_bytes(output, path, bytes);
 }
 
-void append_preprocess_file_contents(const std::filesystem::path &source,
-                                     std::ofstream &destination) {
+void append_preprocess_file_contents(
+    const std::filesystem::path &source,
+    const std::filesystem::path &destination_path, std::ofstream &destination) {
   std::ifstream input(source, spring::binary_open_mode());
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open preprocessing artifact '" +
@@ -158,11 +149,8 @@ void append_preprocess_file_contents(const std::filesystem::path &source,
     input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
     const std::streamsize count = input.gcount();
     if (count > 0) {
-      destination.write(buffer.data(), count);
-      if (!destination) {
-        throw std::runtime_error(
-            "Failed to write merged preprocessing artifact.");
-      }
+      write_disk_bytes(destination, destination_path,
+                       {buffer.data(), static_cast<std::size_t>(count)});
     }
   }
   if (input.bad()) {
@@ -188,12 +176,13 @@ void copy_preprocess_file_to_archive_member(
     throw std::runtime_error("Failed to create preprocessing archive member '" +
                              destination.string() + "'.");
   }
-  append_preprocess_file_contents(source, output);
+  append_preprocess_file_contents(source, destination, output);
 }
 
-void append_adjusted_preprocess_order(const std::filesystem::path &source,
-                                      std::ofstream &destination,
-                                      const uint32_t offset) {
+void append_adjusted_preprocess_order(
+    const std::filesystem::path &source,
+    const std::filesystem::path &destination_path, std::ofstream &destination,
+    const uint32_t offset) {
   std::ifstream input(source, spring::binary_open_mode());
   if (!input.is_open()) {
     throw std::runtime_error("Failed to open preprocessing artifact '" +
@@ -206,11 +195,8 @@ void append_adjusted_preprocess_order(const std::filesystem::path &source,
           "N-read order overflow while merging paired-end mates.");
     }
     value += offset;
-    destination.write(spring::byte_ptr(&value), sizeof(value));
-    if (!destination) {
-      throw std::runtime_error(
-          "Failed to write merged preprocessing order artifact.");
-    }
+    write_disk_bytes(destination, destination_path,
+                     {spring::byte_ptr(&value), sizeof(value)});
   }
   if (input.bad() || input.gcount() != 0) {
     throw std::runtime_error("Truncated N-read order preprocessing artifact.");
@@ -2383,10 +2369,10 @@ auto finish_prepared_input(const prep_state &state) -> void {
                                  n_read_output.string() + "'.");
       }
       append_preprocess_file_contents(*state.disk_artifact_dir / "n_read_1.bin",
-                                      output);
+                                      n_read_output, output);
       if (cp.encoding.paired_end) {
         append_preprocess_file_contents(
-            *state.disk_artifact_dir / "n_read_2.bin", output);
+            *state.disk_artifact_dir / "n_read_2.bin", n_read_output, output);
       }
     }
     {
@@ -2396,10 +2382,10 @@ auto finish_prepared_input(const prep_state &state) -> void {
                                  n_order_output.string() + "'.");
       }
       append_preprocess_file_contents(
-          *state.disk_artifact_dir / "n_order_1.bin", output);
+          *state.disk_artifact_dir / "n_order_1.bin", n_order_output, output);
       if (cp.encoding.paired_end) {
         append_adjusted_preprocess_order(
-            *state.disk_artifact_dir / "n_order_2.bin", output,
+            *state.disk_artifact_dir / "n_order_2.bin", n_order_output, output,
             static_cast<uint32_t>(num_reads.at(0)));
       }
     }

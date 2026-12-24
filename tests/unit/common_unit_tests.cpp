@@ -963,7 +963,11 @@ TEST_CASE("sequence lengths reject values beyond uint32 range") {
 TEST_CASE("pthash temporary file writes and closes report failure") {
   std::ostringstream failed;
   failed.setstate(std::ios::badbit);
-  CHECK_THROWS_AS(pthash::util::write_temporary_file(failed, "x", 1),
+  CHECK_THROWS_AS(pthash::util::write_temporary_file(
+                      failed,
+                      std::filesystem::temp_directory_path() /
+                          "spring-pthash-write-failure",
+                      "x", 1),
                   std::runtime_error);
   std::ofstream unopened;
   CHECK_THROWS_AS(pthash::util::close_temporary_file(unopened),

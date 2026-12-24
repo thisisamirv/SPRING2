@@ -6,6 +6,7 @@
 
 #include "bitset_dictionary.h"
 #include "bounded_access.h"
+#include "disk_manager.h"
 #include "dna_utils.h"
 #include "encoder.h"
 #include "fs_utils.h"
@@ -87,6 +88,9 @@ struct unaligned_stream_outputs {
   std::reference_wrapper<std::ofstream> read_orders;
   std::reference_wrapper<std::ofstream> read_lengths;
   std::reference_wrapper<std::ofstream> sequences;
+  std::filesystem::path read_orders_path;
+  std::filesystem::path read_lengths_path;
+  std::filesystem::path sequences_path;
 };
 
 template <typename T>
@@ -128,23 +132,41 @@ inline auto read_file_value(std::istream &in, T &value) -> bool {
 }
 
 template <typename T>
-inline void write_file_values(std::ostream &out, std::span<const T> values) {
+inline void write_file_values(std::ostream &out,
+                              const std::filesystem::path &path,
+                              std::span<const T> values) {
   const auto bytes = std::as_bytes(values);
   // Streams accept char pointers; char aliasing of object representations is
   // valid.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  out.write(reinterpret_cast<const char *>(bytes.data()),
-            static_cast<std::streamsize>(bytes.size()));
+  write_disk_bytes(
+      out, path, {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
 }
 
 inline void merge_position_entries(std::istream &in, std::ostream &out,
+                                   const std::filesystem::path &output_path,
                                    uint64_t base) {
+  std::array<uint64_t, 8192> positions{};
+  std::size_t buffered = 0;
   uint64_t position = 0;
   while (read_file_value(in, position)) {
     position += base;
-    const auto bytes =
-        std::bit_cast<std::array<char, sizeof(position)>>(position);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    positions.at(buffered++) = position;
+    if (buffered == positions.size()) {
+      const auto bytes = std::as_bytes(std::span(positions));
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+      write_disk_bytes(
+          out, output_path,
+          {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+      buffered = 0;
+    }
+  }
+  if (buffered > 0) {
+    const auto bytes = std::as_bytes(std::span(positions).first(buffered));
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    write_disk_bytes(
+        out, output_path,
+        {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
   }
   if (in.bad() || !in.eof() || in.gcount() != 0) {
     throw std::runtime_error("encoder_main: failed reading position entries");
@@ -278,16 +300,17 @@ auto write_unaligned_range_streaming(
     const std::string seq = bitsettostring<bitset_size>(
         spring::at(reads_view, read_index),
         spring::at(read_lengths_view, read_index), encoder_bits);
-    write_file_values(readorder_out,
+    write_file_values(readorder_out, outputs.read_orders_path,
                       std::span<const uint32_t>(
                           &spring::at(read_orders_view, read_index), 1));
-    write_file_values(readlen_out,
+    write_file_values(readlen_out, outputs.read_lengths_path,
                       std::span<const uint16_t>(
                           &spring::at(read_lengths_view, read_index), 1));
     const auto seq_size = static_cast<uint32_t>(seq.size());
-    write_file_values(unaligned_out, std::span<const uint32_t>(&seq_size, 1));
+    write_file_values(unaligned_out, outputs.sequences_path,
+                      std::span<const uint32_t>(&seq_size, 1));
     if (!seq.empty()) {
-      unaligned_out.write(seq.data(), static_cast<std::streamsize>(seq.size()));
+      write_disk_bytes(unaligned_out, outputs.sequences_path, seq);
     }
     unaligned_length += spring::at(read_lengths_view, read_index);
   }
@@ -303,36 +326,34 @@ inline auto flush_thread_metadata_to_disk(
     encoded_metadata_buffer &metadata, std::ofstream &pos_out,
     std::ofstream &noise_out, std::ofstream &noisepos_out,
     std::ofstream &orient_out, std::ofstream &readlen_out,
-    std::ofstream &readorder_out) -> bool {
+    std::ofstream &readorder_out,
+    const std::array<std::filesystem::path, 6> &output_paths) -> bool {
   if (!metadata.position_entries.empty()) {
-    write_file_values(pos_out,
+    write_file_values(pos_out, output_paths.at(0),
                       std::span<const uint64_t>(metadata.position_entries));
     metadata.position_entries.clear();
   }
   if (!metadata.noise_serialized.empty()) {
-    noise_out.write(
-        metadata.noise_serialized.data(),
-        static_cast<std::streamsize>(metadata.noise_serialized.size()));
+    write_disk_bytes(noise_out, output_paths.at(1), metadata.noise_serialized);
     metadata.noise_serialized.clear();
   }
   if (!metadata.noise_positions.empty()) {
-    write_file_values(noisepos_out,
+    write_file_values(noisepos_out, output_paths.at(2),
                       std::span<const uint16_t>(metadata.noise_positions));
     metadata.noise_positions.clear();
   }
   if (!metadata.orientation_entries.empty()) {
-    orient_out.write(
-        metadata.orientation_entries.data(),
-        static_cast<std::streamsize>(metadata.orientation_entries.size()));
+    write_disk_bytes(orient_out, output_paths.at(3),
+                     metadata.orientation_entries);
     metadata.orientation_entries.clear();
   }
   if (!metadata.read_length_entries.empty()) {
-    write_file_values(readlen_out,
+    write_file_values(readlen_out, output_paths.at(4),
                       std::span<const uint16_t>(metadata.read_length_entries));
     metadata.read_length_entries.clear();
   }
   if (!metadata.read_order_entries.empty()) {
-    write_file_values(readorder_out,
+    write_file_values(readorder_out, output_paths.at(5),
                       std::span<const uint32_t>(metadata.read_order_entries));
     metadata.read_order_entries.clear();
   }
@@ -538,10 +559,19 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
           std::ofstream flush_orient_out;
           std::ofstream flush_readlen_out;
           std::ofstream flush_readorder_out;
+          std::array<std::filesystem::path, 6> flush_output_paths;
           if (flush_metadata && !done) {
             const std::string tdir = encoder_state.metadata_spill_dir +
                                      "/threads/" + std::to_string(thread_id) +
                                      "/";
+            flush_output_paths = {
+                tdir + "position_entries.bin",
+                tdir + "noise_serialized.bin",
+                tdir + "noise_positions.bin",
+                tdir + "orientation_entries.bin",
+                tdir + "read_length_entries.bin",
+                tdir + "read_order_entries.bin",
+            };
             std::error_code mkdir_ec;
             std::filesystem::create_directories(tdir, mkdir_ec);
             if (mkdir_ec) {
@@ -551,17 +581,14 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                   mkdir_ec.message();
               done = true;
             } else {
-              flush_pos_out.open(tdir + "position_entries.bin",
-                                 std::ios::binary);
-              flush_noise_out.open(tdir + "noise_serialized.bin",
-                                   std::ios::binary);
-              flush_noisepos_out.open(tdir + "noise_positions.bin",
+              flush_pos_out.open(flush_output_paths.at(0), std::ios::binary);
+              flush_noise_out.open(flush_output_paths.at(1), std::ios::binary);
+              flush_noisepos_out.open(flush_output_paths.at(2),
                                       std::ios::binary);
-              flush_orient_out.open(tdir + "orientation_entries.bin",
-                                    std::ios::binary);
-              flush_readlen_out.open(tdir + "read_length_entries.bin",
+              flush_orient_out.open(flush_output_paths.at(3), std::ios::binary);
+              flush_readlen_out.open(flush_output_paths.at(4),
                                      std::ios::binary);
-              flush_readorder_out.open(tdir + "read_order_entries.bin",
+              flush_readorder_out.open(flush_output_paths.at(5),
                                        std::ios::binary);
               if (!flush_pos_out || !flush_noise_out || !flush_noisepos_out ||
                   !flush_orient_out || !flush_readlen_out ||
@@ -1057,7 +1084,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
                     (!detail::flush_thread_metadata_to_disk(
                         thread_metadata, flush_pos_out, flush_noise_out,
                         flush_noisepos_out, flush_orient_out, flush_readlen_out,
-                        flush_readorder_out))) {
+                        flush_readorder_out, flush_output_paths))) {
                   open_stream_errors_data.at(static_cast<size_t>(thread_id)) =
                       std::string("Thread ") + std::to_string(thread_id) +
                       ": Failed writing metadata flush files.";
@@ -1100,7 +1127,7 @@ void encode(std::bitset<bitset_size> *reads, bbhashdict *dictionaries,
             if (!detail::flush_thread_metadata_to_disk(
                     thread_metadata, flush_pos_out, flush_noise_out,
                     flush_noisepos_out, flush_orient_out, flush_readlen_out,
-                    flush_readorder_out) &&
+                    flush_readorder_out, flush_output_paths) &&
                 open_stream_errors_data.at(static_cast<size_t>(thread_id))
                     .empty()) {
               open_stream_errors_data.at(static_cast<size_t>(thread_id)) =
@@ -1580,28 +1607,35 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
     // an existing path must not look like an empty stream.
     // NOTE: operator<<(streambuf*) sets failbit when the source has zero chars,
     // so we clear the failbit afterward — subsequent writes must still succeed.
-    auto concat_file = [](std::ofstream &out, const std::string &path) {
+    auto concat_file = [&](std::ofstream &out, const std::string &output_rel,
+                           const std::string &input_path) {
       std::error_code exists_ec;
-      if (!std::filesystem::exists(path, exists_ec)) {
+      if (!std::filesystem::exists(input_path, exists_ec)) {
         if (exists_ec) {
           throw std::runtime_error(
-              "encoder_main: failed stating merge input '" + path +
+              "encoder_main: failed stating merge input '" + input_path +
               "': " + exists_ec.message());
         }
         return; // missing file = zero entries for this thread
       }
-      std::ifstream const in(path, std::ios::binary);
+      std::ifstream in(input_path, std::ios::binary);
       if (!in) {
         throw std::runtime_error("encoder_main: failed opening merge input '" +
-                                 path + "'");
+                                 input_path + "'");
       }
-      out << in.rdbuf();
-      if (in.bad() || (in.fail() && !in.eof())) {
+      const auto output_path = std::filesystem::path(spill) / output_rel;
+      std::array<char, 1U << 16U> buffer{};
+      while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const std::streamsize count = in.gcount();
+        if (count > 0) {
+          write_disk_bytes(out, output_path,
+                           {buffer.data(), static_cast<std::size_t>(count)});
+        }
+      }
+      if (in.bad()) {
         throw std::runtime_error("encoder_main: failed reading merge input '" +
-                                 path + "'");
-      }
-      if (out.fail() && !out.bad()) {
-        out.clear(); // empty source: clear harmless failbit, preserve badbit
+                                 input_path + "'");
       }
     };
 
@@ -1640,19 +1674,27 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
             throw std::runtime_error(
                 "encoder_main: failed opening merge input '" + path + "'");
           }
-          detail::merge_position_entries(in, pos_out, thread_base);
+          detail::merge_position_entries(in, pos_out,
+                                         std::filesystem::path(spill) /
+                                             "position_entries.bin",
+                                         thread_base);
         }
       }
       require_merge_ok(pos_out, "position_entries.bin");
-      concat_file(noise_out, tdir + "noise_serialized.bin");
+      concat_file(noise_out, "noise_serialized.bin",
+                  tdir + "noise_serialized.bin");
       require_merge_ok(noise_out, "noise_serialized.bin");
-      concat_file(noisepos_out, tdir + "noise_positions.bin");
+      concat_file(noisepos_out, "noise_positions.bin",
+                  tdir + "noise_positions.bin");
       require_merge_ok(noisepos_out, "noise_positions.bin");
-      concat_file(orient_out, tdir + "orientation_entries.bin");
+      concat_file(orient_out, "orientation_entries.bin",
+                  tdir + "orientation_entries.bin");
       require_merge_ok(orient_out, "orientation_entries.bin");
-      concat_file(readlen_out, tdir + "read_length_entries.bin");
+      concat_file(readlen_out, "read_length_entries.bin",
+                  tdir + "read_length_entries.bin");
       require_merge_ok(readlen_out, "read_length_entries.bin");
-      concat_file(readorder_out, tdir + "read_order_entries.bin");
+      concat_file(readorder_out, "read_order_entries.bin",
+                  tdir + "read_order_entries.bin");
       require_merge_ok(readorder_out, "read_order_entries.bin");
       // Only delete the per-thread spill after a successful merge of every
       // stream for this thread — otherwise a disk-full failure would destroy
@@ -1675,6 +1717,12 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
                 .read_orders = readorder_out,
                 .read_lengths = readlen_out,
                 .sequences = uout,
+                .read_orders_path =
+                    std::filesystem::path(spill) / "read_order_entries.bin",
+                .read_lengths_path =
+                    std::filesystem::path(spill) / "read_length_entries.bin",
+                .sequences_path =
+                    std::filesystem::path(spill) / "unaligned_serialized.bin",
             },
             read.data(), order_s.data(), read_lengths_s.data(), remaining_reads,
             egb, {.begin = 0, .end = encoder_state.numreads_s}, len_unaligned);
@@ -1684,6 +1732,12 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
                 .read_orders = readorder_out,
                 .read_lengths = readlen_out,
                 .sequences = uout,
+                .read_orders_path =
+                    std::filesystem::path(spill) / "read_order_entries.bin",
+                .read_lengths_path =
+                    std::filesystem::path(spill) / "read_length_entries.bin",
+                .sequences_path =
+                    std::filesystem::path(spill) / "unaligned_serialized.bin",
             },
             read.data(), order_s.data(), read_lengths_s.data(), remaining_reads,
             egb,

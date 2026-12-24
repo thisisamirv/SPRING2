@@ -2,6 +2,7 @@
 // small ustar + pax-restricted tar codec used by fs_utils.
 
 #include "tar_utils.h"
+#include "disk_manager.h"
 
 #include "bounded_access.h"
 
@@ -347,11 +348,9 @@ void Writer::write_raw(const void *data, size_t byte_count) {
     memory_out_->append(static_cast<const char *>(data), byte_count);
     return;
   }
-  file_.write(static_cast<const char *>(data),
-              static_cast<std::streamsize>(byte_count));
-  if (!file_) {
-    throw std::runtime_error("Failed writing tar archive data.");
-  }
+  spring::write_disk_bytes(
+      file_, disk_path_,
+      std::string_view(static_cast<const char *>(data), byte_count));
 }
 
 void Writer::write_padding(uint64_t payload_size) {

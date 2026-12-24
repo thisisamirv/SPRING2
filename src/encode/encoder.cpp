@@ -5,7 +5,9 @@
 #include "encoder.h"
 #include "bounded_access.h"
 #include "common/test_failure_injection.h"
+#include "disk_manager.h"
 #include "dna_utils.h"
+#include "fs_utils.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -617,8 +619,7 @@ auto adjust_disk_shard_orders(const std::string &order_file,
     if (spring::test_hooks::failure_requested("order-file-write")) {
       const auto partial_size = raw_orders.size() / 2;
       if (partial_size > 0) {
-        out.write(raw_orders.data(),
-                  static_cast<std::streamsize>(partial_size));
+        write_disk_bytes(out, staged, {raw_orders.data(), partial_size});
         out.flush();
       }
       throw std::runtime_error(
@@ -626,8 +627,7 @@ auto adjust_disk_shard_orders(const std::string &order_file,
           order_file);
     }
     if (!raw_orders.empty()) {
-      out.write(raw_orders.data(),
-                static_cast<std::streamsize>(raw_orders.size()));
+      write_disk_bytes(out, staged, {raw_orders.data(), raw_orders.size()});
     }
     out.flush();
     if (!out) {

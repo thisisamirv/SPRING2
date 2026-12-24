@@ -3,6 +3,7 @@
 #include "compression_storage_disk_space.h"
 
 #include "compression_storage_estimator.h"
+#include "disk_budget.h"
 #include "fs_utils.h"
 #include "progress.h"
 #include "workflow_api.h"
@@ -331,33 +332,54 @@ void evaluate_compression_disk_space(
   if (output_space && workspace_space &&
       same_filesystem(resolved_output_dir, *output_space,
                       resolved_workspace_dir, *workspace_space)) {
-    const uint64_t combined_required =
+    const uint64_t estimated_bytes =
         saturated_add(plan.estimated_archive_size_bytes, workspace_bytes);
+    const uint64_t combined_required =
+        saturated_add(estimated_bytes,
+                      disk_space_safety_reserve_bytes(output_space->capacity));
     if (output_space->available < combined_required) {
       Logger::log_warning(
           "Disk space may be insufficient on the output/workspace "
           "filesystem: " +
           std::to_string(output_space->available) +
           " bytes are available; estimated archive plus workspace need is " +
-          std::to_string(combined_required) + " bytes.");
+          std::to_string(estimated_bytes) +
+          " bytes, plus a filesystem safety reserve of " +
+          std::to_string(combined_required - estimated_bytes) + " bytes.");
     }
     return;
   }
 
   if (output_space &&
-      output_space->available < plan.estimated_archive_size_bytes) {
+      output_space->available < saturated_add(plan.estimated_archive_size_bytes,
+                                              disk_space_safety_reserve_bytes(
+                                                  output_space->capacity))) {
+    const uint64_t required =
+        saturated_add(plan.estimated_archive_size_bytes,
+                      disk_space_safety_reserve_bytes(output_space->capacity));
     Logger::log_warning(
         "Disk space may be insufficient for the output archive: " +
         std::to_string(output_space->available) +
         " bytes are available; estimated archive size is " +
-        std::to_string(plan.estimated_archive_size_bytes) + " bytes.");
+        std::to_string(plan.estimated_archive_size_bytes) +
+        " bytes, plus a filesystem safety reserve of " +
+        std::to_string(required - plan.estimated_archive_size_bytes) +
+        " bytes.");
   }
-  if (workspace_space && workspace_space->available < workspace_bytes) {
+  if (workspace_space &&
+      workspace_space->available <
+          saturated_add(workspace_bytes, disk_space_safety_reserve_bytes(
+                                             workspace_space->capacity))) {
+    const uint64_t required = saturated_add(
+        workspace_bytes,
+        disk_space_safety_reserve_bytes(workspace_space->capacity));
     std::string message =
         "Disk space may be insufficient for disk-backed compression stages: " +
         std::to_string(workspace_space->available) +
         " bytes are available; estimated workspace requirement is " +
-        std::to_string(workspace_bytes) + " bytes.";
+        std::to_string(workspace_bytes) +
+        " bytes, plus a filesystem safety reserve of " +
+        std::to_string(required - workspace_bytes) + " bytes.";
     if (candidate_disk_stage != nullptr &&
         stage_storage_path(plan.stages, *candidate_disk_stage) ==
             compression_storage_path::memory_path) {

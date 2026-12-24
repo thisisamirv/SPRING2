@@ -3,6 +3,8 @@
 #include "../../src/common/archive_integrity.h"
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/bundle_manifest.h"
+#include "../../src/common/disk_budget.h"
+#include "../../src/common/disk_manager.h"
 #include "../../src/common/fs_utils.h"
 #include "../../src/common/params.h"
 #include "../../src/common/sha256.h"
@@ -15,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
+#include <limits>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -35,6 +38,32 @@ TEST_CASE("unsupported outer compression signature is rejected") {
       spring::read_all_files_from_tar_bytes(compressed),
       "Compressed tar archives are not supported; expected plain ustar.",
       std::runtime_error);
+}
+
+TEST_CASE("temporary disk reserve scales conservatively with filesystem size") {
+  constexpr uint64_t mebibyte = 1024ULL * 1024ULL;
+  CHECK(spring::disk_space_safety_reserve_bytes(100 * mebibyte) ==
+        16 * mebibyte);
+  CHECK(spring::disk_space_safety_reserve_bytes(10ULL * 1024ULL * mebibyte) ==
+        (10ULL * 1024ULL * mebibyte) / 100);
+  CHECK(spring::disk_space_safety_reserve_bytes(
+            200ULL * 1024ULL * 1024ULL * mebibyte) == 1024ULL * mebibyte);
+}
+
+TEST_CASE("disk write guard permits writes that preserve filesystem reserve") {
+  std::ostringstream output;
+  const auto path =
+      std::filesystem::temp_directory_path() / "spring-disk-guard-test";
+  spring::write_disk_bytes(output, path, "guarded data");
+  CHECK(output.str() == "guarded data");
+}
+
+TEST_CASE("disk budget rejects writes that would consume the safety reserve") {
+  const auto path =
+      std::filesystem::temp_directory_path() / "spring-disk-budget-test";
+  CHECK_THROWS_AS(static_cast<void>(spring::reserve_disk_write(
+                      path, std::numeric_limits<uint64_t>::max())),
+                  std::runtime_error);
 }
 
 TEST_CASE("SHA-256 matches NIST empty and abc digests") {

@@ -4,6 +4,7 @@
 
 #include "fs_utils.h"
 #include "bounded_access.h"
+#include "disk_manager.h"
 #include "io_utils.h"
 #include "progress.h"
 #include "tar_utils.h"
@@ -368,18 +369,12 @@ void write_archive_member_file(const std::filesystem::path &root_dir,
       const auto partial_size = contents.size() / 2;
       if (partial_size > 0) {
         const std::string partial_contents(contents.substr(0, partial_size));
-        output.write(partial_contents.data(),
-                     static_cast<std::streamsize>(partial_contents.size()));
+        write_disk_bytes(output, output_path, partial_contents);
         output.flush();
       }
       throw std::runtime_error("Injected compression workspace write failure.");
     }
-    output.write(contents.data(),
-                 static_cast<std::streamsize>(contents.size()));
-    if (!output) {
-      throw std::runtime_error("Failed to write archive work file '" +
-                               output_path.string() + "'.");
-    }
+    write_disk_bytes(output, output_path, contents);
   }
 }
 

@@ -20,9 +20,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include "disk_manager.h"
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
 #include <intrin.h>
@@ -368,11 +371,28 @@ private:
 
 namespace util {
 
-inline void write_temporary_file(std::ostream &out, const char *data,
-                                 std::streamsize size) {
-  out.write(data, size);
-  if (!out) {
-    throw std::runtime_error("cannot write temporary file");
+using disk_write_guard = void (*)(std::ostream &, const std::filesystem::path &,
+                                  std::string_view);
+
+inline auto temporary_disk_write_guard() -> disk_write_guard & {
+  static disk_write_guard guard = nullptr;
+  return guard;
+}
+
+inline void set_temporary_disk_write_guard(disk_write_guard guard) {
+  temporary_disk_write_guard() = guard;
+}
+
+inline void write_temporary_file(std::ostream &out,
+                                 const std::filesystem::path &path,
+                                 const char *data, std::streamsize size) {
+  if (const auto guard = temporary_disk_write_guard(); guard != nullptr) {
+    guard(out, path, {data, static_cast<std::size_t>(size)});
+  } else {
+    out.write(data, size);
+    if (!out) {
+      throw std::runtime_error("cannot write temporary file");
+    }
   }
 }
 
@@ -380,9 +400,10 @@ inline void write_temporary_file(std::ostream &out, const char *data,
 // the trivially copyable object representation of a vector's elements.
 template <typename T>
 inline void write_temporary_objects(std::ostream &out,
+                                    const std::filesystem::path &path,
                                     std::vector<T> const &objects) {
   write_temporary_file(
-      out,
+      out, path,
       // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
       reinterpret_cast<char const *>(objects.data()),
       static_cast<std::streamsize>(objects.size() * sizeof(T)));
@@ -1096,8 +1117,8 @@ private:
 
   template <typename T> struct buffered_file_t : buffer_t<T> {
     buffered_file_t(std::string const &filename, uint64_t ram)
-        : buffer_t<T>(ram) {
-      m_out.open(filename, mm::binary_output_mode);
+        : buffer_t<T>(ram), m_filename(filename) {
+      m_out.open(m_filename, mm::binary_output_mode);
       if (!m_out.is_open()) {
         throw std::runtime_error("cannot open binary file in write mode");
       }
@@ -1110,10 +1131,11 @@ private:
 
   protected:
     void flush_impl(std::vector<T> &buffer) override {
-      util::write_temporary_objects(m_out, buffer);
+      util::write_temporary_objects(m_out, m_filename, buffer);
     }
 
   private:
+    std::string m_filename;
     std::ofstream m_out;
   };
 
@@ -1242,7 +1264,8 @@ private:
         }
         m_used_bucket_sizes->at(index) = true;
       }
-      util::write_temporary_objects(m_outs.at(index), m_buffers.at(index));
+      util::write_temporary_objects(m_outs.at(index), m_filenames.at(index),
+                                    m_buffers.at(index));
       m_buffer_capacity += m_buffers.at(index).size();
       std::vector<uint64_t>().swap(m_buffers.at(index));
     }
@@ -1362,7 +1385,8 @@ private:
       std::ranges::sort(buffer, [](auto const &left, auto const &right) {
         return left < right;
       });
-      util::write_temporary_objects(out, buffer);
+      util::write_temporary_objects(out, m_filenames.at(*m_num_pairs_files - 1),
+                                    buffer);
       util::close_temporary_file(out);
     }
 

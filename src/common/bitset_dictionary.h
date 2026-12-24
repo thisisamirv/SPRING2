@@ -5,6 +5,7 @@
 #define SPRING_BITSET_DICTIONARY_H_
 
 #include "bounded_access.h"
+#include "disk_manager.h"
 #include "dna_utils.h"
 #include "memory_budget.h"
 #include "parse_utils.h"
@@ -123,6 +124,18 @@ public:
 };
 
 namespace detail {
+
+inline void install_external_mphf_disk_write_guard() {
+  static const bool installed = [] {
+    pthash::util::set_temporary_disk_write_guard(
+        [](std::ostream &output, const std::filesystem::path &path,
+           const std::string_view bytes) {
+          write_disk_bytes(output, path, bytes);
+        });
+    return true;
+  }();
+  static_cast<void>(installed);
+}
 
 struct external_mphf_ram_request {
   uint64_t default_limit;
@@ -682,6 +695,7 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
                               current_dict.numkeys >= kExternalMphfMinKeys;
     const auto mphf_build_start = std::chrono::steady_clock::now();
     if (use_external) {
+      detail::install_external_mphf_disk_write_guard();
       pthash::build_configuration config;
       config.tmp_dir = mphf_tmp_dir;
       config.ram = detail::external_mphf_ram_limit({

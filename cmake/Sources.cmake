@@ -28,6 +28,8 @@ set(core_source_files
     ${source_dir}/common/bgzf.cpp
     ${source_dir}/common/archive_integrity.cpp
     ${source_dir}/common/dna_utils.cpp
+    ${source_dir}/common/disk_budget.cpp
+    ${source_dir}/common/disk_manager.cpp
     ${source_dir}/common/fs_utils.cpp
     ${source_dir}/common/interrupt_watchdog.cpp
     ${source_dir}/common/memory_manager.cpp

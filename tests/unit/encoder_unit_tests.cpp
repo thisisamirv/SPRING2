@@ -151,9 +151,11 @@ TEST_CASE("position merge rejects partial records and failed input") {
   const uint64_t position = 12;
   std::string bytes(sizeof(position), '\0');
   std::memcpy(bytes.data(), &position, sizeof(position));
+  const auto output_path =
+      std::filesystem::temp_directory_path() / "spring-position-merge-test";
   std::istringstream valid(bytes);
   std::ostringstream merged;
-  spring::detail::merge_position_entries(valid, merged, 3);
+  spring::detail::merge_position_entries(valid, merged, output_path, 3);
   REQUIRE(merged.str().size() == sizeof(position));
   uint64_t result = 0;
   std::memcpy(&result, merged.str().data(), sizeof(result));
@@ -161,15 +163,15 @@ TEST_CASE("position merge rejects partial records and failed input") {
 
   std::istringstream partial(bytes + bytes.substr(0, 4));
   std::ostringstream partial_output;
-  CHECK_THROWS_AS(
-      spring::detail::merge_position_entries(partial, partial_output, 0),
-      std::runtime_error);
+  CHECK_THROWS_AS(spring::detail::merge_position_entries(
+                      partial, partial_output, output_path, 0),
+                  std::runtime_error);
   std::istringstream failed;
   failed.setstate(std::ios::badbit);
   std::ostringstream failed_output;
-  CHECK_THROWS_AS(
-      spring::detail::merge_position_entries(failed, failed_output, 0),
-      std::runtime_error);
+  CHECK_THROWS_AS(spring::detail::merge_position_entries(failed, failed_output,
+                                                         output_path, 0),
+                  std::runtime_error);
 }
 
 TEST_CASE("getDataParams rejects underflowing read-count metadata") {

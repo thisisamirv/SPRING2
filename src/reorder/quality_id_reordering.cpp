@@ -5,6 +5,8 @@
 #include "quality_id_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
+#include "disk_manager.h"
+#include "fs_utils.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -263,11 +265,7 @@ void append_buffer_to_scratch(const std::filesystem::path &path,
     throw std::runtime_error("Failed to open scratch batch file '" +
                              path.string() + "'.");
   }
-  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  if (!output) {
-    throw std::runtime_error("Failed writing scratch batch file '" +
-                             path.string() + "'.");
-  }
+  write_disk_bytes(output, path, {bytes.data(), bytes.size()});
 }
 
 void partition_reordered_batches_from_buffer(

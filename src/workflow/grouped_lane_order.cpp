@@ -1,6 +1,7 @@
 #include "grouped_lane_order.h"
 
 #include "core_utils.h"
+#include "disk_manager.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "progress.h"
@@ -254,7 +255,7 @@ void write_grouped_shared_order(const std::vector<uint32_t> &entries,
       value = entries.at(i);
     }
     if (value < spots) {
-      out.write(byte_ptr(&value), sizeof(value));
+      write_disk_bytes(out, output, {byte_ptr(&value), sizeof(value)});
       ++written;
     }
   }
@@ -281,7 +282,7 @@ void write_identity_grouped_order(uint32_t num_reads, const fs::path &output) {
     if ((i & kInterruptCheckMask) == 0) {
       throw_if_interrupted();
     }
-    out.write(byte_ptr(&i), sizeof(i));
+    write_disk_bytes(out, output, {byte_ptr(&i), sizeof(i)});
   }
   out.close();
   if (!out) {
@@ -321,11 +322,11 @@ void stage_grouped_lane_in_shared_order(
         static_cast<uint64_t>(position),
         static_cast<uint64_t>(record.size()),
     };
-    spool.write(record.data(), static_cast<std::streamsize>(record.size()));
+    write_disk_bytes(spool, spool_path, record);
     const auto location_bytes =
         std::bit_cast<std::array<char, sizeof(location)>>(location);
-    offsets.write(location_bytes.data(),
-                  static_cast<std::streamsize>(location_bytes.size()));
+    write_disk_bytes(offsets, offsets_path,
+                     {location_bytes.data(), location_bytes.size()});
     if (!spool || !offsets) {
       throw std::runtime_error("Failed to write grouped lane staging files.");
     }
@@ -379,14 +380,13 @@ void stage_grouped_lane_in_shared_order(
     }
     const auto formatted =
         format_reordered_record(record, i + 1 == count, missing_final_newline);
-    output.write(formatted.bytes.data(),
-                 static_cast<std::streamsize>(formatted.bytes.size()));
-    output << formatted.suffix;
+    write_disk_bytes(output, output_path, formatted.bytes);
+    write_disk_bytes(output, output_path, formatted.suffix);
     if (!output) {
       throw std::runtime_error("Failed to write reordered grouped lane.");
     }
   }
-  output << reader.trailing();
+  write_disk_bytes(output, output_path, reader.trailing());
   output.close();
   if (!output) {
     throw std::runtime_error("Failed to close reordered grouped lane.");

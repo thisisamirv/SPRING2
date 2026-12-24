@@ -1,10 +1,12 @@
 #include "grouped_lane_recovery.h"
 
 #include "bgzf.h"
+#include "disk_manager.h"
 #include "fs_utils.h"
 #include "io_utils.h"
 #include "progress.h"
 #include "workflow_internal.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -34,10 +36,51 @@ constexpr std::uintmax_t kPartitionLimit = std::uintmax_t{32} * 1024U * 1024U;
 constexpr std::size_t kFanout = 16;
 constexpr unsigned kMaxDepth = 16;
 constexpr std::size_t kOutputBufferSize = std::size_t{1024} * 1024U;
+constexpr std::size_t kIndexBufferSize = std::size_t{64} * 1024U;
 
-template <typename T> void write_binary(std::ostream &out, const T &value) {
+template <typename T>
+void write_binary(std::ostream &out, const fs::path &path, const T &value) {
   const auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
-  out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  write_disk_bytes(out, path, {bytes.data(), bytes.size()});
+}
+
+class buffered_disk_writer {
+public:
+  buffered_disk_writer(std::ostream &out, fs::path path)
+      : out_(out), path_(std::move(path)) {
+    buffer_.reserve(kIndexBufferSize);
+  }
+
+  void write(std::string_view bytes) {
+    while (!bytes.empty()) {
+      const std::size_t count =
+          std::min(kIndexBufferSize - buffer_.size(), bytes.size());
+      buffer_.append(bytes.data(), count);
+      bytes.remove_prefix(count);
+      if (buffer_.size() == kIndexBufferSize) {
+        flush();
+      }
+    }
+  }
+
+  void flush() {
+    if (buffer_.empty()) {
+      return;
+    }
+    write_disk_bytes(out_, path_, buffer_);
+    buffer_.clear();
+  }
+
+private:
+  std::ostream &out_;
+  fs::path path_;
+  std::string buffer_;
+};
+
+template <typename T>
+void write_binary(buffered_disk_writer &out, const T &value) {
+  const auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
+  out.write({bytes.data(), bytes.size()});
 }
 
 template <typename T> void read_binary(std::istream &in, T &value) {
@@ -57,14 +100,11 @@ struct location {
   std::array<uint64_t, 4> value{};
 };
 
-void write_entry(std::ostream &out, const index_entry &entry) {
+void write_entry(buffered_disk_writer &out, const index_entry &entry) {
   const uint64_t length = entry.key.size();
   write_binary(out, length);
-  out.write(entry.key.data(), static_cast<std::streamsize>(length));
+  out.write(entry.key);
   write_binary(out, entry.value);
-  if (!out) {
-    throw std::runtime_error("Failed to write grouped recovery index.");
-  }
 }
 
 auto read_entry(std::istream &in, index_entry &entry) -> bool {
@@ -188,7 +228,8 @@ private:
 class raw_writer {
 public:
   raw_writer(const fs::path &path, bool gzip, bool bgzf, int level)
-      : out_(path, std::ios::binary), gzip_(gzip), bgzf_(bgzf), level_(level) {
+      : out_(path, std::ios::binary), path_(path), gzip_(gzip), bgzf_(bgzf),
+        level_(level) {
     if (!out_) {
       throw std::runtime_error("Failed to create grouped recovery output.");
     }
@@ -217,12 +258,7 @@ public:
   }
 
 private:
-  void write(const std::string &bytes) {
-    out_.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!out_) {
-      throw std::runtime_error("Failed to write grouped recovery output.");
-    }
-  }
+  void write(const std::string &bytes) { write_disk_bytes(out_, path_, bytes); }
 
   void flush() {
     if (gzip_ && bgzf_) {
@@ -239,6 +275,7 @@ private:
   }
 
   std::ofstream out_;
+  fs::path path_;
   bool gzip_;
   bool bgzf_;
   int level_;
@@ -299,9 +336,12 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
     -> std::array<fs::path, kFanout> {
   std::array<fs::path, kFanout> paths;
   std::array<std::ofstream, kFanout> outputs;
+  std::array<std::unique_ptr<buffered_disk_writer>, kFanout> buffered_outputs;
   for (std::size_t i = 0; i < kFanout; ++i) {
     paths.at(i) = scratch.next();
     outputs.at(i) = open_output(paths.at(i));
+    buffered_outputs.at(i) =
+        std::make_unique<buffered_disk_writer>(outputs.at(i), paths.at(i));
   }
   auto input = open_input(source);
   index_entry entry;
@@ -309,9 +349,11 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
     const uint64_t hash =
         static_cast<uint64_t>(std::hash<std::string>{}(entry.key));
     const auto bucket = static_cast<std::size_t>((hash >> (depth * 4U)) & 15U);
-    write_entry(outputs.at(bucket), entry);
+    write_entry(*buffered_outputs.at(bucket), entry);
   }
-  for (auto &output : outputs) {
+  for (std::size_t i = 0; i < kFanout; ++i) {
+    buffered_outputs.at(i)->flush();
+    auto &output = outputs.at(i);
     output.close();
     if (!output) {
       throw std::runtime_error("Failed to close grouped recovery partition.");
@@ -322,7 +364,8 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
 
 auto match_partition(const fs::path &reference, const fs::path &lane,
                      unsigned depth, std::fstream &locations,
-                     scratch_space &scratch) -> std::string_view {
+                     const fs::path &locations_path, scratch_space &scratch)
+    -> std::string_view {
   struct match_state {
     uint64_t position;
     bool seen;
@@ -400,7 +443,7 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
       }
       locations.seekp(static_cast<std::streamoff>(position * sizeof(location)));
       const location loc{entry.value};
-      write_binary(locations, loc);
+      write_binary(locations, locations_path, loc);
       if (!locations) {
         throw std::runtime_error("Failed to write grouped recovery positions.");
       }
@@ -428,16 +471,13 @@ auto match_partition(const fs::path &reference, const fs::path &lane,
   return {};
 }
 
-auto spool_record(std::ofstream &out, const std::string &record)
-    -> std::array<uint64_t, 2> {
+auto spool_record(std::ofstream &out, const fs::path &path,
+                  const std::string &record) -> std::array<uint64_t, 2> {
   const auto pos = out.tellp();
   if (pos < 0) {
     throw std::runtime_error("Failed to locate grouped recovery record.");
   }
-  out.write(record.data(), static_cast<std::streamsize>(record.size()));
-  if (!out) {
-    throw std::runtime_error("Failed to write grouped recovery record.");
-  }
+  write_disk_bytes(out, path, record);
   return {
       static_cast<uint64_t>(pos),
       static_cast<uint64_t>(record.size()),
@@ -472,6 +512,7 @@ auto create_reference_index(const grouped_recovery_lane &reads,
     -> reference_index {
   const auto path = scratch.next();
   auto output = open_output(path);
+  buffered_disk_writer buffered_output(output, path);
   raw_reader reader(reads.paths.at(0),
                     !unzip && path_has_gzip_suffix(reads.paths.at(0)),
                     reads.params.encoding.fasta_mode);
@@ -513,7 +554,7 @@ auto create_reference_index(const grouped_recovery_lane &reads,
       }
     }
     entry.value.at(0) = count++;
-    write_entry(output, entry);
+    write_entry(buffered_output, entry);
   }
   if (mate && mate->next(mate_header, mate_record)) {
     return {
@@ -522,6 +563,7 @@ auto create_reference_index(const grouped_recovery_lane &reads,
         .failure = "primary mates have different read counts",
     };
   }
+  buffered_output.flush();
   output.close();
   if (!output) {
     throw std::runtime_error("Failed to close grouped recovery index.");
@@ -543,6 +585,7 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
   const auto positions_path = scratch.next();
   std::array<fs::path, 2> spool_paths{scratch.next(), scratch.next()};
   auto index_out = open_output(index_path);
+  buffered_disk_writer buffered_index(index_out, index_path);
   std::array<std::ofstream, 2> spools;
   std::array<std::unique_ptr<raw_reader>, 2> readers;
   const std::size_t stream_count = lane.paired ? 2U : 1U;
@@ -580,7 +623,7 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
           .failure = "a grouped lane record has no terminating newline",
       };
     }
-    const auto first = spool_record(spools.at(0), record);
+    const auto first = spool_record(spools.at(0), spool_paths.at(0), record);
     entry.value.at(0) = first.at(0);
     entry.value.at(1) = first.at(1);
     if (lane.paired) {
@@ -611,11 +654,12 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
             .failure = "a grouped lane record has no terminating newline",
         };
       }
-      const auto second = spool_record(spools.at(1), mate_record);
+      const auto second =
+          spool_record(spools.at(1), spool_paths.at(1), mate_record);
       entry.value.at(2) = second.at(0);
       entry.value.at(3) = second.at(1);
     }
-    write_entry(index_out, entry);
+    write_entry(buffered_index, entry);
     ++lane_count;
   }
   if (lane.paired && readers.at(1)->next(mate_header, mate_record)) {
@@ -636,6 +680,7 @@ auto stage_lane(const grouped_recovery_lane &lane, scratch_space &scratch,
         .failure = "grouped lanes have different read counts",
     };
   }
+  buffered_index.flush();
   index_out.close();
   if (!index_out) {
     throw std::runtime_error("Failed to close grouped recovery index.");
@@ -671,7 +716,8 @@ auto reorder_lane(const grouped_recovery_lane &lane, const staged_lane &staged,
     throw std::runtime_error("Failed to create grouped recovery positions.");
   }
   const std::string_view failure =
-      match_partition(reference, staged.index_path, 0, positions, scratch);
+      match_partition(reference, staged.index_path, 0, positions,
+                      staged.positions_path, scratch);
   if (!failure.empty()) {
     return failure;
   }
@@ -748,7 +794,26 @@ auto recover_grouped_lane_order(
     }
   }
   for (const auto &[candidate, output] : replacements) {
-    fs::copy_file(candidate, output, fs::copy_options::overwrite_existing);
+    std::ifstream input(candidate, std::ios::binary);
+    if (!input) {
+      throw std::runtime_error("Failed to open grouped recovery replacement.");
+    }
+    std::ofstream output_stream(output, std::ios::binary | std::ios::trunc);
+    if (!output_stream) {
+      throw std::runtime_error("Failed to create grouped recovery output.");
+    }
+    std::array<char, 1U << 16U> buffer{};
+    while (input) {
+      input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+      const std::streamsize count = input.gcount();
+      if (count > 0) {
+        write_disk_bytes(output_stream, output,
+                         {buffer.data(), static_cast<std::size_t>(count)});
+      }
+    }
+    if (input.bad()) {
+      throw std::runtime_error("Failed to read grouped recovery replacement.");
+    }
   }
   return {};
 }
