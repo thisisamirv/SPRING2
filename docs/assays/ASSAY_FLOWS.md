@@ -74,7 +74,8 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use a shared permutation, not ID-based input realignment; affected legacy archives require recoverable IDs)
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (route estimates exist, but tail reordering loads complete streams and per-read records even on the disk route; estimates are not hard limits)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
+  - [ ] **Partial:** Bounded disk-route memory for tail reordering (tail reordering still loads complete streams and per-read records, even on the disk route)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; the final archive is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel side-stream packing are implemented; tail reordering is not fully chunked)
   - [ ] **Partial:** Cancellation responsiveness (pipeline cancellation checks exist, but large tail-processing loops lack their own interruption checks)
@@ -177,7 +178,8 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use shared ordering, not ID-based input realignment; affected legacy archives still require recoverable IDs)
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (route estimates exist, but barcode and tail reordering load full side streams even on the disk route)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
+  - [ ] **Partial:** Bounded disk-route memory for barcode and tail reordering (both still load full side streams, even on the disk route)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; final archive output is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel encoding exist; barcode and tail side streams are not fully chunked)
   - [ ] **Partial:** Cancellation responsiveness (pipeline checks exist; barcode/tail processing loops lack their own interruption checks)
@@ -290,7 +292,7 @@ Uses conversion-aware dictionary keys/read matching and ternary packing of encod
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use shared ordering, not ID-based input realignment; affected legacy archives require recoverable IDs)
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard route estimates and disk spilling apply; they are not hard memory/disk limits)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (standard reorder/encoder shards and parallel packed-chunk processing)
   - [ ] **Partial:** Cancellation responsiveness (pipeline checks exist; inner sequence-packing loops do not have their own interruption checks)
@@ -404,7 +406,8 @@ Bisulfite was approximately 0.5% larger on this mixed-strand sample. These are s
   - [ ] Independent ATAC-specific historical archive compatibility matrix
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard route estimates apply; adapter side-stream permutation still loads full streams and per-read quality strings)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
+  - [ ] **Partial:** Bounded disk-route memory for adapter side-stream permutation (it still loads full streams and per-read quality strings, even on the disk route)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; final archive output is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (ordinary encoding is chunked/parallel, but adapter side-stream reordering builds whole-stream record vectors and reordered copies)
   - [ ] Avoid repeated side-stream compression (stripped-order processing expands the completed libbsc stream, permutes records, and recompresses it)
@@ -531,7 +534,8 @@ ATAC was 512 bytes (0.2%) larger on this sample despite active stripping. These 
   - [ ] Comprehensive sc-ATAC-specific historical format/layout/quality compatibility matrix
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard route estimates apply; adapter permutation still loads full streams and per-read quality strings)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
+  - [ ] **Partial:** Bounded disk-route memory for adapter permutation (it still loads full streams and per-read quality strings, even on the disk route)
   - [x] Fully in-memory operation on the memory route, including grouped shared-order processing (compression intermediates stay in RAM; final archive output is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (ordinary encoding is chunked/parallel; adapter permutation builds whole-stream record vectors and reordered copies)
   - [ ] Avoid repeated side-stream compression (stripped-order processing expands the completed libbsc stream, permutes records, and recompresses it)
@@ -665,7 +669,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
   - [ ] Comprehensive sc-bisulfite-specific historical format/layout/quality compatibility matrix
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (standard route estimates and disk spilling apply; they are not hard memory/disk limits)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
   - [x] Fully in-memory operation on the memory route, including grouped shared-order processing (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (standard reorder/encoder shards and parallel packed-chunk processing)
   - [N/A] Stripped-region side-stream permutation (there are no transform-specific tail/prefix side streams to permute)
@@ -805,7 +809,7 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [x] CLI cancellation watchdog across assay workflows (cooperative checks plus forced process exit after 850 ms from watchdog observation; OS scheduling can defer exit, and forced exit skips cleanup and may leave partial outputs)
 
 - **Resource Usage**
-  - [ ] **Partial:** Bounded memory and temporary-disk requirements (strict tracked-heap budget and thread-stack reservation apply; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, and concurrent external disk use cannot be reserved against portably)
+  - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
   - [x] Fully in-memory operation on the memory route, including grouped shared-order processing (compression intermediates stay in RAM; final archive output is written to disk)
   - [x] Chunked processing and parallelism (parallel preprocessing, short-read reorder/encoder shards, and compressed output blocks)
   - [N/A] Assay-specific tail/prefix side-stream permutation (DNA has no such side streams to permute)
