@@ -703,6 +703,22 @@ TEST_CASE("chunk cap is clamped at 250M") {
         spring::kMaxReorderChunkReads);
 }
 
+TEST_CASE("disk-backed reorder caps chunks below the large memory-path floor") {
+  using spring::compute_disk_reorder_chunk_reads;
+  using spring::reorder_chunk_sizing;
+  constexpr uint64_t kGiB = 1ULL << 30U;
+
+  CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
+            .available_memory_bytes = 0, .bytes_per_read = 40}) ==
+        spring::kMaxDiskReorderChunkReads);
+  CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
+            .available_memory_bytes = 16 * kGiB, .bytes_per_read = 40}) ==
+        spring::kMaxDiskReorderChunkReads);
+  CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
+            .available_memory_bytes = 2 * kGiB, .bytes_per_read = 40}) ==
+        (2 * kGiB / spring::kDiskReorderBitsetBudgetDivisor / 40));
+}
+
 TEST_CASE("145M-read WGS fits in one chunk at 32 GiB budget") {
   const uint64_t thirty_two_gib = 32ULL << 30U;
   const uint32_t chunk = spring::compute_reorder_chunk_reads(thirty_two_gib);

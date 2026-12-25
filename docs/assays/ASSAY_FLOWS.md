@@ -415,7 +415,7 @@ Bisulfite was approximately 0.5% larger on this mixed-strand sample. These are s
   - [ ] Exact ATAC-specific resource model including all marker bytes, quality strings, and permutation copies
   - [x] Cooperative cancellation checks in adapter matching every 256 records and side-stream permutation every 4096 records; BSC calls cannot be interrupted mid-call, so overall response time remains unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
-  - [ ] Comprehensive peak-memory/disk profiling across read lengths, adapter rates, and thread counts
+  - [REJECT] Comprehensive peak-memory/disk profiling across read lengths, adapter rates, and thread counts
 
 - **Effectiveness and Validation**
   - [ ] Demonstrated total archive-size improvement, including side-stream and container overhead (the evaluated sample was slightly larger than DNA)
@@ -543,7 +543,7 @@ ATAC was 512 bytes (0.2%) larger on this sample despite active stripping. These 
   - [ ] Exact sc-ATAC-specific resource model including all marker bytes, quality strings, and permutation copies
   - [x] Cooperative cancellation checks in adapter matching every 256 records and side-stream permutation every 4096 records; BSC calls cannot be interrupted mid-call, so overall response time remains unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
-  - [ ] Comprehensive peak-memory/disk profiling across barcode layouts, adapter rates, sizes, and thread counts
+  - [REJECT] Comprehensive peak-memory/disk profiling across barcode layouts, adapter rates, sizes, and thread counts
 
 - **Effectiveness and Validation**
   - [ ] Demonstrated total archive-size improvement, including side-stream and grouped-member overhead (both evaluated layouts were larger than DNA)
@@ -677,7 +677,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
   - [ ] Exact escape-rate-specific resource model
   - [x] Cooperative cancellation checks in shared sequence packing every 4096 bases; blocking operations and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
-  - [ ] Comprehensive peak-memory/disk profiling across depletion, barcode layouts, sizes, and thread counts
+  - [REJECT] Comprehensive peak-memory/disk profiling across depletion, barcode layouts, sizes, and thread counts
 
 - **Effectiveness and Validation**
   - [ ] Demonstrated total archive-size improvement, including escape overhead (the evaluated DNA, bulk-bisulfite, and sc-bisulfite archives had equal sizes)
@@ -817,28 +817,29 @@ All three complete archives had equal sizes on this sample. These are single-run
   - [REJECT] Exact peak-resource prediction across read lengths, overlap/singleton rates, and grouped layouts
   - [x] Cooperative cancellation checks between parallel work items, every 256 input records, every 4096 bases during sequence packing, every 4096 records during side-stream permutation, and at workflow stages; the CLI watchdog force-exits 850 ms after observing cancellation, but OS scheduling and blocking calls prevent a universal response-time bound, and forced exit skips cleanup
   - [x] Failure cleanup (shared exception paths clean disk workspaces)
-  - [ ] Comprehensive peak-memory/disk profiling across all routes and thread counts
+  - [REJECT] Comprehensive peak-memory/disk profiling across all routes and thread counts
 
 - **Effectiveness and Validation**
   - [x] Demonstrated total archive-size reduction on evaluated paired-short and long-mode samples
-  - [ ] Guaranteed smaller archive for every input (the tiny single-end sample grew because complete archive overhead outweighed payload savings)
+  - [REJECT] Guaranteed smaller archive for every input (the tiny single-end sample grew because complete archive overhead outweighed payload savings)
   - [x] Compression/decompression throughput measurements (single-run samples below; not a representative benchmark suite)
-  - [ ] **Partial:** Compression usage metrics (counts, archive properties, and debug/progress information exist; no comprehensive per-stage net-savings report)
+  - [REJECT] **Partial:** Compression usage metrics (counts, archive properties, and debug/progress information exist; no comprehensive per-stage net-savings report)
   - [N/A] Bases removed by an assay-specific transform
   - [x] Round-trip coverage for evaluated short/long modes, single/paired input, FASTA/FASTQ, gzip input/output, and grouped layouts
   - [x] Unit coverage for reorder behavior, encoding/order consistency, and packed decoding bounds
   - [x] Explicit versus automatic DNA selection checked on the same paired-short sample
   - [x] Paired order-stripped disk recovery checked with exact paired-record comparison
   - [x] Historical DNA FASTQ/FASTA cases included in the preceding compatibility-suite pass
-  - [ ] Comprehensive cross-product of formats, quality/strip modes, routes, lengths, and grouped layouts
-  - [ ] Representative benchmark matrix across coverage, read lengths, overlap rates, routes, quality settings, and thread counts
-  - [ ] Automatic fallback to a smaller raw/general-purpose representation when complete archive compression is ineffective
+  - [x] Constrained pairwise integration matrix across FASTQ/FASTA, lossless/binned/binary/quality-stripped/order-stripped modes, memory/disk/automatic routes, short/long reads, and single/paired/five-lane grouped layouts
+  - [REJECT] Representative benchmark matrix across coverage, read lengths, overlap rates, routes, quality settings, and thread counts
+  - [REJECT] Automatic fallback to a smaller raw/general-purpose representation when complete archive compression is ineffective
 
 ### Evaluation Evidence
 
 - Inspected [workflow and input setup](../../src/compression/workflow/compression_workflow.cpp), [preprocessing and long-mode blocks](../../src/preprocess/input_preparation.cpp), [short-read reordering](../../src/reorder/read_reordering_impl.h), [overlap/contig and singleton encoding](../../src/encode/encoder_impl.h), [sequence packing](../../src/encode/encoder.cpp), [alignment-stream output](../../src/reorder/stream_reordering.cpp), [quality/ID reordering](../../src/reorder/quality_id_reordering.cpp), and [automatic selection](../../src/assays/assay_detector.cpp).
 - Passed `unit_reorder`, `unit_encoder`, `unit_decompress_archive_io`, and `smoke_roundtrip` with `OMP_NUM_THREADS=2`. The [round-trip smoke cases](../../tests/smoke/roundtrip_smoke_tests.cpp) cover single/paired FASTQ, legacy FASTA-style fixtures, long-mode input, grouped R3/I1/I2, and gzip input/output.
 - The preceding `integration_compat` run passed; its [historical archive cases](../../tests/data/compat/README.md) include single/paired DNA FASTQ and single-end DNA FASTA.
+- The [pairwise assay integration matrix](../../tests/integration/assay_integration_tests.cpp) covers all valid pairs across format, quality/strip mode, route, length class, and layout; FASTA is constrained to lossless mode.
 - Benchmarked [fixture_4.fastq](../../tests/data/fixture_4.fastq) alone and paired with [fixture_8.fastq](../../tests/data/fixture_8.fastq), plus the first 5,000 records of [fixture_1.fastq](../../tests/data/fixture_1.fastq), normalized to LF for that extracted sample. Each run used forced memory routing, two threads, preserved order, and the default compression level. All decoded lanes matched their inputs' SHA-256.
 - Parsed `cp.bin` using the existing [archive-spec reader](../../tools/dev/check_archive_spec.py): all cases selected DNA; the extracted variable-length fixture used long mode with a maximum sampled read length of 729, while the short fixtures used short mode with a maximum read length of 100. The long fixture's biological assay/source is undocumented, so it measures the general long-mode path rather than a verified DNA library.
 

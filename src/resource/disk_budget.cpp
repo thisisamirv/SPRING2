@@ -24,7 +24,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <windef.h> // IWYU pragma: keep
+#include <windows.h> // IWYU pragma: keep
 
 #include <errhandlingapi.h>
 #include <fileapi.h>

@@ -1,3 +1,4 @@
+#include "common/params.h"
 #include "integration_test_support.h"
 #include <algorithm>
 #include <array>
@@ -7,6 +8,7 @@
 #include <ios>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,6 +30,92 @@ constexpr int kAtacLikeRecords = 10000;
 constexpr int kGroupedAtacRecords = 2000;
 constexpr int kGroupedRnaTransformRecords = 1000;
 constexpr int kGroupedRnaAlignmentRecords = 5000;
+
+enum class MatrixFormat { fastq, fasta };
+enum class MatrixQualityMode {
+  lossless,
+  ill_bin,
+  binary,
+  strip_quality,
+  strip_order
+};
+enum class MatrixLayout { single, paired, grouped };
+
+struct PairwiseMatrixCase {
+  const char *name;
+  MatrixFormat format;
+  MatrixQualityMode quality_mode;
+  const char *route;
+  bool long_reads;
+  MatrixLayout layout;
+};
+
+void create_matrix_lane(const std::string &path, MatrixFormat format, int lane,
+                        int read_length) {
+  std::ofstream output(path, std::ios::binary);
+  REQUIRE(output.is_open());
+  static constexpr std::string_view kBases = "ACGT";
+  for (int record = 0; record < 4; ++record) {
+    std::string sequence;
+    sequence.reserve(static_cast<std::size_t>(read_length));
+    for (int position = 0; position < read_length; ++position) {
+      const auto base_index =
+          static_cast<std::size_t>(record * 7 + lane * 3 + position * 5);
+      sequence.push_back(kBases.at(base_index % kBases.size()));
+    }
+
+    if (format == MatrixFormat::fasta) {
+      output << ">pairwise_" << record << '\n' << sequence << '\n';
+    } else {
+      output << "@pairwise_" << record << '\n'
+             << sequence << "\n+\n"
+             << std::string(static_cast<std::size_t>(read_length), 'I') << '\n';
+    }
+  }
+}
+
+auto matrix_records(const std::string &path, MatrixFormat format,
+                    bool ignore_quality) -> std::vector<std::string> {
+  std::ifstream input(path, std::ios::binary);
+  REQUIRE(input.is_open());
+  std::vector<std::string> records;
+  if (format == MatrixFormat::fasta) {
+    std::string line;
+    std::string record;
+    while (std::getline(input, line)) {
+      if (!line.empty() && line.front() == '>') {
+        if (!record.empty()) {
+          records.push_back(std::move(record));
+        }
+        record = line;
+      } else {
+        record += '\n';
+        record += line;
+      }
+    }
+    if (!record.empty()) {
+      records.push_back(std::move(record));
+    }
+    return records;
+  }
+
+  std::string id;
+  std::string sequence;
+  std::string separator;
+  std::string quality;
+  while (std::getline(input, id)) {
+    REQUIRE(static_cast<bool>(std::getline(input, sequence)));
+    REQUIRE(static_cast<bool>(std::getline(input, separator)));
+    REQUIRE(static_cast<bool>(std::getline(input, quality)));
+    std::string record = id + '\n' + sequence;
+    if (!ignore_quality) {
+      record += '\n';
+      record += quality;
+    }
+    records.push_back(std::move(record));
+  }
+  return records;
+}
 
 auto paired_fastq_records(const std::array<std::string, 2> &paths)
     -> std::vector<std::string> {
@@ -533,6 +621,116 @@ TEST_CASE("RNA transforms respect lossy and stripped quality modes") {
     }
   }
   fs::remove_all(dir);
+}
+
+TEST_CASE("Supported input dimensions have pairwise round-trip coverage") {
+  static constexpr PairwiseMatrixCase kCases[] = {
+      {"fasta_lossless_disk_short_single", MatrixFormat::fasta,
+       MatrixQualityMode::lossless, "disk", false, MatrixLayout::single},
+      {"fastq_strip_order_disk_long_paired", MatrixFormat::fastq,
+       MatrixQualityMode::strip_order, "disk", true, MatrixLayout::paired},
+      {"fastq_binary_memory_short_grouped", MatrixFormat::fastq,
+       MatrixQualityMode::binary, "memory", false, MatrixLayout::grouped},
+      {"fasta_lossless_auto_long_grouped", MatrixFormat::fasta,
+       MatrixQualityMode::lossless, "auto", true, MatrixLayout::grouped},
+      {"fastq_ill_bin_auto_long_single", MatrixFormat::fastq,
+       MatrixQualityMode::ill_bin, "auto", true, MatrixLayout::single},
+      {"fastq_strip_quality_auto_short_paired", MatrixFormat::fastq,
+       MatrixQualityMode::strip_quality, "auto", false, MatrixLayout::paired},
+      {"fasta_lossless_memory_long_paired", MatrixFormat::fasta,
+       MatrixQualityMode::lossless, "memory", true, MatrixLayout::paired},
+      {"fastq_strip_quality_memory_long_single", MatrixFormat::fastq,
+       MatrixQualityMode::strip_quality, "memory", true, MatrixLayout::single},
+      {"fastq_ill_bin_disk_short_grouped", MatrixFormat::fastq,
+       MatrixQualityMode::ill_bin, "disk", false, MatrixLayout::grouped},
+      {"fastq_binary_auto_long_paired", MatrixFormat::fastq,
+       MatrixQualityMode::binary, "auto", true, MatrixLayout::paired},
+      {"fastq_strip_order_auto_short_single", MatrixFormat::fastq,
+       MatrixQualityMode::strip_order, "auto", false, MatrixLayout::single},
+      {"fastq_ill_bin_memory_long_paired", MatrixFormat::fastq,
+       MatrixQualityMode::ill_bin, "memory", true, MatrixLayout::paired},
+      {"fastq_strip_order_memory_short_grouped", MatrixFormat::fastq,
+       MatrixQualityMode::strip_order, "memory", false, MatrixLayout::grouped},
+      {"fastq_strip_quality_disk_long_grouped", MatrixFormat::fastq,
+       MatrixQualityMode::strip_quality, "disk", true, MatrixLayout::grouped},
+      {"fastq_binary_disk_long_single", MatrixFormat::fastq,
+       MatrixQualityMode::binary, "disk", true, MatrixLayout::single},
+      {"fastq_lossless_memory_short_grouped", MatrixFormat::fastq,
+       MatrixQualityMode::lossless, "memory", false, MatrixLayout::grouped},
+  };
+  static constexpr std::array<const char *, 5> kLaneOptions{
+      "--R1", "--R2", "--R3", "--I1", "--I2"};
+
+  const std::string root = "pairwise_roundtrip_matrix_tmp";
+  fs::create_directories(root);
+  for (const auto &test_case : kCases) {
+    CAPTURE(test_case.name);
+    const std::string dir = root + "/" + test_case.name;
+    fs::create_directories(dir);
+    const bool fasta = test_case.format == MatrixFormat::fasta;
+    const std::string extension = fasta ? ".fasta" : ".fastq";
+    const int read_length =
+        test_case.long_reads ? static_cast<int>(spring::MAX_READ_LEN) + 1 : 100;
+    const size_t lane_count =
+        test_case.layout == MatrixLayout::single
+            ? 1
+            : (test_case.layout == MatrixLayout::paired ? 2 : 5);
+    std::vector<std::string> inputs;
+    std::vector<std::string> outputs;
+    for (size_t lane = 0; lane < lane_count; ++lane) {
+      inputs.push_back(dir + "/input" + std::to_string(lane) + extension);
+      outputs.push_back(dir + "/output" + std::to_string(lane) + extension);
+      create_matrix_lane(inputs.back(), test_case.format,
+                         static_cast<int>(lane), read_length);
+    }
+
+    std::string compress_command = spring_exe() + " -c";
+    for (size_t lane = 0; lane < lane_count; ++lane) {
+      compress_command += " ";
+      compress_command += kLaneOptions.at(lane);
+      compress_command += " ";
+      compress_command += q(inputs.at(lane));
+    }
+    const std::string archive = dir + "/matrix.sp";
+    compress_command +=
+        " -o " + q(archive) + " -t 1 -y dna --compression-route ";
+    compress_command += test_case.route;
+    if (test_case.quality_mode == MatrixQualityMode::ill_bin) {
+      compress_command += " -q ill_bin";
+    } else if (test_case.quality_mode == MatrixQualityMode::binary) {
+      compress_command += " -q binary 30 40 10";
+    } else if (test_case.quality_mode == MatrixQualityMode::strip_quality) {
+      compress_command += " --strip q";
+    } else if (test_case.quality_mode == MatrixQualityMode::strip_order) {
+      compress_command += " --strip o";
+    }
+    run_spring(compress_command);
+
+    std::string decompress_command =
+        spring_exe() + " -d -i " + q(archive) + " -o";
+    for (const auto &output : outputs) {
+      decompress_command += " " + q(output);
+    }
+    decompress_command += " -t 1";
+    run_spring(decompress_command);
+
+    const bool ignore_quality =
+        test_case.quality_mode == MatrixQualityMode::ill_bin ||
+        test_case.quality_mode == MatrixQualityMode::binary ||
+        test_case.quality_mode == MatrixQualityMode::strip_quality;
+    for (size_t lane = 0; lane < lane_count; ++lane) {
+      auto expected =
+          matrix_records(inputs.at(lane), test_case.format, ignore_quality);
+      auto actual =
+          matrix_records(outputs.at(lane), test_case.format, ignore_quality);
+      if (test_case.quality_mode == MatrixQualityMode::strip_order) {
+        std::ranges::sort(expected);
+        std::ranges::sort(actual);
+      }
+      CHECK(actual == expected);
+    }
+  }
+  fs::remove_all(root);
 }
 
 } // namespace

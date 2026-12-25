@@ -1915,11 +1915,12 @@ auto reorder_main(reorder_input_artifact input_artifact,
 
   setglobalarrays(reorder_state);
 
-  // Chunk large read pools so the bitset working set stays bounded. Default
-  // cap is 50 M reads (~2 GB at 40 bytes/read). Larger --memory / detected RAM
-  // budgets may raise the cap (never below 50 M). SPRING2_REORDER_CHUNK_SIZE
-  // remains an absolute override for tests.
-  const uint32_t kReorderChunkReads = [](uint64_t memory_budget) -> uint32_t {
+  // Memory-backed reorder uses a 50 M-read floor and may scale up with the
+  // memory budget. Disk-backed reorder uses a smaller cap because each chunk
+  // also materializes encoded output before spilling it.
+  const std::string &spill_dir = cp.encoding.reorder_spill_dir;
+  const uint32_t kReorderChunkReads =
+      [&spill_dir](uint64_t memory_budget) -> uint32_t {
     const auto env = read_environment_variable("SPRING2_REORDER_CHUNK_SIZE");
     if (env) {
       const auto override_reads =
@@ -1934,12 +1935,21 @@ auto reorder_main(reorder_input_artifact input_artifact,
         .available_memory_bytes = memory_budget,
         .bytes_per_read = bitset_size / 8U,
     };
+    if (!spill_dir.empty()) {
+      return compute_disk_reorder_chunk_reads(sizing);
+    }
     return compute_reorder_chunk_reads(sizing);
   }(cp.encoding.available_memory_bytes);
   const uint32_t total0 = reorder_state.numreads_array.at(0);
   const uint32_t total1 = reorder_state.numreads_array.at(1);
   const bool use_chunked = (reorder_state.numreads > kReorderChunkReads);
-  if (kReorderChunkReads > kDefaultReorderChunkReads) {
+  if (!spill_dir.empty()) {
+    SPRING_LOG_INFO(
+        "Disk-backed reorder chunk cap: " +
+        format_uint_with_commas(kReorderChunkReads) + " reads (" +
+        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
+        " MiB available)");
+  } else if (kReorderChunkReads > kDefaultReorderChunkReads) {
     SPRING_LOG_INFO(
         "Reorder chunk cap raised to " +
         format_uint_with_commas(kReorderChunkReads) +
@@ -1961,7 +1971,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
   // In disk_path mode the reorder artifact directory is passed as spill_dir.
   // Spilling streams + singleton sequences per chunk prevents accumulating
   // ~29 GB (streams) + ~7 GB/chunk (singleton_read_bytes) in RAM.
-  const std::string &spill_dir = cp.encoding.reorder_spill_dir;
   const bool use_spill = use_chunked && !spill_dir.empty();
   const bool input_streams_on_disk =
       !input_artifact.clean_read_files.at(0).empty();
@@ -1975,6 +1984,25 @@ auto reorder_main(reorder_input_artifact input_artifact,
     const fs::path path = fs::path(spill_dir) / name;
     fs::create_directories(path.parent_path());
     std::ofstream file(path, spring::binary_open_mode());
+    if (!file) {
+      throw std::runtime_error("Cannot write spill file: " + path.string());
+    }
+    if (!data.empty()) {
+      write_disk_bytes(file, path, data);
+    }
+    if (!file) {
+      throw std::runtime_error("Failed writing spill file: " + path.string());
+    }
+  };
+
+  auto spill_append = [&spill_dir](const std::string &name,
+                                   const std::string &data, bool append) {
+    namespace fs = std::filesystem;
+    const fs::path path = fs::path(spill_dir) / name;
+    fs::create_directories(path.parent_path());
+    const auto mode =
+        spring::binary_open_mode(append ? std::ios::app : std::ios::openmode{});
+    std::ofstream file(path, mode);
     if (!file) {
       throw std::runtime_error("Cannot write spill file: " + path.string());
     }
@@ -2236,25 +2264,42 @@ auto reorder_main(reorder_input_artifact input_artifact,
                                : total0 + done1 + (local_id - chunk0);
     };
 
-    // Merge chunk output into the combined artifact.
+    // Merge chunk output in memory or append it to the disk-backed artifact.
     for (int tid = 0; tid < reorder_state.num_thr; ++tid) {
       auto &src = chunk_artifact.aligned_shards.at(static_cast<size_t>(tid));
+      if (src.order_bytes.size() % sizeof(uint32_t) != 0) {
+        throw std::runtime_error("Reorder chunk order has a partial record.");
+      }
+      if (use_spill) {
+        const std::string prefix =
+            "aligned_shards/" + std::to_string(tid) + "/";
+        for (size_t k = 0; k < src.order_bytes.size(); k += sizeof(uint32_t)) {
+          uint32_t id = 0;
+          std::memcpy(&id, src.order_bytes.data() + k, sizeof(id));
+          id = global_read_id(id);
+          std::memcpy(src.order_bytes.data() + k, &id, sizeof(id));
+        }
+        const bool append = chunk_idx != 0;
+        spill_append(prefix + "read_bytes.bin", src.read_bytes, append);
+        spill_append(prefix + "orientation_bytes.bin", src.orientation_bytes,
+                     append);
+        spill_append(prefix + "flag_bytes.bin", src.flag_bytes, append);
+        spill_append(prefix + "position_bytes.bin", src.position_bytes, append);
+        spill_append(prefix + "order_bytes.bin", src.order_bytes, append);
+        spill_append(prefix + "read_length_bytes.bin", src.read_length_bytes,
+                     append);
+        continue;
+      }
+
       auto &dst = artifact.aligned_shards.at(static_cast<size_t>(tid));
       dst.read_bytes += src.read_bytes;
       dst.orientation_bytes += src.orientation_bytes;
       dst.flag_bytes += src.flag_bytes;
       dst.position_bytes += src.position_bytes;
       dst.read_length_bytes += src.read_length_bytes;
-      if (src.order_bytes.size() % sizeof(uint32_t) != 0) {
-        throw std::runtime_error("Reorder chunk order has a partial record.");
-      }
       for (size_t k = 0; k < src.order_bytes.size(); k += sizeof(uint32_t)) {
         uint32_t id = 0;
-        std::memcpy(&id,
-                    std::span<const char>(src.order_bytes)
-                        .subspan(k, sizeof(uint32_t))
-                        .data(),
-                    sizeof(uint32_t));
+        std::memcpy(&id, src.order_bytes.data() + k, sizeof(id));
         id = global_read_id(id);
         detail::append_binary(dst.order_bytes, id);
       }
@@ -2326,17 +2371,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
           std::move(input_artifact.n_read_order_bytes);
       spill_write("n_read_bytes.bin", artifact.n_read_bytes);
       spill_write("n_read_order_bytes.bin", artifact.n_read_order_bytes);
-    }
-
-    for (int tid = 0; tid < reorder_state.num_thr; ++tid) {
-      const std::string prefix = "aligned_shards/" + std::to_string(tid) + "/";
-      const auto &shard = artifact.aligned_shards.at(static_cast<size_t>(tid));
-      spill_write(prefix + "read_bytes.bin", shard.read_bytes);
-      spill_write(prefix + "orientation_bytes.bin", shard.orientation_bytes);
-      spill_write(prefix + "flag_bytes.bin", shard.flag_bytes);
-      spill_write(prefix + "position_bytes.bin", shard.position_bytes);
-      spill_write(prefix + "order_bytes.bin", shard.order_bytes);
-      spill_write(prefix + "read_length_bytes.bin", shard.read_length_bytes);
     }
 
     // Signal to the workflow that the full artifact is already on disk.
