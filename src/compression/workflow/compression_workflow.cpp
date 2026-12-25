@@ -30,6 +30,9 @@
 #include "read_reordering.h"
 #include "resource/memory_budget.h"
 #include "resource/memory_manager.h"
+#include "rna_segment_dictionary.h"
+#include "rna_split_reference.h"
+#include "rna_stream_codecs.h"
 #include "stream_reordering.h"
 #include "text_format.h"
 #include "thread_pool.h"
@@ -1216,6 +1219,22 @@ template <typename State> void run_short_read_quality_id(State &state) {
   }
 }
 
+auto uses_rna_extensions(
+    const std::unordered_map<std::string, std::string> &members) -> bool {
+  const std::string length_prefix =
+      std::string("read_lengths.bin") + RNA_LENGTH_BLOCK_SUFFIX + '.';
+  const std::string position_prefix =
+      std::string("read_pos.bin") + RNA_POSITION_BLOCK_SUFFIX + '.';
+  const std::string split_prefix =
+      std::string("read_unaligned.txt") + RNA_SPLIT_BLOCK_SUFFIX + '.';
+  return members.contains(RNA_SEGMENT_MEMBER) ||
+         std::ranges::any_of(members, [&](const auto &member) {
+           return member.first.starts_with(length_prefix) ||
+                  member.first.starts_with(position_prefix) ||
+                  member.first.starts_with(split_prefix);
+         });
+}
+
 template <typename State> void run_short_read_stream_compression(State &state) {
   auto &storage_plan = state.storage_plan.get();
   if (recheck_stage_if_needed(
@@ -1244,26 +1263,30 @@ template <typename State> void run_short_read_stream_compression(State &state) {
                 state.encoder_artifact_dir.string());
             state.reordered_streams_on_disk = true;
           }
-          state.stage_archive_members_from_dir(state.encoder_artifact_dir /
-                                               "archive_members");
-          state.stage_archive_members(reorder_compress_streams(
+          auto stream_members = reorder_compress_streams(
               state.cp.get(), state.encoder_artifact_dir.string(),
               resolve_archive_entry_disk_path(
                   state.encoder_artifact_dir.string(),
                   "read_order_entries.bin"),
-              storage_plan.available_memory_bytes));
+              storage_plan.available_memory_bytes);
+          state.stage_archive_members_from_dir(state.encoder_artifact_dir /
+                                               "archive_members");
+          state.cp.get().encoding.rna_extensions_used =
+              uses_rna_extensions(stream_members);
+          state.stage_archive_members(stream_members);
           return;
         }
         ensure_reordered_streams_loaded(state);
         auto &archive_members = state.archive_members.get();
+        auto stream_members = reorder_compress_streams(
+            state.cp.get(), state.reordered_streams_artifact,
+            &state.reordered_streams_artifact.read_order_entries);
         merge_archive_members(
             archive_members,
             std::move(state.reordered_streams_artifact.archive_members));
-        merge_archive_members(
-            archive_members,
-            reorder_compress_streams(
-                state.cp.get(), state.reordered_streams_artifact,
-                &state.reordered_streams_artifact.read_order_entries));
+        state.cp.get().encoding.rna_extensions_used =
+            uses_rna_extensions(stream_members);
+        merge_archive_members(archive_members, std::move(stream_members));
       });
 
   release_reordered_streams(state);

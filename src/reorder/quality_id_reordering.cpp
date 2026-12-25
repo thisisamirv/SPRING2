@@ -854,19 +854,27 @@ void reorder_cb_prefixes(
 void reorder_poly_at_tails(
     const std::array<std::string, 2> &raw_tail_streams,
     const std::vector<uint32_t> &reordered_positions, const uint32_t num_reads,
-    const bool paired_end,
+    const compression_params &cp,
     std::unordered_map<std::string, std::string> &archive_members) {
+  const bool paired_end = cp.encoding.paired_end;
   for (int stream_index = 0; stream_index < 2; stream_index++) {
     if (stream_index == 1 && !paired_end) {
       continue;
     }
+    const auto original_length =
+        cp.encoding.rna_fixed_read_lengths.at(stream_index);
     const std::string tail_path =
-        "tail_sparse_" + std::to_string(stream_index + 1) + ".bin.bsc";
+        std::string(original_length != 0 ? "tail_inferred_" : "tail_sparse_") +
+        std::to_string(stream_index + 1) + ".bin.bsc";
     const std::string &raw_tails =
         raw_tail_streams.at(static_cast<std::size_t>(stream_index));
     const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
-    const auto sparse = encode_sparse_rna_tails(raw_tails, file_read_count,
-                                                reordered_positions);
+    const auto sparse =
+        original_length != 0
+            ? encode_inferred_rna_tails(raw_tails, file_read_count,
+                                        reordered_positions, original_length)
+            : encode_sparse_rna_tails(raw_tails, file_read_count,
+                                      reordered_positions);
     add_archive_member(
         archive_members, tail_path,
         bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end())));
@@ -1096,7 +1104,7 @@ auto reorder_compress_quality_id(
   if (cp.encoding.poly_at_stripped) {
     SPRING_LOG_INFO("Reordering poly-A/T tails");
     reorder_poly_at_tails(artifact.raw_tail_streams, reordered_positions,
-                          num_reads, paired_end, archive_members);
+                          num_reads, cp, archive_members);
   }
 
   if (cp.encoding.cb_prefix_stripped) {
@@ -1217,7 +1225,7 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
 
   if (cp.encoding.poly_at_stripped) {
     reorder_poly_at_tails(tail_artifact.raw_tail_streams, reordered_positions,
-                          num_reads, paired_end, archive_members);
+                          num_reads, cp, archive_members);
   }
   if (cp.encoding.cb_prefix_stripped) {
     reorder_cb_prefixes(

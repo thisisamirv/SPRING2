@@ -648,10 +648,11 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
 } // namespace
 
 void write_compression_params(std::ostream &out, const compression_params &cp) {
-  const uint32_t version =
-      cp.encoding.has_text_format || cp.encoding.poly_at_stripped
-          ? ARCHIVE_FORMAT_VERSION_V3
-          : CURRENT_ARCHIVE_FORMAT_VERSION;
+  const uint32_t version = cp.encoding.has_text_format ||
+                                   cp.encoding.poly_at_stripped ||
+                                   cp.encoding.rna_extensions_used
+                               ? ARCHIVE_FORMAT_VERSION_V3
+                               : CURRENT_ARCHIVE_FORMAT_VERSION;
   write_archive_metadata_header(out, version);
   write_compression_params_body(out, cp);
 }

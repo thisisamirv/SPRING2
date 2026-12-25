@@ -109,9 +109,15 @@ index. Payload members MAY be empty; an empty member is not by itself an error.
 | `format_<s>.bsc` | `format_version` 3, only for streams that depart from the default text form | text formatting exceptions |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | assay-specific transforms (see the `cp.bin` transform flags) | side streams for stripped barcode prefixes, tails and adapters |
+| `tail_inferred_<s>.bin.bsc` | format version 3, fixed-length short-read RNA tails | original read length and compressed tail-base bitmap |
 | `tail_sparse_<s>.bin.bsc` | format version 3, short-read RNA tails | compressed sparse, grouped short-read tail metadata |
 | `tail_sparse_<s>.bin` | earlier version 3 pre-release archives | sparse, grouped short-read tail metadata and qualities |
 | `rna_tail_<s>.<N>.bsc` | format version 3, long-read RNA blocks containing stripped tails | long-read RNA tail metadata and qualities |
+| `rna_segments.bin` | format version 3, when a short-read RNA segment block is selected | shared inferred sequence dictionary |
+| `read_unaligned.txt.rna.<N>.bsc` | format version 3, selected short-read RNA blocks | dictionary-coded unaligned reads |
+| `read_lengths.bin.rna_len.<N>.bsc` | format version 3, selected short-read RNA blocks | default and exceptional read lengths |
+| `read_pos.bin.rna_pos.<N>.bsc` | format version 3, selected order-preserving short-read RNA blocks | frequency-ranked reference-position bins |
+| `read_unaligned.txt.rna_split.<N>.bsc` | format version 3, selected short-read RNA blocks | split-reference and literal unaligned reads |
 
 Rules:
 
@@ -200,10 +206,23 @@ MUST be rejected.
 
 Version 3 has exactly the version 2 metadata layout. Writers emit it when an
 input stream needs `format_<s>.bsc` members to reproduce its original text
-byte for byte (§10), or when an RNA tail is stripped. Readers that do
-not support version 3 must reject these archives.
+byte for byte (§10), when an RNA tail is stripped, or when an RNA-specific
+block encoding is used. Readers that do not support version 3 must reject
+these archives. Earlier version 3 pre-release readers without support for
+these block encodings must not decode archives that use them.
 
-For short reads, a new writer stores `tail_sparse_<s>.bin.bsc` for each input
+For short reads whose original lengths are constant within each primary
+stream, a writer stores `tail_inferred_<s>.bin.bsc` for each stream. After
+libbsc decompression, the member contains a little-endian `uint16` original
+length, a little-endian `uint32` read count, and one bit per read in encoded
+order (least-significant bit first). A set bit indicates a T tail; a clear bit
+indicates an A tail or no tail. The tail length is the original length minus
+the decoded sequence length after any barcode prefix is restored. Unused
+padding bits must be zero. Quality blocks contain the original qualities
+except any separately stored barcode prefix. If either primary stream has
+variable lengths, the writer uses the sparse format for both streams.
+
+Otherwise, a writer stores `tail_sparse_<s>.bin.bsc` for each input
 stream when any short-read tail was stripped. Each libbsc-decompressed stream
 begins with a little-endian `uint32` group count. Each group contains a little-endian
 `uint16` packed tail value `(length << 1) | is_T`, a little-endian `uint32`
@@ -221,8 +240,8 @@ each index is followed by `length` tail-quality bytes when qualities are
 preserved, and the normal quality blocks contain only residual qualities.
 Earlier archives also use dense `tail_<s>.bin` members with one packed value
 per read. Readers must continue to accept both older representations.
-Dense, raw sparse, and compressed sparse members must not be mixed within an
-archive.
+Dense, raw sparse, compressed sparse, and inferred tail members must not be
+mixed within an archive.
 
 Each `rna_tail_<s>.<N>.bsc` decompresses to one record per read in the
 corresponding long-read block. Each record starts with a little-endian `uint32`
@@ -231,6 +250,59 @@ tail length. Zero means no tail; otherwise a one-byte original base (`A`, `T`,
 preserved. A missing block member means no reads in that block were stripped.
 The restored read must have a nonempty residual and a tail longer than 20
 bases; reads containing `N` or `n` are not transformed.
+
+For short RNA reads, `rna_segments.bin` contains a little-endian `uint32`
+entry count (1–2048), followed by that many distinct little-endian `uint64`
+values. Each value packs a 32-base segment in two bits per base, with the
+first base in the most significant bits and `A=0`, `C=1`, `G=2`, `T=3`.
+Entries are in estimated frequency order. They are inferred from sampled
+input reads, not identified as annotated transcripts, exons or junctions.
+
+The dictionary may be referenced by either mate's unaligned sequence bytes.
+An encoded block replaces `read_unaligned.txt.<N>.bsc` with
+`read_unaligned.txt.rna.<N>.bsc`; the two forms must not coexist for a block.
+After libbsc decompression, an encoded block has a little-endian `uint32`
+restored byte count and a little-endian `uint32` command-byte count, followed
+by the command bytes and then the literal bytes. Each little-endian `uint16`
+command with bit 15 set emits dictionary entry `command & 0x7fff`; otherwise
+the command is a nonzero literal byte count (at most 32767), copied from the
+literal stream. References and literals must exactly consume their streams and
+produce the stated byte count, bounded by the number and maximum length of
+reads in that block. Ordinary read-length and alignment streams then split the
+restored bytes into records. Long reads continue to use their existing format.
+
+An optional `read_lengths.bin.rna_len.<N>.bsc` replaces the ordinary length
+member for the block. After libbsc decompression it contains a little-endian
+`uint32` length count, one little-endian `uint16` default length per mate
+(one for single-end input), a least-significant-bit-first exception bitmap,
+and one little-endian `uint16` for each set bit, in read order. In paired
+blocks the length order alternates mates. Unused bitmap bits must be zero,
+exception values must differ from the corresponding default, and all values
+must fit the short-read length bound.
+
+An optional `read_pos.bin.rna_pos.<N>.bsc` replaces the ordinary position
+member in an order-preserving block. After libbsc decompression it contains a
+little-endian `uint32` position count, a `uint8` bin count (at most 255),
+that many distinct little-endian `uint64` bin numbers, and one code byte per
+position, followed by position payloads. A code below 255 indexes the bin
+table and consumes a little-endian `uint16` offset below 4096; the position is
+`bin * 4096 + offset`. Code 255 consumes a little-endian `uint64` absolute
+position instead. The bin table is ranked by frequency. Payloads are consumed
+in position order, and all codes and payload bytes must be consumed exactly.
+
+An optional `read_unaligned.txt.rna_split.<N>.bsc` replaces the ordinary or
+segment-dictionary unaligned member for a block; those forms must not coexist.
+After libbsc decompression it contains a little-endian `uint32` unaligned-read
+count and `uint32` reference-record byte count, a least-significant-bit-first
+bitmap, the reference records, and literal read bytes. A clear bit copies
+the corresponding read length from the literal stream. A set bit consumes
+two little-endian `uint64` pseudo-reference offsets and a little-endian
+`uint16` split length, reconstructing the read from the two reference
+intervals. Each interval must contain at least 16 bases and remain within the
+stored pseudo-reference. Read flags and decoded read lengths determine
+unaligned-read order and sizes; bitmap padding and all stream lengths must be
+valid. Matches are exact and use the forward orientation of the stored
+pseudo-reference; no biological annotation or external reference is required.
 
 Original SPRING (pre-SPRING2) archives have a fixed 64-byte `cp.bin` of an
 unrelated layout. They are a separate legacy family outside this specification;

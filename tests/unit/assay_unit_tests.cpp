@@ -9,6 +9,9 @@
 #include "assay_sc_atac.h"
 #include "assay_sc_rna.h"
 #include "params.h"
+#include "rna_segment_dictionary.h"
+#include "rna_split_reference.h"
+#include "rna_stream_codecs.h"
 #include "rna_tail_sparse.h"
 #include <array>
 #include <cstddef>
@@ -18,6 +21,7 @@
 #include <fstream>
 #include <ios>
 #include <ostream>
+#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1965,6 +1969,275 @@ TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
   duplicate.at(10) = 1;
   CHECK_THROWS_AS(spring::SparseRnaTailReader(duplicate, 4, true),
                   std::runtime_error);
+}
+
+TEST_CASE(
+    "RNA segment dictionary ranks sampled repeats and restores literals") {
+  const std::string frequent = "ACGTCGATGCTAGTCGATCGTGACCTAGGCAT";
+  const std::string less_frequent = "GACTTGCACTGACCGTATCGACTGGTACCTGA";
+  REQUIRE(frequent.size() == spring::RNA_SEGMENT_LENGTH);
+  REQUIRE(less_frequent.size() == spring::RNA_SEGMENT_LENGTH);
+  spring::RnaSegmentSampler sampler;
+  for (int i = 0; i < 1600; ++i) {
+    sampler.observe(frequent);
+  }
+  for (int i = 0; i < 1000; ++i) {
+    sampler.observe(less_frequent);
+  }
+  for (int i = 0; i < 400; ++i) {
+    sampler.observe(std::string(96, 'A'));
+  }
+  const auto words = sampler.finish();
+  REQUIRE(words.size() >= 2);
+  const auto pack = [](const std::string &sequence) {
+    uint64_t word = 0;
+    for (const char base : sequence) {
+      word =
+          (word << 2U) | static_cast<uint64_t>(std::string("ACGT").find(base));
+    }
+    return word;
+  };
+  CHECK(words.at(0) == pack(frequent));
+  CHECK(words.at(1) == pack(less_frequent));
+
+  const spring::RnaSegmentDictionary dictionary(words);
+  const auto serialized = dictionary.serialize();
+  const auto parsed = spring::RnaSegmentDictionary::parse(
+      std::string_view(serialized.data(), serialized.size()));
+  const std::string input =
+      "NN" + frequent + "acgt" + less_frequent + frequent + "T";
+  const auto encoded = parsed.encode(std::span(input.data(), input.size()));
+  CHECK(encoded.size() < input.size());
+  const auto decoded = parsed.decode(encoded, input.size());
+  CHECK(std::string(decoded.begin(), decoded.end()) == input);
+  CHECK_THROWS_AS(static_cast<void>(parsed.decode(encoded, input.size() - 1)),
+                  std::runtime_error);
+  CHECK_THROWS_AS(
+      static_cast<void>(spring::RnaSegmentDictionary::parse(
+          std::string_view(serialized.data(), serialized.size() - 1))),
+      std::runtime_error);
+  auto truncated = encoded;
+  truncated.pop_back();
+  CHECK_THROWS_AS(static_cast<void>(parsed.decode(truncated, input.size())),
+                  std::runtime_error);
+  const std::vector<char> bad_reference{32,
+                                        0,
+                                        0,
+                                        0,
+                                        2,
+                                        0,
+                                        0,
+                                        0,
+                                        static_cast<char>(0xff),
+                                        static_cast<char>(0xff)};
+  CHECK_THROWS_AS(static_cast<void>(parsed.decode(bad_reference, 32)),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::RnaSegmentDictionary(
+                      std::array<uint64_t, 2>{words.at(0), words.at(0)}),
+                  std::runtime_error);
+  const std::string overlapping = "A" + frequent;
+  const std::array<uint64_t, 2> overlapping_words{
+      pack(frequent), pack(overlapping.substr(0, spring::RNA_SEGMENT_LENGTH))};
+  const spring::RnaSegmentDictionary ranked(overlapping_words);
+  const auto ranked_encoded =
+      ranked.encode(std::span(overlapping.data(), overlapping.size()));
+  REQUIRE(ranked_encoded.size() >= 12);
+  CHECK(static_cast<unsigned char>(ranked_encoded.at(8)) == 1);
+  CHECK(static_cast<unsigned char>(ranked_encoded.at(10)) == 0);
+  CHECK(static_cast<unsigned char>(ranked_encoded.at(11)) == 0x80);
+  const auto ranked_decoded = ranked.decode(ranked_encoded, overlapping.size());
+  CHECK(std::string(ranked_decoded.begin(), ranked_decoded.end()) ==
+        overlapping);
+}
+
+TEST_CASE("RNA segment codec handles mixed and long literal spans") {
+  const std::string segment = "ACGTCGATGCTAGTCGATCGTGACCTAGGCAT";
+  uint64_t word = 0;
+  for (const char base : segment) {
+    word = (word << 2U) | static_cast<uint64_t>(std::string("ACGT").find(base));
+  }
+  const std::array words{word};
+  const spring::RnaSegmentDictionary dictionary(words);
+  std::mt19937 random(137);
+  constexpr std::string_view alphabet = "ACGTNacgt";
+  for (int iteration = 0; iteration < 100; ++iteration) {
+    std::string input;
+    for (int i = 0; i < iteration * 7; ++i) {
+      input.push_back(alphabet.at(random() % alphabet.size()));
+      if ((i + iteration) % 29 == 0) {
+        input += segment;
+      }
+    }
+    const auto encoded =
+        dictionary.encode(std::span(input.data(), input.size()));
+    const auto decoded = dictionary.decode(encoded, input.size());
+    CHECK(std::string(decoded.begin(), decoded.end()) == input);
+  }
+  const std::string long_literal = std::string(70000, 'N') + segment;
+  const auto encoded =
+      dictionary.encode(std::span(long_literal.data(), long_literal.size()));
+  const auto decoded = dictionary.decode(encoded, long_literal.size());
+  CHECK(std::string(decoded.begin(), decoded.end()) == long_literal);
+}
+
+TEST_CASE(
+    "RNA compact length streams round-trip paired and exceptional values") {
+  const std::array<uint16_t, 12> values{75, 59, 75, 59, 51, 59,
+                                        75, 34, 75, 59, 75, 59};
+  const std::span<const char> input(
+      reinterpret_cast<const char *>(values.data()), sizeof(values));
+  for (const bool paired : {false, true}) {
+    const auto encoded = spring::encode_rna_lengths(input, paired);
+    const auto decoded =
+        spring::decode_rna_lengths(encoded, values.size(), paired);
+    CHECK(
+        std::equal(decoded.begin(), decoded.end(), input.begin(), input.end()));
+    CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_lengths(
+                        encoded, values.size() - 1, paired)),
+                    std::runtime_error);
+    auto truncated = encoded;
+    truncated.pop_back();
+    CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_lengths(
+                        truncated, values.size(), paired)),
+                    std::runtime_error);
+    auto trailing = encoded;
+    trailing.push_back(0);
+    CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_lengths(
+                        trailing, values.size(), paired)),
+                    std::runtime_error);
+  }
+}
+
+TEST_CASE("RNA position stream ranks frequent bins and rejects corruption") {
+  std::vector<uint64_t> values;
+  for (uint64_t i = 0; i < 1000; ++i) {
+    values.push_back((i % 5) * 4096 + i % 4096);
+  }
+  for (uint64_t i = 0; i < 300; ++i) {
+    values.push_back((1000 + i) * 4096);
+  }
+  const std::span<const char> input(
+      reinterpret_cast<const char *>(values.data()),
+      values.size() * sizeof(uint64_t));
+  const auto encoded = spring::encode_rna_positions(input);
+  const auto decoded = spring::decode_rna_positions(encoded, values.size());
+  CHECK(std::equal(decoded.begin(), decoded.end(), input.begin(), input.end()));
+  CHECK(encoded.size() < input.size());
+  CHECK_THROWS_AS(static_cast<void>(
+                      spring::decode_rna_positions(encoded, values.size() - 1)),
+                  std::runtime_error);
+  auto truncated = encoded;
+  truncated.pop_back();
+  CHECK_THROWS_AS(
+      static_cast<void>(spring::decode_rna_positions(truncated, values.size())),
+      std::runtime_error);
+  auto trailing = encoded;
+  trailing.push_back(0);
+  CHECK_THROWS_AS(
+      static_cast<void>(spring::decode_rna_positions(trailing, values.size())),
+      std::runtime_error);
+}
+
+TEST_CASE("RNA split references reconstruct exact segments and literals") {
+  std::mt19937 random(519);
+  std::string reference(2048, 'A');
+  for (auto &base : reference) {
+    base = std::string_view("ACGT").at(random() % 4);
+  }
+  const spring::RnaSplitReference index({reference});
+  const std::string joined =
+      reference.substr(40, 40) + reference.substr(1000, 40);
+  const std::string literal = "NNNNACGT";
+  const std::string input = joined + literal;
+  const std::array<uint16_t, 2> lengths{static_cast<uint16_t>(joined.size()),
+                                        static_cast<uint16_t>(literal.size())};
+  const auto encoded =
+      index.encode(std::span(input.data(), input.size()), lengths);
+  REQUIRE(encoded.size() > 8);
+  CHECK((static_cast<unsigned char>(encoded.at(8)) & 1U) != 0);
+  const auto reader = [&reference](uint64_t position, uint32_t length) {
+    if (position > reference.size() || length > reference.size() - position) {
+      throw std::runtime_error("Reference bounds");
+    }
+    return reference.substr(static_cast<size_t>(position), length);
+  };
+  const auto decoded =
+      spring::decode_rna_split_reference(encoded, lengths, reader);
+  CHECK(std::string(decoded.begin(), decoded.end()) == input);
+  auto truncated = encoded;
+  truncated.pop_back();
+  CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_split_reference(
+                      truncated, lengths, reader)),
+                  std::runtime_error);
+  auto bad_split = encoded;
+  bad_split.at(25) = 0;
+  bad_split.at(26) = 0;
+  CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_split_reference(
+                      bad_split, lengths, reader)),
+                  std::runtime_error);
+  auto bad_reference = encoded;
+  std::fill_n(bad_reference.begin() + 9, 8, static_cast<char>(0xff));
+  CHECK_THROWS_AS(static_cast<void>(spring::decode_rna_split_reference(
+                      bad_reference, lengths, reader)),
+                  std::runtime_error);
+
+  const std::array<char, 5> flags{'0', '1', '2', '3', '4'};
+  const std::array<uint16_t, 10> pair_lengths{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+  const auto unaligned_lengths = spring::rna_unaligned_lengths(
+      flags,
+      std::span(reinterpret_cast<const char *>(pair_lengths.data()),
+                sizeof(pair_lengths)),
+      true);
+  CHECK(unaligned_lengths == std::vector<uint16_t>{5, 6, 8, 9});
+}
+
+TEST_CASE("Fixed-length RNA tails infer lengths after reordering") {
+  std::string dense;
+  for (const uint16_t info : {uint16_t{50}, uint16_t{0}, uint16_t{43}}) {
+    std::array<char, sizeof(info)> bytes{};
+    std::memcpy(bytes.data(), &info, sizeof(info));
+    dense.append(bytes.data(), bytes.size());
+  }
+  constexpr std::array<uint32_t, 3> order{2, 0, 1};
+  const auto encoded = spring::encode_inferred_rna_tails(dense, 3, order, 30);
+  spring::SparseRnaTailReader reader(encoded, 3, true, uint32_t{0});
+  std::array<uint32_t, 3> lengths{30, 9, 5};
+  reader.add_quality_lengths(0, lengths);
+  constexpr std::array<uint32_t, 3> expected_lengths{30, 30, 30};
+  CHECK(lengths == expected_lengths);
+  for (const std::string &sequence :
+       {std::string(30, 'C'), std::string(9, 'C') + std::string(21, 'T'),
+        std::string(5, 'C') + std::string(25, 'A')}) {
+    std::string read = sequence.substr(0, sequence.find_last_not_of("AT") + 1);
+    std::string quality(30, 'I');
+    reader.restore(read, &quality);
+    CHECK(read == sequence);
+  }
+  CHECK_NOTHROW(reader.ensure_exhausted());
+  spring::SparseRnaTailReader with_prefix(encoded, 3, true, uint32_t{3});
+  std::array<uint32_t, 3> prefix_lengths{27, 6, 2};
+  with_prefix.add_quality_lengths(0, prefix_lengths);
+  constexpr std::array<uint32_t, 3> expected_prefix_lengths{27, 27, 27};
+  CHECK(prefix_lengths == expected_prefix_lengths);
+  for (const std::string &sequence :
+       {std::string(30, 'C'), std::string(9, 'C') + std::string(21, 'T'),
+        std::string(5, 'C') + std::string(25, 'A')}) {
+    std::string read = sequence.substr(0, sequence.find_last_not_of("AT") + 1);
+    std::string quality(30, 'I');
+    with_prefix.restore(read, &quality);
+    CHECK(read == sequence);
+  }
+  CHECK_NOTHROW(with_prefix.ensure_exhausted());
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(encoded, 4, true, uint32_t{0}),
+                  std::runtime_error);
+  std::string bad_padding = encoded;
+  bad_padding.back() |= static_cast<char>(0x80);
+  CHECK_THROWS_AS(
+      spring::SparseRnaTailReader(bad_padding, 3, true, uint32_t{0}),
+      std::runtime_error);
+  spring::SparseRnaTailReader bad_length(encoded, 3, false, uint32_t{0});
+  std::string invalid(29, 'C');
+  CHECK_THROWS_AS(bad_length.restore(invalid, nullptr), std::runtime_error);
 }
 
 TEST_CASE("FASTA mode enables RNA but not sc-RNA poly-A strip") {

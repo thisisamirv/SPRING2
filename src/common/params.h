@@ -3,11 +3,13 @@
 #ifndef SPRING_PARAMS_H_
 #define SPRING_PARAMS_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace spring {
 
@@ -117,6 +119,12 @@ struct compression_params {
         false; // Compression-time only: CB comes from I1/external lane.
     bool poly_at_stripped = false; // True when poly-A/T tail stripping was
                                    // applied during RNA-mode compression.
+    // Compression-time only: verified original read lengths, or zero when
+    // either primary stream has variable lengths.
+    std::array<uint16_t, 2> rna_fixed_read_lengths{};
+    // Compression-time sample; only selected dictionary blocks are archived.
+    std::vector<uint64_t> rna_segment_words;
+    bool rna_extensions_used = false;
     bool atac_adapter_stripped =
         false; // True when ATAC adapter read-through stripping was applied.
     bool cb_prefix_stripped = false; // True when CB prefix was extracted from

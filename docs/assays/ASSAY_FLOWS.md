@@ -34,20 +34,35 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 - **Sequence Compression**
   - [x] Remove eligible redundant sequence before encoding (poly-A/T tails)
   - [x] Compress residual sequences with the ordinary SPRING pipeline
-  - [ ] Assay-specific sequence dictionary (transcript dictionary)
-  - [ ] Assay-specific biological structure encoding (splice-aware encoding)
+  - [x] Self-contained, frequency-prioritized dictionary of sampled 32-base RNA segments for eligible short-read unaligned blocks
+  - [ ] **Partial:** Assay-specific biological structure encoding (identical inferred segments can span or be shared across junctions, but no exon or splice annotation is inferred)
   - [ ] Reference-based sequence encoding (exon/junction evidence currently helps assay detection only)
-  - [ ] Exploit additional assay-specific redundancy beyond the primary
-    transform (beyond exact terminal homopolymers)
+  - [x] Reuse repeated inferred segments beyond exact terminal homopolymers when the complete dictionary cost is beneficial
+  - [x] Optionally encode unaligned short reads as two exact pieces of the stored pseudo-reference
+
+The segment dictionary samples approximately one in sixteen reads and ranks
+32-base substrings using bounded, collision-approximate per-read counters. It
+retains up to 2,048 frequent segments and encodes unaligned short-read blocks
+against them; existing alignment encoding handles the remaining reads. Block
+selection includes the dictionary's archive overhead and falls back to the
+ordinary stream when it does not pay for itself. Segments may span an exon–exon
+junction, but are not biological annotations, and the dictionary does not
+reconstruct full transcripts. Long-read sequence compression is unchanged.
+Split matches use a bounded sampled index of the pseudo-reference, require
+two exact forward-orientation pieces of at least 16 bases, and compete against
+ordinary and dictionary-coded unaligned blocks. They do not identify
+biological exons or junctions, and may be skipped when memory headroom is low.
 
 - **Metadata and Quality Storage**
-  - [x] Transform metadata (grouped two-byte length/base and read indices for short reads; 32-bit length and base for long reads)
-  - [x] No-transform representation (omitted short-read index or zero long-read length)
+  - [x] Transform metadata (inferred lengths and a base bitmap for fixed-length short reads; grouped length/base and indices for variable-length short reads; 32-bit length and base for long reads)
+  - [x] No-transform representation (unchanged decoded length in fixed-length streams, omitted index in sparse streams, or zero long-read length)
   - [x] Preserve transformed-region qualities (short-read qualities remain in ordinary quality blocks; long-read tail qualities use a side stream)
-  - [x] Dedicated side-stream archive members (short-read `tail_sparse_<stream>.bin.bsc` or long-read `rna_tail_<stream>.<block>.bsc`; older archives use raw sparse or dense tail members)
+  - [x] Dedicated side-stream archive members (short-read `tail_inferred_<stream>.bin.bsc` or `tail_sparse_<stream>.bin.bsc`, or long-read `rna_tail_<stream>.<block>.bsc`; older archives use raw sparse or dense tail members)
   - [x] Include transform members only when a transformation occurs
   - [x] Compressed tail metadata and preserved qualities (short-read metadata uses libbsc and qualities remain in ordinary compressed blocks; long-read streams are compressed)
-  - [ ] **Partial:** Sparse metadata for transformed reads only (new short-read streams are sparse; long-read blocks have a length field per read)
+  - [ ] **Partial:** Sparse metadata for transformed reads only (variable-length short-read streams are sparse; fixed-length streams use a compressed bitmap and long-read blocks have a length field per read)
+  - [x] Optionally encode common read lengths as per-mate defaults with sparse exceptions
+  - [x] Optionally encode positions in frequency-ranked pseudo-reference bins for order-preserving short-read blocks
 
 - **Ordering and Reconstruction**
   - [x] Preserve side-stream order for order-preserving compression
@@ -78,6 +93,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [ ] **Partial:** Bounded disk-route memory for tail reordering (short-read tail reordering still loads complete temporary streams and sparse records; long-read tails are processed by block)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; the final archive is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel side-stream packing are implemented; tail reordering is not fully chunked)
+  - [x] Bound segment sampling to a fixed-size counter table and skip optional dictionary attempts when memory headroom is insufficient
   - [x] Cooperative cancellation checks in input and RNA-tail loops every 256 records and tail permutation every 4096 records; individual blocking operations and overall response time remain unbounded
   - [x] Failure cleanup (shared workflow exception paths clean disk workspaces)
 

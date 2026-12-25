@@ -34,6 +34,9 @@ set(core_source_files
     ${source_dir}/assays/assay_bisulfite.cpp
     ${source_dir}/assays/assay_rna.cpp
     ${source_dir}/assays/rna_tail_sparse.cpp
+    ${source_dir}/assays/rna_segment_dictionary.cpp
+    ${source_dir}/assays/rna_stream_codecs.cpp
+    ${source_dir}/assays/rna_split_reference.cpp
     ${source_dir}/assays/assay_sc_atac.cpp
     ${source_dir}/assays/assay_sc_bisulfite.cpp
     ${source_dir}/assays/assay_sc_rna.cpp

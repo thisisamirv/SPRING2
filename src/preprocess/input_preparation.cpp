@@ -18,6 +18,7 @@
 #include "progress.h"
 #include "resource/disk_manager.h"
 #include "resource/memory_budget.h"
+#include "rna_segment_dictionary.h"
 #include "rna_tail_sparse.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
@@ -37,6 +38,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -2127,11 +2129,25 @@ auto make_item_state(const prep_state &base_state, ingest_buffers &buffers,
 
 auto ingest_prepared_input(const prep_state &base_state,
                            ingest_buffers &buffers) -> void {
-  const auto &cp = *base_state.cp;
+  auto &cp = *base_state.cp;
   auto &max_readlen = *base_state.max_readlen;
   auto &num_reads = *base_state.num_reads;
   const auto &num_reads_per_step = *base_state.num_reads_per_step;
   const bool paired_end = cp.encoding.paired_end;
+  cp.encoding.rna_fixed_read_lengths = {};
+  cp.encoding.rna_segment_words.clear();
+  cp.encoding.rna_extensions_used = false;
+  std::optional<RnaSegmentSampler> rna_sampler;
+  if (!cp.encoding.long_flag &&
+      (cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna")) {
+    constexpr uint64_t kSamplerHeadroom = 160ULL * 1024 * 1024;
+    if (memory_budget_available_bytes() >= kSamplerHeadroom) {
+      rna_sampler.emplace();
+    } else {
+      SPRING_LOG_INFO(
+          "Skipping RNA segment sampling: insufficient memory headroom.");
+    }
+  }
   uint32_t num_blocks_done = 0;
 
   // Parsing only touches the item's own buffers, the input streams and the
@@ -2147,6 +2163,7 @@ auto ingest_prepared_input(const prep_state &base_state,
   uint64_t pass = 0;
   int stream_index = 0;
   bool warned_serial_loading = false;
+  std::array<uint32_t, 2> original_read_lengths{};
   stream_step_data step = load_item(pass, stream_index);
   std::array<bool, 2> done = {true, true};
   while (true) {
@@ -2158,6 +2175,18 @@ auto ingest_prepared_input(const prep_state &base_state,
         make_item_state(base_state, buffers, pass, stream_index);
     if (stream_index == 1 && state.id_array_1->size() < step.reads_in_step) {
       state.id_array_1->resize(step.reads_in_step);
+    }
+    if (*state.apply_poly_at && !cp.encoding.long_flag &&
+        step.reads_in_step != 0) {
+      auto &length = original_read_lengths.at(stream_index);
+      if (num_reads.at(stream_index) == 0) {
+        length = state.read_lengths_array->at(0);
+      }
+      for (uint32_t i = 0; i < step.reads_in_step && length != 0; ++i) {
+        if (state.read_lengths_array->at(i) != length) {
+          length = 0;
+        }
+      }
     }
     if (cp.encoding.long_flag) {
       note_step_max_length(state, step);
@@ -2172,6 +2201,14 @@ auto ingest_prepared_input(const prep_state &base_state,
     }
     strip_index_id_suffix_step(state, stream_index, step);
     strip_cb_prefix_step(state, stream_index, step);
+    if (rna_sampler.has_value()) {
+      for (uint32_t i = 0; i < step.reads_in_step; ++i) {
+        if ((i & kInterruptionCheckMask) == 0) {
+          throw_if_interrupted();
+        }
+        rna_sampler->observe(state.read_array->at(i));
+      }
+    }
     log_stream_step(stream_index, step, num_blocks_done);
     const uint32_t reads_in_step = step.reads_in_step;
     if (reads_in_step < num_reads_per_step) {
@@ -2222,6 +2259,21 @@ auto ingest_prepared_input(const prep_state &base_state,
     }
     pass = next_pass;
     stream_index = next_stream;
+  }
+  if (*base_state.apply_poly_at && !cp.encoding.long_flag &&
+      original_read_lengths.at(0) != 0 &&
+      original_read_lengths.at(0) <= MAX_READ_LEN &&
+      (!paired_end || (original_read_lengths.at(1) != 0 &&
+                       original_read_lengths.at(1) <= MAX_READ_LEN))) {
+    cp.encoding.rna_fixed_read_lengths = {
+        static_cast<uint16_t>(original_read_lengths.at(0)),
+        static_cast<uint16_t>(original_read_lengths.at(1))};
+  }
+  if (rna_sampler.has_value()) {
+    cp.encoding.rna_segment_words = rna_sampler->finish();
+    SPRING_LOG_DEBUG("RNA segment sample selected " +
+                     std::to_string(cp.encoding.rna_segment_words.size()) +
+                     " entries.");
   }
 }
 
@@ -2412,16 +2464,31 @@ void finish_archive_side_streams(const prep_state &state) {
       if (count > std::numeric_limits<uint32_t>::max()) {
         throw std::runtime_error("RNA tail read count exceeds uint32 range");
       }
+      const auto original_length =
+          cp.encoding.rna_fixed_read_lengths.at(stream_index);
       const std::string name =
-          "tail_sparse_" + std::to_string(stream_index + 1) + ".bin.bsc";
+          std::string(original_length != 0 ? "tail_inferred_"
+                                           : "tail_sparse_") +
+          std::to_string(stream_index + 1) + ".bin.bsc";
       if (!output_artifact.archive_members_disk_dir.empty()) {
+        const auto input_path =
+            output_artifact.side_stream_artifact_root /
+            ("tail_" + std::to_string(stream_index + 1) + ".rawbin");
+        if (original_length != 0) {
+          const auto inferred = encode_inferred_rna_tails_file(
+              input_path, static_cast<uint32_t>(count), original_length);
+          const auto compressed = bsc_compress_bytes(
+              std::vector<char>(inferred.begin(), inferred.end()));
+          write_archive_member_file(
+              output_artifact.archive_members_disk_dir, name,
+              std::string(compressed.begin(), compressed.end()));
+          continue;
+        }
         const auto sparse_path =
             output_artifact.side_stream_artifact_root /
             ("tail_sparse_" + std::to_string(stream_index + 1) + ".raw");
-        encode_sparse_rna_tails_file(
-            output_artifact.side_stream_artifact_root /
-                ("tail_" + std::to_string(stream_index + 1) + ".rawbin"),
-            static_cast<uint32_t>(count), sparse_path, {});
+        encode_sparse_rna_tails_file(input_path, static_cast<uint32_t>(count),
+                                     sparse_path, {});
         const std::string sparse = read_preprocess_file(sparse_path);
         const auto compressed =
             bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end()));
@@ -2430,10 +2497,14 @@ void finish_archive_side_streams(const prep_state &state) {
             std::string(compressed.begin(), compressed.end()));
         continue;
       }
-      const auto sparse = encode_sparse_rna_tails(
+      const auto &raw =
           output_artifact.post_encode_side_streams.raw_tail_streams.at(
-              static_cast<size_t>(stream_index)),
-          static_cast<uint32_t>(count), {});
+              static_cast<size_t>(stream_index));
+      const auto sparse =
+          original_length != 0
+              ? encode_inferred_rna_tails(raw, static_cast<uint32_t>(count), {},
+                                          original_length)
+              : encode_sparse_rna_tails(raw, static_cast<uint32_t>(count), {});
       add_archive_member(
           output_artifact.archive_members, name,
           bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end())));

@@ -32,7 +32,9 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Store short-read RNA tails as compressed sparse groups of read positions, keeping full quality strings in ordinary compressed quality blocks; retain decoding of older dense and raw sparse tail streams.
+- For short-read RNA and sc-RNA, sample and frequency-rank inferred sequence segments, then use a shared dictionary for unaligned blocks only when it reduces archive size after dictionary overhead. No reference or exon/junction annotations are required; existing decoding and long-read encoding remain unchanged.
+- Add optional short-read RNA encodings for default/exception lengths, frequency-ranked position bins, and exact split matches against the archive's pseudo-reference. Each block falls back to the existing encoding when its alternative is not smaller.
+- Infer short-read RNA tail lengths from verified fixed original read lengths, storing a compressed tail-base bitmap; variable-length inputs use compressed sparse groups. Full qualities remain in ordinary compressed quality blocks, and older dense and sparse tail streams remain readable.
 - Enable RNA poly-A/T tail stripping for grouped R3, I1, and I2 members while preserving cross-lane alignment.
 - Strip eligible poly-A/T tails in long-read RNA FASTQ and FASTA while preserving sequence case and stored qualities; transformed archives use format version 3.
 - Enable poly-A/T tail stripping for short-read RNA FASTA inputs, preserving wrapped sequences when read order is retained.

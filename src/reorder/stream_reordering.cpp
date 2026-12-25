@@ -5,10 +5,15 @@
 #include "stream_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
+#include "decompress_archive_io.h"
 #include "libbsc.h"
 #include "params.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
+#include "resource/memory_budget.h"
+#include "rna_segment_dictionary.h"
+#include "rna_split_reference.h"
+#include "rna_stream_codecs.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -71,6 +76,116 @@ struct output_block_buffers {
   std::vector<char> mate_position_bytes;
   std::vector<char> mate_orientation_bytes;
 };
+
+struct rna_segment_context {
+  RnaSegmentDictionary dictionary;
+  std::vector<char> serialized;
+  bool enabled;
+  bool preserve_order;
+  std::unique_ptr<RnaSplitReference> split_reference;
+
+  rna_segment_context(const compression_params &cp,
+                      std::string compressed_reference)
+      : dictionary(cp.encoding.rna_segment_words),
+        enabled(cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna"),
+        preserve_order(cp.encoding.preserve_order) {
+    if (!dictionary.empty()) {
+      serialized = dictionary.serialize();
+    }
+    if (enabled && !compressed_reference.empty()) {
+      decompression_archive_artifact artifact;
+      artifact.files.emplace("read_seq.bin.bsc",
+                             std::move(compressed_reference));
+      split_reference =
+          std::make_unique<RnaSplitReference>(decompress_unpack_seq_chunks(
+              artifact, "read_seq.bin", cp.encoding.num_thr,
+              cp.encoding.num_thr, cp));
+    }
+  }
+};
+
+std::mutex rna_compression_mutex;
+
+auto rna_reference_fits_budget(const compression_params &cp,
+                               uint64_t compressed_size) -> bool {
+  if ((cp.read_info.assay != "rna" && cp.read_info.assay != "sc-rna") ||
+      compressed_size == 0) {
+    return false;
+  }
+  const std::span lengths(cp.read_info.file_len_seq_thr);
+  if (cp.encoding.num_thr < 0 ||
+      static_cast<std::size_t>(cp.encoding.num_thr) > lengths.size()) {
+    throw std::runtime_error("Invalid RNA reference chunk count");
+  }
+  uint64_t bases = 0;
+  for (int i = 0; i < cp.encoding.num_thr; ++i) {
+    const auto length = lengths[static_cast<std::size_t>(i)];
+    if (length > (std::numeric_limits<uint64_t>::max() - bases)) {
+      throw std::runtime_error("RNA reference size exceeds supported range");
+    }
+    bases += length;
+  }
+  constexpr uint64_t kHeadroom = 288ULL * 1024 * 1024;
+  if (bases > (std::numeric_limits<uint64_t>::max() - kHeadroom) / 3 ||
+      compressed_size >
+          (std::numeric_limits<uint64_t>::max() - kHeadroom - bases * 3) / 3) {
+    return false;
+  }
+  const bool fits = memory_budget_available_bytes() >=
+                    kHeadroom + bases * 3 + compressed_size * 3;
+  if (!fits) {
+    SPRING_LOG_DEBUG(
+        "Skipping RNA split reference: insufficient memory headroom.");
+  }
+  return fits;
+}
+
+auto load_rna_disk_reference(const compression_params &cp,
+                             const std::string &artifact_root_dir)
+    -> std::string {
+  if (cp.read_info.assay != "rna" && cp.read_info.assay != "sc-rna") {
+    return {};
+  }
+  const auto count_path = std::filesystem::path(artifact_root_dir) / "meta" /
+                          "unaligned_char_count.txt";
+  std::ifstream count_input(count_path);
+  uint64_t unaligned_count = 0;
+  if (!(count_input >> unaligned_count)) {
+    throw std::runtime_error("Failed to read RNA unaligned size '" +
+                             count_path.string() + "'.");
+  }
+  if (unaligned_count < 32) {
+    return {};
+  }
+  const auto path = std::filesystem::path(artifact_root_dir) /
+                    "archive_members" / "read_seq.bin.bsc";
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  if (ec) {
+    throw std::runtime_error("Failed to inspect RNA reference '" +
+                             path.string() + "': " + ec.message());
+  }
+  if (!rna_reference_fits_budget(cp, size)) {
+    return {};
+  }
+  if (size > std::numeric_limits<std::size_t>::max() ||
+      size >
+          static_cast<uint64_t>(std::numeric_limits<std::streamsize>::max())) {
+    throw std::runtime_error("RNA reference is too large to load.");
+  }
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error("Failed to open RNA reference '" + path.string() +
+                             "'.");
+  }
+  std::string bytes(static_cast<std::size_t>(size), '\0');
+  input.read(bytes.data(), static_cast<std::streamsize>(size));
+  if (!input) {
+    throw std::runtime_error("Failed to read RNA reference '" + path.string() +
+                             "'.");
+  }
+  return bytes;
+}
 
 #pragma pack(push, 1)
 struct staged_stream_record_header {
@@ -143,7 +258,8 @@ void append_binary(std::vector<char> &buffer, const T &value);
 
 auto compress_output_block(const output_block_buffers &block_buffers,
                            const reordered_stream_paths &paths,
-                           uint64_t block_num, bool paired_end)
+                           uint64_t block_num, bool paired_end,
+                           const rna_segment_context &rna)
     -> std::unordered_map<std::string, std::string>;
 
 auto block_file_path(const std::string &base_path, const uint64_t block_num)
@@ -275,6 +391,20 @@ void write_unaligned_state(std::vector<char> &unaligned_output,
                            const staged_read_state &state) {
   unaligned_output.insert(unaligned_output.end(), state.unaligned_bytes.begin(),
                           state.unaligned_bytes.end());
+}
+
+void add_rna_dictionary_member(
+    std::unordered_map<std::string, std::string> &archive_members,
+    const reordered_stream_paths &paths, const rna_segment_context &rna) {
+  const std::string prefix =
+      paths.unaligned_path + RNA_SEGMENT_BLOCK_SUFFIX + ".";
+  if (std::ranges::any_of(archive_members, [&prefix](const auto &entry) {
+        return entry.first.starts_with(prefix);
+      })) {
+    archive_members.emplace(
+        std::string(RNA_SEGMENT_MEMBER),
+        std::string(rna.serialized.begin(), rna.serialized.end()));
+  }
 }
 
 void ensure_libbsc_ready() {
@@ -493,6 +623,37 @@ void add_compressed_block(std::unordered_map<std::string, std::string> &members,
                           const std::string &path,
                           const std::vector<char> &input_bytes) {
   members[path] = compress_block_buffer(input_bytes, path);
+}
+
+template <typename Encode>
+void add_optional_rna_block(
+    std::unordered_map<std::string, std::string> &members,
+    const std::string &base_path, const char *suffix, uint64_t block_num,
+    const std::vector<char> &input_bytes, bool enabled, Encode encode) {
+  const auto ordinary_path = compressed_block_file_path(base_path, block_num);
+  auto ordinary = compress_block_buffer(input_bytes, ordinary_path);
+  if (enabled && !input_bytes.empty()) {
+    std::scoped_lock lock(rna_compression_mutex);
+    constexpr uint64_t kOptionalHeadroom = 256ULL * 1024 * 1024;
+    if (memory_budget_available_bytes() >=
+        kOptionalHeadroom + 8ULL * input_bytes.size()) {
+      const auto encoded = encode(input_bytes);
+      const auto candidate_path =
+          compressed_block_file_path(base_path + suffix, block_num);
+      const auto candidate = compress_block_buffer(encoded, candidate_path);
+      const auto padded = [](std::size_t size) {
+        return ((size + 511U) / 512U) * 512U;
+      };
+      if (padded(candidate.size()) < padded(ordinary.size())) {
+        members.emplace(candidate_path, candidate);
+        return;
+      }
+    } else {
+      SPRING_LOG_DEBUG("Skipping optional RNA stream: insufficient memory "
+                       "headroom.");
+    }
+  }
+  members.emplace(ordinary_path, std::move(ordinary));
 }
 
 struct scatter_budget {
@@ -919,7 +1080,8 @@ void fill_paired_end_scratch_block(std::string &block_bytes,
 
 auto rebuild_stream_blocks(const compression_params &cp,
                            const std::string &scratch_root_dir,
-                           std::vector<std::string> *in_ram_blocks)
+                           std::vector<std::string> *in_ram_blocks,
+                           const rna_segment_context &rna)
     -> std::unordered_map<std::string, std::string> {
   const reordered_stream_paths paths = build_reordered_stream_paths();
   const uint32_t num_reads = cp.read_info.num_reads;
@@ -972,7 +1134,7 @@ auto rebuild_stream_blocks(const compression_params &cp,
           }
           block_members.at(static_cast<size_t>(block_index)) =
               compress_output_block(block_buffers, paths, block_index,
-                                    paired_end);
+                                    paired_end, rna);
         } catch (const std::exception &ex) {
           rebuild_errors.at(static_cast<size_t>(block_index)) = ex.what();
         } catch (...) {
@@ -1003,32 +1165,106 @@ auto rebuild_stream_blocks(const compression_params &cp,
     archive_members.insert(std::make_move_iterator(block_output.begin()),
                            std::make_move_iterator(block_output.end()));
   }
+  add_rna_dictionary_member(archive_members, paths, rna);
   return archive_members;
 }
 
 auto compress_output_block(const output_block_buffers &block_buffers,
                            const reordered_stream_paths &paths,
-                           const uint64_t block_num, const bool paired_end)
+                           const uint64_t block_num, const bool paired_end,
+                           const rna_segment_context &rna)
     -> std::unordered_map<std::string, std::string> {
   std::unordered_map<std::string, std::string> members;
   add_compressed_block(members,
                        compressed_block_file_path(paths.flag_path, block_num),
                        block_buffers.flag_bytes);
-  add_compressed_block(
-      members, compressed_block_file_path(paths.position_path, block_num),
-      block_buffers.position_bytes);
+  add_optional_rna_block(
+      members, paths.position_path, RNA_POSITION_BLOCK_SUFFIX, block_num,
+      block_buffers.position_bytes, rna.enabled && rna.preserve_order,
+      [](const auto &bytes) { return encode_rna_positions(bytes); });
   add_compressed_block(members,
                        compressed_block_file_path(paths.noise_path, block_num),
                        block_buffers.noise_bytes);
   add_compressed_block(
       members, compressed_block_file_path(paths.noise_position_path, block_num),
       block_buffers.noise_position_bytes);
-  add_compressed_block(
-      members, compressed_block_file_path(paths.unaligned_path, block_num),
-      block_buffers.unaligned_bytes);
-  add_compressed_block(
-      members, compressed_block_file_path(paths.read_length_path, block_num),
-      block_buffers.read_length_bytes);
+  const auto ordinary_path =
+      compressed_block_file_path(paths.unaligned_path, block_num);
+  auto selected =
+      compress_block_buffer(block_buffers.unaligned_bytes, ordinary_path);
+  auto selected_path = ordinary_path;
+  const auto padded = [](std::size_t size) {
+    return ((size + 511U) / 512U) * 512U;
+  };
+  if (rna.split_reference != nullptr &&
+      block_buffers.unaligned_bytes.size() >= 32) {
+    std::scoped_lock lock(rna_compression_mutex);
+    constexpr uint64_t kOptionalHeadroom = 256ULL * 1024 * 1024;
+    if (memory_budget_available_bytes() >=
+        kOptionalHeadroom + 8ULL * block_buffers.unaligned_bytes.size()) {
+      const auto lengths =
+          rna_unaligned_lengths(block_buffers.flag_bytes,
+                                block_buffers.read_length_bytes, paired_end);
+      const auto encoded =
+          rna.split_reference->encode(block_buffers.unaligned_bytes, lengths);
+      if (encoded.size() < block_buffers.unaligned_bytes.size()) {
+        const auto candidate_path = compressed_block_file_path(
+            paths.unaligned_path + RNA_SPLIT_BLOCK_SUFFIX, block_num);
+        auto candidate = compress_block_buffer(encoded, candidate_path);
+        SPRING_LOG_DEBUG("RNA split block " + std::to_string(block_num) +
+                         ": original=" + std::to_string(selected.size()) +
+                         ", candidate=" + std::to_string(candidate.size()) +
+                         ", encoded=" + std::to_string(encoded.size()));
+        if (padded(candidate.size()) < padded(selected.size())) {
+          selected = std::move(candidate);
+          selected_path = candidate_path;
+        }
+      } else {
+        SPRING_LOG_DEBUG("RNA split block " + std::to_string(block_num) +
+                         ": no uncompressed saving (original=" +
+                         std::to_string(block_buffers.unaligned_bytes.size()) +
+                         ", encoded=" + std::to_string(encoded.size()) + ")");
+      }
+    } else {
+      SPRING_LOG_DEBUG(
+          "Skipping RNA split block: insufficient memory headroom.");
+    }
+  }
+  if (!rna.dictionary.empty() &&
+      block_buffers.unaligned_bytes.size() >= RNA_SEGMENT_LENGTH) {
+    std::scoped_lock lock(rna_compression_mutex);
+    constexpr uint64_t kOptionalHeadroom = 256ULL * 1024 * 1024;
+    const uint64_t required =
+        kOptionalHeadroom + 6ULL * block_buffers.unaligned_bytes.size();
+    if (memory_budget_available_bytes() >= required) {
+      const auto encoded = rna.dictionary.encode(block_buffers.unaligned_bytes);
+      if (encoded.size() < block_buffers.unaligned_bytes.size()) {
+        const auto candidate_path = compressed_block_file_path(
+            paths.unaligned_path + RNA_SEGMENT_BLOCK_SUFFIX, block_num);
+        auto candidate = compress_block_buffer(encoded, candidate_path);
+        SPRING_LOG_DEBUG(
+            "RNA segment block " + std::to_string(block_num) +
+            ": original=" + std::to_string(selected.size()) +
+            ", candidate=" + std::to_string(candidate.size()) +
+            ", dictionary=" + std::to_string(rna.serialized.size()));
+        if (padded(selected.size()) >
+            padded(candidate.size()) + padded(rna.serialized.size()) + 1024U) {
+          selected = std::move(candidate);
+          selected_path = candidate_path;
+        }
+      }
+    } else {
+      SPRING_LOG_DEBUG(
+          "Skipping RNA segment block: insufficient memory headroom.");
+    }
+  }
+  members.emplace(selected_path, std::move(selected));
+  add_optional_rna_block(members, paths.read_length_path,
+                         RNA_LENGTH_BLOCK_SUFFIX, block_num,
+                         block_buffers.read_length_bytes, rna.enabled,
+                         [paired_end](const auto &bytes) {
+                           return encode_rna_lengths(bytes, paired_end);
+                         });
   add_compressed_block(
       members, compressed_block_file_path(paths.orientation_path, block_num),
       block_buffers.orientation_bytes);
@@ -1256,6 +1492,14 @@ auto reorder_compress_streams(const compression_params &cp,
                               const std::vector<uint32_t> *read_order_override)
     -> std::unordered_map<std::string, std::string> {
   const reordered_stream_paths paths = build_reordered_stream_paths();
+  std::string packed_reference;
+  const auto reference = artifact.archive_members.find("read_seq.bin.bsc");
+  if (artifact.unaligned_char_count >= 32 &&
+      reference != artifact.archive_members.end() &&
+      rna_reference_fits_budget(cp, reference->second.size())) {
+    packed_reference = reference->second;
+  }
+  const rna_segment_context rna(cp, std::move(packed_reference));
   SPRING_LOG_DEBUG("reorder_compress_streams start: num_reads=" +
                    std::to_string(cp.read_info.num_reads) + ", paired_end=" +
                    std::string(cp.encoding.paired_end ? "true" : "false") +
@@ -1376,7 +1620,7 @@ auto reorder_compress_streams(const compression_params &cp,
 
                    block_members.at(static_cast<size_t>(block_num)) =
                        compress_output_block(block_buffers, paths, block_num,
-                                             paired_end);
+                                             paired_end, rna);
                  } catch (const std::exception &ex) {
                    block_errors.at(static_cast<size_t>(block_num_i)) =
                        ex.what();
@@ -1410,6 +1654,7 @@ auto reorder_compress_streams(const compression_params &cp,
     archive_members.insert(std::make_move_iterator(block_output.begin()),
                            std::make_move_iterator(block_output.end()));
   }
+  add_rna_dictionary_member(archive_members, paths, rna);
   return archive_members;
 }
 
@@ -1452,8 +1697,10 @@ auto reorder_compress_streams(const compression_params &cp,
                                      read_order_entries_path, block_buffers,
                                      scratch_root_dir, spilled_any);
   std::unordered_map<std::string, std::string> archive_members =
-      rebuild_stream_blocks(cp, scratch_root_dir,
-                            spilled_any ? nullptr : &block_buffers);
+      rebuild_stream_blocks(
+          cp, scratch_root_dir, spilled_any ? nullptr : &block_buffers,
+          rna_segment_context(cp,
+                              load_rna_disk_reference(cp, artifact_root_dir)));
   std::error_code cleanup_ec;
   std::filesystem::remove_all(scratch_root_dir, cleanup_ec);
   return archive_members;

@@ -4,6 +4,8 @@
 #include "common/params.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "rna_stream_codecs.h"
+#include "stream_reordering.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -13,6 +15,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -328,9 +331,9 @@ TEST_CASE("Grouped RNA tails preserve all lane associations") {
     }
 
     const std::string tail1 =
-        test.long_reads ? "rna_tail_1.0.bsc" : "tail_sparse_1.bin.bsc";
+        test.long_reads ? "rna_tail_1.0.bsc" : "tail_inferred_1.bin.bsc";
     const std::string tail2 =
-        test.long_reads ? "rna_tail_2.0.bsc" : "tail_sparse_2.bin.bsc";
+        test.long_reads ? "rna_tail_2.0.bsc" : "tail_inferred_2.bin.bsc";
     const auto members = spring::read_files_from_nested_tars(
         archive, {},
         {{"reads_group.sp", {tail1}},
@@ -823,6 +826,499 @@ TEST_CASE("Corrupt long RNA tail blocks are rejected") {
   fs::remove_all(dir);
 }
 
+TEST_CASE("Inferred RNA tails support streaming and reject corruption") {
+  const std::string dir = "rna_inferred_tail_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  const std::string archive = dir + "/valid.sp";
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "@one\nGCTC" << std::string(25, 'A') << "\n+\n"
+        << std::string(29, 'I') << '\n';
+    out << "@two\n"
+        << std::string(29, 'C') << "\n+\n"
+        << std::string(29, 'D') << '\n';
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1 -y rna --compression-route memory");
+  {
+    spring::SpringReader reader(archive, 1);
+    spring::ReadRecord record;
+    REQUIRE(reader.next(record));
+    CHECK(record.sequence == "GCTC" + std::string(25, 'A'));
+    CHECK(record.quality == std::string(29, 'I'));
+    REQUIRE(reader.next(record));
+    CHECK(record.sequence == std::string(29, 'C'));
+    CHECK(record.quality == std::string(29, 'D'));
+    CHECK_FALSE(reader.next(record));
+  }
+  CHECK(system_status(spring_exe() + " -p " + q(archive) + " --audit > " +
+                      q(dir + "/audit.log") + " 2>&1") == 0);
+  for (const int corruption : {0, 1, 2}) {
+    CAPTURE(corruption);
+    const std::string corrupt = dir + "/corrupt.sp";
+    spring::tar::Reader reader{spring::tar::FromFile(archive)};
+    spring::tar::Writer writer{spring::tar::FromFile(corrupt)};
+    spring::tar::Entry entry;
+    bool modified = false;
+    while (reader.next(entry)) {
+      if (entry.type != spring::tar::EntryType::Regular) {
+        continue;
+      }
+      std::string bytes = reader.read_payload();
+      if (entry.path == "integrity.meta") {
+        continue;
+      }
+      if (entry.path == "tail_inferred_1.bin.bsc") {
+        if (corruption == 0) {
+          writer.add_file_bytes("tail_sparse_1.bin", "legacy");
+        } else {
+          auto decoded = spring::bsc_decompress_bytes(
+              std::vector<char>(bytes.begin(), bytes.end()));
+          REQUIRE(decoded.size() == 7);
+          if (corruption == 1) {
+            decoded.at(2) = 3;
+          } else {
+            decoded.at(6) |= 2;
+          }
+          const auto compressed = spring::bsc_compress_bytes(decoded);
+          bytes.assign(compressed.begin(), compressed.end());
+        }
+        modified = true;
+      }
+      writer.add_file_bytes(entry.path, bytes);
+    }
+    writer.finish();
+    REQUIRE(modified);
+    CHECK(system_status(spring_exe() + " -d -i " + q(corrupt) + " -o " +
+                        q(dir + "/output.fastq") + " > " +
+                        q(dir + "/error.log") + " 2>&1") != 0);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA segment dictionary round-trips unaligned repeated segments") {
+  const std::string dir = "rna_segment_dictionary_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input1.fastq";
+  const std::string mate = dir + "/input2.fastq";
+  const std::string fasta = dir + "/input.fasta";
+  const std::array<std::string, 2> segments{"ACGTCGATGCTAGTCGATCGTGACCTAGGCAT",
+                                            "ACGTCGATGCTAGTCGTGCATTCGACCGTACC"};
+  constexpr std::string_view bases = "ACGT";
+  constexpr int read_count = 50000;
+  std::mt19937 generator(90817);
+  std::string first_sequence;
+  std::string first_quality;
+  {
+    std::ofstream out1(input, std::ios::binary);
+    std::ofstream out2(mate, std::ios::binary);
+    std::ofstream fasta_out(fasta, std::ios::binary);
+    REQUIRE(out1.is_open());
+    REQUIRE(out2.is_open());
+    REQUIRE(fasta_out.is_open());
+    for (int i = 0; i < read_count; ++i) {
+      for (int lane = 0; lane < 2; ++lane) {
+        std::string sequence;
+        const int prefix = 16 + ((i + lane) % 8) * 4;
+        for (int j = 0; j < prefix; ++j) {
+          sequence.push_back(bases.at(generator() % 4));
+        }
+        sequence += segments.at(static_cast<std::size_t>((i + lane) % 2));
+        while (sequence.size() < 96) {
+          sequence.push_back(bases.at(generator() % 4));
+        }
+        if (lane == 1 && i % 97 == 0) {
+          sequence.replace(sequence.size() - 25, 25, 25, 'A');
+        }
+        if (lane == 0 && i == 11) {
+          sequence.at(2) = 'N';
+        }
+        if (i == 0 && lane == 0) {
+          first_sequence = sequence;
+        }
+        if (lane == 0) {
+          fasta_out << ">read" << i << '\n' << sequence << '\n';
+        }
+        std::string quality(sequence.size(), 'I');
+        for (std::size_t qindex = 0; qindex < quality.size(); ++qindex) {
+          quality.at(qindex) = "I5D"[(qindex + i + lane) % 3];
+        }
+        if (i == 0 && lane == 0) {
+          first_quality = quality;
+        }
+        auto &out = lane == 0 ? out1 : out2;
+        out << "@read" << i << '/' << lane + 1 << '\n'
+            << sequence << "\n+\n"
+            << quality << '\n';
+      }
+    }
+  }
+  const std::string dna = dir + "/dna.sp";
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(dna) +
+             " -t 1 -y dna --compression-route memory");
+  struct Case {
+    const char *name;
+    const char *assay;
+    const char *route;
+    bool paired;
+    bool ordered;
+    bool binary_quality;
+    bool strip_quality;
+  };
+  constexpr std::array cases{
+      Case{"single", "rna", "memory", false, true, false, false},
+      Case{"paired_disk", "rna", "disk", true, false, false, false},
+      Case{"paired_sc", "sc-rna", "memory", true, true, false, false},
+      Case{"paired_binary", "rna", "memory", true, false, true, false},
+      Case{"stripped_quality", "rna", "disk", false, true, false, true},
+  };
+  const auto expected_pairs = paired_fastq_records({input, mate});
+  const auto binned_pairs = paired_fastq_records({input, mate}, true);
+  for (const auto &test : cases) {
+    CAPTURE(test.name);
+    const std::string prefix = dir + "/" + test.name;
+    const std::string archive = prefix + ".sp";
+    const std::string output1 = prefix + "_1.fastq";
+    const std::string output2 = prefix + "_2.fastq";
+    run_spring(spring_exe() + " -c --R1 " + q(input) +
+               (test.paired ? " --R2 " + q(mate) : "") + " -o " + q(archive) +
+               " -t 1 -y " + test.assay + " --compression-route " + test.route +
+               (test.ordered ? "" : " --strip o") +
+               (test.binary_quality ? " -q binary 30 40 10" : "") +
+               (test.strip_quality ? " --strip q" : ""));
+    const auto members = spring::read_files_from_tar_memory(
+        archive, {"rna_segments.bin", "read_unaligned.txt.rna.0.bsc"});
+    REQUIRE(members.contains("rna_segments.bin"));
+    REQUIRE(members.contains("read_unaligned.txt.rna.0.bsc"));
+    run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output1) +
+               (test.paired ? " " + q(output2) : "") + " -t 1");
+    if (test.paired) {
+      CHECK(paired_fastq_records({output1, output2}) ==
+            (test.binary_quality ? binned_pairs : expected_pairs));
+    }
+    if (test.ordered && !test.strip_quality) {
+      check_bytes_equal(read_file_binary(output1), read_file_binary(input),
+                        "RNA segment dictionary R1");
+      if (test.paired) {
+        check_bytes_equal(read_file_binary(output2), read_file_binary(mate),
+                          "RNA segment dictionary R2");
+      }
+    } else if (test.strip_quality) {
+      CHECK(matrix_records(output1, MatrixFormat::fastq, true) ==
+            matrix_records(input, MatrixFormat::fastq, true));
+    }
+    CHECK(system_status(spring_exe() + " -p " + q(archive) + " --audit > " +
+                        q(prefix + "_audit.log") + " 2>&1") == 0);
+    if (!test.paired && !test.strip_quality) {
+      CHECK(fs::file_size(archive) < fs::file_size(dna));
+      spring::SpringReader reader(archive, 1);
+      spring::ReadRecord record;
+      REQUIRE(reader.next(record));
+      CHECK(record.sequence == first_sequence);
+      CHECK(record.quality == first_quality);
+    }
+  }
+
+  const std::string fasta_archive = dir + "/fasta.sp";
+  const std::string fasta_output = dir + "/output.fasta";
+  run_spring(spring_exe() + " -c --R1 " + q(fasta) + " -o " + q(fasta_archive) +
+             " -t 1 -y rna --compression-route memory");
+  const auto fasta_members = spring::read_files_from_tar_memory(
+      fasta_archive, {"rna_segments.bin", "read_unaligned.txt.rna.0.bsc"});
+  REQUIRE(fasta_members.contains("rna_segments.bin"));
+  REQUIRE(fasta_members.contains("read_unaligned.txt.rna.0.bsc"));
+  run_spring(spring_exe() + " -d -i " + q(fasta_archive) + " -o " +
+             q(fasta_output) + " -t 1");
+  check_bytes_equal(read_file_binary(fasta_output), read_file_binary(fasta),
+                    "RNA segment dictionary FASTA");
+
+  const std::string read3 = dir + "/input3.fastq";
+  fs::copy_file(input, read3, fs::copy_options::overwrite_existing);
+  const std::string grouped = dir + "/grouped.sp";
+  const std::string grouped1 = dir + "/grouped1.fastq";
+  const std::string grouped2 = dir + "/grouped2.fastq";
+  const std::string grouped3 = dir + "/grouped3.fastq";
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " --R2 " + q(mate) +
+             " --R3 " + q(read3) + " -o " + q(grouped) +
+             " -t 1 -y rna --strip o --compression-route disk");
+  const auto grouped_members = spring::read_files_from_nested_tars(
+      grouped, {},
+      {{"reads_group.sp", {"rna_segments.bin"}},
+       {"read3_group.sp", {"rna_segments.bin"}}});
+  CHECK(grouped_members.contains("reads_group.sp/rna_segments.bin"));
+  CHECK(grouped_members.contains("read3_group.sp/rna_segments.bin"));
+  run_spring(spring_exe() + " -d -i " + q(grouped) + " -o " + q(grouped1) +
+             " " + q(grouped2) + " " + q(grouped3) + " -t 1");
+  CHECK(paired_fastq_records({grouped1, grouped2}) == expected_pairs);
+  CHECK(matrix_records(grouped1, MatrixFormat::fastq, false) ==
+        matrix_records(grouped3, MatrixFormat::fastq, false));
+  CHECK(system_status(spring_exe() + " -p " + q(grouped) + " --audit > " +
+                      q(dir + "/grouped_audit.log") + " 2>&1") == 0);
+
+  const std::string valid = dir + "/single.sp";
+  for (const int corruption : {0, 1, 2, 3}) {
+    CAPTURE(corruption);
+    const std::string corrupt = dir + "/corrupt.sp";
+    spring::tar::Reader reader{spring::tar::FromFile(valid)};
+    spring::tar::Writer writer{spring::tar::FromFile(corrupt)};
+    spring::tar::Entry entry;
+    bool modified = false;
+    while (reader.next(entry)) {
+      if (entry.type != spring::tar::EntryType::Regular) {
+        continue;
+      }
+      std::string bytes = reader.read_payload();
+      if (entry.path == "integrity.meta") {
+        continue;
+      }
+      if (entry.path == "rna_segments.bin") {
+        if (corruption == 0) {
+          modified = true;
+          continue;
+        }
+        if (corruption == 1) {
+          REQUIRE(bytes.size() >= 4);
+          std::fill_n(bytes.begin(), 4, '\0');
+          modified = true;
+        }
+      }
+      if (entry.path == "read_unaligned.txt.rna.0.bsc") {
+        if (corruption == 2) {
+          writer.add_file_bytes("read_unaligned.txt.0.bsc", "");
+          modified = true;
+        } else if (corruption == 3) {
+          auto decoded = spring::bsc_decompress_bytes(
+              std::vector<char>(bytes.begin(), bytes.end()));
+          REQUIRE(decoded.size() >= 8);
+          std::fill_n(decoded.begin(), 4, '\0');
+          const auto compressed = spring::bsc_compress_bytes(decoded);
+          bytes.assign(compressed.begin(), compressed.end());
+          modified = true;
+        }
+      }
+      writer.add_file_bytes(entry.path, bytes);
+    }
+    writer.finish();
+    REQUIRE(modified);
+    CHECK(system_status(spring_exe() + " -d -i " + q(corrupt) + " -o " +
+                        q(dir + "/bad.fastq") + " > " + q(dir + "/bad.log") +
+                        " 2>&1") != 0);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA segment dictionary falls back when there is no useful reuse") {
+  const std::string dir = "rna_segment_fallback_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  const std::string archive = dir + "/output.sp";
+  const std::string output = dir + "/output.fastq";
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    const std::string sequence = "ACGTCGATGCTAGTCGATCGTGACCTAGGCAT";
+    for (int i = 0; i < 1000; ++i) {
+      out << "@read" << i << '\n'
+          << sequence << "\n+\n"
+          << std::string(sequence.size(), 'I') << '\n';
+    }
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1 -y rna --compression-route memory");
+  const auto members = spring::read_files_from_tar_memory(
+      archive, {"rna_segments.bin", "read_unaligned.txt.0.bsc",
+                "read_unaligned.txt.rna.0.bsc"});
+  CHECK_FALSE(members.contains("rna_segments.bin"));
+  CHECK(members.contains("read_unaligned.txt.0.bsc"));
+  CHECK_FALSE(members.contains("read_unaligned.txt.rna.0.bsc"));
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output) +
+             " -t 1");
+  check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                    "RNA segment fallback");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA split reference blocks reconstruct repeated junction segments") {
+  const std::string dir = "rna_split_reference_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  const std::string mate = dir + "/mate.fastq";
+  std::mt19937 random(24197);
+  std::mt19937 mate_random(8973);
+  constexpr std::string_view bases = "ACGT";
+  std::string reference(100000, 'A');
+  for (auto &base : reference) {
+    base = bases.at(random() % bases.size());
+  }
+  {
+    std::ofstream out(input, std::ios::binary);
+    std::ofstream mate_out(mate, std::ios::binary);
+    REQUIRE(out.is_open());
+    REQUIRE(mate_out.is_open());
+    for (int i = 0; i < 50000; ++i) {
+      std::string sequence;
+      if (i < 25000) {
+        sequence = reference.substr(random() % (reference.size() - 100), 100);
+      } else {
+        const auto first = random() % (reference.size() - 50);
+        const auto second = random() % (reference.size() - 50);
+        sequence = reference.substr(first, 50) + reference.substr(second, 50);
+      }
+      out << "@read" << i << '\n'
+          << sequence << "\n+\n"
+          << std::string(sequence.size(), 'I') << '\n';
+      const auto mate_sequence =
+          reference.substr(mate_random() % (reference.size() - 100), 100);
+      mate_out << "@read" << i << '\n'
+               << mate_sequence << "\n+\n"
+               << std::string(mate_sequence.size(), 'I') << '\n';
+    }
+  }
+  struct Case {
+    const char *name;
+    const char *route;
+    bool paired;
+  };
+  constexpr std::array cases{Case{"memory", "memory", false},
+                             Case{"disk", "disk", false},
+                             Case{"paired_disk", "disk", true}};
+  for (const auto &test : cases) {
+    CAPTURE(test.name);
+    const auto archive = dir + "/" + test.name + ".sp";
+    const auto output = dir + "/" + test.name + ".fastq";
+    const auto mate_output = dir + "/" + test.name + "_mate.fastq";
+    run_spring(spring_exe() + " -c --R1 " + q(input) +
+               (test.paired ? " --R2 " + q(mate) : "") + " -o " + q(archive) +
+               " -t 1 -y rna --compression-route " + test.route);
+    const auto members = spring::read_files_from_tar_memory(
+        archive,
+        {"read_unaligned.txt.rna_split.0.bsc", "read_unaligned.txt.0.bsc"});
+    REQUIRE(members.contains("read_unaligned.txt.rna_split.0.bsc"));
+    CHECK_FALSE(members.contains("read_unaligned.txt.0.bsc"));
+    const auto preview = dir + "/" + test.name + ".json";
+    REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
+                          q(preview) + " 2>&1") == 0);
+    CHECK(read_file_binary(preview).find("\"archive_format_version\": 3") !=
+          std::string::npos);
+    run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output) +
+               (test.paired ? " " + q(mate_output) : "") + " -t 1");
+    check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                      "RNA split reference");
+    if (test.paired) {
+      check_bytes_equal(read_file_binary(mate_output), read_file_binary(mate),
+                        "RNA split reference mate");
+    }
+    CHECK(system_status(spring_exe() + " -p " + q(archive) + " --audit > " +
+                        q(dir + "/" + test.name + "_audit.log") + " 2>&1") ==
+          0);
+  }
+
+  for (const bool mixed : {false, true}) {
+    const auto rewritten = dir + (mixed ? "/mixed.sp" : "/compact.sp");
+    spring::tar::Reader reader{spring::tar::FromFile(dir + "/memory.sp")};
+    spring::tar::Writer writer{spring::tar::FromFile(rewritten)};
+    spring::tar::Entry entry;
+    bool wrote_lengths = false;
+    bool wrote_positions = false;
+    while (reader.next(entry)) {
+      if (entry.type != spring::tar::EntryType::Regular) {
+        continue;
+      }
+      const auto bytes = reader.read_payload();
+      if (entry.path == "integrity.meta") {
+        continue;
+      }
+      const bool normal_lengths = entry.path == "read_lengths.bin.0.bsc";
+      const bool compact_lengths =
+          entry.path == "read_lengths.bin.rna_len.0.bsc";
+      const bool normal_positions = entry.path == "read_pos.bin.0.bsc";
+      const bool compact_positions = entry.path == "read_pos.bin.rna_pos.0.bsc";
+      if (normal_lengths || compact_lengths || normal_positions ||
+          compact_positions) {
+        auto decoded = spring::bsc_decompress_bytes(
+            std::vector<char>(bytes.begin(), bytes.end()));
+        if (compact_lengths) {
+          decoded = spring::decode_rna_lengths(decoded, 50000, false);
+        } else if (compact_positions) {
+          decoded = spring::decode_rna_positions(decoded, 50000);
+        }
+        const auto encoded = (normal_lengths || compact_lengths)
+                                 ? spring::encode_rna_lengths(decoded, false)
+                                 : spring::encode_rna_positions(decoded);
+        const auto compressed = spring::bsc_compress_bytes(encoded);
+        const std::string name = (normal_lengths || compact_lengths)
+                                     ? "read_lengths.bin.rna_len.0.bsc"
+                                     : "read_pos.bin.rna_pos.0.bsc";
+        writer.add_file_bytes(
+            name, std::string(compressed.begin(), compressed.end()));
+        if (mixed && normal_positions) {
+          writer.add_file_bytes(entry.path, bytes);
+        } else if (mixed && compact_positions) {
+          const auto ordinary = spring::bsc_compress_bytes(decoded);
+          writer.add_file_bytes("read_pos.bin.0.bsc",
+                                std::string(ordinary.begin(), ordinary.end()));
+        }
+        wrote_lengths |= normal_lengths || compact_lengths;
+        wrote_positions |= normal_positions || compact_positions;
+      } else {
+        writer.add_file_bytes(entry.path, bytes);
+      }
+    }
+    writer.finish();
+    REQUIRE(wrote_lengths);
+    REQUIRE(wrote_positions);
+    const auto output = dir + "/compact.fastq";
+    const auto status = system_status(spring_exe() + " -d -i " + q(rewritten) +
+                                      " -o " + q(output) + " -t 1 > " +
+                                      q(dir + "/compact.log") + " 2>&1");
+    if (mixed) {
+      CHECK(status != 0);
+    } else {
+      REQUIRE(status == 0);
+      check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                        "RNA compact length and position blocks");
+    }
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA position blocks select frequent bins when beneficial") {
+  spring::compression_params cp{};
+  cp.read_info.assay = "rna";
+  cp.read_info.num_reads = 100000;
+  cp.encoding.preserve_order = true;
+  cp.encoding.num_reads_per_block = 100000;
+  cp.encoding.num_thr = 1;
+  spring::reordered_stream_artifact artifact;
+  artifact.orientation_entries.assign(cp.read_info.num_reads, 'd');
+  artifact.noise_serialized.assign(cp.read_info.num_reads, '\n');
+  artifact.read_length_entries.assign(cp.read_info.num_reads, 75);
+  std::mt19937_64 random(92143);
+  std::array<uint64_t, 64> bins{};
+  for (auto &bin : bins) {
+    bin = random() & ((1ULL << 48U) - 1);
+  }
+  for (uint32_t i = 0; i < cp.read_info.num_reads; ++i) {
+    artifact.read_order_entries.push_back(i);
+    artifact.position_entries.push_back(
+        (bins.at(random() % bins.size()) << 12U) | (random() % 4096));
+  }
+  const auto members = spring::reorder_compress_streams(cp, artifact);
+  REQUIRE(members.contains("read_pos.bin.rna_pos.0.bsc"));
+  CHECK_FALSE(members.contains("read_pos.bin.0.bsc"));
+  const auto &bytes = members.at("read_pos.bin.rna_pos.0.bsc");
+  const auto encoded = spring::bsc_decompress_bytes(
+      std::vector<char>(bytes.begin(), bytes.end()));
+  const auto positions =
+      spring::decode_rna_positions(encoded, cp.read_info.num_reads);
+  CHECK(positions.size() ==
+        artifact.position_entries.size() * sizeof(uint64_t));
+  CHECK(std::memcmp(positions.data(), artifact.position_entries.data(),
+                    positions.size()) == 0);
+}
+
 TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
   const std::string dir = "rna_sparse_tail_corrupt_test_tmp";
   fs::create_directories(dir);
@@ -834,6 +1330,9 @@ TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
     REQUIRE(out.is_open());
     const std::string sequence = "GCTC" + std::string(25, 'A');
     out << "@read\n" << sequence << "\n+\n" << original_quality << '\n';
+    out << "@other\n"
+        << std::string(28, 'C') << "\n+\n"
+        << std::string(28, 'I') << '\n';
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
              " -t 1 -y rna --compression-route memory");
@@ -843,6 +1342,9 @@ TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
     REQUIRE(reader.next(record));
     CHECK(record.sequence == "GCTC" + std::string(25, 'A'));
     CHECK(record.quality == original_quality);
+    REQUIRE(reader.next(record));
+    CHECK(record.sequence == std::string(28, 'C'));
+    CHECK(record.quality == std::string(28, 'I'));
     CHECK_FALSE(reader.next(record));
   }
   CHECK(system_status(spring_exe() + " -p " + q(archive) + " --audit > " +
@@ -856,11 +1358,13 @@ TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
     const auto tail = spring::bsc_decompress_bytes(
         std::vector<char>(compressed_tail.begin(), compressed_tail.end()));
     CHECK(tail.size() == 14);
-    std::string quality;
-    uint32_t length = 29;
-    spring::safe_bsc_str_array_decompress_bytes(
-        members.at("quality_1.0"), "quality_1.0", &quality, 1, &length);
-    CHECK(quality == original_quality);
+    std::array<std::string, 2> quality;
+    std::array<uint32_t, 2> lengths{29, 28};
+    spring::safe_bsc_str_array_decompress_bytes(members.at("quality_1.0"),
+                                                "quality_1.0", quality.data(),
+                                                2, lengths.data());
+    CHECK(quality.at(0) == original_quality);
+    CHECK(quality.at(1) == std::string(28, 'I'));
   }
   for (const int corruption : {0, 1, 2, 3, 4}) {
     CAPTURE(corruption);
@@ -891,7 +1395,7 @@ TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
           if (corruption == 0) {
             bytes.resize(3);
           } else if (corruption == 1) {
-            bytes.at(10) = 1;
+            bytes.at(10) = 2;
           } else {
             bytes.push_back('x');
           }

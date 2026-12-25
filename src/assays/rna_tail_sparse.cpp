@@ -166,7 +166,69 @@ auto read_integer(std::string_view bytes, std::size_t &offset, unsigned count)
   return value;
 }
 
+auto encode_inferred(DenseTailSource &source, uint32_t read_count,
+                     std::span<const uint32_t> reordered_positions,
+                     uint16_t original_length) -> std::string {
+  if (original_length == 0 || original_length > MAX_READ_LEN ||
+      (!reordered_positions.empty() &&
+       reordered_positions.size() != read_count)) {
+    throw std::runtime_error("Invalid inferred RNA tail encoding parameters");
+  }
+  std::string output(6 + static_cast<size_t>(read_count / 8) +
+                         static_cast<size_t>(read_count % 8 != 0),
+                     '\0');
+  output.at(0) = static_cast<char>(original_length & 0xffU);
+  output.at(1) = static_cast<char>(original_length >> 8U);
+  for (unsigned i = 0; i < 4; ++i) {
+    output.at(2 + i) = static_cast<char>((read_count >> (8U * i)) & 0xffU);
+  }
+  uint64_t offset = 0;
+  for (uint32_t i = 0; i < read_count; ++i) {
+    if ((i & kInterruptionCheckMask) == 0) {
+      throw_if_interrupted();
+    }
+    uint16_t info = 0;
+    source.read(offset, byte_ptr(&info), sizeof(info));
+    offset += sizeof(info);
+    const uint32_t length = info >> 1U;
+    if ((length == 0 && info != 0) ||
+        (length != 0 &&
+         (length <= POLY_AT_TAIL_MIN_LEN || length >= original_length))) {
+      throw std::runtime_error("Invalid dense RNA tail stream");
+    }
+    const uint32_t index =
+        reordered_positions.empty() ? i : spring::at(reordered_positions, i);
+    if (index >= read_count) {
+      throw std::runtime_error("Invalid RNA tail reorder position");
+    }
+    if ((info & 1U) != 0) {
+      auto &byte = output.at(6 + static_cast<size_t>(index / 8));
+      byte = static_cast<char>(static_cast<unsigned char>(byte) |
+                               (1U << (index % 8)));
+    }
+  }
+  if (offset != source.size()) {
+    throw std::runtime_error("Trailing dense RNA tail bytes");
+  }
+  return output;
+}
+
 } // namespace
+
+auto encode_inferred_rna_tails(std::string_view dense, uint32_t read_count,
+                               std::span<const uint32_t> reordered_positions,
+                               uint16_t original_length) -> std::string {
+  DenseTailSource source(dense);
+  return encode_inferred(source, read_count, reordered_positions,
+                         original_length);
+}
+
+auto encode_inferred_rna_tails_file(const std::filesystem::path &input,
+                                    uint32_t read_count,
+                                    uint16_t original_length) -> std::string {
+  DenseTailSource source(input);
+  return encode_inferred(source, read_count, {}, original_length);
+}
 
 auto encode_sparse_rna_tails(std::string_view dense, uint32_t read_count,
                              std::span<const uint32_t> reordered_positions)
@@ -258,11 +320,46 @@ SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
   }
 }
 
+SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
+                                         uint32_t read_count,
+                                         bool preserve_quality,
+                                         uint32_t prefix_length)
+    : bytes_(bytes), read_count_(read_count),
+      preserve_quality_(preserve_quality), full_quality_(true), inferred_(true),
+      prefix_length_(prefix_length) {
+  std::size_t offset = 0;
+  original_length_ = read_integer(bytes, offset, 2);
+  const uint32_t stored_count = read_integer(bytes, offset, 4);
+  const auto bit_bytes = static_cast<size_t>(read_count / 8) +
+                         static_cast<size_t>(read_count % 8 != 0);
+  if (original_length_ == 0 || original_length_ > MAX_READ_LEN ||
+      prefix_length >= original_length_ || stored_count != read_count ||
+      bytes.size() - offset != bit_bytes) {
+    throw std::runtime_error("Corrupt inferred RNA tail stream");
+  }
+  if (read_count % 8 != 0 && bit_bytes != 0 &&
+      (static_cast<unsigned char>(bytes.back()) >> (read_count % 8)) != 0) {
+    throw std::runtime_error("Corrupt inferred RNA tail padding");
+  }
+  bytes_.remove_prefix(offset);
+}
+
 void SparseRnaTailReader::add_quality_lengths(
     uint32_t first_read, std::span<uint32_t> lengths) const {
   if (!full_quality_ || first_read > read_count_ ||
       lengths.size() > read_count_ - first_read) {
     throw std::runtime_error("Invalid sparse RNA quality length range");
+  }
+  if (inferred_) {
+    const uint32_t expected = original_length_ - prefix_length_;
+    for (auto &length : lengths) {
+      if (length == 0 || length > expected ||
+          (length != expected && expected - length <= POLY_AT_TAIL_MIN_LEN)) {
+        throw std::runtime_error("Corrupt inferred RNA quality length");
+      }
+      length = expected;
+    }
+    return;
   }
   auto record =
       std::ranges::lower_bound(records_, first_read, {}, &Record::read_index);
@@ -281,6 +378,26 @@ void SparseRnaTailReader::add_quality_lengths(
 void SparseRnaTailReader::restore(std::string &read, std::string *quality) {
   if (next_read_ >= read_count_ || (quality != nullptr) != preserve_quality_) {
     throw std::runtime_error("Invalid sparse RNA tail reconstruction state");
+  }
+  if (inferred_) {
+    const bool is_t = (static_cast<unsigned char>(bytes_.at(next_read_ / 8)) &
+                       (1U << (next_read_ % 8))) != 0;
+    if (read.empty() || read.size() > original_length_) {
+      throw std::runtime_error("Corrupt inferred RNA restored length");
+    }
+    const auto tail_length = original_length_ - read.size();
+    if ((tail_length == 0 && is_t) ||
+        (tail_length != 0 && tail_length <= POLY_AT_TAIL_MIN_LEN)) {
+      throw std::runtime_error("Corrupt inferred RNA tail length");
+    }
+    if (tail_length != 0) {
+      read.append(tail_length, is_t ? 'T' : 'A');
+    }
+    if (quality != nullptr && read.size() != quality->size()) {
+      throw std::runtime_error("Corrupt inferred RNA tail quality length");
+    }
+    ++next_read_;
+    return;
   }
   if (next_record_ < records_.size() &&
       records_.at(next_record_).read_index == next_read_) {
