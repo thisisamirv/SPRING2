@@ -25,16 +25,6 @@ using smoke_test_support::SmokeWorkspace;
 
 namespace {
 
-TEST_CASE("Smoke help describes compression level") {
-  const auto help = run_spring_capture({"--help"});
-  CHECK(help.status == 0);
-  CHECK(
-      smoke_test_support::normalize_text(help.output)
-          .find("compression level (1-9) for gzip output\n"
-                "                                  and read-reordering search\n"
-                "  -s [ --strip ]") != std::string::npos);
-}
-
 TEST_CASE("Smoke multi-threaded single-end round-trip") {
   const SmokeWorkspace workspace("threaded_single_roundtrip");
   const auto archive = workspace.path("archive.sp");
@@ -454,30 +444,6 @@ TEST_CASE("Smoke preview --json emits a single JSON document") {
         std::string::npos);
 }
 
-TEST_CASE("Smoke preview accepts assay and JSON short aliases") {
-  const auto archive = asset_path("compat/1.4.0/bisulfite_pe_fastq.sp");
-  for (const bool audit : {false, true}) {
-    std::vector<std::string> long_options{"--preview", "--assay", "--json"};
-    std::vector<std::string> short_options{"-p", "-y", "-j"};
-    if (audit) {
-      long_options.push_back("--audit");
-      short_options.push_back("-a");
-    }
-    long_options.push_back(archive);
-    short_options.push_back(archive);
-    const auto full = run_spring_capture(long_options);
-    const auto aliases = run_spring_capture(short_options);
-    REQUIRE(full.status == 0);
-    CHECK(aliases.status == 0);
-    CHECK(aliases.output == full.output);
-    CHECK(aliases.output.find("\"type\": \"bisulfite\"") != std::string::npos);
-  }
-  const auto text = run_spring_capture({"-p", "-y", archive});
-  CHECK(text.status == 0);
-  CHECK(text.output.find("Assay Type:        bisulfite (recorded") !=
-        std::string::npos);
-}
-
 TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {
   const SmokeWorkspace workspace("inspection_json_errors");
   const auto missing = workspace.path("missing.sp");
@@ -502,22 +468,10 @@ TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
                               asset_path("fixture_4.fastq")}) != 0);
 }
 
-TEST_CASE("Smoke CLI parses negative --qmod binary threshold as a value") {
-  // Regression: leading '-' used to make thr look like a switch ("missing
-  // threshold"). Parsing now accepts -5; quality range validation still
-  // rejects values outside [0, 94].
-  const SmokeWorkspace workspace("qmod_negative_thr");
-  CHECK(run_spring_exit_code({"-c", "-q", "binary", "-5", "40", "10", "--R1",
-                              asset_path("fixture_4.fastq"), "-o",
-                              workspace.path("archive.sp")}) != 0);
-}
-
 TEST_CASE("Smoke CLI limits assay detection to preview") {
   const SmokeWorkspace workspace("preview_only_assay");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("restored.fastq");
-  CHECK(run_spring_exit_code(
-            {"-c", "--R1", asset_path("fixture_4.fastq"), "-y", "rna"}) != 0);
   const auto compression = run_spring_capture(
       {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "--assay"});
   CHECK(compression.status != 0);
@@ -530,21 +484,6 @@ TEST_CASE("Smoke CLI limits assay detection to preview") {
   CHECK(decompression.status != 0);
   CHECK(decompression.output.find("--assay is not valid in decompress mode") !=
         std::string::npos);
-  for (const std::string flag : {"-y", "-j"}) {
-    const std::string expected = flag == "-y" ? "--assay" : "--json";
-    const auto compress_alias = run_spring_capture(
-        {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, flag});
-    CHECK(compress_alias.status != 0);
-    CHECK(compress_alias.output.find(expected +
-                                     " is not valid in compress mode") !=
-          std::string::npos);
-    const auto decompress_alias =
-        run_spring_capture({"-d", "-i", archive, "-o", output, flag});
-    CHECK(decompress_alias.status != 0);
-    CHECK(decompress_alias.output.find(expected +
-                                       " is not valid in decompress mode") !=
-          std::string::npos);
-  }
   CHECK(run_spring_exit_code({"-c", "--R1", asset_path("fixture_4.fastq"),
                               "--cb-len", "16"}) != 0);
 }

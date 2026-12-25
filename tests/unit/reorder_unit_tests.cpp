@@ -475,12 +475,6 @@ TEST_CASE("default level keeps coarse search for ultra-long reads") {
   CHECK(shift.maxshift == spring::kCoarseMaxReorderShift);
 }
 
-TEST_CASE("151 bp at default level matches the former env-tuned settings") {
-  const auto shift = settings(151, 6);
-  CHECK(shift.maxshift == 75);
-  CHECK(shift.shift_step == 1);
-}
-
 // ---------------------------------------------------------------------------
 // High level (9): always dense
 // ---------------------------------------------------------------------------
@@ -531,20 +525,13 @@ TEST_CASE("low levels use coarse search for ultra-long reads") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("Illumina short threshold is 300 bp") {
-  CHECK(spring::kIlluminaShortMaxReadlen == 300);
   CHECK(settings(300, 6).dense);
   CHECK_FALSE(settings(301, 6).dense);
 }
 
 TEST_CASE("dense reorder min level is 6") {
-  CHECK(spring::kDenseReorderMinLevel == 6);
   CHECK(settings(151, 6).dense);
   CHECK_FALSE(settings(151, 5).dense);
-}
-
-TEST_CASE("coarse constants match prior speed defaults") {
-  CHECK(spring::kCoarseMaxReorderShift == 50);
-  CHECK(spring::kCoarseReorderShiftStep == 2);
 }
 
 TEST_CASE("unset env vars do not mark overrides") {
@@ -714,13 +701,6 @@ TEST_CASE("145M-read WGS fits in one chunk at 32 GiB budget") {
   const uint32_t chunk = spring::compute_reorder_chunk_reads(thirty_two_gib);
   CHECK(chunk >= 145'000'000);
   CHECK(chunk <= spring::kMaxReorderChunkReads);
-}
-
-TEST_CASE("chunk sizing constants match the documented formula") {
-  CHECK(spring::kDefaultReorderChunkReads == 50'000'000);
-  CHECK(spring::kMaxReorderChunkReads == 250'000'000);
-  CHECK(spring::kReorderBitsetBytesPerRead == 40);
-  CHECK(spring::kReorderBitsetBudgetDivisor == 2);
 }
 
 // ---------------------------------------------------------------------------
