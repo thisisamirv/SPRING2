@@ -18,6 +18,7 @@
 #include "progress.h"
 #include "resource/disk_manager.h"
 #include "resource/memory_budget.h"
+#include "rna_tail_sparse.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -2420,19 +2421,27 @@ void finish_archive_side_streams(const prep_state &state) {
       if (stream_index == 1 && !cp.encoding.paired_end) {
         continue;
       }
+      const auto count = state.num_reads->at(stream_index);
+      if (count > std::numeric_limits<uint32_t>::max()) {
+        throw std::runtime_error("RNA tail read count exceeds uint32 range");
+      }
+      const std::string name =
+          "tail_sparse_" + std::to_string(stream_index + 1) + ".bin";
       if (!output_artifact.archive_members_disk_dir.empty()) {
-        copy_preprocess_file_to_archive_member(
+        encode_sparse_rna_tails_file(
             output_artifact.side_stream_artifact_root /
                 ("tail_" + std::to_string(stream_index + 1) + ".rawbin"),
-            "tail_" + std::to_string(stream_index + 1) + ".bin",
-            output_artifact.archive_members_disk_dir);
+            static_cast<uint32_t>(count),
+            output_artifact.archive_members_disk_dir / name, {},
+            cp.encoding.preserve_quality);
         continue;
       }
       output_artifact.archive_members.insert_or_assign(
-          "tail_" + std::to_string(stream_index + 1) + ".bin",
-          std::move(
+          name,
+          encode_sparse_rna_tails(
               output_artifact.post_encode_side_streams.raw_tail_streams.at(
-                  static_cast<size_t>(stream_index))));
+                  static_cast<size_t>(stream_index)),
+              static_cast<uint32_t>(count), {}, cp.encoding.preserve_quality));
     }
   }
   if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {

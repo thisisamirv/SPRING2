@@ -109,6 +109,7 @@ index. Payload members MAY be empty; an empty member is not by itself an error.
 | `format_<s>.bsc` | `format_version` 3, only for streams that depart from the default text form | text formatting exceptions |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | assay-specific transforms (see the `cp.bin` transform flags) | side streams for stripped barcode prefixes, tails and adapters |
+| `tail_sparse_<s>.bin` | format version 3, short-read RNA tails | sparse, grouped short-read tail metadata and qualities |
 | `rna_tail_<s>.<N>.bsc` | format version 3, long-read RNA blocks containing stripped tails | long-read RNA tail metadata and qualities |
 
 Rules:
@@ -198,8 +199,25 @@ MUST be rejected.
 
 Version 3 has exactly the version 2 metadata layout. Writers emit it when an
 input stream needs `format_<s>.bsc` members to reproduce its original text
-byte for byte (§10), or when a long-read RNA tail is stripped. Readers that do
+byte for byte (§10), or when an RNA tail is stripped. Readers that do
 not support version 3 must reject these archives.
+
+For short reads, a new writer stores `tail_sparse_<s>.bin` for each input
+stream when any short-read tail was stripped. Each stream begins with a
+little-endian `uint32` group count. Each group contains a little-endian
+`uint16` packed tail value `(length << 1) | is_T`, a little-endian `uint32`
+entry count, and that many entries. Each entry has a zero-based `uint32` read
+index in encoded stream order, followed by `length` quality bytes when
+qualities are preserved. Groups are ordered by packed value and their indices
+are strictly increasing. An absent read index means no tail was stripped.
+Groups are nonempty; an unaffected mate has a zero group count. Indices must
+be in range and unique across groups, tails must be longer than 20 bases, and
+the residual sequence must be nonempty and fit the short-read length limit
+after restoration.
+Earlier archives use dense `tail_<s>.bin` members with one packed value per
+read; version 3 readers must continue to accept those members, including in
+earlier pre-release version 3 archives. Dense and sparse tail members must not
+be mixed within an archive.
 
 Each `rna_tail_<s>.<N>.bsc` decompresses to one record per read in the
 corresponding long-read block. Each record starts with a little-endian `uint32`
@@ -365,11 +383,12 @@ Three independent version axes exist; each fails differently.
 1.3.6 write format version 1 and creators 1.4.0 and later write format version
 2. Format version 0 predates the header; such archives carry no creator version
 unless one is stored and are treated as `1.0.0-rc.1`. SPRING2 1.5.0 also
-supports format version 3 for archives requiring text-format metadata or
-long-read RNA tail restoration. Builds from before version 3 support was added
-reject version 3 archives. Earlier pre-release version 3 readers without
-long-read tail support may omit tails and must not be used to decode those
-archives. The application version and archive format version are independent.
+supports format version 3 for archives requiring text-format metadata or RNA
+tail restoration. Builds from before version 3 support was added reject
+version 3 archives. Earlier pre-release version 3 readers without sparse
+short-read or long-read tail support must not be used to decode these archives;
+some may omit long-read tails. The application version and archive format
+version are independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2
 release decodes a bounded family of creator versions. SPRING2 1.5.x decodes

@@ -9,9 +9,11 @@
 #include "assay_sc_atac.h"
 #include "assay_sc_rna.h"
 #include "params.h"
+#include "rna_tail_sparse.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -1867,6 +1869,82 @@ TEST_CASE("Grouped secondary RNA archives enable poly-A stripping") {
       CHECK(should_enable_rna_tail_stripping(cp));
     }
   }
+}
+
+TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
+  std::string dense;
+  const auto append_dense = [&](uint16_t info, char quality) {
+    std::array<char, sizeof(info)> bytes{};
+    std::memcpy(bytes.data(), &info, sizeof(info));
+    dense.append(bytes.data(), bytes.size());
+    dense.append(info >> 1U, quality);
+  };
+  append_dense(50, 'x');
+  append_dense(0, 'x');
+  append_dense(43, 'y');
+  append_dense(50, 'z');
+  constexpr std::array<uint32_t, 4> order{2, 0, 3, 1};
+  const std::string encoded =
+      spring::encode_sparse_rna_tails(dense, 4, order, true);
+  std::string expected;
+  const auto append_le = [&](uint32_t value, unsigned count) {
+    for (unsigned i = 0; i < count; ++i) {
+      expected.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+    }
+  };
+  append_le(2, 4);
+  append_le(43, 2);
+  append_le(1, 4);
+  append_le(3, 4);
+  expected.append(21, 'y');
+  append_le(50, 2);
+  append_le(2, 4);
+  append_le(1, 4);
+  expected.append(25, 'z');
+  append_le(2, 4);
+  expected.append(25, 'x');
+  CHECK(encoded == expected);
+
+  spring::SparseRnaTailReader reader(encoded, 4, true);
+  const std::array<std::string, 4> tails{
+      "", std::string(25, 'A'), std::string(25, 'A'), std::string(21, 'T')};
+  const std::array<std::string, 4> qualities{
+      "", std::string(25, 'z'), std::string(25, 'x'), std::string(21, 'y')};
+  for (size_t i = 0; i < tails.size(); ++i) {
+    std::string read = "C";
+    std::string quality = "I";
+    reader.restore(read, &quality);
+    CHECK(read == "C" + tails.at(i));
+    CHECK(quality == "I" + qualities.at(i));
+  }
+  CHECK_NOTHROW(reader.ensure_exhausted());
+
+  const std::string without_quality =
+      spring::encode_sparse_rna_tails(dense, 4, order, false);
+  CHECK(without_quality.size() == 28);
+  spring::SparseRnaTailReader no_quality(without_quality, 4, false);
+  for (const auto &tail : tails) {
+    std::string read = "C";
+    no_quality.restore(read, nullptr);
+    CHECK(read == "C" + tail);
+  }
+  CHECK_NOTHROW(no_quality.ensure_exhausted());
+
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(encoded.substr(0, 3), 4, true),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(
+                      encoded.substr(0, encoded.size() - 1), 4, true),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(encoded + "x", 4, true),
+                  std::runtime_error);
+  std::string bad_index = encoded;
+  bad_index.at(10) = 4;
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(bad_index, 4, true),
+                  std::runtime_error);
+  std::string duplicate = encoded;
+  duplicate.at(10) = 1;
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(duplicate, 4, true),
+                  std::runtime_error);
 }
 
 TEST_CASE("FASTA mode enables RNA but not sc-RNA poly-A strip") {

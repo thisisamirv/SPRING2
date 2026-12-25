@@ -16,6 +16,7 @@
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
+#include "rna_tail_sparse.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
@@ -249,6 +250,7 @@ struct short_step_state {
   size_t *cb_qual_cursor = nullptr;
   memory_cursor *tail_cursor_1 = nullptr;
   memory_cursor *tail_cursor_2 = nullptr;
+  std::array<std::optional<SparseRnaTailReader>, 2> *sparse_tails = nullptr;
   std::optional<memory_cursor> *adapter_cursor_1 = nullptr;
   std::optional<memory_cursor> *adapter_cursor_2 = nullptr;
   bool paired_end = false;
@@ -275,6 +277,7 @@ struct short_side_stream_request {
   bool paired_id_match = false;
   bool preserve_quality = false;
   bool poly_at_stripped = false;
+  bool sparse_poly_at = false;
   bool atac_adapter_stripped = false;
   bool cb_prefix_stripped = false;
   uint32_t num_reads = 0;
@@ -816,6 +819,15 @@ auto restore_short_poly_tail(const short_step_state &state,
   const auto stream_index = stream.stream_index;
   const auto num_reads_cur_step = stream.num_reads_cur_step;
 
+  auto &sparse = state.sparse_tails->at(static_cast<size_t>(stream_index));
+  if (sparse.has_value()) {
+    for (uint32_t i = 0; i < num_reads_cur_step; ++i) {
+      sparse->restore(spring::at(step_reads, i),
+                      step_qualities.empty() ? nullptr
+                                             : &spring::at(step_qualities, i));
+    }
+    return;
+  }
   memory_cursor &tail_cursor =
       (stream_index == 0) ? *tail_cursor_1 : *tail_cursor_2;
   for (uint32_t i = 0; i < num_reads_cur_step; ++i) {
@@ -1058,7 +1070,7 @@ auto load_short_side_streams(const short_side_stream_request &request,
     }
   }
 
-  if (poly_at_stripped) {
+  if (poly_at_stripped && !request.sparse_poly_at) {
     tail_bytes_1 = archive_member_bytes(artifact, "tail_1.bin");
     tail_cursor_storage_1.emplace(tail_bytes_1);
     tail_cursor_1 = &*tail_cursor_storage_1;
@@ -1292,6 +1304,11 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
     }
   }
   if (poly_at_stripped) {
+    for (const auto &sparse : *state.sparse_tails) {
+      if (sparse.has_value()) {
+        sparse->ensure_exhausted();
+      }
+    }
     if (tail_cursor_1 != nullptr) {
       tail_cursor_1->ensure_exhausted("tail_1 stream");
     }
@@ -1351,6 +1368,16 @@ void decompress_short(const decompression_archive_artifact &artifact,
   const bool preserve_quality = cp.encoding.preserve_quality;
   const bool preserve_order = cp.encoding.preserve_order;
   const bool poly_at_stripped = cp.encoding.poly_at_stripped;
+  const bool sparse_poly_at = artifact.contains("tail_sparse_1.bin");
+  if (sparse_poly_at &&
+      (!poly_at_stripped ||
+       cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3 ||
+       artifact.contains("tail_1.bin") || artifact.contains("tail_2.bin"))) {
+    throw std::runtime_error("Invalid sparse RNA tail archive metadata");
+  }
+  if (!sparse_poly_at && artifact.contains("tail_sparse_2.bin")) {
+    throw std::runtime_error("Missing first sparse RNA tail stream");
+  }
   const bool atac_adapter_stripped = cp.encoding.atac_adapter_stripped;
   const bool cb_prefix_stripped = cp.encoding.cb_prefix_stripped;
   const bool index_id_suffix_reconstructed =
@@ -1372,6 +1399,18 @@ void decompress_short(const decompression_archive_artifact &artifact,
   memory_cursor *tail_cursor_2 = nullptr;
   std::optional<memory_cursor> tail_cursor_storage_1;
   std::optional<memory_cursor> tail_cursor_storage_2;
+  std::array<std::optional<SparseRnaTailReader>, 2> sparse_tails;
+  if (sparse_poly_at) {
+    const uint32_t file_read_count = paired_end ? num_reads / 2 : num_reads;
+    sparse_tails.at(0).emplace(artifact.require("tail_sparse_1.bin"),
+                               file_read_count, preserve_quality);
+    if (paired_end) {
+      sparse_tails.at(1).emplace(artifact.require("tail_sparse_2.bin"),
+                                 file_read_count, preserve_quality);
+    } else if (artifact.contains("tail_sparse_2.bin")) {
+      throw std::runtime_error("Unexpected second sparse RNA tail stream");
+    }
+  }
 
   std::vector<char> adapter_bytes_1;
   std::vector<char> adapter_bytes_2;
@@ -1392,6 +1431,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .paired_id_match = paired_id_match,
       .preserve_quality = preserve_quality,
       .poly_at_stripped = poly_at_stripped,
+      .sparse_poly_at = sparse_poly_at,
       .atac_adapter_stripped = atac_adapter_stripped,
       .cb_prefix_stripped = cb_prefix_stripped,
       .num_reads = num_reads,
@@ -1477,6 +1517,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .cb_qual_cursor = &cb_qual_cursor,
       .tail_cursor_1 = tail_cursor_1,
       .tail_cursor_2 = tail_cursor_2,
+      .sparse_tails = &sparse_tails,
       .adapter_cursor_1 = &adapter_cursor_1,
       .adapter_cursor_2 = &adapter_cursor_2,
       .paired_end = paired_end,

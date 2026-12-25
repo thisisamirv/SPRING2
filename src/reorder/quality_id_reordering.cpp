@@ -10,6 +10,7 @@
 #include "params.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
+#include "rna_tail_sparse.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -176,10 +177,6 @@ constexpr uint64_t kDefaultSideStreamBufferCapBytes = 4ULL * 1024 * 1024 * 1024;
 auto binary_open_mode(const std::ios::openmode extra) -> std::ios::openmode {
   return static_cast<std::ios::openmode>(
       static_cast<unsigned>(std::ios::binary) | static_cast<unsigned>(extra));
-}
-
-auto packed_tail_length(const uint16_t info) -> uint32_t {
-  return static_cast<uint32_t>(info) >> 1U;
 }
 
 auto packed_overlap(const uint8_t info) -> uint32_t {
@@ -857,76 +854,19 @@ void reorder_cb_prefixes(
 void reorder_poly_at_tails(
     const std::array<std::string, 2> &raw_tail_streams,
     const std::vector<uint32_t> &reordered_positions, const uint32_t num_reads,
-    const bool paired_end,
+    const bool paired_end, const bool preserve_quality,
     std::unordered_map<std::string, std::string> &archive_members) {
   for (int stream_index = 0; stream_index < 2; stream_index++) {
     if (stream_index == 1 && !paired_end) {
       continue;
     }
     const std::string tail_path =
-        "tail_" + std::to_string(stream_index + 1) + ".bin";
+        "tail_sparse_" + std::to_string(stream_index + 1) + ".bin";
     const std::string &raw_tails =
         raw_tail_streams.at(static_cast<std::size_t>(stream_index));
-    if (raw_tails.empty()) {
-      continue;
-    }
-
     const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
-    struct TailRecord {
-      uint16_t info = 0;
-      std::string qual;
-    };
-    std::vector<TailRecord> tails(file_read_count);
-    size_t tail_cursor = 0;
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      uint16_t info = 0;
-      if (tail_cursor + sizeof(uint16_t) > raw_tails.size()) {
-        throw std::runtime_error("Truncated poly-A/T tail stream: " +
-                                 tail_path);
-      }
-      std::memcpy(&info, spring::offset_data(raw_tails, tail_cursor),
-                  sizeof(uint16_t));
-      tail_cursor += sizeof(uint16_t);
-      tails.at(read_index).info = info;
-      const uint32_t tail_len = packed_tail_length(info);
-      if (tail_len > 0) {
-        if (tail_cursor + tail_len > raw_tails.size()) {
-          throw std::runtime_error("Truncated poly-A/T tail payload: " +
-                                   tail_path);
-        }
-        tails.at(read_index)
-            .qual.assign(spring::offset_data(raw_tails, tail_cursor), tail_len);
-        tail_cursor += tail_len;
-      }
-    }
-
-    std::vector<TailRecord> reordered_tails(file_read_count);
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      reordered_tails.at(reordered_positions.at(read_index)) =
-          std::move(tails.at(read_index));
-    }
-
-    std::string tail_bytes;
-    tail_bytes.reserve(raw_tails.size());
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      tail_bytes.append(byte_ptr(&reordered_tails.at(read_index).info),
-                        sizeof(uint16_t));
-      const uint32_t tail_len =
-          packed_tail_length(reordered_tails.at(read_index).info);
-      if (tail_len > 0) {
-        tail_bytes.append(reordered_tails.at(read_index).qual);
-      }
-    }
-    archive_members[tail_path] = std::move(tail_bytes);
+    archive_members[tail_path] = encode_sparse_rna_tails(
+        raw_tails, file_read_count, reordered_positions, preserve_quality);
   }
 }
 
@@ -1153,7 +1093,8 @@ auto reorder_compress_quality_id(
   if (cp.encoding.poly_at_stripped) {
     SPRING_LOG_INFO("Reordering poly-A/T tails");
     reorder_poly_at_tails(artifact.raw_tail_streams, reordered_positions,
-                          num_reads, paired_end, archive_members);
+                          num_reads, paired_end, preserve_quality,
+                          archive_members);
   }
 
   if (cp.encoding.cb_prefix_stripped) {
@@ -1274,7 +1215,8 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
 
   if (cp.encoding.poly_at_stripped) {
     reorder_poly_at_tails(tail_artifact.raw_tail_streams, reordered_positions,
-                          num_reads, paired_end, archive_members);
+                          num_reads, paired_end, preserve_quality,
+                          archive_members);
   }
   if (cp.encoding.cb_prefix_stripped) {
     reorder_cb_prefixes(

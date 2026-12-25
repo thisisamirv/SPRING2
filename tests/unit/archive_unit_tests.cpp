@@ -517,6 +517,12 @@ TEST_CASE("Long RNA tail metadata requires archive format version 3") {
   CHECK(parsed.read_info.archive_format_version ==
         spring::ARCHIVE_FORMAT_VERSION_V3);
   CHECK(parsed.encoding.poly_at_stripped);
+  cp.encoding.long_flag = false;
+  std::istringstream short_input(serialize_current_archive_metadata(cp),
+                                 std::ios::binary);
+  spring::read_compression_params(short_input, parsed);
+  CHECK(parsed.read_info.archive_format_version ==
+        spring::ARCHIVE_FORMAT_VERSION_V3);
 
   const uint32_t old_version = spring::ARCHIVE_FORMAT_VERSION_V2;
   std::memcpy(bytes.data() + sizeof(uint32_t), &old_version,

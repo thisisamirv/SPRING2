@@ -76,6 +76,7 @@ add_library(
     ${source_dir}/concurrency/thread_pool.cpp
     ${source_dir}/assays/assay_atac.cpp
     ${source_dir}/assays/assay_rna.cpp
+    ${source_dir}/assays/rna_tail_sparse.cpp
     ${source_dir}/assays/assay_sc_atac.cpp
     ${source_dir}/assays/assay_sc_rna.cpp
     ${source_dir}/decompression/archive_record_reconstruction.cpp

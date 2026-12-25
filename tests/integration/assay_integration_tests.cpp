@@ -2,6 +2,7 @@
 #include "archive/tar_utils.h"
 #include "common/io_utils.h"
 #include "common/params.h"
+#include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <algorithm>
 #include <array>
@@ -327,9 +328,9 @@ TEST_CASE("Grouped RNA tails preserve all lane associations") {
     }
 
     const std::string tail1 =
-        test.long_reads ? "rna_tail_1.0.bsc" : "tail_1.bin";
+        test.long_reads ? "rna_tail_1.0.bsc" : "tail_sparse_1.bin";
     const std::string tail2 =
-        test.long_reads ? "rna_tail_2.0.bsc" : "tail_2.bin";
+        test.long_reads ? "rna_tail_2.0.bsc" : "tail_sparse_2.bin";
     const auto members = spring::read_files_from_nested_tars(
         archive, {},
         {{"reads_group.sp", {tail1}},
@@ -454,25 +455,39 @@ TEST_CASE("RNA FASTA tails round-trip with layout and mate associations") {
             std::string::npos);
       if (ordered) {
         const auto tails = spring::read_files_from_tar_memory(
-            archive, {"tail_1.bin", "tail_2.bin"});
+            archive, {"tail_sparse_1.bin", "tail_sparse_2.bin"});
         for (size_t lane = 0; lane < inputs.size(); ++lane) {
-          const std::string name = "tail_" + std::to_string(lane + 1) + ".bin";
+          const std::string name =
+              "tail_sparse_" + std::to_string(lane + 1) + ".bin";
           REQUIRE(tails.contains(name));
           const std::string &bytes = tails.at(name);
           size_t cursor = 0;
-          for (int i = 0; i < 100; ++i) {
-            REQUIRE(cursor + sizeof(uint16_t) <= bytes.size());
-            uint16_t info = 0;
-            std::memcpy(&info, bytes.data() + cursor, sizeof(info));
-            cursor += sizeof(info);
-            const uint32_t tail_len = static_cast<uint32_t>(info) >> 1U;
-            CHECK(tail_len ==
-                  (i >= 1 && i <= 3 ? 0U : 25U + static_cast<uint32_t>(i % 5)));
-            if (tail_len > 0) {
-              CHECK((info & 1U) == lane);
+          auto read_uint = [&](unsigned count) {
+            REQUIRE(cursor + count <= bytes.size());
+            uint32_t value = 0;
+            for (unsigned j = 0; j < count; ++j) {
+              value |= static_cast<uint32_t>(
+                           static_cast<unsigned char>(bytes.at(cursor++)))
+                       << (8U * j);
             }
-            REQUIRE(cursor + tail_len <= bytes.size());
-            cursor += tail_len;
+            return value;
+          };
+          CHECK(read_uint(4) == 5);
+          std::array<bool, 100> seen{};
+          for (unsigned group = 0; group < 5; ++group) {
+            const uint32_t info = read_uint(2);
+            const uint32_t count = read_uint(4);
+            CHECK((info & 1U) == lane);
+            for (uint32_t j = 0; j < count; ++j) {
+              const uint32_t index = read_uint(4);
+              REQUIRE(index < seen.size());
+              CHECK_FALSE(seen.at(index));
+              seen.at(index) = true;
+              CHECK((info >> 1U) == 25U + index % 5U);
+            }
+          }
+          for (size_t i = 0; i < seen.size(); ++i) {
+            CHECK(seen.at(i) == !(i >= 1 && i <= 3));
           }
           CHECK(cursor == bytes.size());
         }
@@ -801,6 +816,70 @@ TEST_CASE("Corrupt long RNA tail blocks are rejected") {
     CHECK(read_file_binary(log).find(truncate ? "truncated RNA tail length"
                                               : "invalid long-read RNA tail") !=
           std::string::npos);
+  }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Corrupt sparse RNA tail archives are rejected") {
+  const std::string dir = "rna_sparse_tail_corrupt_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = dir + "/input.fastq";
+  const std::string archive = dir + "/valid.sp";
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    const std::string sequence = "GCTC" + std::string(25, 'A');
+    out << "@read\n"
+        << sequence << "\n+\n"
+        << std::string(sequence.size(), 'I') << '\n';
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1 -y rna --compression-route memory");
+  {
+    spring::SpringReader reader(archive, 1);
+    spring::ReadRecord record;
+    REQUIRE(reader.next(record));
+    CHECK(record.sequence == "GCTC" + std::string(25, 'A'));
+    CHECK(record.quality == std::string(29, 'I'));
+    CHECK_FALSE(reader.next(record));
+  }
+  CHECK(system_status(spring_exe() + " -p " + q(archive) + " --audit > " +
+                      q(dir + "/audit.log") + " 2>&1") == 0);
+  for (const int corruption : {0, 1, 2}) {
+    CAPTURE(corruption);
+    const std::string corrupt = dir + "/corrupt.sp";
+    const std::string log = dir + "/error.log";
+    spring::tar::Reader reader{spring::tar::FromFile(archive)};
+    spring::tar::Writer writer{spring::tar::FromFile(corrupt)};
+    spring::tar::Entry entry;
+    bool modified = false;
+    while (reader.next(entry)) {
+      if (entry.type != spring::tar::EntryType::Regular) {
+        continue;
+      }
+      std::string bytes = reader.read_payload();
+      if (entry.path == "integrity.meta") {
+        continue;
+      }
+      if (entry.path == "tail_sparse_1.bin") {
+        REQUIRE(bytes.size() >= 14);
+        if (corruption == 0) {
+          bytes.resize(3);
+        } else if (corruption == 1) {
+          bytes.at(10) = 1;
+        } else {
+          bytes.push_back('x');
+        }
+        modified = true;
+      }
+      writer.add_file_bytes(entry.path, bytes);
+    }
+    writer.finish();
+    REQUIRE(modified);
+    CHECK(system_status(spring_exe() + " -d -i " + q(corrupt) + " -o " +
+                        q(dir + "/output.fastq") + " > " + q(log) + " 2>&1") !=
+          0);
+    CHECK(read_file_binary(log).find("sparse RNA tail") != std::string::npos);
   }
   fs::remove_all(dir);
 }
