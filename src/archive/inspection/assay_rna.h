@@ -1,0 +1,32 @@
+// Declares RNA-specific preprocessing and reconstruction helpers such as
+// poly-A/T tail stripping and restoration.
+
+#ifndef SPRING_ASSAY_RNA_H_
+#define SPRING_ASSAY_RNA_H_
+
+#include "assay_detector.h"
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace spring {
+
+inline constexpr std::string_view kWeakCombinedRnaEvidence =
+    "weak poly-A/T tails and splice junctions";
+
+[[nodiscard]] auto score_rna_assay(const AssayDetectionStats &stats,
+                                   bool reference_loaded,
+                                   bool suppress_poly_a_signal)
+    -> AssayScoreBreakdown;
+
+// True when the read ends with a contiguous A or T run longer than
+// POLY_AT_TAIL_MIN_LEN (same rule as terminal poly-A/T stripping).
+[[nodiscard]] auto has_poly_a_tail(const std::string &seq) -> bool;
+
+// Returns packed tail info (run << 1 | is_T) without mutating the read, or 0.
+[[nodiscard]] auto detect_rna_tail_info(const std::string &read_str,
+                                        uint32_t read_length) -> uint16_t;
+
+} // namespace spring
+
+#endif // SPRING_ASSAY_RNA_H_

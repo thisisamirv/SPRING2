@@ -334,7 +334,7 @@ void execute_archive_decompression_plan(
     const decompression_archive_artifact &artifact, DecompressionSink &sink,
     const compression_params &cp,
     const archive_decompression_plan &decompression_plan,
-    const int decoding_thread_count) {
+    const int decoding_thread_count, const bool first_block_only) {
   ensure_archive_decompression_plan_supported(decompression_plan);
   reject_unsupported_assay_extensions(artifact, cp);
   load_text_formats(artifact, sink, cp);
@@ -343,9 +343,11 @@ void execute_archive_decompression_plan(
       is_supported_archive_decompression_version(
           decompression_plan.archive_version)) {
     if (cp.encoding.long_flag) {
-      decompress_long(artifact, sink, cp, decoding_thread_count);
+      decompress_long(artifact, sink, cp, decoding_thread_count,
+                      first_block_only);
     } else {
-      decompress_short(artifact, sink, cp, decoding_thread_count);
+      decompress_short(artifact, sink, cp, decoding_thread_count,
+                       first_block_only);
     }
     return;
   }

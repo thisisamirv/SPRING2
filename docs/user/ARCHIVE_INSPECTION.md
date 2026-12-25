@@ -14,7 +14,6 @@ Preview mode reports metadata such as:
 
 - original input names
 - custom note
-- assay type and detection confidence, when recorded in a historical archive
 - compression ratio
 - read counts and maximum read length
 - preservation flags for order, IDs, and quality
@@ -23,6 +22,29 @@ Preview mode reports metadata such as:
 - gzip or BGZF metadata for original compressed inputs
 
 For grouped archives, preview also reports additional lanes such as `R3`, `I1`, and `I2`.
+
+### Assay detection
+
+Use `--assay` (or `-y`) to report an assay recorded in an archive made with v1.4.0 or
+earlier, or detect it when no historical assay is recorded. Ordinary preview
+does not display assay information. New archives do not record an assay:
+
+```bash
+spring2 --preview --assay archive.sp
+spring2 --preview --audit --assay --json archive.sp
+```
+
+Detection reconstructs one read block per sampled lane and applies the
+historical assay heuristics. The result is an estimate, with confidence and
+its source (`recorded` or `detected`), not proof of assay identity. Some
+shared archive streams may need to be read or decoded in full; the sample is
+not a hard memory or I/O limit. For unordered archives, the sample need not
+represent the original input's first reads. Missing IDs or lanes can reduce
+classification confidence. No assay-specific compression is performed.
+
+With `--audit`, assay detection and the full archive audit run sequentially;
+the audit still checks the entire archive. The JSON result includes an `assay`
+object when `--assay` is supplied.
 
 ## Audit Mode
 
@@ -47,7 +69,7 @@ and still stops with an error if verification fails.
 
 ## Machine-Readable Output
 
-Add `--json` to `--preview` (with or without `--audit`) to get one JSON document on stdout, suitable for `jq` or scripts:
+Add `--json` (or `-j`) to `--preview` (with or without `--audit`) to get one JSON document on stdout, suitable for `jq` or scripts:
 
 ```bash
 spring2 --preview --json archive.sp | jq '.reads.total_records'
@@ -57,15 +79,15 @@ spring2 --preview --audit --json archive.sp | jq -e '.status == "verified"'
 Rules that make the output safe to parse:
 
 - stdout holds exactly one JSON document (pretty-printed, UTF-8). Logging (`-v`) is ignored in JSON mode.
-- Every document has `schema_version` (currently `1`) and `command` (`"preview"` or `"audit"`). Fields are only ever added within a schema version; a change to the meaning or removal of a field bumps `schema_version`.
+- Every document has `schema_version` (`2` for preview, `1` for audit) and `command` (`"preview"` or `"audit"`). Fields are only ever added within a schema version; a change to the meaning or removal of a field bumps `schema_version`.
 - Failures produce an object with `"status": "error"` and an `error` message on stdout, the plain message on stderr, and exit code 1. A failed *verification* (`--preview --audit`) produces the normal audit document with `"status": "failed"`.
-- Fields that do not apply are `null` rather than omitted.
+- Fields that do not apply are `null` rather than omitted, except that `assay` is present only with `--assay`.
 
 ### Preview document
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "command": "preview",
   "tool": {"name": "spring2", "version": "2.0.0"},
   "archive": {"path": "archive.sp", "size_bytes": 446464, "layout": "standard"},
@@ -77,7 +99,6 @@ Rules that make the output safe to parse:
     "digest_length_framed": true
   },
   "note": null,
-  "assay": {"type": "bisulfite", "confidence": "high"},
   "mode": {"paired_end": true, "grouped": false, "fasta": false, "encoder": "short"},
   "reads": {"total_records": 20000, "max_read_length": 94, "clean": [10000, 9997], "non_clean": [0, 3]},
   "preserve": {"order": true, "ids": true, "quality": true},

@@ -9,8 +9,20 @@
 
 namespace spring {
 
-void preview(const std::string &archive_path);
-void preview_json(const std::string &archive_path, std::ostream &out);
+inline constexpr int kPreviewJsonSchemaVersion = 2;
+
+struct archive_assay_result {
+  std::string type;
+  std::string confidence;
+  bool recorded = false;
+};
+
+auto inspect_archive_assay(const std::string &archive_path, int num_threads = 0)
+    -> archive_assay_result;
+void preview(const std::string &archive_path,
+             const archive_assay_result *assay = nullptr);
+void preview_json(const std::string &archive_path, std::ostream &out,
+                  const archive_assay_result *assay = nullptr);
 
 } // namespace spring
 

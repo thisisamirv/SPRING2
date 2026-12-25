@@ -39,6 +39,7 @@
 
 namespace fs = std::filesystem;
 using integration_test_support::check_bytes_equal;
+using integration_test_support::create_atac_like_fastq;
 using integration_test_support::create_custom_fastq;
 using integration_test_support::create_custom_paired_fastqs;
 using integration_test_support::create_dummy_fastq;
@@ -69,6 +70,8 @@ namespace {
 
 constexpr int kIntegrityRecords = 100;
 constexpr std::string_view kCompatDecompressRoot{"compat_decompress_tmp"};
+
+auto asset_path(const std::string &relative) -> std::string;
 
 struct ScopedDirectoryCleanup {
   explicit ScopedDirectoryCleanup(fs::path cleanup_path)
@@ -161,6 +164,7 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
     spring::read_compression_params(input_params, cp);
     CHECK(cp.read_info.compressor_version == spring::VERSION);
     CHECK(cp.read_info.assay.empty());
+    CHECK(cp.read_info.assay_confidence.empty());
     CHECK_FALSE(cp.encoding.poly_at_stripped);
     CHECK_FALSE(cp.encoding.atac_adapter_stripped);
     CHECK_FALSE(cp.encoding.cb_prefix_stripped);
@@ -177,6 +181,136 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
                " -t 1");
     check_bytes_equal(read_file_binary(output), read_file_binary(input),
                       "generic assay-like input round-trip");
+  }
+}
+
+TEST_CASE("Assay inspection uses recorded metadata without decoding") {
+  const fs::path dir = "recorded_assay_preview_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const auto original = spring::read_all_files_from_tar_memory(
+      asset_path("compat/1.4.0/bisulfite_pe_fastq.sp"));
+  const std::string archive = (dir / "metadata-only.sp").string();
+  spring::create_tar_archive_from_sources(
+      archive, memory_tar_sources({{"cp.bin", original.at("cp.bin")}}));
+  const auto result = spring::inspect_archive_assay(archive, 1);
+  CHECK(result.type == "bisulfite");
+  CHECK(result.recorded);
+}
+
+TEST_CASE("Assay preview detects a sample and can run a full audit") {
+  const fs::path dir = "detected_assay_preview_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string archive = (dir / "reads.sp").string();
+  const std::string log = (dir / "audit.json").string();
+  const auto inspect = [&](const std::string &options,
+                           const std::string &path) {
+    REQUIRE(system_status(spring_exe() + " --preview " + options + " " +
+                          q(path) + " -t 1 > " + q(log)) == 0);
+    return read_file_binary(log);
+  };
+  create_atac_like_fastq(input, 300);
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1");
+  const auto result = spring::inspect_archive_assay(archive, 1);
+  CHECK(result.type == "atac");
+  CHECK_FALSE(result.recorded);
+  CHECK_FALSE(result.confidence.empty());
+  CHECK(inspect("", archive).find("Assay Type:") == std::string::npos);
+  CHECK(inspect("--json", archive).find("\"assay\"") == std::string::npos);
+  CHECK(inspect("--assay", archive).find("Assay Type:        atac (detected") !=
+        std::string::npos);
+  CHECK(inspect("--assay --json", archive).find("\"source\": \"detected\"") !=
+        std::string::npos);
+  CHECK(inspect("--audit --json", archive).find("\"assay\"") ==
+        std::string::npos);
+  auto modern_members = spring::read_all_files_from_tar_memory(archive);
+  spring::compression_params modern_params{};
+  std::istringstream modern_input(modern_members.at("cp.bin"),
+                                  std::ios::binary);
+  spring::read_compression_params(modern_input, modern_params);
+  modern_params.read_info.assay = "dna";
+  modern_params.read_info.assay_confidence = "high";
+  std::ostringstream modern_output(std::ios::binary);
+  spring::write_compression_params(modern_output, modern_params);
+  modern_members.at("cp.bin") = modern_output.str();
+  modern_members.erase("integrity.meta");
+  const std::string modern_archive = (dir / "modern-metadata.sp").string();
+  spring::create_tar_archive_from_sources(modern_archive,
+                                          memory_tar_sources(modern_members));
+  const auto modern = spring::inspect_archive_assay(modern_archive, 1);
+  CHECK(modern.type == "atac");
+  CHECK_FALSE(modern.recorded);
+  REQUIRE(system_status(spring_exe() + " --preview --audit --assay --json " +
+                        q(archive) + " -t 1 > " + q(log)) == 0);
+  const std::string output = read_file_binary(log);
+  CHECK(output.find("\"command\": \"audit\"") != std::string::npos);
+  CHECK(output.find("\"status\": \"verified\"") != std::string::npos);
+  CHECK(output.find("\"type\": \"atac\"") != std::string::npos);
+  CHECK(output.find("\"source\": \"detected\"") != std::string::npos);
+
+  const std::string read2 = (dir / "read2.fastq").string();
+  const std::string read3 = (dir / "read3.fastq").string();
+  const std::string index = (dir / "index.fastq").string();
+  create_atac_like_fastq(read2, 300);
+  create_atac_like_fastq(read3, 300);
+  create_dummy_fastq(index, 300);
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " --R2 " + q(read2) +
+             " --R3 " + q(read3) + " --I1 " + q(index) + " -o " + q(archive) +
+             " -t 1");
+  const auto grouped = spring::inspect_archive_assay(archive, 1);
+  CHECK(grouped.type == "sc-atac");
+  CHECK_FALSE(grouped.recorded);
+  CHECK(inspect("", archive).find("Assay Type:") == std::string::npos);
+  CHECK(inspect("--json", archive).find("\"assay\"") == std::string::npos);
+  CHECK(inspect("--assay", archive)
+            .find("Assay Type:        sc-atac (detected") != std::string::npos);
+
+  for (const std::string fixture : {"bisulfite_pe_fastq.sp", "sc_atac.sp"}) {
+    const auto historical = asset_path("compat/1.4.0/" + fixture);
+    const std::string expected =
+        fixture == "sc_atac.sp" ? "sc-atac" : "bisulfite";
+    CHECK(inspect("", historical).find("Assay Type:") == std::string::npos);
+    CHECK(inspect("--json", historical).find("\"assay\"") == std::string::npos);
+    CHECK(inspect("--assay", historical)
+              .find("Assay Type:        " + expected + " (recorded") !=
+          std::string::npos);
+    const std::string json = inspect("--assay --json", historical);
+    CHECK(json.find("\"type\": \"" + expected + "\"") != std::string::npos);
+    CHECK(json.find("\"source\": \"recorded\"") != std::string::npos);
+  }
+}
+
+TEST_CASE("First-block reader stops after one encoded block") {
+  const fs::path dir = "first_block_reader_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string archive = (dir / "reads.sp").string();
+  for (const auto &[read_length, records, expected] :
+       std::array{std::array{36, spring::NUM_READS_PER_BLOCK + 1,
+                             spring::NUM_READS_PER_BLOCK},
+                  std::array{600, spring::NUM_READS_PER_BLOCK_LONG + 1,
+                             spring::NUM_READS_PER_BLOCK_LONG}}) {
+    create_custom_fastq(input, records, false, false, read_length);
+    run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+               " -t 2");
+    SpringReader reader(archive, spring::SpringReaderLane::Reads, 1,
+                        spring::SpringReaderScope::FirstBlock);
+    spring::ReadRecord record;
+    int count = 0;
+    bool lengths_match = true;
+    while (reader.next(record)) {
+      lengths_match &=
+          record.sequence.size() == static_cast<size_t>(read_length);
+      ++count;
+    }
+    CHECK(count == expected);
+    CHECK(lengths_match);
+    CHECK_THROWS_AS(static_cast<void>(reader.verify_digests()),
+                    std::runtime_error);
   }
 }
 
@@ -1825,17 +1959,8 @@ void check_preview(const CompatFixture &fixture) {
     CHECK(output.find(
               "Original Inputs:   Unavailable in legacy spring archives") !=
           std::string::npos);
-    CHECK(output.find(
-              "Assay Type:        Unavailable in legacy spring archives") !=
-          std::string::npos);
-  } else if (!fixture.expected_assay.empty()) {
-    const std::string assay_needle =
-        "Assay Type:        " + fixture.expected_assay;
-    CHECK_MESSAGE(output.find(assay_needle) != std::string::npos,
-                  "Preview missing '" << assay_needle << "' for " << fixture.id
-                                      << "\n--- preview ---\n"
-                                      << output);
   }
+  CHECK(output.find("Assay Type:") == std::string::npos);
 }
 
 void check_audit(const CompatFixture &fixture) {

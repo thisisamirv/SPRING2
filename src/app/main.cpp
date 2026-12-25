@@ -16,13 +16,13 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -83,6 +83,7 @@ struct command_line_options {
   bool help_flag = false;
   bool version_flag = false;
   bool preview_flag = false;
+  bool assay_flag = false;
   bool json_flag = false;
   bool compress_flag = false;
   bool decompress_flag = false;
@@ -212,6 +213,9 @@ auto build_options_description() -> std::string {
       << "                                  decompression\n"
       << "  -i [ --input ] arg              input archive file (.sp)\n"
       << "                                  or pass <archive.sp> positionally\n"
+      << "  -y [ --assay ]                  report recorded assay or detect "
+         "it\n"
+      << "                                  from one decoded read block\n"
       << "  -a [ --audit ]                  verify the archive without "
          "writing\n"
       << "                                  output (container integrity plus\n"
@@ -219,7 +223,7 @@ auto build_options_description() -> std::string {
       << "                                  printing metadata; reports\n"
       << "                                  VERIFIED, SKIPPED or FAILED and\n"
       << "                                  exits non-zero on FAILED\n"
-      << "  --json                          print the metadata (or, with\n"
+      << "  -j [ --json ]                   print the metadata (or, with\n"
       << "                                  --audit, the audit result) as one\n"
       << "                                  JSON document on stdout\n\n"
       << "For full documentation and examples see: "
@@ -313,7 +317,11 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
     options.preview_flag = true;
     return true;
   }
-  if (arg == "--json") {
+  if (matches_option(arg, "-y", "--assay")) {
+    options.assay_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-j", "--json")) {
     options.json_flag = true;
     return true;
   }
@@ -666,6 +674,9 @@ void reject_flag(const char *flag_name, const char *mode_name) {
 
 void validate_mode_specific_flags(const command_line_options &options) {
   if (options.compress_flag) {
+    if (options.assay_flag) {
+      reject_flag("--assay", "compress");
+    }
     if (options.unzip_flag) {
       reject_flag("--unzip/-u", "compress");
     }
@@ -676,6 +687,9 @@ void validate_mode_specific_flags(const command_line_options &options) {
   }
 
   if (options.decompress_flag) {
+    if (options.assay_flag) {
+      reject_flag("--assay", "decompress");
+    }
     if (options.json_flag) {
       reject_flag("--json", "decompress");
     }
@@ -1024,7 +1038,9 @@ auto report_inspection_error(const command_line_options &options,
   }
   spring::json_writer writer(std::cout);
   writer.begin_object();
-  writer.field("schema_version", kJsonSchemaVersion);
+  writer.field("schema_version", options.audit_flag
+                                     ? kJsonSchemaVersion
+                                     : spring::kPreviewJsonSchemaVersion);
   writer.field("command", options.audit_flag ? "audit" : "preview");
   writer.field("status", "error");
   writer.field("error", message);
@@ -1040,14 +1056,19 @@ auto run_inspection_mode(const command_line_options &options) -> int {
   const std::string &archive_path = options.input_paths.front();
   try {
     int exit_code = 0;
+    std::optional<spring::archive_assay_result> assay;
+    if (options.assay_flag) {
+      assay = spring::inspect_archive_assay(archive_path, options.num_threads);
+    }
+    const auto *assay_result = assay ? &*assay : nullptr;
     if (options.audit_flag) {
       const spring::ArchiveAuditStatus status = spring::report_archive_audit(
-          archive_path, std::cout, options.json_flag);
+          archive_path, std::cout, options.json_flag, assay_result);
       exit_code = status == spring::ArchiveAuditStatus::failed ? 1 : 0;
     } else if (options.json_flag) {
-      spring::preview_json(archive_path, std::cout);
+      spring::preview_json(archive_path, std::cout, assay_result);
     } else {
-      spring::preview(archive_path);
+      spring::preview(archive_path, assay_result);
     }
     if (spring::interrupt_requested()) {
       return print_interrupt_and_exit();

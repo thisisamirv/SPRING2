@@ -2,6 +2,8 @@
 
 #include "archive_preview.h"
 #include "archive_record_reconstruction.h"
+#include "archive_stream_reader.h"
+#include "assay_detector.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "decompression/workflow/archive_decompression_plan.h"
@@ -15,6 +17,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -149,7 +152,8 @@ auto read_single_archive_params(const std::string &archive_path)
   return cp;
 }
 
-void preview_single(const std::string &archive_path) {
+void preview_single(const std::string &archive_path,
+                    const archive_assay_result *assay) {
   const compression_params cp = read_single_archive_params(archive_path);
 
   std::cout << "SPRING2 Archive Metadata Preview:\n";
@@ -168,18 +172,14 @@ void preview_single(const std::string &archive_path) {
   if (!cp.read_info.note.empty()) {
     std::cout << "Note:              " << cp.read_info.note << "\n";
   }
-  std::cout << "Assay Type:        ";
-  if (cp.read_info.legacy_spring) {
-    std::cout << "Unavailable in legacy spring archives";
-  } else {
-    std::cout << (!cp.read_info.assay.empty() ? cp.read_info.assay
-                                              : "Not recorded");
-    if (!cp.read_info.assay_confidence.empty() &&
-        cp.read_info.assay_confidence != "N/A") {
-      std::cout << " (" << cp.read_info.assay_confidence << ")";
+  if (assay != nullptr) {
+    std::cout << "Assay Type:        " << assay->type << " ("
+              << (assay->recorded ? "recorded" : "detected");
+    if (!assay->confidence.empty() && assay->confidence != "N/A") {
+      std::cout << ", " << assay->confidence;
     }
+    std::cout << ")\n";
   }
-  std::cout << "\n";
   if (cp.encoding.cb_prefix_stripped) {
     std::cout << "CB Prefix:         Extracted (" << cp.encoding.cb_prefix_len
               << " bp from R1 single-cell prefix)\n";
@@ -279,7 +279,8 @@ void print_grouped_input_summary(const std::string &archive_path,
                                  const bundle_manifest &manifest,
                                  const compression_params &cp_reads,
                                  const compression_params &cp_r3,
-                                 const compression_params &cp_index) {
+                                 const compression_params &cp_index,
+                                 const archive_assay_result *assay) {
   // Display unified metadata
   std::cout << "\nSPRING2 Archive Metadata Preview:\n";
   std::cout << "--------------------------------\n";
@@ -301,14 +302,14 @@ void print_grouped_input_summary(const std::string &archive_path,
   }
 
   uint64_t const archive_size = archive_file_size_or_throw(archive_path);
-  std::cout << "Assay Type:        "
-            << (!cp_reads.read_info.assay.empty() ? cp_reads.read_info.assay
-                                                  : "Not recorded");
-  if (!cp_reads.read_info.assay_confidence.empty() &&
-      cp_reads.read_info.assay_confidence != "N/A") {
-    std::cout << " (" << cp_reads.read_info.assay_confidence << ")";
+  if (assay != nullptr) {
+    std::cout << "Assay Type:        " << assay->type << " ("
+              << (assay->recorded ? "recorded" : "detected");
+    if (!assay->confidence.empty() && assay->confidence != "N/A") {
+      std::cout << ", " << assay->confidence;
+    }
+    std::cout << ")\n";
   }
-  std::cout << "\n";
   if (cp_reads.encoding.cb_prefix_stripped) {
     std::cout << "CB Prefix:         Extracted ("
               << cp_reads.encoding.cb_prefix_len
@@ -531,11 +532,12 @@ auto read_grouped_archive_params(const std::string &archive_path,
 }
 
 void preview_grouped(const std::string &archive_path,
-                     const bundle_manifest &manifest) {
+                     const bundle_manifest &manifest,
+                     const archive_assay_result *assay) {
   const grouped_archive_params params =
       read_grouped_archive_params(archive_path, manifest);
   print_grouped_input_summary(archive_path, manifest, params.reads, params.r3,
-                              params.index);
+                              params.index, assay);
   print_grouped_encoding_summary(manifest, params.reads, params.r3,
                                  params.index);
 }
@@ -552,6 +554,7 @@ struct preview_json_context {
   std::uint64_t archive_size = 0;
   bool grouped = false;
   const compression_params *primary = nullptr;
+  const archive_assay_result *assay = nullptr;
   // Parameters of the index archive of a grouped bundle (else the primary).
   const compression_params *index = nullptr;
   bool poly_at_stripped = false;
@@ -564,7 +567,6 @@ struct preview_json_context {
 constexpr unsigned kGzipXflMax = 2U;
 constexpr unsigned kGzipXflFast = 4U;
 constexpr unsigned kGzipOsUnknown = 255U;
-constexpr int kPreviewJsonSchemaVersion = 1;
 
 auto gzip_profile_token(const compression_params::GzipMetadata::Stream &stream)
     -> std::string_view {
@@ -764,20 +766,19 @@ void write_preview_json(std::ostream &out,
     writer.field("note", cp.read_info.note);
   }
 
-  writer.key("assay");
-  writer.begin_object();
-  if (legacy || cp.read_info.assay.empty()) {
-    writer.field_null("type");
-  } else {
-    writer.field("type", cp.read_info.assay);
+  if (context.assay != nullptr) {
+    writer.key("assay");
+    writer.begin_object();
+    writer.field("type", context.assay->type);
+    if (!context.assay->confidence.empty() &&
+        context.assay->confidence != "N/A") {
+      writer.field("confidence", context.assay->confidence);
+    } else {
+      writer.field_null("confidence");
+    }
+    writer.field("source", context.assay->recorded ? "recorded" : "detected");
+    writer.end_object();
   }
-  if (legacy || cp.read_info.assay_confidence.empty() ||
-      cp.read_info.assay_confidence == "N/A") {
-    writer.field_null("confidence");
-  } else {
-    writer.field("confidence", cp.read_info.assay_confidence);
-  }
-  writer.end_object();
 
   writer.key("mode");
   writer.begin_object();
@@ -943,7 +944,47 @@ auto build_grouped_context(const std::string &archive_path,
 
 } // namespace
 
-void preview_json(const std::string &archive_path, std::ostream &out) {
+auto inspect_archive_assay(const std::string &archive_path, int num_threads)
+    -> archive_assay_result {
+  const auto contents =
+      read_files_from_tar_memory(archive_path, {kBundleManifestName});
+  const bool grouped = contents.contains(kBundleManifestName);
+  bundle_manifest manifest{};
+  compression_params cp{};
+  if (grouped) {
+    manifest =
+        read_bundle_manifest_from_string(contents.at(kBundleManifestName));
+    cp = read_grouped_archive_params(archive_path, manifest).reads;
+  } else {
+    cp = read_single_archive_params(archive_path);
+  }
+  const auto version = build_archive_decompression_plan(cp).archive_version;
+  const bool historical =
+      version.valid &&
+      (version.major < 1 ||
+       (version.major == 1 &&
+        (version.minor < 4 || (version.minor == 4 && version.patch == 0))));
+  if (!cp.read_info.legacy_spring && historical &&
+      !cp.read_info.assay.empty() && cp.read_info.assay != "auto") {
+    return {cp.read_info.assay, cp.read_info.assay_confidence, true};
+  }
+
+  SpringReader reads(archive_path, SpringReaderLane::Reads, num_threads,
+                     SpringReaderScope::FirstBlock);
+  std::unique_ptr<SpringReader> read3;
+  if (grouped && manifest.has_r3) {
+    read3 = std::make_unique<SpringReader>(archive_path,
+                                           SpringReaderLane::Read3, num_threads,
+                                           SpringReaderScope::FirstBlock);
+  }
+  AssayDetector detector;
+  const auto detected = detector.detect_sample(
+      reads, read3.get(), grouped && (manifest.has_r3 || manifest.has_index));
+  return {detected.assay, detected.confidence, false};
+}
+
+void preview_json(const std::string &archive_path, std::ostream &out,
+                  const archive_assay_result *assay) {
   const auto contents =
       read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
@@ -954,27 +995,33 @@ void preview_json(const std::string &archive_path, std::ostream &out) {
         read_bundle_manifest_from_string(contents.at(kBundleManifestName));
     const grouped_archive_params params =
         read_grouped_archive_params(archive_path, manifest);
-    write_preview_json(buffer,
-                       build_grouped_context(archive_path, manifest, params));
+    auto context = build_grouped_context(archive_path, manifest, params);
+    context.assay = assay;
+    write_preview_json(buffer, context);
   } else {
     const compression_params cp = read_single_archive_params(archive_path);
-    write_preview_json(buffer, build_single_context(archive_path, cp));
+    auto context = build_single_context(archive_path, cp);
+    context.assay = assay;
+    write_preview_json(buffer, context);
   }
   out << buffer.str();
   out.flush();
 }
 
-void preview(const std::string &archive_path) {
+void preview(const std::string &archive_path,
+             const archive_assay_result *assay) {
   const auto contents =
       read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
   if (contents.contains(kBundleManifestName)) {
-    preview_grouped(archive_path, read_bundle_manifest_from_string(
-                                      contents.at(kBundleManifestName)));
+    preview_grouped(
+        archive_path,
+        read_bundle_manifest_from_string(contents.at(kBundleManifestName)),
+        assay);
     return;
   }
 
-  preview_single(archive_path);
+  preview_single(archive_path, assay);
 }
 
 } // namespace spring

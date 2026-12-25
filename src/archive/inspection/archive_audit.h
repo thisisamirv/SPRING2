@@ -9,6 +9,7 @@
 
 namespace spring {
 
+struct archive_assay_result;
 enum class ArchiveAuditStatus : uint8_t {
   verified,
   skipped,
@@ -16,7 +17,9 @@ enum class ArchiveAuditStatus : uint8_t {
 };
 
 auto report_archive_audit(const std::string &archive_path, std::ostream &out,
-                          bool json) -> ArchiveAuditStatus;
+                          bool json,
+                          const archive_assay_result *assay = nullptr)
+    -> ArchiveAuditStatus;
 void perform_audit(const std::string &archive_path);
 
 } // namespace spring

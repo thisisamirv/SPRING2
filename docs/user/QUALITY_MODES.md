@@ -2,7 +2,8 @@
 
 This guide explains the higher-level data behaviors that affect how SPRING2 stores and restores reads.
 
-SPRING2 does not detect assays or apply assay-specific compression transforms.
+SPRING2 does not detect assays during compression or apply assay-specific
+compression transforms. Preview can optionally detect an assay from an archive.
 Assay-specific archives made by SPRING2 1.4.0 and earlier remain readable.
 Newer assay-specific archive encodings are not supported.
 

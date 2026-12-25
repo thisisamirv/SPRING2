@@ -147,13 +147,15 @@ Allowed options:
                                   decompression
   -i [ --input ] arg              input archive file (.sp)
                                   or pass <archive.sp> positionally
+  -y [ --assay ]                  report recorded assay or detect it
+                                  from one decoded read block
   -a [ --audit ]                  verify the archive without writing
                                   output (container integrity plus
                                   record digests) instead of
                                   printing metadata; reports
                                   VERIFIED, SKIPPED or FAILED and
                                   exits non-zero on FAILED
-  --json                          print the metadata (or, with
+  -j [ --json ]                   print the metadata (or, with
                                   --audit, the audit result) as one
                                   JSON document on stdout
 
@@ -162,14 +164,20 @@ For full documentation and examples see: https://spring2.readthedocs.io/
 
 ## Previewing Archives
 
-You can use `spring2 --preview` to quickly inspect archive metadata, original filenames, and custom notes. It also provides a high-speed **Audit** mode to verify archive integrity without full decompression:
+Use `spring2 --preview` to inspect archive metadata. **Audit** verifies the
+whole archive without writing restored files; assay detection samples one read
+block when no assay is recorded.
 
 ```bash
 # Display metadata preview
 spring2 --preview archive.sp
 
-# Perform a high-speed integrity audit (dry-run); exits 1 if verification fails
+# Report a recorded or detected assay
+spring2 --preview --assay archive.sp
+
+# Audit the whole archive; exits 1 if verification fails
 spring2 --preview --audit archive.sp
+spring2 --preview --audit --assay archive.sp
 
 # Machine-readable output for scripts
 spring2 --preview --json archive.sp
@@ -184,7 +192,6 @@ SPRING2 Archive Metadata Preview:
 Archive Version:   1.4.0
 Original Input 1:  file.fastq.gz
 Note:              My Note
-Assay Type:        sc-rna
 Mode:              Single-end
 Total Read Records:    321055
 Compression Ratio: 5.81x (2312 / 398 MB)

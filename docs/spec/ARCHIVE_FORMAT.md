@@ -361,8 +361,8 @@ The trailer holds, in order:
 | --- | --- | --- |
 | `digests_present` | bool | |
 | digest block | 6 × uint32 | only if `digests_present`: CRC-32 of sequence, quality, id for stream 1, then for stream 2 |
-| `assay` | string | for example `dna`, `bisulfite`, `sc-rna` |
-| `assay_confidence` | string | free text |
+| `assay` | string | historical assay such as `dna`, `bisulfite`, or `sc-rna`; empty in new archives |
+| `assay_confidence` | string | historical free text; empty in new archives |
 | `compressor_version` | string | creator version, §9 |
 | `barcode_sort` | bool | legacy |
 | `cb_len` | uint32 | |

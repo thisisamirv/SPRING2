@@ -6,6 +6,7 @@
 #include "archive_audit.h"
 #include "archive_audit_internal.h"
 #include "archive_integrity.h"
+#include "archive_preview.h"
 #include "integrity_utils.h"
 #include "json_writer.h"
 #include "params.h"
@@ -282,7 +283,8 @@ void write_member_json(json_writer &writer, const audit_member_report &member) {
 }
 
 void write_audit_json(std::ostream &out, const std::string &archive_path,
-                      const audit_run &run, const ArchiveAuditStatus status) {
+                      const audit_run &run, const ArchiveAuditStatus status,
+                      const archive_assay_result *assay) {
   json_writer writer(out);
   writer.begin_object();
   writer.field("schema_version", kJsonSchemaVersion);
@@ -293,6 +295,18 @@ void write_audit_json(std::ostream &out, const std::string &archive_path,
   writer.field("layout", run.grouped ? "grouped" : "standard");
   writer.end_object();
   writer.field("status", status_name(status));
+  if (assay != nullptr) {
+    writer.key("assay");
+    writer.begin_object();
+    writer.field("type", assay->type);
+    if (assay->confidence.empty() || assay->confidence == "N/A") {
+      writer.field_null("confidence");
+    } else {
+      writer.field("confidence", assay->confidence);
+    }
+    writer.field("source", assay->recorded ? "recorded" : "detected");
+    writer.end_object();
+  }
   if (run.container_seen) {
     writer.key("container");
     writer.begin_object();
@@ -377,9 +391,18 @@ void write_member_text(std::ostream &out, const audit_member_report &member) {
 }
 
 void write_audit_text(std::ostream &out, const std::string &archive_path,
-                      const audit_run &run, const ArchiveAuditStatus status) {
+                      const audit_run &run, const ArchiveAuditStatus status,
+                      const archive_assay_result *assay) {
   out << "Archive: " << archive_path << '\n';
   out << "Layout: " << (run.grouped ? "grouped" : "standard") << '\n';
+  if (assay != nullptr) {
+    out << "Assay Type: " << assay->type << " ("
+        << (assay->recorded ? "recorded" : "detected");
+    if (!assay->confidence.empty() && assay->confidence != "N/A") {
+      out << ", " << assay->confidence;
+    }
+    out << ")\n";
+  }
   if (run.container_seen) {
     out << "Container integrity: " << describe_container(run.container) << '\n';
   }
@@ -404,13 +427,14 @@ void write_audit_text(std::ostream &out, const std::string &archive_path,
 } // namespace
 
 auto report_archive_audit(const std::string &archive_path, std::ostream &out,
-                          const bool json) -> ArchiveAuditStatus {
+                          const bool json, const archive_assay_result *assay)
+    -> ArchiveAuditStatus {
   const audit_run run = run_audit(archive_path);
   const ArchiveAuditStatus status = overall_status(run);
   if (json) {
-    write_audit_json(out, archive_path, run, status);
+    write_audit_json(out, archive_path, run, status, assay);
   } else {
-    write_audit_text(out, archive_path, run, status);
+    write_audit_text(out, archive_path, run, status, assay);
   }
   out.flush();
   return status;

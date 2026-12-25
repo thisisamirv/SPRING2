@@ -249,13 +249,13 @@ public:
 // Short-read archives reconstruct aligned and unaligned records separately.
 void decompress_short(const decompression_archive_artifact &artifact,
                       DecompressionSink &sink, const compression_params &cp,
-                      int decoding_thread_count);
+                      int decoding_thread_count, bool first_block_only = false);
 
 // Long-read archives store read streams directly, without reference-based
 // reconstruction.
 void decompress_long(const decompression_archive_artifact &artifact,
                      DecompressionSink &sink, const compression_params &cp,
-                     int decoding_thread_count);
+                     int decoding_thread_count, bool first_block_only = false);
 
 // Packed reference chunks are decoded once, then concatenated by callers.
 auto decompress_unpack_seq_chunks(

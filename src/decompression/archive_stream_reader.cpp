@@ -236,9 +236,10 @@ public:
   Impl(Impl &&) = delete;
   auto operator=(Impl &&) -> Impl & = delete;
 
-  Impl(std::string archive_path, SpringReaderLane lane, int num_thr)
+  Impl(std::string archive_path, SpringReaderLane lane, int num_thr,
+       SpringReaderScope scope)
       : archive_path_(std::move(archive_path)), lane_(lane),
-        user_num_thr_(num_thr) {
+        user_num_thr_(num_thr), scope_(scope) {
     artifact_.scratch_dir.clear();
     const auto manifest_contents =
         read_files_from_tar_memory(archive_path_, {kBundleManifestName});
@@ -491,8 +492,9 @@ private:
       BufferDecompressionSink sink(
           queue_, mutex_, cv_, shutdown_requested_, sink_paired_end, 2,
           params_.read_info.digest_length_framed, emit_stream_only_);
-      execute_archive_decompression_plan(artifact_, sink, params_,
-                                         decompression_plan_, decode_num_thr_);
+      execute_archive_decompression_plan(
+          artifact_, sink, params_, decompression_plan_, decode_num_thr_,
+          scope_ == SpringReaderScope::FirstBlock);
       sink.log_summary();
       sink.copy_digests(digest_words{
           .sequence = sequence_crc_,
@@ -506,7 +508,7 @@ private:
       SPRING_LOG_DEBUG("block_id=spring-reader:worker, SpringReader worker "
                        "finished: elapsed_ms=" +
                        std::to_string(elapsed_ms));
-      mark_worker_done(nullptr, true);
+      mark_worker_done(nullptr, scope_ == SpringReaderScope::All);
     } catch (const SpringReaderShutdown &) {
       mark_worker_done(nullptr, false);
     } catch (...) {
@@ -600,6 +602,7 @@ private:
   compression_params params_;
   archive_decompression_plan decompression_plan_;
   int user_num_thr_;
+  SpringReaderScope scope_;
   int decode_num_thr_ = 1;
   int emit_stream_only_ = -1;
   bool expose_as_single_end_ = false;
@@ -627,11 +630,12 @@ private:
 
 SpringReader::SpringReader(const std::string &archive_path, int num_thr)
     : impl_(std::make_unique<Impl>(archive_path, SpringReaderLane::Reads,
-                                   num_thr)) {}
+                                   num_thr, SpringReaderScope::All)) {}
 
 SpringReader::SpringReader(const std::string &archive_path,
-                           SpringReaderLane lane, int num_thr)
-    : impl_(std::make_unique<Impl>(archive_path, lane, num_thr)) {}
+                           SpringReaderLane lane, int num_thr,
+                           SpringReaderScope scope)
+    : impl_(std::make_unique<Impl>(archive_path, lane, num_thr, scope)) {}
 
 SpringReader::~SpringReader() = default;
 

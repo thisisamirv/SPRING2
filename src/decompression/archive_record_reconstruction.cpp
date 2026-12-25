@@ -1242,7 +1242,8 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
 
 void decompress_short(const decompression_archive_artifact &artifact,
                       DecompressionSink &sink, const compression_params &cp,
-                      const int decoding_thread_count) {
+                      const int decoding_thread_count,
+                      const bool first_block_only) {
   reject_unsupported_assay_extensions(artifact, cp);
   SPRING_LOG_DEBUG(
       "decompress_short start: scratch_dir=" + artifact.scratch_dir +
@@ -1347,7 +1348,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
       compute_num_reads_per_step(reads_per_step_request{
           .num_reads = num_reads,
           .num_reads_per_block = num_reads_per_block,
-          .thread_count = archive_encoding_thread_count,
+          .thread_count = first_block_only ? 1 : archive_encoding_thread_count,
           .paired_end = paired_end,
       });
 
@@ -1491,6 +1492,9 @@ void decompress_short(const decompression_archive_artifact &artifact,
         .paired_end = paired_end,
     });
     num_blocks_done += archive_encoding_thread_count;
+    if (first_block_only) {
+      return;
+    }
   }
 
   ensure_short_streams_consumed(step_state);
@@ -1500,7 +1504,8 @@ void decompress_short(const decompression_archive_artifact &artifact,
 
 void decompress_long(const decompression_archive_artifact &artifact,
                      DecompressionSink &sink, const compression_params &cp,
-                     const int decoding_thread_count) {
+                     const int decoding_thread_count,
+                     const bool first_block_only) {
   reject_unsupported_assay_extensions(artifact, cp);
   SPRING_LOG_DEBUG(
       "decompress_long start: scratch_dir=" + artifact.scratch_dir +
@@ -1540,7 +1545,7 @@ void decompress_long(const decompression_archive_artifact &artifact,
       compute_num_reads_per_step(reads_per_step_request{
           .num_reads = num_reads,
           .num_reads_per_block = num_reads_per_block,
-          .thread_count = archive_encoding_thread_count,
+          .thread_count = first_block_only ? 1 : archive_encoding_thread_count,
           .paired_end = paired_end,
       });
 
@@ -1651,6 +1656,9 @@ void decompress_long(const decompression_archive_artifact &artifact,
         .paired_end = paired_end,
     });
     num_blocks_done += archive_encoding_thread_count;
+    if (first_block_only) {
+      return;
+    }
   }
 
   SPRING_LOG_DEBUG("decompress_long complete: total_reads_done=" +

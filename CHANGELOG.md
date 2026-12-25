@@ -13,11 +13,12 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Added an optional read-side C API and JSON output for archive preview and audit.
 - Preserved FASTA wrapping and blank lines when keeping read order.
 - Improved handling of corrupt or truncated archives, gzip input errors, and multithreaded compression.
-- Removed assay detection and assay-specific compression; decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
+- Removed assay-specific compression; preview can detect assays, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
 
 ### Added
 
+- Add `--preview --assay` (`-y`) to report recorded assay metadata or detect an assay from one decoded read block, optionally alongside a full audit. Preview JSON also accepts `-j` as an alias for `--json`.
 - Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
 - Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
 - Format impact: archives needing text-format metadata use version 3; other inputs continue to use version 2. Older builds without version 3 reject those archives.
@@ -32,7 +33,8 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Remove `--assay` and `--cb-len` along with all assay-specific compression transforms. Pre-release post-1.4.0 assay-specific formats are no longer supported.
+- Remove compression-time `--assay` and `--cb-len` along with all assay-specific compression transforms. Pre-release post-1.4.0 assay-specific formats are no longer supported.
+- Show assay information only with `--preview --assay`; preview JSON uses schema version 2 because its default `assay` field was removed.
 - Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
 - Guard writes routed through the shared disk manager with live free-space checks and in-process reservations, preserving a reserve of 1% of filesystem capacity clamped to 16 MiB–1 GiB. This is a safety guard, not a hard disk quota; direct unmanaged writes and concurrent external disk use are outside the guarantee.
 - Change the default `auto` compression route from one pipeline-wide choice to independent memory/disk decisions for each processing stage. Recheck stage inputs before execution and switch an in-memory stage to disk when its updated memory estimate exceeds the available budget; estimate archive and workspace disk needs and warn when space may be insufficient.

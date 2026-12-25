@@ -29,6 +29,12 @@ enum class SpringReaderLane : uint8_t {
   Index,
 };
 
+enum class SpringReaderScope : uint8_t {
+  All,
+  // Reconstruct at most one read block per lane, not the entire archive.
+  FirstBlock,
+};
+
 /**
  * @brief High-level streaming interface for decompressing SPRING2 archives.
  *
@@ -59,11 +65,15 @@ public:
    * @param lane Grouped member to stream (Reads, Read3, or Index).
    * @param num_thr Number of threads to use for background decompression (0 for
    * auto).
+   * @param scope Whether to reconstruct the whole member or only its first
+   * read block. FirstBlock does not bound archive I/O or shared-stream
+   * decoding.
    * @throws std::runtime_error if the lane is absent or the archive is not a
    * grouped bundle (for Read3/Index).
    */
   SpringReader(const std::string &archive_path, SpringReaderLane lane,
-               int num_thr = 0);
+               int num_thr = 0,
+               SpringReaderScope scope = SpringReaderScope::All);
 
   ~SpringReader();
 
@@ -116,9 +126,9 @@ public:
   /**
    * @brief Retrieves the computed integrity digests for the selected member.
    *
-   * Digests are only available after the archive has been fully consumed via
-   * next(). Calling earlier throws. Prefer verify_digests() when the goal is
-   * to compare against params().read_info.
+   * Digests are only available in All scope after the archive has been fully
+   * consumed via next(). Calling earlier or in FirstBlock scope throws. Prefer
+   * verify_digests() when the goal is to compare against params().read_info.
    */
   void get_digests(uint32_t *seq_crc, uint32_t *qual_crc, uint32_t *id_crc);
 

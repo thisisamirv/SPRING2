@@ -37,7 +37,7 @@ void execute_archive_decompression_plan(
     const decompression_archive_artifact &artifact, DecompressionSink &sink,
     const compression_params &cp,
     const archive_decompression_plan &decompression_plan,
-    int decoding_thread_count = 0);
+    int decoding_thread_count = 0, bool first_block_only = false);
 
 } // namespace spring
 

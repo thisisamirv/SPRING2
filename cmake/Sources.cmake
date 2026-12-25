@@ -6,6 +6,20 @@
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+set(ASSAY_REFERENCE_GENERATED ${CMAKE_BINARY_DIR}/generated/assay_reference.cpp)
+add_custom_command(
+    OUTPUT ${ASSAY_REFERENCE_GENERATED}
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
+        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
+        ${ASSAY_REFERENCE_GENERATED}
+    DEPENDS
+        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
+        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
+    COMMENT "Embedding assay detection reference"
+)
+
 set(core_source_files
     # Common
     ${source_dir}/common/io_utils.cpp
@@ -30,6 +44,11 @@ set(core_source_files
     # Domain workflows and application support
     ${source_dir}/archive/inspection/archive_preview.cpp
     ${source_dir}/archive/inspection/archive_audit.cpp
+    ${source_dir}/archive/inspection/assay_detector.cpp
+    ${source_dir}/archive/inspection/assay_atac.cpp
+    ${source_dir}/archive/inspection/assay_bisulfite.cpp
+    ${source_dir}/archive/inspection/assay_rna.cpp
+    ${ASSAY_REFERENCE_GENERATED}
     ${source_dir}/compression/workflow/compression_dispatch.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_estimator.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_plan.cpp
