@@ -77,6 +77,7 @@ add_executable(unit-tests ${unit_test_sources})
 target_sources(
     unit-tests
     PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
+            tests/support/test_main.cpp
 )
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
@@ -89,6 +90,7 @@ target_compile_definitions(
     unit-tests
     PRIVATE
         DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
         UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
         UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/data/assay-reference"
 )
@@ -119,6 +121,7 @@ add_executable(integration-tests ${integration_test_sources})
 target_sources(
     integration-tests
     PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
+            tests/support/test_main.cpp
 )
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
@@ -135,6 +138,7 @@ target_compile_definitions(
     integration-tests
     PRIVATE
         DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
         SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
         INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
@@ -189,6 +193,7 @@ set(smoke_test_sources
     tests/smoke/cli_smoke_tests.cpp
 )
 add_executable(smoke-tests ${smoke_test_sources})
+target_sources(smoke-tests PRIVATE tests/support/test_main.cpp)
 add_dependencies(smoke-tests spring2)
 target_include_directories(smoke-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(smoke-tests)
@@ -199,6 +204,7 @@ target_compile_definitions(
     smoke-tests
     PRIVATE
         DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
         SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
         SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
         SMOKE_TEST_OUTPUT_ROOT="${SPRING_TEST_OUTPUT_DIR}/smoke"
