@@ -49,17 +49,16 @@ constexpr std::uint32_t kMaxPackedTailRun = 32767U;
 } // namespace
 
 auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
-  // Grouped index/read-3 members may inherit the primary assay label; do not
-  // apply genomic poly-A/T stripping to those lanes.
+  if (cp.read_info.assay == "rna") {
+    return true;
+  }
+  // sc-RNA transforms remain limited to primary reads.
   if (text_contains(cp.read_info.note, "index-group") ||
       text_contains(cp.read_info.note, "read3-group")) {
     return false;
   }
-  if (cp.encoding.fasta_mode && cp.read_info.assay == "sc-rna") {
-    return false;
-  }
-  return cp.read_info.assay == "rna" ||
-         (!cp.encoding.long_flag && cp.read_info.assay == "sc-rna");
+  return cp.read_info.assay == "sc-rna" && !cp.encoding.fasta_mode &&
+         !cp.encoding.long_flag;
 }
 
 auto detect_long_rna_tail(const std::string &read) -> rna_long_tail {

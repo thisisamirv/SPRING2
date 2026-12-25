@@ -1857,6 +1857,18 @@ TEST_CASE(
   CHECK_FALSE(should_enable_rna_tail_stripping(cp));
 }
 
+TEST_CASE("Grouped secondary RNA archives enable poly-A stripping") {
+  compression_params cp{};
+  cp.read_info.assay = "rna";
+  for (const std::string note : {"index-group", "read3-group"}) {
+    cp.read_info.note = note;
+    for (const bool long_mode : {false, true}) {
+      cp.encoding.long_flag = long_mode;
+      CHECK(should_enable_rna_tail_stripping(cp));
+    }
+  }
+}
+
 TEST_CASE("FASTA mode enables RNA but not sc-RNA poly-A strip") {
   compression_params cp{};
   cp.encoding.long_flag = false;

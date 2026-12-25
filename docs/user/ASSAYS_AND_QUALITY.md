@@ -49,6 +49,9 @@ SPRING2 enables applicable internal transforms for the selected or detected assa
 Examples include:
 
 - RNA and scRNA: eligible poly-A/T tails are stripped and stored separately.
+  RNA also strips eligible grouped R3/I1/I2 tails; scRNA limits stripping to
+  primary reads. Automatic detection treats grouped lanes as single-cell layout
+  evidence, so select `--assay rna` explicitly for grouped bulk RNA.
 - ATAC and scATAC: eligible terminal adapter read-through is stripped and stored separately.
 - scRNA: cellular barcode prefix extraction from R1 when no I1 lane is used.
 - grouped scRNA with index lanes: trailing index tokens in IDs can be reconstructed from decoded I1/I2 reads

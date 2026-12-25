@@ -237,6 +237,172 @@ TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
   fs::remove_all(dir);
 }
 
+TEST_CASE("Grouped RNA tails preserve all lane associations") {
+  struct Case {
+    bool fasta;
+    bool long_reads;
+    bool ordered;
+    bool binary_quality;
+    bool automatic_assay;
+    unsigned secondary_mask;
+    const char *route;
+  };
+  constexpr std::array cases{
+      Case{false, false, true, false, false, 7, "memory"},
+      Case{false, false, false, true, false, 7, "disk"},
+      Case{true, true, true, false, false, 7, "disk"},
+      Case{false, true, false, false, false, 7, "memory"},
+      Case{false, false, true, false, false, 1, "memory"},
+      Case{false, false, true, false, false, 6, "memory"},
+      Case{false, false, true, false, false, 0, "memory"},
+      Case{false, false, true, false, true, 7, "memory"},
+  };
+  constexpr std::array<const char *, 5> lane_options{"--R1", "--R2", "--R3",
+                                                     "--I1", "--I2"};
+  constexpr int record_count = 60;
+  const std::string root = "grouped_rna_tail_test_tmp";
+  fs::create_directories(root);
+  for (size_t case_index = 0; case_index < cases.size(); ++case_index) {
+    CAPTURE(case_index);
+    const auto &test = cases.at(case_index);
+    const std::string prefix = root + "/" + std::to_string(case_index);
+    const std::string ext = test.fasta ? ".fasta" : ".fastq";
+    std::array<std::string, 5> inputs;
+    std::array<std::string, 5> outputs;
+    std::string compress_command = spring_exe() + " -c";
+    for (size_t lane = 0; lane < inputs.size(); ++lane) {
+      inputs.at(lane) = prefix + "_in" + std::to_string(lane) + ext;
+      outputs.at(lane) = prefix + "_out" + std::to_string(lane) + ext;
+      std::ofstream out(inputs.at(lane), std::ios::binary);
+      REQUIRE(out.is_open());
+      for (int record = 0; record < record_count; ++record) {
+        std::string sequence = "GCTC";
+        for (int shift = 0; shift < 6; ++shift) {
+          sequence += "ACGT"[(record >> (2 * shift)) & 3];
+        }
+        for (int i = 0; i < (test.long_reads ? 150 : 20); ++i) {
+          sequence += lane % 2 == 0 ? "GCTC" : "CGAG";
+        }
+        if ((lane >= 2 && (test.secondary_mask & (1U << (lane - 2))) != 0) ||
+            test.automatic_assay) {
+          sequence += std::string(25 + lane, lane % 2 == 0 ? 'A' : 'T');
+        }
+        if (record == 1) {
+          sequence.at(2) = 'N';
+        }
+        if (test.fasta) {
+          out << ">duplicate\n" << sequence << '\n';
+        } else {
+          std::string quality(sequence.size(), 'D');
+          for (size_t i = 0; i < quality.size(); i += 2) {
+            quality.at(i) = '5';
+          }
+          out << "@duplicate\n" << sequence << "\n+\n" << quality << '\n';
+        }
+      }
+      out.close();
+      compress_command +=
+          " " + std::string(lane_options.at(lane)) + " " + q(inputs.at(lane));
+    }
+    const std::string archive = prefix + ".sp";
+    compress_command += " -o " + q(archive) + " -t 2 -y " +
+                        (test.automatic_assay ? "auto" : "rna") +
+                        " --compression-route " + test.route;
+    if (!test.ordered) {
+      compress_command += " --strip oi";
+    }
+    if (test.binary_quality) {
+      compress_command += " -q binary 30 40 10";
+    }
+    run_spring(compress_command);
+    const std::string preview = prefix + "_preview.json";
+    REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
+                          q(preview) + " 2>&1") == 0);
+    const std::string preview_text = read_file_binary(preview);
+    CHECK((preview_text.find("\"poly_at_stripped\": true") !=
+           std::string::npos) ==
+          (test.automatic_assay || test.secondary_mask != 0));
+    if (test.automatic_assay) {
+      CHECK(preview_text.find("\"type\": \"sc-rna\"") != std::string::npos);
+    }
+
+    const std::string tail1 =
+        test.long_reads ? "rna_tail_1.0.bsc" : "tail_1.bin";
+    const std::string tail2 =
+        test.long_reads ? "rna_tail_2.0.bsc" : "tail_2.bin";
+    const auto members = spring::read_files_from_nested_tars(
+        archive, {},
+        {{"reads_group.sp", {tail1}},
+         {"read3_group.sp", {tail1}},
+         {"index_group.sp", {tail1, tail2}}});
+    CHECK(members.contains("read3_group.sp/" + tail1) ==
+          (!test.automatic_assay && (test.secondary_mask & 1U) != 0));
+    CHECK(members.contains("index_group.sp/" + tail1) ==
+          (!test.automatic_assay && (test.secondary_mask & 6U) != 0));
+    CHECK(members.contains("index_group.sp/" + tail2) ==
+          (!test.automatic_assay && (test.secondary_mask & 6U) != 0));
+    CHECK(members.contains("reads_group.sp/" + tail1) == test.automatic_assay);
+
+    std::string decompress_command =
+        spring_exe() + " -d -i " + q(archive) + " -o";
+    for (const auto &output : outputs) {
+      decompress_command += " " + q(output);
+    }
+    run_spring(decompress_command + " -t 2");
+    std::array<std::vector<std::string>, 5> expected;
+    std::array<std::vector<std::string>, 5> actual;
+    for (size_t lane = 0; lane < inputs.size(); ++lane) {
+      expected.at(lane) = matrix_records(
+          inputs.at(lane),
+          test.fasta ? MatrixFormat::fasta : MatrixFormat::fastq, false);
+      actual.at(lane) = matrix_records(
+          outputs.at(lane),
+          test.fasta ? MatrixFormat::fasta : MatrixFormat::fastq, false);
+      REQUIRE(expected.at(lane).size() == record_count);
+      REQUIRE(actual.at(lane).size() == record_count);
+      for (auto *records : {&expected.at(lane), &actual.at(lane)}) {
+        for (auto &record : *records) {
+          record.erase(0, record.find('\n') + 1);
+        }
+      }
+      if (test.binary_quality) {
+        for (auto &record : expected.at(lane)) {
+          const auto quality_start = record.find('\n');
+          REQUIRE(quality_start != std::string::npos);
+          std::replace(record.begin() +
+                           static_cast<std::ptrdiff_t>(quality_start + 1),
+                       record.end(), '5', '+');
+          std::replace(record.begin() +
+                           static_cast<std::ptrdiff_t>(quality_start + 1),
+                       record.end(), 'D', 'I');
+        }
+      }
+      if (test.ordered && !test.binary_quality) {
+        check_bytes_equal(read_file_binary(outputs.at(lane)),
+                          read_file_binary(inputs.at(lane)), "RNA lane");
+      }
+    }
+    std::vector<std::string> expected_groups;
+    std::vector<std::string> actual_groups;
+    for (int record = 0; record < record_count; ++record) {
+      std::string expected_group;
+      std::string actual_group;
+      for (size_t lane = 0; lane < inputs.size(); ++lane) {
+        expected_group += expected.at(lane).at(record) + '\n';
+        actual_group += actual.at(lane).at(record) + '\n';
+      }
+      expected_groups.push_back(std::move(expected_group));
+      actual_groups.push_back(std::move(actual_group));
+    }
+    if (!test.ordered) {
+      std::ranges::sort(expected_groups);
+      std::ranges::sort(actual_groups);
+    }
+    CHECK(actual_groups == expected_groups);
+  }
+  fs::remove_all(root);
+}
+
 TEST_CASE("RNA FASTA tails round-trip with layout and mate associations") {
   const std::string dir = "rna_fasta_tail_test_tmp";
   fs::create_directories(dir);

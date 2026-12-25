@@ -32,6 +32,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- Enable RNA poly-A/T tail stripping for grouped R3, I1, and I2 members while preserving cross-lane alignment.
 - Strip eligible poly-A/T tails in long-read RNA FASTQ and FASTA while preserving sequence case and stored qualities; transformed archives use format version 3.
 - Enable poly-A/T tail stripping for short-read RNA FASTA inputs, preserving wrapped sequences when read order is retained.
 - Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.

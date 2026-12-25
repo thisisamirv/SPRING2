@@ -553,6 +553,7 @@ struct preview_json_context {
   const compression_params *primary = nullptr;
   // Parameters of the index archive of a grouped bundle (else the primary).
   const compression_params *index = nullptr;
+  bool poly_at_stripped = false;
   bool inputs_available = true;
   std::vector<preview_lane> lanes;
   std::uint64_t original_compressed_bytes = 0;
@@ -706,7 +707,8 @@ void write_read_counts_json(json_writer &writer, const compression_params &cp) {
 }
 
 void write_transforms_json(json_writer &writer, const compression_params &cp,
-                           const compression_params &index) {
+                           const compression_params &index,
+                           bool poly_at_stripped) {
   writer.key("transforms");
   writer.begin_object();
   writer.key("cb_prefix");
@@ -717,7 +719,7 @@ void write_transforms_json(json_writer &writer, const compression_params &cp,
   writer.field("index_id_suffix_reconstructed",
                index.encoding.index_id_suffix_reconstructed);
   writer.field("atac_adapters_stripped", cp.encoding.atac_adapter_stripped);
-  writer.field("poly_at_stripped", cp.encoding.poly_at_stripped);
+  writer.field("poly_at_stripped", poly_at_stripped);
   writer.field("barcode_sort_legacy", cp.encoding.barcode_sort);
   writer.end_object();
 }
@@ -816,7 +818,7 @@ void write_preview_json(std::ostream &out,
   writer.field("crlf", cp.encoding.use_crlf);
   writer.end_object();
 
-  write_transforms_json(writer, cp, *context.index);
+  write_transforms_json(writer, cp, *context.index, context.poly_at_stripped);
   write_lanes_json(writer, context);
 
   writer.key("compression");
@@ -846,6 +848,7 @@ auto build_single_context(const std::string &archive_path,
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.primary = &cp;
   context.index = &cp;
+  context.poly_at_stripped = cp.encoding.poly_at_stripped;
   context.inputs_available = !cp.read_info.legacy_spring;
   context.lanes.push_back({
       .role = "R1",
@@ -877,6 +880,11 @@ auto build_grouped_context(const std::string &archive_path,
   context.grouped = true;
   context.primary = &reads;
   context.index = manifest.has_index ? &params.index : &reads;
+  context.poly_at_stripped =
+      reads.encoding.poly_at_stripped ||
+      (manifest.has_r3 && manifest.read3_alias_source.empty() &&
+       params.r3.encoding.poly_at_stripped) ||
+      (manifest.has_index && params.index.encoding.poly_at_stripped);
   context.lanes.push_back({
       .role = "R1",
       .name = manifest.r1_name,

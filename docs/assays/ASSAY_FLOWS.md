@@ -20,7 +20,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Any confidence level once the assay is selected
   - [x] FASTA (short-read tail side streams retain filler quality bytes for compatibility)
   - [x] Long-read mode (format version 3 when a tail is stripped)
-  - [ ] Grouped R3/index members (compressed and aligned normally, but excluded from primary-read tail stripping)
+  - [x] Grouped R3/index members (eligible tails are stripped independently in each member when RNA is selected)
 
 - **Transform Eligibility**
   - [x] Exact matching patterns (terminal poly-A/T runs longer than 20 bases)
@@ -57,7 +57,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 
 - **Activation and Composition**
   - [x] Explicit assay selection and automatic detection
-  - [x] Lane-specific activation (primary R1/R2; grouped R3/index members excluded)
+  - [x] Lane-specific activation (each primary and grouped R3/index member stores its own tail metadata)
   - [x] Safe interaction and ordering with other enabled transforms (tail removal precedes sc-RNA barcode-prefix removal; reconstruction restores the prefix before the tail)
 
 - **Data Fidelity**
@@ -93,6 +93,8 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 - Passed `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` during the RNA evaluation.
 - Verified RNA FASTA tail activation and round trips for explicit and automatic assay selection, paired memory/disk routes, preserved/stripped order, and wrapped sequences.
 - Verified long-read RNA FASTQ/FASTA tail activation and round trips across memory/disk routes, ordering modes, quality binning, stripped qualities, and long or lowercase tails.
+- Verified grouped RNA tail activation and cross-lane round trips for R3, I1, and I2 across short/long reads, FASTQ/FASTA, memory/disk routes, and both ordering modes.
+- Automatic detection treats grouped lanes as single-cell layout evidence; use `--assay rna` for grouped bulk RNA tail stripping. The sc-RNA workflow continues to exclude secondary members.
 - Inspected [RNA transform rules](../../src/assays/assay_rna.cpp), [preprocessing](../../src/preprocess/input_preparation.cpp), [tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp).
 - Compared the first 5,000 reads of [fixture_16.fastq.gz](../../tests/data/fixture_16.fastq.gz), expanded to a 929,668-byte FASTQ sample: forced memory route, two threads, preserved order, default compression level, one timed run per assay. Both decoded outputs matched the sample's SHA-256.
 
