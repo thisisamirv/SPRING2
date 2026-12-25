@@ -18,8 +18,8 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Memory route
   - [x] Disk route
   - [x] Any confidence level once the assay is selected
-  - [x] Short-read FASTA (tail side streams retain filler quality bytes for compatibility)
-  - [ ] Long-read mode (poly-A/T stripping is disabled; general long-mode compression remains available)
+  - [x] FASTA (short-read tail side streams retain filler quality bytes for compatibility)
+  - [x] Long-read mode (format version 3 when a tail is stripped)
   - [ ] Grouped R3/index members (compressed and aligned normally, but excluded from primary-read tail stripping)
 
 - **Transform Eligibility**
@@ -41,13 +41,13 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
     transform (beyond exact terminal homopolymers)
 
 - **Metadata and Quality Storage**
-  - [x] Packed transform metadata (two-byte tail length/base field per read)
+  - [x] Transform metadata (two-byte packed field for short reads; 32-bit length and base for long reads)
   - [x] Explicit no-transform marker (zero field for unstripped reads)
   - [x] Separate transformed-region qualities from residual qualities
-  - [x] Dedicated side-stream archive members (`tail_1.bin` and, for paired reads, `tail_2.bin`)
+  - [x] Dedicated side-stream archive members (short-read `tail_<stream>.bin` or long-read `rna_tail_<stream>.<block>.bsc`)
   - [x] Include transform members only when a transformation occurs
-  - [ ] Compressed metadata and quality side streams (raw tail qualities can offset residual-sequence savings)
-  - [ ] Sparse metadata for transformed reads only (every read in a stored tail stream currently incurs a two-byte field)
+  - [ ] **Partial:** Compressed metadata and quality side streams (long-read streams are compressed; short-read raw tail qualities can offset savings)
+  - [ ] Sparse metadata for transformed reads only (each read in a stored tail stream or block has a length field)
 
 - **Ordering and Reconstruction**
   - [x] Preserve side-stream order for order-preserving compression
@@ -63,19 +63,19 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 - **Data Fidelity**
   - [x] Exact lossless sequence, quality, and ID restoration for eligible inputs when those fields are preserved (record order may change with stripped order)
   - [x] Consistent quality binning across residual and transformed regions (qualities are quantized before tail-quality extraction)
-  - [ ] **Partial:** Avoid transform overhead when IDs/qualities are stripped (ID stripping is supported, but stripped-quality runs still store filler tail-quality bytes; stripped fields are intentionally not recoverable)
-  - [x] Preserve lowercase bases through the general long-read fallback (RNA tail stripping is disabled in long-read processing mode, not specifically on the disk route)
+  - [ ] **Partial:** Avoid transform overhead when IDs/qualities are stripped (short-read stripped-quality runs still store filler tail-quality bytes; long-read streams omit them)
+  - [x] Preserve lowercase bases through long-read processing, including stripped tails
   - [x] Preserve input text formatting when read order is kept (including wrapped FASTA sequences, mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
-  - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated/trailing tail streams and quality/run mismatches are rejected; packed tail values are not fully checked against valid transform lengths)
-  - [x] Backward-compatible decoding and versioned format changes (existing tail format retained; creator/parameter versions are checked)
+  - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated/trailing tail streams and quality/run mismatches are rejected; short-read packed tail values are not fully checked against valid transform lengths)
+  - [x] Backward-compatible decoding and versioned format changes (long-read tails use format 3; earlier pre-release version 3 readers may not restore them)
   - [x] CLI and streaming-reader support (shared reconstruction pipeline)
   - [x] Preserve supplied cross-lane association without relying on unique or preserved IDs (new grouped archives use a shared permutation, not ID-based input realignment; affected legacy archives require recoverable IDs)
 
 - **Resource Usage**
   - [x] Resource guardrails (strict tracked-heap budget and thread-stack reservation; Spring-owned archive/workspace writes, including pthash external-memory spills, check live free space and preserve a reserve of 1% of filesystem capacity, clamped to 16 MiB–1 GiB; estimates remain advisory, while OS/runtime memory and concurrent external disk use are outside the guarantee)
-  - [ ] **Partial:** Bounded disk-route memory for tail reordering (tail reordering still loads complete streams and per-read records, even on the disk route)
+  - [ ] **Partial:** Bounded disk-route memory for tail reordering (short-read tail reordering still loads complete streams and per-read records; long-read tails are processed by block)
   - [x] Fully in-memory operation on the memory route (compression intermediates stay in RAM; the final archive is written to disk)
   - [ ] **Partial:** Chunked processing and parallelism (block ingestion and parallel side-stream packing are implemented; tail reordering is not fully chunked)
   - [x] Cooperative cancellation checks in input and RNA-tail loops every 256 records and tail permutation every 4096 records; individual blocking operations and overall response time remain unbounded
@@ -92,6 +92,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 
 - Passed `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` during the RNA evaluation.
 - Verified RNA FASTA tail activation and round trips for explicit and automatic assay selection, paired memory/disk routes, preserved/stripped order, and wrapped sequences.
+- Verified long-read RNA FASTQ/FASTA tail activation and round trips across memory/disk routes, ordering modes, quality binning, stripped qualities, and long or lowercase tails.
 - Inspected [RNA transform rules](../../src/assays/assay_rna.cpp), [preprocessing](../../src/preprocess/input_preparation.cpp), [tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp).
 - Compared the first 5,000 reads of [fixture_16.fastq.gz](../../tests/data/fixture_16.fastq.gz), expanded to a 929,668-byte FASTQ sample: forced memory route, two threads, preserved order, default compression level, one timed run per assay. Both decoded outputs matched the sample's SHA-256.
 

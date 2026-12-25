@@ -506,6 +506,40 @@ TEST_CASE("Current archive metadata stores format header") {
   CHECK(plan.archive_version.minor == 0);
 }
 
+TEST_CASE("Long RNA tail metadata requires archive format version 3") {
+  spring::compression_params cp = make_sample_params();
+  cp.encoding.long_flag = true;
+  cp.encoding.poly_at_stripped = true;
+  std::string bytes = serialize_current_archive_metadata(cp);
+  std::istringstream input(bytes, std::ios::binary);
+  spring::compression_params parsed{};
+  spring::read_compression_params(input, parsed);
+  CHECK(parsed.read_info.archive_format_version ==
+        spring::ARCHIVE_FORMAT_VERSION_V3);
+  CHECK(parsed.encoding.poly_at_stripped);
+
+  const uint32_t old_version = spring::ARCHIVE_FORMAT_VERSION_V2;
+  std::memcpy(bytes.data() + sizeof(uint32_t), &old_version,
+              sizeof(old_version));
+  std::istringstream old_input(bytes, std::ios::binary);
+  CHECK_THROWS_AS(spring::read_compression_params(old_input, parsed),
+                  std::runtime_error);
+
+  const uint32_t unsupported_version = 4;
+  std::memcpy(bytes.data() + sizeof(uint32_t), &unsupported_version,
+              sizeof(unsupported_version));
+  std::istringstream unsupported_input(bytes, std::ios::binary);
+  CHECK_THROWS_AS(spring::read_compression_params(unsupported_input, parsed),
+                  std::runtime_error);
+
+  cp.encoding.poly_at_stripped = false;
+  std::istringstream plain_input(serialize_current_archive_metadata(cp),
+                                 std::ios::binary);
+  spring::read_compression_params(plain_input, parsed);
+  CHECK(parsed.read_info.archive_format_version ==
+        spring::CURRENT_ARCHIVE_FORMAT_VERSION);
+}
+
 TEST_CASE("Format v1 peek-based digest trailer remains readable") {
   const spring::compression_params cp = make_sample_params();
   const std::string bytes = serialize_v1_peek_archive_metadata(cp);

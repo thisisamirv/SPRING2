@@ -648,9 +648,12 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
 } // namespace
 
 void write_compression_params(std::ostream &out, const compression_params &cp) {
-  write_archive_metadata_header(out, cp.encoding.has_text_format
-                                         ? ARCHIVE_FORMAT_VERSION_V3
-                                         : CURRENT_ARCHIVE_FORMAT_VERSION);
+  const uint32_t version =
+      cp.encoding.has_text_format ||
+              (cp.encoding.long_flag && cp.encoding.poly_at_stripped)
+          ? ARCHIVE_FORMAT_VERSION_V3
+          : CURRENT_ARCHIVE_FORMAT_VERSION;
+  write_archive_metadata_header(out, version);
   write_compression_params_body(out, cp);
 }
 
@@ -662,6 +665,11 @@ void read_compression_params(std::istream &in, compression_params &cp) {
   }
 
   read_compression_params_body(in, cp, archive_format_version);
+  if (cp.encoding.long_flag && cp.encoding.poly_at_stripped &&
+      archive_format_version < ARCHIVE_FORMAT_VERSION_V3) {
+    throw std::runtime_error(
+        "Long-read RNA tail metadata requires archive format version 3.");
+  }
   cp.encoding.has_text_format =
       archive_format_version >= ARCHIVE_FORMAT_VERSION_V3;
 }

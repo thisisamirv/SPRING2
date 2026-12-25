@@ -15,6 +15,14 @@ namespace spring {
 inline constexpr std::string_view kWeakCombinedRnaEvidence =
     "weak poly-A/T tails and splice junctions";
 
+struct rna_long_tail {
+  uint32_t length = 0;
+  char base = '\0';
+};
+
+[[nodiscard]] auto detect_long_rna_tail(const std::string &read)
+    -> rna_long_tail;
+
 [[nodiscard]] auto
 should_enable_rna_tail_stripping(const compression_params &cp) -> bool;
 

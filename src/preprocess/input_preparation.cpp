@@ -757,6 +757,7 @@ struct stream_step_data {
   std::string *id_array = nullptr;
   FastaLineSegments fasta_line_segments;
   std::vector<uint16_t> step_tail_info;
+  std::vector<rna_long_tail> long_tail_info;
   std::vector<uint8_t> step_atac_adapter_info;
 };
 
@@ -904,6 +905,25 @@ auto strip_poly_at_step(const prep_state &state, int stream_index,
   auto &read_contains_N_array = *state.read_contains_N_array;
   auto &read_lengths_array = *state.read_lengths_array;
   if (apply_poly_at && step.reads_in_step > 0) {
+    if (cp.encoding.long_flag) {
+      step.long_tail_info.resize(step.reads_in_step);
+      for (uint32_t read_index = 0; read_index < step.reads_in_step;
+           ++read_index) {
+        const auto tail = detect_long_rna_tail(read_array.at(read_index));
+        if (tail.length == 0) {
+          continue;
+        }
+        step.long_tail_info.at(read_index) = tail;
+        read_lengths_array.at(read_index) -= tail.length;
+        read_array.at(read_index).resize(read_lengths_array.at(read_index));
+        cp.encoding.poly_at_stripped = true;
+        if (read_index < step.fasta_line_segments.size() &&
+            step.fasta_line_segments.at(read_index).size() == 1) {
+          step.fasta_line_segments.at(read_index).clear();
+        }
+      }
+      return;
+    }
     step.step_tail_info.resize(step.reads_in_step, 0);
     bool any_stripped = false;
     for (uint32_t read_index = 0; read_index < step.reads_in_step;
@@ -1421,6 +1441,7 @@ struct encode_worker_env {
   uint32_t num_blocks_done = 0;
   std::string *id_array = nullptr;
   FastaLineSegments *fasta_line_segments = nullptr;
+  const std::vector<rna_long_tail> *long_tail_info = nullptr;
   std::unordered_map<std::string, std::string> *thread_members_data = nullptr;
   std::size_t worker_count = 0;
   uint8_t *paired_matches = nullptr;
@@ -1565,6 +1586,46 @@ auto archive_long_blocks(
   const uint64_t thread_id = slice.thread_id;
   const uint32_t block_num = slice.block_num;
   const uint32_t thread_read_count = slice.thread_read_count;
+  const auto &tail_info = *env.long_tail_info;
+  const size_t first_read =
+      static_cast<size_t>(thread_id) * num_reads_per_block;
+  const bool block_has_tails =
+      !tail_info.empty() &&
+      std::any_of(tail_info.begin() + static_cast<std::ptrdiff_t>(first_read),
+                  tail_info.begin() + static_cast<std::ptrdiff_t>(
+                                          first_read + thread_read_count),
+                  [](const rna_long_tail &tail) { return tail.length != 0; });
+  if (block_has_tails) {
+    std::vector<char> tail_bytes;
+    for (size_t i = first_read; i < first_read + thread_read_count; ++i) {
+      if (((i - first_read) & 0xffU) == 0) {
+        throw_if_interrupted();
+      }
+      const auto &tail = tail_info.at(i);
+      for (unsigned shift = 0; shift < 32; shift += 8) {
+        tail_bytes.push_back(static_cast<char>((tail.length >> shift) & 0xffU));
+      }
+      if (tail.length == 0) {
+        continue;
+      }
+      tail_bytes.push_back(tail.base);
+      if (cp.encoding.preserve_quality) {
+        std::string &quality = quality_array.at(i);
+        if (tail.length > quality.size()) {
+          throw std::runtime_error(
+              "RNA tail stripping exceeded available quality length");
+        }
+        const auto tail_begin =
+            quality.end() - static_cast<std::ptrdiff_t>(tail.length);
+        tail_bytes.insert(tail_bytes.end(), tail_begin, quality.end());
+        quality.erase(tail_begin, quality.end());
+      }
+    }
+    add_archive_member(thread_members,
+                       "rna_tail_" + std::to_string(stream_index + 1) + "." +
+                           std::to_string(block_num) + ".bsc",
+                       bsc_compress_bytes(tail_bytes));
+  }
   add_archive_member(
       thread_members,
       std::filesystem::path(
@@ -1759,6 +1820,7 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
       .num_blocks_done = num_blocks_done,
       .id_array = id_array,
       .fasta_line_segments = &fasta_line_segments,
+      .long_tail_info = &step.long_tail_info,
       .thread_members_data = thread_archive_members_data,
       .worker_count = worker_count,
       .paired_matches = paired_id_match_array_data,
@@ -2109,9 +2171,17 @@ auto ingest_prepared_input(const prep_state &base_state,
     if (stream_index == 1 && state.id_array_1->size() < step.reads_in_step) {
       state.id_array_1->resize(step.reads_in_step);
     }
+    if (cp.encoding.long_flag) {
+      note_step_max_length(state, step);
+      max_readlen = std::max(max_readlen,
+                             max_read_length_in_step(*state.read_lengths_array,
+                                                     step.reads_in_step));
+    }
     strip_poly_at_step(state, stream_index, step);
     strip_atac_adapter_step(state, stream_index, step);
-    note_step_max_length(state, step);
+    if (!cp.encoding.long_flag) {
+      note_step_max_length(state, step);
+    }
     strip_index_id_suffix_step(state, stream_index, step);
     strip_cb_prefix_step(state, stream_index, step);
     log_stream_step(stream_index, step, num_blocks_done);
@@ -2344,7 +2414,8 @@ void finish_archive_side_streams(const prep_state &state) {
   if (maybe_apply_atac_adapter_strip) {
     compress_finished_atac_streams(cp, output_artifact);
   }
-  if (cp.encoding.preserve_order && cp.encoding.poly_at_stripped) {
+  if (!cp.encoding.long_flag && cp.encoding.preserve_order &&
+      cp.encoding.poly_at_stripped) {
     for (int stream_index = 0; stream_index < 2; ++stream_index) {
       if (stream_index == 1 && !cp.encoding.paired_end) {
         continue;

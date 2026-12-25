@@ -20,7 +20,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 - Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
 - Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
-- Format impact: **breaking for readers without format 3 support, only for irregularly formatted inputs**. Those archives use `cp.bin` format version 3, which earlier builds, including earlier 1.5.0 builds, reject. Uniformly formatted inputs still produce version 2 archives.
+- Format impact: archives needing text-format metadata or long-read RNA tail restoration use version 3; other inputs continue to use version 2. Older builds without version 3 reject those archives. Earlier pre-release version 3 readers without long-read tail support may omit tails and must not be used to decode those archives.
 - Add the optional read-side `libspring2` C API for streaming records and pairs, including grouped R3/index lanes, and retrieving metadata and verification reports as JSON. It uses status codes and thread-local errors, exports only `spring2_*` symbols, and has an independent experimental 0.x version. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the header, CMake package, and pkg-config support; the executable and default build are unchanged. Linux, macOS, and MinGW CI exercise C and Python bindings.
 - Add release SHA-256 checksums, a CycloneDX SBOM for vendored libraries and licenses, and build-provenance and SBOM attestations for every binary. Workflow permissions default to read-only; only the publish job can write.
 - Add `--preview --audit` verification without restoration: it checks container integrity and stored record CRCs, reports `VERIFIED`, `SKIPPED`, or `FAILED`, and exits non-zero on failure instead of printing metadata. Add `--preview --json`, including audit mode, for versioned JSON results and errors.
@@ -32,6 +32,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- Strip eligible poly-A/T tails in long-read RNA FASTQ and FASTA while preserving sequence case and stored qualities; transformed archives use format version 3.
 - Enable poly-A/T tail stripping for short-read RNA FASTA inputs, preserving wrapped sequences when read order is retained.
 - Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
 - Guard writes routed through the shared disk manager with live free-space checks and in-process reservations, preserving a reserve of 1% of filesystem capacity clamped to 16 MiB–1 GiB. This is a safety guard, not a hard disk quota; direct unmanaged writes and concurrent external disk use are outside the guarantee.

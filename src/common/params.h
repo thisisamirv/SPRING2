@@ -18,8 +18,7 @@ constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
 constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION = ARCHIVE_FORMAT_VERSION_V2;
-// v3: v2 layout plus format_<stream>.bin.bsc members needed for byte-exact
-// output. Written only for inputs that depart from the default text form.
+// v3: v2 layout plus text-format metadata or long-read RNA tail streams.
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
 
 // Shared bounds and sentinel values used across the compression pipeline.

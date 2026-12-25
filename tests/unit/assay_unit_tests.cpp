@@ -1866,10 +1866,30 @@ TEST_CASE("FASTA mode enables RNA but not sc-RNA poly-A strip") {
   cp.read_info.assay_confidence = "N/A";
   CHECK(should_enable_rna_tail_stripping(cp));
   cp.encoding.long_flag = true;
-  CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+  CHECK(should_enable_rna_tail_stripping(cp));
   cp.encoding.long_flag = false;
   cp.read_info.assay = "sc-rna";
   CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+  cp.encoding.fasta_mode = false;
+  cp.encoding.long_flag = true;
+  CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+}
+
+TEST_CASE(
+    "Long RNA tails preserve case and support runs beyond short metadata") {
+  const std::string prefix = "GCT";
+  const auto long_tail =
+      spring::detect_long_rna_tail(prefix + std::string(40000, 'a'));
+  CHECK(long_tail.length == 40000);
+  CHECK(long_tail.base == 'a');
+  CHECK(has_poly_a_tail(prefix + std::string(40000, 'a')));
+  CHECK(spring::detect_long_rna_tail(prefix + std::string(20, 'A')).length ==
+        0);
+  CHECK(spring::detect_long_rna_tail(std::string(50, 'T')).length == 0);
+  CHECK(spring::detect_long_rna_tail("GCN" + std::string(30, 'A')).length == 0);
+  CHECK(spring::detect_long_rna_tail(prefix + std::string(21, 'A') +
+                                     std::string(21, 'a'))
+            .length == 21);
 }
 
 TEST_CASE("RNA restore throws when quality length mismatches run") {

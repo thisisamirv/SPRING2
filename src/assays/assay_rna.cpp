@@ -5,6 +5,7 @@
 
 #include "assay_detector.h"
 #include "dna_utils.h"
+#include "interrupt.h"
 #include "params.h"
 
 #include <algorithm>
@@ -57,8 +58,32 @@ auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
   if (cp.encoding.fasta_mode && cp.read_info.assay == "sc-rna") {
     return false;
   }
-  return !cp.encoding.long_flag &&
-         (cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna");
+  return cp.read_info.assay == "rna" ||
+         (!cp.encoding.long_flag && cp.read_info.assay == "sc-rna");
+}
+
+auto detect_long_rna_tail(const std::string &read) -> rna_long_tail {
+  if (read.size() <= POLY_AT_TAIL_MIN_LEN || read.size() > MAX_READ_LEN_LONG) {
+    return {};
+  }
+  const char base = read.back();
+  if (base != 'A' && base != 'T' && base != 'a' && base != 't') {
+    return {};
+  }
+  uint32_t run = 0;
+  for (size_t i = 0; i < read.size(); ++i) {
+    if ((i & 0xfffU) == 0) {
+      throw_if_interrupted();
+    }
+    if (read.at(i) == 'N' || read.at(i) == 'n') {
+      return {};
+    }
+    run = read.at(i) == base ? run + 1U : 0U;
+  }
+  if (run <= POLY_AT_TAIL_MIN_LEN || run == read.size()) {
+    return {};
+  }
+  return {.length = run, .base = base};
 }
 
 auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
@@ -197,7 +222,25 @@ auto has_poly_a_tail(const std::string &seq) -> bool {
   if (seq.size() > std::numeric_limits<uint32_t>::max()) {
     return false;
   }
-  return detect_rna_tail_info(seq, static_cast<uint32_t>(seq.size())) != 0;
+  if (detect_rna_tail_info(seq, static_cast<uint32_t>(seq.size())) != 0) {
+    return true;
+  }
+  if (seq.size() <= kMaxPackedTailRun) {
+    return false;
+  }
+  const char last = dna_ascii_upper(seq.back());
+  if (last != 'A' && last != 'T') {
+    return false;
+  }
+  size_t run = 0;
+  while (run < seq.size() &&
+         dna_ascii_upper(seq.at(seq.size() - 1U - run)) == last) {
+    if ((run & 0xfffU) == 0) {
+      throw_if_interrupted();
+    }
+    ++run;
+  }
+  return run > kMaxPackedTailRun && run < seq.size();
 }
 
 auto detect_and_strip_rna_tail(std::string &read_str, uint32_t &read_length)

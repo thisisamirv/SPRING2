@@ -1185,6 +1185,50 @@ auto reconstruct_long_block(const long_step_state &state,
       }
     }
 
+    if (cp.encoding.poly_at_stripped) {
+      const std::string tail_member = "rna_tail_" +
+                                      std::to_string(stream_index + 1) + "." +
+                                      std::to_string(block_num) + ".bsc";
+      if (artifact.contains(tail_member)) {
+        const auto tail_bytes =
+            decompress_archive_bsc_member(artifact, tail_member);
+        memory_cursor cursor(tail_bytes);
+        for (uint32_t read_index = 0; read_index < thread_read_count;
+             ++read_index) {
+          if ((read_index & 0xffU) == 0) {
+            throw_if_interrupted();
+          }
+          uint32_t tail_length = 0;
+          for (unsigned shift = 0; shift < 32; shift += 8) {
+            tail_length |= static_cast<uint32_t>(static_cast<uint8_t>(
+                               cursor.read_char("RNA tail length")))
+                           << shift;
+          }
+          if (tail_length == 0) {
+            continue;
+          }
+          const char base = cursor.read_char("RNA tail base");
+          auto &read = read_buffer.at(buffer_offset + read_index);
+          if ((base != 'A' && base != 'T' && base != 'a' && base != 't') ||
+              tail_length <= POLY_AT_TAIL_MIN_LEN || read.empty() ||
+              read.size() > cp.read_info.max_readlen ||
+              tail_length > cp.read_info.max_readlen - read.size() ||
+              read.size() > MAX_READ_LEN_LONG ||
+              tail_length > MAX_READ_LEN_LONG - read.size()) {
+            throw std::runtime_error(
+                "Corrupt archive: invalid long-read RNA tail");
+          }
+          if (preserve_quality) {
+            std::string tail_quality;
+            cursor.read_string(tail_quality, tail_length, "RNA tail quality");
+            quality_buffer.at(buffer_offset + read_index).append(tail_quality);
+          }
+          read.append(tail_length, base);
+        }
+        cursor.ensure_exhausted("long-read RNA tail stream");
+      }
+    }
+
     if (!preserve_id) {
       for (auto i = static_cast<uint32_t>(buffer_offset);
            i < buffer_offset + thread_read_count; ++i) {

@@ -109,6 +109,7 @@ index. Payload members MAY be empty; an empty member is not by itself an error.
 | `format_<s>.bsc` | `format_version` 3, only for streams that depart from the default text form | text formatting exceptions |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | assay-specific transforms (see the `cp.bin` transform flags) | side streams for stripped barcode prefixes, tails and adapters |
+| `rna_tail_<s>.<N>.bsc` | format version 3, long-read RNA blocks containing stripped tails | long-read RNA tail metadata and qualities |
 
 Rules:
 
@@ -195,10 +196,18 @@ If the first four bytes are not the magic the block is **format version 0**
 (headerless) and the core starts at offset 0. A `format_version` greater than 3
 MUST be rejected.
 
-Version 3 has exactly the version 2 layout. It signals that the archive carries
-`format_<s>.bsc` members which a reader needs to reproduce the original text
-byte for byte (§10). Writers emit it only when an input stream departs from its
-default text form; all other archives are version 2.
+Version 3 has exactly the version 2 metadata layout. Writers emit it when an
+input stream needs `format_<s>.bsc` members to reproduce its original text
+byte for byte (§10), or when a long-read RNA tail is stripped. Readers that do
+not support version 3 must reject these archives.
+
+Each `rna_tail_<s>.<N>.bsc` decompresses to one record per read in the
+corresponding long-read block. Each record starts with a little-endian `uint32`
+tail length. Zero means no tail; otherwise a one-byte original base (`A`, `T`,
+`a`, or `t`) follows, then that many tail-quality bytes if quality is
+preserved. A missing block member means no reads in that block were stripped.
+The restored read must have a nonempty residual and a tail longer than 20
+bases; reads containing `N` or `n` are not transformed.
 
 Original SPRING (pre-SPRING2) archives have a fixed 64-byte `cp.bin` of an
 unrelated layout. They are a separate legacy family outside this specification;
@@ -356,10 +365,11 @@ Three independent version axes exist; each fails differently.
 1.3.6 write format version 1 and creators 1.4.0 and later write format version
 2. Format version 0 predates the header; such archives carry no creator version
 unless one is stored and are treated as `1.0.0-rc.1`. SPRING2 1.5.0 also
-supports format version 3 for archives requiring text-format metadata. Builds
-from before that support was added, including earlier 1.5.0 builds, reject
-version 3 archives. The application version and archive format version are
-independent.
+supports format version 3 for archives requiring text-format metadata or
+long-read RNA tail restoration. Builds from before version 3 support was added
+reject version 3 archives. Earlier pre-release version 3 readers without
+long-read tail support may omit tails and must not be used to decode those
+archives. The application version and archive format version are independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2
 release decodes a bounded family of creator versions. SPRING2 1.5.x decodes
