@@ -1720,8 +1720,37 @@ void stage_archive_members_from_directory(
     const std::string archive_path =
         std::filesystem::relative(member_path, archive_root_dir)
             .generic_string();
-    stage_named_archive_member(staged_paths, archive_path, standard_work_dir,
-                               read_binary_file(member_path.string()));
+    const std::filesystem::path staged_path =
+        resolve_archive_entry_disk_path(standard_work_dir, archive_path);
+    std::error_code create_ec;
+    std::filesystem::create_directories(staged_path.parent_path(), create_ec);
+    if (create_ec) {
+      throw std::runtime_error(
+          "Failed to create archive member directory for '" +
+          staged_path.string() + "': " + create_ec.message());
+    }
+
+    std::error_code size_ec;
+    const uintmax_t member_size =
+        std::filesystem::file_size(member_path, size_ec);
+    if (size_ec) {
+      throw std::runtime_error("Failed to inspect archive member '" +
+                               member_path.string() +
+                               "': " + size_ec.message());
+    }
+    if (member_size > 0 &&
+        spring::test_hooks::failure_requested("compression-stage-write")) {
+      throw std::runtime_error("Injected compression workspace write failure.");
+    }
+
+    std::error_code rename_ec;
+    std::filesystem::rename(member_path, staged_path, rename_ec);
+    if (rename_ec) {
+      throw std::runtime_error(
+          "Failed to stage archive member '" + member_path.string() + "' as '" +
+          staged_path.string() + "': " + rename_ec.message());
+    }
+    staged_paths.insert_or_assign(archive_path, staged_path.string());
   }
 }
 

@@ -382,7 +382,9 @@ def main() -> int:
                 temp_dir,
                 name="single_thread_disk_route",
                 threads=1,
-                memory_budget_gb="0.00001",
+                # This still selects the automatic disk route for the fixture,
+                # while leaving enough budget for the thread-stack estimate.
+                memory_budget_gb="0.2",
                 expected_route="disk",
             )
             report["scenarios"].append(disk_result)
