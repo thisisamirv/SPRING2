@@ -2,11 +2,11 @@
 
 # Changelog
 
-## V1.5.0
+## V2.0.0
 
 ### Highlights
 
-SPRING2 v1.5.0 improves performance and reliability, adds integration features, and simplifies the build:
+SPRING2 v2.0.0 improves performance and reliability, adds integration features, and simplifies the build:
 
 - Compression takes up to ~70% less time than v1.4.0 in benchmarks. Compression is up to ~55% faster and decompression ~60% faster than legacy SPRING; results vary by input, hardware, and configuration.
 - Archives were up to ~35% smaller than v1.4.0 on 151 bp paired-end Illumina data, and builds were ~37% faster than v1.4.0.

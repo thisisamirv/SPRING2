@@ -10,7 +10,7 @@ Keep VENDORED_COMPONENTS in sync with vendor/scripts/ and vendor/cmake/ when a
 library is added, removed or updated.
 
 Usage:
-    generate_sbom.py --output sbom.cdx.json [--tag v1.5.0] [--commit SHA]
+    generate_sbom.py --output sbom.cdx.json [--tag v2.0.0] [--commit SHA]
                      [--artifacts release/]
 """
 
@@ -304,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version", default="", help="default: src/common/version.h")
-    parser.add_argument("--tag", default="", help="release tag, e.g. v1.5.0")
+    parser.add_argument("--tag", default="", help="release tag, e.g. v2.0.0")
     parser.add_argument("--commit", default="", help="source commit SHA")
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
     parser.add_argument(

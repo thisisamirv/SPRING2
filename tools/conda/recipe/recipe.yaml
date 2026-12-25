@@ -1,5 +1,5 @@
 context:
-  version: "1.5.0"
+  version: "2.0.0"
 
 package:
   name: spring2
@@ -7,7 +7,8 @@ package:
 
 source:
   url: https://github.com/thisisamirv/SPRING2/archive/refs/tags/v${{ version }}.tar.gz
-  sha256: 3b96d2e6a93e95263dd4f8129ab2f1db32384ae3ee6b073a1e69dc0d278d8a72
+  # The release workflow replaces this with the published tag's SHA-256.
+  sha256: REPLACE_WITH_V2_0_0_SHA256
 
 build:
   number: 0

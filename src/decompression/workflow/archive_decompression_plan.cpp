@@ -78,9 +78,9 @@ auto parse_archive_semantic_version(const std::string &version_text)
 
 auto is_supported_archive_decompression_version(
     const archive_semantic_version &version) -> bool {
-  return version.valid && version.major == 1 &&
-         (version.minor == 0 || version.minor == 1 || version.minor == 2 ||
-          version.minor == 3 || version.minor == 4 || version.minor == 5);
+  return version.valid &&
+         ((version.major == 1 && version.minor >= 0 && version.minor <= 5) ||
+          (version.major == 2 && version.minor == 0));
 }
 
 auto looks_like_legacy_spring_archive(

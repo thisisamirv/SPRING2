@@ -181,7 +181,7 @@ Example:
 ```text
 SPRING2 Archive Metadata Preview:
 --------------------------------
-Archive Version:   1.5.0
+Archive Version:   1.4.0
 Original Input 1:  file.fastq.gz
 Note:              My Note
 Assay Type:        sc-rna

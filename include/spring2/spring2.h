@@ -71,7 +71,7 @@ extern "C" {
  * Compare against the header you compiled with to detect a mismatch. */
 SPRING2_API int spring2_api_version(void);
 
-/* SPRING2 release version of the loaded library, e.g. "1.5.0". The string is
+/* SPRING2 release version of the loaded library, e.g. "2.0.0". The string is
  * static; do not free it. */
 SPRING2_API const char *spring2_version(void);
 

@@ -472,12 +472,11 @@ archives; some may omit long-read tails. The application version and archive for
 version are independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2
-release decodes a bounded family of creator versions. SPRING2 1.5.x decodes
-creator versions `1.0` through `1.5` (any patch) and format-version-0
-archives; it rejects any other creator version (including a future `1.6` or
-`2.0`) and rejects a missing or malformed creator version for format versions 1
-through 3. The reference implementation applies this gate to decoding only;
-inspection reads `cp.bin` without it.
+release decodes a bounded family of creator versions. SPRING2 2.0.x decodes
+generic archives from creators `1.0` through `1.5` and `2.0` (any patch), plus
+format-version-0 archives. Assay-specific archives are supported through
+1.4.0 only. Other creator versions (including `1.6` and `2.1`) and missing or
+malformed creator versions for format versions 1 through 3 are rejected.
 
 ### Guarantees
 

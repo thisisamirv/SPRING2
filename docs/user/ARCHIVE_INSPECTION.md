@@ -67,11 +67,11 @@ Rules that make the output safe to parse:
 {
   "schema_version": 1,
   "command": "preview",
-  "tool": {"name": "spring2", "version": "1.5.0"},
+  "tool": {"name": "spring2", "version": "2.0.0"},
   "archive": {"path": "archive.sp", "size_bytes": 446464, "layout": "standard"},
   "format": {
     "archive_format_version": 2,
-    "compressor_version": "1.5.0",
+    "compressor_version": "1.4.0",
     "legacy_spring": false,
     "digests_present": true,
     "digest_length_framed": true

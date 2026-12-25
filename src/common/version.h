@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace spring {
-inline constexpr std::string_view VERSION = "1.5.0";
+inline constexpr std::string_view VERSION = "2.0.0";
 } // namespace spring
 
 #endif // SPRING_VERSION_H_

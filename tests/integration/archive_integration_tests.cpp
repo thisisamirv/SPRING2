@@ -7,6 +7,7 @@
 #include "common/io_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
+#include "common/version.h"
 #include "compression/bgzf.h"
 #include "compression/workflow/grouped_lanes/grouped_lane_order.h"
 #include "decompression/archive_record_reconstruction.h"
@@ -158,6 +159,7 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
     spring::compression_params cp{};
     std::istringstream input_params(members.at("cp.bin"), std::ios::binary);
     spring::read_compression_params(input_params, cp);
+    CHECK(cp.read_info.compressor_version == spring::VERSION);
     CHECK(cp.read_info.assay.empty());
     CHECK_FALSE(cp.encoding.poly_at_stripped);
     CHECK_FALSE(cp.encoding.atac_adapter_stripped);

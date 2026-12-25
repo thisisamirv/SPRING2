@@ -640,10 +640,12 @@ TEST_CASE("Archive decompression plan preserves exact current version") {
 
 TEST_CASE("Unsupported archive compressor versions fail explicitly") {
   spring::compression_params cp = make_sample_params();
-  cp.read_info.compressor_version = "2.0.0";
-
-  CHECK_THROWS_AS(spring::build_archive_decompression_plan(cp),
-                  std::runtime_error);
+  cp.read_info.assay = "dna";
+  for (const char *version : {"1.6.0", "2.1.0", "3.0.0"}) {
+    cp.read_info.compressor_version = version;
+    CHECK_THROWS_AS(spring::build_archive_decompression_plan(cp),
+                    std::runtime_error);
+  }
 }
 
 TEST_CASE("Version 1.2.x archives are accepted for decompression") {
@@ -700,6 +702,22 @@ TEST_CASE(
   CHECK(plan.archive_version.minor == 5);
   CHECK(plan.archive_version.patch == 0);
   CHECK(spring::archive_decompression_route_name(plan) == "1.5.0");
+}
+
+TEST_CASE("Version 2.0.x generic archives are accepted but assay archives fail") {
+  spring::compression_params cp = make_sample_params();
+  cp.read_info.compressor_version = "2.0.1";
+  CHECK_THROWS_AS(spring::build_archive_decompression_plan(cp),
+                  std::runtime_error);
+  cp.read_info.assay.clear();
+
+  const spring::archive_decompression_plan plan =
+      spring::build_archive_decompression_plan(cp);
+  CHECK(plan.archive_version.valid);
+  CHECK(plan.archive_version.major == 2);
+  CHECK(plan.archive_version.minor == 0);
+  CHECK(plan.archive_version.patch == 1);
+  CHECK(spring::archive_decompression_route_name(plan) == "2.0.1");
 }
 
 TEST_CASE("Legacy Spring raw metadata is detected") {
