@@ -26,7 +26,6 @@ namespace {
 constexpr uint32_t kInterruptionCheckMask = 0xfffU;
 
 struct TailEntry {
-  uint64_t quality_offset;
   uint32_t read_index;
   uint16_t info;
 };
@@ -87,7 +86,7 @@ void write_integer(Write &write, uint32_t value) {
 template <typename Write>
 void encode_sparse(DenseTailSource &source, uint32_t read_count,
                    std::span<const uint32_t> reordered_positions,
-                   bool preserve_quality, Write &write) {
+                   Write &write) {
   if (!reordered_positions.empty() &&
       reordered_positions.size() != read_count) {
     throw std::runtime_error("Invalid RNA tail reorder size");
@@ -103,8 +102,7 @@ void encode_sparse(DenseTailSource &source, uint32_t read_count,
     offset += sizeof(info);
     const uint32_t length = static_cast<uint32_t>(info) >> 1U;
     if (length != 0) {
-      if (length <= POLY_AT_TAIL_MIN_LEN || length > MAX_READ_LEN ||
-          offset > source.size() || length > source.size() - offset) {
+      if (length <= POLY_AT_TAIL_MIN_LEN || length > MAX_READ_LEN) {
         throw std::runtime_error("Invalid dense RNA tail stream");
       }
       const uint32_t index =
@@ -112,9 +110,7 @@ void encode_sparse(DenseTailSource &source, uint32_t read_count,
       if (index >= read_count) {
         throw std::runtime_error("Invalid RNA tail reorder position");
       }
-      entries.push_back(
-          {.quality_offset = offset, .read_index = index, .info = info});
-      offset += length;
+      entries.push_back({.read_index = index, .info = info});
     } else if (info != 0) {
       throw std::runtime_error("Invalid dense RNA tail marker");
     }
@@ -135,7 +131,6 @@ void encode_sparse(DenseTailSource &source, uint32_t read_count,
     }
   }
   write_integer<4>(write, group_count);
-  std::array<char, MAX_READ_LEN> quality{};
   for (std::size_t first = 0; first < entries.size();) {
     throw_if_interrupted();
     std::size_t end = first + 1;
@@ -151,11 +146,6 @@ void encode_sparse(DenseTailSource &source, uint32_t read_count,
       }
       const auto &entry = entries.at(i);
       write_integer<4>(write, entry.read_index);
-      if (preserve_quality) {
-        const auto length = static_cast<std::size_t>(entry.info >> 1U);
-        source.read(entry.quality_offset, quality.data(), length);
-        write(std::string_view(quality.data(), length));
-      }
     }
     first = end;
   }
@@ -179,21 +169,19 @@ auto read_integer(std::string_view bytes, std::size_t &offset, unsigned count)
 } // namespace
 
 auto encode_sparse_rna_tails(std::string_view dense, uint32_t read_count,
-                             std::span<const uint32_t> reordered_positions,
-                             bool preserve_quality) -> std::string {
+                             std::span<const uint32_t> reordered_positions)
+    -> std::string {
   DenseTailSource source(dense);
   std::string result;
   auto write = [&result](std::string_view bytes) { result.append(bytes); };
-  encode_sparse(source, read_count, reordered_positions, preserve_quality,
-                write);
+  encode_sparse(source, read_count, reordered_positions, write);
   return result;
 }
 
-void encode_sparse_rna_tails_file(const std::filesystem::path &input,
-                                  uint32_t read_count,
-                                  const std::filesystem::path &output,
-                                  std::span<const uint32_t> reordered_positions,
-                                  bool preserve_quality) {
+void encode_sparse_rna_tails_file(
+    const std::filesystem::path &input, uint32_t read_count,
+    const std::filesystem::path &output,
+    std::span<const uint32_t> reordered_positions) {
   DenseTailSource source(input);
   std::filesystem::create_directories(output.parent_path());
   std::ofstream file(output, std::ios::binary);
@@ -203,8 +191,7 @@ void encode_sparse_rna_tails_file(const std::filesystem::path &input,
   }
   BufferedDiskWriter writer(file, output);
   auto write = [&writer](std::string_view bytes) { writer.write(bytes); };
-  encode_sparse(source, read_count, reordered_positions, preserve_quality,
-                write);
+  encode_sparse(source, read_count, reordered_positions, write);
   writer.flush();
   file.close();
   if (!file) {
@@ -215,9 +202,10 @@ void encode_sparse_rna_tails_file(const std::filesystem::path &input,
 
 SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
                                          uint32_t read_count,
-                                         bool preserve_quality)
+                                         bool preserve_quality,
+                                         bool full_quality)
     : bytes_(bytes), read_count_(read_count),
-      preserve_quality_(preserve_quality) {
+      preserve_quality_(preserve_quality), full_quality_(full_quality) {
   std::size_t offset = 0;
   const uint32_t groups = read_integer(bytes, offset, 4);
   if (groups > 2U * MAX_READ_LEN) {
@@ -245,7 +233,7 @@ SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
       }
       previous_index = index;
       const std::size_t quality_offset = offset;
-      if (preserve_quality) {
+      if (preserve_quality && !full_quality) {
         if (length > bytes.size() - offset) {
           throw std::runtime_error("Corrupt sparse RNA tail quality");
         }
@@ -270,6 +258,26 @@ SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
   }
 }
 
+void SparseRnaTailReader::add_quality_lengths(
+    uint32_t first_read, std::span<uint32_t> lengths) const {
+  if (!full_quality_ || first_read > read_count_ ||
+      lengths.size() > read_count_ - first_read) {
+    throw std::runtime_error("Invalid sparse RNA quality length range");
+  }
+  auto record =
+      std::ranges::lower_bound(records_, first_read, {}, &Record::read_index);
+  while (record != records_.end() &&
+         record->read_index - first_read < lengths.size()) {
+    auto &length = spring::at(lengths, record->read_index - first_read);
+    const uint32_t tail_length = record->info >> 1U;
+    if (length > MAX_READ_LEN || tail_length > MAX_READ_LEN - length) {
+      throw std::runtime_error("Corrupt sparse RNA tail restored length");
+    }
+    length += tail_length;
+    ++record;
+  }
+}
+
 void SparseRnaTailReader::restore(std::string &read, std::string *quality) {
   if (next_read_ >= read_count_ || (quality != nullptr) != preserve_quality_) {
     throw std::runtime_error("Invalid sparse RNA tail reconstruction state");
@@ -283,11 +291,15 @@ void SparseRnaTailReader::restore(std::string &read, std::string *quality) {
       throw std::runtime_error("Corrupt sparse RNA tail restored length");
     }
     std::string tail_quality;
-    if (preserve_quality_) {
+    if (preserve_quality_ && !full_quality_) {
       tail_quality.assign(bytes_.substr(record.quality_offset, length));
     }
-    restore_rna_tail(read, quality, record.info,
-                     preserve_quality_ ? &tail_quality : nullptr);
+    restore_rna_tail(read, full_quality_ ? nullptr : quality, record.info,
+                     preserve_quality_ && !full_quality_ ? &tail_quality
+                                                         : nullptr);
+  }
+  if (full_quality_ && quality != nullptr && read.size() != quality->size()) {
+    throw std::runtime_error("Corrupt sparse RNA tail quality length");
   }
   ++next_read_;
 }

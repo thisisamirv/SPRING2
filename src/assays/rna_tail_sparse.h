@@ -14,18 +14,19 @@
 namespace spring {
 
 auto encode_sparse_rna_tails(std::string_view dense, uint32_t read_count,
-                             std::span<const uint32_t> reordered_positions,
-                             bool preserve_quality) -> std::string;
-void encode_sparse_rna_tails_file(const std::filesystem::path &input,
-                                  uint32_t read_count,
-                                  const std::filesystem::path &output,
-                                  std::span<const uint32_t> reordered_positions,
-                                  bool preserve_quality);
+                             std::span<const uint32_t> reordered_positions)
+    -> std::string;
+void encode_sparse_rna_tails_file(
+    const std::filesystem::path &input, uint32_t read_count,
+    const std::filesystem::path &output,
+    std::span<const uint32_t> reordered_positions);
 
 class SparseRnaTailReader {
 public:
   SparseRnaTailReader(std::string_view bytes, uint32_t read_count,
-                      bool preserve_quality);
+                      bool preserve_quality, bool full_quality = false);
+  void add_quality_lengths(uint32_t first_read,
+                           std::span<uint32_t> lengths) const;
   void restore(std::string &read, std::string *quality);
   void ensure_exhausted() const;
 
@@ -41,6 +42,7 @@ private:
   uint32_t next_read_ = 0;
   uint32_t read_count_;
   bool preserve_quality_;
+  bool full_quality_;
 };
 
 } // namespace spring

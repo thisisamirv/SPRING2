@@ -18,7 +18,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Memory route
   - [x] Disk route
   - [x] Any confidence level once the assay is selected
-  - [x] FASTA (new short-read tail side streams omit filler quality bytes)
+  - [x] FASTA (short-read tail side streams contain no quality bytes)
   - [x] Long-read mode (format version 3 when a tail is stripped)
   - [x] Grouped R3/index members (eligible tails are stripped independently in each member when RNA is selected)
 
@@ -43,10 +43,10 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 - **Metadata and Quality Storage**
   - [x] Transform metadata (grouped two-byte length/base and read indices for short reads; 32-bit length and base for long reads)
   - [x] No-transform representation (omitted short-read index or zero long-read length)
-  - [x] Separate transformed-region qualities from residual qualities
-  - [x] Dedicated side-stream archive members (short-read `tail_sparse_<stream>.bin` or long-read `rna_tail_<stream>.<block>.bsc`; older archives use dense `tail_<stream>.bin`)
+  - [x] Preserve transformed-region qualities (short-read qualities remain in ordinary quality blocks; long-read tail qualities use a side stream)
+  - [x] Dedicated side-stream archive members (short-read `tail_sparse_<stream>.bin.bsc` or long-read `rna_tail_<stream>.<block>.bsc`; older archives use raw sparse or dense tail members)
   - [x] Include transform members only when a transformation occurs
-  - [ ] **Partial:** Compressed metadata and quality side streams (long-read streams are compressed; short-read raw tail qualities can offset savings)
+  - [x] Compressed tail metadata and preserved qualities (short-read metadata uses libbsc and qualities remain in ordinary compressed blocks; long-read streams are compressed)
   - [ ] **Partial:** Sparse metadata for transformed reads only (new short-read streams are sparse; long-read blocks have a length field per read)
 
 - **Ordering and Reconstruction**
@@ -62,8 +62,8 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 
 - **Data Fidelity**
   - [x] Exact lossless sequence, quality, and ID restoration for eligible inputs when those fields are preserved (record order may change with stripped order)
-  - [x] Consistent quality binning across residual and transformed regions (qualities are quantized before tail-quality extraction)
-  - [x] Omit tail-quality bytes when qualities are stripped (temporary short-read preprocessing streams still use filler bytes)
+  - [x] Consistent quality binning across residual and transformed regions (short-read tail qualities remain in the full quality string)
+  - [x] Omit tail-quality bytes when qualities are stripped
   - [x] Preserve lowercase bases through long-read processing, including stripped tails
   - [x] Preserve input text formatting when read order is kept (including wrapped FASTA sequences, mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
@@ -107,6 +107,14 @@ Before sparse tails, RNA was approximately 9.6% larger on this sample. Its dense
 
 On all 250,000 reads of that fixture, a two-thread, order-preserving disk-route RNA run produced a 4,544,512-byte archive with dense tails and a 4,056,064-byte archive with sparse tails. The tail members were 672,586 and 184,298 bytes respectively; both decoded byte-for-byte. These measurements do not establish benefits across RNA datasets.
 
+For the 71,933,440-read ENCSR284QGB dataset, single lossless, order-preserving,
+four-thread disk-route runs produced 751,685,120 bytes with DNA, 776,668,160
+bytes with raw sparse RNA tails, and 753,606,656 bytes with compressed sparse
+tail metadata and full qualities in the main quality blocks. The last archive
+passed a full sequence, quality, ID, and container audit. The measured writer
+still copied tail qualities into a temporary intermediate; the subsequent
+intermediate-only cleanup did not alter the archive format.
+
 ## sc-RNA
 
 Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-width R1 barcode-prefix extraction when no external barcode source is supplied, and grouped index-ID suffix reconstruction from I1/I2 sequences.
@@ -147,10 +155,10 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
 - **Metadata and Quality Storage**
   - [x] Packed transform metadata (tail length/base fields, fixed barcode-prefix length, and transform flags)
   - [x] No-transform representation (omitted tail index; unstripped index IDs retain their suffix)
-  - [x] Separate transformed-region qualities from residual qualities
-  - [x] Dedicated side-stream archive members (`cb_prefix.dna.bsc`, optional `cb_prefix.qual.bsc`, and `tail_sparse_1.bin`/`tail_sparse_2.bin`; older archives use dense tail members)
+  - [x] Preserve transformed-region qualities (barcode qualities use a side stream; tail qualities remain in ordinary quality blocks)
+  - [x] Dedicated side-stream archive members (`cb_prefix.dna.bsc`, optional `cb_prefix.qual.bsc`, and `tail_sparse_1.bin.bsc`/`tail_sparse_2.bin.bsc`; older archives use raw sparse or dense tail members)
   - [x] Include transform members only when a transformation occurs
-  - [ ] **Partial:** Compressed metadata and quality side streams (barcode streams use libbsc; tail streams remain raw)
+  - [x] Compressed metadata and preserved qualities (barcode and tail metadata use libbsc)
   - [x] Sparse metadata for optionally transformed reads only
   - [x] Avoid barcode-quality storage when qualities are stripped
   - [x] Avoid a separate index-suffix payload (reconstruct it from the stored index sequences)
@@ -172,8 +180,8 @@ Uses three specialized transforms: primary-read poly-A/T tail stripping, fixed-w
 
 - **Data Fidelity**
   - [x] Exact lossless sequence, quality, and ID restoration for eligible inputs when those fields are preserved (record order may change with stripped order)
-  - [x] Consistent quality binning across residual and transformed regions (barcode qualities are explicitly binned; tail qualities are extracted after quality quantization)
-  - [x] Omit tail and barcode quality bytes when qualities are stripped (temporary tail streams still use filler bytes; stripped fields are intentionally not recoverable)
+  - [x] Consistent quality binning across residual and transformed regions (barcode qualities are explicitly binned; tail qualities remain in the quality string)
+  - [x] Omit tail and barcode quality bytes when qualities are stripped (stripped fields are intentionally not recoverable)
   - [x] Preserve lowercase bases through the general long-read fallback (specialized transforms disabled)
   - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 

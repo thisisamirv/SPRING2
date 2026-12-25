@@ -1873,19 +1873,16 @@ TEST_CASE("Grouped secondary RNA archives enable poly-A stripping") {
 
 TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
   std::string dense;
-  const auto append_dense = [&](uint16_t info, char quality) {
+  const auto append_dense = [&](uint16_t info) {
     std::array<char, sizeof(info)> bytes{};
     std::memcpy(bytes.data(), &info, sizeof(info));
     dense.append(bytes.data(), bytes.size());
-    dense.append(info >> 1U, quality);
   };
-  append_dense(50, 'x');
-  append_dense(0, 'x');
-  append_dense(43, 'y');
-  append_dense(50, 'z');
+  append_dense(50);
+  append_dense(0);
+  append_dense(43);
+  append_dense(50);
   constexpr std::array<uint32_t, 4> order{2, 0, 3, 1};
-  const std::string encoded =
-      spring::encode_sparse_rna_tails(dense, 4, order, true);
   std::string expected;
   const auto append_le = [&](uint32_t value, unsigned count) {
     for (unsigned i = 0; i < count; ++i) {
@@ -1903,9 +1900,7 @@ TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
   expected.append(25, 'z');
   append_le(2, 4);
   expected.append(25, 'x');
-  CHECK(encoded == expected);
-
-  spring::SparseRnaTailReader reader(encoded, 4, true);
+  spring::SparseRnaTailReader reader(expected, 4, true);
   const std::array<std::string, 4> tails{
       "", std::string(25, 'A'), std::string(25, 'A'), std::string(21, 'T')};
   const std::array<std::string, 4> qualities{
@@ -1920,8 +1915,9 @@ TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
   CHECK_NOTHROW(reader.ensure_exhausted());
 
   const std::string without_quality =
-      spring::encode_sparse_rna_tails(dense, 4, order, false);
-  CHECK(without_quality.size() == 28);
+      spring::encode_sparse_rna_tails(dense, 4, order);
+  CHECK(without_quality == expected.substr(0, 14) + expected.substr(35, 10) +
+                               expected.substr(70, 4));
   spring::SparseRnaTailReader no_quality(without_quality, 4, false);
   for (const auto &tail : tails) {
     std::string read = "C";
@@ -1930,18 +1926,42 @@ TEST_CASE("Sparse RNA tail groups retain reordered reads and qualities") {
   }
   CHECK_NOTHROW(no_quality.ensure_exhausted());
 
-  CHECK_THROWS_AS(spring::SparseRnaTailReader(encoded.substr(0, 3), 4, true),
+  spring::SparseRnaTailReader full_quality(without_quality, 4, true, true);
+  std::array<uint32_t, 4> lengths{1, 1, 1, 1};
+  full_quality.add_quality_lengths(0, lengths);
+  constexpr std::array<uint32_t, 4> expected_lengths{1, 26, 26, 22};
+  CHECK(lengths == expected_lengths);
+  std::array<uint32_t, 2> middle_lengths{2, 3};
+  full_quality.add_quality_lengths(1, middle_lengths);
+  constexpr std::array<uint32_t, 2> expected_middle_lengths{27, 28};
+  CHECK(middle_lengths == expected_middle_lengths);
+  for (size_t i = 0; i < tails.size(); ++i) {
+    std::string read = "C";
+    std::string quality = "I" + qualities.at(i);
+    full_quality.restore(read, &quality);
+    CHECK(read == "C" + tails.at(i));
+    CHECK(quality == "I" + qualities.at(i));
+  }
+  CHECK_NOTHROW(full_quality.ensure_exhausted());
+  CHECK_THROWS_AS(full_quality.add_quality_lengths(2, lengths),
+                  std::runtime_error);
+  spring::SparseRnaTailReader bad_quality(without_quality, 4, true, true);
+  std::string read = "C";
+  std::string quality = "too long";
+  CHECK_THROWS_AS(bad_quality.restore(read, &quality), std::runtime_error);
+
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(expected.substr(0, 3), 4, true),
                   std::runtime_error);
   CHECK_THROWS_AS(spring::SparseRnaTailReader(
-                      encoded.substr(0, encoded.size() - 1), 4, true),
+                      expected.substr(0, expected.size() - 1), 4, true),
                   std::runtime_error);
-  CHECK_THROWS_AS(spring::SparseRnaTailReader(encoded + "x", 4, true),
+  CHECK_THROWS_AS(spring::SparseRnaTailReader(expected + "x", 4, true),
                   std::runtime_error);
-  std::string bad_index = encoded;
+  std::string bad_index = expected;
   bad_index.at(10) = 4;
   CHECK_THROWS_AS(spring::SparseRnaTailReader(bad_index, 4, true),
                   std::runtime_error);
-  std::string duplicate = encoded;
+  std::string duplicate = expected;
   duplicate.at(10) = 1;
   CHECK_THROWS_AS(spring::SparseRnaTailReader(duplicate, 4, true),
                   std::runtime_error);

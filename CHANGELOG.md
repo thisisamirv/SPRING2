@@ -32,7 +32,7 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- Store short-read RNA tails as sparse groups of read positions, omitting untransformed reads and unnecessary quality bytes; retain decoding of older dense tail streams.
+- Store short-read RNA tails as compressed sparse groups of read positions, keeping full quality strings in ordinary compressed quality blocks; retain decoding of older dense and raw sparse tail streams.
 - Enable RNA poly-A/T tail stripping for grouped R3, I1, and I2 members while preserving cross-lane alignment.
 - Strip eligible poly-A/T tails in long-read RNA FASTQ and FASTA while preserving sequence case and stored qualities; transformed archives use format version 3.
 - Enable poly-A/T tail stripping for short-read RNA FASTA inputs, preserving wrapped sequences when read order is retained.

@@ -1361,7 +1361,6 @@ auto record_poly_tail_side(const prep_state &state,
                            short_read_thread_buffers &thread_buffer,
                            uint32_t read_index) -> void {
   const auto &apply_poly_at = *state.apply_poly_at;
-  auto &quality_array = *state.quality_array;
   auto &read_contains_N_array = *state.read_contains_N_array;
   if (!apply_poly_at) {
     return;
@@ -1370,30 +1369,8 @@ auto record_poly_tail_side(const prep_state &state,
   if (read_contains_N_array.at(read_index) == 0 &&
       !step.step_tail_info.empty()) {
     info = step.step_tail_info.at(read_index);
-    const uint32_t tail_len = static_cast<unsigned>(info) >> 1U;
-    if (tail_len > 0) {
-      append_uint16(thread_buffer.tail_info_bytes, info);
-      if (!quality_array.empty()) {
-        std::string &qual = quality_array.at(read_index);
-        if (tail_len > qual.size()) {
-          throw std::runtime_error(
-              "RNA tail stripping exceeded available quality length");
-        }
-        const auto tail_begin =
-            qual.end() - static_cast<std::ptrdiff_t>(tail_len);
-        thread_buffer.tail_info_bytes.append(tail_begin, qual.end());
-        qual.erase(tail_begin, qual.end());
-      } else {
-        for (uint32_t index = 0; index < tail_len; ++index) {
-          thread_buffer.tail_info_bytes.push_back('I');
-        }
-      }
-    } else {
-      append_uint16(thread_buffer.tail_info_bytes, 0);
-    }
-  } else {
-    append_uint16(thread_buffer.tail_info_bytes, 0);
   }
+  append_uint16(thread_buffer.tail_info_bytes, info);
 }
 
 auto record_atac_adapter_side(const prep_state &state,
@@ -1556,6 +1533,20 @@ auto archive_ordered_blocks(
     }
   }
   if (include_quality && cp.encoding.preserve_quality) {
+    std::string *quality_block = thread_block_data(
+        std::span<std::string>(quality_array), thread_id, num_reads_per_block);
+    std::vector<uint32_t> quality_lengths;
+    const uint32_t *lengths =
+        thread_block_data(std::span<uint32_t>(read_lengths_array), thread_id,
+                          num_reads_per_block);
+    if (*state.apply_poly_at) {
+      quality_lengths.resize(thread_read_count);
+      for (uint32_t i = 0; i < thread_read_count; ++i) {
+        quality_lengths.at(i) = static_cast<uint32_t>(
+            spring::at(std::span(quality_block, thread_read_count), i).size());
+      }
+      lengths = quality_lengths.data();
+    }
     add_archive_member(
         thread_members,
         std::filesystem::path(
@@ -1563,12 +1554,8 @@ auto archive_ordered_blocks(
                             num_blocks_done + static_cast<uint32_t>(thread_id)))
             .filename()
             .string(),
-        bsc_str_array_compress_bytes(
-            thread_block_data(std::span<std::string>(quality_array), thread_id,
-                              num_reads_per_block),
-            thread_read_count,
-            thread_block_data(std::span<uint32_t>(read_lengths_array),
-                              thread_id, num_reads_per_block)));
+        bsc_str_array_compress_bytes(quality_block, thread_read_count,
+                                     lengths));
   }
 }
 
@@ -2426,22 +2413,30 @@ void finish_archive_side_streams(const prep_state &state) {
         throw std::runtime_error("RNA tail read count exceeds uint32 range");
       }
       const std::string name =
-          "tail_sparse_" + std::to_string(stream_index + 1) + ".bin";
+          "tail_sparse_" + std::to_string(stream_index + 1) + ".bin.bsc";
       if (!output_artifact.archive_members_disk_dir.empty()) {
+        const auto sparse_path =
+            output_artifact.side_stream_artifact_root /
+            ("tail_sparse_" + std::to_string(stream_index + 1) + ".raw");
         encode_sparse_rna_tails_file(
             output_artifact.side_stream_artifact_root /
                 ("tail_" + std::to_string(stream_index + 1) + ".rawbin"),
-            static_cast<uint32_t>(count),
-            output_artifact.archive_members_disk_dir / name, {},
-            cp.encoding.preserve_quality);
+            static_cast<uint32_t>(count), sparse_path, {});
+        const std::string sparse = read_preprocess_file(sparse_path);
+        const auto compressed =
+            bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end()));
+        write_archive_member_file(
+            output_artifact.archive_members_disk_dir, name,
+            std::string(compressed.begin(), compressed.end()));
         continue;
       }
-      output_artifact.archive_members.insert_or_assign(
-          name,
-          encode_sparse_rna_tails(
-              output_artifact.post_encode_side_streams.raw_tail_streams.at(
-                  static_cast<size_t>(stream_index)),
-              static_cast<uint32_t>(count), {}, cp.encoding.preserve_quality));
+      const auto sparse = encode_sparse_rna_tails(
+          output_artifact.post_encode_side_streams.raw_tail_streams.at(
+              static_cast<size_t>(stream_index)),
+          static_cast<uint32_t>(count), {});
+      add_archive_member(
+          output_artifact.archive_members, name,
+          bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end())));
     }
   }
   if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
