@@ -1,8 +1,11 @@
+#include "archive/fs_utils.h"
 #include "common/params.h"
 #include "integration_test_support.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -199,6 +202,128 @@ TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
       }
     }
   }
+  fs::remove_all(dir);
+}
+
+TEST_CASE("RNA FASTA tails round-trip with layout and mate associations") {
+  const std::string dir = "rna_fasta_tail_test_tmp";
+  fs::create_directories(dir);
+  const std::array<std::string, 2> inputs{dir + "/r1.fasta", dir + "/r2.fasta"};
+  for (size_t lane = 0; lane < inputs.size(); ++lane) {
+    std::ofstream out(inputs.at(lane), std::ios::binary);
+    REQUIRE(out.is_open());
+    for (int i = 0; i < 100; ++i) {
+      std::string sequence = "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGC";
+      sequence.at(static_cast<size_t>(i % 20)) =
+          std::string_view("CGT").at(static_cast<size_t>((i / 20) % 3));
+      sequence += std::string(25 + i % 5, lane == 0 ? 'A' : 'T');
+      if (i == 1) {
+        sequence.at(4) = 'N';
+      } else if (i == 2) {
+        sequence = std::string(40, 'A');
+      } else if (i == 3) {
+        sequence = "GCTAGC" + std::string(20, 'T');
+      }
+      out << ">read" << i << '\n';
+      if (i % 2 == 0) {
+        out << sequence.substr(0, 10) << '\n'
+            << sequence.substr(10, 15) << '\n'
+            << sequence.substr(25) << '\n';
+      } else {
+        out << sequence << '\n';
+      }
+    }
+  }
+
+  const auto paired_records = [](const std::array<std::string, 2> &paths) {
+    auto first = matrix_records(paths.at(0), MatrixFormat::fasta, true);
+    auto second = matrix_records(paths.at(1), MatrixFormat::fasta, true);
+    REQUIRE(first.size() == second.size());
+    std::vector<std::string> records;
+    for (size_t i = 0; i < first.size(); ++i) {
+      for (std::string *record : {&first.at(i), &second.at(i)}) {
+        const auto header_end = record->find('\n');
+        REQUIRE(header_end != std::string::npos);
+        record->erase(std::remove(record->begin() + static_cast<std::ptrdiff_t>(
+                                                        header_end + 1),
+                                  record->end(), '\n'),
+                      record->end());
+      }
+      records.push_back(first.at(i) + "\n" + second.at(i));
+    }
+    std::ranges::sort(records);
+    return records;
+  };
+  const auto expected = paired_records(inputs);
+  for (const bool ordered : {true, false}) {
+    for (const std::string route : {"memory", "disk"}) {
+      CAPTURE(ordered);
+      CAPTURE(route);
+      const std::string prefix =
+          dir + "/" + route + (ordered ? "_ordered" : "_unordered");
+      const std::string archive = prefix + ".sp";
+      const std::string preview = prefix + ".json";
+      const std::array<std::string, 2> outputs{prefix + "_r1.fasta",
+                                               prefix + "_r2.fasta"};
+      run_spring(spring_exe() + " -c --R1 " + q(inputs.at(0)) + " --R2 " +
+                 q(inputs.at(1)) + " -o " + q(archive) +
+                 " -t 2 -y rna --compression-route " + route +
+                 (ordered ? "" : " --strip o"));
+      REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
+                            q(preview) + " 2>&1") == 0);
+      CHECK(read_file_binary(preview).find("\"poly_at_stripped\": true") !=
+            std::string::npos);
+      if (ordered) {
+        const auto tails = spring::read_files_from_tar_memory(
+            archive, {"tail_1.bin", "tail_2.bin"});
+        for (size_t lane = 0; lane < inputs.size(); ++lane) {
+          const std::string name = "tail_" + std::to_string(lane + 1) + ".bin";
+          REQUIRE(tails.contains(name));
+          const std::string &bytes = tails.at(name);
+          size_t cursor = 0;
+          for (int i = 0; i < 100; ++i) {
+            REQUIRE(cursor + sizeof(uint16_t) <= bytes.size());
+            uint16_t info = 0;
+            std::memcpy(&info, bytes.data() + cursor, sizeof(info));
+            cursor += sizeof(info);
+            const uint32_t tail_len = static_cast<uint32_t>(info) >> 1U;
+            CHECK(tail_len ==
+                  (i >= 1 && i <= 3 ? 0U : 25U + static_cast<uint32_t>(i % 5)));
+            if (tail_len > 0) {
+              CHECK((info & 1U) == lane);
+            }
+            REQUIRE(cursor + tail_len <= bytes.size());
+            cursor += tail_len;
+          }
+          CHECK(cursor == bytes.size());
+        }
+      }
+      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " +
+                 q(outputs.at(0)) + " " + q(outputs.at(1)) + " -t 1");
+      CHECK(paired_records(outputs) == expected);
+      if (ordered) {
+        for (size_t lane = 0; lane < inputs.size(); ++lane) {
+          check_bytes_equal(read_file_binary(outputs.at(lane)),
+                            read_file_binary(inputs.at(lane)), "FASTA lane");
+        }
+      }
+    }
+  }
+
+  const std::string archive = dir + "/auto.sp";
+  const std::string preview = dir + "/auto.json";
+  const std::string output = dir + "/auto.fasta";
+  run_spring(spring_exe() + " -c --R1 " + q(inputs.at(0)) + " -o " +
+             q(archive) + " -t 1 --compression-route memory");
+  REQUIRE(system_status(spring_exe() + " -p " + q(archive) + " --json > " +
+                        q(preview) + " 2>&1") == 0);
+  const std::string preview_text = read_file_binary(preview);
+  CHECK(preview_text.find("\"type\": \"rna\"") != std::string::npos);
+  CHECK(preview_text.find("\"poly_at_stripped\": true") != std::string::npos);
+  run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(output) +
+             " -t 1");
+  check_bytes_equal(read_file_binary(output), read_file_binary(inputs.at(0)),
+                    "auto RNA FASTA");
   fs::remove_all(dir);
 }
 

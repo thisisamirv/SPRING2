@@ -1857,13 +1857,18 @@ TEST_CASE(
   CHECK_FALSE(should_enable_rna_tail_stripping(cp));
 }
 
-TEST_CASE("FASTA mode disables poly-A strip") {
+TEST_CASE("FASTA mode enables RNA but not sc-RNA poly-A strip") {
   compression_params cp{};
   cp.encoding.long_flag = false;
   cp.encoding.preserve_order = false;
   cp.encoding.fasta_mode = true;
   cp.read_info.assay = "rna";
   cp.read_info.assay_confidence = "N/A";
+  CHECK(should_enable_rna_tail_stripping(cp));
+  cp.encoding.long_flag = true;
+  CHECK_FALSE(should_enable_rna_tail_stripping(cp));
+  cp.encoding.long_flag = false;
+  cp.read_info.assay = "sc-rna";
   CHECK_FALSE(should_enable_rna_tail_stripping(cp));
 }
 

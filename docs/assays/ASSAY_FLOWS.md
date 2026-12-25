@@ -18,7 +18,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Memory route
   - [x] Disk route
   - [x] Any confidence level once the assay is selected
-  - [ ] FASTA (poly-A/T stripping is disabled; general sequence compression remains available)
+  - [x] Short-read FASTA (tail side streams retain filler quality bytes for compatibility)
   - [ ] Long-read mode (poly-A/T stripping is disabled; general long-mode compression remains available)
   - [ ] Grouped R3/index members (compressed and aligned normally, but excluded from primary-read tail stripping)
 
@@ -65,7 +65,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
   - [x] Consistent quality binning across residual and transformed regions (qualities are quantized before tail-quality extraction)
   - [ ] **Partial:** Avoid transform overhead when IDs/qualities are stripped (ID stripping is supported, but stripped-quality runs still store filler tail-quality bytes; stripped fields are intentionally not recoverable)
   - [x] Preserve lowercase bases through the general long-read fallback (RNA tail stripping is disabled in long-read processing mode, not specifically on the disk route)
-  - [x] Preserve input text formatting when read order is kept (mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
+  - [x] Preserve input text formatting when read order is kept (including wrapped FASTA sequences, mixed line endings, FASTQ `+` lines, missing final newline, trailing blank line)
 
 - **Safety and Compatibility**
   - [ ] **Partial:** Bounds checking and malformed-metadata rejection (truncated/trailing tail streams and quality/run mismatches are rejected; packed tail values are not fully checked against valid transform lengths)
@@ -91,6 +91,7 @@ Assay selection, short-/long-read processing mode, memory/disk storage route, an
 ### Evaluation Evidence
 
 - Passed `unit_assay`, `unit_preprocess`, `integration_assay`, and `integration_compat` during the RNA evaluation.
+- Verified RNA FASTA tail activation and round trips for explicit and automatic assay selection, paired memory/disk routes, preserved/stripped order, and wrapped sequences.
 - Inspected [RNA transform rules](../../src/assays/assay_rna.cpp), [preprocessing](../../src/preprocess/input_preparation.cpp), [tail reordering](../../src/reorder/quality_id_reordering.cpp), and [reconstruction](../../src/decompression/archive_record_reconstruction.cpp).
 - Compared the first 5,000 reads of [fixture_16.fastq.gz](../../tests/data/fixture_16.fastq.gz), expanded to a 929,668-byte FASTQ sample: forced memory route, two threads, preserved order, default compression level, one timed run per assay. Both decoded outputs matched the sample's SHA-256.
 

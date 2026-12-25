@@ -54,9 +54,7 @@ auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
       text_contains(cp.read_info.note, "read3-group")) {
     return false;
   }
-  // Match ATAC: FASTA has no qualities; skip strip rather than inventing
-  // filler side-stream quality bytes.
-  if (cp.encoding.fasta_mode) {
+  if (cp.encoding.fasta_mode && cp.read_info.assay == "sc-rna") {
     return false;
   }
   return !cp.encoding.long_flag &&

@@ -928,7 +928,10 @@ auto strip_poly_at_step(const prep_state &state, int stream_index,
       step.step_tail_info.at(read_index) = strip_info;
       if ((static_cast<unsigned>(strip_info) >> 1U) > 0) {
         any_stripped = true;
-        if (read_index < step.fasta_line_segments.size()) {
+        // A single original line needs no layout; retain wrapped line lengths
+        // until after the tail has been restored during decompression.
+        if (read_index < step.fasta_line_segments.size() &&
+            step.fasta_line_segments.at(read_index).size() == 1) {
           step.fasta_line_segments.at(read_index).clear();
         }
       }
