@@ -2,6 +2,7 @@
 #include "archive_record_reconstruction.h"
 #include "bounded_access.h"
 #include "io_utils.h"
+#include "legacy_assay_decode.h"
 #include "params.h"
 
 #include <array>
@@ -184,6 +185,25 @@ auto try_read_legacy_spring_compression_params(const std::string &cp_bytes,
 
 void validate_supported_archive_decompression_version(
     const compression_params &cp, const archive_semantic_version &version) {
+  const bool assay_specific =
+      (!cp.read_info.assay.empty() && cp.read_info.assay != "auto" &&
+       cp.read_info.assay != "dna") ||
+      cp.encoding.bisulfite_ternary || cp.encoding.poly_at_stripped ||
+      cp.encoding.atac_adapter_stripped || cp.encoding.cb_prefix_stripped ||
+      cp.encoding.index_id_suffix_reconstructed;
+  const bool newer_assay =
+      version.valid &&
+      (version.major > 1 ||
+       (version.major == 1 &&
+        (version.minor > 4 || (version.minor == 4 && version.patch > 0))));
+  if (assay_specific && newer_assay) {
+    throw std::runtime_error(
+        "Unsupported assay-specific archive (assay: " +
+        (cp.read_info.assay.empty() ? std::string("unknown")
+                                    : cp.read_info.assay) +
+        ", SPRING2 " + cp.read_info.compressor_version + ")" +
+        "; assay-specific decoding supports versions through 1.4.0.");
+  }
   if (cp.read_info.legacy_spring) {
     return;
   }
@@ -316,6 +336,7 @@ void execute_archive_decompression_plan(
     const archive_decompression_plan &decompression_plan,
     const int decoding_thread_count) {
   ensure_archive_decompression_plan_supported(decompression_plan);
+  reject_unsupported_assay_extensions(artifact, cp);
   load_text_formats(artifact, sink, cp);
 
   if (decompression_plan.is_legacy_spring || decompression_plan.is_v1_0_0_rc1 ||

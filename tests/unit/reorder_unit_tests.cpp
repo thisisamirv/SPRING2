@@ -392,14 +392,11 @@ TEST_CASE("dictionary without eligible reads rejects lookups") {
   spring::bbhashdict dictionary;
   dictionary.start = 0;
   dictionary.end = 15;
-  const std::array<char, 2> depleted{};
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(),
                               {
                                   .numdict = 1,
                                   .numreads = kReadCount,
                                   .bpb = 2,
-                                  .depleted_base_by_stream = depleted,
-                                  .stream0_read_count = kReadCount,
                                   .mphf_tmp_dir = {},
                               });
   CHECK(dictionary.numkeys == 0);
@@ -423,9 +420,6 @@ TEST_CASE(
       lengths.at(index) = 8;
     }
   }
-  std::array<char, 2> depleted{};
-  SUBCASE("DNA") {}
-  SUBCASE("bisulfite streams") { depleted = {'C', 'G'}; }
   spring::bbhashdict dictionary;
   dictionary.start = 0;
   dictionary.end = 15;
@@ -434,8 +428,6 @@ TEST_CASE(
                                   .numdict = 1,
                                   .numreads = kReadCount,
                                   .bpb = 2,
-                                  .depleted_base_by_stream = depleted,
-                                  .stream0_read_count = kReadCount / 2,
                                   .mphf_tmp_dir = {},
                               });
   for (uint32_t index = 0; index < kReadCount; ++index) {
@@ -443,8 +435,6 @@ TEST_CASE(
       continue;
     }
     uint64_t key = reads.at(index).to_ullong() & UINT64_C(0xffffffff);
-    spring::detail::apply_bisulfite_depleted_key_mask(
-        key, depleted.at(index < kReadCount / 2 ? 0 : 1));
     const auto slot = (*dictionary.bphf)(key);
     CHECK(dictionary.lookup(key) == slot);
     dictionary.mark_empty_bin(slot);

@@ -74,22 +74,12 @@ template <size_t bitset_size> struct reorder_global {
   bool paired_end{false};
   uint64_t available_memory_bytes{0};
   std::bitset<bitset_size> mask64;
-  std::bitset<bitset_size> mask_lsb;
-  std::array<char, 2> depleted_base_by_stream{'N', 'N'};
   // 256 entries so any uint8_t DNA index is in-bounds; chartobitset uppercases
   // and rejects non-ACGTN before indexing.
   std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
-  [[nodiscard]] auto depleted_base_for_read(uint32_t read_id) const -> char {
-    return read_id < numreads_array.at(0) ? depleted_base_by_stream.at(0)
-                                          : depleted_base_by_stream.at(1);
-  }
   explicit reorder_global(int max_readlen_param)
       : max_readlen(max_readlen_param) {
-    mask_lsb.reset();
-    for (int i = 0; i < max_readlen_param * 2; i += 2) {
-      mask_lsb.set(static_cast<size_t>(i));
-    }
     basemask.resize(static_cast<size_t>(max_readlen_param));
     basemask_ptrs.resize(static_cast<size_t>(max_readlen_param));
     for (int i = 0; i < max_readlen_param; i++) {
@@ -616,7 +606,6 @@ struct probe_target {
   int shift;
   int ref_len;
   bool reverse;
-  char ref_depleted;
 };
 
 // Mirrors the dictionary eligibility and key derivation in search_match so a
@@ -643,7 +632,6 @@ void prefetch_shift_probes(
     uint64_t key = ((ref & index_masks.at(dictionary_index)) >>
                     2 * static_cast<size_t>(dictionary.start))
                        .to_ullong();
-    apply_bisulfite_depleted_key_mask(key, target.ref_depleted);
     if (slot_stage) {
       dictionary.prefetch_lookup_slot(key);
     } else {
@@ -664,8 +652,8 @@ auto search_match(
     std::bitset<bitset_size> *reads, bbhashdict *dict,
     uint32_t &matched_read_id, const bool use_reverse_match, const int shift,
     const int &ref_len, const reorder_global<bitset_size> &reorder_state,
-    const uint32_t ref_read_id, reorder_worker_context worker,
-    const bool mutate_dict, const bool claim = true) -> bool {
+    reorder_worker_context worker, const bool mutate_dict,
+    const bool claim = true) -> bool {
   const int owner_tid = worker.id;
   const int num_thr = worker.count;
   const std::span<uint16_t> read_lengths_view(read_lengths,
@@ -684,7 +672,6 @@ auto search_match(
   const auto read_locks_view = locks.read;
   static const unsigned int thresh = THRESH_REORDER;
   const int maxsearch = MAX_SEARCH_REORDER;
-  const char ref_depleted = reorder_state.depleted_base_for_read(ref_read_id);
   std::bitset<bitset_size> masked_ref_bits;
   uint64_t lookup_key = 0;
   std::array<int64_t, 2> bucket_range{};
@@ -706,7 +693,6 @@ auto search_match(
     lookup_key =
         (masked_ref_bits >> 2 * spring::at(dict_view, dictionary_index).start)
             .to_ullong();
-    apply_bisulfite_depleted_key_mask(lookup_key, ref_depleted);
     bucket_start_index =
         spring::at(dict_view, dictionary_index).lookup(lookup_key);
     // Empty flags only transition to set during reordering; recheck after lock.
@@ -752,9 +738,6 @@ auto search_match(
                                index_masks.at(dictionary_index)) >>
                               2 * spring::at(dict_view, dictionary_index).start)
                                  .to_ullong();
-    apply_bisulfite_depleted_key_mask(
-        candidate_key,
-        reorder_state.depleted_base_for_read(first_candidate_id));
     if (lookup_key != candidate_key) {
       if (lock_dict) {
         spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
@@ -882,8 +865,11 @@ auto search_match(
                     reorder_state.max_readlen -
                     std::min<int>(ref_len + shift,
                                   spring::at(read_lengths_view, read_id)));
-      if (masked_hamming(ref, spring::at(reads_view, read_id), length_mask,
-                         ref_depleted, &reorder_state.mask_lsb) > thresh) {
+      if (masked_hamming_dna(hamming_inputs<bitset_size>{
+              .ref = ref,
+              .read = spring::at(reads_view, read_id),
+              .length_mask = length_mask,
+          }) > thresh) {
         continue;
       }
       if (!claim) {
@@ -971,9 +957,7 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
         std::min(kMaxSecondaryIndexBytes,
                  reorder_state.available_memory_bytes / kMemoryBudgetDivisor);
     const uint64_t initial_budget = budget;
-    if (reorder_state.depleted_base_by_stream[0] == 'N' &&
-        reorder_state.depleted_base_by_stream[1] == 'N' &&
-        std::ranges::all_of(read_lengths_view, [&](uint16_t length) {
+    if (std::ranges::all_of(read_lengths_view, [&](uint16_t length) {
           return length == reorder_state.max_readlen;
         })) {
       for (int i = 0; i < reorder_state.numdict; ++i) {
@@ -1265,9 +1249,6 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             lookup_key = (masked_read_bits >>
                           2 * spring::at(dict_view, dictionary_index).start)
                              .to_ullong();
-            detail::apply_bisulfite_depleted_key_mask(
-                lookup_key, reorder_state.depleted_base_for_read(
-                                static_cast<uint32_t>(current_read_id)));
             bucket_start_index =
                 (*spring::at(dict_view, dictionary_index).bphf)(lookup_key);
             if (bucket_start_index >=
@@ -1339,8 +1320,6 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
             dict_ahead, [](const bbhashdict &dictionary) -> bool {
               return dictionary.numkeys >= kLookaheadMinKeys;
             });
-        const char ahead_depleted = reorder_state.depleted_base_for_read(
-            static_cast<uint32_t>(current_read_id));
         const auto prefetch_ahead =
             [&](const std::bitset<bitset_size> &ahead_fwd,
                 const std::bitset<bitset_size> &ahead_rev,
@@ -1352,15 +1331,13 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   ahead_fwd, index_masks_data, dict_ahead,
                   {.shift = ahead_shift,
                    .ref_len = reference_length,
-                   .reverse = false,
-                   .ref_depleted = ahead_depleted},
+                   .reverse = false},
                   slot_stage);
               detail::prefetch_shift_probes<bitset_size>(
                   ahead_rev, index_masks_data, dict_ahead,
                   {.shift = ahead_shift,
                    .ref_len = reference_length,
-                   .reverse = true,
-                   .ref_depleted = ahead_depleted},
+                   .reverse = true},
                   slot_stage);
             };
         std::bitset<bitset_size> pilot_fwd = reference_read;
@@ -1401,7 +1378,6 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   },
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, false, shift, reference_length, reorder_state,
-                  static_cast<uint32_t>(current_read_id),
                   {.id = thread_id, .count = num_thr}, mutate_dict,
                   /*claim=*/true)) {
             matched_read_id = probe_id;
@@ -1419,7 +1395,6 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                   },
                   length_masks_data, read_lengths, remaining_reads, read, dict,
                   probe_id, true, shift, reference_length, reorder_state,
-                  static_cast<uint32_t>(current_read_id),
                   {.id = thread_id, .count = num_thr}, mutate_dict,
                   /*claim=*/true)) {
             matched_read_id = probe_id;
@@ -1728,8 +1703,8 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
 // instead: emit all reads in each bucket as a single chain in O(N) time.
 constexpr uint32_t kLowDiversityReadsPerKeyThreshold = 10000;
 
-// Fast-path reorder for archives with very few distinct sequences (e.g.
-// sc-ATAC I1 barcode reads).  Reads in the same first-dictionary bucket share
+// Fast-path reorder for archives with very few distinct sequences. Reads in
+// the same first-dictionary bucket share
 // the same k-mer key and are emitted as one chain (seed + aligned at shift 0).
 // Reads absent from the dictionary because they are shorter than its end are
 // collected as singletons.  The output shard format is identical to reorder(),
@@ -1833,8 +1808,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
       static_cast<int>(cp.read_info.max_readlen));
   reorder_state.paired_end = cp.encoding.paired_end;
   reorder_state.available_memory_bytes = cp.encoding.available_memory_bytes;
-  std::ranges::copy(cp.encoding.depleted_base_by_stream,
-                    reorder_state.depleted_base_by_stream.begin());
 
   reorder_state.max_readlen = static_cast<int>(cp.read_info.max_readlen);
   reorder_state.num_thr = cp.encoding.num_thr;
@@ -2213,8 +2186,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
               .numdict = reorder_state.numdict,
               .numreads = reorder_state.numreads,
               .bpb = 2,
-              .depleted_base_by_stream = reorder_state.depleted_base_by_stream,
-              .stream0_read_count = reorder_state.numreads_array.at(0),
               .use_external_mphf = cp.encoding.use_external_mphf,
               .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
               .available_memory_bytes = cp.encoding.available_memory_bytes,
@@ -2306,8 +2277,8 @@ auto reorder_main(reorder_input_artifact input_artifact,
     }
     artifact.singleton_count += chunk_artifact.singleton_count;
     if (use_spill) {
-      // Flush singleton sequences to disk immediately (~7.4 GB per chunk for
-      // sc-ATAC datasets) to keep RAM flat across all chunks.
+      // Flush singleton sequences to disk immediately to keep RAM flat across
+      // all chunks.
       singleton_read_writer->write(chunk_artifact.singleton_read_bytes);
       std::string().swap(chunk_artifact.singleton_read_bytes);
     } else {

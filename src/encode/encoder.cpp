@@ -39,13 +39,10 @@ namespace spring {
 namespace {
 constexpr uint32_t kInterruptionCheckMask = 0xfffU;
 
-// 255 marks bytes that are not ACGT. 3^5 is the first value that is not a
-// 5-digit base-3 packing, and is stored as the ternary escape marker (243).
+// 255 marks bytes that are not ACGT.
 constexpr uint8_t kInvalidDnaDigit = 255;
-constexpr auto kTernaryEscapeMarker = static_cast<uint8_t>(3 * 3 * 3 * 3 * 3);
 constexpr size_t kBinaryBasesPerByte = 4;
-constexpr size_t kTernaryBasesPerByte = 5;
-constexpr size_t kPackWindow = kTernaryBasesPerByte;
+constexpr size_t kPackWindow = kBinaryBasesPerByte;
 
 template <typename Buffer, typename T>
 auto append_binary(Buffer &buffer, const T &value) -> void {
@@ -78,50 +75,6 @@ auto append_binary(Buffer &buffer, const T &value) -> void {
   return digit;
 }
 
-[[nodiscard]] auto upper_base(char base) -> unsigned char {
-  return static_cast<unsigned char>(dna_ascii_upper(base));
-}
-
-[[nodiscard]] auto ternary_digit(char base, bool escape_g) -> uint8_t {
-  const unsigned char upper = upper_base(base);
-  if (upper == static_cast<unsigned char>('A')) {
-    return 0;
-  }
-  if (escape_g) {
-    if (upper == static_cast<unsigned char>('C')) {
-      return 1;
-    }
-    if (upper == static_cast<unsigned char>('T')) {
-      return 2;
-    }
-  } else if (upper == static_cast<unsigned char>('G')) {
-    return 1;
-  } else if (upper == static_cast<unsigned char>('T')) {
-    return 2;
-  }
-  return kInvalidDnaDigit;
-}
-
-[[nodiscard]] auto is_escape_base(char base, bool escape_g) -> bool {
-  const unsigned char upper = upper_base(base);
-  const unsigned char escape_base = escape_g ? static_cast<unsigned char>('G')
-                                             : static_cast<unsigned char>('C');
-  return upper == escape_base;
-}
-
-auto append_shifted_escape(const std::array<char, kPackWindow> &bases,
-                           size_t count, std::vector<char> &packed_bytes,
-                           const char *context) -> void {
-  packed_bytes.push_back(static_cast<char>(kTernaryEscapeMarker));
-  unsigned escape_bits = 0;
-  for (unsigned base_index = 0; base_index < count; ++base_index) {
-    const auto digit =
-        static_cast<unsigned>(acgt_digit(bases.at(base_index), context));
-    escape_bits |= digit << (2U * base_index);
-  }
-  append_binary(packed_bytes, static_cast<uint16_t>(escape_bits));
-}
-
 auto pack_binary_quartet(const std::array<char, kPackWindow> &bases,
                          std::vector<char> &packed_bytes) -> void {
   const unsigned packed = (64U * acgt_digit(bases.at(3), "DNA pack")) +
@@ -142,56 +95,17 @@ auto pack_binary_tail(const std::array<char, kPackWindow> &bases, size_t count,
   packed_bytes.push_back(static_cast<char>(static_cast<uint8_t>(packed_bits)));
 }
 
-auto pack_ternary_quintet(const std::array<char, kPackWindow> &bases,
-                          std::vector<char> &packed_bytes, bool escape_g)
-    -> void {
-  bool needs_escape = false;
-  for (size_t base_index = 0; base_index < kTernaryBasesPerByte; ++base_index) {
-    if (is_escape_base(bases.at(base_index), escape_g)) {
-      needs_escape = true;
-      break;
-    }
-  }
-  if (needs_escape) {
-    append_shifted_escape(bases, kTernaryBasesPerByte, packed_bytes,
-                          "ternary escape pack");
-    return;
-  }
-
-  unsigned packed = 0;
-  unsigned place = 1;
-  for (size_t base_index = 0; base_index < kTernaryBasesPerByte; ++base_index) {
-    const uint8_t digit = ternary_digit(bases.at(base_index), escape_g);
-    if (digit == kInvalidDnaDigit) {
-      throw std::runtime_error(
-          std::string("Invalid DNA base '") + bases.at(base_index) +
-          "' in ternary pack; expected ACGT alphabet bases");
-    }
-    packed += static_cast<unsigned>(digit) * place;
-    place *= 3U;
-  }
-  packed_bytes.push_back(static_cast<char>(static_cast<uint8_t>(packed)));
-}
 } // namespace
 
 namespace {
 [[nodiscard]] auto write_packed_sequence(const std::string &sequence_bytes,
-                                         std::vector<char> &packed_bytes,
-                                         bool bisulfite_ternary,
-                                         char bisulfite_ternary_escape_base)
+                                         std::vector<char> &packed_bytes)
     -> uint64_t {
-  const bool escape_g =
-      bisulfite_ternary &&
-      static_cast<unsigned char>(bisulfite_ternary_escape_base) ==
-          static_cast<unsigned char>('G');
   packed_bytes.clear();
   packed_bytes.reserve(std::max<size_t>(sequence_bytes.size() / 2, 1));
   std::array<char, kPackWindow> trailing_bases{};
   uint64_t sequence_length = 0;
   size_t trailing_count = 0;
-  const size_t bases_per_byte =
-      bisulfite_ternary ? kTernaryBasesPerByte : kBinaryBasesPerByte;
-
   size_t cursor = 0;
   while (cursor < sequence_bytes.size()) {
     if (cursor + sizeof(uint32_t) > sequence_bytes.size()) {
@@ -217,25 +131,16 @@ namespace {
       }
       trailing_bases.at(trailing_count) = spring::at(dna, input_index);
       ++trailing_count;
-      if (trailing_count < bases_per_byte) {
+      if (trailing_count < kBinaryBasesPerByte) {
         continue;
       }
-      if (!bisulfite_ternary) {
-        pack_binary_quartet(trailing_bases, packed_bytes);
-      } else {
-        pack_ternary_quintet(trailing_bases, packed_bytes, escape_g);
-      }
+      pack_binary_quartet(trailing_bases, packed_bytes);
       trailing_count = 0;
     }
   }
 
   if (trailing_count > 0) {
-    if (!bisulfite_ternary) {
-      pack_binary_tail(trailing_bases, trailing_count, packed_bytes);
-    } else {
-      append_shifted_escape(trailing_bases, trailing_count, packed_bytes,
-                            "ternary escape pack tail");
-    }
+    pack_binary_tail(trailing_bases, trailing_count, packed_bytes);
   }
 
   if (cursor != sequence_bytes.size()) {
@@ -273,9 +178,7 @@ namespace {
           const uint64_t sequence_length = write_packed_sequence(
               thread_metadata_outputs.at(static_cast<size_t>(tid))
                   .sequence_bytes,
-              packed_chunks.at(static_cast<size_t>(tid)),
-              encoder_state.bisulfite_ternary,
-              encoder_state.bisulfite_ternary_escape_base);
+              packed_chunks.at(static_cast<size_t>(tid)));
           spring::at(sequence_lengths, static_cast<size_t>(tid)) =
               sequence_length;
           if (sequence_length !=
@@ -501,8 +404,6 @@ auto getDataParams(encoder_global &eg, const compression_params &cp,
   eg.numreads_s = singleton_count;
   eg.numreads = clean_read_count - singleton_count;
   eg.numreads_N = total_read_count - clean_read_count;
-  eg.bisulfite_ternary = cp.encoding.bisulfite_ternary;
-  eg.bisulfite_ternary_escape_base = cp.encoding.bisulfite_ternary_escape_base;
 }
 
 namespace {

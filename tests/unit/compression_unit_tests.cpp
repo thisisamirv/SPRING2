@@ -928,12 +928,10 @@ TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
   std::bitset<kBits> ref;
   std::bitset<kBits> read;
   std::bitset<kBits> length_mask;
-  std::bitset<kBits> mask_lsb;
   for (size_t bit = 0; bit < kBits; ++bit) {
     spring::at(ref, bit) = bit % 3 == 0;
     spring::at(read, bit) = bit % 5 == 0;
     spring::at(length_mask, bit) = bit % 7 != 0;
-    spring::at(mask_lsb, bit) = bit % 2 == 0;
   }
   const auto diff = (ref ^ read) & length_mask;
   std::array<uint64_t, kLimbs> limbs{};
@@ -946,15 +944,6 @@ TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
       .length_mask = length_mask,
   };
   CHECK(detail::masked_hamming_dna(inputs) == diff.count());
-
-  const auto c_diff =
-      ((ref ^ read) & ~((ref >> 1) & (read >> 1) & mask_lsb)) & length_mask;
-  const auto g_diff =
-      ((ref ^ read) & ~((~ref >> 1) & (~read >> 1) & mask_lsb)) & length_mask;
-  CHECK(detail::masked_hamming_bisulfite(inputs, mask_lsb, 'C') ==
-        c_diff.count());
-  CHECK(detail::masked_hamming_bisulfite(inputs, mask_lsb, 'G') ==
-        g_diff.count());
 }
 
 TEST_CASE("compact vector packs grouped values across word boundaries") {

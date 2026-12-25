@@ -1,26 +1,10 @@
 # Included from the top-level CMakeLists.txt.
 
 # =============================================================================
-# Reference data generation and source lists
+# Shared source lists
 # =============================================================================
 
-# Reference embedding and shared source lists.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
-set(REFERENCE_GENERATED ${CMAKE_BINARY_DIR}/generated/reference_data.cpp)
-
-add_custom_command(
-    OUTPUT ${REFERENCE_GENERATED}
-    COMMAND
-        ${Python3_EXECUTABLE}
-        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
-        ${REFERENCE_GENERATED}
-    DEPENDS
-        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
-    COMMENT "Embedding reference data into binary"
-)
 
 set(core_source_files
     # Common
@@ -28,21 +12,10 @@ set(core_source_files
     ${source_dir}/common/params.cpp
     ${source_dir}/common/parse_utils.cpp
     ${source_dir}/common/progress.cpp
-    # Assays
-    ${source_dir}/assays/assay_atac.cpp
-    ${source_dir}/assays/assay_detector.cpp
-    ${source_dir}/assays/assay_bisulfite.cpp
-    ${source_dir}/assays/assay_rna.cpp
-    ${source_dir}/assays/rna_tail_sparse.cpp
-    ${source_dir}/assays/rna_segment_dictionary.cpp
-    ${source_dir}/assays/rna_stream_codecs.cpp
-    ${source_dir}/assays/rna_split_reference.cpp
-    ${source_dir}/assays/assay_sc_atac.cpp
-    ${source_dir}/assays/assay_sc_bisulfite.cpp
-    ${source_dir}/assays/assay_sc_rna.cpp
     # Preprocess / reorder / encode
     ${source_dir}/preprocess/preprocess_artifacts.cpp
     ${source_dir}/preprocess/input_preparation.cpp
+    ${source_dir}/preprocess/startup_input_sampling.cpp
     ${source_dir}/encode/encoder.cpp
     ${source_dir}/encode/compression_dispatch_encoder.cpp
     ${source_dir}/reorder/compression_dispatch_reorder.cpp
@@ -53,6 +26,7 @@ set(core_source_files
     ${source_dir}/decompression/archive_stream_reader.cpp
     ${source_dir}/decompression/archive_record_reconstruction.cpp
     ${source_dir}/decompression/decompress_archive_io.cpp
+    ${source_dir}/decompression/legacy_assay_decode.cpp
     # Domain workflows and application support
     ${source_dir}/archive/inspection/archive_preview.cpp
     ${source_dir}/archive/inspection/archive_audit.cpp
@@ -69,8 +43,6 @@ set(core_source_files
     ${source_dir}/app/command_support.cpp
     ${source_dir}/app/compression_io.cpp
     ${source_dir}/app/decompression_io.cpp
-    # Generated
-    ${REFERENCE_GENERATED}
 )
 
 # Archive, compression, concurrency, and resource management
@@ -97,7 +69,6 @@ list(
 set(spring_src_include_dirs
     ${source_dir}
     ${source_dir}/app
-    ${source_dir}/assays
     ${source_dir}/archive
     ${source_dir}/archive/inspection
     ${source_dir}/common

@@ -74,17 +74,10 @@ add_library(
     ${source_dir}/common/parse_utils.cpp
     ${source_dir}/common/progress.cpp
     ${source_dir}/concurrency/thread_pool.cpp
-    ${source_dir}/assays/assay_atac.cpp
-    ${source_dir}/assays/assay_rna.cpp
-    ${source_dir}/assays/rna_tail_sparse.cpp
-    ${source_dir}/assays/rna_segment_dictionary.cpp
-    ${source_dir}/assays/rna_stream_codecs.cpp
-    ${source_dir}/assays/rna_split_reference.cpp
-    ${source_dir}/assays/assay_sc_atac.cpp
-    ${source_dir}/assays/assay_sc_rna.cpp
     ${source_dir}/decompression/archive_record_reconstruction.cpp
     ${source_dir}/decompression/archive_stream_reader.cpp
     ${source_dir}/decompression/decompress_archive_io.cpp
+    ${source_dir}/decompression/legacy_assay_decode.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_estimator.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_disk_space.cpp
     ${source_dir}/app/command_support.cpp

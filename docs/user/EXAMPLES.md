@@ -1,6 +1,6 @@
 # SPRING2 End-to-End Examples
 
-This page collects complete command sequences for common assay pipelines. Each example shows a typical compression flow, optional inspection, and restoration command.
+This page collects complete command sequences for common sequencing datasets. Compression uses the same general pipeline for all datasets.
 
 ## Conventions
 
@@ -10,13 +10,12 @@ This page collects complete command sequences for common assay pipelines. Each e
 
 ## Paired-End DNA or WGS
 
-Typical paired-end DNA datasets can use the default `auto` assay mode or an explicit `dna` setting when you want deterministic behavior.
+Paired-end DNA datasets use the general compression pipeline.
 
 ```bash
 spring2 -c \
   --R1 tumor_R1.fastq.gz \
   --R2 tumor_R2.fastq.gz \
-  --assay dna \
   --threads 16 \
   --memory 16 \
   --note "sample=tumor01 assay=dna" \
@@ -29,13 +28,12 @@ spring2 -d -i tumor01.sp -o tumor01_restored_R1.fastq.gz tumor01_restored_R2.fas
 
 ## Bulk RNA-seq
 
-For bulk RNA-seq, use `rna` explicitly if you already know the assay, or keep `auto` if you want SPRING2 to classify the startup sample.
+Bulk RNA-seq data uses the general compression pipeline.
 
 ```bash
 spring2 -c \
   --R1 rna_R1.fastq.gz \
   --R2 rna_R2.fastq.gz \
-  --assay rna \
   --threads 12 \
   --note "project=atlas tissue=liver" \
   -o rna_liver.sp
@@ -47,13 +45,12 @@ spring2 -d -i rna_liver.sp -o rna_liver_R1.fastq.gz rna_liver_R2.fastq.gz
 
 ## ATAC-seq
 
-ATAC workflows benefit from explicit assay selection when you want predictable adapter-aware handling across repeated runs.
+ATAC data uses the general compression pipeline without adapter stripping.
 
 ```bash
 spring2 -c \
   --R1 atac_R1.fastq.gz \
   --R2 atac_R2.fastq.gz \
-  --assay atac \
   --threads 12 \
   --note "sample=PBMC atac" \
   -o pbmc_atac.sp
@@ -67,13 +64,12 @@ spring2 -d -i pbmc_atac.sp -o pbmc_atac_R1.fastq.gz pbmc_atac_R2.fastq.gz
 
 ## Bisulfite Sequencing
 
-Use the bisulfite assay mode when the reads come from bisulfite-converted DNA.
+Bisulfite-converted data uses the general compression pipeline.
 
 ```bash
 spring2 -c \
   --R1 bsseq_R1.fastq.gz \
   --R2 bsseq_R2.fastq.gz \
-  --assay bisulfite \
   --threads 8 \
   --note "cohort=methylation batch=02" \
   -o methylation_batch02.sp
@@ -93,7 +89,6 @@ spring2 -c \
   --R2 scrna_R2.fastq.gz \
   --I1 scrna_I1.fastq.gz \
   --I2 scrna_I2.fastq.gz \
-  --assay sc-rna \
   --threads 16 \
   --note "library=10x sample=donorA" \
   -o donorA_scrna.sp
@@ -112,14 +107,12 @@ Expected grouped outputs (inputs were gzipped, so generated names keep `.gz`):
 
 ## Single-Cell RNA-seq with Barcode in R1
 
-When no I1 lane exists and the cellular barcode is part of the R1 prefix, set `--cb-len` to the barcode length.
+When the cellular barcode is part of R1, it remains in the read sequence.
 
 ```bash
 spring2 -c \
   --R1 scrna_R1.fastq.gz \
   --R2 scrna_R2.fastq.gz \
-  --assay sc-rna \
-  --cb-len 16 \
   --threads 16 \
   --note "library=dropseq cb=R1-prefix" \
   -o dropseq_scrna.sp
@@ -137,7 +130,6 @@ Single-cell ATAC is typically paired-end and may also benefit from grouped lane 
 spring2 -c \
   --R1 scatac_R1.fastq.gz \
   --R2 scatac_R2.fastq.gz \
-  --assay sc-atac \
   --threads 16 \
   --memory 24 \
   --note "sample=multiome01 modality=sc-atac" \
@@ -150,13 +142,12 @@ spring2 -d -i multiome01_scatac.sp -o multiome01_scatac_R1.fastq.gz multiome01_s
 
 ## Single-Cell Bisulfite
 
-Single-cell bisulfite datasets can use explicit assay selection. Unlike sc-RNA, SPRING2 does not strip an R1 cellular-barcode prefix for `sc-bisulfite` (protocols disagree on R1 layout), so `--cb-len` has no effect on that path.
+Single-cell bisulfite data uses the general compression pipeline.
 
 ```bash
 spring2 -c \
   --R1 scbs_R1.fastq.gz \
   --R2 scbs_R2.fastq.gz \
-  --assay sc-bisulfite \
   --threads 12 \
   --note "assay=sc-bisulfite plate=P3" \
   -o plateP3_scbs.sp
@@ -177,7 +168,6 @@ spring2 -c \
   --R3 run_R3.fastq.gz \
   --I1 run_I1.fastq.gz \
   --I2 run_I2.fastq.gz \
-  --assay sc-rna \
   --threads 16 \
   --note "grouped-lanes run=42" \
   -o run42_grouped.sp
@@ -228,5 +218,5 @@ spring2 --preview --audit -i archival_copy.sp
 - [Usage Guide](USAGE.md)
 - [Compression Guide](COMPRESSION.md)
 - [Decompression Guide](DECOMPRESSION.md)
-- [Assays and Quality Modes](ASSAYS_AND_QUALITY.md)
+- [Quality Modes](QUALITY_MODES.md)
 - [CLI Reference](CLI_REFERENCE.md)

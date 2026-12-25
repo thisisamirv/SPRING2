@@ -172,7 +172,8 @@ void preview_single(const std::string &archive_path) {
   if (cp.read_info.legacy_spring) {
     std::cout << "Unavailable in legacy spring archives";
   } else {
-    std::cout << (!cp.read_info.assay.empty() ? cp.read_info.assay : "auto");
+    std::cout << (!cp.read_info.assay.empty() ? cp.read_info.assay
+                                              : "Not recorded");
     if (!cp.read_info.assay_confidence.empty() &&
         cp.read_info.assay_confidence != "N/A") {
       std::cout << " (" << cp.read_info.assay_confidence << ")";
@@ -302,7 +303,7 @@ void print_grouped_input_summary(const std::string &archive_path,
   uint64_t const archive_size = archive_file_size_or_throw(archive_path);
   std::cout << "Assay Type:        "
             << (!cp_reads.read_info.assay.empty() ? cp_reads.read_info.assay
-                                                  : "auto");
+                                                  : "Not recorded");
   if (!cp_reads.read_info.assay_confidence.empty() &&
       cp_reads.read_info.assay_confidence != "N/A") {
     std::cout << " (" << cp_reads.read_info.assay_confidence << ")";
@@ -765,11 +766,10 @@ void write_preview_json(std::ostream &out,
 
   writer.key("assay");
   writer.begin_object();
-  if (legacy) {
+  if (legacy || cp.read_info.assay.empty()) {
     writer.field_null("type");
   } else {
-    writer.field("type", cp.read_info.assay.empty() ? std::string("auto")
-                                                    : cp.read_info.assay);
+    writer.field("type", cp.read_info.assay);
   }
   if (legacy || cp.read_info.assay_confidence.empty() ||
       cp.read_info.assay_confidence == "N/A") {

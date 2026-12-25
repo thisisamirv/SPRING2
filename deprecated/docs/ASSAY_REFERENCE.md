@@ -1,5 +1,8 @@
 # SPRING2 Assay Reference: Construction and Rationale
 
+> Historical documentation: current SPRING2 builds do not embed this reference
+> or perform assay detection.
+
 ## Overview
 
 This reference was constructed to support fast, high-confidence assay type inference from small FASTQ alignment sketches in SPRING2. Rather than aligning against a full genome or transcriptome, the reference consists of carefully selected, diagnostic genomic subsets that expose assay-specific signals with minimal computational cost.

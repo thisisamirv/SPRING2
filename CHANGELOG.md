@@ -13,14 +13,14 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 - Added an optional read-side C API and JSON output for archive preview and audit.
 - Preserved FASTA wrapping and blank lines when keeping read order.
 - Improved handling of corrupt or truncated archives, gzip input errors, and multithreaded compression.
-- Automatic assay detection logic is now much stronger.
+- Removed assay detection and assay-specific compression; decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
 - Dropped the [fragile bug-prone] OpenMP dependency completely.
 
 ### Added
 
 - Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
 - Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
-- Format impact: archives needing text-format metadata or RNA tail restoration use version 3; other inputs continue to use version 2. Older builds without version 3 reject those archives. Earlier pre-release version 3 readers without the appropriate RNA tail support must not decode these archives; some may omit long-read tails.
+- Format impact: archives needing text-format metadata use version 3; other inputs continue to use version 2. Older builds without version 3 reject those archives.
 - Add the optional read-side `libspring2` C API for streaming records and pairs, including grouped R3/index lanes, and retrieving metadata and verification reports as JSON. It uses status codes and thread-local errors, exports only `spring2_*` symbols, and has an independent experimental 0.x version. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the header, CMake package, and pkg-config support; the executable and default build are unchanged. Linux, macOS, and MinGW CI exercise C and Python bindings.
 - Add release SHA-256 checksums, a CycloneDX SBOM for vendored libraries and licenses, and build-provenance and SBOM attestations for every binary. Workflow permissions default to read-only; only the publish job can write.
 - Add `--preview --audit` verification without restoration: it checks container integrity and stored record CRCs, reports `VERIFIED`, `SKIPPED`, or `FAILED`, and exits non-zero on failure instead of printing metadata. Add `--preview --json`, including audit mode, for versioned JSON results and errors.
@@ -32,23 +32,12 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
-- For short-read RNA and sc-RNA, sample and frequency-rank inferred sequence segments, then use a shared dictionary for unaligned blocks only when it reduces archive size after dictionary overhead. No reference or exon/junction annotations are required; existing decoding and long-read encoding remain unchanged.
-- Add optional short-read RNA encodings for default/exception lengths, frequency-ranked position bins, and exact split matches against the archive's pseudo-reference. Each block falls back to the existing encoding when its alternative is not smaller.
-- Infer short-read RNA tail lengths from verified fixed original read lengths, storing a compressed tail-base bitmap; variable-length inputs use compressed sparse groups. Full qualities remain in ordinary compressed quality blocks, and older dense and sparse tail streams remain readable.
-- Enable RNA poly-A/T tail stripping for grouped R3, I1, and I2 members while preserving cross-lane alignment.
-- Strip eligible poly-A/T tails in long-read RNA FASTQ and FASTA while preserving sequence case and stored qualities; transformed archives use format version 3.
-- Enable poly-A/T tail stripping for short-read RNA FASTA inputs, preserving wrapped sequences when read order is retained.
+- Remove `--assay` and `--cb-len` along with all assay-specific compression transforms. Pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
 - Guard writes routed through the shared disk manager with live free-space checks and in-process reservations, preserving a reserve of 1% of filesystem capacity clamped to 16 MiB–1 GiB. This is a safety guard, not a hard disk quota; direct unmanaged writes and concurrent external disk use are outside the guarantee.
 - Change the default `auto` compression route from one pipeline-wide choice to independent memory/disk decisions for each processing stage. Recheck stage inputs before execution and switch an in-memory stage to disk when its updated memory estimate exceeds the available budget; estimate archive and workspace disk needs and warn when space may be insufficient.
 - If an automatic in-memory attempt is denied a tracked-heap allocation, restart the compression once with all stages disk-backed; explicit memory and disk routes are unchanged, and the retry remains subject to the same memory and disk guardrails.
 - A CRLF line first seen after the startup sample no longer restarts preprocessing.
-- Enable applicable RNA, ATAC, and bisulfite transforms regardless of assay confidence or read-order preservation; these transforms may increase archive size.
-- Apply sc-RNA barcode-prefix extraction in either order mode, including auto-detected assays using the default 16-base prefix. Reject R1 reads no longer than the prefix.
-- Adaptively sample up to 250,000 fragments for automatic assay detection when the initial sample is inconclusive or fewer than 10,000 have usable A/C/G/T sequence; explicit DNA, RNA and ATAC modes retain the 10,000-fragment limit.
-- When a full 250,000-fragment automatic sample has no pooled specialty match, score 25,000-fragment windows and use a unique plurality of specialty votes as a low-confidence fallback; ties retain the DNA default.
-- Improve RNA detection with low-complexity k-mer filtering and genome-screened splice-junction evidence across multiple transcripts.
-- Detect weak RNA evidence from same-lane poly-A/T tails and splice junctions at low confidence, and recognize barcode-like R1 layouts without inferring an assay from barcodes alone.
 - Scan gzip input once rather than up to four times: use BGZF size trailers or a single inflate, cache the result, scan mates concurrently, and use a 128 KiB buffer.
 - Pipeline FASTQ parsing with encoding, using a second buffer set (roughly 0.5–1 GB for large inputs at default block sizes). Grow and reuse buffers as needed, with smaller initial batches and allocations only for active short-read blocks.
 - Compress ID and quality streams concurrently for single blocks and partially filled multiblock steps; avoid long-read prefix copies. Parallelize BSC blocks and plain FASTQ output, and use hardware SHA acceleration where available.
@@ -74,13 +63,11 @@ SPRING2 v1.5.0 improves performance and reliability, adds integration features, 
 - Keep FASTA line wrapping when identifiers are stripped (`-s i`).
 - Preserve cross-lane alignment for new order-stripped grouped archives using a shared order, including when read IDs are stripped; warn when restoring affected archives created by SPRING2 1.4.0 or earlier.
 - Realign legacy order-stripped grouped CLI outputs using unique preserved read IDs and bounded-memory disk-backed matching; warn and leave lanes unaligned when IDs cannot be matched.
-- Apply lossy quality binning to extracted sc-RNA barcode qualities.
 - Bound legacy libbsc LZP tables, input reads, and decoded output; reject malformed stored blocks, block tables, index trailers, and truncated QLFC streams. Reject oversized gzip buffers and truncated members during size probing.
 - Reserve unique temporary directories for external pthash builds, divide the memory budget among concurrent builders, and report temporary write and close failures.
-- Include the embedded hg38/GRCh38.p14 and GENCODE v49 assay reference in the SBOM with its SHA-256 and upstream source/terms. Do not assert an SPDX license because third-party restrictions may apply and exact source downloads are not pinned.
 - Optimize MSVC/ClangCL vendor builds with `/O1` instead of `/Od`; compile failure injection only into a test-specific core, not the application or C API. Fix dynamic CRT settings for ClangCL and MSVC ARM64 Debug and multi-configuration builds.
 - Preserve bare carriage returns in smoke-test comparisons while normalizing CRLF.
-- Route lowercase and space-containing sequences through the lossless long-read path, including during assay sampling, rather than silently changing or mishandling them. Preserve wrapped FASTA and zero-length records in long-read and BGZF output.
+- Route lowercase and space-containing sequences through the lossless long-read path rather than silently changing or mishandling them. Preserve wrapped FASTA and zero-length records in long-read and BGZF output.
 - Fix order-stripped decompression when ID-block counts differ from encoding thread counts; infer the count from sequence blocks instead.
 - Validate bundle names and restrict default outputs to plain names to prevent directory escape; add `.R1`/`.R2` suffixes when paired output names would otherwise collide.
 - Make shared `-w` workspaces unique per archive. Reject outputs that are hardlinks or symlinks to inputs, atomically install completed archives, and stage restored outputs until reconstruction and integrity verification succeed.

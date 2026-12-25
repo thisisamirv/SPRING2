@@ -59,7 +59,6 @@ set(unit_test_sources
     tests/unit/unit_tests.cpp
     tests/unit/app_unit_tests.cpp
     tests/unit/archive_unit_tests.cpp
-    tests/unit/assay_unit_tests.cpp
     tests/unit/common_unit_tests.cpp
     tests/unit/compression_unit_tests.cpp
     tests/unit/concurrency_unit_tests.cpp
@@ -92,7 +91,6 @@ target_compile_definitions(
         DOCTEST_CONFIG_USE_STD_HEADERS
         SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
         UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
-        UNIT_TEST_REFERENCE_DIR="${CMAKE_SOURCE_DIR}/data/assay-reference"
 )
 
 set(unit_test_group_sources ${unit_test_sources})
@@ -104,7 +102,6 @@ spring_add_doctest_source_groups(
     unit_tests
     60
 )
-set_tests_properties(unit_assay PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_common PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_resource PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_compression PROPERTIES TIMEOUT 300)
@@ -114,7 +111,6 @@ set(integration_test_sources
     tests/integration/integration_tests.cpp
     tests/integration/integration_test_support.cpp
     tests/integration/archive_integration_tests.cpp
-    tests/integration/assay_integration_tests.cpp
     tests/integration/workflow_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
@@ -183,7 +179,6 @@ set_tests_properties(
         RESOURCE_LOCK integration_workdir
         WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
 )
-set_tests_properties(integration_assay PROPERTIES TIMEOUT 300)
 set_tests_properties(integration_workflow PROPERTIES TIMEOUT 300)
 
 set(smoke_test_sources

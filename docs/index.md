@@ -15,5 +15,4 @@ Start here if you want to build, run, or inspect archives created by SPRING2:
 
 ## Reference Material
 
-- [Assay Reference](assays/ASSAY_REFERENCE.md)
 - [Development Guide](dev/DEVELOPMENT.md)

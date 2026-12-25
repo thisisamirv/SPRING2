@@ -5,6 +5,7 @@
 #include "io_utils.h"
 #include "preprocess_artifacts.h"
 #include "progress.h"
+#include "startup_input_sampling.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -216,11 +217,43 @@ auto make_test_params() -> compression_params {
   cp.quality.bin_thr_high = 0;
   cp.quality.bin_thr_low = 0;
 
-  cp.read_info.assay = "dna";
-  cp.read_info.assay_confidence = "low";
   cp.read_info.note.clear();
 
   return cp;
+}
+
+TEST_CASE("Startup sampling detects input properties without assay selection") {
+  const auto dir = make_test_directory();
+  const auto first = dir / "first.fastq";
+  const auto second = dir / "second.fastq";
+  {
+    std::ofstream out(first, std::ios::binary);
+    out << "@read/1\r\nACGT\r\n+read/1\r\nIIII\r\n";
+  }
+  {
+    std::ofstream out(second, std::ios::binary);
+    out << "@read/2\nacgt\n+\nIIII\n";
+  }
+  const auto sampled = spring::sample_startup_input(
+      first.string(), second.string(), true, false);
+  CHECK(sampled.sampled_fragments == 1);
+  CHECK(sampled.max_read_length == 4);
+  CHECK(sampled.contains_non_acgtn_symbols);
+  CHECK(sampled.sampled_forms.at(0).prefers_crlf());
+  CHECK(sampled.sampled_forms.at(0).prefers_repeated_plus());
+  CHECK_FALSE(sampled.sampled_forms.at(1).prefers_crlf());
+
+  const auto fasta = dir / "reads.fasta";
+  {
+    std::ofstream out(fasta, std::ios::binary);
+    out << ">one\nACGT\nAC\n>two\nNNNN\n";
+  }
+  const auto wrapped =
+      spring::sample_startup_input(fasta.string(), "", false, true);
+  CHECK(wrapped.sampled_fragments == 2);
+  CHECK(wrapped.max_read_length == 6);
+  CHECK_FALSE(wrapped.contains_non_acgtn_symbols);
+  std::filesystem::remove_all(dir);
 }
 
 constexpr int kInputBatchSize = 4096;
@@ -258,10 +291,6 @@ auto check_paired_preprocessing(const paired_preprocess_case &test) -> void {
     serial_cp.encoding.preserve_order = true;
     serial_cp.encoding.num_reads_per_block = test.block_size;
     serial_cp.quality.ill_bin_flag = test.bin_quality;
-    if (test.grouped_index_id) {
-      serial_cp.read_info.assay = "sc-rna";
-      serial_cp.read_info.note = "index-group";
-    }
     compression_params parallel_cp = serial_cp;
     parallel_cp.encoding.num_thr = test.thread_count;
     const auto serial =
@@ -281,8 +310,7 @@ auto check_paired_preprocessing(const paired_preprocess_case &test) -> void {
     check_paired_digests(serial_cp, parallel_cp);
     CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
           serial_cp.encoding.index_id_suffix_reconstructed);
-    CHECK(parallel_cp.encoding.index_id_suffix_reconstructed ==
-          test.grouped_index_id);
+    CHECK_FALSE(parallel_cp.encoding.index_id_suffix_reconstructed);
   }
   std::filesystem::remove_all(test_dir);
 }

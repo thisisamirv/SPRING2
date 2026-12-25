@@ -192,8 +192,6 @@ def benchmark_compression(
             "1",
             "-q",
             "lossless",
-            "--assay",
-            "dna",
         ]
         metrics = _run(command, f"Performance run {run_number}")
         if not archive.is_file() or archive.stat().st_size == 0:
@@ -247,8 +245,6 @@ def _compression_scenario(
         str(threads),
         "-q",
         "lossless",
-        "--assay",
-        "dna",
     ]
     if memory_budget_gb is not None:
         command.extend(["-m", memory_budget_gb])

@@ -23,7 +23,7 @@ enum class CompressionStorageRoute : uint8_t {
 };
 
 // Named options for compress(). Prefer setting fields by name (or C++20
-// designated initializers) so strip/audit/assay arguments cannot be swapped.
+// designated initializers) so strip/audit arguments cannot be swapped.
 struct CompressOptions {
   string_list input_paths;
   string_list output_paths;
@@ -39,10 +39,6 @@ struct CompressOptions {
   std::string r3_path;
   std::string i1_path;
   std::string i2_path;
-  std::string assay = "auto";
-  std::string cb_source_path;
-  uint32_t cb_len = 16;
-  bool cb_len_was_explicit = false;
   double memory_cap_gb = 0.0;
   CompressionStorageRoute compression_route =
       CompressionStorageRoute::automatic;

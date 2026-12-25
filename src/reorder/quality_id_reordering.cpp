@@ -10,7 +10,6 @@
 #include "params.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
-#include "rna_tail_sparse.h"
 #include "stream_reordering.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -177,10 +176,6 @@ constexpr uint64_t kDefaultSideStreamBufferCapBytes = 4ULL * 1024 * 1024 * 1024;
 auto binary_open_mode(const std::ios::openmode extra) -> std::ios::openmode {
   return static_cast<std::ios::openmode>(
       static_cast<unsigned>(std::ios::binary) | static_cast<unsigned>(extra));
-}
-
-auto packed_overlap(const uint8_t info) -> uint32_t {
-  return static_cast<uint32_t>(info) >> 1U;
 }
 
 void add_archive_member(std::unordered_map<std::string, std::string> &members,
@@ -816,159 +811,6 @@ void reorder_compress_from_file(
   std::filesystem::remove_all(scratch_root_dir, cleanup_ec);
 }
 
-void reorder_cb_prefixes(
-    const std::string &sequence, const std::string &quality,
-    const std::vector<uint32_t> &reordered_positions,
-    const compression_params &cp,
-    std::unordered_map<std::string, std::string> &archive_members) {
-  const size_t width = cp.encoding.cb_prefix_len;
-  const size_t size = reordered_positions.size() * width;
-  if (width == 0 || sequence.size() != size ||
-      (cp.encoding.preserve_quality && quality.size() != size)) {
-    throw std::runtime_error("Invalid sc-RNA barcode prefix side streams");
-  }
-  const auto reorder = [&](const std::string &input) {
-    std::vector<char> result(size);
-    const std::span<const char> input_span(input.data(), input.size());
-    const std::span<char> result_span(result);
-    for (size_t i = 0; i < reordered_positions.size(); ++i) {
-      if ((i & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      const size_t source_offset = i * width;
-      const size_t destination_offset = reordered_positions.at(i) * width;
-      std::ranges::copy(input_span.subspan(source_offset, width),
-                        result_span.subspan(destination_offset, width).begin());
-    }
-    throw_if_interrupted();
-    std::vector<char> compressed = bsc_compress_bytes(result);
-    throw_if_interrupted();
-    return compressed;
-  };
-  add_archive_member(archive_members, "cb_prefix.dna.bsc", reorder(sequence));
-  if (cp.encoding.preserve_quality) {
-    add_archive_member(archive_members, "cb_prefix.qual.bsc", reorder(quality));
-  }
-}
-
-void reorder_poly_at_tails(
-    const std::array<std::string, 2> &raw_tail_streams,
-    const std::vector<uint32_t> &reordered_positions, const uint32_t num_reads,
-    const compression_params &cp,
-    std::unordered_map<std::string, std::string> &archive_members) {
-  const bool paired_end = cp.encoding.paired_end;
-  for (int stream_index = 0; stream_index < 2; stream_index++) {
-    if (stream_index == 1 && !paired_end) {
-      continue;
-    }
-    const auto original_length =
-        cp.encoding.rna_fixed_read_lengths.at(stream_index);
-    const std::string tail_path =
-        std::string(original_length != 0 ? "tail_inferred_" : "tail_sparse_") +
-        std::to_string(stream_index + 1) + ".bin.bsc";
-    const std::string &raw_tails =
-        raw_tail_streams.at(static_cast<std::size_t>(stream_index));
-    const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
-    const auto sparse =
-        original_length != 0
-            ? encode_inferred_rna_tails(raw_tails, file_read_count,
-                                        reordered_positions, original_length)
-            : encode_sparse_rna_tails(raw_tails, file_read_count,
-                                      reordered_positions);
-    add_archive_member(
-        archive_members, tail_path,
-        bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end())));
-  }
-}
-
-void reorder_atac_adapter_tails(
-    const std::array<std::string, 2> &compressed_streams,
-    const std::vector<uint32_t> &reordered_positions, const uint32_t num_reads,
-    const bool paired_end,
-    std::unordered_map<std::string, std::string> &archive_members) {
-  for (int stream_index = 0; stream_index < 2; stream_index++) {
-    if (stream_index == 1 && !paired_end) {
-      continue;
-    }
-    const std::string adapter_path =
-        "atac_adapter_" + std::to_string(stream_index + 1) + ".bin";
-    const std::string &compressed =
-        compressed_streams.at(static_cast<std::size_t>(stream_index));
-    if (compressed.empty()) {
-      archive_members[adapter_path] = std::string();
-      continue;
-    }
-
-    const uint32_t file_read_count = reads_per_file(num_reads, paired_end);
-    struct AdapterRecord {
-      uint8_t info = 0;
-      std::string qual;
-    };
-    std::vector<AdapterRecord> adapters(file_read_count);
-    throw_if_interrupted();
-    const std::vector<char> adapter_bytes = bsc_decompress_bytes(
-        std::vector<char>(compressed.begin(), compressed.end()));
-    throw_if_interrupted();
-    size_t adapter_cursor = 0;
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      uint8_t info = 0;
-      if (adapter_cursor + sizeof(uint8_t) > adapter_bytes.size()) {
-        throw std::runtime_error("Truncated ATAC adapter stream: " +
-                                 adapter_path);
-      }
-      std::memcpy(&info, spring::offset_data(adapter_bytes, adapter_cursor),
-                  sizeof(uint8_t));
-      adapter_cursor += sizeof(uint8_t);
-      adapters.at(read_index).info = info;
-      const uint32_t overlap = packed_overlap(info);
-      if (overlap > 0) {
-        if (adapter_cursor + overlap > adapter_bytes.size()) {
-          throw std::runtime_error("Truncated ATAC adapter payload: " +
-                                   adapter_path);
-        }
-        adapters.at(read_index)
-            .qual.assign(spring::offset_data(adapter_bytes, adapter_cursor),
-                         overlap);
-        adapter_cursor += overlap;
-      }
-    }
-
-    std::vector<AdapterRecord> reordered_adapters(file_read_count);
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      reordered_adapters.at(reordered_positions.at(read_index)) =
-          std::move(adapters.at(read_index));
-    }
-
-    std::string reordered_adapter_bytes;
-    reordered_adapter_bytes.reserve(adapter_bytes.size());
-    for (uint32_t read_index = 0; read_index < file_read_count; read_index++) {
-      if ((read_index & kInterruptionCheckMask) == 0) {
-        throw_if_interrupted();
-      }
-      reordered_adapter_bytes.push_back(
-          static_cast<char>(reordered_adapters.at(read_index).info));
-      const uint32_t overlap =
-          packed_overlap(reordered_adapters.at(read_index).info);
-      if (overlap > 0) {
-        reordered_adapter_bytes.append(reordered_adapters.at(read_index).qual);
-      }
-    }
-    throw_if_interrupted();
-    const std::vector<char> compressed_adapter_bytes =
-        bsc_compress_bytes(std::vector<char>(reordered_adapter_bytes.begin(),
-                                             reordered_adapter_bytes.end()));
-    throw_if_interrupted();
-    add_archive_member(archive_members, adapter_path + ".bsc",
-                       compressed_adapter_bytes);
-  }
-}
-
 void compress_preserved_id_streams(
     const std::array<std::string, 2> &id_paths, uint32_t num_reads,
     const std::array<std::string, 2> &raw_id_streams, bool paired_end,
@@ -1101,24 +943,6 @@ auto reorder_compress_quality_id(
         archive_members, cp, num_reads_per_block, num_thr);
   }
 
-  if (cp.encoding.poly_at_stripped) {
-    SPRING_LOG_INFO("Reordering poly-A/T tails");
-    reorder_poly_at_tails(artifact.raw_tail_streams, reordered_positions,
-                          num_reads, cp, archive_members);
-  }
-
-  if (cp.encoding.cb_prefix_stripped) {
-    reorder_cb_prefixes(artifact.raw_cb_seq, artifact.raw_cb_qual,
-                        reordered_positions, cp, archive_members);
-  }
-
-  if (cp.encoding.atac_adapter_stripped) {
-    SPRING_LOG_INFO("Reordering ATAC adapter tails");
-    reorder_atac_adapter_tails(artifact.compressed_atac_adapter_streams,
-                               reordered_positions, num_reads, paired_end,
-                               archive_members);
-  }
-
   return archive_members;
 }
 
@@ -1210,34 +1034,6 @@ auto reorder_compress_quality_id(const std::filesystem::path &artifact_root_dir,
     }
   }
 
-  post_encode_side_stream_artifact tail_artifact;
-  for (int stream_index = 0; stream_index < 2; ++stream_index) {
-    tail_artifact.raw_tail_streams.at(stream_index) = read_binary_file(
-        (std::filesystem::path(artifact_root_dir) /
-         ("tail_" + std::to_string(stream_index + 1) + ".rawbin"))
-            .string());
-    tail_artifact.compressed_atac_adapter_streams.at(stream_index) =
-        read_binary_file(
-            (std::filesystem::path(artifact_root_dir) /
-             ("atac_adapter_" + std::to_string(stream_index + 1) + ".bsc"))
-                .string());
-  }
-
-  if (cp.encoding.poly_at_stripped) {
-    reorder_poly_at_tails(tail_artifact.raw_tail_streams, reordered_positions,
-                          num_reads, cp, archive_members);
-  }
-  if (cp.encoding.cb_prefix_stripped) {
-    reorder_cb_prefixes(
-        read_binary_file((artifact_root_dir / "cb_seq.raw").string()),
-        read_binary_file((artifact_root_dir / "cb_qual.raw").string()),
-        reordered_positions, cp, archive_members);
-  }
-  if (cp.encoding.atac_adapter_stripped) {
-    reorder_atac_adapter_tails(tail_artifact.compressed_atac_adapter_streams,
-                               reordered_positions, num_reads, paired_end,
-                               archive_members);
-  }
   std::error_code cleanup_ec;
   std::filesystem::remove_all(scratch_root_dir, cleanup_ec);
   return archive_members;

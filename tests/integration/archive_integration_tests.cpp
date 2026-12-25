@@ -128,6 +128,56 @@ auto memory_tar_sources(
   return sources;
 }
 
+TEST_CASE("Assay-like reads use generic compression without transforms") {
+  const fs::path dir = "generic_assay_reads_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string archive = (dir / "reads.sp").string();
+  const std::string output = (dir / "restored.fastq").string();
+  {
+    std::ofstream file(input, std::ios::binary);
+    REQUIRE(file.is_open());
+    const std::array<std::string, 3> sequences{
+        "CGTCGTACGTACGTACGTACGTACGAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ACGTACGTACGTACGTACGTACGTACGTCTGTCTCTTATACACATCT",
+        "TTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTT"};
+    for (int i = 0; i < 300; ++i) {
+      const auto &sequence =
+          sequences.at(static_cast<size_t>(i) % sequences.size());
+      file << "@read" << i << '\n'
+           << sequence << "\n+\n"
+           << std::string(sequence.size(), 'I') << '\n';
+    }
+    REQUIRE(file.good());
+  }
+  for (const std::string route : {"memory", "disk"}) {
+    run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+               " -t 1 --compression-route " + route);
+    const auto members = spring::read_all_files_from_tar_memory(archive);
+    spring::compression_params cp{};
+    std::istringstream input_params(members.at("cp.bin"), std::ios::binary);
+    spring::read_compression_params(input_params, cp);
+    CHECK(cp.read_info.assay.empty());
+    CHECK_FALSE(cp.encoding.poly_at_stripped);
+    CHECK_FALSE(cp.encoding.atac_adapter_stripped);
+    CHECK_FALSE(cp.encoding.cb_prefix_stripped);
+    CHECK_FALSE(cp.encoding.bisulfite_ternary);
+    CHECK_FALSE(cp.encoding.index_id_suffix_reconstructed);
+    for (const auto &[name, unused] : members) {
+      static_cast<void>(unused);
+      CHECK(name.find("rna_") == std::string::npos);
+      CHECK(name.find("atac_adapter_") == std::string::npos);
+      CHECK(name.find("cb_prefix.") == std::string::npos);
+      CHECK(name.find("tail_sparse_") == std::string::npos);
+    }
+    run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(output) +
+               " -t 1");
+    check_bytes_equal(read_file_binary(output), read_file_binary(input),
+                      "generic assay-like input round-trip");
+  }
+}
+
 TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   const std::string dir = "malformed_text_format_test_tmp";
   fs::create_directories(dir);
@@ -140,7 +190,7 @@ TEST_CASE("Malformed text-format metadata fails audit and decompression") {
     file << "@a\nACGT\n+comment\nIIII\n@b\nTGCA\n+\nIIII\n";
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
-             " -t 1 -y dna");
+             " -t 1");
 
   auto members = spring::read_all_files_from_tar_memory(archive);
   REQUIRE(members.contains("format_1.bsc"));
@@ -212,7 +262,7 @@ TEST_CASE("Invalid short-read control streams fail audit") {
       .r2_use_crlf = false,
   });
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-             q(archive) + " -t 1 -y dna");
+             q(archive) + " -t 1");
   const auto original = spring::read_all_files_from_tar_memory(archive);
   for (const auto &[member, error] : std::array{
            std::pair{"read_flag.txt.0.bsc", "invalid read flag"},
@@ -224,7 +274,7 @@ TEST_CASE("Invalid short-read control streams fail audit") {
     check_invalid_short_stream(original, corrupt, {member, error});
   }
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(archive) +
-             " -t 1 -y dna");
+             " -t 1");
   auto single_members = spring::read_all_files_from_tar_memory(archive);
   const std::string &single_flags = single_members.at("read_flag.txt.0.bsc");
   auto flag_bytes = spring::bsc_decompress_bytes(
@@ -487,9 +537,9 @@ TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
   for (const bool unordered : {false, true}) {
     const std::string strip = unordered ? " --strip o" : "";
     run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-               q(reads) + " -t 1 -y dna" + strip);
+               q(reads) + " -t 1" + strip);
     run_spring(spring_exe() + " -c --R1 " + q(i1) + " -o " + q(index) +
-               " -t 1 -y dna" + strip);
+               " -t 1" + strip);
     const std::string index_original = dir + "/index-original.fastq";
     run_spring(spring_exe() + " -d -i " + q(index) + " -o " +
                q(index_original) + " -t 1");
@@ -641,11 +691,11 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const std::string index = dir + "/index.sp";
   const std::string grouped = dir + "/grouped.sp";
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
-             q(reads) + " -t 1 -y dna --strip o");
+             q(reads) + " -t 1 --strip o");
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
-             " -t 1 -y dna --strip o");
+             " -t 1 --strip o");
   run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
-             q(index) + " -t 1 -y dna --strip o");
+             q(index) + " -t 1 --strip o");
   const auto legacy_bytes = [&](const std::string &path) {
     auto members = spring::read_all_files_from_tar_memory(path);
     std::istringstream input(members.at("cp.bin"), std::ios::binary);
@@ -729,7 +779,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     REQUIRE(static_cast<bool>(out));
   }
   run_spring(spring_exe() + " -c --R1 " + q(dir + "/duplicate.fastq") + " -o " +
-             q(read3) + " -t 1 -y dna --strip o");
+             q(read3) + " -t 1 --strip o");
   check_fallback("duplicate read IDs");
   {
     auto mismatch = fastq_records(read_file_binary(i1));
@@ -744,12 +794,12 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     REQUIRE(static_cast<bool>(out));
   }
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
-             " -t 1 -y dna --strip o");
+             " -t 1 --strip o");
   run_spring(spring_exe() + " -c --R1 " + q(dir + "/mismatch.fastq") +
-             " --R2 " + q(i2) + " -o " + q(index) + " -t 1 -y dna --strip o");
+             " --R2 " + q(i2) + " -o " + q(index) + " -t 1 --strip o");
   check_fallback("read IDs differ");
   run_spring(spring_exe() + " -c --R1 " + q(i1) + " --R2 " + q(i2) + " -o " +
-             q(index) + " -t 1 -y dna --strip io");
+             q(index) + " -t 1 --strip io");
   check_fallback("read IDs were stripped");
   fs::remove_all(dir);
 }
@@ -847,7 +897,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     std::string compress_command =
         spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
         q(paths.at(1)) + " --R3 " + q(paths.at(2)) + " --I1 " + q(paths.at(3)) +
-        " --I2 " + q(paths.at(4)) + " -o " + q(archive) + " -t 2 -y dna" +
+        " --I2 " + q(paths.at(4)) + " -o " + q(archive) + " -t 2" +
         strip_option + " --compression-route ";
     compress_command += route;
     compress_command += memory_options;
@@ -923,8 +973,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
   CHECK(read_file_binary(blocked_workspace) == "unchanged");
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(1)) + " --I1 " +
-             q(paths.at(3)) + " -o " + q(archive) +
-             " -t 2 -y dna --strip io --audit");
+             q(paths.at(3)) + " -o " + q(archive) + " -t 2 --strip io --audit");
   {
     SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
     SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
@@ -946,7 +995,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
   }
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(0)) + " -o " + q(archive) +
-             " -t 2 -y dna --strip o");
+             " -t 2 --strip o");
   const std::string alias1 = dir + "/alias1.fastq";
   const std::string alias2 = dir + "/alias2.fastq";
   const std::string alias3 = dir + "/alias3.fastq";
@@ -1068,7 +1117,7 @@ TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
   }
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
              q(r3) + " --I1 " + q(i1) + " -o " + q(archive) +
-             " -t 1 -y dna --strip io --compression-route memory");
+             " -t 1 --strip io --compression-route memory");
   {
     SpringReader reads(archive, spring::SpringReaderLane::Reads, 1);
     SpringReader read3(archive, spring::SpringReaderLane::Read3, 1);
@@ -1313,11 +1362,11 @@ TEST_CASE(
   create_custom_fastq(input_fastq, kLayoutRecords, false, false,
                       kLayoutReadLength);
   run_spring(spring_exe() + " -c --R1 " + q(input_fastq) + " -o " +
-             q(archive_path) + " -t 4 --assay dna -q lossless");
+             q(archive_path) + " -t 4 -q lossless");
   constexpr int kLongReadLength = 700;
   create_custom_fastq(long_input_fastq, 128, false, false, kLongReadLength);
   run_spring(spring_exe() + " -c --R1 " + q(long_input_fastq) + " -o " +
-             long_archive_path + " -t 4 --assay dna -q lossless");
+             long_archive_path + " -t 4 -q lossless");
 
   CHECK_NOTHROW(decompress({archive_path}, {output_one_thread}, 1));
   CHECK_NOTHROW(decompress({archive_path}, {output_two_threads}, 2));
@@ -1931,6 +1980,16 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
     INFO("fixture id=" << fixture.id << " archive=" << fixture.archive);
     REQUIRE(fs::exists(asset_path(fixture.archive)));
 
+    if (fixture.expected_version == "1.5.0" &&
+        !fixture.expected_assay.empty() && fixture.expected_assay != "dna") {
+      const auto archive = q(asset_path(fixture.archive));
+      const auto output = q((work_root / (fixture.id + ".out")).string());
+      CHECK(system_status(spring_exe() + " -d -i " + archive + " -o " + output +
+                          " -t 1") != 0);
+      CHECK(system_status(spring_exe() + " -p --audit -i " + archive) != 0);
+      continue;
+    }
+
     if (has_check(fixture, "decompress")) {
       check_decompress(fixture);
     }
@@ -2021,7 +2080,7 @@ TEST_CASE(
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
       " --R3 " + q(r3_fastq) + " --I1 " + q(i1_fastq) +
-      " -n GROUPED_TEST_NOTE -o " + q(archive_path) + " -t 1 -y auto";
+      " -n GROUPED_TEST_NOTE -o " + q(archive_path) + " -t 1";
   const std::string preview_cmd = spring_exe() + " -p " + q(archive_path) +
                                   " > " + q(preview_log) + " 2>&1";
   const std::string audit_cmd = spring_exe() + " -p -a " + q(archive_path);
@@ -2113,7 +2172,7 @@ TEST_CASE("Grouped decompression accepts five explicit output files") {
   const std::string compress_cmd =
       spring_exe() + " -c --R1 " + q(r1_fastq) + " --R2 " + q(r2_fastq) +
       " --R3 " + q(r3_fastq) + " --I1 " + q(i1_fastq) + " --I2 " + q(i2_fastq) +
-      " -o " + q(archive_path) + " -t 1 -y sc-rna";
+      " -o " + q(archive_path) + " -t 1";
   const std::string decompress_cmd =
       spring_exe() + " -d -i " + q(archive_path) + " -o " + out_r1 + " " +
       out_r2 + " " + out_r3 + " " + out_i1 + " " + out_i2 + " -t 1";

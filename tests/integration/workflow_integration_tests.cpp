@@ -166,7 +166,7 @@ TEST_CASE(
   create_gzip_copy({.input_path = r2, .output_path = gz2, .level = 9});
 
   run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
-             q(archive) + " -t 4 --assay dna -r memory -q lossless --audit");
+             q(archive) + " -t 4 -r memory -q lossless --audit");
   run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(out1) + " " +
              q(out2) + " -t 4 --audit");
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
@@ -240,7 +240,6 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
   options.num_threads = 1;
   options.strip_order = true;
   options.verbosity = spring::log_level::quiet;
-  options.assay = "dna";
   options.temp_dir = test_dir;
   spring::compression_storage_plan plan =
       spring::build_compression_storage_plan(
@@ -908,7 +907,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
         spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
         " -o " + q(archive) + " -t " + std::to_string(variant.threads) +
         " -m " + variant.memory + (variant.expect_disk_path ? " -r disk" : "") +
-        " --assay dna -q lossless --audit -v info > " + q(log) + " 2>&1";
+        " -q lossless --audit -v info > " + q(log) + " 2>&1";
     const int compress_status = system_status(compress_cmd);
 
     REQUIRE(compress_status == 0);

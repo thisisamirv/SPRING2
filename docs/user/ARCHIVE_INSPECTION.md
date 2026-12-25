@@ -14,7 +14,7 @@ Preview mode reports metadata such as:
 
 - original input names
 - custom note
-- assay type and detection confidence
+- assay type and detection confidence, when recorded in a historical archive
 - compression ratio
 - read counts and maximum read length
 - preservation flags for order, IDs, and quality
@@ -140,7 +140,8 @@ The on-disk format is specified in the [Archive Format Specification](../spec/AR
 
 ## What Metadata Can Indicate
 
-Preview output may also show assay-aware transforms that were applied during compression, including:
+For historical archives, preview output may also show assay-aware transforms
+that were applied during compression, including:
 
 - extracted cellular barcode prefixes
 - grouped sc-RNA index ID reconstruction

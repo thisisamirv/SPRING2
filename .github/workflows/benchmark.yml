@@ -115,7 +115,7 @@ jobs:
           name: spring2-linux
           path: out/bin
 
-      - name: Run quick / assay benchmark
+      - name: Run quick benchmark
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
         run: |

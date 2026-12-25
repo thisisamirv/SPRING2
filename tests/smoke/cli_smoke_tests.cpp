@@ -485,9 +485,11 @@ TEST_CASE("Smoke CLI parses negative --qmod binary threshold as a value") {
                               workspace.path("archive.sp")}) != 0);
 }
 
-TEST_CASE("Smoke CLI rejects duplicate --assay") {
-  CHECK(run_spring_exit_code({"-c", "--R1", asset_path("fixture_4.fastq"), "-y",
-                              "dna", "-y", "rna"}) != 0);
+TEST_CASE("Smoke CLI rejects removed assay options") {
+  CHECK(run_spring_exit_code(
+            {"-c", "--R1", asset_path("fixture_4.fastq"), "-y", "rna"}) != 0);
+  CHECK(run_spring_exit_code({"-c", "--R1", asset_path("fixture_4.fastq"),
+                              "--cb-len", "16"}) != 0);
 }
 
 } // namespace

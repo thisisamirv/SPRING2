@@ -314,5 +314,5 @@ spring2 -c --R1 reads.fastq -o reads.sp --verbose debug
 
 ## See Also
 
-- [Assays and Quality Modes](ASSAYS_AND_QUALITY.md)
+- [Quality Modes](QUALITY_MODES.md)
 - [CLI Reference](CLI_REFERENCE.md)

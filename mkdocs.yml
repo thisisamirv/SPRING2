@@ -74,11 +74,9 @@ nav:
       - Compression: user/COMPRESSION.md
       - Decompression: user/DECOMPRESSION.md
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
-      - Assays and Quality Modes: user/ASSAYS_AND_QUALITY.md
+      - Quality Modes: user/QUALITY_MODES.md
       - CLI Reference: user/CLI_REFERENCE.md
       - C API and Library: user/LIBRARY.md
   - Developer Docs:
       - Development Guide: dev/DEVELOPMENT.md
       - Archive Format Specification: spec/ARCHIVE_FORMAT.md
-  - Assay Docs:
-      - Assay Reference: assays/ASSAY_REFERENCE.md

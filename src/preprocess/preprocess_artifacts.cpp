@@ -156,8 +156,7 @@ auto append_encoded_dna_n_bits(std::string &buffer, const std::string &read)
 auto flush_short_read_thread_buffers(
     const std::vector<short_read_thread_buffers> &thread_buffers,
     std::string &clean_output, std::string &n_read_output,
-    std::vector<uint32_t> &n_read_order_output, std::string *tail_output,
-    std::string *atac_adapter_output) -> uint32_t {
+    std::vector<uint32_t> &n_read_order_output) -> uint32_t {
   uint32_t clean_read_count = 0;
   for (const short_read_thread_buffers &thread_buffer : thread_buffers) {
     if (!thread_buffer.clean_read_bytes.empty()) {
@@ -170,13 +169,6 @@ auto flush_short_read_thread_buffers(
       n_read_order_output.insert(n_read_order_output.end(),
                                  thread_buffer.n_read_positions.begin(),
                                  thread_buffer.n_read_positions.end());
-    }
-    if (tail_output != nullptr && !thread_buffer.tail_info_bytes.empty()) {
-      tail_output->append(thread_buffer.tail_info_bytes);
-    }
-    if (atac_adapter_output != nullptr &&
-        !thread_buffer.atac_adapter_bytes.empty()) {
-      atac_adapter_output->append(thread_buffer.atac_adapter_bytes);
     }
     clean_read_count += thread_buffer.clean_read_count;
   }

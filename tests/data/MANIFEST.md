@@ -3,6 +3,8 @@
 These are small sequencing fixtures for tests and benchmarks. Record counts are
 per file; multi-lane files with the same fixture number are aligned by read ID.
 R1, R2 and R3 denote read files, while I1 and I2 denote index files.
+References to assay detection or assay-specific benchmarks below describe
+historical uses; those features are no longer part of SPRING2.
 
 ## Fixtures
 

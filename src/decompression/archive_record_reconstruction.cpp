@@ -3,23 +3,16 @@
 // unaligned, quality, and id streams.
 
 #include "archive_record_reconstruction.h"
-#include "assay_atac.h"
-#include "assay_rna.h"
-#include "assay_sc_atac.h"
-#include "assay_sc_rna.h"
 #include "bounded_access.h"
 #include "common/test_failure_injection.h"
 #include "decompress_archive_io.h"
 #include "dna_utils.h"
 #include "interrupt.h"
 #include "io_utils.h"
+#include "legacy_assay_decode.h"
 #include "params.h"
 #include "parse_utils.h"
 #include "progress.h"
-#include "rna_segment_dictionary.h"
-#include "rna_split_reference.h"
-#include "rna_stream_codecs.h"
-#include "rna_tail_sparse.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>
@@ -234,7 +227,6 @@ struct short_step_state {
   const std::string *file_pos = nullptr;
   const std::string *file_rc = nullptr;
   const std::string *file_unaligned = nullptr;
-  const RnaSegmentDictionary *rna_segments = nullptr;
   const std::string *file_readlength = nullptr;
   const std::string *file_pos_pair = nullptr;
   const std::string *file_rc_pair = nullptr;
@@ -254,7 +246,6 @@ struct short_step_state {
   size_t *cb_qual_cursor = nullptr;
   memory_cursor *tail_cursor_1 = nullptr;
   memory_cursor *tail_cursor_2 = nullptr;
-  std::array<std::optional<SparseRnaTailReader>, 2> *sparse_tails = nullptr;
   std::optional<memory_cursor> *adapter_cursor_1 = nullptr;
   std::optional<memory_cursor> *adapter_cursor_2 = nullptr;
   bool paired_end = false;
@@ -265,9 +256,7 @@ struct short_step_state {
   bool index_id_suffix_reconstructed = false;
   bool cb_prefix_stripped = false;
   bool poly_at_stripped = false;
-  bool full_tail_quality = false;
   bool atac_adapter_stripped = false;
-  bool sc_atac_assay = false;
   uint8_t paired_id_code = 0;
   uint32_t cb_prefix_len = 0;
   uint32_t num_reads_per_block = 0;
@@ -282,7 +271,6 @@ struct short_side_stream_request {
   bool paired_id_match = false;
   bool preserve_quality = false;
   bool poly_at_stripped = false;
-  bool sparse_poly_at = false;
   bool atac_adapter_stripped = false;
   bool cb_prefix_stripped = false;
   uint32_t num_reads = 0;
@@ -583,25 +571,10 @@ auto load_and_decode_short_sequences(const short_step_state &state,
           : decompress_archive_bsc_member(
                 artifact, compressed_block_file_path(file_noisepos, block_num));
   const auto ordinary_pos = compressed_block_file_path(file_pos, block_num);
-  const auto rna_pos = compressed_block_file_path(
-      file_pos + RNA_POSITION_BLOCK_SUFFIX, block_num);
-  std::vector<char> pos_bytes;
-  if (artifact.contains(rna_pos)) {
-    if (artifact.contains(ordinary_pos) || cp.read_info.legacy_spring ||
-        cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3 ||
-        !state.preserve_order) {
-      throw std::runtime_error("Invalid RNA position block metadata");
-    }
-    const auto encoded = decompress_archive_bsc_member(artifact, rna_pos);
-    pos_bytes =
-        decode_rna_positions(encoded, static_cast<uint64_t>(thread_read_count) *
-                                          (paired_end ? 2U : 1U));
-  } else {
-    pos_bytes =
-        cp.read_info.legacy_spring
-            ? decompress_legacy_archive_bsc_member(artifact, ordinary_pos)
-            : decompress_archive_bsc_member(artifact, ordinary_pos);
-  }
+  const std::vector<char> pos_bytes =
+      cp.read_info.legacy_spring
+          ? decompress_legacy_archive_bsc_member(artifact, ordinary_pos)
+          : decompress_archive_bsc_member(artifact, ordinary_pos);
   const std::vector<char> rc_bytes =
       cp.read_info.legacy_spring
           ? decompress_legacy_archive_bsc_member(
@@ -610,67 +583,16 @@ auto load_and_decode_short_sequences(const short_step_state &state,
                 artifact, compressed_block_file_path(file_rc, block_num));
   const auto ordinary_unaligned =
       compressed_block_file_path(file_unaligned, block_num);
-  const auto rna_unaligned = compressed_block_file_path(
-      file_unaligned + RNA_SEGMENT_BLOCK_SUFFIX, block_num);
-  const auto split_unaligned = compressed_block_file_path(
-      file_unaligned + RNA_SPLIT_BLOCK_SUFFIX, block_num);
-  const bool has_rna_unaligned = artifact.contains(rna_unaligned);
-  const bool has_split_unaligned = artifact.contains(split_unaligned);
-  if (has_rna_unaligned &&
-      (artifact.contains(ordinary_unaligned) || has_split_unaligned ||
-       state.rna_segments == nullptr || cp.read_info.legacy_spring)) {
-    throw std::runtime_error("Invalid RNA segment block metadata");
-  }
-  if (has_split_unaligned &&
-      (artifact.contains(ordinary_unaligned) || cp.read_info.legacy_spring ||
-       cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3)) {
-    throw std::runtime_error("Invalid RNA split reference block metadata");
-  }
   const auto ordinary_lengths =
       compressed_block_file_path(file_readlength, block_num);
-  const auto rna_lengths = compressed_block_file_path(
-      file_readlength + RNA_LENGTH_BLOCK_SUFFIX, block_num);
-  std::vector<char> readlength_bytes;
-  if (artifact.contains(rna_lengths)) {
-    if (artifact.contains(ordinary_lengths) || cp.read_info.legacy_spring ||
-        cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3) {
-      throw std::runtime_error("Invalid RNA read length block metadata");
-    }
-    const auto encoded = decompress_archive_bsc_member(artifact, rna_lengths);
-    readlength_bytes = decode_rna_lengths(
-        encoded, thread_read_count * (paired_end ? 2U : 1U), paired_end);
-  } else {
-    readlength_bytes =
-        cp.read_info.legacy_spring
-            ? decompress_legacy_archive_bsc_member(artifact, ordinary_lengths)
-            : decompress_archive_bsc_member(artifact, ordinary_lengths);
-  }
-  std::vector<char> unaligned_bytes;
-  if (has_rna_unaligned) {
-    const auto encoded = decompress_archive_bsc_member(artifact, rna_unaligned);
-    const uint64_t max_output = static_cast<uint64_t>(thread_read_count) *
-                                (paired_end ? 2U : 1U) * MAX_READ_LEN;
-    unaligned_bytes = state.rna_segments->decode(encoded, max_output);
-  } else if (has_split_unaligned) {
-    if (flag_bytes.size() != thread_read_count) {
-      throw std::runtime_error("Invalid RNA split reference read count");
-    }
-    const auto encoded =
-        decompress_archive_bsc_member(artifact, split_unaligned);
-    const auto lengths =
-        rna_unaligned_lengths(flag_bytes, readlength_bytes, paired_end);
-    unaligned_bytes = decode_rna_split_reference(
-        encoded, lengths, [&state](uint64_t position, uint32_t length) {
-          return state.seq->read(reference_sequence_store::read_request{
-              .start_offset = position, .length = length});
-        });
-  } else if (cp.read_info.legacy_spring) {
-    unaligned_bytes =
-        decompress_legacy_archive_bsc_member(artifact, ordinary_unaligned);
-  } else {
-    unaligned_bytes =
-        decompress_archive_bsc_member(artifact, ordinary_unaligned);
-  }
+  const std::vector<char> readlength_bytes =
+      cp.read_info.legacy_spring
+          ? decompress_legacy_archive_bsc_member(artifact, ordinary_lengths)
+          : decompress_archive_bsc_member(artifact, ordinary_lengths);
+  const std::vector<char> unaligned_bytes =
+      cp.read_info.legacy_spring
+          ? decompress_legacy_archive_bsc_member(artifact, ordinary_unaligned)
+          : decompress_archive_bsc_member(artifact, ordinary_unaligned);
   memory_cursor flag_cursor(flag_bytes);
   memory_cursor noise_cursor(noise_bytes);
   memory_cursor noisepos_cursor(noisepos_bytes);
@@ -777,23 +699,6 @@ auto reconstruct_short_block(const short_step_state &state,
           stream_index == 0 ? read_lengths_buffer_1 : read_lengths_buffer_2;
       uint32_t *quality_lengths =
           spring::offset_data(read_lengths, buffer_offset);
-      std::vector<uint32_t> restored_quality_lengths;
-      if (state.full_tail_quality) {
-        const auto block_lengths =
-            std::span(read_lengths)
-                .subspan(static_cast<size_t>(buffer_offset), thread_read_count);
-        restored_quality_lengths.assign(block_lengths.begin(),
-                                        block_lengths.end());
-        const auto &sparse =
-            state.sparse_tails->at(static_cast<size_t>(stream_index));
-        if (!sparse.has_value()) {
-          throw std::runtime_error("Missing sparse RNA tail reader");
-        }
-        sparse->add_quality_lengths(
-            static_cast<uint32_t>(num_reads_done + buffer_offset),
-            restored_quality_lengths);
-        quality_lengths = restored_quality_lengths.data();
-      }
       if (cp.read_info.legacy_spring) {
         decompress_legacy_archive_bsc_str_array_member(
             artifact, quality_member,
@@ -891,15 +796,6 @@ auto restore_short_poly_tail(const short_step_state &state,
   const auto stream_index = stream.stream_index;
   const auto num_reads_cur_step = stream.num_reads_cur_step;
 
-  auto &sparse = state.sparse_tails->at(static_cast<size_t>(stream_index));
-  if (sparse.has_value()) {
-    for (uint32_t i = 0; i < num_reads_cur_step; ++i) {
-      sparse->restore(spring::at(step_reads, i),
-                      step_qualities.empty() ? nullptr
-                                             : &spring::at(step_qualities, i));
-    }
-    return;
-  }
   memory_cursor &tail_cursor =
       (stream_index == 0) ? *tail_cursor_1 : *tail_cursor_2;
   for (uint32_t i = 0; i < num_reads_cur_step; ++i) {
@@ -922,7 +818,6 @@ auto restore_short_atac_adapter(const short_step_state &state,
                                 const short_stream_span &stream) -> void {
   auto &adapter_cursor_1 = *state.adapter_cursor_1;
   auto &adapter_cursor_2 = *state.adapter_cursor_2;
-  const auto sc_atac_assay = state.sc_atac_assay;
   const auto step_reads = spans.reads;
   const auto step_qualities = spans.qualities;
   const auto stream_index = stream.stream_index;
@@ -942,15 +837,9 @@ auto restore_short_atac_adapter(const short_step_state &state,
     }
     std::string *adapter_quality =
         step_qualities.empty() ? nullptr : &spring::at(step_qualities, i);
-    if (sc_atac_assay) {
-      restore_sc_atac_adapter_tail(spring::at(step_reads, i), adapter_quality,
-                                   adapter_info,
-                                   strip_len > 0 ? &adapter_qual : nullptr);
-    } else {
-      restore_atac_adapter_tail(spring::at(step_reads, i), adapter_quality,
-                                adapter_info,
-                                strip_len > 0 ? &adapter_qual : nullptr);
-    }
+    restore_atac_adapter_tail(spring::at(step_reads, i), adapter_quality,
+                              adapter_info,
+                              strip_len > 0 ? &adapter_qual : nullptr);
   }
 }
 
@@ -1142,7 +1031,7 @@ auto load_short_side_streams(const short_side_stream_request &request,
     }
   }
 
-  if (poly_at_stripped && !request.sparse_poly_at) {
+  if (poly_at_stripped) {
     tail_bytes_1 = archive_member_bytes(artifact, "tail_1.bin");
     tail_cursor_storage_1.emplace(tail_bytes_1);
     tail_cursor_1 = &*tail_cursor_storage_1;
@@ -1269,50 +1158,6 @@ auto reconstruct_long_block(const long_step_state &state,
       }
     }
 
-    if (cp.encoding.poly_at_stripped) {
-      const std::string tail_member = "rna_tail_" +
-                                      std::to_string(stream_index + 1) + "." +
-                                      std::to_string(block_num) + ".bsc";
-      if (artifact.contains(tail_member)) {
-        const auto tail_bytes =
-            decompress_archive_bsc_member(artifact, tail_member);
-        memory_cursor cursor(tail_bytes);
-        for (uint32_t read_index = 0; read_index < thread_read_count;
-             ++read_index) {
-          if ((read_index & 0xffU) == 0) {
-            throw_if_interrupted();
-          }
-          uint32_t tail_length = 0;
-          for (unsigned shift = 0; shift < 32; shift += 8) {
-            tail_length |= static_cast<uint32_t>(static_cast<uint8_t>(
-                               cursor.read_char("RNA tail length")))
-                           << shift;
-          }
-          if (tail_length == 0) {
-            continue;
-          }
-          const char base = cursor.read_char("RNA tail base");
-          auto &read = read_buffer.at(buffer_offset + read_index);
-          if ((base != 'A' && base != 'T' && base != 'a' && base != 't') ||
-              tail_length <= POLY_AT_TAIL_MIN_LEN || read.empty() ||
-              read.size() > cp.read_info.max_readlen ||
-              tail_length > cp.read_info.max_readlen - read.size() ||
-              read.size() > MAX_READ_LEN_LONG ||
-              tail_length > MAX_READ_LEN_LONG - read.size()) {
-            throw std::runtime_error(
-                "Corrupt archive: invalid long-read RNA tail");
-          }
-          if (preserve_quality) {
-            std::string tail_quality;
-            cursor.read_string(tail_quality, tail_length, "RNA tail quality");
-            quality_buffer.at(buffer_offset + read_index).append(tail_quality);
-          }
-          read.append(tail_length, base);
-        }
-        cursor.ensure_exhausted("long-read RNA tail stream");
-      }
-    }
-
     if (!preserve_id) {
       for (auto i = static_cast<uint32_t>(buffer_offset);
            i < buffer_offset + thread_read_count; ++i) {
@@ -1376,11 +1221,6 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
     }
   }
   if (poly_at_stripped) {
-    for (const auto &sparse : *state.sparse_tails) {
-      if (sparse.has_value()) {
-        sparse->ensure_exhausted();
-      }
-    }
     if (tail_cursor_1 != nullptr) {
       tail_cursor_1->ensure_exhausted("tail_1 stream");
     }
@@ -1398,86 +1238,12 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
   }
 }
 
-struct sparse_tail_streams {
-  std::array<std::vector<char>, 2> bytes;
-  std::array<std::optional<SparseRnaTailReader>, 2> readers;
-  bool active = false;
-  bool full_quality = false;
-};
-
-auto load_sparse_tail_streams(const decompression_archive_artifact &artifact,
-                              const compression_params &cp)
-    -> sparse_tail_streams {
-  const bool raw_sparse_1 = artifact.contains("tail_sparse_1.bin");
-  const bool raw_sparse_2 = artifact.contains("tail_sparse_2.bin");
-  const bool inferred_1 = artifact.contains("tail_inferred_1.bin.bsc");
-  const bool inferred_2 = artifact.contains("tail_inferred_2.bin.bsc");
-  sparse_tail_streams result;
-  const bool compressed_sparse_1 = artifact.contains("tail_sparse_1.bin.bsc");
-  result.full_quality = compressed_sparse_1 || inferred_1;
-  const bool compressed_sparse_2 = artifact.contains("tail_sparse_2.bin.bsc");
-  result.active = raw_sparse_1 || result.full_quality;
-  if (((raw_sparse_1 || raw_sparse_2) &&
-       (compressed_sparse_1 || compressed_sparse_2 || inferred_1 ||
-        inferred_2)) ||
-      ((inferred_1 || inferred_2) &&
-       (compressed_sparse_1 || compressed_sparse_2))) {
-    throw std::runtime_error("Mixed sparse RNA tail archive formats");
-  }
-  if (result.active &&
-      (!cp.encoding.poly_at_stripped ||
-       cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3 ||
-       artifact.contains("tail_1.bin") || artifact.contains("tail_2.bin"))) {
-    throw std::runtime_error("Invalid sparse RNA tail archive metadata");
-  }
-  if ((!raw_sparse_1 && raw_sparse_2) ||
-      (!compressed_sparse_1 && compressed_sparse_2) ||
-      (!inferred_1 && inferred_2)) {
-    throw std::runtime_error("Missing first sparse RNA tail stream");
-  }
-  if (!result.active) {
-    return result;
-  }
-  const bool paired_end = cp.encoding.paired_end;
-  if (!paired_end && (raw_sparse_2 || compressed_sparse_2 || inferred_2)) {
-    throw std::runtime_error("Unexpected second sparse RNA tail stream");
-  }
-  const uint32_t file_read_count =
-      paired_end ? cp.read_info.num_reads / 2 : cp.read_info.num_reads;
-  for (int stream = 0; stream < (paired_end ? 2 : 1); ++stream) {
-    const auto index = static_cast<size_t>(stream);
-    const std::string name =
-        std::string(inferred_1 ? "tail_inferred_" : "tail_sparse_") +
-        std::to_string(stream + 1) + ".bin" +
-        (result.full_quality ? ".bsc" : "");
-    if (result.full_quality) {
-      result.bytes.at(index) = decompress_archive_bsc_member(artifact, name);
-      const auto &bytes = result.bytes.at(index);
-      if (inferred_1) {
-        const uint32_t prefix = stream == 0 && cp.encoding.cb_prefix_stripped
-                                    ? cp.encoding.cb_prefix_len
-                                    : 0U;
-        result.readers.at(index).emplace(
-            std::string_view(bytes.data(), bytes.size()), file_read_count,
-            cp.encoding.preserve_quality, prefix);
-      } else {
-        result.readers.at(index).emplace(
-            std::string_view(bytes.data(), bytes.size()), file_read_count,
-            cp.encoding.preserve_quality, true);
-      }
-    } else {
-      result.readers.at(index).emplace(artifact.require(name), file_read_count,
-                                       cp.encoding.preserve_quality);
-    }
-  }
-  return result;
-}
-
 } // namespace
 
 void decompress_short(const decompression_archive_artifact &artifact,
                       DecompressionSink &sink, const compression_params &cp,
                       const int decoding_thread_count) {
+  reject_unsupported_assay_extensions(artifact, cp);
   SPRING_LOG_DEBUG(
       "decompress_short start: scratch_dir=" + artifact.scratch_dir +
       ", num_reads=" + std::to_string(cp.read_info.num_reads) +
@@ -1515,23 +1281,10 @@ void decompress_short(const decompression_archive_artifact &artifact,
   const bool preserve_quality = cp.encoding.preserve_quality;
   const bool preserve_order = cp.encoding.preserve_order;
   const bool poly_at_stripped = cp.encoding.poly_at_stripped;
-  std::optional<RnaSegmentDictionary> rna_segments;
-  if (artifact.contains(RNA_SEGMENT_MEMBER)) {
-    if (cp.read_info.legacy_spring ||
-        cp.read_info.archive_format_version < ARCHIVE_FORMAT_VERSION_V3) {
-      throw std::runtime_error("Invalid RNA segment dictionary metadata");
-    }
-    rna_segments.emplace(
-        RnaSegmentDictionary::parse(artifact.require(RNA_SEGMENT_MEMBER)));
-  }
-  auto sparse_tails = load_sparse_tail_streams(artifact, cp);
-  const bool sparse_poly_at = sparse_tails.active;
-  const bool full_tail_quality = sparse_tails.full_quality;
   const bool atac_adapter_stripped = cp.encoding.atac_adapter_stripped;
   const bool cb_prefix_stripped = cp.encoding.cb_prefix_stripped;
   const bool index_id_suffix_reconstructed =
       cp.encoding.index_id_suffix_reconstructed;
-  const bool sc_atac_assay = cp.read_info.assay == "sc-atac";
   const uint32_t cb_prefix_len = cp.encoding.cb_prefix_len;
   const int archive_encoding_thread_count =
       resolve_archive_encoding_thread_count(cp);
@@ -1567,7 +1320,6 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .paired_id_match = paired_id_match,
       .preserve_quality = preserve_quality,
       .poly_at_stripped = poly_at_stripped,
-      .sparse_poly_at = sparse_poly_at,
       .atac_adapter_stripped = atac_adapter_stripped,
       .cb_prefix_stripped = cb_prefix_stripped,
       .num_reads = num_reads,
@@ -1634,7 +1386,6 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .file_pos = &file_pos,
       .file_rc = &file_rc,
       .file_unaligned = &file_unaligned,
-      .rna_segments = rna_segments.has_value() ? &*rna_segments : nullptr,
       .file_readlength = &file_readlength,
       .file_pos_pair = &file_pos_pair,
       .file_rc_pair = &file_rc_pair,
@@ -1654,7 +1405,6 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .cb_qual_cursor = &cb_qual_cursor,
       .tail_cursor_1 = tail_cursor_1,
       .tail_cursor_2 = tail_cursor_2,
-      .sparse_tails = &sparse_tails.readers,
       .adapter_cursor_1 = &adapter_cursor_1,
       .adapter_cursor_2 = &adapter_cursor_2,
       .paired_end = paired_end,
@@ -1665,9 +1415,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
       .index_id_suffix_reconstructed = index_id_suffix_reconstructed,
       .cb_prefix_stripped = cb_prefix_stripped,
       .poly_at_stripped = poly_at_stripped,
-      .full_tail_quality = full_tail_quality,
       .atac_adapter_stripped = atac_adapter_stripped,
-      .sc_atac_assay = sc_atac_assay,
       .paired_id_code = paired_id_code,
       .cb_prefix_len = cb_prefix_len,
       .num_reads_per_block = num_reads_per_block,
@@ -1753,6 +1501,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
 void decompress_long(const decompression_archive_artifact &artifact,
                      DecompressionSink &sink, const compression_params &cp,
                      const int decoding_thread_count) {
+  reject_unsupported_assay_extensions(artifact, cp);
   SPRING_LOG_DEBUG(
       "decompress_long start: scratch_dir=" + artifact.scratch_dir +
       ", num_reads=" + std::to_string(cp.read_info.num_reads) +

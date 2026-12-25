@@ -15,8 +15,6 @@ struct short_read_thread_buffers {
   std::string clean_read_bytes;
   std::string n_read_bytes;
   std::vector<uint32_t> n_read_positions;
-  std::string tail_info_bytes;
-  std::string atac_adapter_bytes;
   uint32_t clean_read_count = 0;
 };
 
@@ -33,8 +31,7 @@ void append_encoded_dna_n_bits(std::string &buffer, const std::string &read);
 auto flush_short_read_thread_buffers(
     const std::vector<short_read_thread_buffers> &thread_buffers,
     std::string &clean_output, std::string &n_read_output,
-    std::vector<uint32_t> &n_read_order_output, std::string *tail_output,
-    std::string *atac_adapter_output) -> uint32_t;
+    std::vector<uint32_t> &n_read_order_output) -> uint32_t;
 
 auto build_raw_string_block_bytes(std::string *strings, uint32_t string_count,
                                   const uint32_t *string_lengths)

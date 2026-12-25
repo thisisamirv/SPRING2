@@ -45,8 +45,6 @@ spring2 --preview -i <archive.sp> [--audit] [--json]
 - `-s`, `--strip <arg>`: discard one or more of `i`, `o`, `q`
 - `-q`, `--qmod ...`: quality storage mode
 - `-n`, `--note <arg>`: store a custom note in archive metadata
-- `-y`, `--assay <arg>`: select assay mode
-- `-b`, `--cb-len <arg>`: cellular barcode length for sc-RNA R1 CB-prefix stripping (ignored for `sc-bisulfite`; also ignored when `--I1` is present)
 - `-r`, `--compression-route <auto|memory|disk>`: advanced compression routing override (`auto` is the default planner)
 - `-w`, `--tmp-dir <arg>`: advanced directory for disk-path workspaces (`.work-tmp` / `.grouped-tmp`); default is beside the output archive. With `-w`, the workspace is named `<archive filename>.<hash of the archive's absolute path>.work-tmp` so concurrent runs sharing one directory do not collide
 - `-a`, `--audit`: run post-compression verification
@@ -70,17 +68,6 @@ spring2 --preview -i <archive.sp> [--audit] [--json]
 - `-q lossless`
 - `-q ill_bin`
 - `-q binary <thr> <high> <low>`
-
-## Assay Choices
-
-- `auto`
-- `dna`
-- `rna`
-- `atac`
-- `bisulfite`
-- `sc-rna`
-- `sc-atac`
-- `sc-bisulfite`
 
 ## Environment Variables
 

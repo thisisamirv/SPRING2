@@ -37,7 +37,7 @@ spring2 --preview --audit -i sample.sp
 - [End-to-End Examples](EXAMPLES.md): complete command sequences for DNA, RNA, ATAC, bisulfite, and single-cell workflows.
 - [Decompression Guide](DECOMPRESSION.md): restoring archives, choosing output names, gzip restoration rules, grouped outputs, and `--unzip`.
 - [Archive Inspection](ARCHIVE_INSPECTION.md): preview mode, audit mode, stored metadata, and gzip/BGZF reporting.
-- [Assays and Quality Modes](ASSAYS_AND_QUALITY.md): assay selection, barcode-related behavior, lossy quality modes, and `--strip`.
+- [Quality Modes](QUALITY_MODES.md): lossy quality modes and `--strip`.
 - [CLI Reference](CLI_REFERENCE.md): complete flag-by-flag option list.
 
 ## Input Layouts

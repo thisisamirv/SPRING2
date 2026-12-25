@@ -3,10 +3,6 @@
 // and archive assembly.
 
 #include "input_preparation.h"
-#include "assay_atac.h"
-#include "assay_rna.h"
-#include "assay_sc_atac.h"
-#include "assay_sc_rna.h"
 #include "bounded_access.h"
 #include "core_utils.h"
 #include "fs_utils.h"
@@ -18,8 +14,6 @@
 #include "progress.h"
 #include "resource/disk_manager.h"
 #include "resource/memory_budget.h"
-#include "rna_segment_dictionary.h"
-#include "rna_tail_sparse.h"
 #include "stream_modes.h"
 #include "thread_pool.h"
 #include <algorithm>
@@ -38,7 +32,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -87,38 +80,6 @@ void append_preprocess_file(const std::filesystem::path &path,
   write_disk_bytes(output, path, bytes);
 }
 
-void write_preprocess_file(const std::filesystem::path &path,
-                           const std::string &bytes) {
-  std::error_code create_ec;
-  std::filesystem::create_directories(path.parent_path(), create_ec);
-  if (create_ec) {
-    throw std::runtime_error("Failed to create preprocessing directory '" +
-                             path.parent_path().string() +
-                             "': " + create_ec.message());
-  }
-  std::ofstream output(path, spring::binary_open_mode());
-  if (!output.is_open()) {
-    throw std::runtime_error("Failed to open preprocessing artifact '" +
-                             path.string() + "'.");
-  }
-  write_disk_bytes(output, path, bytes);
-}
-
-auto read_preprocess_file(const std::filesystem::path &path) -> std::string {
-  const std::ifstream input(path, spring::binary_open_mode());
-  if (!input.is_open()) {
-    throw std::runtime_error("Failed to open preprocessing artifact '" +
-                             path.string() + "'.");
-  }
-  std::ostringstream contents(std::ios::binary);
-  contents << input.rdbuf();
-  if (input.bad()) {
-    throw std::runtime_error("Failed to read preprocessing artifact '" +
-                             path.string() + "'.");
-  }
-  return contents.str();
-}
-
 void append_preprocess_file(const std::filesystem::path &path,
                             const std::vector<uint32_t> &values) {
   if (values.empty()) {
@@ -162,26 +123,6 @@ void append_preprocess_file_contents(
     throw std::runtime_error("Failed to read preprocessing artifact '" +
                              source.string() + "'.");
   }
-}
-
-void copy_preprocess_file_to_archive_member(
-    const std::filesystem::path &source, const std::string &archive_path,
-    const std::filesystem::path &archive_members_dir) {
-  const std::filesystem::path destination =
-      resolve_archive_entry_disk_path(archive_members_dir, archive_path);
-  std::error_code create_ec;
-  std::filesystem::create_directories(destination.parent_path(), create_ec);
-  if (create_ec) {
-    throw std::runtime_error(
-        "Failed to create preprocessing archive-member directory '" +
-        destination.parent_path().string() + "': " + create_ec.message());
-  }
-  std::ofstream output(destination, spring::binary_open_mode());
-  if (!output.is_open()) {
-    throw std::runtime_error("Failed to create preprocessing archive member '" +
-                             destination.string() + "'.");
-  }
-  append_preprocess_file_contents(source, output, destination);
 }
 
 void append_adjusted_preprocess_order(
@@ -716,21 +657,6 @@ struct prep_state {
   std::array<std::unique_ptr<gzip_istream>, 2> *gzip_streams;
   std::array<std::string, 2> *n_read_streams;
   std::array<std::vector<uint32_t>, 2> *n_read_orders;
-  const bool *apply_poly_at;
-  const bool *sc_atac_assay;
-  const bool *maybe_apply_atac_adapter_strip;
-  AtacAdapterStripSample *atac_adapter_strip_sample;
-  bool *atac_adapter_strip_active;
-  std::array<uint32_t, 2> *atac_adapter_unrecorded_reads;
-  const bool *apply_cb_strip;
-  const bool *maybe_strip_grouped_index_id_suffix;
-  const bool *defer_stream0_id_write_for_index_suffix;
-  bool *grouped_index_id_suffix_strip_active;
-  std::vector<std::string> *index_id_strip_i1_seqs;
-  bool *index_id_unstripped_colon_seen;
-  uint32_t *deferred_stream0_id_reads_in_step;
-  std::string *cb_seq_bytes;
-  std::string *cb_qual_bytes;
   const uint64_t *total_input_bytes;
   uint32_t *max_readlen;
   input_detection_summary *observed_summary;
@@ -759,9 +685,6 @@ struct stream_step_data {
   uint32_t reads_in_step = 0;
   std::string *id_array = nullptr;
   FastaLineSegments fasta_line_segments;
-  std::vector<uint16_t> step_tail_info;
-  std::vector<rna_long_tail> long_tail_info;
-  std::vector<uint8_t> step_atac_adapter_info;
 };
 
 struct input_growth_request {
@@ -900,200 +823,6 @@ auto load_stream_block(const prep_state &state, int stream_index,
   }
 }
 
-auto strip_poly_at_step(const prep_state &state, int stream_index,
-                        stream_step_data &step) -> void {
-  auto &cp = *state.cp;
-  const auto &apply_poly_at = *state.apply_poly_at;
-  auto &read_array = *state.read_array;
-  auto &read_contains_N_array = *state.read_contains_N_array;
-  auto &read_lengths_array = *state.read_lengths_array;
-  if (apply_poly_at && step.reads_in_step > 0) {
-    if (cp.encoding.long_flag) {
-      step.long_tail_info.resize(step.reads_in_step);
-      for (uint32_t read_index = 0; read_index < step.reads_in_step;
-           ++read_index) {
-        const auto tail = detect_long_rna_tail(read_array.at(read_index));
-        if (tail.length == 0) {
-          continue;
-        }
-        step.long_tail_info.at(read_index) = tail;
-        read_lengths_array.at(read_index) -= tail.length;
-        read_array.at(read_index).resize(read_lengths_array.at(read_index));
-        cp.encoding.poly_at_stripped = true;
-        if (read_index < step.fasta_line_segments.size() &&
-            step.fasta_line_segments.at(read_index).size() == 1) {
-          step.fasta_line_segments.at(read_index).clear();
-        }
-      }
-      return;
-    }
-    step.step_tail_info.resize(step.reads_in_step, 0);
-    bool any_stripped = false;
-    for (uint32_t read_index = 0; read_index < step.reads_in_step;
-         ++read_index) {
-      if ((read_index & 0xffU) == 0) {
-        throw_if_interrupted();
-      }
-      if (read_contains_N_array.at(read_index) != 0) {
-        continue;
-      }
-      if (*state.apply_cb_strip && stream_index == 0) {
-        const uint16_t tail_info = detect_rna_tail_info(
-            read_array.at(read_index), read_lengths_array.at(read_index));
-        if (read_lengths_array.at(read_index) -
-                (static_cast<uint32_t>(tail_info) >> 1U) <=
-            cp.encoding.cb_len) {
-          continue;
-        }
-      }
-      const uint16_t strip_info = detect_and_strip_rna_tail(
-          read_array.at(read_index), read_lengths_array.at(read_index));
-      step.step_tail_info.at(read_index) = strip_info;
-      if ((static_cast<unsigned>(strip_info) >> 1U) > 0) {
-        any_stripped = true;
-        // A single original line needs no layout; retain wrapped line lengths
-        // until after the tail has been restored during decompression.
-        if (read_index < step.fasta_line_segments.size() &&
-            step.fasta_line_segments.at(read_index).size() == 1) {
-          step.fasta_line_segments.at(read_index).clear();
-        }
-      }
-    }
-    if (any_stripped) {
-      cp.encoding.poly_at_stripped = true;
-    }
-  }
-}
-
-auto pad_atac_adapter_records(const prep_state &state) -> void {
-  const auto &cp = *state.cp;
-  auto &output_artifact = *state.output_artifact;
-  auto &atac_adapter_unrecorded_reads = *state.atac_adapter_unrecorded_reads;
-  for (int pad_stream = 0; pad_stream < 2; ++pad_stream) {
-    if (pad_stream == 1 && !cp.encoding.paired_end) {
-      continue;
-    }
-    const uint32_t pad_count =
-        atac_adapter_unrecorded_reads.at(static_cast<size_t>(pad_stream));
-    if (pad_count == 0) {
-      continue;
-    }
-    output_artifact.post_encode_side_streams.compressed_atac_adapter_streams
-        .at(static_cast<size_t>(pad_stream))
-        .append(pad_count, '\0');
-    atac_adapter_unrecorded_reads.at(static_cast<size_t>(pad_stream)) = 0;
-  }
-}
-
-auto apply_atac_adapter_strips(const prep_state &state, stream_step_data &step)
-    -> void {
-  auto &cp = *state.cp;
-  const auto &sc_atac_assay = *state.sc_atac_assay;
-  auto &read_array = *state.read_array;
-  auto &read_lengths_array = *state.read_lengths_array;
-  bool any_stripped = false;
-  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
-      throw_if_interrupted();
-    }
-    const uint32_t strip_len =
-        static_cast<unsigned>(step.step_atac_adapter_info.at(read_index)) >> 1U;
-    if (strip_len == 0) {
-      continue;
-    }
-    if (sc_atac_assay) {
-      strip_sc_atac_adapter_tail(read_array.at(read_index),
-                                 read_lengths_array.at(read_index),
-                                 step.step_atac_adapter_info.at(read_index));
-    } else {
-      strip_atac_adapter_tail(read_array.at(read_index),
-                              read_lengths_array.at(read_index),
-                              step.step_atac_adapter_info.at(read_index));
-    }
-    any_stripped = true;
-    if (read_index < step.fasta_line_segments.size()) {
-      step.fasta_line_segments.at(read_index).clear();
-    }
-  }
-  if (any_stripped) {
-    cp.encoding.atac_adapter_stripped = true;
-  }
-}
-
-auto strip_atac_adapter_step(const prep_state &state, int stream_index,
-                             stream_step_data &step) -> void {
-  const auto &cp = *state.cp;
-  const auto &sc_atac_assay = *state.sc_atac_assay;
-  const auto &maybe_apply_atac_adapter_strip =
-      *state.maybe_apply_atac_adapter_strip;
-  auto &atac_adapter_strip_sample = *state.atac_adapter_strip_sample;
-  auto &atac_adapter_strip_active = *state.atac_adapter_strip_active;
-  auto &atac_adapter_unrecorded_reads = *state.atac_adapter_unrecorded_reads;
-  const auto &num_reads_per_step = *state.num_reads_per_step;
-  auto &read_array = *state.read_array;
-  auto &read_contains_N_array = *state.read_contains_N_array;
-  auto &read_lengths_array = *state.read_lengths_array;
-  if (maybe_apply_atac_adapter_strip && step.reads_in_step > 0) {
-    step.step_atac_adapter_info.resize(step.reads_in_step, 0);
-    uint32_t eligible_reads = 0;
-    uint64_t stripped_bases = 0;
-    for (uint32_t read_index = 0; read_index < step.reads_in_step;
-         ++read_index) {
-      if ((read_index & 0xffU) == 0) {
-        throw_if_interrupted();
-      }
-      if (read_contains_N_array.at(read_index) != 0) {
-        continue;
-      }
-      const uint8_t strip_info = sc_atac_assay
-                                     ? detect_sc_atac_adapter_tail_info(
-                                           read_array.at(read_index),
-                                           read_lengths_array.at(read_index))
-                                     : detect_atac_adapter_tail_info(
-                                           read_array.at(read_index),
-                                           read_lengths_array.at(read_index));
-      step.step_atac_adapter_info.at(read_index) = strip_info;
-      eligible_reads++;
-      stripped_bases +=
-          static_cast<uint64_t>(static_cast<unsigned>(strip_info) >> 1U);
-    }
-    const bool step_reached_eof =
-        step.reads_in_step < static_cast<uint32_t>(num_reads_per_step);
-    const bool treat_as_eof =
-        step_reached_eof && (!cp.encoding.paired_end || stream_index == 1);
-    if (update_atac_adapter_strip_sample(atac_adapter_strip_sample,
-                                         eligible_reads, stripped_bases,
-                                         treat_as_eof, 0, 0.0)) {
-      atac_adapter_strip_active = atac_adapter_strip_sample.active;
-      if (atac_adapter_strip_active) {
-        pad_atac_adapter_records(state);
-      }
-      const double avg_stripped_bases_per_read =
-          atac_adapter_strip_sample.eligible_reads == 0
-              ? 0.0
-              : static_cast<double>(atac_adapter_strip_sample.stripped_bases) /
-                    static_cast<double>(
-                        atac_adapter_strip_sample.eligible_reads);
-      SPRING_LOG_DEBUG(
-          std::string("ATAC adapter stripping ") +
-          (atac_adapter_strip_active ? "enabled" : "disabled") +
-          " after sampling " +
-          std::to_string(atac_adapter_strip_sample.eligible_reads) +
-          " reads (avg stripped bases/read=" +
-          std::to_string(avg_stripped_bases_per_read) + ")");
-    }
-    if (atac_adapter_strip_active) {
-      apply_atac_adapter_strips(state, step);
-    } else {
-      step.step_atac_adapter_info.clear();
-      if (!atac_adapter_strip_sample.decided) {
-        atac_adapter_unrecorded_reads.at(static_cast<size_t>(stream_index)) +=
-            step.reads_in_step;
-      }
-    }
-  }
-}
-
 auto note_step_max_length(const prep_state &state, const stream_step_data &step)
     -> void {
   const auto &cp = *state.cp;
@@ -1111,211 +840,6 @@ auto note_step_max_length(const prep_state &state, const stream_step_data &step)
       observed_summary.max_read_length > MAX_READ_LEN) {
     throw preprocess_retry_exception(observed_summary);
   }
-}
-
-auto index_suffix_batch_matches(const prep_state &state, int stream_index,
-                                const stream_step_data &step,
-                                const std::span<std::string> strip_id_span,
-                                const std::vector<std::string> *i1_seqs)
-    -> bool {
-  auto &read_array = *state.read_array;
-  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
-      throw_if_interrupted();
-    }
-    std::string candidate_id = at(strip_id_span, read_index);
-    const std::string &seq1 = (i1_seqs != nullptr) ? i1_seqs->at(read_index)
-                                                   : read_array.at(read_index);
-    const std::string *seq2 =
-        (stream_index == 1) ? &read_array.at(read_index) : nullptr;
-    if (!strip_grouped_sc_rna_index_suffix_from_id(candidate_id, seq1, seq2)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-auto apply_index_suffix_strips(const prep_state &state, int stream_index,
-                               const stream_step_data &step,
-                               const std::span<std::string> strip_id_span,
-                               const std::vector<std::string> *i1_seqs)
-    -> void {
-  auto &cp = *state.cp;
-  auto &read_array = *state.read_array;
-  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
-      throw_if_interrupted();
-    }
-    const std::string &seq1 = (i1_seqs != nullptr) ? i1_seqs->at(read_index)
-                                                   : read_array.at(read_index);
-    const std::string *seq2 =
-        (stream_index == 1) ? &read_array.at(read_index) : nullptr;
-    if (!strip_grouped_sc_rna_index_suffix_from_id(
-            at(strip_id_span, read_index), seq1, seq2)) {
-      throw std::runtime_error(
-          "Grouped sc-RNA index-ID suffix stripping became inconsistent "
-          "across reads.");
-    }
-  }
-  cp.encoding.index_id_suffix_reconstructed = true;
-}
-
-auto strip_index_id_suffix_step(const prep_state &state, int stream_index,
-                                const stream_step_data &step) -> void {
-  const auto &maybe_strip_grouped_index_id_suffix =
-      *state.maybe_strip_grouped_index_id_suffix;
-  const auto &defer_stream0_id_write_for_index_suffix =
-      *state.defer_stream0_id_write_for_index_suffix;
-  auto &grouped_index_id_suffix_strip_active =
-      *state.grouped_index_id_suffix_strip_active;
-  auto &index_id_unstripped_colon_seen = *state.index_id_unstripped_colon_seen;
-  auto &index_id_strip_i1_seqs = *state.index_id_strip_i1_seqs;
-  auto &deferred_stream0_id_reads_in_step =
-      *state.deferred_stream0_id_reads_in_step;
-  auto &read_array = *state.read_array;
-  auto &id_array_1 = *state.id_array_1;
-  if (!maybe_strip_grouped_index_id_suffix || step.reads_in_step == 0) {
-    return;
-  }
-  if (stream_index == 0 && defer_stream0_id_write_for_index_suffix) {
-    index_id_strip_i1_seqs.clear();
-    index_id_strip_i1_seqs.reserve(step.reads_in_step);
-    for (uint32_t read_index = 0; read_index < step.reads_in_step;
-         ++read_index) {
-      if ((read_index & 0xffU) == 0) {
-        throw_if_interrupted();
-      }
-      index_id_strip_i1_seqs.push_back(read_array.at(read_index));
-    }
-    deferred_stream0_id_reads_in_step = step.reads_in_step;
-    return;
-  }
-  if (stream_index != 0 &&
-      (stream_index != 1 || !defer_stream0_id_write_for_index_suffix)) {
-    return;
-  }
-  const std::span<std::string> strip_id_span =
-      (stream_index == 1)
-          ? std::span<std::string>(id_array_1)
-          : std::span<std::string>(step.id_array, step.reads_in_step);
-  const std::vector<std::string> *i1_seqs =
-      (stream_index == 1) ? &index_id_strip_i1_seqs : nullptr;
-  if (stream_index == 1 &&
-      deferred_stream0_id_reads_in_step != step.reads_in_step) {
-    throw std::runtime_error(
-        "Grouped sc-RNA index-ID suffix stripping requires equal I1/I2 read "
-        "counts in each step.");
-  }
-  // A step whose IDs do not all end in the index barcode is left unstripped.
-  // Decompression appends the index read to every stored ID that ends in ':',
-  // so an unstripped ID with that ending would come back altered; refuse that
-  // case instead of writing an archive that cannot be restored.
-  const bool batch_matches = index_suffix_batch_matches(
-      state, stream_index, step, strip_id_span, i1_seqs);
-  if (batch_matches) {
-    if (!grouped_index_id_suffix_strip_active) {
-      if (index_id_unstripped_colon_seen) {
-        throw std::runtime_error(
-            "Grouped sc-RNA index-ID suffix stripping cannot be used: an "
-            "earlier read ID ends in ':' without an index barcode.");
-      }
-      grouped_index_id_suffix_strip_active = true;
-      SPRING_LOG_DEBUG(
-          "Grouped sc-RNA index-ID suffix stripping enabled (reconstruct "
-          "trailing I1/I2 token from index reads)");
-    }
-    apply_index_suffix_strips(state, stream_index, step, strip_id_span,
-                              i1_seqs);
-    return;
-  }
-  bool has_colon_ending_id = false;
-  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
-      throw_if_interrupted();
-    }
-    const std::string &id = at(strip_id_span, read_index);
-    if (!id.empty() && id.back() == ':') {
-      has_colon_ending_id = true;
-      break;
-    }
-  }
-  if (has_colon_ending_id) {
-    if (grouped_index_id_suffix_strip_active) {
-      throw std::runtime_error(
-          "Grouped sc-RNA index-ID suffix stripping became inconsistent "
-          "across reads: a read ID ends in ':' without an index barcode.");
-    }
-    index_id_unstripped_colon_seen = true;
-  }
-}
-
-auto strip_cb_prefix_step(const prep_state &state, int stream_index,
-                          const stream_step_data &step) -> void {
-  auto &cp = *state.cp;
-  const auto &apply_cb_strip = *state.apply_cb_strip;
-  auto &cb_seq_bytes = *state.cb_seq_bytes;
-  auto &cb_qual_bytes = *state.cb_qual_bytes;
-  auto &read_array = *state.read_array;
-  auto &quality_array = *state.quality_array;
-  auto &read_lengths_array = *state.read_lengths_array;
-  if (!apply_cb_strip || stream_index != 0 || step.reads_in_step == 0) {
-    return;
-  }
-  std::string cb_seq_buffer;
-  std::string cb_qual_buffer;
-  cb_seq_buffer.reserve(static_cast<size_t>(step.reads_in_step) *
-                        static_cast<size_t>(cp.encoding.cb_len));
-  if (cp.encoding.preserve_quality) {
-    cb_qual_buffer.reserve(static_cast<size_t>(step.reads_in_step) *
-                           static_cast<size_t>(cp.encoding.cb_len));
-  }
-  for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
-      throw_if_interrupted();
-    }
-    const std::string &read_seq = read_array.at(read_index);
-    if (read_seq.size() <= cp.encoding.cb_len) {
-      throw std::runtime_error(
-          "CB prefix stripping requires all R1 reads to be longer than " +
-          std::to_string(cp.encoding.cb_len) +
-          " bases long; lower --cb-len or choose a different -y assay.");
-    }
-    const uint32_t strip_len = cp.encoding.cb_len;
-    cb_seq_buffer.append(read_seq.substr(0, strip_len));
-    if (cp.encoding.preserve_quality) {
-      const std::string &qual = quality_array.at(read_index);
-      if (qual.size() < strip_len) {
-        throw std::runtime_error(
-            "CB prefix stripping requires quality length to match sequence "
-            "length.");
-      }
-      if (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag) {
-        for (uint32_t i = 0; i < strip_len; ++i) {
-          cb_qual_buffer.push_back(state.quality_binning_table->at(
-              static_cast<unsigned char>(qual.at(i))));
-        }
-      } else {
-        cb_qual_buffer.append(qual, 0, strip_len);
-      }
-      quality_array.at(read_index) = qual.substr(strip_len);
-    }
-    read_array.at(read_index) = read_seq.substr(strip_len);
-    read_lengths_array.at(read_index) =
-        static_cast<uint32_t>(read_array.at(read_index).size());
-  }
-  if (!state.disk_artifact_dir->empty()) {
-    const std::filesystem::path side_stream_root =
-        *state.disk_artifact_dir / "side_streams";
-    append_preprocess_file(side_stream_root / "cb_seq.raw", cb_seq_buffer);
-    append_preprocess_file(side_stream_root / "cb_qual.raw", cb_qual_buffer);
-  } else {
-    cb_seq_bytes.append(cb_seq_buffer);
-    if (cp.encoding.preserve_quality) {
-      cb_qual_bytes.append(cb_qual_buffer);
-    }
-  }
-  cp.encoding.cb_prefix_stripped = true;
-  cp.encoding.cb_prefix_len = cp.encoding.cb_len;
 }
 
 auto log_stream_step(int stream_index, const stream_step_data &step,
@@ -1358,70 +882,12 @@ auto update_ingest_progress(const prep_state &state) -> void {
   }
 }
 
-auto record_poly_tail_side(const prep_state &state,
-                           const stream_step_data &step,
-                           short_read_thread_buffers &thread_buffer,
-                           uint32_t read_index) -> void {
-  const auto &apply_poly_at = *state.apply_poly_at;
-  auto &read_contains_N_array = *state.read_contains_N_array;
-  if (!apply_poly_at) {
-    return;
-  }
-  uint16_t info = 0;
-  if (read_contains_N_array.at(read_index) == 0 &&
-      !step.step_tail_info.empty()) {
-    info = step.step_tail_info.at(read_index);
-  }
-  append_uint16(thread_buffer.tail_info_bytes, info);
-}
-
-auto record_atac_adapter_side(const prep_state &state,
-                              const stream_step_data &step,
-                              short_read_thread_buffers &thread_buffer,
-                              uint32_t read_index) -> void {
-  const auto &atac_adapter_strip_active = *state.atac_adapter_strip_active;
-  auto &quality_array = *state.quality_array;
-  auto &read_contains_N_array = *state.read_contains_N_array;
-  if (!atac_adapter_strip_active) {
-    return;
-  }
-  uint8_t info = 0;
-  if (read_contains_N_array.at(read_index) == 0 &&
-      !step.step_atac_adapter_info.empty()) {
-    info = step.step_atac_adapter_info.at(read_index);
-    const uint32_t strip_len = static_cast<unsigned>(info) >> 1U;
-    if (strip_len > 0) {
-      thread_buffer.atac_adapter_bytes.push_back(static_cast<char>(info));
-      if (!quality_array.empty()) {
-        std::string &qual = quality_array.at(read_index);
-        if (strip_len > qual.size()) {
-          throw std::runtime_error(
-              "ATAC adapter stripping exceeded available quality length");
-        }
-        const auto strip_begin =
-            qual.end() - static_cast<std::ptrdiff_t>(strip_len);
-        thread_buffer.atac_adapter_bytes.append(strip_begin, qual.end());
-        qual.erase(strip_begin, qual.end());
-      } else {
-        for (uint32_t index = 0; index < strip_len; ++index) {
-          thread_buffer.atac_adapter_bytes.push_back('I');
-        }
-      }
-    } else {
-      thread_buffer.atac_adapter_bytes.push_back('\0');
-    }
-  } else {
-    thread_buffer.atac_adapter_bytes.push_back('\0');
-  }
-}
-
 struct encode_worker_env {
   int stream_index = 0;
   uint32_t reads_in_step = 0;
   uint32_t num_blocks_done = 0;
   std::string *id_array = nullptr;
   FastaLineSegments *fasta_line_segments = nullptr;
-  const std::vector<rna_long_tail> *long_tail_info = nullptr;
   std::unordered_map<std::string, std::string> *thread_members_data = nullptr;
   std::size_t worker_count = 0;
   uint8_t *paired_matches = nullptr;
@@ -1483,12 +949,7 @@ auto archive_ordered_blocks(
     bool include_quality = true) -> void {
   const auto &cp = *state.cp;
   const auto &paths = *state.paths;
-  const auto &defer_stream0_id_write_for_index_suffix =
-      *state.defer_stream0_id_write_for_index_suffix;
-  const auto &deferred_stream0_id_reads_in_step =
-      *state.deferred_stream0_id_reads_in_step;
   const auto &num_reads_per_block = *state.num_reads_per_block;
-  auto &id_array_1 = *state.id_array_1;
   auto &quality_array = *state.quality_array;
   auto &read_lengths_array = *state.read_lengths_array;
   const int stream_index = env.stream_index;
@@ -1500,55 +961,25 @@ auto archive_ordered_blocks(
     archive_fasta_layout_block(state, env, thread_members, slice);
   }
   if (include_id && cp.encoding.preserve_id) {
-    if (stream_index != 0 || !defer_stream0_id_write_for_index_suffix) {
-      add_archive_member(
-          thread_members,
-          std::filesystem::path(
-              block_file_path(paths.id_output_paths.at(stream_index),
-                              num_blocks_done +
-                                  static_cast<uint32_t>(thread_id)))
-              .filename()
-              .string(),
-          compress_id_block_bytes(
-              thread_block_data(
-                  std::span<std::string>(id_array, env.reads_in_step),
-                  thread_id, num_reads_per_block),
-              thread_read_count));
-    }
-    if (stream_index == 1 && defer_stream0_id_write_for_index_suffix) {
-      const uint32_t deferred_thread_read_count = reads_for_thread_step(
-          deferred_stream0_id_reads_in_step, num_reads_per_block, thread_id);
-      if (deferred_thread_read_count > 0) {
-        add_archive_member(
-            thread_members,
-            std::filesystem::path(
-                block_file_path(paths.id_output_paths.at(0),
-                                num_blocks_done +
-                                    static_cast<uint32_t>(thread_id)))
-                .filename()
-                .string(),
-            compress_id_block_bytes(
-                thread_block_data(std::span<std::string>(id_array_1), thread_id,
-                                  num_reads_per_block),
-                deferred_thread_read_count));
-      }
-    }
+    add_archive_member(
+        thread_members,
+        std::filesystem::path(
+            block_file_path(paths.id_output_paths.at(stream_index),
+                            num_blocks_done +
+                                static_cast<uint32_t>(thread_id)))
+            .filename()
+            .string(),
+        compress_id_block_bytes(
+            thread_block_data(std::span<std::string>(id_array, env.reads_in_step),
+                              thread_id, num_reads_per_block),
+            thread_read_count));
   }
   if (include_quality && cp.encoding.preserve_quality) {
     std::string *quality_block = thread_block_data(
         std::span<std::string>(quality_array), thread_id, num_reads_per_block);
-    std::vector<uint32_t> quality_lengths;
     const uint32_t *lengths =
         thread_block_data(std::span<uint32_t>(read_lengths_array), thread_id,
                           num_reads_per_block);
-    if (*state.apply_poly_at) {
-      quality_lengths.resize(thread_read_count);
-      for (uint32_t i = 0; i < thread_read_count; ++i) {
-        quality_lengths.at(i) = static_cast<uint32_t>(
-            spring::at(std::span(quality_block, thread_read_count), i).size());
-      }
-      lengths = quality_lengths.data();
-    }
     add_archive_member(
         thread_members,
         std::filesystem::path(
@@ -1576,46 +1007,6 @@ auto archive_long_blocks(
   const uint64_t thread_id = slice.thread_id;
   const uint32_t block_num = slice.block_num;
   const uint32_t thread_read_count = slice.thread_read_count;
-  const auto &tail_info = *env.long_tail_info;
-  const size_t first_read =
-      static_cast<size_t>(thread_id) * num_reads_per_block;
-  const bool block_has_tails =
-      !tail_info.empty() &&
-      std::any_of(tail_info.begin() + static_cast<std::ptrdiff_t>(first_read),
-                  tail_info.begin() + static_cast<std::ptrdiff_t>(
-                                          first_read + thread_read_count),
-                  [](const rna_long_tail &tail) { return tail.length != 0; });
-  if (block_has_tails) {
-    std::vector<char> tail_bytes;
-    for (size_t i = first_read; i < first_read + thread_read_count; ++i) {
-      if (((i - first_read) & 0xffU) == 0) {
-        throw_if_interrupted();
-      }
-      const auto &tail = tail_info.at(i);
-      for (unsigned shift = 0; shift < 32; shift += 8) {
-        tail_bytes.push_back(static_cast<char>((tail.length >> shift) & 0xffU));
-      }
-      if (tail.length == 0) {
-        continue;
-      }
-      tail_bytes.push_back(tail.base);
-      if (cp.encoding.preserve_quality) {
-        std::string &quality = quality_array.at(i);
-        if (tail.length > quality.size()) {
-          throw std::runtime_error(
-              "RNA tail stripping exceeded available quality length");
-        }
-        const auto tail_begin =
-            quality.end() - static_cast<std::ptrdiff_t>(tail.length);
-        tail_bytes.insert(tail_bytes.end(), tail_begin, quality.end());
-        quality.erase(tail_begin, quality.end());
-      }
-    }
-    add_archive_member(thread_members,
-                       "rna_tail_" + std::to_string(stream_index + 1) + "." +
-                           std::to_string(block_num) + ".bsc",
-                       bsc_compress_bytes(tail_bytes));
-  }
   add_archive_member(
       thread_members,
       std::filesystem::path(
@@ -1676,8 +1067,6 @@ auto encode_preprocess_worker(const prep_state &state,
                               const encode_worker_env &env, uint64_t thread_id,
                               bool defer_quality = false) -> void {
   const auto &cp = *state.cp;
-  const auto &grouped_index_id_suffix_strip_active =
-      *state.grouped_index_id_suffix_strip_active;
   const auto &num_reads_per_block = *state.num_reads_per_block;
   const auto &paired_id_code = *state.paired_id_code;
   const auto &paired_id_match = *state.paired_id_match;
@@ -1730,8 +1119,7 @@ auto encode_preprocess_worker(const prep_state &state,
     }
     if (stream_index == 1 &&
         at(std::span<uint8_t>(paired_id_match_array_data, paired_match_count),
-           static_cast<std::size_t>(thread_id)) != 0 &&
-        !grouped_index_id_suffix_strip_active) {
+           static_cast<std::size_t>(thread_id)) != 0) {
       at(std::span<uint8_t>(paired_id_match_array_data, paired_match_count),
          static_cast<std::size_t>(thread_id)) =
           check_id_pattern(id_array_1.at(read_index), id_array_2.at(read_index),
@@ -1810,7 +1198,6 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
       .num_blocks_done = num_blocks_done,
       .id_array = id_array,
       .fasta_line_segments = &fasta_line_segments,
-      .long_tail_info = &step.long_tail_info,
       .thread_members_data = thread_archive_members_data,
       .worker_count = worker_count,
       .paired_matches = paired_id_match_array_data,
@@ -1916,36 +1303,19 @@ void append_short_read_side_streams(
     }
   }
 
-  const bool defer_id = *state.defer_stream0_id_write_for_index_suffix;
-  if (stream_index == 1 && defer_id) {
-    for (uint32_t read_index = 0; read_index < reads_in_step; ++read_index) {
-      id_chunk.append(state.id_array_1->at(read_index));
-      id_chunk.push_back('\n');
-    }
-    if (disk_artifacts) {
-      append_preprocess_file(
-          *state.disk_artifact_dir / "side_streams" / "id_1.raw", id_chunk);
-    } else {
-      output_artifact.post_encode_side_streams.raw_id_streams.at(0).append(
-          id_chunk);
-    }
-    id_chunk.clear();
+  for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
+    id_chunk.append(
+        at(std::span<std::string>(id_array, reads_in_step), read_index));
+    id_chunk.push_back('\n');
   }
-  if (stream_index != 0 || !defer_id) {
-    for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
-      id_chunk.append(
-          at(std::span<std::string>(id_array, reads_in_step), read_index));
-      id_chunk.push_back('\n');
-    }
-    if (disk_artifacts) {
-      append_preprocess_file(
-          *state.disk_artifact_dir / "side_streams" /
-              ("id_" + std::to_string(stream_index + 1) + ".raw"),
-          id_chunk);
-    } else {
-      output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
-          .append(id_chunk);
-    }
+  if (disk_artifacts) {
+    append_preprocess_file(
+        *state.disk_artifact_dir / "side_streams" /
+            ("id_" + std::to_string(stream_index + 1) + ".raw"),
+        id_chunk);
+  } else {
+    output_artifact.post_encode_side_streams.raw_id_streams.at(stream_index)
+        .append(id_chunk);
   }
 }
 
@@ -1956,8 +1326,6 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   auto &output_artifact = *state.output_artifact;
   auto &n_read_streams = *state.n_read_streams;
   auto &n_read_orders = *state.n_read_orders;
-  const auto &apply_poly_at = *state.apply_poly_at;
-  const auto &atac_adapter_strip_active = *state.atac_adapter_strip_active;
   auto &num_reads = *state.num_reads;
   auto &num_reads_clean = *state.num_reads_clean;
   auto &num_reads_per_block = *state.num_reads_per_block;
@@ -1978,13 +1346,11 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
     short_read_buffers.resize(active_blocks);
   }
   const auto short_buffer_count = short_read_buffers.size();
-  // Clear thread buffers for the next step (including tail bytes).
+  // Clear thread buffers for the next step.
   for (short_read_thread_buffers &thread_buffer : short_read_buffers) {
     thread_buffer.clean_read_bytes.clear();
     thread_buffer.n_read_bytes.clear();
     thread_buffer.n_read_positions.clear();
-    thread_buffer.tail_info_bytes.clear();
-    thread_buffer.atac_adapter_bytes.clear();
     thread_buffer.clean_read_count = 0;
   }
 
@@ -2023,8 +1389,6 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
               append_encoded_dna_n_bits(thread_buffer.n_read_bytes,
                                         read_array.at(read_index));
             }
-            record_poly_tail_side(state, step, thread_buffer, read_index);
-            record_atac_adapter_side(state, step, thread_buffer, read_index);
           }
         } catch (const std::exception &ex) {
           at(std::span<std::string>(short_pack_errors_data, worker_count),
@@ -2041,13 +1405,9 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   if (disk_artifacts) {
     std::string clean_read_bytes;
     std::string n_read_bytes;
-    std::string tail_bytes;
-    std::string atac_adapter_bytes;
     std::vector<uint32_t> n_read_positions;
     const uint32_t clean_read_count = flush_short_read_thread_buffers(
-        short_read_buffers, clean_read_bytes, n_read_bytes, n_read_positions,
-        apply_poly_at ? &tail_bytes : nullptr,
-        atac_adapter_strip_active ? &atac_adapter_bytes : nullptr);
+        short_read_buffers, clean_read_bytes, n_read_bytes, n_read_positions);
     append_preprocess_file(
         output_artifact.reorder_inputs.clean_read_files.at(stream_index),
         clean_read_bytes);
@@ -2059,28 +1419,12 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
         *state.disk_artifact_dir /
             ("n_order_" + std::to_string(stream_index + 1) + ".bin"),
         n_read_positions);
-    append_preprocess_file(
-        *state.disk_artifact_dir / "side_streams" /
-            ("tail_" + std::to_string(stream_index + 1) + ".rawbin"),
-        tail_bytes);
-    append_preprocess_file(
-        *state.disk_artifact_dir / "side_streams" /
-            ("atac_adapter_" + std::to_string(stream_index + 1) + ".raw"),
-        atac_adapter_bytes);
     num_reads_clean.at(stream_index) += clean_read_count;
   } else {
     num_reads_clean.at(stream_index) += flush_short_read_thread_buffers(
         short_read_buffers,
         output_artifact.reorder_inputs.clean_read_streams.at(stream_index),
-        n_read_streams.at(stream_index), n_read_orders.at(stream_index),
-        apply_poly_at
-            ? &output_artifact.post_encode_side_streams.raw_tail_streams.at(
-                  stream_index)
-            : nullptr,
-        atac_adapter_strip_active
-            ? &output_artifact.post_encode_side_streams
-                   .compressed_atac_adapter_streams.at(stream_index)
-            : nullptr);
+        n_read_streams.at(stream_index), n_read_orders.at(stream_index));
   }
   if (!cp.encoding.preserve_order) {
     append_short_read_side_streams(
@@ -2134,20 +1478,6 @@ auto ingest_prepared_input(const prep_state &base_state,
   auto &num_reads = *base_state.num_reads;
   const auto &num_reads_per_step = *base_state.num_reads_per_step;
   const bool paired_end = cp.encoding.paired_end;
-  cp.encoding.rna_fixed_read_lengths = {};
-  cp.encoding.rna_segment_words.clear();
-  cp.encoding.rna_extensions_used = false;
-  std::optional<RnaSegmentSampler> rna_sampler;
-  if (!cp.encoding.long_flag &&
-      (cp.read_info.assay == "rna" || cp.read_info.assay == "sc-rna")) {
-    constexpr uint64_t kSamplerHeadroom = 160ULL * 1024 * 1024;
-    if (memory_budget_available_bytes() >= kSamplerHeadroom) {
-      rna_sampler.emplace();
-    } else {
-      SPRING_LOG_INFO(
-          "Skipping RNA segment sampling: insufficient memory headroom.");
-    }
-  }
   uint32_t num_blocks_done = 0;
 
   // Parsing only touches the item's own buffers, the input streams and the
@@ -2163,7 +1493,6 @@ auto ingest_prepared_input(const prep_state &base_state,
   uint64_t pass = 0;
   int stream_index = 0;
   bool warned_serial_loading = false;
-  std::array<uint32_t, 2> original_read_lengths{};
   stream_step_data step = load_item(pass, stream_index);
   std::array<bool, 2> done = {true, true};
   while (true) {
@@ -2176,38 +1505,14 @@ auto ingest_prepared_input(const prep_state &base_state,
     if (stream_index == 1 && state.id_array_1->size() < step.reads_in_step) {
       state.id_array_1->resize(step.reads_in_step);
     }
-    if (*state.apply_poly_at && !cp.encoding.long_flag &&
-        step.reads_in_step != 0) {
-      auto &length = original_read_lengths.at(stream_index);
-      if (num_reads.at(stream_index) == 0) {
-        length = state.read_lengths_array->at(0);
-      }
-      for (uint32_t i = 0; i < step.reads_in_step && length != 0; ++i) {
-        if (state.read_lengths_array->at(i) != length) {
-          length = 0;
-        }
-      }
-    }
     if (cp.encoding.long_flag) {
       note_step_max_length(state, step);
       max_readlen = std::max(max_readlen,
                              max_read_length_in_step(*state.read_lengths_array,
                                                      step.reads_in_step));
     }
-    strip_poly_at_step(state, stream_index, step);
-    strip_atac_adapter_step(state, stream_index, step);
     if (!cp.encoding.long_flag) {
       note_step_max_length(state, step);
-    }
-    strip_index_id_suffix_step(state, stream_index, step);
-    strip_cb_prefix_step(state, stream_index, step);
-    if (rna_sampler.has_value()) {
-      for (uint32_t i = 0; i < step.reads_in_step; ++i) {
-        if ((i & kInterruptionCheckMask) == 0) {
-          throw_if_interrupted();
-        }
-        rna_sampler->observe(state.read_array->at(i));
-      }
     }
     log_stream_step(stream_index, step, num_blocks_done);
     const uint32_t reads_in_step = step.reads_in_step;
@@ -2260,113 +1565,6 @@ auto ingest_prepared_input(const prep_state &base_state,
     pass = next_pass;
     stream_index = next_stream;
   }
-  if (*base_state.apply_poly_at && !cp.encoding.long_flag &&
-      original_read_lengths.at(0) != 0 &&
-      original_read_lengths.at(0) <= MAX_READ_LEN &&
-      (!paired_end || (original_read_lengths.at(1) != 0 &&
-                       original_read_lengths.at(1) <= MAX_READ_LEN))) {
-    cp.encoding.rna_fixed_read_lengths = {
-        static_cast<uint16_t>(original_read_lengths.at(0)),
-        static_cast<uint16_t>(original_read_lengths.at(1))};
-  }
-  if (rna_sampler.has_value()) {
-    cp.encoding.rna_segment_words = rna_sampler->finish();
-    SPRING_LOG_DEBUG("RNA segment sample selected " +
-                     std::to_string(cp.encoding.rna_segment_words.size()) +
-                     " entries.");
-  }
-}
-
-auto compress_finished_atac_streams(const compression_params &cp,
-                                    preprocess_artifact &output_artifact)
-    -> void {
-  for (int stream_index = 0; stream_index < 2; ++stream_index) {
-    if (stream_index == 1 && !cp.encoding.paired_end) {
-      continue;
-    }
-    if (!cp.encoding.atac_adapter_stripped) {
-      output_artifact.post_encode_side_streams.compressed_atac_adapter_streams
-          .at(stream_index)
-          .clear();
-      continue;
-    }
-    if (!output_artifact.side_stream_artifact_root.empty()) {
-      const std::string suffix = std::to_string(stream_index + 1);
-      const std::filesystem::path raw_path =
-          output_artifact.side_stream_artifact_root /
-          ("atac_adapter_" + suffix + ".raw");
-      const std::string adapter_bytes = read_preprocess_file(raw_path);
-      std::string compressed_bytes;
-      if (!adapter_bytes.empty()) {
-        const std::vector<char> compressed = bsc_compress_bytes(
-            std::vector<char>(adapter_bytes.begin(), adapter_bytes.end()));
-        compressed_bytes.assign(compressed.begin(), compressed.end());
-      }
-      write_preprocess_file(output_artifact.side_stream_artifact_root /
-                                ("atac_adapter_" + suffix + ".bsc"),
-                            compressed_bytes);
-      std::error_code remove_ec;
-      std::filesystem::remove(raw_path, remove_ec);
-      if (remove_ec) {
-        throw std::runtime_error(
-            "Failed to remove raw ATAC adapter artifact '" + raw_path.string() +
-            "': " + remove_ec.message());
-      }
-      continue;
-    }
-    std::string &adapter_bytes =
-        output_artifact.post_encode_side_streams.compressed_atac_adapter_streams
-            .at(stream_index);
-    if (!adapter_bytes.empty()) {
-      const std::vector<char> compressed_adapter_bytes = bsc_compress_bytes(
-          std::vector<char>(adapter_bytes.begin(), adapter_bytes.end()));
-      adapter_bytes.assign(compressed_adapter_bytes.begin(),
-                           compressed_adapter_bytes.end());
-    }
-  }
-}
-
-auto archive_preserve_order_atac(const compression_params &cp,
-                                 preprocess_artifact &output_artifact) -> void {
-  for (int stream_index = 0; stream_index < 2; ++stream_index) {
-    if (stream_index == 1 && !cp.encoding.paired_end) {
-      continue;
-    }
-    const std::string adapter_path =
-        "atac_adapter_" + std::to_string(stream_index + 1) + ".bin";
-    if (!output_artifact.archive_members_disk_dir.empty()) {
-      const std::filesystem::path compressed_path =
-          output_artifact.side_stream_artifact_root /
-          ("atac_adapter_" + std::to_string(stream_index + 1) + ".bsc");
-      std::error_code size_ec;
-      const uintmax_t compressed_size =
-          std::filesystem::file_size(compressed_path, size_ec);
-      if (size_ec) {
-        throw std::runtime_error("Failed to inspect ATAC adapter artifact '" +
-                                 compressed_path.string() +
-                                 "': " + size_ec.message());
-      }
-      if (compressed_size == 0) {
-        write_archive_member_file(output_artifact.archive_members_disk_dir,
-                                  adapter_path, {});
-      } else {
-        copy_preprocess_file_to_archive_member(
-            compressed_path, adapter_path + ".bsc",
-            output_artifact.archive_members_disk_dir);
-      }
-      continue;
-    }
-    const std::string &adapter_bytes =
-        output_artifact.post_encode_side_streams.compressed_atac_adapter_streams
-            .at(stream_index);
-    if (adapter_bytes.empty()) {
-      output_artifact.archive_members.insert_or_assign(adapter_path,
-                                                       std::string());
-      continue;
-    }
-    output_artifact.archive_members.insert_or_assign(adapter_path + ".bsc",
-                                                     adapter_bytes);
-  }
 }
 
 // Stores, for each stream that departs from its default text form, what is
@@ -2395,126 +1593,6 @@ auto archive_text_format(compression_params &cp,
   }
 }
 
-void finish_archive_side_streams(const prep_state &state) {
-  const auto &cp = *state.cp;
-  auto &output_artifact = *state.output_artifact;
-  auto &cb_seq_bytes = *state.cb_seq_bytes;
-  auto &cb_qual_bytes = *state.cb_qual_bytes;
-  auto &atac_adapter_strip_sample = *state.atac_adapter_strip_sample;
-  const bool apply_cb_strip = *state.apply_cb_strip;
-  const bool maybe_apply_atac_adapter_strip =
-      *state.maybe_apply_atac_adapter_strip;
-
-  if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
-      cp.encoding.preserve_order) {
-    const std::string cb_sequence =
-        state.disk_artifact_dir->empty()
-            ? cb_seq_bytes
-            : read_preprocess_file(output_artifact.side_stream_artifact_root /
-                                   "cb_seq.raw");
-    const std::vector<char> compressed_cb_seq = bsc_compress_bytes(
-        std::vector<char>(cb_sequence.begin(), cb_sequence.end()));
-    add_archive_member(output_artifact.archive_members, "cb_prefix.dna.bsc",
-                       compressed_cb_seq);
-    if (cp.encoding.preserve_quality) {
-      const std::string cb_quality =
-          state.disk_artifact_dir->empty()
-              ? cb_qual_bytes
-              : read_preprocess_file(output_artifact.side_stream_artifact_root /
-                                     "cb_qual.raw");
-      const std::vector<char> compressed_cb_qual = bsc_compress_bytes(
-          std::vector<char>(cb_quality.begin(), cb_quality.end()));
-      add_archive_member(output_artifact.archive_members, "cb_prefix.qual.bsc",
-                         compressed_cb_qual);
-    }
-  }
-  if (apply_cb_strip && cp.encoding.cb_prefix_stripped &&
-      !cp.encoding.preserve_order && state.disk_artifact_dir->empty()) {
-    output_artifact.post_encode_side_streams.raw_cb_seq =
-        std::move(cb_seq_bytes);
-    output_artifact.post_encode_side_streams.raw_cb_qual =
-        std::move(cb_qual_bytes);
-  }
-  if (maybe_apply_atac_adapter_strip &&
-      update_atac_adapter_strip_sample(atac_adapter_strip_sample, 0, 0, true, 0,
-                                       0.0)) {
-    const double avg_stripped_bases_per_read =
-        atac_adapter_strip_sample.eligible_reads == 0
-            ? 0.0
-            : static_cast<double>(atac_adapter_strip_sample.stripped_bases) /
-                  static_cast<double>(atac_adapter_strip_sample.eligible_reads);
-    SPRING_LOG_DEBUG(
-        std::string("ATAC adapter stripping ") +
-        (atac_adapter_strip_sample.active ? "would enable" : "disabled") +
-        " at end of input after sampling " +
-        std::to_string(atac_adapter_strip_sample.eligible_reads) +
-        " reads (avg stripped bases/read=" +
-        std::to_string(avg_stripped_bases_per_read) + ")");
-  }
-  if (maybe_apply_atac_adapter_strip) {
-    compress_finished_atac_streams(cp, output_artifact);
-  }
-  if (!cp.encoding.long_flag && cp.encoding.preserve_order &&
-      cp.encoding.poly_at_stripped) {
-    for (int stream_index = 0; stream_index < 2; ++stream_index) {
-      if (stream_index == 1 && !cp.encoding.paired_end) {
-        continue;
-      }
-      const auto count = state.num_reads->at(stream_index);
-      if (count > std::numeric_limits<uint32_t>::max()) {
-        throw std::runtime_error("RNA tail read count exceeds uint32 range");
-      }
-      const auto original_length =
-          cp.encoding.rna_fixed_read_lengths.at(stream_index);
-      const std::string name =
-          std::string(original_length != 0 ? "tail_inferred_"
-                                           : "tail_sparse_") +
-          std::to_string(stream_index + 1) + ".bin.bsc";
-      if (!output_artifact.archive_members_disk_dir.empty()) {
-        const auto input_path =
-            output_artifact.side_stream_artifact_root /
-            ("tail_" + std::to_string(stream_index + 1) + ".rawbin");
-        if (original_length != 0) {
-          const auto inferred = encode_inferred_rna_tails_file(
-              input_path, static_cast<uint32_t>(count), original_length);
-          const auto compressed = bsc_compress_bytes(
-              std::vector<char>(inferred.begin(), inferred.end()));
-          write_archive_member_file(
-              output_artifact.archive_members_disk_dir, name,
-              std::string(compressed.begin(), compressed.end()));
-          continue;
-        }
-        const auto sparse_path =
-            output_artifact.side_stream_artifact_root /
-            ("tail_sparse_" + std::to_string(stream_index + 1) + ".raw");
-        encode_sparse_rna_tails_file(input_path, static_cast<uint32_t>(count),
-                                     sparse_path, {});
-        const std::string sparse = read_preprocess_file(sparse_path);
-        const auto compressed =
-            bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end()));
-        write_archive_member_file(
-            output_artifact.archive_members_disk_dir, name,
-            std::string(compressed.begin(), compressed.end()));
-        continue;
-      }
-      const auto &raw =
-          output_artifact.post_encode_side_streams.raw_tail_streams.at(
-              static_cast<size_t>(stream_index));
-      const auto sparse =
-          original_length != 0
-              ? encode_inferred_rna_tails(raw, static_cast<uint32_t>(count), {},
-                                          original_length)
-              : encode_sparse_rna_tails(raw, static_cast<uint32_t>(count), {});
-      add_archive_member(
-          output_artifact.archive_members, name,
-          bsc_compress_bytes(std::vector<char>(sparse.begin(), sparse.end())));
-    }
-  }
-  if (cp.encoding.preserve_order && cp.encoding.atac_adapter_stripped) {
-    archive_preserve_order_atac(cp, output_artifact);
-  }
-}
-
 auto finish_prepared_input(const prep_state &state) -> void {
   auto &cp = *state.cp;
   const auto &paths = *state.paths;
@@ -2535,7 +1613,6 @@ auto finish_prepared_input(const prep_state &state) -> void {
   const auto &paired_id_match = *state.paired_id_match;
   auto &quality_header_has_id_by_stream =
       *state.quality_header_has_id_by_stream;
-  finish_archive_side_streams(state);
   close_preprocess_streams(input_files, input_streams, gzip_streams, cp,
                            input_gzip_enabled);
   if (num_reads.at(0) == 0) {
@@ -2643,23 +1720,7 @@ auto finish_prepared_input(const prep_state &state) -> void {
           output_artifact.side_stream_artifact_root / ("id_" + suffix + ".raw"),
           output_artifact.post_encode_side_streams.raw_id_streams.at(
               stream_index));
-      append_preprocess_file(
-          output_artifact.side_stream_artifact_root /
-              ("tail_" + suffix + ".rawbin"),
-          output_artifact.post_encode_side_streams.raw_tail_streams.at(
-              stream_index));
-      append_preprocess_file(
-          output_artifact.side_stream_artifact_root /
-              ("atac_adapter_" + suffix + ".bsc"),
-          output_artifact.post_encode_side_streams
-              .compressed_atac_adapter_streams.at(stream_index));
     }
-    append_preprocess_file(output_artifact.side_stream_artifact_root /
-                               "cb_seq.raw",
-                           output_artifact.post_encode_side_streams.raw_cb_seq);
-    append_preprocess_file(
-        output_artifact.side_stream_artifact_root / "cb_qual.raw",
-        output_artifact.post_encode_side_streams.raw_cb_qual);
     for (const auto &[archive_path, contents] :
          output_artifact.archive_members) {
       write_archive_member_file(*state.disk_artifact_dir / "archive_members",
@@ -2739,37 +1800,6 @@ void initialize_disk_preprocess_artifacts(
             "Failed to create preprocessing side-stream artifact '" +
             path.string() + "'.");
       }
-    }
-    for (const std::string_view kind : {"tail", "atac_adapter"}) {
-      const auto path =
-          output_artifact.side_stream_artifact_root /
-          (std::string(kind) + "_" + std::to_string(stream_index + 1) +
-           (kind == "tail" ? ".rawbin" : ".bsc"));
-      const std::ofstream file(path, spring::binary_open_mode());
-      if (!file.is_open()) {
-        throw std::runtime_error(
-            "Failed to create preprocessing side-stream artifact '" +
-            path.string() + "'.");
-      }
-    }
-    const auto raw_adapter_path =
-        output_artifact.side_stream_artifact_root /
-        ("atac_adapter_" + std::to_string(stream_index + 1) + ".raw");
-    const std::ofstream raw_adapter_file(raw_adapter_path,
-                                         spring::binary_open_mode());
-    if (!raw_adapter_file.is_open()) {
-      throw std::runtime_error(
-          "Failed to create preprocessing side-stream artifact '" +
-          raw_adapter_path.string() + "'.");
-    }
-  }
-  for (const std::string_view name : {"cb_seq.raw", "cb_qual.raw"}) {
-    const auto path = output_artifact.side_stream_artifact_root / name;
-    const std::ofstream file(path, spring::binary_open_mode());
-    if (!file.is_open()) {
-      throw std::runtime_error(
-          "Failed to create preprocessing side-stream artifact '" +
-          path.string() + "'.");
     }
   }
   for (int stream_index = 0; stream_index < 2; ++stream_index) {
@@ -2936,62 +1966,6 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
                           memory_streams, paths, cp, input_gzip_enabled,
                           memory_inputs);
 
-  const bool apply_poly_at = should_enable_rna_tail_stripping(cp);
-
-  const bool allow_grouped_atac_adapter_strip =
-      grouped_archive_allows_atac_adapter_stripping(cp.read_info.note);
-  const bool sc_atac_assay = cp.read_info.assay == "sc-atac";
-  const bool maybe_apply_atac_adapter_strip =
-      allow_grouped_atac_adapter_strip &&
-      (sc_atac_assay
-           ? should_consider_sc_atac_adapter_stripping(cp, fasta_input)
-           : should_consider_atac_adapter_stripping(
-                 cp, fasta_input, allow_grouped_atac_adapter_strip));
-  AtacAdapterStripSample atac_adapter_strip_sample;
-  if (!maybe_apply_atac_adapter_strip) {
-    atac_adapter_strip_sample.decided = true;
-  }
-  bool atac_adapter_strip_active = false;
-  // Reads flushed before the ATAC latch without adapter side-stream bytes.
-  // When stripping later activates, pad that many zero-info records so
-  // reorder/decompress still see one record per read.
-  std::array<uint32_t, 2> atac_adapter_unrecorded_reads = {0, 0};
-
-  if (apply_poly_at) {
-    SPRING_LOG_DEBUG("poly-A/T tail stripping enabled (min run length > " +
-                     std::to_string(POLY_AT_TAIL_MIN_LEN) + " bp)");
-  }
-
-  if (maybe_apply_atac_adapter_strip) {
-    SPRING_LOG_DEBUG("ATAC adapter stripping enabled (min overlap >= " +
-                     std::to_string(ATAC_ADAPTER_MIN_MATCH) + " bp)");
-  }
-
-  // With --I1, cb_prefix_source_external disables R1 prefix stripping.
-  const bool apply_cb_strip = should_enable_sc_rna_cb_prefix_stripping(cp);
-  const bool maybe_strip_grouped_index_id_suffix =
-      should_enable_grouped_sc_rna_index_suffix_stripping(cp);
-  // Paired index IDs use I1+I2; I2 is only available after stream 1 is read, so
-  // stream-0 ID compression is deferred until both mates can be verified.
-  const bool defer_stream0_id_write_for_index_suffix =
-      maybe_strip_grouped_index_id_suffix && cp.encoding.paired_end;
-  // Latch true on the first fully-matching batch; earlier non-matching batches
-  // stay unstripped (decompress skips restore when the stored ID has no
-  // trailing ':'). Do not permanently disable on the first miss — that would
-  // skip the optimization for the rest of the index archive.
-  bool grouped_index_id_suffix_strip_active = false;
-  std::vector<std::string> index_id_strip_i1_seqs;
-  bool index_id_unstripped_colon_seen = false;
-  uint32_t deferred_stream0_id_reads_in_step = 0;
-
-  std::string cb_seq_bytes;
-  std::string cb_qual_bytes;
-  if (apply_cb_strip) {
-    SPRING_LOG_DEBUG(
-        "Single-cell R1 prefix stripping enabled (assay=" + cp.read_info.assay +
-        ", cb_len=" + std::to_string(cp.encoding.cb_len) + " bp)");
-  }
-
   uint64_t total_input_bytes = 0;
   if (memory_inputs != nullptr) {
     for (const auto &input : *memory_inputs) {
@@ -3071,24 +2045,6 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
       .gzip_streams = &gzip_streams,
       .n_read_streams = &n_read_streams,
       .n_read_orders = &n_read_orders,
-      .apply_poly_at = &apply_poly_at,
-      .sc_atac_assay = &sc_atac_assay,
-      .maybe_apply_atac_adapter_strip = &maybe_apply_atac_adapter_strip,
-      .atac_adapter_strip_sample = &atac_adapter_strip_sample,
-      .atac_adapter_strip_active = &atac_adapter_strip_active,
-      .atac_adapter_unrecorded_reads = &atac_adapter_unrecorded_reads,
-      .apply_cb_strip = &apply_cb_strip,
-      .maybe_strip_grouped_index_id_suffix =
-          &maybe_strip_grouped_index_id_suffix,
-      .defer_stream0_id_write_for_index_suffix =
-          &defer_stream0_id_write_for_index_suffix,
-      .grouped_index_id_suffix_strip_active =
-          &grouped_index_id_suffix_strip_active,
-      .index_id_strip_i1_seqs = &index_id_strip_i1_seqs,
-      .index_id_unstripped_colon_seen = &index_id_unstripped_colon_seen,
-      .deferred_stream0_id_reads_in_step = &deferred_stream0_id_reads_in_step,
-      .cb_seq_bytes = &cb_seq_bytes,
-      .cb_qual_bytes = &cb_qual_bytes,
       .total_input_bytes = &total_input_bytes,
       .max_readlen = &max_readlen,
       .observed_summary = &observed_summary,

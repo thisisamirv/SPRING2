@@ -109,10 +109,6 @@ struct command_line_options {
   int compression_level = spring::DEFAULT_COMPRESSION_LEVEL;
   bool compression_level_was_explicit = false;
   std::string note;
-  std::string assay = "auto";
-  bool assay_was_explicit = false;
-  uint32_t cb_len = 16;
-  bool cb_len_was_explicit = false;
   spring::log_level log_level = spring::log_level::quiet;
   bool unzip_flag = false;
 };
@@ -185,19 +181,6 @@ auto build_options_description() -> std::string {
          "to high if >=\n"
       << "                                      thr and to low if < thr)\n"
       << "  -n [ --note ] arg               add a custom note to the archive\n"
-      << "  -y [ --assay ] arg (=auto)      specify assay type. Valid "
-         "choices:\n"
-      << "                                  auto, dna, rna, atac, bisulfite,\n"
-      << "                                  sc-rna, sc-atac, sc-bisulfite\n"
-      << "  -b [ --cb-len ] arg (=16)       cellular barcode length in bases.\n"
-      << "                                  With explicit -y sc-rna and no "
-         "I1,\n"
-      << "                                  strips that many R1 prefix bases.\n"
-      << "                                  Auto-detected sc-rna also "
-         "requires\n"
-      << "                                  this flag (high confidence). "
-         "Ignored\n"
-      << "                                  when I1 is present.\n"
       << "  -r [ --compression-route ] arg (=auto)\n"
       << "                                  advanced: force compression route\n"
       << "                                  auto | memory | disk (default:\n"
@@ -605,51 +588,6 @@ auto parse_note_option(const std::string &arg,
   return true;
 }
 
-auto parse_assay_option(const std::string &arg,
-                        const std::vector<std::string> &args, size_t &index,
-                        command_line_options &options) -> bool {
-  if (!matches_option(arg, "-y", "--assay")) {
-    return false;
-  }
-  require_value(args, index, "--assay");
-  if (options.assay_was_explicit) {
-    throw std::runtime_error("--assay/-y can only be specified once.");
-  }
-  options.assay = strip_quotes(args.at(index++));
-  const std::vector<std::string> valid_assays = {
-      "auto",      "dna",    "rna",     "atac",
-      "bisulfite", "sc-rna", "sc-atac", "sc-bisulfite",
-  };
-  if (std::ranges::find(valid_assays, options.assay) == valid_assays.end()) {
-    throw std::runtime_error("Invalid --assay value: " + options.assay +
-                             ". Valid choices: auto, dna, rna, atac, "
-                             "bisulfite, sc-rna, sc-atac, sc-bisulfite.");
-  }
-  options.assay_was_explicit = true;
-  return true;
-}
-
-auto parse_cb_len_option(const std::string &arg,
-                         const std::vector<std::string> &args, size_t &index,
-                         command_line_options &options) -> bool {
-  if (!matches_option(arg, "-b", "--cb-len")) {
-    return false;
-  }
-  require_value(args, index, "--cb-len");
-  if (options.cb_len_was_explicit) {
-    throw std::runtime_error("--cb-len/-b can only be specified once.");
-  }
-  const int raw = spring::parse_int_or_throw(
-      strip_quotes(args.at(index++)),
-      "Invalid --cb-len value. Expected an integer between 1 and 64.");
-  if (raw < 1 || raw > 64) {
-    throw std::runtime_error("--cb-len must be between 1 and 64.");
-  }
-  options.cb_len = static_cast<uint32_t>(raw);
-  options.cb_len_was_explicit = true;
-  return true;
-}
-
 auto parse_verbose_option(const std::string &arg,
                           const std::vector<std::string> &args, size_t &index,
                           command_line_options &options) -> bool {
@@ -682,8 +620,6 @@ void apply_command_line_argument(const std::string &arg,
       parse_output_option(arg, args, index, options) ||
       parse_qmod_option(arg, args, index, options) ||
       parse_note_option(arg, args, index, options) ||
-      parse_assay_option(arg, args, index, options) ||
-      parse_cb_len_option(arg, args, index, options) ||
       parse_verbose_option(arg, args, index, options)) {
     return;
   }
@@ -756,12 +692,6 @@ void validate_mode_specific_flags(const command_line_options &options) {
     if (options.compression_level_was_explicit) {
       reject_flag("--level/-l", "decompress");
     }
-    if (options.assay_was_explicit) {
-      reject_flag("--assay/-y", "decompress");
-    }
-    if (options.cb_len_was_explicit) {
-      reject_flag("--cb-len/-b", "decompress");
-    }
     if (options.compression_route_was_explicit) {
       reject_flag("--compression-route/-r", "decompress");
     }
@@ -788,12 +718,6 @@ void validate_mode_specific_flags(const command_line_options &options) {
   }
   if (options.compression_level_was_explicit) {
     reject_flag("--level/-l", inspection_mode);
-  }
-  if (options.assay_was_explicit) {
-    reject_flag("--assay/-y", inspection_mode);
-  }
-  if (options.cb_len_was_explicit) {
-    reject_flag("--cb-len/-b", inspection_mode);
   }
   if (options.compression_route_was_explicit) {
     reject_flag("--compression-route/-r", inspection_mode);
@@ -1018,11 +942,6 @@ void run_requested_mode(const command_line_options &options) {
         .r3_path = options.r3_path,
         .i1_path = options.i1_path,
         .i2_path = options.i2_path,
-        .assay = options.assay,
-        // Use I1 lane for SC barcode extraction when present.
-        .cb_source_path = options.i1_path,
-        .cb_len = options.cb_len,
-        .cb_len_was_explicit = options.cb_len_was_explicit,
         .memory_cap_gb = options.memory_cap_gb,
         .compression_route = options.compression_route,
         .temp_dir = options.temp_dir,

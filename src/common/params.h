@@ -3,13 +3,11 @@
 #ifndef SPRING_PARAMS_H_
 #define SPRING_PARAMS_H_
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace spring {
 
@@ -20,21 +18,13 @@ constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
 constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION = ARCHIVE_FORMAT_VERSION_V2;
-// v3: v2 layout plus text-format metadata or RNA tail streams.
+// v3: v2 layout plus text-format metadata.
 constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
 
 // Shared bounds and sentinel values used across the compression pipeline.
 constexpr uint16_t MAX_READ_LEN = 511;
 constexpr uint32_t MAX_READ_LEN_LONG = 4294967290U;
 constexpr uint32_t MAX_NUM_READS = 4294967290U;
-
-// Minimum poly-A/T run length (exclusive) required to strip the tail.
-// Runs of exactly this length are kept; only strictly longer runs are stripped.
-constexpr uint32_t POLY_AT_TAIL_MIN_LEN = 20;
-
-// Minimum terminal overlap against the canonical Tn5/Nextera mosaic-end
-// adapter required before the overlap is stripped for ATAC assays.
-constexpr uint32_t ATAC_ADAPTER_MIN_MATCH = 12;
 
 // Reordering parameters.
 constexpr int NUM_DICT_REORDER = 2;
@@ -100,11 +90,6 @@ struct compression_params {
     // Stored as archive format version 3.
     bool has_text_format = false;
     uint32_t cb_len = 16; // CB length for extraction/display.
-    // Compression-time only (not archived): true when the caller set --cb-len
-    // / CompressOptions.cb_len_was_explicit. Auto-detected sc-rna requires
-    // this before R1 prefix stripping so a default of 16 cannot treat
-    // genomic sequence as barcode after a weak misclassification.
-    bool cb_len_was_explicit = false;
     bool barcode_sort = false; // Legacy field; always false in new archives.
     bool bisulfite_ternary = false;
     // Per-stream depleted base for bisulfite reorder masking (and for gating
@@ -115,16 +100,8 @@ struct compression_params {
     // is set: 'C' => pack {A,G,T}; 'G' => pack {A,C,T}. Absent in older
     // archives (default 'C') so legacy AGT packs still decode.
     char bisulfite_ternary_escape_base = 'C';
-    bool cb_prefix_source_external =
-        false; // Compression-time only: CB comes from I1/external lane.
     bool poly_at_stripped = false; // True when poly-A/T tail stripping was
                                    // applied during RNA-mode compression.
-    // Compression-time only: verified original read lengths, or zero when
-    // either primary stream has variable lengths.
-    std::array<uint16_t, 2> rna_fixed_read_lengths{};
-    // Compression-time sample; only selected dictionary blocks are archived.
-    std::vector<uint64_t> rna_segment_words;
-    bool rna_extensions_used = false;
     bool atac_adapter_stripped =
         false; // True when ATAC adapter read-through stripping was applied.
     bool cb_prefix_stripped = false; // True when CB prefix was extracted from

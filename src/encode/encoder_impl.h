@@ -1538,15 +1538,12 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
     SPRING_LOG_INFO("Building encoder dictionary for " +
                     format_uint_with_commas(singleton_pool_size) +
                     " singletons...");
-    static constexpr std::array<char, 2> kNoDepletion = {'N', 'N'};
     constructdictionary<bitset_size>(
         read.data(), dict.data(), read_lengths_s.data(),
         {
             .numdict = encoder_state.numdict_s,
             .numreads = singleton_pool_size,
             .bpb = 3,
-            .depleted_base_by_stream = kNoDepletion,
-            .stream0_read_count = singleton_pool_size,
             .use_external_mphf = cp.encoding.use_external_mphf,
             .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
             .available_memory_bytes = cp.encoding.available_memory_bytes,

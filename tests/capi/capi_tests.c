@@ -451,7 +451,7 @@ static int drain_lane(const char *archive, int lane, int expect_paired) {
 
 static void test_grouped_lanes(const char *data_dir) {
   /* fixture_11: R1/R2 plus R3 and I1 (sc-atac). */
-  char *archive = join_path(data_dir, "compat/1.5.0/sc_atac.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
   const int reads = drain_lane(archive, SPRING2_LANE_READS, 1);
   const int read3 = drain_lane(archive, SPRING2_LANE_READ3, 0);
   const int index = drain_lane(archive, SPRING2_LANE_INDEX, 0);
@@ -464,7 +464,7 @@ static void test_grouped_lanes(const char *data_dir) {
 
 static void test_json_documents(const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
-  char *grouped = join_path(data_dir, "compat/1.5.0/sc_atac.sp");
+  char *grouped = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
   char *json = NULL;
 
   CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(archive, &json));

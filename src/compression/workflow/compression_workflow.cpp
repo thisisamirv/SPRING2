@@ -7,9 +7,6 @@
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_audit_internal.h"
 #include "archive_integrity.h"
-#include "assay_bisulfite.h"
-#include "assay_detector.h"
-#include "assay_sc_bisulfite.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "common/test_failure_injection.h"
@@ -30,9 +27,7 @@
 #include "read_reordering.h"
 #include "resource/memory_budget.h"
 #include "resource/memory_manager.h"
-#include "rna_segment_dictionary.h"
-#include "rna_split_reference.h"
-#include "rna_stream_codecs.h"
+#include "startup_input_sampling.h"
 #include "stream_reordering.h"
 #include "text_format.h"
 #include "thread_pool.h"
@@ -267,14 +262,6 @@ measure_reorder_encoder_inputs(const reorder_encoder_artifact &artifact)
   for (const std::string &stream : artifact.raw_quality_streams) {
     memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
   }
-  for (const std::string &stream : artifact.raw_tail_streams) {
-    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
-  }
-  for (const std::string &stream : artifact.compressed_atac_adapter_streams) {
-    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
-  }
-  memory_bytes = saturated_byte_sum(memory_bytes, artifact.raw_cb_seq.size());
-  memory_bytes = saturated_byte_sum(memory_bytes, artifact.raw_cb_qual.size());
   if (memory_bytes != 0 || artifact_root.empty()) {
     return memory_bytes;
   }
@@ -467,14 +454,6 @@ void release_post_encode_side_stream_artifact(
   for (std::string &stream : artifact.raw_quality_streams) {
     release_string(stream);
   }
-  for (std::string &stream : artifact.raw_tail_streams) {
-    release_string(stream);
-  }
-  for (std::string &stream : artifact.compressed_atac_adapter_streams) {
-    release_string(stream);
-  }
-  release_string(artifact.raw_cb_seq);
-  release_string(artifact.raw_cb_qual);
 }
 
 void release_reorder_encoder_artifact(reorder_encoder_artifact &artifact) {
@@ -685,15 +664,7 @@ void spill_post_encode_side_stream_artifact(
     write_archive_member_file(root_dir,
                               "id_" + std::to_string(stream_index + 1) + ".raw",
                               artifact.raw_id_streams.at(stream_index));
-    write_archive_member_file(
-        root_dir, "tail_" + std::to_string(stream_index + 1) + ".rawbin",
-        artifact.raw_tail_streams.at(stream_index));
-    write_archive_member_file(
-        root_dir, "atac_adapter_" + std::to_string(stream_index + 1) + ".bsc",
-        artifact.compressed_atac_adapter_streams.at(stream_index));
   }
-  write_archive_member_file(root_dir, "cb_seq.raw", artifact.raw_cb_seq);
-  write_archive_member_file(root_dir, "cb_qual.raw", artifact.raw_cb_qual);
 }
 
 auto load_post_encode_side_stream_artifact(const std::string &root_dir)
@@ -707,17 +678,7 @@ auto load_post_encode_side_stream_artifact(const std::string &root_dir)
     artifact.raw_id_streams.at(stream_index) =
         read_binary_file(resolve_archive_entry_disk_path(
             root_dir, "id_" + stream_suffix + ".raw"));
-    artifact.raw_tail_streams.at(stream_index) =
-        read_binary_file(resolve_archive_entry_disk_path(
-            root_dir, "tail_" + stream_suffix + ".rawbin"));
-    artifact.compressed_atac_adapter_streams.at(stream_index) =
-        read_binary_file(resolve_archive_entry_disk_path(
-            root_dir, "atac_adapter_" + stream_suffix + ".bsc"));
   }
-  artifact.raw_cb_seq =
-      read_binary_file(resolve_archive_entry_disk_path(root_dir, "cb_seq.raw"));
-  artifact.raw_cb_qual = read_binary_file(
-      resolve_archive_entry_disk_path(root_dir, "cb_qual.raw"));
   return artifact;
 }
 
@@ -942,10 +903,7 @@ template <typename State> void prepare_short_read_encode(State &state) {
   state.stream_compression_on_disk =
       stage_storage.stream_compression == compression_storage_path::disk_path;
   state.needs_post_encode_side_streams =
-      !state.preserve_order &&
-      (state.preserve_quality || state.preserve_id ||
-       cp.encoding.poly_at_stripped || cp.encoding.cb_prefix_stripped ||
-       cp.encoding.atac_adapter_stripped);
+      !state.preserve_order && (state.preserve_quality || state.preserve_id);
   state.quality_id_artifact_root = state.side_stream_artifact_dir;
 
   if (!state.needs_post_encode_side_streams) {
@@ -1219,22 +1177,6 @@ template <typename State> void run_short_read_quality_id(State &state) {
   }
 }
 
-auto uses_rna_extensions(
-    const std::unordered_map<std::string, std::string> &members) -> bool {
-  const std::string length_prefix =
-      std::string("read_lengths.bin") + RNA_LENGTH_BLOCK_SUFFIX + '.';
-  const std::string position_prefix =
-      std::string("read_pos.bin") + RNA_POSITION_BLOCK_SUFFIX + '.';
-  const std::string split_prefix =
-      std::string("read_unaligned.txt") + RNA_SPLIT_BLOCK_SUFFIX + '.';
-  return members.contains(RNA_SEGMENT_MEMBER) ||
-         std::ranges::any_of(members, [&](const auto &member) {
-           return member.first.starts_with(length_prefix) ||
-                  member.first.starts_with(position_prefix) ||
-                  member.first.starts_with(split_prefix);
-         });
-}
-
 template <typename State> void run_short_read_stream_compression(State &state) {
   auto &storage_plan = state.storage_plan.get();
   if (recheck_stage_if_needed(
@@ -1271,8 +1213,6 @@ template <typename State> void run_short_read_stream_compression(State &state) {
               storage_plan.available_memory_bytes);
           state.stage_archive_members_from_dir(state.encoder_artifact_dir /
                                                "archive_members");
-          state.cp.get().encoding.rna_extensions_used =
-              uses_rna_extensions(stream_members);
           state.stage_archive_members(stream_members);
           return;
         }
@@ -1284,8 +1224,6 @@ template <typename State> void run_short_read_stream_compression(State &state) {
         merge_archive_members(
             archive_members,
             std::move(state.reordered_streams_artifact.archive_members));
-        state.cp.get().encoding.rna_extensions_used =
-            uses_rna_extensions(stream_members);
         merge_archive_members(archive_members, std::move(stream_members));
       });
 
@@ -1456,15 +1394,7 @@ struct standard_setup_inputs {
   string_list quality_options;
   int compression_level = 1;
   std::string note;
-  std::string r3_path;
-  std::string i1_path;
-  std::string i2_path;
-  std::string assay_type;
-  std::string cb_source_path;
-  uint32_t cb_len = 0;
-  bool cb_len_was_explicit = false;
   uint64_t available_memory_bytes = 0;
-  std::string inherited_assay_confidence;
 };
 
 struct standard_compression_setup {
@@ -1476,7 +1406,7 @@ struct standard_compression_setup {
   bool preserve_quality = false;
   bool preserve_id = false;
   input_detection_summary detected_input{};
-  AssayDetector::StartupAnalysisResult startup_sample{};
+  input_detection_summary startup_sample{};
 };
 
 auto configure_standard_compression(const standard_setup_inputs &inputs)
@@ -1489,16 +1419,7 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   const string_list &quality_options = inputs.quality_options;
   const int compression_level = inputs.compression_level;
   const std::string &note = inputs.note;
-  const std::string &r3_path = inputs.r3_path;
-  const std::string &i1_path = inputs.i1_path;
-  const std::string &i2_path = inputs.i2_path;
-  const std::string &assay_type = inputs.assay_type;
-  const std::string &cb_source_path = inputs.cb_source_path;
-  const uint32_t cb_len = inputs.cb_len;
-  const bool cb_len_was_explicit = inputs.cb_len_was_explicit;
   const uint64_t available_memory_bytes = inputs.available_memory_bytes;
-  const std::string &inherited_assay_confidence =
-      inputs.inherited_assay_confidence;
   prepared_compression_inputs prepared_inputs =
       prepare_compression_inputs(io_config, num_thr);
   const input_record_format input_format = detect_compression_input_format(
@@ -1508,20 +1429,13 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   const bool preserve_id = !no_ids_flag;
   const bool preserve_quality = !no_quality_flag && !fasta_input;
 
-  SPRING_LOG_INFO(
-      "Analyzing startup fragments for input properties and assay...");
-  AssayDetector detector;
-  const bool adaptive_assay_sampling = assay_type == "auto" ||
-                                       assay_type == "bisulfite" ||
-                                       assay_type == "sc-bisulfite";
-  const AssayDetector::StartupAnalysisResult startup_sample =
-      detector.analyze_startup_sample(
-          prepared_inputs.input_path_1,
-          io_config.paired_end ? prepared_inputs.input_path_2 : "", r3_path,
-          std::string(i1_path), i2_path, io_config.paired_end, fasta_input,
-          adaptive_assay_sampling, assay_type == "auto");
+  SPRING_LOG_INFO("Analyzing startup fragments for input properties...");
+  const input_detection_summary startup_sample = sample_startup_input(
+      prepared_inputs.input_path_1,
+      io_config.paired_end ? prepared_inputs.input_path_2 : "",
+      io_config.paired_end, fasta_input);
 
-  input_detection_summary detected_input = startup_sample.input_summary;
+  input_detection_summary detected_input = startup_sample;
   if (detected_input.requires_long_mode()) {
     SPRING_LOG_INFO("Startup sample indicates long-read mode; running full "
                     "input pre-scan.");
@@ -1561,8 +1475,7 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   cp.encoding.use_crlf = use_crlf;
   for (std::size_t stream = 0; stream < 2; ++stream) {
     const bool used = stream == 0 || io_config.paired_end;
-    const line_form_counts &forms =
-        startup_sample.input_summary.sampled_forms.at(stream);
+    const line_form_counts &forms = startup_sample.sampled_forms.at(stream);
     // Order-preserving archives restore exceptions to the sampled majority;
     // otherwise any CRLF makes the whole stream CRLF.
     spring::at(cp.encoding.use_crlf_by_stream, stream) =
@@ -1578,32 +1491,8 @@ auto configure_standard_compression(const standard_setup_inputs &inputs)
   cp.encoding.available_memory_bytes = available_memory_bytes;
   cp.read_info.note = note;
 
-  std::string final_assay = assay_type;
-  std::string final_confidence = "N/A";
-  if (assay_type == "auto") {
-    const AssayDetector::DetectionResult &res = startup_sample.assay_result;
-    final_assay = res.assay;
-    final_confidence = res.confidence;
-
-    apply_bisulfite_auto_config(cp, res);
-    apply_sc_bisulfite_auto_config(cp, res);
-    SPRING_LOG_INFO("Auto-detected assay: " + final_assay +
-                    " (confidence: " + final_confidence + ")");
-  } else if (!inherited_assay_confidence.empty()) {
-    final_confidence = inherited_assay_confidence;
-  }
-  if (assay_type == "bisulfite" || assay_type == "sc-bisulfite") {
-    // Choose the ternary alphabet from the startup sample.
-    apply_bisulfite_encoding_from_detection(cp, startup_sample.assay_result);
-  }
-
-  cp.read_info.assay = final_assay;
-  cp.read_info.assay_confidence = final_confidence;
   cp.read_info.compressor_version.assign(spring::VERSION.begin(),
                                          spring::VERSION.end());
-  cp.encoding.cb_len = cb_len;
-  cp.encoding.cb_len_was_explicit = cb_len_was_explicit;
-  cp.encoding.cb_prefix_source_external = !cb_source_path.empty();
 
   cp.encoding.fasta_mode = fasta_input;
   cp.read_info.input_filename_1 =
@@ -1836,16 +1725,8 @@ void compress_standard(
     const bool no_ids_flag, const string_list &quality_options,
     const int compression_level, const std::string &note,
     const log_level /*verbosity_level*/, const bool audit_flag,
-    const std::string &r3_path, std::string_view i1_path,
-    const std::string &i2_path, std::string_view assay_type,
-    const std::string &cb_source_path, uint32_t cb_len,
-    compression_storage_plan &storage_plan, bool cb_len_was_explicit = false,
-    std::string *archive_bytes_output = nullptr,
-    // When non-empty and assay_type is not "auto", store this confidence
-    // instead of "N/A" (used so grouped R3/index inherit auto confidence from
-    // the primary rather than looking like an explicit -y selection).
-    const std::string &inherited_assay_confidence = {},
-    std::string_view temp_dir = {},
+    compression_storage_plan &storage_plan,
+    std::string *archive_bytes_output = nullptr, std::string_view temp_dir = {},
     const std::filesystem::path &grouped_order_output = {},
     const string_list &staged_inputs = {},
     const std::vector<std::string> *memory_inputs = nullptr,
@@ -1910,15 +1791,7 @@ void compress_standard(
         .quality_options = quality_options,
         .compression_level = compression_level,
         .note = note,
-        .r3_path = r3_path,
-        .i1_path = std::string(i1_path),
-        .i2_path = i2_path,
-        .assay_type = std::string(assay_type),
-        .cb_source_path = cb_source_path,
-        .cb_len = cb_len,
-        .cb_len_was_explicit = cb_len_was_explicit,
         .available_memory_bytes = available_memory_bytes,
-        .inherited_assay_confidence = inherited_assay_confidence,
     });
     prepared_compression_inputs prepared_inputs =
         std::move(setup.prepared_inputs);
@@ -1942,7 +1815,7 @@ void compress_standard(
     const bool preserve_quality = setup.preserve_quality;
     const bool preserve_id = setup.preserve_id;
     const input_detection_summary detected_input = setup.detected_input;
-    const AssayDetector::StartupAnalysisResult startup_sample =
+    const input_detection_summary startup_sample =
         std::move(setup.startup_sample);
     auto *progress_ptr = ProgressBar::GlobalInstance();
     // Only a stand-in when no global bar exists; otherwise it would draw a
@@ -1953,7 +1826,7 @@ void compress_standard(
     const compression_params preprocess_seed_cp = cp;
     input_detection_summary preprocess_seed_summary = detected_input;
     const bool validate_sample_during_preprocess =
-        !startup_sample.input_summary.requires_long_mode();
+        !startup_sample.requires_long_mode();
     preprocess_artifact preprocess_output;
 
     if (recheck_stage_if_needed(
@@ -2116,8 +1989,6 @@ struct grouped_secondary_context {
   bool memory_route = false;
   std::filesystem::path temp_dir;
   std::reference_wrapper<const std::vector<uint32_t>> memory_order;
-  std::string assay;
-  std::string confidence;
 };
 
 void compress_grouped_secondary(const grouped_secondary_context &context,
@@ -2154,14 +2025,12 @@ void compress_grouped_secondary(const grouped_secondary_context &context,
     note += " | ";
   }
   note += group_name;
-  compress_standard(inputs, {archive_path.string()}, options.num_threads, false,
-                    options.strip_quality, options.strip_ids,
-                    options.quality_options, options.compression_level, note,
-                    options.verbosity, false, "", "", "", context.assay, "",
-                    options.cb_len, storage_plan, options.cb_len_was_explicit,
-                    memory_route ? &archive_bytes : nullptr, context.confidence,
-                    {}, {}, staged_inputs,
-                    memory_inputs.empty() ? nullptr : &memory_inputs);
+  compress_standard(
+      inputs, {archive_path.string()}, options.num_threads, false,
+      options.strip_quality, options.strip_ids, options.quality_options,
+      options.compression_level, note, options.verbosity, false, storage_plan,
+      memory_route ? &archive_bytes : nullptr, {}, {}, staged_inputs,
+      memory_inputs.empty() ? nullptr : &memory_inputs);
   for (const auto &path : staged_inputs) {
     std::filesystem::remove(path);
   }
@@ -2278,33 +2147,14 @@ void compress_grouped_bundle(const CompressOptions &options,
   };
 
   try {
-    // Pass R3/I2 into primary compress so assay auto-detection can sample
-    // multiome / SC layout lanes. They are not encoded into the reads
-    // archive; only startup analysis uses these paths.
     compress_standard(
         read_inputs, {read_archive_path}, options.num_threads,
         options.strip_order, options.strip_quality, options.strip_ids,
         options.quality_options, options.compression_level, options.note,
-        options.verbosity, false, options.r3_path, options.i1_path,
-        options.i2_path, options.assay, options.i1_path, options.cb_len,
-        storage_plan, options.cb_len_was_explicit,
-        memory_route ? &read_archive_bytes : nullptr, {}, {}, shared_order, {},
+        options.verbosity, false, storage_plan,
+        memory_route ? &read_archive_bytes : nullptr, {}, shared_order, {},
         nullptr, memory_route && options.strip_order ? &memory_order : nullptr,
         &primary_params);
-
-    // Keep R3/index assay labels consistent with the primary. After -y auto,
-    // also inherit confidence so secondaries are not treated as explicit -y
-    // (which would arm transforms more aggressively than the primary did).
-    std::string grouped_assay = options.assay;
-    std::string grouped_confidence;
-    if (options.assay == "auto") {
-      grouped_assay = primary_params.read_info.assay.empty()
-                          ? "auto"
-                          : primary_params.read_info.assay;
-      grouped_confidence = primary_params.read_info.assay_confidence.empty()
-                               ? "N/A"
-                               : primary_params.read_info.assay_confidence;
-    }
 
     const grouped_secondary_context secondary_context{
         .options = std::cref(options),
@@ -2312,8 +2162,6 @@ void compress_grouped_bundle(const CompressOptions &options,
         .memory_route = memory_route,
         .temp_dir = grouped_temp_dir,
         .memory_order = std::cref(memory_order),
-        .assay = grouped_assay,
-        .confidence = grouped_confidence,
     };
     const std::string read3_alias_source(
         has_r3 ? resolve_grouped_read3_alias(options) : std::string_view());
@@ -2436,14 +2284,12 @@ void compress_standard_with_storage_plan(
                                               options.input_paths, nullptr);
   evaluate_compression_disk_space(runtime_storage_plan, io_config.archive_path,
                                   options.temp_dir);
-  compress_standard(
-      options.input_paths, options.output_paths, options.num_threads,
-      options.strip_order, options.strip_quality, options.strip_ids,
-      options.quality_options, options.compression_level, options.note,
-      options.verbosity, options.audit, options.r3_path, options.i1_path,
-      options.i2_path, options.assay, options.cb_source_path, options.cb_len,
-      runtime_storage_plan, options.cb_len_was_explicit, nullptr, {},
-      options.temp_dir);
+  compress_standard(options.input_paths, options.output_paths,
+                    options.num_threads, options.strip_order,
+                    options.strip_quality, options.strip_ids,
+                    options.quality_options, options.compression_level,
+                    options.note, options.verbosity, options.audit,
+                    runtime_storage_plan, nullptr, options.temp_dir);
 }
 
 namespace {

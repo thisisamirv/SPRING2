@@ -186,37 +186,21 @@ inline auto valid_bucket_range(const bbhashdict &dictionary,
   return begin < dictionary.dict_numreads && end <= dictionary.dict_numreads;
 }
 
-inline constexpr uint64_t kOddBitMask = 0x5555555555555555ULL;
-
-inline void apply_bisulfite_depleted_key_mask(uint64_t &key,
-                                              const char depleted_base) {
-  if (depleted_base == 'C') {
-    key &= ~((key >> 1U) & kOddBitMask);
-  } else if (depleted_base == 'G') {
-    key &= ~((~key >> 1U) & kOddBitMask);
-  }
-}
-
 struct dictionary_key_settings {
   int start_base;
   uint32_t read_count;
   int bits_per_base;
-  uint32_t stream0_read_count;
 };
 
 template <size_t bitset_size>
 void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
                              const std::bitset<bitset_size> &index_mask,
                              const dictionary_key_settings &settings,
-                             uint64_t *dictionary_keys,
-                             std::span<const char, 2> depleted_base_by_stream) {
+                             uint64_t *dictionary_keys) {
   const std::bitset<bitset_size> local_index_mask = index_mask;
   const uint32_t local_read_count = settings.read_count;
   const int local_bits_per_base = settings.bits_per_base;
   const int local_start_base = settings.start_base;
-  const uint32_t local_stream0_read_count = settings.stream0_read_count;
-  const char depleted0 = spring::at(depleted_base_by_stream, 0);
-  const char depleted1 = spring::at(depleted_base_by_stream, 1);
   const std::span<std::bitset<bitset_size>> local_read_bits(read_bits,
                                                             local_read_count);
   const std::span<uint64_t> local_dictionary_keys(dictionary_keys,
@@ -229,10 +213,6 @@ void compute_dictionary_keys(std::bitset<bitset_size> *read_bits,
         uint64_t key =
             (masked_read_bits >> (local_bits_per_base * local_start_base))
                 .to_ullong();
-        const char depleted_base =
-            std::cmp_less(read_index, local_stream0_read_count) ? depleted0
-                                                                : depleted1;
-        apply_bisulfite_depleted_key_mask(key, depleted_base);
         spring::at(local_dictionary_keys, local_index) = key;
       });
 }
@@ -603,8 +583,6 @@ struct dictionary_construction_settings {
   int numdict = 0;
   uint32_t numreads = 0;
   int bpb = 0;
-  std::span<const char, 2> depleted_base_by_stream;
-  uint32_t stream0_read_count = 0;
   bool use_external_mphf = false;
   std::string mphf_tmp_dir;
   uint64_t available_memory_bytes = 0;
@@ -617,9 +595,6 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
   const int numdict = settings.numdict;
   const uint32_t numreads = settings.numreads;
   const int bpb = settings.bpb;
-  const std::span<const char, 2> depleted_base_by_stream =
-      settings.depleted_base_by_stream;
-  const uint32_t stream0_read_count = settings.stream0_read_count;
   const bool use_external_mphf = settings.use_external_mphf;
   const std::string &mphf_tmp_dir = settings.mphf_tmp_dir;
   auto format_seconds = [](const std::chrono::steady_clock::duration &value) {
@@ -655,9 +630,8 @@ void constructdictionary(std::bitset<bitset_size> *read, bbhashdict *dict,
             .start_base = current_dict.start,
             .read_count = numreads,
             .bits_per_base = bpb,
-            .stream0_read_count = stream0_read_count,
         },
-        dictionary_keys_data, depleted_base_by_stream);
+        dictionary_keys_data);
 
     // Keep only reads that are long enough for this dictionary.
     current_dict.dict_numreads = detail::compact_dictionary_keys(

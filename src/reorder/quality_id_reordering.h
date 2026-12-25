@@ -19,10 +19,6 @@ struct compression_params;
 struct post_encode_side_stream_artifact {
   std::array<std::string, 2> raw_id_streams;
   std::array<std::string, 2> raw_quality_streams;
-  std::array<std::string, 2> raw_tail_streams;
-  std::array<std::string, 2> compressed_atac_adapter_streams;
-  std::string raw_cb_seq;
-  std::string raw_cb_qual;
 };
 
 // Testable helpers used by quality/id reorder (also used internally).

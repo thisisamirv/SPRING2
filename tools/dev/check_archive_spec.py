@@ -11,7 +11,8 @@ Usage:
 Directories are searched recursively for ``.sp`` and ``.spring`` files.
 
 With ``--spring2`` the parsed ``cp.bin`` values are cross-checked against
-``spring2 --preview --json`` for each archive.  The exit status is non-zero if
+``spring2 --preview --json`` for each archive. Post-1.4 assay-specific
+archives must instead be rejected explicitly. The exit status is non-zero if
 any archive violates the specification or disagrees with the implementation.
 """
 
@@ -445,6 +446,25 @@ def cross_check(spring2: str, path: Path, params: Params) -> list[str]:
         check=False,
     )
     if completed.returncode != 0:
+        version = params.compressor_version.split("-", 1)[0].split(".")
+        if (
+            len(version) >= 2
+            and all(part.isdigit() for part in version)
+            and tuple(int(part) for part in (version + ["0"])[:3]) > (1, 4, 0)
+            and params.assay not in ("", "auto", "dna")
+        ):
+            try:
+                error = json.loads(completed.stdout)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if (
+                    isinstance(error, dict)
+                    and error.get("status") == "error"
+                    and isinstance(error.get("error"), str)
+                    and "Unsupported assay-specific archive" in error["error"]
+                ):
+                    return []
         return [f"spring2 preview failed: {completed.stdout.strip()}"]
     doc = json.loads(completed.stdout)
     expected = {

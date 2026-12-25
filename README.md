@@ -20,16 +20,16 @@
 SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-end data and gzipped FASTQ inputs. It is built on top of the original **[SPRING](https://github.com/shubhamchandak94/SPRING)** project and represents a substantial modernization of that codebase.
 
 > [!TIP]
-> SPRING2 substantially modernizes the original SPRING codebase. It upgrades the build system to C++20 and CMake 3.31+, removes the remaining Boost dependency, adds first-class cross-platform support for Linux, macOS, and native Windows builds, and expands the runtime to cover grouped lane archives, assay-aware compression behavior, preview and audit workflows, richer gzip metadata preservation, and cleaner developer and benchmarking tooling.
+> SPRING2 substantially modernizes the original SPRING codebase. It upgrades the build system to C++20 and CMake 3.31+, removes the remaining Boost dependency, adds first-class cross-platform support for Linux, macOS, and native Windows builds, and expands the runtime to cover grouped lane archives, preview and audit workflows, richer gzip metadata preservation, and cleaner developer and benchmarking tooling.
 
 ## Features
 
 - Near-optimal compression for single-end, paired-end, and grouped multi-lane sequencing datasets
-- Lossless preservation of reads, quality scores, and identifiers, with reversible assay-aware transforms where applicable
+- Lossless preservation of reads, quality scores, and identifiers
 - Optional lossy quality compression using [Illumina 8-level binning](https://www.illumina.com/documents/products/whitepapers/whitepaper_datacompression.pdf) or binary thresholding
 - Automatic FASTQ versus FASTA detection, plain-text versus gzipped input handling, and gzip-aware output restoration
 - Support for grouped archives with `R1`/`R2` plus optional `R3`, `I1`, and `I2` lanes
-- Automatic and explicit assay handling for `dna`, `rna`, `atac`, `bisulfite`, `sc-rna`, `sc-atac`, and `sc-bisulfite`
+- Decompression of assay-specific archives created by SPRING2 1.4.0 and earlier
 - Adaptive memory and disk routing: selects a full in-memory path, or a disk path that may keep MPHF in RAM, use external MPHF, or thread-cap, based on available memory and disk budget
 - Preview mode for archive inspection and audit mode for dry-run integrity verification without full decompression
 - Optional shared library with a read-side C API (`-DSPRING_BUILD_LIBRARY=ON`) for bindings and downstream tools, see [C API and Library](docs/user/LIBRARY.md)
@@ -122,15 +122,6 @@ Allowed options:
                                       thresholding, quality binned to high if >=
                                       thr and to low if < thr)
   -n [ --note ] arg               add a custom note to the archive
-  -y [ --assay ] arg (=auto)      specify assay type. Valid choices:
-                                  auto, dna, rna, atac, bisulfite,
-                                  sc-rna, sc-atac, sc-bisulfite
-  -b [ --cb-len ] arg (=16)       cellular barcode length in bases.
-                                  With explicit -y sc-rna and no I1,
-                                  strips that many R1 prefix bases.
-                                  Auto-detected sc-rna also requires
-                                  this flag (high confidence). Ignored
-                                  when I1 is present.
   -r [ --compression-route ] arg (=auto)
                                   advanced: force compression route
                                   auto | memory | disk (default:

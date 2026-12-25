@@ -8,6 +8,10 @@ internals (see [Payload members](#10-payload-members-informative)).
 versions 1 to 3) and by the pre-release `1.0.0-rc.1` (format version 0,
 headerless).
 
+Assay-specific decoding is supported only for archives created by SPRING2
+1.4.0 and earlier. Descriptions of newer assay-specific members below document
+historical formats, not formats supported by the current decoder.
+
 **Reference implementation:** the `spring2` executable. The independent reader
 [`tools/dev/check_archive_spec.py`](https://github.com/thisisamirv/SPRING2/blob/main/tools/dev/check_archive_spec.py)
 implements only this document and runs in CI (`spec_reader`) against every

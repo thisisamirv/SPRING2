@@ -130,7 +130,7 @@ template <size_t N> struct hamming_inputs {
   std::reference_wrapper<const std::bitset<N>> length_mask;
 };
 
-// DNA (non-bisulfite) masked Hamming via limb XOR and popcount.
+// DNA masked Hamming via limb XOR and popcount.
 template <size_t N>
 inline auto masked_hamming_dna(const hamming_inputs<N> &inputs) noexcept
     -> size_t {
@@ -147,44 +147,6 @@ inline auto masked_hamming_dna(const hamming_inputs<N> &inputs) noexcept
       .read = read_limbs.data(),
       .mask = mask_limbs.data(),
   });
-}
-
-// Bisulfite-aware masked Hamming (needs bit shifts on the bitset).
-template <size_t N>
-inline auto masked_hamming_bisulfite(const hamming_inputs<N> &inputs,
-                                     const std::bitset<N> &mask_lsb,
-                                     char depleted_base) noexcept -> size_t {
-  const auto &ref = inputs.ref.get();
-  const auto &read = inputs.read.get();
-  std::bitset<N> diff = ref ^ read;
-  if (depleted_base == 'C') {
-    diff &= ~((ref >> 1) & (read >> 1) & mask_lsb);
-  } else if (depleted_base == 'G') {
-    diff &= ~((~ref >> 1) & (~read >> 1) & mask_lsb);
-  }
-  diff &= inputs.length_mask.get();
-  constexpr size_t nlimbs = bitset_limb_count<N>();
-  constexpr size_t storage = nlimbs == 0 ? 1 : nlimbs;
-  std::array<uint64_t, storage> limbs{};
-  load_bitset_limbs(diff, limbs.data());
-  return popcount_limbs<storage>(limbs.data());
-}
-
-template <size_t N>
-inline auto
-masked_hamming(const std::bitset<N> &ref, const std::bitset<N> &read,
-               const std::bitset<N> &length_mask, char depleted_base,
-               const std::bitset<N> *mask_lsb) noexcept -> size_t {
-  if (depleted_base == 'C' || depleted_base == 'G') {
-    const std::bitset<N> empty_mask;
-    const std::bitset<N> &lsb_mask =
-        (mask_lsb != nullptr) ? *mask_lsb : empty_mask;
-    return masked_hamming_bisulfite(
-        hamming_inputs<N>{.ref = ref, .read = read, .length_mask = length_mask},
-        lsb_mask, depleted_base);
-  }
-  return masked_hamming_dna(
-      hamming_inputs<N>{.ref = ref, .read = read, .length_mask = length_mask});
 }
 
 } // namespace spring::detail

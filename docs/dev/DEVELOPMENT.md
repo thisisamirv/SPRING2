@@ -96,24 +96,10 @@ The read-side API is declared in `include/spring2/spring2.h`, implemented in `sr
 
 Set `SPRING_BIN` to use an existing executable. Benchmarks report individual runs, not statistically controlled comparisons.
 
-- `python tests/bench/quick.py`: quick local performance and assay checks.
+- `python tests/bench/quick.py`: quick local performance and round-trip check.
 - `python tests/bench/performance_regression.py`: CI performance probe; the three-run single-thread compression median has a 60-second threshold. `SPRING_PERFORMANCE_REPORT` overrides the JSON output path.
 - `bench_memory.py`, `bench_disk.py`, and `bench_legacy.py`: separate comparison runs; `bench_report.py` aggregates their JSON. The disk run forces the disk route and uses detected memory unless `SPRING_DISK_PATH_MEMORY_GB` is set. Legacy SPRING requires a `spring_legacy` conda environment with `bioconda::spring`. The manual **Benchmark** workflow runs these and `quick.py` on separate runners.
 - `thread_crc.py`: manual thread-count integrity probe.
-
-### Public assay benchmark
-
-```bash
-python tests/bench/public_assays.py --dataset sc-rna --download-only
-python tests/bench/public_assays.py --dataset sc-rna --run-only
-python tests/bench/public_assays.py --dataset sc-rna --report-only
-```
-
-Omit `--dataset` to run all seven assays in one invocation, or choose `dna`, `rna`, `sc-rna`, `atac`, `sc-atac`, `bisulfite`, or `sc-bisulfite`. Without a stage flag, the script downloads, runs, and reports. `--run-only` requires cached inputs; `--threads` and `--output-dir` override the defaults of one thread and `out/tests/bench/public-assays`. The manual **Public assay benchmark** workflow runs each assay on a separate runner and aggregates results.
-
-Each dataset has 2–20 decimal GB of compressed FASTQ input. The script pins URLs, sizes, and MD5 checksums, validates cached files, and resumes supported downloads in `.part` files. Remove a corrupt cached file before retrying. Paired reads and the sc-ATAC barcode index are included. Both automatic assay detection and `--assay dna` are compressed, restored, and checked by normalized FASTQ digests; line endings and `+` separator text are ignored. The reported assay is what was detected, not necessarily the dataset label; mouse reads may classify differently against the human hg38 reference. Allow substantial extra disk, memory, and time for full runs.
-
-The pinned sources are [HG001](https://registry.opendata.aws/genomics-benchmark-datasets/) (DNA), [ENCSR284QGB](https://www.encodeproject.org/experiments/ENCSR284QGB/) (RNA), [ENCSR497FRI](https://www.encodeproject.org/experiments/ENCSR497FRI/) (single-nucleus RNA, lane 2), [ENCSR868FGK](https://www.encodeproject.org/experiments/ENCSR868FGK/) (human K562 ATAC), [ENCSR715JSZ](https://www.encodeproject.org/experiments/ENCSR715JSZ/) (single-nucleus ATAC, lane 1), [ENCSR000DFE](https://www.encodeproject.org/experiments/ENCSR000DFE/) (RRBS), and [SRR2876096](https://www.ebi.ac.uk/ena/browser/view/SRR2876096) (mouse sc-bisulfite). ENCODE inputs use S3; sc-bisulfite uses ENA.
 
 ## Vendor and release maintenance
 
