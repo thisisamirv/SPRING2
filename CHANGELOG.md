@@ -78,7 +78,6 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Bound decompression string reads and reads per block, use overflow-safe bounds checks, and clamp `SPRING2_REORDER_CHUNK_SIZE` parsing.
 - Honor `-t` during dictionary building and sorting; prevent nested work-queue deadlocks, propagate task exceptions, and wait for queued work if submission fails. Isolate thread budgets across concurrent workflows and propagate them to workers.
 - Fix single-entry dictionary removal on ID mismatch and overlapping reverse-branch reference copies. Account for read bitset width when sizing reorder chunks.
-- Apply bisulfite encoding when `bisulfite` or `sc-bisulfite` is explicitly selected. Reject unsupported sc-RNA index-suffix stripping rather than creating an unrestorable archive, and improve the barcode-prefix error.
 - Fix duplicate progress bars, saturate overflowing `-m` values, return JSON for preview option errors, preserve dotted input stems in default archive names, and warn rather than abort on a read-only backup.
 - Support non-ASCII paths in MinGW executables with a UTF-8 application manifest. Harden Windows argument handling, signals, and version-resource configuration.
 - Scrub archive paths before C API error classification, silence library stderr, and correctly reject directories in readability checks.
@@ -92,7 +91,6 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Harden preprocessing and encoding for invalid bases, wrapped FASTA detection, empty FASTA quality indexing, contig/order/packing bounds, worker exceptions, and disk-merge failures.
 - Harden archive readers against corrupt noise tables, trailing bytes, paired-read mismatches, ID blocks, empty mates, and legacy packed holes; surface disk-full failures instead of silently truncating output.
 - Harden gzip, BGZF, tar extraction, reverse complements on lowercase/high-bit bytes, and integrity hashing after mid-stream read errors.
-- Fix assay detection and stripping for grouped R3/I2 sampling, single-end bisulfite ratios, poly-A false depletion, empty reads, ATAC padding, and R3 barcode/UMI counts.
 - Fix multithreaded libbsc/libsais compression crashes while retaining application parallelism. Fix static GCC runtime bundling, MSVC ARM64 parallelism, BMI2 libdeflate, POSIX-threaded WinLibs selection, and release packaging.
 
 ## V1.4.0

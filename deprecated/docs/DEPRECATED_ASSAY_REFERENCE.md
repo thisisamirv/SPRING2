@@ -1,7 +1,7 @@
-# SPRING2 Assay Reference: Construction and Rationale
+# Deprecated Assay Reference: Construction and Rationale
 
-> Historical documentation: current SPRING2 builds do not embed this reference
-> or perform assay detection.
+> Historical documentation: current SPRING2 builds use this reference for
+> optional preview-time assay detection, not for compression.
 
 ## Overview
 

@@ -12,7 +12,7 @@ This directory contains the end-user handbook for building, running, and inspect
 
 - [Platform Build Commands](BUILDING_PLATFORMS.md): Linux, macOS, and Windows build recipes.
 - [Compression Guide](COMPRESSION.md): input layouts, grouped lanes, performance tuning, and archive creation examples.
-- [End-to-End Examples](EXAMPLES.md): complete command sequences for common assay workflows and grouped-lane pipelines.
+- [End-to-End Examples](EXAMPLES.md): complete command sequences for paired reads, grouped lanes, FASTA, and verification.
 - [Decompression Guide](DECOMPRESSION.md): output naming, gzip behavior, grouped archive restoration, and verification behavior.
 - [Archive Inspection](ARCHIVE_INSPECTION.md): preview mode, archive auditing, notes, gzip metadata, and what preview output means.
 - [Quality Modes](QUALITY_MODES.md): lossless and lossy quality modes, `--strip`, and historical assay archive support.

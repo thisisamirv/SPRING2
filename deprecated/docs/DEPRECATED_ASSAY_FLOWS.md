@@ -1,5 +1,5 @@
 <!-- markdownlint-disable MD024 -->
-# Assay Compression Workflows
+# Deprecated Assay Compression Workflows
 
 > Historical documentation: these assay-specific compression workflows are no
 > longer available. SPRING2 retains decoding support for assay-specific

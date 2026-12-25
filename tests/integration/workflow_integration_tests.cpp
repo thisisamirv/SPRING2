@@ -1186,6 +1186,27 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
   const std::string archive = test_dir + "/irregular.sp";
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " -o " +
              q(archive) + " -t 2 -a");
+  const auto members = spring::read_all_files_from_tar_memory(archive);
+  spring::compression_params cp{};
+  std::istringstream cp_input(members.at("cp.bin"), std::ios::binary);
+  spring::read_compression_params(cp_input, cp);
+  CHECK(cp.read_info.archive_format_version ==
+        spring::ARCHIVE_FORMAT_VERSION_V3);
+  CHECK(cp.read_info.assay.empty());
+  CHECK(cp.read_info.assay_confidence.empty());
+  CHECK_FALSE(cp.encoding.poly_at_stripped);
+  CHECK_FALSE(cp.encoding.atac_adapter_stripped);
+  CHECK_FALSE(cp.encoding.cb_prefix_stripped);
+  CHECK_FALSE(cp.encoding.bisulfite_ternary);
+  CHECK_FALSE(cp.encoding.index_id_suffix_reconstructed);
+  for (const auto &[name, contents] : members) {
+    static_cast<void>(contents);
+    CHECK_FALSE(name.starts_with("rna_"));
+    CHECK_FALSE(name.starts_with("tail_"));
+    CHECK_FALSE(name.starts_with("cb_prefix."));
+    CHECK_FALSE(name.starts_with("atac_adapter_"));
+    CHECK(name.find(".rna") == std::string::npos);
+  }
   const std::string out_r1 = test_dir + "/out_r1.fastq";
   const std::string out_r2 = test_dir + "/out_r2.fastq";
   run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + out_r1 + " " +

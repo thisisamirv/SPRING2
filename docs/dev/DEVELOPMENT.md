@@ -65,7 +65,7 @@ The seed script generates valid short-/long-read, FASTQ/FASTA, single-/paired-en
 
 ### CLI cancellation
 
-The CLI handles the first interrupt cooperatively and polls during supported work. A watchdog checks the interrupt flag every 10 ms and force-exits with status 130 if the request remains pending for 850 ms after the watchdog observes it. This applies to every CLI assay and operation, but is not a real-time guarantee: OS scheduling can delay the watchdog. A forced exit bypasses destructors and cleanup, so outputs or temporary files can remain incomplete. Embedded/library callers do not install this process-level watchdog.
+The CLI handles the first interrupt cooperatively and polls during supported work. A watchdog checks the interrupt flag every 10 ms and force-exits with status 130 if the request remains pending for 850 ms after the watchdog observes it. This applies to CLI operations, but is not a real-time guarantee: OS scheduling can delay the watchdog. A forced exit bypasses destructors and cleanup, so outputs or temporary files can remain incomplete. Embedded/library callers do not install this process-level watchdog.
 
 ## Archive compatibility
 

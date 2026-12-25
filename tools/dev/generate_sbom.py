@@ -147,7 +147,7 @@ def reference_data_entry() -> dict[str, object]:
         "version": "GRCh38.p14-GENCODE-v49",
         "description": (
             "Curated genomic reference data embedded for assay detection; "
-            "see deprecated/docs/ASSAY_REFERENCE.md"
+            "see deprecated/docs/DEPRECATED_ASSAY_REFERENCE.md"
         ),
         "scope": "required",
         "hashes": [{"alg": "SHA-256", "content": sha256_of(reference_path)}],
@@ -218,7 +218,7 @@ def reference_data_entry() -> dict[str, object]:
                     "GRCh38.p14/hg38 and GENCODE human v49; original "
                     "reference sources are not pinned. Junction screening "
                     "sources and checksums are recorded in "
-                    "deprecated/docs/ASSAY_REFERENCE.md"
+                    "deprecated/docs/DEPRECATED_ASSAY_REFERENCE.md"
                 ),
             },
         ],

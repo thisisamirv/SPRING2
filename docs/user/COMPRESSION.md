@@ -209,10 +209,9 @@ uniformly for all stages.
 Internally, preprocessing, reordering, encoding, quality/ID processing, stream
 compression, and archive staging each have an independent memory/disk route.
 There is no per-stage CLI setting; automatic selection is internal. Disk-backed
-preprocessing stores its clean-read inputs, N-read data, generated
-archive members, and quality/ID, CB-prefix, poly-A/T-tail, and ATAC-adapter
-side streams in the workspace as they are produced. Batch parsing and
-side-stream transform/codecs can still use working memory, so these routes are
+preprocessing stores its clean-read inputs, N-read data, generated archive
+members, and quality/ID streams in the workspace as they are produced. Batch
+parsing and codecs can still use working memory, so these routes are
 storage choices rather than hard memory limits.
 
 In practice, passing `--memory 8` on a machine with 8 GB free lets SPRING2 pick the right route automatically. Lower values increase the chance of triggering disk-path routing; very low values also trigger thread capping.

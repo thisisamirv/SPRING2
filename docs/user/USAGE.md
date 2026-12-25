@@ -34,7 +34,7 @@ spring2 --preview --audit -i sample.sp
 ## Common Workflows
 
 - [Compression Guide](COMPRESSION.md): creating archives from FASTQ or FASTA, grouped lanes, gzip input handling, performance knobs, and notes.
-- [End-to-End Examples](EXAMPLES.md): complete command sequences for DNA, RNA, ATAC, bisulfite, and single-cell workflows.
+- [End-to-End Examples](EXAMPLES.md): complete command sequences for paired reads, grouped lanes, FASTA, and verification.
 - [Decompression Guide](DECOMPRESSION.md): restoring archives, choosing output names, gzip restoration rules, grouped outputs, and `--unzip`.
 - [Archive Inspection](ARCHIVE_INSPECTION.md): preview mode, audit mode, stored metadata, and gzip/BGZF reporting.
 - [Quality Modes](QUALITY_MODES.md): lossy quality modes and `--strip`.

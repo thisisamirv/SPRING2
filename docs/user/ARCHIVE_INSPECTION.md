@@ -118,7 +118,7 @@ Rules that make the output safe to parse:
 ```
 
 `inputs[].gzip` is `null` for inputs that were not compressed and also carries the header fields, BGZF block size, sizes and the likely origin shown by the text preview. `layout` is `standard` or `grouped`.
-For grouped archives, `transforms.poly_at_stripped` is true if any member has stripped RNA tails.
+For historical grouped archives, `transforms.poly_at_stripped` is true if any member has stripped RNA tails.
 The reported `format` metadata describes the primary read member; grouped members can use different archive-format versions.
 
 ### Audit document
