@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -44,9 +45,16 @@ struct disk_write_state {
   bool initialized = false;
 };
 
+struct disk_write_path_state {
+  std::string volume_key;
+  std::chrono::steady_clock::time_point last_resolved;
+  bool initialized = false;
+};
+
 struct disk_write_registry {
   std::mutex mutex;
   std::unordered_map<std::string, disk_write_state> states;
+  std::unordered_map<std::string, disk_write_path_state> paths;
 };
 
 auto disk_write_registry_instance() -> disk_write_registry & {
@@ -54,12 +62,10 @@ auto disk_write_registry_instance() -> disk_write_registry & {
   return registry;
 }
 
-auto disk_space_reservation_key(const std::filesystem::path &path)
+auto disk_space_reservation_key(const std::filesystem::path &parent)
     -> std::string {
 #ifdef _WIN32
   constexpr std::size_t kWindowsVolumePathCapacity = 32768;
-  const std::filesystem::path parent =
-      path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   std::array<wchar_t, kWindowsVolumePathCapacity> volume_path{};
   if (GetVolumePathNameW(parent.c_str(), volume_path.data(),
                          static_cast<DWORD>(volume_path.size())) == 0) {
@@ -67,7 +73,7 @@ auto disk_space_reservation_key(const std::filesystem::path &path)
     throw std::system_error(
         static_cast<int>(error), std::system_category(),
         "Unable to identify the filesystem for disk reservation '" +
-            path.string() + "'.");
+            parent.string() + "'.");
   }
 
   std::array<wchar_t, kWindowsVolumePathCapacity> volume_name{};
@@ -92,16 +98,14 @@ auto disk_space_reservation_key(const std::filesystem::path &path)
 
   throw std::system_error(
       static_cast<int>(volume_name_error), std::system_category(),
-      "Unable to identify the volume for disk reservation '" + path.string() +
+      "Unable to identify the volume for disk reservation '" + parent.string() +
           "'.");
 #else
   struct stat filesystem_status{};
-  const std::filesystem::path parent =
-      path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
   if (::stat(parent.c_str(), &filesystem_status) == 0) {
     return std::to_string(static_cast<uint64_t>(filesystem_status.st_dev));
   }
-  return path.root_path().string();
+  return parent.root_path().string();
 #endif
 }
 
@@ -143,12 +147,37 @@ DiskWriteReservation::~DiskWriteReservation() {
 auto reserve_disk_write(const std::filesystem::path &path,
                         const uint64_t requested_bytes)
     -> DiskWriteReservation {
-  const std::string key = disk_space_reservation_key(path);
   auto &registry = disk_write_registry_instance();
-  std::scoped_lock const lock(registry.mutex);
-  auto &state = registry.states[key];
   const std::filesystem::path parent =
       path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+  const std::filesystem::path absolute_parent =
+      std::filesystem::absolute(parent).lexically_normal();
+  const std::string parent_key = absolute_parent.string();
+  std::scoped_lock const lock(registry.mutex);
+  constexpr std::size_t kMaximumCachedParentPaths = 64;
+  auto path_iterator = registry.paths.find(parent_key);
+  if (path_iterator == registry.paths.end()) {
+    if (registry.paths.size() >= kMaximumCachedParentPaths) {
+      const auto oldest_path =
+          std::ranges::min_element(registry.paths, {}, [](const auto &entry) {
+            return entry.second.last_resolved;
+          });
+      registry.paths.erase(oldest_path);
+    }
+    path_iterator =
+        registry.paths.emplace(parent_key, disk_write_path_state{}).first;
+  }
+  auto &path_state = path_iterator->second;
+  const auto now = std::chrono::steady_clock::now();
+  constexpr auto kVolumeKeyCacheDuration = std::chrono::seconds(1);
+  if (!path_state.initialized ||
+      now - path_state.last_resolved >= kVolumeKeyCacheDuration) {
+    path_state.volume_key = disk_space_reservation_key(absolute_parent);
+    path_state.last_resolved = now;
+    path_state.initialized = true;
+  }
+  const std::string &key = path_state.volume_key;
+  auto &state = registry.states[key];
   constexpr uint64_t kSpaceRecheckIntervalBytes = 8ULL * 1024ULL * 1024ULL;
   if (!state.initialized ||
       state.unchecked_bytes >= kSpaceRecheckIntervalBytes ||

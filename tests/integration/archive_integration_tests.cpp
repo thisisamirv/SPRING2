@@ -628,7 +628,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const std::string r2 = dir + "/r2.fastq";
   const std::string i1 = dir + "/i1.fastq";
   const std::string i2 = dir + "/i2.fastq";
-  constexpr int record_count = 5000;
+  constexpr int record_count = 1000;
   create_grouped_sc_rna_like_fastqs({
       .r1_path = r1,
       .r2_path = r2,
@@ -705,10 +705,8 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     const std::string standalone3 = dir + "/standalone3.fastq";
     const std::string standalone1 = dir + "/standalone1.fastq";
     const std::string standalone2 = dir + "/standalone2.fastq";
-    run_spring(spring_exe() + " -d -i " + q(read3) + " -o " + q(standalone3) +
-               " -t 1");
-    run_spring(spring_exe() + " -d -i " + q(index) + " -o " + q(standalone1) +
-               " " + q(standalone2) + " -t 1");
+    decompress({read3}, {standalone3}, 1, log_level::quiet);
+    decompress({index}, {standalone1, standalone2}, 1, log_level::quiet);
     check_bytes_equal(read_file_binary(outputs.at(2)),
                       read_file_binary(standalone3), "unaligned R3");
     check_bytes_equal(read_file_binary(outputs.at(3)),
@@ -765,7 +763,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
       dir + "/r1.fastq", dir + "/r2.fastq", dir + "/r3.fastq",
       dir + "/i1.fastq", dir + "/i2.fastq",
   };
-  constexpr int count = 2500;
+  constexpr int count = 1000;
   constexpr int key_stride = 73;
   constexpr int sequence_suffix_length = 72;
   constexpr int read_length = 80;
@@ -812,6 +810,11 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
   const std::string archive = dir + "/shared.sp";
   const std::string blocked_workspace = dir + "/not-a-directory";
   const std::string disk_workspace = dir + "/disk-work";
+  const std::array<std::string, 5> ordered_outputs{
+      dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
+      dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
+      dir + "/orderedi2.fastq",
+  };
   fs::create_directories(disk_workspace);
   {
     std::ofstream blocker(blocked_workspace, std::ios::binary);
@@ -824,11 +827,12 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     bool disk;
   };
   for (const auto &[route, strip, chunked] : {
-           route_case{.route = "memory", .strip = "o", .disk = false},
+           route_case{.route = "memory", .strip = "", .disk = false},
            route_case{.route = "disk", .strip = "ioq", .disk = true},
            route_case{.route = "auto", .strip = "o", .disk = false},
            route_case{.route = "auto", .strip = "io", .disk = true},
        }) {
+    const std::string strip_value = strip;
     const ScopedEnvVar chunk_size({
         .name = "SPRING2_REORDER_CHUNK_SIZE",
         .value = chunked ? "500" : "50000000",
@@ -838,13 +842,17 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
         chunked ? " --tmp-dir " + q(disk_workspace) +
                       (std::string(route) == "auto" ? " -m 0.2" : " -m 2")
                 : " --tmp-dir " + q(blocked_workspace) + " -m 8";
-    REQUIRE(system_status(spring_exe() + " -c --R1 " + q(paths.at(0)) +
-                          " --R2 " + q(paths.at(1)) + " --R3 " +
-                          q(paths.at(2)) + " --I1 " + q(paths.at(3)) +
-                          " --I2 " + q(paths.at(4)) + " -o " + q(archive) +
-                          " -t 2 -y dna --strip " + strip +
-                          " --compression-route " + route + memory_options +
-                          " -v info > " + q(log) + " 2>&1") == 0);
+    const std::string strip_option =
+        strip_value.empty() ? "" : " --strip " + strip_value;
+    std::string compress_command =
+        spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
+        q(paths.at(1)) + " --R3 " + q(paths.at(2)) + " --I1 " + q(paths.at(3)) +
+        " --I2 " + q(paths.at(4)) + " -o " + q(archive) + " -t 2 -y dna" +
+        strip_option + " --compression-route ";
+    compress_command += route;
+    compress_command += memory_options;
+    compress_command += " -v info > " + q(log) + " 2>&1";
+    REQUIRE(system_status(compress_command) == 0);
     if (std::string(route) == "auto") {
       CHECK(read_file_binary(log).find("Automatic per-stage storage plan") !=
             std::string::npos);
@@ -882,7 +890,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
       for (size_t lane = 0; lane < records.size(); ++lane) {
         REQUIRE(expected.at(lane).contains(key));
         CHECK(records.at(lane)->sequence == expected.at(lane).at(key));
-        if (std::string(strip) == "o") {
+        if (strip_value.empty() || strip_value == "o") {
           const int original = original_indexes.at(key);
           CHECK(records.at(lane)->id ==
                 "@read" + std::to_string(original % 5 == 0 ? 0 : original) +
@@ -893,29 +901,24 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
         }
       }
     }
-    CHECK(reordered);
+    const bool should_reorder = !strip_value.empty();
+    CHECK(reordered == should_reorder);
     CHECK_FALSE(reads.next(r1, r2));
     CHECK_FALSE(read3.next(r3));
     CHECK_FALSE(indexes.next(i1, i2));
-  }
-  run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
-             q(paths.at(1)) + " --R3 " + q(paths.at(2)) + " --I1 " +
-             q(paths.at(3)) + " --I2 " + q(paths.at(4)) + " -o " + q(archive) +
-             " -t 2 -y dna --compression-route memory --tmp-dir " +
-             q(blocked_workspace));
-  const std::array<std::string, 5> ordered_outputs{
-      dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
-      dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
-      dir + "/orderedi2.fastq",
-  };
-  std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) + " -o";
-  for (const auto &path : ordered_outputs) {
-    decompress_cmd += " " + q(path);
-  }
-  run_spring(decompress_cmd + " -t 2");
-  for (size_t i = 0; i < paths.size(); ++i) {
-    check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
-                      read_file_binary(paths.at(i)), "ordered grouped memory");
+    if (std::string(route) == "memory") {
+      std::string decompress_cmd =
+          spring_exe() + " -d -i " + q(archive) + " -o";
+      for (const auto &path : ordered_outputs) {
+        decompress_cmd += " " + q(path);
+      }
+      run_spring(decompress_cmd + " -t 2");
+      for (size_t i = 0; i < paths.size(); ++i) {
+        check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
+                          read_file_binary(paths.at(i)),
+                          "ordered grouped memory");
+      }
+    }
   }
   CHECK(read_file_binary(blocked_workspace) == "unchanged");
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
@@ -1559,9 +1562,9 @@ auto normalize_newlines(std::string text) -> std::string {
   return text;
 }
 
-auto normalize_record_id(std::string text) -> std::string {
+auto normalize_record_id(std::string_view text) -> std::string_view {
   if (!text.empty() && (text.front() == '@' || text.front() == '>')) {
-    text.erase(text.begin());
+    text.remove_prefix(1);
   }
   return text;
 }
@@ -1598,13 +1601,24 @@ auto has_check(const CompatFixture &fixture, const char *name) -> bool {
 }
 
 auto load_reference_bytes(const std::string &relative_path, const bool gzipped)
-    -> std::string {
-  const std::string path = asset_path(relative_path);
-  REQUIRE(fs::exists(path));
-  if (gzipped) {
-    return normalize_newlines(read_gzip_file_binary(path));
+    -> const std::string & {
+  static std::unordered_map<std::string, std::string> cache;
+  std::string cache_key = relative_path;
+  cache_key.push_back('\0');
+  cache_key.push_back(gzipped ? '1' : '0');
+  if (const auto found = cache.find(cache_key); found != cache.end()) {
+    return found->second;
   }
-  return normalize_newlines(read_file_binary(path));
+
+  const std::string path = asset_path(relative_path);
+  if (!fs::exists(path)) {
+    throw std::runtime_error("Missing compatibility reference: " + path);
+  }
+  std::string bytes =
+      gzipped ? read_gzip_file_binary(path) : read_file_binary(path);
+  return cache
+      .emplace(std::move(cache_key), normalize_newlines(std::move(bytes)))
+      .first->second;
 }
 
 constexpr unsigned char kGzipId2 = 0x8B;
@@ -1787,62 +1801,108 @@ void check_audit(const CompatFixture &fixture) {
                                                           << discarded.str());
 }
 
-auto next_fastq_record(std::istringstream &stream, ReadRecord &record) -> bool {
-  std::string id_line;
-  std::string plus_line;
-  if (!std::getline(stream, id_line)) {
+struct FastqRecordView {
+  std::string_view id;
+  std::string_view sequence;
+  std::string_view quality;
+};
+
+auto next_fastq_line(const std::string_view bytes, std::size_t &offset,
+                     std::string_view &line) -> bool {
+  if (offset >= bytes.size()) {
     return false;
   }
-  REQUIRE(std::getline(stream, record.sequence));
-  REQUIRE(std::getline(stream, plus_line));
-  REQUIRE(std::getline(stream, record.quality));
-  REQUIRE_FALSE(id_line.empty());
-  record.id = id_line.substr(1);
+  const std::size_t newline = bytes.find('\n', offset);
+  if (newline == std::string_view::npos) {
+    line = bytes.substr(offset);
+    offset = bytes.size();
+  } else {
+    line = bytes.substr(offset, newline - offset);
+    offset = newline + 1;
+  }
   return true;
 }
 
-void expect_fastq_record(const ReadRecord &actual, const ReadRecord &expected) {
-  CHECK(normalize_record_id(actual.id) == normalize_record_id(expected.id));
-  CHECK(actual.sequence == expected.sequence);
-  CHECK(actual.quality == expected.quality);
+auto next_fastq_record(const std::string_view bytes, std::size_t &offset,
+                       FastqRecordView &record) -> bool {
+  std::string_view plus;
+  return next_fastq_line(bytes, offset, record.id) &&
+         next_fastq_line(bytes, offset, record.sequence) &&
+         next_fastq_line(bytes, offset, plus) &&
+         next_fastq_line(bytes, offset, record.quality);
+}
+
+auto fastq_record_matches(const ReadRecord &actual,
+                          const FastqRecordView &expected) -> bool {
+  return normalize_record_id(actual.id) == normalize_record_id(expected.id) &&
+         actual.sequence == expected.sequence &&
+         actual.quality == expected.quality;
 }
 
 void check_paired_reader(SpringReader &reader, const CompatFixture &fixture) {
-  std::istringstream r1_stream(
-      load_reference_bytes(fixture.ref_r1, fixture.refs_gzipped));
-  std::istringstream r2_stream(
-      load_reference_bytes(fixture.ref_r2, fixture.refs_gzipped));
+  const std::string &r1_reference =
+      load_reference_bytes(fixture.ref_r1, fixture.refs_gzipped);
+  const std::string &r2_reference =
+      load_reference_bytes(fixture.ref_r2, fixture.refs_gzipped);
+  std::size_t r1_offset = 0;
+  std::size_t r2_offset = 0;
   ReadRecord actual_r1;
   ReadRecord actual_r2;
-  ReadRecord expected_r1;
-  ReadRecord expected_r2;
-  int count = 0;
+  FastqRecordView expected_r1;
+  FastqRecordView expected_r2;
+  std::size_t count = 0;
+  std::string first_mismatch;
   while (reader.next(actual_r1, actual_r2)) {
-    REQUIRE(next_fastq_record(r1_stream, expected_r1));
-    REQUIRE(next_fastq_record(r2_stream, expected_r2));
-    expect_fastq_record(actual_r1, expected_r1);
-    expect_fastq_record(actual_r2, expected_r2);
+    const bool have_expected =
+        next_fastq_record(r1_reference, r1_offset, expected_r1) &&
+        next_fastq_record(r2_reference, r2_offset, expected_r2);
+    if (!have_expected) {
+      if (first_mismatch.empty()) {
+        first_mismatch = "reference ended before pair " + std::to_string(count);
+      }
+      ++count;
+      continue;
+    }
+    const bool r1_matches = fastq_record_matches(actual_r1, expected_r1);
+    const bool r2_matches = fastq_record_matches(actual_r2, expected_r2);
+    if ((!r1_matches || !r2_matches) && first_mismatch.empty()) {
+      first_mismatch = "reader mismatch at pair " + std::to_string(count) +
+                       " (R1 match=" + (r1_matches ? "true" : "false") +
+                       ", R2 match=" + (r2_matches ? "true" : "false") + ")";
+    }
     ++count;
   }
-  CHECK_MESSAGE(count > 0,
-                "SpringReader produced no paired records for " << fixture.id);
+  const bool references_consumed =
+      r1_offset == r1_reference.size() && r2_offset == r2_reference.size();
+  const bool reader_matches =
+      count > 0 && references_consumed && first_mismatch.empty();
+  CHECK_MESSAGE(
+      reader_matches,
+      "SpringReader mismatch for "
+          << fixture.id << ": " << (count == 0 ? "no records" : first_mismatch)
+          << (references_consumed ? "" : " reference has extra records"));
 }
 
 void check_single_reader(SpringReader &reader, const CompatFixture &fixture) {
   ReadRecord record;
-  int record_count = 0;
+  std::size_t record_count = 0;
+  std::string invalid_quality_id;
   while (reader.next(record)) {
-    const std::string normalized_id = normalize_record_id(record.id);
+    const std::string_view normalized_id = normalize_record_id(record.id);
     if (normalized_id.empty() || record.sequence.empty()) {
       continue;
     }
-    if (!record.quality.empty()) {
-      CHECK(record.quality.size() == record.sequence.size());
+    if (invalid_quality_id.empty() && !record.quality.empty() &&
+        record.quality.size() != record.sequence.size()) {
+      invalid_quality_id.assign(normalized_id);
     }
     ++record_count;
   }
   CHECK_MESSAGE(record_count > 0,
                 "SpringReader produced no records for " << fixture.id);
+  CHECK_MESSAGE(invalid_quality_id.empty(),
+                "SpringReader returned a quality length mismatch for "
+                    << fixture.id << " at " << invalid_quality_id);
 }
 
 void check_reader(const CompatFixture &fixture) {

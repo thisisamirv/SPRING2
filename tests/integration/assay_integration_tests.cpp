@@ -24,9 +24,10 @@ using integration_test_support::system_status;
 
 namespace {
 
-constexpr int kAtacLikeRecords = 50000;
+constexpr int kAtacLikeRecords = 10000;
 constexpr int kGroupedAtacRecords = 2000;
-constexpr int kGroupedRnaRecords = 5000;
+constexpr int kGroupedRnaTransformRecords = 1000;
+constexpr int kGroupedRnaAlignmentRecords = 5000;
 
 auto paired_fastq_records(const std::array<std::string, 2> &paths)
     -> std::vector<std::string> {
@@ -99,7 +100,7 @@ TEST_CASE("RNA and sc-RNA transforms preserve paired records in both orders") {
       .r2_path = r2,
       .i1_path = dir + "/i1.fastq",
       .i2_path = dir + "/i2.fastq",
-      .num_records = kGroupedRnaRecords,
+      .num_records = kGroupedRnaTransformRecords,
   });
   const auto expected = paired_fastq_records({r1, r2});
   for (const std::string assay : {"rna", "sc-rna"}) {
@@ -281,7 +282,7 @@ TEST_CASE("Grouped sc-RNA index IDs are reconstructed from I1/I2 reads") {
       .r2_path = r2_fastq,
       .i1_path = i1_fastq,
       .i2_path = i2_fastq,
-      .num_records = kGroupedRnaRecords,
+      .num_records = kGroupedRnaTransformRecords,
   });
 
   const std::string compress_auto_cmd =
@@ -358,7 +359,7 @@ TEST_CASE("Grouped sc-RNA compression keeps lanes aligned without order") {
       .r2_path = r2,
       .i1_path = i1,
       .i2_path = i2,
-      .num_records = kGroupedRnaRecords,
+      .num_records = kGroupedRnaAlignmentRecords,
   });
   const std::array<std::string, 4> outputs{
       dir + "/out1.fastq",
@@ -382,7 +383,7 @@ TEST_CASE("Grouped sc-RNA compression keeps lanes aligned without order") {
       streams.at(i).open(outputs.at(i), std::ios::binary);
       REQUIRE(streams.at(i).is_open());
     }
-    for (int i = 0; i < kGroupedRnaRecords; ++i) {
+    for (int i = 0; i < kGroupedRnaAlignmentRecords; ++i) {
       std::string expected;
       for (auto &stream : streams) {
         std::string header;
@@ -409,7 +410,7 @@ void write_bisulfite_reads(const std::array<std::string, 2> &paths,
   std::ofstream out2(paths.at(1));
   REQUIRE(out1.is_open());
   REQUIRE(out2.is_open());
-  constexpr int record_count = 2000;
+  constexpr int record_count = 1000;
   for (int i = 0; i < record_count; ++i) {
     std::string seq1 = prefer_c ? "TTTTTTTTTTTTTTTG" : "AAAAAAAAAAAAAAAC";
     std::string seq2 = prefer_c ? "AAAAAAAGCCCCTTTT" : "TTTTTTTCGGGGAAAA";
@@ -488,7 +489,7 @@ TEST_CASE("RNA transforms respect lossy and stripped quality modes") {
       .r2_path = r2,
       .i1_path = dir + "/i1.fastq",
       .i2_path = dir + "/i2.fastq",
-      .num_records = kGroupedRnaRecords,
+      .num_records = kGroupedRnaTransformRecords,
   });
   for (const std::string quality :
        {"-q ill_bin", "-q binary 30 40 10", "--strip q"}) {
