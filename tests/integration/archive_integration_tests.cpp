@@ -198,6 +198,35 @@ TEST_CASE("Assay inspection uses recorded metadata without decoding") {
   CHECK(result.recorded);
 }
 
+TEST_CASE("Preview reports archive format for historical and grouped archives") {
+  const fs::path dir = "preview_archive_format_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string log = (dir / "preview.txt").string();
+  const auto check_format = [&](const std::string &archive,
+                                const std::string &format) {
+    REQUIRE(system_status(spring_exe() + " --preview " + q(archive) + " > " +
+                          q(log)) == 0);
+    std::string output = read_file_binary(log);
+    std::erase(output, '\r');
+    CHECK(output.find("Archive Format:    " + format + "\n") !=
+          std::string::npos);
+  };
+  const auto v1 = asset_path("compat/1.0.0/dna_se_fastq.sp");
+  check_format(v1, "1");
+  check_format(asset_path("compat/1.4.0/dna_se_fastq.sp"), "2");
+  check_format(asset_path("compat/1.4.0/sc_atac.sp"), "2");
+  check_format(asset_path("compat/legacy/se_fastq.spring"), "legacy");
+
+  const auto members = spring::read_all_files_from_tar_memory(v1);
+  const std::string &versioned_params = members.at("cp.bin");
+  REQUIRE(versioned_params.size() > 8);
+  const std::string headerless = (dir / "headerless.sp").string();
+  spring::create_tar_archive_from_sources(
+      headerless, memory_tar_sources({{"cp.bin", versioned_params.substr(8)}}));
+  check_format(headerless, "0");
+}
+
 TEST_CASE("Assay preview detects a sample and can run a full audit") {
   const fs::path dir = "detected_assay_preview_tmp";
   fs::create_directories(dir);

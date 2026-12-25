@@ -18,6 +18,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
+- Show the archive format version in text previews, or `legacy` for original SPRING archives.
 - Add `--preview --assay` (`-y`) to report recorded assay metadata or detect an assay from one decoded read block, optionally alongside a full audit. Preview JSON also accepts `-j` as an alias for `--json`.
 - Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
 - Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.

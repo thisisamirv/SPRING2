@@ -4,6 +4,7 @@
 #include "archive/archive_integrity.h"
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
+#include "archive/inspection/archive_preview.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/stream_modes.h"
@@ -1192,6 +1193,13 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
   spring::read_compression_params(cp_input, cp);
   CHECK(cp.read_info.archive_format_version ==
         spring::ARCHIVE_FORMAT_VERSION_V3);
+  std::ostringstream preview_output;
+  {
+    const ScopedCoutCapture capture(preview_output);
+    spring::preview(archive);
+  }
+  CHECK(preview_output.str().find("Archive Format:    3\n") !=
+        std::string::npos);
   CHECK(cp.read_info.assay.empty());
   CHECK(cp.read_info.assay_confidence.empty());
   CHECK_FALSE(cp.encoding.poly_at_stripped);

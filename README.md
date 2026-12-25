@@ -190,6 +190,7 @@ Example:
 SPRING2 Archive Metadata Preview:
 --------------------------------
 Archive Version:   1.4.0
+Archive Format:    2
 Original Input 1:  file.fastq.gz
 Note:              My Note
 Mode:              Single-end

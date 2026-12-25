@@ -41,6 +41,12 @@ auto preview_archive_version(const compression_params &cp) -> std::string {
              : cp.read_info.compressor_version;
 }
 
+auto preview_archive_format(const compression_params &cp) -> std::string {
+  return cp.read_info.legacy_spring
+             ? "legacy"
+             : std::to_string(cp.read_info.archive_format_version);
+}
+
 [[nodiscard]] auto archive_file_size_or_throw(const std::string &path)
     -> uint64_t {
   std::error_code file_ec;
@@ -159,6 +165,7 @@ void preview_single(const std::string &archive_path,
   std::cout << "SPRING2 Archive Metadata Preview:\n";
   std::cout << "--------------------------------\n";
   std::cout << "Archive Version:   " << preview_archive_version(cp) << "\n";
+  std::cout << "Archive Format:    " << preview_archive_format(cp) << "\n";
   if (cp.read_info.legacy_spring) {
     std::cout << "Original Inputs:   Unavailable in legacy spring archives\n";
   } else {
@@ -285,6 +292,8 @@ void print_grouped_input_summary(const std::string &archive_path,
   std::cout << "\nSPRING2 Archive Metadata Preview:\n";
   std::cout << "--------------------------------\n";
   std::cout << "Archive Version:   " << preview_archive_version(cp_reads)
+            << "\n";
+  std::cout << "Archive Format:    " << preview_archive_format(cp_reads)
             << "\n";
   if (!cp_reads.read_info.note.empty()) {
     std::cout << "Note:              " << cp_reads.read_info.note << "\n";

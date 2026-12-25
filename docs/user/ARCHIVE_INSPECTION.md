@@ -12,6 +12,7 @@ spring2 --preview -i archive.sp
 
 Preview mode reports metadata such as:
 
+- archive creator version and format version
 - original input names
 - custom note
 - compression ratio
@@ -21,7 +22,11 @@ Preview mode reports metadata such as:
 - compression level
 - gzip or BGZF metadata for original compressed inputs
 
-For grouped archives, preview also reports additional lanes such as `R3`, `I1`, and `I2`.
+The text preview shows `legacy` for original SPRING archives. Headerless
+SPRING2 pre-release archives use format `0`; current formats are `1`, `2`,
+and `3`. For grouped archives, the displayed format belongs to the primary
+read member; other members can use different formats. Preview also reports
+additional lanes such as `R3`, `I1`, and `I2`.
 
 ### Assay detection
 
