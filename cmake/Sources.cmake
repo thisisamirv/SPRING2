@@ -59,6 +59,8 @@ set(core_source_files
     ${source_dir}/decompression/workflow/decompression_workflow.cpp
     ${source_dir}/decompression/workflow/archive_decompression_plan.cpp
     ${source_dir}/decompression/workflow/grouped_lane_recovery.cpp
+    ${source_dir}/upgrade/workflow/upgrade_workflow.cpp
+    ${source_dir}/upgrade/workflow/upgrade_verification.cpp
     ${source_dir}/app/command_support.cpp
     ${source_dir}/app/compression_io.cpp
     ${source_dir}/app/decompression_io.cpp

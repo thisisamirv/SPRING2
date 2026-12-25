@@ -602,8 +602,8 @@ struct grouped_recovery_metadata {
 
 auto inspect_grouped_recovery_metadata(
     const bundle_manifest &manifest,
-    const std::unordered_map<std::string, std::string> &archive_files)
-    -> grouped_recovery_metadata {
+    const std::unordered_map<std::string, std::string> &archive_files,
+    const bool require_aligned_lanes) -> grouped_recovery_metadata {
   grouped_recovery_metadata metadata{};
   if (!manifest.has_index && !manifest.has_r3) {
     return metadata;
@@ -629,9 +629,31 @@ auto inspect_grouped_recovery_metadata(
       !peek_grouped_member_params(
            require_grouped_member(archive_files, manifest.index_archive_name))
            .encoding.preserve_order;
-  if (legacy_grouped_version &&
-      (!metadata.reads_params.encoding.preserve_order || unordered_read3 ||
-       unordered_index)) {
+  bool needs_recovery = legacy_grouped_version &&
+                        (!metadata.reads_params.encoding.preserve_order ||
+                         unordered_read3 || unordered_index);
+  if (require_aligned_lanes) {
+    bool any_unordered = !metadata.reads_params.encoding.preserve_order;
+    bool uncertain = !version.valid || legacy_grouped_version;
+    const auto inspect_secondary = [&](const std::string &name) {
+      const auto cp = peek_grouped_member_params(
+          require_grouped_member(archive_files, name));
+      const auto member_version =
+          build_archive_decompression_plan(cp).archive_version;
+      any_unordered |= !cp.encoding.preserve_order;
+      uncertain |= !member_version.valid ||
+                   cp.read_info.compressor_version !=
+                       metadata.reads_params.read_info.compressor_version;
+    };
+    if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
+      inspect_secondary(manifest.read3_archive_name);
+    }
+    if (manifest.has_index) {
+      inspect_secondary(manifest.index_archive_name);
+    }
+    needs_recovery |= any_unordered && uncertain;
+  }
+  if (needs_recovery) {
     metadata.attempt_lane_recovery =
         manifest.has_index ||
         (manifest.has_r3 && manifest.read3_alias_source.empty());
@@ -790,7 +812,8 @@ void recover_grouped_lane_order_if_needed(
     const bundle_manifest &manifest,
     const std::unordered_map<std::string, std::string> &archive_files,
     const std::vector<std::string> &staged_outputs,
-    grouped_recovery_metadata &metadata, const bool unzip_flag) {
+    grouped_recovery_metadata &metadata, const bool unzip_flag,
+    const bool require_aligned_lanes) {
   if (!metadata.attempt_lane_recovery) {
     return;
   }
@@ -805,6 +828,10 @@ void recover_grouped_lane_order_if_needed(
   const std::string failure =
       recover_grouped_lane_order(reads, lanes, recovery_dir, unzip_flag);
   if (!failure.empty()) {
+    if (require_aligned_lanes) {
+      throw std::runtime_error("Grouped lanes could not be realigned: " +
+                               failure);
+    }
     Logger::log_error("WARNING: Grouped lanes could not be realigned: " +
                       failure + ". Restoring them in their archived order.");
   } else {
@@ -815,7 +842,8 @@ void recover_grouped_lane_order_if_needed(
 void decompress_grouped_bundle(const std::string &archive_path,
                                const std::vector<std::string> &output_paths,
                                const int num_thr, const bool unzip_flag,
-                               const std::string &manifest_text) {
+                               const std::string &manifest_text,
+                               const bool require_aligned_lanes) {
   const bundle_manifest manifest =
       read_bundle_manifest_from_string(manifest_text);
   SPRING_LOG_INFO("Detected grouped bundle archive (reads + optional read3 + "
@@ -829,7 +857,8 @@ void decompress_grouped_bundle(const std::string &archive_path,
   require_archive_integrity(archive_files, archive_path,
                             /*warn_if_absent=*/true);
   grouped_recovery_metadata recovery_metadata =
-      inspect_grouped_recovery_metadata(manifest, archive_files);
+      inspect_grouped_recovery_metadata(manifest, archive_files,
+                                        require_aligned_lanes);
 
   // Match standard-archive behavior: generated names restore .gz from each
   // member's gzip metadata, and --unzip strips .gz from those names.
@@ -849,7 +878,8 @@ void decompress_grouped_bundle(const std::string &archive_path,
   decompress_grouped_members(manifest, archive_files, staged_outputs, num_thr,
                              unzip_flag);
   recover_grouped_lane_order_if_needed(manifest, archive_files, staged_outputs,
-                                       recovery_metadata, unzip_flag);
+                                       recovery_metadata, unzip_flag,
+                                       require_aligned_lanes);
 
   grouped_staged.commit();
   ProgressBar::SetGlobalInstance(nullptr);
@@ -859,7 +889,8 @@ void decompress_grouped_bundle(const std::string &archive_path,
 
 void decompress(const std::vector<std::string> &input_paths,
                 const std::vector<std::string> &output_paths, const int num_thr,
-                const log_level verbosity_level, const bool unzip_flag) {
+                const log_level verbosity_level, const bool unzip_flag,
+                const bool require_aligned_lanes) {
   Logger::set_level(verbosity_level);
   throw_if_interrupted();
   if (num_thr <= 0) {
@@ -883,9 +914,9 @@ void decompress(const std::vector<std::string> &input_paths,
   const auto manifest_contents =
       read_files_from_tar_memory(input_paths.at(0), {kBundleManifestName});
   if (manifest_contents.contains(kBundleManifestName)) {
-    decompress_grouped_bundle(input_paths.at(0), output_paths, num_thr,
-                              unzip_flag,
-                              manifest_contents.at(kBundleManifestName));
+    decompress_grouped_bundle(
+        input_paths.at(0), output_paths, num_thr, unzip_flag,
+        manifest_contents.at(kBundleManifestName), require_aligned_lanes);
     return;
   }
 

@@ -1731,7 +1731,8 @@ void compress_standard(
     const string_list &staged_inputs = {},
     const std::vector<std::string> *memory_inputs = nullptr,
     std::vector<uint32_t> *memory_grouped_order = nullptr,
-    compression_params *output_params = nullptr) {
+    compression_params *output_params = nullptr,
+    const CompressionSourceMetadata *source_metadata = nullptr) {
   const auto compression_start = clock_type::now();
   auto &stage_storage = storage_plan.stages;
   const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
@@ -1881,6 +1882,25 @@ void compress_standard(
                                    grouped_order_output,
                                    cp.read_info.num_reads);
 
+    if (source_metadata != nullptr) {
+      if (source_metadata->preserve_id != cp.encoding.preserve_id ||
+          source_metadata->preserve_quality != cp.encoding.preserve_quality ||
+          cp.quality.ill_bin_flag || cp.quality.bin_thr_flag ||
+          (source_metadata->quality.ill_bin_flag &&
+           source_metadata->quality.bin_thr_flag) ||
+          (!cp.encoding.preserve_quality &&
+           (source_metadata->quality.ill_bin_flag ||
+            source_metadata->quality.bin_thr_flag))) {
+        throw std::runtime_error(
+            "Source quality metadata requires unmodified input.");
+      }
+      cp.quality = source_metadata->quality;
+      cp.gzip = source_metadata->gzip;
+      cp.read_info.input_filename_1 = source_metadata->input_filename_1;
+      cp.read_info.input_filename_2 = source_metadata->input_filename_2;
+      cp.read_info.note = source_metadata->note;
+    }
+
     if (output_params != nullptr) {
       *output_params = cp;
     }
@@ -2025,12 +2045,19 @@ void compress_grouped_secondary(const grouped_secondary_context &context,
     note += " | ";
   }
   note += group_name;
+  const auto &source_metadata = group_name == "read3-group"
+                                    ? options.source_read3_metadata
+                                    : options.source_index_metadata;
   compress_standard(
       inputs, {archive_path.string()}, options.num_threads, false,
-      options.strip_quality, options.strip_ids, options.quality_options,
-      options.compression_level, note, options.verbosity, false, storage_plan,
+      source_metadata ? !source_metadata->preserve_quality
+                      : options.strip_quality,
+      source_metadata ? !source_metadata->preserve_id : options.strip_ids,
+      options.quality_options, options.compression_level, note,
+      options.verbosity, false, storage_plan,
       memory_route ? &archive_bytes : nullptr, {}, {}, staged_inputs,
-      memory_inputs.empty() ? nullptr : &memory_inputs);
+      memory_inputs.empty() ? nullptr : &memory_inputs, nullptr, nullptr,
+      source_metadata ? &*source_metadata : nullptr);
   for (const auto &path : staged_inputs) {
     std::filesystem::remove(path);
   }
@@ -2154,7 +2181,8 @@ void compress_grouped_bundle(const CompressOptions &options,
         options.verbosity, false, storage_plan,
         memory_route ? &read_archive_bytes : nullptr, {}, shared_order, {},
         nullptr, memory_route && options.strip_order ? &memory_order : nullptr,
-        &primary_params);
+        &primary_params,
+        options.source_metadata ? &*options.source_metadata : nullptr);
 
     const grouped_secondary_context secondary_context{
         .options = std::cref(options),
@@ -2204,6 +2232,13 @@ void compress_grouped_bundle(const CompressOptions &options,
             has_i2 ? std::filesystem::path(options.i2_path).filename().string()
                    : std::string(),
     };
+    if (!options.source_lane_names.at(0).empty()) {
+      manifest.r1_name = options.source_lane_names.at(0);
+      manifest.r2_name = options.source_lane_names.at(1);
+      manifest.r3_name = options.source_lane_names.at(2);
+      manifest.i1_name = options.source_lane_names.at(3);
+      manifest.i2_name = options.source_lane_names.at(4);
+    }
     if (!read3_alias_source.empty()) {
       populate_read3_alias_digests(manifest, primary_params);
     }
@@ -2284,12 +2319,13 @@ void compress_standard_with_storage_plan(
                                               options.input_paths, nullptr);
   evaluate_compression_disk_space(runtime_storage_plan, io_config.archive_path,
                                   options.temp_dir);
-  compress_standard(options.input_paths, options.output_paths,
-                    options.num_threads, options.strip_order,
-                    options.strip_quality, options.strip_ids,
-                    options.quality_options, options.compression_level,
-                    options.note, options.verbosity, options.audit,
-                    runtime_storage_plan, nullptr, options.temp_dir);
+  compress_standard(
+      options.input_paths, options.output_paths, options.num_threads,
+      options.strip_order, options.strip_quality, options.strip_ids,
+      options.quality_options, options.compression_level, options.note,
+      options.verbosity, options.audit, runtime_storage_plan, nullptr,
+      options.temp_dir, {}, {}, nullptr, nullptr, nullptr,
+      options.source_metadata ? &*options.source_metadata : nullptr);
 }
 
 namespace {

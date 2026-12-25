@@ -87,6 +87,7 @@ struct command_line_options {
   bool json_flag = false;
   bool compress_flag = false;
   bool decompress_flag = false;
+  bool upgrade_flag = false;
   bool pairing_only_flag = false;
   bool no_quality_flag = false;
   bool no_ids_flag = false;
@@ -116,8 +117,9 @@ struct command_line_options {
 
 auto print_invalid_mode_and_exit(const std::string &options_description)
     -> int {
-  std::cout << "Exactly one of compress, decompress, or preview needs to "
-               "be specified \n";
+  std::cout
+      << "Exactly one of compress, decompress, upgrade, or preview needs to "
+         "be specified \n";
   std::cout << options_description << "\n";
   return 1;
 }
@@ -206,6 +208,15 @@ auto build_options_description() -> std::string {
       << "                                  plain-text output (and strip .gz\n"
       << "                                  from generated default/prefix "
          "names)\n"
+      << "---------------------------------------------------------------------"
+         "-----------\n"
+      << "* Upgrade Options:\n"
+      << "  --upgrade                       convert an archive to the current "
+         "format\n"
+      << "  -i [ --input ] arg              source archive (left unchanged)\n"
+      << "  -o [ --output ] arg             new archive (must not exist)\n"
+      << "  -m, -t, -l, -r, -w             compression resource and route "
+         "options\n"
       << "---------------------------------------------------------------------"
          "-----------\n"
       << "* Preview Options:\n"
@@ -331,6 +342,10 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
   }
   if (matches_option(arg, "-d", "--decompress")) {
     options.decompress_flag = true;
+    return true;
+  }
+  if (arg == "--upgrade") {
+    options.upgrade_flag = true;
     return true;
   }
   if (matches_option(arg, "-a", "--audit")) {
@@ -655,6 +670,7 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
 auto has_exactly_one_mode(const command_line_options &options) -> bool {
   const int mode_count = static_cast<int>(options.compress_flag) +
                          static_cast<int>(options.decompress_flag) +
+                         static_cast<int>(options.upgrade_flag) +
                          static_cast<int>(options.preview_flag);
   return mode_count == 1;
 }
@@ -673,6 +689,28 @@ void reject_flag(const char *flag_name, const char *mode_name) {
 }
 
 void validate_mode_specific_flags(const command_line_options &options) {
+  if (options.upgrade_flag) {
+    if (options.assay_flag) {
+      reject_flag("--assay", "upgrade");
+    }
+    if (options.unzip_flag) {
+      reject_flag("--unzip/-u", "upgrade");
+    }
+    if (options.json_flag) {
+      reject_flag("--json", "upgrade");
+    }
+    if (options.pairing_only_flag || options.no_quality_flag ||
+        options.no_ids_flag) {
+      reject_flag("--strip/-s", "upgrade");
+    }
+    if (!options.quality_options.empty()) {
+      reject_flag("--qmod/-q", "upgrade");
+    }
+    if (!options.note.empty()) {
+      reject_flag("--note/-n", "upgrade");
+    }
+    return;
+  }
   if (options.compress_flag) {
     if (options.assay_flag) {
       reject_flag("--assay", "compress");
@@ -744,6 +782,19 @@ void validate_mode_specific_flags(const command_line_options &options) {
 void normalize_mode_specific_inputs(command_line_options &options) {
   validate_mode_specific_flags(options);
 
+  if (options.upgrade_flag) {
+    if (!options.r1_path.empty() || !options.r2_path.empty() ||
+        !options.r3_path.empty() || !options.i1_path.empty() ||
+        !options.i2_path.empty()) {
+      throw std::runtime_error(
+          "Upgrade uses --input <archive.sp>, not --R1/--R2/--R3/--I1/--I2.");
+    }
+    if (options.input_paths.size() != 1 || options.output_paths.size() != 1) {
+      throw std::runtime_error(
+          "Upgrade requires exactly one input archive and one output archive.");
+    }
+    return;
+  }
   if (options.preview_flag) {
     const char *const mode_title = "Preview";
     if (!options.r1_path.empty() || !options.r2_path.empty() ||
@@ -940,6 +991,19 @@ auto print_unexpected_error_and_exit(const std::string &error_message) -> int {
 }
 
 void run_requested_mode(const command_line_options &options) {
+  if (options.upgrade_flag) {
+    spring::upgrade({
+        .input_path = options.input_paths.at(0),
+        .output_path = options.output_paths.at(0),
+        .num_threads = options.num_threads,
+        .memory_cap_gb = options.memory_cap_gb,
+        .compression_route = options.compression_route,
+        .compression_level = options.compression_level,
+        .temp_dir = options.temp_dir,
+        .verbosity = options.log_level,
+    });
+    return;
+  }
   if (options.compress_flag) {
     spring::compress({
         .input_paths = options.input_paths,
@@ -979,10 +1043,11 @@ void log_options_for_debugging(const command_line_options &options) {
     return;
   }
 
-  SPRING_LOG_DEBUG("CLI mode: " + std::string(options.compress_flag ? "compress"
-                                              : options.decompress_flag
-                                                  ? "decompress"
-                                                  : "preview/test"));
+  SPRING_LOG_DEBUG("CLI mode: " +
+                   std::string(options.compress_flag     ? "compress"
+                               : options.decompress_flag ? "decompress"
+                               : options.upgrade_flag    ? "upgrade"
+                                                         : "preview/test"));
   const char *compression_route_name = "auto";
   if (options.compression_route == spring::CompressionStorageRoute::memory) {
     compression_route_name = "memory";

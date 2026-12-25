@@ -182,7 +182,7 @@ auto audit_standard_artifact(
   NullDecompressionSink sink;
   sink.set_digest_length_framed(report.cp.read_info.digest_length_framed);
   execute_archive_decompression_plan(artifact, sink, report.cp,
-                                     decompression_plan);
+                                     decompression_plan, policy.num_threads);
 
   report.decoded = true;
   report.verification =
@@ -264,10 +264,11 @@ void audit_archive(const std::string &archive_path, const audit_policy &policy,
   if (manifest.has_r3) {
     if (!manifest.read3_alias_source.empty()) {
       verify_read3_alias_binding(manifest, read_member,
-                                 /*require_digests=*/true);
+                                 policy.require_alias_digests);
       audit_member_report alias;
       alias.label = manifest.r3_name;
       alias.is_alias_binding = true;
+      alias.alias_binding_verified = manifest.read3_alias_digests_present;
       alias.alias_source = manifest.read3_alias_source;
       report_member(alias);
     } else if (!report_member(audit_standard_bytes(

@@ -5,7 +5,9 @@
 
 #include "params.h"
 #include "progress.h"
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,16 @@ enum class CompressionStorageRoute : uint8_t {
   automatic = 0,
   memory = 1,
   disk = 2,
+};
+
+struct CompressionSourceMetadata {
+  compression_params::QualityConfig quality{};
+  compression_params::GzipMetadata gzip{};
+  bool preserve_id = true;
+  bool preserve_quality = true;
+  std::string input_filename_1;
+  std::string input_filename_2;
+  std::string note;
 };
 
 // Named options for compress(). Prefer setting fields by name (or C++20
@@ -45,13 +57,32 @@ struct CompressOptions {
   // When non-empty, disk-path workspaces (.work-tmp / .grouped-tmp) are placed
   // under this directory instead of next to the output archive (e.g. /dev/shm).
   std::string temp_dir;
+  // Used for upgrades after decoding source data without further transforms.
+  std::optional<CompressionSourceMetadata> source_metadata = std::nullopt;
+  std::optional<CompressionSourceMetadata> source_read3_metadata = std::nullopt;
+  std::optional<CompressionSourceMetadata> source_index_metadata = std::nullopt;
+  std::array<std::string, 5> source_lane_names{};
 };
 
 void compress(const CompressOptions &options);
 
+struct UpgradeOptions {
+  std::string input_path;
+  std::string output_path;
+  int num_threads = 1;
+  double memory_cap_gb = 0.0;
+  CompressionStorageRoute compression_route =
+      CompressionStorageRoute::automatic;
+  int compression_level = DEFAULT_COMPRESSION_LEVEL;
+  std::string temp_dir;
+  log_level verbosity = log_level::info;
+};
+
+void upgrade(const UpgradeOptions &options);
+
 void decompress(const string_list &input_paths, const string_list &output_paths,
                 int num_thr = 1, log_level verbosity_level = log_level::info,
-                bool unzip_flag = false);
+                bool unzip_flag = false, bool require_aligned_lanes = false);
 
 } // namespace spring
 

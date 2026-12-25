@@ -18,6 +18,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
+- Add `--upgrade` to audit, reconstruct, recompress, and verify supported older SPRING2 and legacy SPRING archives without modifying the source; retain loss and gzip metadata, and fail when grouped lane alignment cannot be established.
 - Show the archive format version in text previews, or `legacy` for original SPRING archives.
 - Add `--preview --assay` (`-y`) to report recorded assay metadata or detect an assay from one decoded read block, optionally alongside a full audit. Preview JSON also accepts `-j` as an alias for `--json`.
 - Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.

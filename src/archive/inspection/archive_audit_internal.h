@@ -24,6 +24,7 @@ struct audit_member_report {
   archive_integrity_result container;
   bool decoded = false;
   bool is_alias_binding = false;
+  bool alias_binding_verified = true;
   std::string alias_source;
   compression_params cp{};
   reconstructed_stream_digests actual_digests{};
@@ -34,6 +35,8 @@ struct audit_member_report {
 struct audit_policy {
   bool warn_if_absent = true;
   bool throw_on_container_mismatch = true;
+  bool require_alias_digests = true;
+  int num_threads = 0;
 };
 
 struct audit_events {

@@ -10,6 +10,44 @@ spring2 -d -i <archive.sp> [-o <outputs...>]
 
 Decompression uses `--input` / `-i` and does not use `--R1`, `--R2`, `--R3`, `--I1`, or `--I2`.
 
+## Upgrading Archives
+
+Convert a supported older SPRING2 or legacy SPRING archive into a new archive
+using the current writer:
+
+```bash
+spring2 --upgrade -i old.sp -o new.sp --threads 4 --memory 8
+```
+
+Upgrade audits the source, restores its recoverable records, recompresses them,
+audits the result, and compares decoded records before publishing. Missing
+historical integrity checks are reported as skipped, not verified. Paired and
+grouped records are verified together, including when order was stripped.
+Legacy grouped archives that cannot be reliably realigned fail without an
+output. Upgrade also rejects older grouped archives whose primary order was
+stripped while an independent secondary lane retained its order, because the
+current grouped writer cannot retain both orders. Stripped identifiers,
+qualities, or original ordering cannot be
+recovered; already-binned quality values are not binned again. Available input
+names, notes, and gzip metadata are carried forward, but regenerated gzip bytes
+need not be identical. Historical assay metadata is not copied.
+
+The source is left untouched, and the destination must be distinct and absent.
+The output is staged on the destination filesystem and published only after
+verification; the filesystem must support hard links. The current writer emits
+format 2 or 3 as needed, rather than always producing format 3.
+
+Temporary space can exceed the source archive size: upgrade keeps a source
+snapshot, reconstructed data, verification runs, and compression workspaces.
+`--tmp-dir` selects the workspace parent; the candidate archive is staged
+beside the destination. On Windows, workspace access follows inherited directory
+ACLs; choose a protected temporary directory for sensitive data. `--memory`
+and `--threads` use compression's budgeting
+and thread-capping behavior for recompression. Audit, decoding, verification,
+OS/runtime memory, and temporary disk are not hard-limited by that budget.
+An interrupted run normally cleans up its workspaces; forced termination may
+leave temporary files.
+
 ## Basic Examples
 
 Restore a single-end archive:

@@ -3,8 +3,8 @@
 #include "app/command_internal.h"
 #include "archive/archive_integrity.h"
 #include "archive/fs_utils.h"
-#include "archive/integrity_utils.h"
 #include "archive/inspection/archive_preview.h"
+#include "archive/integrity_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/stream_modes.h"
@@ -12,6 +12,7 @@
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "upgrade/workflow/upgrade_verification.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -46,6 +47,131 @@ using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
 using integration_test_support::write_fastq_record;
+
+TEST_CASE("Previously binned quality is recorded without rebinning") {
+  const fs::path dir = "upgrade_quality_provenance_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = (dir / "input.fastq").string();
+  const std::string archive = (dir / "output.sp").string();
+  const std::string restored = (dir / "restored.fastq").string();
+  const std::string records = "@read\nACGT\n+\n++++\n";
+  std::ofstream(input, std::ios::binary) << records;
+  spring::CompressionSourceMetadata source;
+  source.quality.bin_thr_flag = true;
+  source.quality.bin_thr_thr = 10;
+  source.quality.bin_thr_low = 10;
+  source.quality.bin_thr_high = 20;
+  source.input_filename_1 = "original.fastq";
+  spring::CompressOptions options;
+  options.input_paths = {input};
+  options.output_paths = {archive};
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::quiet;
+  options.source_metadata = source;
+  spring::compress(options);
+  spring::decompress({archive}, {restored}, 1, spring::log_level::quiet);
+  CHECK(read_file_binary(restored) == records);
+  const auto members = spring::read_files_from_tar_memory(archive, {"cp.bin"});
+  std::istringstream input_params(members.at("cp.bin"), std::ios::binary);
+  spring::compression_params cp{};
+  spring::read_compression_params(input_params, cp);
+  CHECK(cp.quality.bin_thr_flag);
+  CHECK(cp.quality.bin_thr_thr == 10);
+  CHECK(cp.read_info.input_filename_1 == "original.fastq");
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Upgrade verification compares complete grouped tuples") {
+  const fs::path dir = "upgrade_verify_tuples_test_tmp";
+  fs::create_directories(dir);
+  const auto path = [&](const char *name) { return (dir / name).string(); };
+  const auto write = [&](const char *name, const std::string &text) {
+    std::ofstream(path(name), std::ios::binary) << text;
+  };
+  const std::string a1 = "@a\nAC\n+\n!!\n";
+  const std::string b1 = "@b\nTG\n+\n##\n";
+  const std::string a2 = "@a\nGT\n+\n$$\n";
+  const std::string b2 = "@b\nCA\n+\n%%\n";
+  write("s1", a1 + b1 + a1);
+  write("s2", a2 + b2 + a2);
+  write("c1", b1 + a1 + a1);
+  write("c2", b2 + a2 + a2);
+  const std::vector<spring::UpgradeVerificationLane> lanes{
+      {path("s1"), path("c1"), false, true, true},
+      {path("s2"), path("c2"), false, true, true},
+  };
+  CHECK_NOTHROW(spring::verify_upgrade_records(lanes, false, dir));
+  CHECK_THROWS_AS(spring::verify_upgrade_records(lanes, true, dir),
+                  std::runtime_error);
+  write("c2", a2 + b2 + a2);
+  CHECK_THROWS_AS(spring::verify_upgrade_records(lanes, false, dir),
+                  std::runtime_error);
+  write("c1", b1 + b1 + a1);
+  write("c2", b2 + b2 + a2);
+  CHECK_THROWS_AS(spring::verify_upgrade_records(lanes, false, dir),
+                  std::runtime_error);
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Upgrade verification merges unordered runs") {
+  const fs::path dir = "upgrade_verify_runs_test_tmp";
+  fs::create_directories(dir);
+  const std::string source = (dir / "source.fastq").string();
+  const std::string candidate = (dir / "candidate.fastq").string();
+  {
+    std::ofstream original(source, std::ios::binary);
+    std::ofstream reversed(candidate, std::ios::binary);
+    REQUIRE(original.is_open());
+    REQUIRE(reversed.is_open());
+    const std::string body =
+        "\n" + std::string(200, 'A') + "\n+\n" + std::string(200, 'I') + "\n";
+    constexpr int records = 23000;
+    for (int i = 0; i < records; ++i) {
+      original << '@' << i << body;
+      reversed << '@' << (records - i - 1) << body;
+    }
+    REQUIRE(static_cast<bool>(original));
+    REQUIRE(static_cast<bool>(reversed));
+  }
+  CHECK_NOTHROW(spring::verify_upgrade_records(
+      {{source, candidate, false, true, true}}, false, dir));
+  fs::remove_all(dir);
+}
+
+TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
+  const fs::path dir = "upgrade_format_three_test_tmp";
+  fs::create_directories(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string gzip = (dir / "reads.fastq.gz").string();
+  const std::string source = (dir / "source.sp").string();
+  const std::string candidate = (dir / "candidate.sp").string();
+  const std::string output = (dir / "output.fastq").string();
+  const std::string text = "@first\r\nACGT\r\n+description\r\n!!!!\r\n"
+                           "@second\nTGCA\n+\n####";
+  std::ofstream(input, std::ios::binary) << text;
+  create_gzip_copy({.input_path = input, .output_path = gzip, .level = 9});
+  run_spring(spring_exe() + " -c --R1 " + q(gzip) + " -o " + q(source) +
+             " -t 1 -n original-note");
+  spring::UpgradeOptions options;
+  options.input_path = source;
+  options.output_path = candidate;
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::quiet;
+  spring::upgrade(options);
+  spring::decompress({candidate}, {output}, 1, spring::log_level::quiet, true);
+  CHECK(read_file_binary(output) == text);
+  {
+    spring::SpringReader old_reader(source, 1);
+    spring::SpringReader new_reader(candidate, 1);
+    CHECK(new_reader.params().read_info.archive_format_version ==
+          spring::ARCHIVE_FORMAT_VERSION_V3);
+    CHECK(new_reader.params().read_info.note == "original-note");
+    CHECK(new_reader.params().gzip.streams[0].was_gzipped);
+    CHECK(new_reader.params().gzip.streams[0].compressed_size ==
+          old_reader.params().gzip.streams[0].compressed_size);
+  }
+  fs::remove_all(dir);
+}
 
 namespace {
 

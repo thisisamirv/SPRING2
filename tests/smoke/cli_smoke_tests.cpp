@@ -468,6 +468,25 @@ TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
                               asset_path("fixture_4.fastq")}) != 0);
 }
 
+TEST_CASE("Smoke upgrade rejects conflicting modes and lossy options") {
+  const SmokeWorkspace workspace("upgrade_invalid_options");
+  const auto archive = workspace.path("source.sp");
+  const auto output = workspace.path("output.sp");
+  run_spring(
+      {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-t", "1"});
+  CHECK(run_spring_exit_code(
+            {"--upgrade", "--preview", "-i", archive, "-o", output}) != 0);
+  CHECK(run_spring_exit_code({"--upgrade", "-i", archive}) != 0);
+  CHECK(run_spring_exit_code(
+            {"--upgrade", "-i", archive, "-o", output, "--strip", "q"}) != 0);
+  CHECK(run_spring_exit_code(
+            {"--upgrade", "-i", archive, "-o", output, "-q", "ill_bin"}) != 0);
+  CHECK(run_spring_exit_code(
+            {"--upgrade", "-i", archive, "-o", output, "-m", "-1"}) != 0);
+  CHECK(run_spring_exit_code(
+            {"--upgrade", "-i", archive, "-o", output, "-t", "0"}) != 0);
+}
+
 TEST_CASE("Smoke CLI limits assay detection to preview") {
   const SmokeWorkspace workspace("preview_only_assay");
   const auto archive = workspace.path("archive.sp");

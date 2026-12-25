@@ -17,6 +17,12 @@ spring2 -d -i <archive.sp> [-o <outputs...>] [--unzip]
 # or: spring2 -d <archive.sp> [-o <outputs...>] [--unzip]
 ```
 
+Upgrade:
+
+```bash
+spring2 --upgrade -i <old.sp> -o <new.sp> [-t <threads>] [-m <GB>]
+```
+
 Preview:
 
 ```bash
@@ -55,6 +61,19 @@ spring2 --preview -i <archive.sp> [--assay] [--audit] [--json]
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-a`, `--audit`: run a full in-memory archive integrity audit before writing outputs
 - `-u`, `--unzip`: force plain-text output even if the original input was gzipped
+
+## Upgrade Options
+
+- `--upgrade`: audit, decode, recompress, and verify an archive using the current writer. The source remains unchanged; the output must not already exist.
+- `-i`, `--input <arg>` and `-o`, `--output <arg>`: exactly one source and one distinct destination archive
+- `-t`, `--threads`, `-m`, `--memory`, `-l`, `--level`, `-r`, `--compression-route`, and `-w`, `--tmp-dir`: use compression's thread, budget, level, route, and workspace settings
+
+The memory budget applies to the compression phase as it does for `--compress`;
+the audit, decoding, verification, OS/runtime memory, and temporary files are
+not hard-limited by it. Upgrade always audits both archives and reports
+unavailable checks as skipped. It fails if grouped lane alignment cannot be
+established. See [Decompression Guide](DECOMPRESSION.md#upgrading-archives)
+for fidelity and workspace details.
 
 ## Preview Options
 

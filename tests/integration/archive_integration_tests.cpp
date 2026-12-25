@@ -132,6 +132,224 @@ auto memory_tar_sources(
   return sources;
 }
 
+TEST_CASE(
+    "Upgrade preserves historical archives and does not replace outputs") {
+  const fs::path dir = "upgrade_historical_test_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  struct Fixture {
+    const char *path;
+    std::size_t lanes;
+  };
+  for (const Fixture fixture : {
+           Fixture{"compat/legacy/pe_fastq.spring", 2},
+           Fixture{"compat/1.4.0/dna_se_fasta.sp", 1},
+           Fixture{"compat/1.4.0/sc_atac.sp", 4},
+       }) {
+    const std::string source = asset_path(fixture.path);
+    const auto source_bytes = read_file_binary(source);
+    const fs::path case_dir = dir / std::to_string(fixture.lanes);
+    fs::create_directories(case_dir);
+    const std::string upgraded = (case_dir / "upgraded.sp").string();
+    spring::UpgradeOptions options;
+    options.input_path = source;
+    options.output_path = upgraded;
+    options.num_threads = 1;
+    options.memory_cap_gb = 2;
+    options.verbosity = log_level::quiet;
+    spring::upgrade(options);
+    CHECK(read_file_binary(source) == source_bytes);
+    std::vector<std::string> before;
+    std::vector<std::string> after;
+    for (std::size_t lane = 0; lane < fixture.lanes; ++lane) {
+      before.push_back((case_dir / ("before" + std::to_string(lane))).string());
+      after.push_back((case_dir / ("after" + std::to_string(lane))).string());
+    }
+    decompress({source}, before, 1, log_level::quiet, true);
+    decompress({upgraded}, after, 1, log_level::quiet, true);
+    for (std::size_t lane = 0; lane < fixture.lanes; ++lane) {
+      CHECK(read_file_binary(before.at(lane)) ==
+            read_file_binary(after.at(lane)));
+    }
+    const auto existing = read_file_binary(upgraded);
+    CHECK_THROWS_AS(spring::upgrade(options), std::runtime_error);
+    CHECK(read_file_binary(upgraded) == existing);
+    options.output_path = source;
+    CHECK_THROWS_AS(spring::upgrade(options), std::runtime_error);
+    CHECK(read_file_binary(source) == source_bytes);
+  }
+}
+
+TEST_CASE(
+    "Upgrade retains binned quality and uses compression resource options") {
+  const fs::path dir = "upgrade_binned_test_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string source = (dir / "source.sp").string();
+  const std::string output = (dir / "upgraded.sp").string();
+  const std::string before = (dir / "before.fastq").string();
+  const std::string after = (dir / "after.fastq").string();
+  const std::string log = (dir / "upgrade.log").string();
+  {
+    std::ofstream file(input, std::ios::binary);
+    file << "@a\r\nACGT\r\n+description\r\n!!!!\r\n@b\nTGCA\n+\n5555";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
+             " -t 1 -q binary 10 20 10");
+  REQUIRE(system_status(spring_exe() + " --upgrade -i " + q(source) + " -o " +
+                        q(output) + " -t 2 -m 1 > " + q(log) + " 2>&1") == 0);
+  CHECK(read_file_binary(log).find(
+            "reducing requested thread count from 2 to 1") !=
+        std::string::npos);
+  decompress({source}, {before}, 1, log_level::quiet, true);
+  decompress({output}, {after}, 1, log_level::quiet, true);
+  CHECK(read_file_binary(before) == read_file_binary(after));
+  SpringReader reader(output, 1);
+  CHECK(reader.params().quality.bin_thr_flag);
+  CHECK(reader.params().quality.bin_thr_thr == 10);
+  CHECK(reader.params().quality.bin_thr_low == 10);
+  CHECK(reader.params().quality.bin_thr_high == 20);
+  const std::string too_small = (dir / "insufficient-memory.sp").string();
+  const std::string source_bytes = read_file_binary(source);
+  CHECK(system_status(spring_exe() + " --upgrade -i " + q(source) + " -o " +
+                      q(too_small) + " -t 2 -m 0.00001 > " + q(log) +
+                      " 2>&1") != 0);
+  CHECK_FALSE(fs::exists(too_small));
+  CHECK(read_file_binary(source) == source_bytes);
+}
+
+TEST_CASE("Upgrade keeps stripped grouped records together") {
+  const fs::path dir = "upgrade_grouped_stripped_test_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string r1 = (dir / "r1.fastq").string();
+  const std::string r2 = (dir / "r2.fastq").string();
+  const std::string i1 = (dir / "i1.fastq").string();
+  const std::string i2 = (dir / "i2.fastq").string();
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = i1,
+      .i2_path = i2,
+      .num_records = 200,
+  });
+  const std::string source = (dir / "source.sp").string();
+  const std::string output = (dir / "upgraded.sp").string();
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
+             q(i1) + " --I2 " + q(i2) + " -o " + q(source) + " -t 1 -s io");
+  spring::UpgradeOptions options;
+  options.input_path = source;
+  options.output_path = output;
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  options.compression_route = spring::CompressionStorageRoute::disk;
+  options.temp_dir = (dir / "workspace").string();
+  spring::upgrade(options);
+  CHECK(fs::is_empty(options.temp_dir));
+  const std::vector<std::string> before{
+      (dir / "b1").string(), (dir / "b2").string(), (dir / "b3").string(),
+      (dir / "b4").string()};
+  const std::vector<std::string> after{
+      (dir / "a1").string(), (dir / "a2").string(), (dir / "a3").string(),
+      (dir / "a4").string()};
+  decompress({source}, before, 1, log_level::quiet, true);
+  decompress({output}, after, 1, log_level::quiet, true);
+  const auto tuples = [](const std::vector<std::string> &paths) {
+    std::vector<std::ifstream> inputs;
+    for (const auto &path : paths) {
+      inputs.emplace_back(path, std::ios::binary);
+      REQUIRE(inputs.back().is_open());
+    }
+    std::vector<std::string> result;
+    for (;;) {
+      std::string tuple;
+      std::size_t count = 0;
+      for (auto &file : inputs) {
+        std::string header;
+        if (!std::getline(file, header)) {
+          continue;
+        }
+        ++count;
+        std::string seq;
+        std::string plus;
+        std::string quality;
+        REQUIRE(static_cast<bool>(std::getline(file, seq)));
+        REQUIRE(static_cast<bool>(std::getline(file, plus)));
+        REQUIRE(static_cast<bool>(std::getline(file, quality)));
+        tuple += std::to_string(seq.size()) + ":" + seq +
+                 std::to_string(quality.size()) + ":" + quality;
+      }
+      if (count == 0) {
+        break;
+      }
+      REQUIRE(count == inputs.size());
+      result.push_back(std::move(tuple));
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+  };
+  CHECK(tuples(before) == tuples(after));
+  SpringReader reader(output, 1);
+  CHECK_FALSE(reader.params().encoding.preserve_order);
+  CHECK_FALSE(reader.params().encoding.preserve_id);
+}
+
+TEST_CASE("Upgrade rejects corrupt archives before publishing") {
+  const fs::path dir = "upgrade_corrupt_test_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string archive = (dir / "source.sp").string();
+  const std::string corrupt = (dir / "corrupt.sp").string();
+  const std::string output = (dir / "output.sp").string();
+  create_dummy_fastq(input, 20);
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
+             " -t 1");
+  auto members = spring::read_all_files_from_tar_memory(archive);
+  corrupt_sequence_digest(members);
+  spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
+  const std::string original = read_file_binary(corrupt);
+  spring::UpgradeOptions options;
+  options.input_path = corrupt;
+  options.output_path = output;
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  CHECK_THROWS_AS(spring::upgrade(options), std::runtime_error);
+  CHECK_FALSE(fs::exists(output));
+  CHECK(read_file_binary(corrupt) == original);
+}
+
+TEST_CASE("Upgrade reports unavailable historical alias binding") {
+  const fs::path dir = "upgrade_alias_without_digest_test_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string r1 = (dir / "r1.fastq").string();
+  const std::string r2 = (dir / "r2.fastq").string();
+  create_custom_paired_fastqs(
+      {.r1_path = r1, .r2_path = r2, .num_records = 20});
+  const std::string original = (dir / "original.sp").string();
+  const std::string source = (dir / "source.sp").string();
+  const std::string output = (dir / "upgraded.sp").string();
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
+             q(r1) + " -o " + q(original) + " -t 1");
+  auto members = spring::read_all_files_from_tar_memory(original);
+  auto manifest =
+      spring::read_bundle_manifest_from_string(members.at("bundle.meta"));
+  REQUIRE_FALSE(manifest.read3_alias_source.empty());
+  manifest.read3_alias_digests_present = false;
+  members.at("bundle.meta") = spring::serialize_bundle_manifest(manifest);
+  members.erase("integrity.meta");
+  spring::create_tar_archive_from_sources(source, memory_tar_sources(members));
+  spring::UpgradeOptions options;
+  options.input_path = source;
+  options.output_path = output;
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  CHECK_NOTHROW(spring::upgrade(options));
+  CHECK(fs::exists(output));
+}
+
 TEST_CASE("Assay-like reads use generic compression without transforms") {
   const fs::path dir = "generic_assay_reads_tmp";
   fs::create_directories(dir);
@@ -900,6 +1118,21 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   create_bundle();
   const std::array<std::string, 5> originals{r1, r2, r1, i1, i2};
   check_recovered_lanes({dir, grouped}, originals);
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
+             " -t 1");
+  create_bundle();
+  spring::UpgradeOptions mixed_order;
+  mixed_order.input_path = grouped;
+  mixed_order.output_path = dir + "/mixed-order-upgrade.sp";
+  mixed_order.num_threads = 1;
+  CHECK_THROWS_WITH_AS(
+      spring::upgrade(mixed_order),
+      "Cannot upgrade grouped archive without losing independently "
+      "preserved secondary lane order.",
+      std::runtime_error);
+  CHECK_FALSE(fs::exists(mixed_order.output_path));
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) +
+             " -t 1 --strip o");
   const auto check_fallback = [&](const std::string &reason) {
     create_bundle();
     const std::string log = dir + "/fallback.log";
@@ -917,6 +1150,19 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
     CHECK(read_file_binary(log).find(reason) != std::string::npos);
     CHECK(read_file_binary(log).find("Grouped lane alignment restored") ==
           std::string::npos);
+    const std::string previous = read_file_binary(outputs.at(0));
+    CHECK_THROWS_AS(decompress({grouped}, {outputs.begin(), outputs.end()}, 1,
+                               log_level::quiet, false, true),
+                    std::runtime_error);
+    CHECK(read_file_binary(outputs.at(0)) == previous);
+    const std::string upgrade_output = dir + "/must-not-upgrade.sp";
+    spring::UpgradeOptions upgrade_options;
+    upgrade_options.input_path = grouped;
+    upgrade_options.output_path = upgrade_output;
+    upgrade_options.num_threads = 1;
+    upgrade_options.verbosity = log_level::quiet;
+    CHECK_THROWS_AS(spring::upgrade(upgrade_options), std::runtime_error);
+    CHECK_FALSE(fs::exists(upgrade_output));
     const std::string standalone3 = dir + "/standalone3.fastq";
     const std::string standalone1 = dir + "/standalone1.fastq";
     const std::string standalone2 = dir + "/standalone2.fastq";
