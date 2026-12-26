@@ -1,6 +1,6 @@
 # SPRING2 Documentation
 
-Documentation for building, running, and working with SPRING2 archives.
+SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-end data and gzipped FASTQ inputs. SPRING2 substantially modernizes the original SPRING. It upgrades the build system to C++20 and CMake 3.31+, removes the remaining Boost dependency, adds first-class cross-platform support for Linux, macOS, and native Windows builds, and expands the runtime to cover grouped lane archives, preview and audit workflows, richer gzip metadata preservation, cleaner developer and benchmarking tooling, and most importantly, much faster compression and decompression runs.
 
 ## Start Here
 

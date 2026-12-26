@@ -66,8 +66,9 @@ public:
    * @param num_thr Number of threads to use for background decompression (0 for
    * auto).
    * @param scope Whether to reconstruct the whole member or only its first
-   * read block. FirstBlock does not bound archive I/O or shared-stream
-   * decoding.
+   * read block. FirstBlock streams archive members and retains only the first
+   * block and required shared streams. Integrity checks still read every
+   * member, and shared-stream decoding is not memory-bounded.
    * @throws std::runtime_error if the lane is absent or the archive is not a
    * grouped bundle (for Read3/Index).
    */

@@ -20,6 +20,9 @@ struct tar_archive_source {
   bool from_memory = false;
 };
 
+void validate_archive_entry_name(const std::string &entry_name);
+auto normalize_archive_entry_name(std::string entry_name) -> std::string;
+
 // Case-insensitive ".gz" / ".GZ" / etc. suffix check for path-based gzip
 // detection (Windows-friendly; matches size planning and open paths).
 auto path_has_gzip_suffix(const std::string &path) -> bool;

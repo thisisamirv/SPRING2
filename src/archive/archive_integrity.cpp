@@ -304,12 +304,11 @@ auto verify_archive_integrity(
   }
 }
 
-auto require_archive_integrity_result(
-    const std::unordered_map<std::string, std::string> &files,
-    const std::string &archive_label, bool warn_if_absent,
-    const int num_threads) -> archive_integrity_result {
-  const archive_integrity_result result =
-      verify_archive_integrity(files, num_threads);
+namespace {
+
+auto enforce_integrity_result(const archive_integrity_result &result,
+                              const std::string &archive_label,
+                              bool warn_if_absent) -> archive_integrity_result {
   switch (result.status) {
   case archive_integrity_status::verified:
     SPRING_LOG_DEBUG("Container integrity verified for " + archive_label +
@@ -331,11 +330,64 @@ auto require_archive_integrity_result(
   return result;
 }
 
+} // namespace
+
+auto require_archive_integrity_result(
+    const std::unordered_map<std::string, std::string> &files,
+    const std::string &archive_label, bool warn_if_absent,
+    const int num_threads) -> archive_integrity_result {
+  return enforce_integrity_result(verify_archive_integrity(files, num_threads),
+                                  archive_label, warn_if_absent);
+}
+
 void require_archive_integrity(
     const std::unordered_map<std::string, std::string> &files,
     const std::string &archive_label, bool warn_if_absent) {
   static_cast<void>(
       require_archive_integrity_result(files, archive_label, warn_if_absent));
+}
+
+void require_archive_integrity_digests(
+    const std::unordered_map<std::string, sha256_digest> &digests,
+    const std::string *manifest_content, const std::string &archive_label) {
+  if (manifest_content == nullptr) {
+    static_cast<void>(enforce_integrity_result(
+        {.status = archive_integrity_status::skipped_absent,
+         .detail = "integrity.meta absent"},
+        archive_label, true));
+    return;
+  }
+  const auto result = [&]() -> archive_integrity_result {
+    try {
+      const auto manifest = parse_integrity_manifest(*manifest_content);
+      for (const auto &expected : manifest.members) {
+        const auto actual = digests.find(expected.path);
+        if (actual == digests.end()) {
+          return {.status = archive_integrity_status::mismatch,
+                  .detail = "missing member listed in integrity.meta: " +
+                            expected.path};
+        }
+        if (actual->second != expected.digest) {
+          return {.status = archive_integrity_status::mismatch,
+                  .detail = "SHA-256 mismatch for member: " + expected.path +
+                            " (expected " + sha256_to_hex(expected.digest) +
+                            ", actual " + sha256_to_hex(actual->second) + ")"};
+        }
+      }
+      if (digests.size() != manifest.members.size()) {
+        return {.status = archive_integrity_status::mismatch,
+                .detail = "archive contains member not listed in "
+                          "integrity.meta"};
+      }
+      return {.status = archive_integrity_status::verified,
+              .detail = "root=" + sha256_to_hex(manifest.root) +
+                        ", members=" + std::to_string(manifest.members.size())};
+    } catch (const std::exception &ex) {
+      return {.status = archive_integrity_status::mismatch,
+              .detail = ex.what()};
+    }
+  }();
+  static_cast<void>(enforce_integrity_result(result, archive_label, true));
 }
 
 } // namespace spring

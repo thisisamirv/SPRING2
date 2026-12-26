@@ -69,6 +69,11 @@ void require_archive_integrity(
     const std::unordered_map<std::string, std::string> &files,
     const std::string &archive_label, bool warn_if_absent = true);
 
+// Verify streamed member digests against an optional integrity manifest.
+void require_archive_integrity_digests(
+    const std::unordered_map<std::string, sha256_digest> &digests,
+    const std::string *manifest_content, const std::string &archive_label);
+
 // Same checks and messages as require_archive_integrity, but returns the
 // verification result so callers can report which state applied.
 auto require_archive_integrity_result(

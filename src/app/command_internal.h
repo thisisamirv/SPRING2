@@ -67,6 +67,9 @@ void populate_read3_alias_digests(bundle_manifest &manifest,
 void verify_read3_alias_binding(const bundle_manifest &manifest,
                                 const std::string &read_archive_contents,
                                 bool require_digests);
+void verify_read3_alias_binding(const bundle_manifest &manifest,
+                                const compression_params &cp,
+                                bool require_digests);
 auto resolve_compression_memory_budget_bytes(
     double memory_cap_gb, memory_detection_report *report = nullptr)
     -> uint64_t;

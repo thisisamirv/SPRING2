@@ -13,6 +13,7 @@
 #include "params.h"
 #include "progress.h"
 #include "resource/memory_budget.h"
+#include "tar_utils.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -24,17 +25,110 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <queue>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace spring {
 
 namespace {
+
+auto first_block_member_needed(std::string_view name) -> bool {
+  if (name == "cp.bin" || name.starts_with("read_seq.bin") ||
+      name == "id_1.bsc" || name == "id_2.bsc" || name == "format_1.bsc" ||
+      name == "format_2.bsc" || name == "tail_1.bin" || name == "tail_2.bin" ||
+      name == "atac_adapter_1.bin.bsc" || name == "atac_adapter_2.bin.bsc" ||
+      name == "cb_prefix.dna.bsc" || name == "cb_prefix.qual.bsc") {
+    return true;
+  }
+  constexpr std::array prefixes{
+      "read_flag.txt.",
+      "read_noise.txt.",
+      "read_noisepos.bin.",
+      "read_pos.bin.",
+      "read_pos_pair.bin.",
+      "read_rev.txt.",
+      "read_rev_pair.txt.",
+      "read_lengths.bin.",
+      "read_unaligned.txt.",
+      "read_1.",
+      "read_2.",
+      "readlength_1.",
+      "readlength_2.",
+      "quality_1.",
+      "quality_2.",
+      "id_1.",
+      "id_2.",
+      "fasta_layout_1.",
+      "fasta_layout_2.",
+  };
+  for (const std::string_view prefix : prefixes) {
+    if (name.starts_with(prefix)) {
+      const auto suffix = name.substr(prefix.size());
+      return suffix == "0" || suffix == "0.bsc";
+    }
+  }
+  return false;
+}
+
+auto load_first_block_members(tar::Reader &reader, const std::string &label)
+    -> std::unordered_map<std::string, std::string> {
+  std::unordered_map<std::string, std::string> members;
+  std::unordered_map<std::string, sha256_digest> digests;
+  std::optional<std::string> manifest;
+  std::array<char, 65536> buffer{};
+  tar::Entry entry;
+  std::size_t retained_bytes = 0;
+  while (reader.next(entry)) {
+    const std::string name = normalize_archive_entry_name(entry.path);
+    if (name.empty() || entry.type == tar::EntryType::Directory) {
+      reader.skip_payload();
+      continue;
+    }
+    if (entry.type != tar::EntryType::Regular) {
+      throw std::runtime_error("Archive contains unsupported entry type: " +
+                               name);
+    }
+    validate_archive_entry_name(name);
+    if (members.contains(name)) {
+      throw std::runtime_error("Duplicate archive member: " + name);
+    }
+    auto [member, inserted] = members.emplace(name, std::string{});
+    static_cast<void>(inserted);
+    const bool retain =
+        name == kIntegrityManifestName || first_block_member_needed(name);
+    Sha256 hash;
+    for (;;) {
+      const auto count =
+          reader.read_payload_chunk(buffer.data(), buffer.size());
+      if (count == 0) {
+        break;
+      }
+      hash.update(buffer.data(), count);
+      if (retain) {
+        member->second.append(buffer.data(), count);
+        retained_bytes += count;
+      }
+    }
+    if (name == kIntegrityManifestName) {
+      manifest = std::move(member->second);
+    } else {
+      digests.emplace(name, hash.final());
+    }
+  }
+  require_archive_integrity_digests(digests, manifest ? &*manifest : nullptr,
+                                    label);
+  SPRING_LOG_DEBUG("First-block archive members retained: " +
+                   std::to_string(retained_bytes) + " bytes");
+  return members;
+}
 
 struct digest_words {
   std::span<uint32_t, 2> sequence;
@@ -244,22 +338,41 @@ public:
         user_num_thr_(num_thr), scope_(scope) {
     artifact_.scratch_dir.clear();
     const auto manifest_contents =
-        read_files_from_tar_memory(archive_path_, {kBundleManifestName});
+        scope_ == SpringReaderScope::FirstBlock
+            ? read_files_from_nested_tars(archive_path_, {kBundleManifestName},
+                                          {})
+            : read_files_from_tar_memory(archive_path_, {kBundleManifestName});
+    std::optional<bundle_manifest> alias_manifest;
     if (manifest_contents.contains(kBundleManifestName)) {
       const bundle_manifest manifest = read_bundle_manifest_from_string(
           manifest_contents.at(kBundleManifestName));
-      open_grouped_member(manifest);
+      if (scope_ == SpringReaderScope::FirstBlock) {
+        open_grouped_first_block(manifest);
+        if (lane_ == SpringReaderLane::Read3 &&
+            !manifest.read3_alias_source.empty()) {
+          alias_manifest = manifest;
+        }
+      } else {
+        open_grouped_member(manifest);
+      }
     } else {
       if (lane_ != SpringReaderLane::Reads) {
         throw std::runtime_error(
             "SpringReaderLane::Read3 and SpringReaderLane::Index require a "
             "grouped SPRING2 bundle archive.");
       }
-      artifact_.files = read_all_files_from_tar_memory(archive_path_);
+      if (scope_ == SpringReaderScope::FirstBlock) {
+        tar::Reader reader{tar::FromFile{archive_path_}};
+        artifact_.files = load_first_block_members(reader, archive_path_);
+      } else {
+        artifact_.files = read_all_files_from_tar_memory(archive_path_);
+      }
     }
 
-    require_archive_integrity(artifact_.files, archive_path_,
-                              /*warn_if_absent=*/true);
+    if (scope_ != SpringReaderScope::FirstBlock) {
+      require_archive_integrity(artifact_.files, archive_path_,
+                                /*warn_if_absent=*/true);
+    }
 
     if (!artifact_.contains("cp.bin")) {
       SPRING_LOG_DEBUG("block_id=spring-reader:metadata, SpringReader metadata "
@@ -271,6 +384,10 @@ public:
       read_archive_compression_params(artifact_, params_);
     } catch (const std::exception &) {
       throw std::runtime_error("Failed to parse archive metadata.");
+    }
+    if (alias_manifest) {
+      verify_read3_alias_binding(*alias_manifest, params_,
+                                 /*require_digests=*/false);
     }
     decompression_plan_ = build_archive_decompression_plan(params_);
     ensure_archive_decompression_plan_supported(decompression_plan_);
@@ -544,6 +661,51 @@ private:
       return "index";
     }
     return "unknown";
+  }
+
+  void open_grouped_first_block(const bundle_manifest &manifest) {
+    std::string member_name;
+    switch (lane_) {
+    case SpringReaderLane::Reads:
+      member_name = manifest.read_archive_name;
+      break;
+    case SpringReaderLane::Read3:
+      if (!manifest.has_r3) {
+        throw std::runtime_error(
+            "Grouped archive does not contain an R3 lane.");
+      }
+      if (manifest.read3_alias_source.empty()) {
+        member_name = manifest.read3_archive_name;
+      } else {
+        member_name = manifest.read_archive_name;
+        emit_stream_only_ = manifest.read3_alias_source == "R2" ? 1 : 0;
+        expose_as_single_end_ = true;
+      }
+      break;
+    case SpringReaderLane::Index:
+      if (!manifest.has_index) {
+        throw std::runtime_error(
+            "Grouped archive does not contain an index lane.");
+      }
+      member_name = manifest.index_archive_name;
+      break;
+    }
+    tar::Reader outer{tar::FromFile{archive_path_}};
+    tar::Entry entry;
+    while (outer.next(entry)) {
+      const std::string name = normalize_archive_entry_name(entry.path);
+      if (name == member_name && entry.type == tar::EntryType::Regular) {
+        tar::Reader nested{[&](char *data, std::size_t size) {
+          return outer.read_payload_chunk(data, size);
+        }};
+        artifact_.files =
+            load_first_block_members(nested, archive_path_ + "/" + member_name);
+        return;
+      }
+      outer.skip_payload();
+    }
+    throw std::runtime_error("Failed to read grouped archive member: " +
+                             member_name);
   }
 
   void load_member_archive_bytes(const std::string &member_name) {

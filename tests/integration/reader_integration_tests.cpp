@@ -1,3 +1,5 @@
+#include "archive/archive_integrity.h"
+#include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
 #include "common/params.h"
@@ -14,10 +16,13 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
+using integration_test_support::asset_path;
 using integration_test_support::create_dummy_fastq;
+using integration_test_support::memory_tar_sources;
 using integration_test_support::q;
 using integration_test_support::run_spring;
 using integration_test_support::spring_exe;
@@ -159,7 +164,152 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
   ReadRecord mate2;
   CHECK_THROWS_AS(i1_reader.next(mate1, mate2), std::runtime_error);
 
+  SpringReader first_reads(archive_path, SpringReaderLane::Reads, 1,
+                           spring::SpringReaderScope::FirstBlock);
+  expect_paired_read_ids(first_reads, kGroupedReaderRecords);
+  SpringReader first_r3(archive_path, SpringReaderLane::Read3, 1,
+                        spring::SpringReaderScope::FirstBlock);
+  expect_read_ids(first_r3, kGroupedReaderRecords);
+  SpringReader first_index(archive_path, SpringReaderLane::Index, 1,
+                           spring::SpringReaderScope::FirstBlock);
+  expect_read_ids(first_index, kGroupedReaderRecords);
+
   fs::remove_all(test_dir);
+}
+
+TEST_CASE("First-block reader streams unused members and verifies them") {
+  const fs::path dir = "reader_first_block_streaming_tmp";
+  fs::create_directories(dir);
+  const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "input.fastq").string();
+  const std::string original = (dir / "original.sp").string();
+  const std::string archive = (dir / "large.sp").string();
+  const std::string corrupt = (dir / "corrupt.sp").string();
+  const std::string missing = (dir / "missing.sp").string();
+  const std::string extra = (dir / "extra.sp").string();
+  create_dummy_fastq(input, 100);
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(original) +
+             " -t 1");
+  auto members = spring::read_all_files_from_tar_memory(original);
+  constexpr std::size_t unused_bytes = 16U * 1024U * 1024U;
+  members["quality_1.99"] = std::string(unused_bytes, 'x');
+  members[spring::kIntegrityManifestName] =
+      spring::serialize_integrity_manifest(
+          spring::build_integrity_manifest_from_memory(members));
+  spring::create_tar_archive_from_sources(archive, memory_tar_sources(members));
+
+  std::ostringstream logs;
+  struct CaptureDebug {
+    std::streambuf *previous;
+    explicit CaptureDebug(std::ostringstream &output)
+        : previous(std::cout.rdbuf(output.rdbuf())) {
+      spring::Logger::set_level(spring::log_level::debug);
+    }
+    ~CaptureDebug() {
+      spring::Logger::set_level(spring::log_level::quiet);
+      std::cout.rdbuf(previous);
+    }
+  };
+  {
+    const CaptureDebug capture(logs);
+    SpringReader reader(archive, SpringReaderLane::Reads, 1,
+                        spring::SpringReaderScope::FirstBlock);
+    expect_single_end_ids(reader, 100);
+  }
+  const std::string message = "First-block archive members retained: ";
+  const auto pos = logs.str().find(message);
+  REQUIRE(pos != std::string::npos);
+  CHECK(std::stoull(logs.str().substr(pos + message.size())) <
+        unused_bytes / 4);
+
+  members.at("quality_1.99").at(0) = 'y';
+  spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
+  CHECK_THROWS_AS(SpringReader(corrupt, SpringReaderLane::Reads, 1,
+                               spring::SpringReaderScope::FirstBlock),
+                  std::runtime_error);
+  members.at("quality_1.99").at(0) = 'x';
+  auto unused = members.extract("quality_1.99");
+  spring::create_tar_archive_from_sources(missing, memory_tar_sources(members));
+  CHECK_THROWS_AS(SpringReader(missing, SpringReaderLane::Reads, 1,
+                               spring::SpringReaderScope::FirstBlock),
+                  std::runtime_error);
+  members.insert(std::move(unused));
+  members["unexpected"] = "extra";
+  spring::create_tar_archive_from_sources(extra, memory_tar_sources(members));
+  CHECK_THROWS_AS(SpringReader(extra, SpringReaderLane::Reads, 1,
+                               spring::SpringReaderScope::FirstBlock),
+                  std::runtime_error);
+}
+
+TEST_CASE("First-block reader verifies grouped R3 alias binding") {
+  const fs::path dir = "reader_first_block_alias_tmp";
+  fs::create_directories(dir);
+  const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
+  const std::string r1 = (dir / "r1.fastq").string();
+  const std::string r2 = (dir / "r2.fastq").string();
+  const std::string archive = (dir / "alias.sp").string();
+  const std::string corrupt = (dir / "bad-alias.sp").string();
+  create_dummy_fastq(r1, 100);
+  create_dummy_fastq(r2, 100);
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
+             q(r2) + " -o " + q(archive) + " -t 1");
+  auto members = spring::read_all_files_from_tar_memory(archive);
+  auto manifest = spring::read_bundle_manifest_from_string(
+      members.at(spring::kBundleManifestName));
+  REQUIRE(manifest.read3_alias_source == "R2");
+  {
+    SpringReader reader(archive, SpringReaderLane::Read3, 1,
+                        spring::SpringReaderScope::FirstBlock);
+    CHECK_FALSE(reader.paired_end());
+    expect_read_ids(reader, 100);
+  }
+  ++manifest.read3_alias_sequence_crc;
+  members.at(spring::kBundleManifestName) =
+      spring::serialize_bundle_manifest(manifest);
+  spring::create_tar_archive_from_sources(corrupt, memory_tar_sources(members));
+  CHECK_THROWS_AS(SpringReader(corrupt, SpringReaderLane::Read3, 1,
+                               spring::SpringReaderScope::FirstBlock),
+                  std::runtime_error);
+}
+
+TEST_CASE("First-block reader matches historical archive records") {
+  for (const std::string version : {"1.0.0", "1.4.0"}) {
+    for (const auto &[fixture, lane] :
+         std::array{std::pair{"dna_se_fastq.sp", SpringReaderLane::Reads},
+                    std::pair{"dna_se_fasta.sp", SpringReaderLane::Reads},
+                    std::pair{"dna_pe_fastq.sp", SpringReaderLane::Reads},
+                    std::pair{"sc_atac.sp", SpringReaderLane::Read3},
+                    std::pair{"sc_atac.sp", SpringReaderLane::Index}}) {
+      const auto archive =
+          asset_path((fs::path("compat") / version / fixture).string());
+      SpringReader full(archive, lane, 1);
+      SpringReader first(archive, lane, 1,
+                         spring::SpringReaderScope::FirstBlock);
+      REQUIRE(full.paired_end() == first.paired_end());
+      ReadRecord actual;
+      ReadRecord actual_mate;
+      ReadRecord expected;
+      ReadRecord expected_mate;
+      int count = 0;
+      while (count < 20 && (first.paired_end() ? first.next(actual, actual_mate)
+                                               : first.next(actual))) {
+        const bool got_expected = full.paired_end()
+                                      ? full.next(expected, expected_mate)
+                                      : full.next(expected);
+        REQUIRE(got_expected);
+        CHECK(actual.id == expected.id);
+        CHECK(actual.sequence == expected.sequence);
+        CHECK(actual.quality == expected.quality);
+        if (first.paired_end()) {
+          CHECK(actual_mate.id == expected_mate.id);
+          CHECK(actual_mate.sequence == expected_mate.sequence);
+          CHECK(actual_mate.quality == expected_mate.quality);
+        }
+        ++count;
+      }
+      CHECK(count > 0);
+    }
+  }
 }
 
 TEST_CASE("SpringReader rejects missing grouped lanes") {

@@ -31,8 +31,6 @@
 
 namespace spring {
 
-namespace {
-
 void validate_archive_entry_name(const std::string &entry_name) {
   if (entry_name.empty()) {
     throw std::runtime_error("Archive contains an entry with an empty path.");
@@ -52,6 +50,15 @@ void validate_archive_entry_name(const std::string &entry_name) {
     }
   }
 }
+
+auto normalize_archive_entry_name(std::string entry_name) -> std::string {
+  while (entry_name.starts_with("./")) {
+    entry_name.erase(0, 2);
+  }
+  return entry_name;
+}
+
+namespace {
 
 auto create_tar_archive_from_sources_impl(
     const std::vector<tar_archive_source> &sources, const bool to_memory,
@@ -175,13 +182,6 @@ auto validated_archive_entry_destination(
   }
 
   return destination;
-}
-
-auto normalize_archive_entry_name(std::string entry_name) -> std::string {
-  while (entry_name.starts_with("./")) {
-    entry_name.erase(0, 2);
-  }
-  return entry_name;
 }
 
 constexpr unsigned char kGzipId2 = 0x8B;
@@ -468,18 +468,19 @@ auto read_files_from_tar_memory(
     const std::string &archive_path,
     const std::vector<std::string> &target_filenames)
     -> std::unordered_map<std::string, std::string> {
-  std::ifstream const archive_input(archive_path, std::ios::binary);
-  if (!archive_input.is_open()) {
-    throw std::runtime_error("Failed to open archive: " + archive_path);
+  {
+    std::ifstream probe_in(archive_path, std::ios::binary);
+    if (!probe_in.is_open()) {
+      throw std::runtime_error("Failed to open archive: " + archive_path);
+    }
+    std::array<char, kXzMagicBytes> magic{};
+    probe_in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
+    reject_compressed_outer_tar(std::string_view(
+        magic.data(),
+        static_cast<size_t>(std::max<std::streamsize>(0, probe_in.gcount()))));
   }
-
-  std::ostringstream contents;
-  contents << archive_input.rdbuf();
-  if (!archive_input.good() && !archive_input.eof()) {
-    throw std::runtime_error("Failed to read archive: " + archive_path);
-  }
-
-  return read_files_from_tar_bytes(contents.str(), target_filenames);
+  tar::Reader reader{tar::FromFile{archive_path}};
+  return read_files_from_tar_reader(reader, &target_filenames);
 }
 
 auto read_all_files_from_tar_bytes(const std::string &archive_contents)

@@ -194,9 +194,17 @@ void verify_read3_alias_binding(const bundle_manifest &manifest,
   if (!manifest.has_r3 || manifest.read3_alias_source.empty()) {
     return;
   }
-
   const compression_params cp = compression_params_from_member_bytes(
       read_archive_contents, manifest.read_archive_name);
+  verify_read3_alias_binding(manifest, cp, require_digests);
+}
+
+void verify_read3_alias_binding(const bundle_manifest &manifest,
+                                const compression_params &cp,
+                                const bool require_digests) {
+  if (!manifest.has_r3 || manifest.read3_alias_source.empty()) {
+    return;
+  }
   const auto stream = static_cast<std::size_t>(
       read3_alias_stream_index(manifest.read3_alias_source));
   if (!cp.encoding.paired_end && stream != 0) {
