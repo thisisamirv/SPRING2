@@ -220,6 +220,7 @@ SPRING2 Archive Metadata Preview:
 --------------------------------
 Archive Version:   2.0.0
 Archive Format:    2
+Sequence Read Archive (SRA) Number: SRR390728
 Original Input 1:  file.fastq.gz
 Note:              My Note
 Mode:              Single-end
@@ -243,6 +244,8 @@ file.fastq.gz Original Compression:
   Original Ratio:  5.53x (6382 / 1154 MB)
   Likely Origin:   htslib/samtools/clib
 ```
+
+The SRA line appears only when an SRR accession was found in an input header.
 
 For a comprehensive list of all options, quality modes, and multi-threaded examples, see the **[Usage Guide](https://spring2.readthedocs.io/en/latest/user/USAGE/)** and **[CLI Reference](https://spring2.readthedocs.io/en/latest/user/CLI_REFERENCE/)**.
 

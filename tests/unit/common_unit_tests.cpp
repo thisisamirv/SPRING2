@@ -2,6 +2,7 @@
 #include "../../src/common/json_writer.h"
 #include "../support/doctest.h"
 #include "parse_utils.h"
+#include "sra_accessions.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,32 @@ using spring::parse_double_or_throw;
 using spring::parse_int_or_throw;
 
 namespace {
+
+TEST_CASE("SRR accessions are extracted only from valid record headers") {
+  CHECK(spring::srr_accession_from_header("@SRR390728.1 1/1") == "SRR390728");
+  CHECK(spring::srr_accession_from_header(">SRR123.42/2") == "SRR123");
+  CHECK(spring::srr_accession_from_header("@SRR123") == "SRR123");
+  for (const auto *header : {"@other_SRR123.1", "@SRR123abc", "@SRR123.foo",
+                             "@SRR123.1suffix", "@SRR.1", "SRR123.1"}) {
+    CHECK(spring::srr_accession_from_header(header).empty());
+  }
+}
+
+TEST_CASE("SRR metadata rejects malformed and duplicate accessions") {
+  spring::sra_accession_set accessions{"SRR1", "SRR20"};
+  CHECK(spring::parse_sra_accessions(
+            spring::serialize_sra_accessions(accessions)) == accessions);
+  CHECK_THROWS_AS(
+      static_cast<void>(spring::parse_sra_accessions(
+          "version=SPRING2_SRA_V1\naccession=SRR1\naccession=SRR1\n")),
+      std::runtime_error);
+  CHECK_THROWS_AS(static_cast<void>(spring::parse_sra_accessions(
+                      "version=SPRING2_SRA_V1\naccession=SRR1x\n")),
+                  std::runtime_error);
+  CHECK_THROWS_AS(static_cast<void>(
+                      spring::parse_sra_accessions("version=SPRING2_SRA_V1\n")),
+                  std::runtime_error);
+}
 
 TEST_CASE("Testing integer parsing") {
   CHECK(parse_int_or_throw("123", "err") == 123);

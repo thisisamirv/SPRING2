@@ -6,6 +6,7 @@
 #include <ios>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 // --- from cli_mode_smoke_tests.cpp ---
@@ -492,9 +493,115 @@ TEST_CASE("Smoke preview --json emits a single JSON document") {
   CHECK(result.output.find("\"command\": \"preview\"") != std::string::npos);
   CHECK(result.output.find("\"schema_version\": 2") != std::string::npos);
   CHECK(result.output.find("\"assay\"") == std::string::npos);
+  CHECK(result.output.find("\"SRR554369\"") != std::string::npos);
   CHECK(result.output.find("JSON_NOTE") != std::string::npos);
   CHECK(result.output.find("\"archive_format_version\": 2") !=
         std::string::npos);
+}
+
+TEST_CASE("Smoke omits SRR metadata when no valid accession exists") {
+  const SmokeWorkspace workspace("sra_absent");
+  const auto input = workspace.path("input.fastq");
+  const auto archive = workspace.path("archive.sp");
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "@read_SRR42.1\nACGTACGT\n+\nIIIIIIII\n"
+           "@SRR123bad.1\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  const auto compressed =
+      run_spring_capture({"-c", "--R1", input, "-o", archive, "-t", "1"});
+  REQUIRE(compressed.status == 0);
+  CHECK(compressed.output.find("Detected SRA accession") == std::string::npos);
+  const auto preview = run_spring_capture({"-p", archive});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("Sequence Read Archive") == std::string::npos);
+  const auto json = run_spring_capture({"-p", "--json", archive});
+  REQUIRE(json.status == 0);
+  CHECK(json.output.find("\"sra_accessions\"") == std::string::npos);
+}
+
+TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
+  const SmokeWorkspace workspace("sra_metadata");
+  const auto input = workspace.path("input.fastq");
+  const auto archive = workspace.path("archive.sp");
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "@SRR390728.1 1/1\nACGTACGT\n+\nIIIIIIII\n";
+    for (int i = 0; i < 10000; ++i) {
+      out << "@read" << i << "\nACGTACGT\n+\nIIIIIIII\n";
+    }
+    out << "@SRR42.2 1/1\nACGTACGT\n+\nIIIIIIII\n"
+           "@SRR123bad.3\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  const auto compressed = run_spring_capture(
+      {"-c", "--R1", input, "-o", archive, "-t", "1", "--strip", "i"});
+  REQUIRE(compressed.status == 0);
+  CHECK(compressed.output.find("Detected SRA accession: SRR390728") !=
+        std::string::npos);
+  CHECK(compressed.output.find("Detected SRA accession: SRR42") !=
+        std::string::npos);
+  const auto preview = run_spring_capture({"-p", archive});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("SRR390728, SRR42") != std::string::npos);
+  CHECK(preview.output.find("SRR123") == std::string::npos);
+  const auto json = run_spring_capture({"-p", "--json", archive});
+  REQUIRE(json.status == 0);
+  CHECK(json.output.find("\"sra_accessions\"") != std::string::npos);
+  CHECK(json.output.find("\"SRR390728\"") != std::string::npos);
+  CHECK(json.output.find("\"SRR42\"") != std::string::npos);
+  run_spring({"--update", "-i", archive, "--level", "3", "-t", "1"});
+  const auto updated = run_spring_capture({"-p", archive});
+  REQUIRE(updated.status == 0);
+  CHECK(updated.output.find("SRR390728, SRR42") != std::string::npos);
+  const auto audit = run_spring_capture({"-p", "-a", archive, "-t", "1"});
+  CHECK(audit.status == 0);
+  CHECK(audit.output.find("VERIFIED") != std::string::npos);
+}
+
+TEST_CASE("Smoke grouped preview combines SRR metadata across lanes") {
+  const SmokeWorkspace workspace("sra_grouped");
+  const auto r1 = workspace.path("r1.fastq");
+  const auto r2 = workspace.path("r2.fastq");
+  const auto r3 = workspace.path("r3.fastq");
+  const auto archive = workspace.path("grouped.sp");
+  for (const auto &entry : std::vector<std::pair<std::string, std::string>>{
+           {r1, "@SRR100.1 1/1"},
+           {r2, "@SRR100.1 1/2"},
+           {r3, "@SRR200.1 1/3"}}) {
+    std::ofstream out(entry.first, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << entry.second << "\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  run_spring(
+      {"-c", "--R1", r1, "--R2", r2, "--R3", r3, "-o", archive, "-t", "1"});
+  const auto preview = run_spring_capture({"-p", archive});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("SRR100, SRR200") != std::string::npos);
+  const auto json = run_spring_capture({"-p", "--json", archive});
+  REQUIRE(json.status == 0);
+  CHECK(json.output.find("\"SRR100\"") != std::string::npos);
+  CHECK(json.output.find("\"SRR200\"") != std::string::npos);
+}
+
+TEST_CASE("Smoke SRR metadata supports FASTA headers") {
+  const SmokeWorkspace workspace("sra_fasta");
+  const auto input = workspace.path("input.fasta");
+  const auto archive = workspace.path("archive.sp");
+  const auto restored = workspace.path("restored.fasta");
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << ">SRR700.12 description\nACGTACGT\n>other\nACGTACGT\n";
+  }
+  run_spring({"-c", "--R1", input, "-o", archive, "-t", "1"});
+  const auto preview = run_spring_capture({"-p", archive});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("Sequence Read Archive (SRA) Number: SRR700") !=
+        std::string::npos);
+  run_spring({"-d", "-i", archive, "-o", restored, "-t", "1"});
+  expect_text_match({.actual = restored, .expected = input});
 }
 
 TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {

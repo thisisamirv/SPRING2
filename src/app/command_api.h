@@ -33,6 +33,7 @@ struct CompressionSourceMetadata {
   std::string input_filename_1;
   std::string input_filename_2;
   std::string note;
+  sra_accession_set sra_accessions;
 };
 
 // Named options for compress(). Prefer setting fields by name (or C++20

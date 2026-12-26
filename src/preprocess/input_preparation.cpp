@@ -811,7 +811,9 @@ auto load_stream_block(const prep_state &state, int stream_index,
   }
   step.id_array = (stream_index == 0) ? id_array_1.data() : id_array_2.data();
   observed_summary.sampled_fragments += step.reads_in_step;
+  const auto &ids = stream_index == 0 ? id_array_1 : id_array_2;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
+    note_srr_accession(observed_summary.sra_accessions, ids.at(read_index));
     if (!observed_summary.contains_non_acgtn_symbols &&
         has_non_acgtn_symbol(read_array.at(read_index))) {
       observed_summary.contains_non_acgtn_symbols = true;
@@ -1706,6 +1708,7 @@ auto finish_prepared_input(const prep_state &state) -> void {
       input_summary_differs(*expected_summary, observed_summary)) {
     throw preprocess_retry_exception(observed_summary);
   }
+  cp.read_info.sra_accessions = observed_summary.sra_accessions;
 
   if (cp.encoding.record_text_format) {
     archive_text_format(cp, observed_summary, output_artifact);

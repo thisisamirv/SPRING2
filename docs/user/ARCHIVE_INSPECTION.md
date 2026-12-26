@@ -8,6 +8,8 @@ spring2 --preview --input archive.sp
 
 Preview shows the archive and creator versions, original input names, read counts, compression information, and whether read order, IDs, and qualities were preserved. It also shows any note added with `--note` and information about originally gzipped or BGZF-compressed inputs.
 
+When compression finds SRR accessions in read headers, preview lists the distinct accessions. This is header-derived metadata, not a verified lookup or an assay classification. Archives without recorded accessions do not show the field.
+
 The archive format is shown as `legacy` for original SPRING archives, or as a number for SPRING2 archives. For grouped archives, the displayed format belongs to the primary read member; other members can use different formats. See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for details.
 
 ## Assay detection
@@ -54,7 +56,7 @@ spring2 --preview --audit --json archive.sp | jq --exit-status '.status == "veri
 spring2 --preview --assay --json archive.sp | jq '.assay'
 ```
 
-The audit status is `verified`, `skipped`, or `failed`. Check the status rather than relying only on the command's exit code. The optional `assay` object reports its type, confidence, and whether it was `recorded` or `detected`.
+The audit status is `verified`, `skipped`, or `failed`. Check the status rather than relying only on the command's exit code. The optional `assay` object reports its type, confidence, and whether it was `recorded` or `detected`. Preview JSON includes a `sra_accessions` array only when accessions were recorded.
 
 Successful JSON mode writes one document to standard output. Some command-line errors can still produce plain text. The document includes a `schema_version` and `command` (`preview` or `audit`). Fields may be added within a schema version; removing a field or changing its meaning changes the version. Values that do not apply are `null`, while `assay` is present only when requested. Inspection errors produce a JSON error document and a nonzero exit code; failed audits report `"status": "failed"`.
 

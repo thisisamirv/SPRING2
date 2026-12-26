@@ -138,7 +138,8 @@ void print_gzip_compression_info(
 
 auto read_single_archive_params(const std::string &archive_path)
     -> compression_params {
-  auto contents = read_files_from_tar_memory(archive_path, {"cp.bin"});
+  auto contents = read_files_from_tar_memory(
+      archive_path, {"cp.bin", std::string(kSraAccessionsMember)});
 
   if (!contents.contains("cp.bin")) {
     throw std::runtime_error("Could not find cp.bin in the archive.");
@@ -154,8 +155,29 @@ auto read_single_archive_params(const std::string &archive_path)
   } catch (const std::exception &) {
     throw std::runtime_error("Could not parse cp.bin from the archive.");
   }
+  if (const auto sra = artifact.files.find(std::string(kSraAccessionsMember));
+      sra != artifact.files.end()) {
+    cp.read_info.sra_accessions = parse_sra_accessions(sra->second);
+  }
   build_archive_decompression_plan(cp);
   return cp;
+}
+
+void print_sra_accessions(const sra_accession_set &accessions) {
+  if (accessions.empty()) {
+    return;
+  }
+  std::cout << "Sequence Read Archive (SRA) Number"
+            << (accessions.size() == 1 ? ": " : "s: ");
+  bool first = true;
+  for (const auto &accession : accessions) {
+    if (!first) {
+      std::cout << ", ";
+    }
+    std::cout << accession;
+    first = false;
+  }
+  std::cout << "\n";
 }
 
 void preview_single(const std::string &archive_path,
@@ -166,6 +188,7 @@ void preview_single(const std::string &archive_path,
   std::cout << "--------------------------------\n";
   std::cout << "Archive Version:   " << preview_archive_version(cp) << "\n";
   std::cout << "Archive Format:    " << preview_archive_format(cp) << "\n";
+  print_sra_accessions(cp.read_info.sra_accessions);
   if (cp.read_info.legacy_spring) {
     std::cout << "Original Inputs:   Unavailable in legacy spring archives\n";
   } else {
@@ -295,6 +318,12 @@ void print_grouped_input_summary(const std::string &archive_path,
             << "\n";
   std::cout << "Archive Format:    " << preview_archive_format(cp_reads)
             << "\n";
+  auto accessions = cp_reads.read_info.sra_accessions;
+  accessions.insert(cp_r3.read_info.sra_accessions.begin(),
+                    cp_r3.read_info.sra_accessions.end());
+  accessions.insert(cp_index.read_info.sra_accessions.begin(),
+                    cp_index.read_info.sra_accessions.end());
+  print_sra_accessions(accessions);
   if (!cp_reads.read_info.note.empty()) {
     std::cout << "Note:              " << cp_reads.read_info.note << "\n";
   }
@@ -466,12 +495,15 @@ auto read_grouped_archive_params(const std::string &archive_path,
   // buffering any member archive in RAM; each member is opened on-the-fly
   // via a chunked byte source fed from the outer entry stream.
   std::unordered_map<std::string, std::vector<std::string>> nested_targets;
-  nested_targets[manifest.read_archive_name] = {"cp.bin"};
+  nested_targets[manifest.read_archive_name] = {
+      "cp.bin", std::string(kSraAccessionsMember)};
   if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
-    nested_targets[manifest.read3_archive_name] = {"cp.bin"};
+    nested_targets[manifest.read3_archive_name] = {
+        "cp.bin", std::string(kSraAccessionsMember)};
   }
   if (manifest.has_index) {
-    nested_targets[manifest.index_archive_name] = {"cp.bin"};
+    nested_targets[manifest.index_archive_name] = {
+        "cp.bin", std::string(kSraAccessionsMember)};
   }
   const auto cp_bin_map =
       read_files_from_nested_tars(archive_path, {}, nested_targets);
@@ -487,6 +519,14 @@ auto read_grouped_archive_params(const std::string &archive_path,
   };
 
   grouped_archive_params params;
+  const auto load_accessions = [&](const std::string &name,
+                                   compression_params &cp) {
+    const auto found =
+        cp_bin_map.find(name + "/" + std::string(kSraAccessionsMember));
+    if (found != cp_bin_map.end()) {
+      cp.read_info.sra_accessions = parse_sra_accessions(found->second);
+    }
+  };
 
   // Parse compression params from the main reads archive cp.bin
   decompression_archive_artifact reads_artifact;
@@ -499,6 +539,7 @@ auto read_grouped_archive_params(const std::string &archive_path,
     throw std::runtime_error("Could not parse cp.bin in reads archive.");
   }
   build_archive_decompression_plan(params.reads);
+  load_accessions(manifest.read_archive_name, params.reads);
 
   // Parse compression params from R3 archive cp.bin when the lane is real
   // (not an R1/R2 alias).
@@ -517,6 +558,7 @@ auto read_grouped_archive_params(const std::string &archive_path,
     } catch (const std::exception &) {
       throw std::runtime_error("Could not parse cp.bin in read3 archive.");
     }
+    load_accessions(manifest.read3_archive_name, params.r3);
   }
 
   // Parse compression params from index archive cp.bin when present.
@@ -536,6 +578,7 @@ auto read_grouped_archive_params(const std::string &archive_path,
     } catch (const std::exception &) {
       throw std::runtime_error("Could not parse cp.bin in index archive.");
     }
+    load_accessions(manifest.index_archive_name, params.index);
   }
   return params;
 }
@@ -570,6 +613,7 @@ struct preview_json_context {
   bool inputs_available = true;
   std::vector<preview_lane> lanes;
   std::uint64_t original_compressed_bytes = 0;
+  sra_accession_set sra_accessions;
 };
 
 // Stable machine-readable tokens; the text preview keeps its human wording.
@@ -775,6 +819,15 @@ void write_preview_json(std::ostream &out,
     writer.field("note", cp.read_info.note);
   }
 
+  if (!context.sra_accessions.empty()) {
+    writer.key("sra_accessions");
+    writer.begin_array();
+    for (const auto &accession : context.sra_accessions) {
+      writer.value(accession);
+    }
+    writer.end_array();
+  }
+
   if (context.assay != nullptr) {
     writer.key("assay");
     writer.begin_object();
@@ -857,6 +910,7 @@ auto build_single_context(const std::string &archive_path,
   context.archive_path = archive_path;
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.primary = &cp;
+  context.sra_accessions = cp.read_info.sra_accessions;
   context.index = &cp;
   context.poly_at_stripped = cp.encoding.poly_at_stripped;
   context.inputs_available = !cp.read_info.legacy_spring;
@@ -889,6 +943,11 @@ auto build_grouped_context(const std::string &archive_path,
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.grouped = true;
   context.primary = &reads;
+  context.sra_accessions = reads.read_info.sra_accessions;
+  context.sra_accessions.insert(params.r3.read_info.sra_accessions.begin(),
+                                params.r3.read_info.sra_accessions.end());
+  context.sra_accessions.insert(params.index.read_info.sra_accessions.begin(),
+                                params.index.read_info.sra_accessions.end());
   context.index = manifest.has_index ? &params.index : &reads;
   context.poly_at_stripped =
       reads.encoding.poly_at_stripped ||

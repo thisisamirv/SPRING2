@@ -111,6 +111,7 @@ void apply_legacy_stream_metadata(compression_params &cp) {
 }
 
 void initialize_optional_archive_metadata_defaults(compression_params &cp) {
+  cp.read_info.sra_accessions.clear();
   cp.read_info.assay = "auto";
   cp.read_info.assay_confidence = "N/A";
   cp.read_info.compressor_version = kRc1ArchiveVersion;

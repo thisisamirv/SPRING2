@@ -141,6 +141,7 @@ auto metadata_from_params(const compression_params &cp)
       .input_filename_1 = cp.read_info.input_filename_1,
       .input_filename_2 = cp.read_info.input_filename_2,
       .note = cp.read_info.note,
+      .sra_accessions = cp.read_info.sra_accessions,
   };
 }
 
@@ -318,8 +319,8 @@ auto inspect_upgrade_layout(const std::string &path,
                             const bool require_alignment = true)
     -> UpgradeLayout {
   UpgradeLayout layout;
-  const auto top =
-      read_files_from_tar_memory(path, {"cp.bin", kBundleManifestName});
+  const auto top = read_files_from_tar_memory(
+      path, {"cp.bin", kBundleManifestName, std::string(kSraAccessionsMember)});
   const auto bundle = top.find(kBundleManifestName);
   if (bundle == top.end()) {
     const auto cp = top.find("cp.bin");
@@ -327,6 +328,10 @@ auto inspect_upgrade_layout(const std::string &path,
       throw std::runtime_error("Source archive has no compression metadata.");
     }
     layout.reads = params_from_bytes(cp->second);
+    if (const auto sra = top.find(std::string(kSraAccessionsMember));
+        sra != top.end()) {
+      layout.reads.read_info.sra_accessions = parse_sra_accessions(sra->second);
+    }
     layout.lanes.push_back({
         .params = layout.reads,
         .source_name = layout.reads.read_info.input_filename_1,
@@ -344,15 +349,18 @@ auto inspect_upgrade_layout(const std::string &path,
   layout.manifest = read_bundle_manifest_from_string(bundle->second);
   const bundle_manifest &manifest = *layout.manifest;
   std::unordered_map<std::string, std::vector<std::string>> targets;
-  targets.emplace(manifest.read_archive_name,
-                  std::vector<std::string>{"cp.bin"});
+  targets.emplace(
+      manifest.read_archive_name,
+      std::vector<std::string>{"cp.bin", std::string(kSraAccessionsMember)});
   if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
-    targets.emplace(manifest.read3_archive_name,
-                    std::vector<std::string>{"cp.bin"});
+    targets.emplace(
+        manifest.read3_archive_name,
+        std::vector<std::string>{"cp.bin", std::string(kSraAccessionsMember)});
   }
   if (manifest.has_index) {
-    targets.emplace(manifest.index_archive_name,
-                    std::vector<std::string>{"cp.bin"});
+    targets.emplace(
+        manifest.index_archive_name,
+        std::vector<std::string>{"cp.bin", std::string(kSraAccessionsMember)});
   }
   const auto members = read_files_from_nested_tars(path, {}, targets);
   const auto read_member = [&](const std::string &name) -> compression_params {
@@ -361,7 +369,13 @@ auto inspect_upgrade_layout(const std::string &path,
       throw std::runtime_error("Grouped archive is missing metadata for " +
                                name);
     }
-    return params_from_bytes(found->second);
+    auto params = params_from_bytes(found->second);
+    if (const auto sra =
+            members.find(name + "/" + std::string(kSraAccessionsMember));
+        sra != members.end()) {
+      params.read_info.sra_accessions = parse_sra_accessions(sra->second);
+    }
+    return params;
   };
   layout.reads = read_member(manifest.read_archive_name);
   if (!layout.reads.encoding.paired_end) {

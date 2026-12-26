@@ -23,7 +23,7 @@ void print_compressed_stream_sizes(
   uint64_t size_quality = 0;
   uint64_t size_id = 0;
   for (const auto &[name, contents] : archive_members) {
-    if (name == "cp.bin") {
+    if (name == "cp.bin" || name == kSraAccessionsMember) {
       continue;
     }
     if (name.starts_with("quality") || name.starts_with("qv")) {
@@ -52,7 +52,7 @@ void print_compressed_stream_sizes_from_disk(
   uint64_t size_quality = 0;
   uint64_t size_id = 0;
   for (const auto &[name, disk_path] : archive_member_paths) {
-    if (name == "cp.bin") {
+    if (name == "cp.bin" || name == kSraAccessionsMember) {
       continue;
     }
 

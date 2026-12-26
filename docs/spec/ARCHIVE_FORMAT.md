@@ -112,6 +112,7 @@ Standard-archive writers emit `cp.bin` first and `integrity.meta` last, with the
 | `read_*.bsc`, `read_seq.bin.bsc` | short reads | sequence and layout streams |
 | `fasta_layout_<s>.<N>` | FASTA input | record-layout stream (32-bit segment counts in format 3) |
 | `format_<s>.bsc` | format 3, only for streams needing text-format exceptions | original text formatting needed for exact restoration |
+| `sra_accessions.txt` | when SRR accessions were found in input headers | header-derived SRR accessions |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | historical assay-specific archives through SPRING2 1.4.0 | side streams for stripped barcode prefixes, tails and adapters |
 
@@ -120,6 +121,8 @@ Rules:
 1. The inventory is **data-dependent**: it varies with read type, pairing, `--strip` options and input size. When `integrity.meta` is present it is the authoritative list of what a particular archive contains.
 2. A reader that only inspects or verifies an archive MUST NOT require any payload member other than `cp.bin`.
 3. Unknown members are not an error for verification; they are covered by the integrity manifest like any other member.
+
+The optional `sra_accessions.txt` is UTF-8/ASCII text. Its first line is `version=SPRING2_SRA_V1`, followed by one or more distinct `accession=SRR<digits>` lines, each terminated by `\n`. Writers sort the accessions lexicographically. The values come from read headers, not an external lookup. For grouped archives, each inner archive records its own accessions; preview reports their union.
 
 ## 5. `integrity.meta`
 

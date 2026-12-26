@@ -31,6 +31,7 @@ struct input_detection_summary {
   // observed while the records are ingested.
   std::array<fastq_format_notes, 2> format_notes{};
   uint64_t sampled_fragments = 0;
+  sra_accession_set sra_accessions;
 
   [[nodiscard]] auto use_crlf() const -> bool {
     return use_crlf_by_stream.at(0) || use_crlf_by_stream.at(1);

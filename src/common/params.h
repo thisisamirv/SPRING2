@@ -3,6 +3,7 @@
 #ifndef SPRING_PARAMS_H_
 #define SPRING_PARAMS_H_
 
+#include "sra_accessions.h"
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -177,6 +178,7 @@ struct compression_params {
     std::string input_filename_1;
     std::string input_filename_2;
     std::string note;
+    sra_accession_set sra_accessions; // Runtime-only; stored in a sidecar.
     std::string assay;
     std::string assay_confidence;
     std::string compressor_version; // SPRING2 version that created this archive

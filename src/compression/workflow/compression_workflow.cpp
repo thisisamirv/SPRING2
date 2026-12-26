@@ -1760,6 +1760,8 @@ void apply_source_metadata(compression_params &cp,
   cp.read_info.input_filename_1 = source_metadata->input_filename_1;
   cp.read_info.input_filename_2 = source_metadata->input_filename_2;
   cp.read_info.note = source_metadata->note;
+  cp.read_info.sra_accessions.insert(source_metadata->sra_accessions.begin(),
+                                     source_metadata->sra_accessions.end());
 }
 
 void compress_standard(
@@ -1936,6 +1938,12 @@ void compress_standard(
 
     apply_source_metadata(cp, source_metadata, !quality_options.empty());
 
+    if (!cp.read_info.sra_accessions.empty()) {
+      archive_members.insert_or_assign(
+          std::string(kSraAccessionsMember),
+          serialize_sra_accessions(cp.read_info.sra_accessions));
+    }
+
     if (output_params != nullptr) {
       *output_params = cp;
     }
@@ -2008,6 +2016,9 @@ void compress_standard(
                 << " s\n";
     } else {
       progress.finalize();
+    }
+    for (const auto &accession : cp.read_info.sra_accessions) {
+      std::cout << "Detected SRA accession: " << accession << "\n";
     }
 
     if (Logger::is_info_enabled()) {
