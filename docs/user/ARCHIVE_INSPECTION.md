@@ -30,7 +30,9 @@ Add `--audit` (or `-a`) to check archive integrity instead of displaying the nor
 spring2 --preview --audit archive.sp
 ```
 
-An audit checks stored integrity information and reconstructs the records to verify the checks that are available. It inspects the full archive, so it can take significant time. Results are:
+An audit checks stored integrity information and reconstructs the records to verify the checks that are available. It inspects the full archive, so it can take significant time. Use `--threads` (or `-t`) to limit parallel work during an audit, including audits requested during compression or decompression. Actual parallelism depends on the archive's layout.
+
+Results are:
 
 | Result | Meaning | Exit code |
 | --- | --- | --- |

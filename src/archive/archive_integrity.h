@@ -61,8 +61,8 @@ void append_integrity_manifest_to_sources(
 
 // Verify members in an already-extracted tar map against integrity.meta.
 auto verify_archive_integrity(
-    const std::unordered_map<std::string, std::string> &files)
-    -> archive_integrity_result;
+    const std::unordered_map<std::string, std::string> &files,
+    int num_threads = 1) -> archive_integrity_result;
 
 // Throws on mismatch. Warns and returns on skipped_absent when warn_if_absent.
 void require_archive_integrity(
@@ -73,8 +73,8 @@ void require_archive_integrity(
 // verification result so callers can report which state applied.
 auto require_archive_integrity_result(
     const std::unordered_map<std::string, std::string> &files,
-    const std::string &archive_label, bool warn_if_absent = true)
-    -> archive_integrity_result;
+    const std::string &archive_label, bool warn_if_absent = true,
+    int num_threads = 1) -> archive_integrity_result;
 
 } // namespace spring
 

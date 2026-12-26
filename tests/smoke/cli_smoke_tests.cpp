@@ -364,6 +364,59 @@ TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
   CHECK(json.output.find("\"status\": \"verified\"") != std::string::npos);
 }
 
+TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
+  const SmokeWorkspace workspace("audit_threads");
+  const auto archive = workspace.path("archive.sp");
+  const auto output = workspace.path("restored.fastq");
+  const auto compression =
+      run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
+                          archive, "-a", "-t", "3", "-v", "debug"});
+  REQUIRE(compression.status == 0);
+  CHECK(compression.output.find("Audit decode thread limit: 3") !=
+        std::string::npos);
+
+  for (const auto *threads : {"1", "3"}) {
+    const auto preview =
+        run_spring_capture({"-p", "-a", archive, "-t", threads, "-v", "debug"});
+    REQUIRE(preview.status == 0);
+    CHECK(preview.output.find(std::string("Audit decode thread limit: ") +
+                              threads) != std::string::npos);
+    CHECK(preview.output.find("Result: VERIFIED") != std::string::npos);
+  }
+  const auto json_one =
+      run_spring_capture({"-p", "-a", archive, "-t", "1", "--json"});
+  const auto json_three =
+      run_spring_capture({"-p", "-a", archive, "-t", "3", "--json"});
+  REQUIRE(json_one.status == 0);
+  REQUIRE(json_three.status == 0);
+  CHECK(json_one.output == json_three.output);
+
+  const auto decompression = run_spring_capture(
+      {"-d", "-a", "-i", archive, "-o", output, "-t", "2", "-v", "debug"});
+  REQUIRE(decompression.status == 0);
+  CHECK(decompression.output.find("Audit decode thread limit: 2") !=
+        std::string::npos);
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
+
+  const auto capped = run_spring_capture({"-d", "-a", "-i", archive, "-o",
+                                          workspace.path("capped.fastq"), "-t",
+                                          "3", "-m", "1", "-v", "debug"});
+  REQUIRE(capped.status == 0);
+  CHECK(capped.output.find("Audit decode thread limit: 1") !=
+        std::string::npos);
+
+  const auto grouped = run_spring_capture(
+      {"-c", "--R1", asset_path("fixture_4.fastq"), "--R2",
+       asset_path("fixture_4.fastq"), "--R3", asset_path("fixture_4.fastq"),
+       "-o", workspace.path("grouped.sp"), "-a", "-t", "2", "-v", "debug"});
+  REQUIRE(grouped.status == 0);
+  CHECK(grouped.output.find("Audit decode thread limit: 2") !=
+        std::string::npos);
+  CHECK(grouped.output.find("Audit finished: all grouped archive members "
+                            "processed.") != std::string::npos);
+}
+
 TEST_CASE("Smoke audit skips archives without record digests") {
   const SmokeWorkspace workspace("audit_without_digests");
   const auto archive = asset_path("compat/legacy/se_fasta.spring");

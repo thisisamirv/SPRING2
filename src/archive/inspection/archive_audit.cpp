@@ -13,11 +13,13 @@
 #include "integrity_utils.h"
 #include "params.h"
 #include "progress.h"
+#include "thread_pool.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -148,10 +150,10 @@ auto check_container_integrity(
     const std::string &label, const audit_policy &policy)
     -> archive_integrity_result {
   if (policy.throw_on_container_mismatch) {
-    return require_archive_integrity_result(files, label,
-                                            policy.warn_if_absent);
+    return require_archive_integrity_result(files, label, policy.warn_if_absent,
+                                            policy.num_threads);
   }
-  return verify_archive_integrity(files);
+  return verify_archive_integrity(files, policy.num_threads);
 }
 
 // precomputed_container lets callers that already verified the same file map
@@ -181,6 +183,8 @@ auto audit_standard_artifact(
 
   NullDecompressionSink sink;
   sink.set_digest_length_framed(report.cp.read_info.digest_length_framed);
+  SPRING_LOG_DEBUG("Audit decode thread limit: " +
+                   std::to_string(policy.num_threads));
   execute_archive_decompression_plan(artifact, sink, report.cp,
                                      decompression_plan, policy.num_threads);
 
@@ -202,16 +206,26 @@ auto audit_standard_bytes(const std::string &archive_contents,
 
 } // namespace
 
-void perform_audit_standard(const std::string &archive_path) {
+void perform_audit_standard(const std::string &archive_path,
+                            const int num_threads) {
+  std::optional<ScopedParallelThreadBudget> budget;
+  if (num_threads > 0) {
+    budget.emplace(num_threads);
+  }
   decompression_archive_artifact artifact;
   artifact.files = read_all_files_from_tar_memory(archive_path);
   artifact.scratch_dir.clear();
-  print_audit_member(
-      audit_standard_artifact(artifact, archive_path, audit_policy(), nullptr));
+  print_audit_member(audit_standard_artifact(
+      artifact, archive_path, audit_policy{.num_threads = num_threads},
+      nullptr));
 }
 
 void audit_archive(const std::string &archive_path, const audit_policy &policy,
                    const audit_events &events) {
+  std::optional<ScopedParallelThreadBudget> budget;
+  if (policy.num_threads > 0) {
+    budget.emplace(policy.num_threads);
+  }
   SPRING_LOG_DEBUG("Audit started for archive: " + archive_path +
                    " (in-memory)");
 
@@ -284,13 +298,13 @@ void audit_archive(const std::string &archive_path, const audit_policy &policy,
   }
 }
 
-void perform_audit(const std::string &archive_path) {
+void perform_audit(const std::string &archive_path, const int num_threads) {
   bool grouped = false;
   audit_events events;
   events.on_container = [&](const archive_integrity_result &,
                             bool is_grouped) -> void { grouped = is_grouped; };
   events.on_member = print_audit_member;
-  audit_archive(archive_path, audit_policy(), events);
+  audit_archive(archive_path, audit_policy{.num_threads = num_threads}, events);
   if (grouped) {
     std::cout << "Audit finished: all grouped archive members processed.\n";
   }

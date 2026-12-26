@@ -18,9 +18,9 @@ enum class ArchiveAuditStatus : uint8_t {
 
 auto report_archive_audit(const std::string &archive_path, std::ostream &out,
                           bool json,
-                          const archive_assay_result *assay = nullptr)
-    -> ArchiveAuditStatus;
-void perform_audit(const std::string &archive_path);
+                          const archive_assay_result *assay = nullptr,
+                          int num_threads = 0) -> ArchiveAuditStatus;
+void perform_audit(const std::string &archive_path, int num_threads = 0);
 
 } // namespace spring
 

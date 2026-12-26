@@ -6,9 +6,11 @@
 #include "fs_utils.h"
 #include "progress.h"
 #include "sha256.h"
+#include "thread_pool.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <sstream>
 #include <stdexcept>
@@ -207,8 +209,8 @@ void append_integrity_manifest_to_sources(
 }
 
 auto verify_archive_integrity(
-    const std::unordered_map<std::string, std::string> &files)
-    -> archive_integrity_result {
+    const std::unordered_map<std::string, std::string> &files,
+    const int num_threads) -> archive_integrity_result {
   archive_integrity_result result;
   const auto manifest_it = files.find(kIntegrityManifestName);
   if (manifest_it == files.end()) {
@@ -221,15 +223,51 @@ auto verify_archive_integrity(
     const archive_integrity_manifest manifest =
         parse_integrity_manifest(manifest_it->second);
 
-    for (const archive_member_digest &expected : manifest.members) {
-      const auto file_it = files.find(expected.path);
-      if (file_it == files.end()) {
+    constexpr std::size_t kParallelHashThreshold = 1U << 20U;
+    std::vector<const std::string *> payloads(manifest.members.size(), nullptr);
+    std::vector<std::size_t> jobs;
+    std::size_t total_bytes = 0;
+    for (std::size_t index = 0; index < manifest.members.size(); ++index) {
+      const auto file_it = files.find(manifest.members.at(index).path);
+      if (file_it != files.end()) {
+        payloads.at(index) = &file_it->second;
+        jobs.push_back(index);
+        total_bytes += std::min(file_it->second.size(),
+                                kParallelHashThreshold - total_bytes);
+      }
+    }
+
+    const bool parallel = num_threads > 1 && jobs.size() > 1 &&
+                          total_bytes >= kParallelHashThreshold;
+    std::vector<sha256_digest> computed;
+    if (parallel) {
+      computed.resize(manifest.members.size());
+      // Distribute the largest members across workers rather than one shard.
+      std::ranges::sort(jobs, [&](std::size_t left, std::size_t right) {
+        return payloads.at(left)->size() > payloads.at(right)->size();
+      });
+      const int workers = static_cast<int>(std::min<std::size_t>(
+          static_cast<std::size_t>(num_threads), jobs.size()));
+      parallel_for(0, workers, workers, [&](std::int64_t worker) {
+        for (std::size_t pos = static_cast<std::size_t>(worker);
+             pos < jobs.size(); pos += static_cast<std::size_t>(workers)) {
+          const std::size_t index = jobs.at(pos);
+          computed.at(index) = sha256_bytes(*payloads.at(index));
+        }
+      });
+    }
+
+    for (std::size_t index = 0; index < manifest.members.size(); ++index) {
+      const archive_member_digest &expected = manifest.members.at(index);
+      const std::string *payload = payloads.at(index);
+      if (payload == nullptr) {
         result.status = archive_integrity_status::mismatch;
         result.detail =
             "missing member listed in integrity.meta: " + expected.path;
         return result;
       }
-      const sha256_digest actual = sha256_bytes(file_it->second);
+      const sha256_digest actual =
+          parallel ? computed.at(index) : sha256_bytes(*payload);
       if (actual != expected.digest) {
         result.status = archive_integrity_status::mismatch;
         result.detail = "SHA-256 mismatch for member: " + expected.path +
@@ -268,9 +306,10 @@ auto verify_archive_integrity(
 
 auto require_archive_integrity_result(
     const std::unordered_map<std::string, std::string> &files,
-    const std::string &archive_label, bool warn_if_absent)
-    -> archive_integrity_result {
-  const archive_integrity_result result = verify_archive_integrity(files);
+    const std::string &archive_label, bool warn_if_absent,
+    const int num_threads) -> archive_integrity_result {
+  const archive_integrity_result result =
+      verify_archive_integrity(files, num_threads);
   switch (result.status) {
   case archive_integrity_status::verified:
     SPRING_LOG_DEBUG("Container integrity verified for " + archive_label +

@@ -1032,7 +1032,7 @@ void run_requested_mode(const command_line_options &options) {
   // archive fails before outputs are written. Decompress still runs its own
   // per-stream CRC check while writing.
   if (options.audit_flag) {
-    spring::perform_audit(options.input_paths.front());
+    spring::perform_audit(options.input_paths.front(), options.num_threads);
   }
   spring::decompress(options.input_paths, options.output_paths,
                      options.num_threads, options.log_level,
@@ -1129,7 +1129,8 @@ auto run_inspection_mode(const command_line_options &options) -> int {
     const auto *assay_result = assay ? &*assay : nullptr;
     if (options.audit_flag) {
       const spring::ArchiveAuditStatus status = spring::report_archive_audit(
-          archive_path, std::cout, options.json_flag, assay_result);
+          archive_path, std::cout, options.json_flag, assay_result,
+          options.num_threads);
       exit_code = status == spring::ArchiveAuditStatus::failed ? 1 : 0;
     } else if (options.json_flag) {
       spring::preview_json(archive_path, std::cout, assay_result);

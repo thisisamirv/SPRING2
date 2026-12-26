@@ -186,6 +186,38 @@ TEST_CASE("verify_archive_integrity rejects undeclared members") {
   CHECK(result.detail.find("extra.bin") != std::string::npos);
 }
 
+TEST_CASE("Parallel integrity verification preserves serial results") {
+  std::unordered_map<std::string, std::string> files = {
+      {"a.bin", std::string(512 * 1024, 'a')},
+      {"b.bin", std::string(512 * 1024, 'b')},
+      {"c.bin", std::string(512 * 1024, 'c')},
+  };
+  files[spring::kIntegrityManifestName] = spring::serialize_integrity_manifest(
+      spring::build_integrity_manifest_from_memory(files));
+
+  const auto check_results = [&]() {
+    const auto serial = spring::verify_archive_integrity(files, 1);
+    const auto parallel = spring::verify_archive_integrity(files, 4);
+    CHECK(parallel.status == serial.status);
+    CHECK(parallel.detail == serial.detail);
+    return serial;
+  };
+  CHECK(check_results().status == archive_integrity_status::verified);
+
+  files.at("a.bin").at(0) = 'x';
+  files.erase("b.bin");
+  const auto mismatch = check_results();
+  CHECK(mismatch.status == archive_integrity_status::mismatch);
+  CHECK(mismatch.detail.find("SHA-256 mismatch for member: a.bin") !=
+        std::string::npos);
+
+  files.at("a.bin").at(0) = 'a';
+  const auto missing = check_results();
+  CHECK(missing.status == archive_integrity_status::mismatch);
+  CHECK(missing.detail.find("missing member listed in integrity.meta: b.bin") !=
+        std::string::npos);
+}
+
 TEST_CASE("parse_integrity_manifest rejects bad root") {
   const std::string bad =
       "version=SPRING2_INTEGRITY_V1\n"
@@ -704,7 +736,8 @@ TEST_CASE(
   CHECK(spring::archive_decompression_route_name(plan) == "1.5.0");
 }
 
-TEST_CASE("Version 2.0.x generic archives are accepted but assay archives fail") {
+TEST_CASE(
+    "Version 2.0.x generic archives are accepted but assay archives fail") {
   spring::compression_params cp = make_sample_params();
   cp.read_info.compressor_version = "2.0.1";
   CHECK_THROWS_AS(spring::build_archive_decompression_plan(cp),

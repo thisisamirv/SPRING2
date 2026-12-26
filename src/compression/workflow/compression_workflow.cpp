@@ -1993,7 +1993,7 @@ void compress_standard(
 
     if (audit_flag && archive_bytes_output == nullptr) {
       SPRING_LOG_DEBUG("Running post-compression audit.");
-      perform_audit_standard(io_config.archive_path);
+      perform_audit_standard(io_config.archive_path, num_thr);
     }
 
     cleanup_standard_work_dir();
@@ -2285,7 +2285,7 @@ void compress_grouped_bundle(const CompressOptions &options,
 
     if (options.audit) {
       SPRING_LOG_DEBUG("Running post-compression audit for grouped archive.");
-      perform_audit(output_archive_path);
+      perform_audit(output_archive_path, options.num_threads);
     }
 
     cleanup_grouped_temp();

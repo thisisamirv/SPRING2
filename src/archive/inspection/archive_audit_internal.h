@@ -45,7 +45,8 @@ struct audit_events {
   std::function<void(const audit_member_report &)> on_member;
 };
 
-void perform_audit_standard(const std::string &archive_path);
+void perform_audit_standard(const std::string &archive_path,
+                            int num_threads = 0);
 void audit_archive(const std::string &archive_path, const audit_policy &policy,
                    const audit_events &events);
 

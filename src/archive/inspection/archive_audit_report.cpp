@@ -196,7 +196,8 @@ struct audit_run {
   return {};
 }
 
-[[nodiscard]] auto run_audit(const std::string &archive_path) -> audit_run {
+[[nodiscard]] auto run_audit(const std::string &archive_path,
+                             const int num_threads) -> audit_run {
   audit_run run;
   audit_events events;
   events.on_container = [&](const archive_integrity_result &container,
@@ -213,6 +214,7 @@ struct audit_run {
                   audit_policy{
                       .warn_if_absent = false,
                       .throw_on_container_mismatch = false,
+                      .num_threads = num_threads,
                   },
                   events);
   } catch (const std::exception &error) {
@@ -427,9 +429,9 @@ void write_audit_text(std::ostream &out, const std::string &archive_path,
 } // namespace
 
 auto report_archive_audit(const std::string &archive_path, std::ostream &out,
-                          const bool json, const archive_assay_result *assay)
-    -> ArchiveAuditStatus {
-  const audit_run run = run_audit(archive_path);
+                          const bool json, const archive_assay_result *assay,
+                          const int num_threads) -> ArchiveAuditStatus {
+  const audit_run run = run_audit(archive_path, num_threads);
   const ArchiveAuditStatus status = overall_status(run);
   if (json) {
     write_audit_json(out, archive_path, run, status, assay);
