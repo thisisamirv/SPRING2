@@ -19,6 +19,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
+- Add stdin and stdout pipeline support for compression and single-end decompression, with disk-staged streams and diagnostics on stderr.
 - Add `--update` to edit notes, recompress current archives, and convert supported older archives with `--format`. Optional audits verify source and output; grouped recompression requires lane alignment.
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.

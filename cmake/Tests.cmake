@@ -207,6 +207,17 @@ spring_add_doctest_source_groups(
 )
 set_tests_properties(smoke_cli PROPERTIES TIMEOUT 360)
 
+add_test(
+    NAME smoke_pipeline
+    COMMAND
+        "${CMAKE_COMMAND}"
+        "-DSPRING_BINARY=$<TARGET_FILE:spring2>"
+        "-DASSET_DIR=${CMAKE_SOURCE_DIR}/tests/data"
+        "-DWORK_DIR=${SPRING_TEST_OUTPUT_DIR}/pipeline-smoke"
+        -P "${CMAKE_SOURCE_DIR}/tests/smoke/pipeline_smoke_tests.cmake"
+)
+set_tests_properties(smoke_pipeline PROPERTIES TIMEOUT 360)
+
 # Independent Python reader for docs/spec/ARCHIVE_FORMAT.md: parses every
 # frozen compat fixture and cross-checks cp.bin against `spring2 -p --json`.
 add_test(

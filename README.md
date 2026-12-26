@@ -28,12 +28,13 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 - Lossless preservation of reads, quality scores, and identifiers
 - Optional lossy quality compression using [Illumina 8-level binning](https://www.illumina.com/documents/products/whitepapers/whitepaper_datacompression.pdf) or binary thresholding
 - Automatic FASTQ versus FASTA detection, plain-text versus gzipped input handling, and gzip-aware output restoration
+- Pipeline support for compression and single-end decompression using stdin and stdout
 - Support for grouped archives with `R1`/`R2` plus optional `R3`, `I1`, and `I2` lanes
 - Decompression of assay-specific archives created by SPRING2 1.4.0 and earlier
 - Verified `--update` conversion and modification of supported SPRING2 and legacy SPRING archives
 - Adaptive memory and disk routing: selects a full in-memory path, or a disk path that may keep MPHF in RAM, use external MPHF, or thread-cap, based on available memory and disk budget
 - Preview mode for archive inspection and audit mode for dry-run integrity verification without full decompression
-- Optional shared library with a read-side C API (`-DSPRING_BUILD_LIBRARY=ON`) for bindings and downstream tools, see [C API and Library](docs/user/C_API.md)
+- Optional shared library with a read-side C API (`-DSPRING_BUILD_LIBRARY=ON`) for bindings and downstream tools, see [C API and Library](https://spring2.readthedocs.io/en/latest/user/C_API/)
 - Per-member SHA-256 container digests (`integrity.meta`) plus record-level CRC32 verification for lossless archives during decompression and optional post-compression auditing
 - Cross-platform builds and CI coverage for Linux, macOS, and native Windows toolchains
 - Free for non-profit research and educational use
@@ -78,7 +79,7 @@ Current release artifacts include:
 - macOS `.app` bundles packaged as zip archives (`spring2-macos-*.app.zip`)
 - Windows standalone executables (`spring2-windows-*.exe`)
 
-For platform-specific installation steps, see [docs/user/INSTALLING.md](docs/user/INSTALLING.md).
+For platform-specific installation steps, see the [Installation Guide](https://spring2.readthedocs.io/en/latest/user/INSTALLING/).
 
 ## Running SPRING2
 
@@ -97,6 +98,9 @@ Allowed options:
                                     - decompress with one -o <prefix>:
                                       paired-end writes <prefix>.R1 / .R2;
                                       grouped also adds optional .R3 / .I1 / .I2
+                                    - use - for standard input or
+                                      output in compression or
+                                      decompression (staged on disk)
   -t [ --threads ] arg            number of worker threads (1-512;
                                   default: leave one CPU core free,
                                   up to 16; 8 if unavailable)
@@ -172,9 +176,20 @@ Allowed options:
 For full documentation and examples see: https://spring2.readthedocs.io/
 ```
 
+### Pipelines
+
+```bash
+gzip -dc reads.fastq.gz | spring2 -c -R1 - -o reads.sp
+spring2 -d -i reads.sp -o - | downstream-tool
+```
+
+Streams are staged on disk. Stdout decompression is limited to single-end
+archives. See the [pipeline guide](https://spring2.readthedocs.io/en/latest/user/PIPELINES/)
+for requirements and Windows shell guidance.
+
 ## Updating Archives
 
-Use `spring2 --update --format --input old.sp --output new.sp --audit` to convert a supported archive with full audits. Omit `--output` to update in place. See the [Archive Update Guide](docs/user/UPDATE.md) for fidelity and workspace details.
+Use `spring2 --update --format --input old.sp --output new.sp --audit` to convert a supported archive with full audits. Omit `--output` to update in place. See the [Archive Update Guide](https://spring2.readthedocs.io/en/latest/user/UPDATE/) for fidelity and workspace details.
 
 ## Previewing Archives
 
@@ -229,7 +244,7 @@ file.fastq.gz Original Compression:
   Likely Origin:   htslib/samtools/clib
 ```
 
-For a comprehensive list of all options, quality modes, and multi-threaded examples, see the **[Usage Guide](docs/user/USAGE.md)** and **[CLI Reference](docs/user/CLI_REFERENCE.md)**.
+For a comprehensive list of all options, quality modes, and multi-threaded examples, see the **[Usage Guide](https://spring2.readthedocs.io/en/latest/user/USAGE/)** and **[CLI Reference](https://spring2.readthedocs.io/en/latest/user/CLI_REFERENCE/)**.
 
 ## Related
 

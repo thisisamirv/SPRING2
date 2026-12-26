@@ -41,6 +41,11 @@ spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 - `-m`, `--memory <arg>`: nonnegative memory budget in GB (1 GB = 1024³ bytes; default `0`). During compression, this limits tracked heap allocations and estimated thread stacks, not total process memory or temporary disk. `0` uses detected available memory as headroom; compression fails if it cannot be detected. A positive value also caps compression, decompression, and update threads at approximately one per GB, with a minimum of one.
 - `-v`, `--verbose [info|debug]`: logging level; `--verbose` alone selects `info`
 
+## Pipelines
+
+Use `-` for standard input or output. See the [Pipelines Guide](PIPELINES.md)
+for examples and restrictions.
+
 ## Compression Options
 
 - `-c`, `--compress`: compression mode
@@ -54,7 +59,7 @@ spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 - `-q`, `--qmod ...`: quality storage mode (default `lossless`); see [Quality Mode Forms](#quality-mode-forms)
 - `-n`, `--note <arg>`: store a custom note in archive metadata
 - `-r`, `--compression-route <auto|memory|disk>`: advanced compression routing override (`auto` is the default planner)
-- `-w`, `--tmp-dir <arg>`: directory for disk-path workspaces; default is beside the output archive. With `-w`, workspace names include a hash of the archive's absolute path to reduce collisions
+- `-w`, `--tmp-dir <arg>`: directory for disk-path and pipeline workspaces; disk-path workspaces default to beside the output archive, and pipeline workspaces default to the system temporary directory. Disk-path workspace names include a hash of the archive's absolute path when `-w` is set
 - `-a`, `--audit`: run post-compression verification; unavailable checks are skipped
 
 ## Decompression Options

@@ -20,6 +20,16 @@ spring2 --decompress --input reads.sp --output restored_1.fastq.gz restored_2.fa
 
 Paired inputs must both be FASTQ or both be FASTA. If `--output` is omitted, SPRING2 derives an archive name from the first input.
 
+For stdin, use `--R1 -` (or `-` for one other lane) and specify an output:
+
+```bash
+gzip -dc reads.fastq.gz | spring2 --compress --R1 - --output reads.sp
+```
+
+Input may also be gzip-compressed. Use `--output -` to write the archive to
+stdout. Streams are staged on disk rather than processed in real time; see
+[Pipelines](PIPELINES.md) for limits and temporary space.
+
 For FASTA, use the same commands with FASTA inputs and output names:
 
 ```bash
@@ -84,7 +94,7 @@ spring2 --compress --R1 reads.fastq --output reads.sp \
   --compression-route disk --tmp-dir /scratch
 ```
 
-Leave `--compression-route` at its default, `auto`, unless you need to force `memory` or `disk`. A forced route still uses the memory budget. `--tmp-dir` is ignored when the memory route is forced; the final archive is written to the requested output location. Ensure both the output and workspace filesystems have enough free space.
+Leave `--compression-route` at its default, `auto`, unless you need to force `memory` or `disk`. A forced route still uses the memory budget. With the memory route, `--tmp-dir` is used only if a pipeline workspace is needed; the final archive is written to the requested output location. Ensure both the output and workspace filesystems have enough free space.
 
 ### Compression level
 

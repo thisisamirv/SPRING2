@@ -22,6 +22,17 @@ You can omit `--output` to use the original input names stored in the archive, w
 spring2 --decompress --input reads.sp
 ```
 
+For a single-end archive, `--input -` reads from stdin and `--output -` writes
+plain text to stdout:
+
+```bash
+spring2 --decompress --input reads.sp --output - | downstream-tool
+```
+
+Stdin requires an explicit output, and paired/grouped archives cannot be
+restored to stdout. Streams are staged on disk; see
+[Pipelines](PIPELINES.md) for details.
+
 ## Paired and grouped outputs
 
 For paired or grouped archives, a single output name is treated as a prefix:

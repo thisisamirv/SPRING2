@@ -12,6 +12,7 @@ Documentation for building, running, and working with SPRING2 archives.
 
 - [Compression Guide](user/COMPRESSION.md): input layouts, performance tuning, and examples for paired reads, grouped lanes, FASTA, and verification.
 - [Decompression Guide](user/DECOMPRESSION.md): output naming, gzip behavior, grouped archive restoration, and verification behavior.
+- [Pipelines Guide](user/PIPELINES.md): use standard input and output in pipelines.
 - [Archive Update Guide](user/UPDATE.md): update archives or convert older supported archives using the current writer.
 - [Archive Inspection](user/ARCHIVE_INSPECTION.md): preview mode, archive auditing, notes, gzip metadata, and what preview output means.
 - [Quality Modes](user/QUALITY_MODES.md): lossless and lossy quality modes, `--strip`, and historical assay archive support.

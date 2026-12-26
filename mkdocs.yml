@@ -70,6 +70,7 @@ nav:
       - Usage: user/USAGE.md
       - Compression: user/COMPRESSION.md
       - Decompression: user/DECOMPRESSION.md
+      - Pipelines: user/PIPELINES.md
       - Archive Update: user/UPDATE.md
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
       - Quality Modes: user/QUALITY_MODES.md

@@ -2,9 +2,13 @@
 // including option parsing and dispatch to compress/decompress modes.
 
 #include "app/command_api.h"
+#include "archive/bundle_manifest.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
 #include "bounded_access.h"
+#include "decompression/archive_record_reconstruction.h"
+#include "decompression/workflow/archive_decompression_plan.h"
+#include "fs_utils.h"
 #include "interrupt.h"
 #include "interrupt_watchdog.h"
 #include "json_writer.h"
@@ -13,6 +17,7 @@
 #include "progress.h"
 #include "version.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -20,17 +25,23 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <random>
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <streambuf>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <vector>
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -56,6 +67,10 @@
 #undef max
 #endif
 #endif
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -66,6 +81,209 @@ constexpr int kMaxNumThreads = 512;
 constexpr int kInterruptExitCode = 130;
 // Leave headroom for polling within the requested one-second response budget.
 constexpr auto kInterruptWatchdogTimeout = std::chrono::milliseconds(850);
+
+class ScopedStreamDiagnostics {
+public:
+  explicit ScopedStreamDiagnostics(bool enabled)
+      : original_(enabled ? std::cout.rdbuf(std::cerr.rdbuf()) : nullptr) {}
+  ~ScopedStreamDiagnostics() {
+    if (original_ != nullptr) {
+      std::cout.rdbuf(original_);
+    }
+  }
+  ScopedStreamDiagnostics(const ScopedStreamDiagnostics &) = delete;
+  auto operator=(const ScopedStreamDiagnostics &)
+      -> ScopedStreamDiagnostics & = delete;
+
+private:
+  std::streambuf *original_;
+};
+
+class PipeWorkspace {
+public:
+  explicit PipeWorkspace(const std::string &temp_dir) {
+    namespace fs = std::filesystem;
+    const fs::path parent =
+        temp_dir.empty() ? fs::temp_directory_path() : fs::path(temp_dir);
+    std::error_code ec;
+    fs::create_directories(parent, ec);
+    if (ec) {
+      throw std::runtime_error("Cannot create pipeline temporary directory: " +
+                               ec.message());
+    }
+    std::random_device random;
+    for (unsigned int attempt = 0; attempt < 128; ++attempt) {
+      const fs::path candidate =
+          parent / (".spring2-pipe-" + std::to_string(random()) + "-" +
+                    std::to_string(random()));
+      ec.clear();
+#ifdef _WIN32
+      const bool created = fs::create_directory(candidate, ec);
+#else
+      const bool created = ::mkdir(candidate.c_str(), S_IRWXU) == 0;
+      if (!created) {
+        ec = std::error_code(errno, std::generic_category());
+      }
+#endif
+      if (created) {
+#ifdef _WIN32
+        fs::permissions(candidate, fs::perms::owner_all,
+                        fs::perm_options::replace, ec);
+        if (ec) {
+          std::error_code cleanup_error;
+          fs::remove(candidate, cleanup_error);
+          if (cleanup_error) {
+            std::cerr << "Warning: cannot remove pipeline workspace: "
+                      << cleanup_error.message() << '\n';
+          }
+          throw std::runtime_error("Cannot restrict pipeline workspace: " +
+                                   ec.message());
+        }
+#endif
+        path_ = candidate;
+        return;
+      }
+      if (ec && ec != std::errc::file_exists) {
+        throw std::runtime_error("Cannot create pipeline workspace: " +
+                                 ec.message());
+      }
+    }
+    throw std::runtime_error("Cannot reserve a unique pipeline workspace.");
+  }
+  PipeWorkspace(const PipeWorkspace &) = delete;
+  auto operator=(const PipeWorkspace &) -> PipeWorkspace & = delete;
+  ~PipeWorkspace() noexcept {
+    std::error_code ec;
+    std::filesystem::remove_all(path_, ec);
+    if (ec) {
+      std::fprintf(stderr, "Warning: cannot remove pipeline workspace: %s\n",
+                   ec.message().c_str());
+    }
+  }
+  [[nodiscard]] auto path() const -> const std::filesystem::path & {
+    return path_;
+  }
+
+private:
+  std::filesystem::path path_;
+};
+
+auto has_stream_argument(int argc, char **argv) -> bool {
+  const std::span<char *> args(argv, static_cast<std::size_t>(argc));
+  const bool pipeline_mode = std::ranges::any_of(args, [](const char *arg) {
+    return std::string_view(arg) == "-c" ||
+           std::string_view(arg) == "--compress" ||
+           std::string_view(arg) == "-d" ||
+           std::string_view(arg) == "--decompress";
+  });
+  if (!pipeline_mode) {
+    return false;
+  }
+  for (std::size_t index = 1; index + 1 < args.size(); ++index) {
+    const std::string_view flag(args[index]);
+    if ((flag == "-o" || flag == "--output" || flag == "-i" ||
+         flag == "--input" || flag == "-R1" || flag == "--R1" ||
+         flag == "-R2" || flag == "--R2" || flag == "-R3" || flag == "--R3" ||
+         flag == "-I1" || flag == "--I1" || flag == "-I2" || flag == "--I2") &&
+        std::string_view(args[index + 1]) == "-") {
+      return true;
+    }
+  }
+  return false;
+}
+
+void set_binary_stream(FILE *stream) {
+#ifdef _WIN32
+  if (_setmode(_fileno(stream), _O_BINARY) == -1) {
+    throw std::runtime_error("Cannot set pipeline stream to binary mode.");
+  }
+#else
+  static_cast<void>(stream);
+#endif
+}
+
+auto stdout_is_terminal() -> bool {
+#ifdef _WIN32
+  return _isatty(_fileno(stdout)) != 0;
+#else
+  return isatty(fileno(stdout)) != 0;
+#endif
+}
+
+auto spool_stdin(const std::filesystem::path &directory, bool detect_gzip)
+    -> std::string {
+  set_binary_stream(stdin);
+  const std::filesystem::path input_path = directory / "stdin";
+  std::ofstream output(input_path, std::ios::binary);
+  if (!output) {
+    throw std::runtime_error("Cannot create pipeline input file.");
+  }
+  std::array<char, 65536> buffer{};
+  std::array<unsigned char, 2> signature{};
+  std::size_t signature_size = 0;
+  while (true) {
+    const std::size_t count =
+        std::fread(buffer.data(), 1, buffer.size(), stdin);
+    for (std::size_t index = 0; index < count && signature_size < 2; ++index) {
+      signature.at(signature_size++) =
+          static_cast<unsigned char>(buffer.at(index));
+    }
+    output.write(buffer.data(), static_cast<std::streamsize>(count));
+    if (!output) {
+      throw std::runtime_error("Cannot write pipeline input file.");
+    }
+    spring::throw_if_interrupted();
+    if (count < buffer.size()) {
+      if (std::ferror(stdin) != 0) {
+        throw std::runtime_error("Cannot read standard input.");
+      }
+      if (std::feof(stdin) != 0) {
+        break;
+      }
+    }
+  }
+  output.close();
+  if (!output) {
+    throw std::runtime_error("Cannot finish pipeline input file.");
+  }
+  if (detect_gzip && signature_size == 2 && signature.at(0) == 0x1f &&
+      signature.at(1) == 0x8b) {
+    const std::filesystem::path gzip_path = directory / "stdin.gz";
+    std::filesystem::rename(input_path, gzip_path);
+    return gzip_path.string();
+  }
+  return input_path.string();
+}
+
+void write_stdout(const std::filesystem::path &path) {
+  set_binary_stream(stdout);
+#ifndef _WIN32
+  if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    throw std::runtime_error("Cannot configure broken-pipe handling.");
+  }
+#endif
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error("Cannot open pipeline output file.");
+  }
+  std::array<char, 65536> buffer{};
+  while (
+      input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) ||
+      input.gcount() != 0) {
+    const auto count = static_cast<std::size_t>(input.gcount());
+    if (std::fwrite(buffer.data(), 1, count, stdout) != count) {
+      throw std::runtime_error("Cannot write standard output (broken pipe or "
+                               "output error).");
+    }
+    spring::throw_if_interrupted();
+  }
+  if (input.bad() || (!input.eof() && input.fail())) {
+    throw std::runtime_error("Cannot read pipeline output file.");
+  }
+  if (std::fflush(stdout) != 0) {
+    throw std::runtime_error("Cannot flush standard output.");
+  }
+}
 
 void force_interrupt_exit() noexcept { std::_Exit(kInterruptExitCode); }
 
@@ -145,6 +363,10 @@ auto build_options_description() -> std::string {
          "<prefix>.R1 / .R2;\n"
       << "                                      grouped also adds optional "
          ".R3 / .I1 / .I2\n"
+      << "                                    - use - for standard input or\n"
+      << "                                      output in compression or\n"
+      << "                                      decompression (staged on "
+         "disk)\n"
       << "  -t [ --threads ] arg            number of worker threads (" << 1
       << "-" << kMaxNumThreads << ";\n"
       << "                                  default: leave one CPU core free,\n"
@@ -873,6 +1095,9 @@ void validate_io_parameters(const command_line_options &options) {
     if (path.empty()) {
       throw std::runtime_error("Input path cannot be empty.");
     }
+    if (path == "-") {
+      continue;
+    }
     std::error_code exists_ec;
     const bool input_exists = std::filesystem::exists(path, exists_ec);
     if (exists_ec) {
@@ -899,6 +1124,9 @@ void validate_io_parameters(const command_line_options &options) {
     for (const auto &path : options.output_paths) {
       if (path.empty()) {
         throw std::runtime_error("Output path cannot be empty.");
+      }
+      if (path == "-") {
+        continue;
       }
       const std::filesystem::path output_path(path);
       const std::filesystem::path parent_dir = output_path.parent_path();
@@ -946,6 +1174,69 @@ void validate_io_parameters(const command_line_options &options) {
     throw std::runtime_error(
         "Decompression accepts at most 5 output files, but " +
         std::to_string(options.output_paths.size()) + " specified.");
+  }
+}
+
+void validate_pipeline_options(const command_line_options &options) {
+  const auto stdin_count =
+      std::ranges::count(options.input_paths, std::string("-"));
+  const auto stdout_count =
+      std::ranges::count(options.output_paths, std::string("-"));
+  if (stdin_count == 0 && stdout_count == 0) {
+    return;
+  }
+  if (!options.compress_flag && !options.decompress_flag) {
+    throw std::runtime_error(
+        "Standard streams are supported only for compression and "
+        "decompression.");
+  }
+  if (stdin_count > 1) {
+    throw std::runtime_error("Only one input may use standard input.");
+  }
+  if (stdin_count != 0 && options.output_paths.empty()) {
+    throw std::runtime_error(
+        "An explicit --output is required when reading standard input.");
+  }
+  if (stdout_count != 0 &&
+      (stdout_count != 1 || options.output_paths.size() != 1)) {
+    throw std::runtime_error(
+        "Standard output cannot be combined with other output paths.");
+  }
+  if (stdout_count != 0 && stdout_is_terminal()) {
+    throw std::runtime_error(
+        "Refusing to write pipeline output to a terminal; redirect it to a "
+        "file or pipe.");
+  }
+}
+
+void require_single_output_archive(const std::string &path) {
+  spring::decompression_archive_artifact artifact;
+  artifact.files = spring::read_files_from_nested_tars(
+      path, {"cp.bin", spring::kBundleManifestName}, {});
+  if (artifact.files.contains(spring::kBundleManifestName)) {
+    throw std::runtime_error(
+        "Standard output is not supported for grouped archives.");
+  }
+  spring::compression_params cp{};
+  spring::read_archive_compression_params(artifact, cp);
+  if (cp.encoding.paired_end) {
+    throw std::runtime_error(
+        "Standard output is not supported for paired-end archives.");
+  }
+}
+
+void replace_stdin_path(command_line_options &options,
+                        const std::string &path) {
+  for (auto &input : options.input_paths) {
+    if (input == "-") {
+      input = path;
+    }
+  }
+  for (auto *lane : {&options.r1_path, &options.r2_path, &options.r3_path,
+                     &options.i1_path, &options.i2_path}) {
+    if (*lane == "-") {
+      *lane = path;
+    }
   }
 }
 
@@ -1283,6 +1574,7 @@ auto run_command_line(int argc, char **argv) -> int {
   // This ensures any error during run_requested_mode is a true runtime error,
   // not a parameter issue.
   try {
+    validate_pipeline_options(options);
     validate_io_parameters(options);
   } catch (const std::exception &e) {
     return report_option_error(e.what(), true);
@@ -1295,9 +1587,34 @@ auto run_command_line(int argc, char **argv) -> int {
   apply_memory_cap(options);
   log_options_for_debugging(options);
   try {
+    const bool stdin_requested = std::ranges::find(options.input_paths, "-") !=
+                                 options.input_paths.end();
+    const bool stdout_requested =
+        std::ranges::find(options.output_paths, "-") !=
+        options.output_paths.end();
+    std::optional<PipeWorkspace> workspace;
+    if (stdin_requested || stdout_requested) {
+      workspace.emplace(options.temp_dir);
+      if (stdin_requested) {
+        replace_stdin_path(
+            options, spool_stdin(workspace->path(), options.compress_flag));
+      }
+      if (stdout_requested) {
+        if (options.decompress_flag) {
+          require_single_output_archive(options.input_paths.front());
+        }
+        options.output_paths = {
+            (workspace->path() /
+             (options.compress_flag ? "stdout.sp" : "stdout.reads"))
+                .string()};
+      }
+    }
     run_requested_mode(options);
     if (spring::interrupt_requested()) {
       return print_interrupt_and_exit();
+    }
+    if (stdout_requested) {
+      write_stdout(options.output_paths.front());
     }
   } catch (const std::exception &e) {
     return handle_run_exception(e);
@@ -1313,6 +1630,8 @@ auto run_command_line(int argc, char **argv) -> int {
 } // namespace
 
 auto main(int argc, char **argv) -> int {
+  const ScopedStreamDiagnostics stream_diagnostics(
+      argc > 0 && argv != nullptr && has_stream_argument(argc, argv));
   try {
     return run_command_line(argc, argv);
   } catch (const std::exception &e) {
