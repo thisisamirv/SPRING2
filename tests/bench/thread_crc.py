@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import time
@@ -40,6 +41,8 @@ def main() -> int:
     print("=== CRC Threading Test ===")
     print(f"Testing different thread counts with {BIG_BENCH_LABEL} dataset\n")
     results: list[dict[str, object]] = []
+    compression_failures: list[int] = []
+    clean_outputs = os.environ.get("SPRING_BENCH_CLEAN_OUTPUTS") == "1"
     for threads in (1, 2, 4, 8):
         print(f"\n--- Testing with {threads} thread(s) ---")
         archive_path = OUTPUT_DIR / f"test_t{threads}.sp"
@@ -69,9 +72,12 @@ def main() -> int:
                 echo=False,
                 check=True,
             )
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as error:
             print(" FAILED")
-            print("  Error during compression")
+            print(f"  Error during compression: {error}\n{error.output}")
+            compression_failures.append(threads)
+            if clean_outputs:
+                archive_path.unlink(missing_ok=True)
             continue
         comp_time = time.perf_counter() - comp_start
         print(f" OK ({comp_time:.1f}s)")
@@ -137,6 +143,10 @@ def main() -> int:
                 "IDCRC2": id_crc_2,
             }
         )
+        if clean_outputs:
+            archive_path.unlink(missing_ok=True)
+            for output in OUTPUT_DIR.glob(f"out_t{threads}.fastq*"):
+                output.unlink(missing_ok=True)
 
     print("\n\n=== RESULTS SUMMARY ===")
     for result in results:
@@ -152,17 +162,22 @@ def main() -> int:
             all_same = False
         elif values:
             print(f"{field}: {values[0]}")
-    if all_same:
+    if not results:
+        print("\nNo compression runs completed; CRCs are unavailable.")
+    elif all_same:
         print("\nCRC values are CONSISTENT across all thread counts.")
         print("The issue is in decompression, not compression.")
     else:
         print("\nCRC values VARY across thread counts!")
         print("This indicates a race condition during compression.")
     pass_count = sum(1 for result in results if result["Status"] == "PASS")
-    fail_count = sum(1 for result in results if result["Status"] == "FAIL")
+    fail_count = len(compression_failures) + sum(
+        1 for result in results if result["Status"] == "FAIL"
+    )
+    total_count = len(results) + len(compression_failures)
     print("\n=== PASS/FAIL PATTERN ===")
-    print(f"Passed: {pass_count} / {len(results)}")
-    print(f"Failed: {fail_count} / {len(results)}")
+    print(f"Passed: {pass_count} / {total_count}")
+    print(f"Failed: {fail_count} / {total_count}")
     if fail_count == 0:
         print("\nAll tests PASSED! Issue may be intermittent.")
     elif pass_count == 0:
@@ -171,9 +186,10 @@ def main() -> int:
         passing = ", ".join(
             str(result["Threads"]) for result in results if result["Status"] == "PASS"
         )
-        failing = ", ".join(
+        failing_threads = [str(threads) for threads in compression_failures] + [
             str(result["Threads"]) for result in results if result["Status"] == "FAIL"
-        )
+        ]
+        failing = ", ".join(failing_threads)
         print("\nMixed results. Check if failures correlate with thread count.")
         print(f"Passing thread counts: {passing}")
         print(f"Failing thread counts: {failing}")

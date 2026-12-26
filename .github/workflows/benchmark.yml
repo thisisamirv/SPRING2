@@ -122,6 +122,74 @@ jobs:
           chmod +x out/bin/spring2
           python3 -u tests/bench/quick.py
 
+  performance_regression:
+    name: performance_regression
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
+      - name: Run performance regression benchmark
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
+          SPRING_PERF_BUILD_TYPE: Release
+          SPRING_PERF_CC: gcc
+          SPRING_PERF_CXX: g++
+        run: |
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/performance_regression.py
+
+      - name: Upload performance report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-performance-report
+          path: out/tests/performance/performance_regression.json
+          if-no-files-found: warn
+
+  thread_crc:
+    name: thread_crc
+    needs:
+      - build
+      - prepare_inputs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download SPRING2 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
+      - name: Copy shared benchmark inputs to this runner
+        uses: actions/download-artifact@v8
+        with:
+          name: benchmark-inputs
+          path: out/tests/fixtures/input
+
+      - name: Run thread and CRC benchmark
+        env:
+          SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
+          SPRING_BENCH_CLEAN_OUTPUTS: "1"
+        run: |
+          chmod +x out/bin/spring2
+          python3 -u tests/bench/thread_crc.py
+
   bench_memory:
     name: bench_memory
     needs:
