@@ -37,7 +37,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 
 namespace spring {
@@ -714,6 +713,7 @@ void publish_if_source_unchanged(const UpdateOptions &options,
 struct UpdatePlan {
   compression_params::QualityConfig quality{};
   bool quality_changed = false;
+  bool format_changed = false;
   bool recompress = false;
 };
 
@@ -760,16 +760,42 @@ auto removes_stored_data(const UpdateOptions &options,
          });
 }
 
-auto plan_update(const UpdateOptions &options, const UpgradeLayout &source)
-    -> UpdatePlan {
+auto has_compression_setting_request(const UpdateOptions &options) -> bool {
+  return options.level_explicit || options.strip_order || options.strip_ids ||
+         options.strip_quality || !options.quality_options.empty();
+}
+
+auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
+                 bool force_format) -> UpdatePlan {
   UpdatePlan plan;
   plan_quality_change(options, source, plan);
+  const bool current = is_current_archive(source);
+  plan.format_changed = options.format && (force_format || !current);
   plan.recompress =
-      options.format || plan.quality_changed ||
+      plan.format_changed || plan.quality_changed ||
       (options.level_explicit &&
        options.compression_level != source.reads.encoding.compression_level) ||
       removes_stored_data(options, source);
-  if (plan.recompress && !options.format && !is_current_archive(source)) {
+  if (options.format && !plan.format_changed) {
+    const bool note_changed =
+        options.note &&
+        std::ranges::any_of(source.lanes, [&](const auto &lane) {
+          return lane.params.read_info.note != *options.note;
+        });
+    if (!plan.recompress && !note_changed) {
+      if (options.note || has_compression_setting_request(options)) {
+        throw std::runtime_error(
+            "Archive is already in the latest appropriate format.\n"
+            "No other requested archive settings require changes.");
+      }
+      throw std::runtime_error(
+          "Archive is already in the latest appropriate format.");
+    }
+    std::cerr << "Warning: Archive is already in the latest appropriate "
+                 "format; its format will not be updated. Continuing with "
+                 "other requested updates.\n";
+  }
+  if (plan.recompress && !plan.format_changed && !current) {
     throw std::runtime_error(
         "Recompressing an older archive requires --format.");
   }
@@ -784,9 +810,7 @@ auto plan_update(const UpdateOptions &options, const UpgradeLayout &source)
 void finish_without_changes(const UpdateOptions &options,
                             const UpdateStaging &staging,
                             UpgradeWorkspace &output_workspace) {
-  const bool setting_requested =
-      options.level_explicit || options.strip_order || options.strip_ids ||
-      options.strip_quality || !options.quality_options.empty();
+  const bool setting_requested = has_compression_setting_request(options);
   if (!options.audit && !setting_requested) {
     throw std::runtime_error("No archive update was requested.");
   }
@@ -891,7 +915,7 @@ auto make_compress_options(const UpdateOptions &options,
   compression.temp_dir = work_dir.string();
   compression.source_metadata = metadata_from_params(source.reads);
   const auto adjust_metadata = [&](CompressionSourceMetadata &metadata) {
-    if (options.format) {
+    if (plan.format_changed) {
       metadata.minimum_archive_format = 0;
     }
     metadata.preserve_id &= !options.strip_ids;
@@ -961,7 +985,7 @@ void verify_recompressed_archive(const UpdateOptions &options,
                                  const UpdateStaging &staging,
                                  const fs::path &work_dir) {
   const UpgradeLayout upgraded = inspect_upgrade_layout(staging.candidate);
-  if (!options.format) {
+  if (!plan.format_changed) {
     if (source.lanes.size() != upgraded.lanes.size()) {
       throw std::runtime_error("Updated archive lane count differs.");
     }
@@ -991,7 +1015,9 @@ void verify_recompressed_archive(const UpdateOptions &options,
 
 } // namespace
 
-void update(const UpdateOptions &options) {
+namespace {
+
+void update_impl(const UpdateOptions &options, bool force_format) {
   Logger::set_level(options.verbosity);
   if (options.input_path.empty() || options.num_threads <= 0) {
     throw std::runtime_error(
@@ -1015,7 +1041,7 @@ void update(const UpdateOptions &options) {
         "Source archive changed while taking an upgrade snapshot.");
   }
   const UpgradeLayout source = inspect_upgrade_layout(staging.snapshot, false);
-  const UpdatePlan plan = plan_update(options, source);
+  const UpdatePlan plan = plan_update(options, source, force_format);
   if (!plan.recompress) {
     if (options.note) {
       publish_note_update(options, *options.note, staging, workspace.path(),
@@ -1041,6 +1067,10 @@ void update(const UpdateOptions &options) {
   std::cout << "Update verified and published: " << staging.target.path << '\n';
 }
 
+} // namespace
+
+void update(const UpdateOptions &options) { update_impl(options, false); }
+
 void upgrade(const UpgradeOptions &options) {
   if (options.output_path.empty() ||
       normalized_path_key(options.input_path) ==
@@ -1053,7 +1083,7 @@ void upgrade(const UpgradeOptions &options) {
   update_options.format = true;
   update_options.audit = true;
   update_options.level_explicit = true;
-  update(update_options);
+  update_impl(update_options, true);
 }
 
 } // namespace spring

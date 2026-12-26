@@ -666,6 +666,154 @@ TEST_CASE("Smoke update changes notes and compression settings") {
               "2",         "--verbose"});
 }
 
+TEST_CASE("Smoke update rejects redundant format and applies other changes") {
+  const SmokeWorkspace workspace("update_current_format");
+  const auto input = workspace.path("input.fastq");
+  const auto source = workspace.path("source.sp");
+  const auto backup = workspace.path("backup.sp");
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "@read1\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  run_spring({"-c", "--R1", input, "-o", source, "-n", "original", "-t", "1"});
+  std::filesystem::copy_file(source, backup);
+  const auto format_only =
+      run_spring_capture({"--update", "--format", "-i", source});
+  CHECK(format_only.status != 0);
+  CHECK(format_only.output.find("already in the latest appropriate format") !=
+        std::string::npos);
+  CHECK(format_only.output.find("No other requested archive settings") ==
+        std::string::npos);
+  for (const auto &args : std::vector<std::vector<std::string>>{
+           {"--update", "--format", "-i", source, "--note", "original"},
+           {"--update", "--format", "-i", source, "--qmod", "lossless"},
+           {"--update", "--format", "-i", source, "--level", "6"}}) {
+    const auto result = run_spring_capture(args);
+    CHECK(result.status != 0);
+    CHECK(result.output.find("already in the latest appropriate format") !=
+          std::string::npos);
+    CHECK(result.output.find("No other requested archive settings require "
+                             "changes.") != std::string::npos);
+    expect_files_identical(source, backup);
+  }
+
+  const auto unordered = workspace.path("unordered.sp");
+  run_spring({"-c", "--R1", input, "-o", unordered, "--strip", "o", "-t", "1"});
+  const auto unordered_backup = workspace.path("unordered-backup.sp");
+  std::filesystem::copy_file(unordered, unordered_backup);
+  const auto no_order_change = run_spring_capture(
+      {"--update", "--format", "-i", unordered, "--strip", "o", "-t", "1"});
+  CHECK(no_order_change.status != 0);
+  CHECK(no_order_change.output.find("Archive is already in the latest "
+                                    "appropriate format.\n"
+                                    "No other requested archive settings "
+                                    "require changes.") != std::string::npos);
+  expect_files_identical(unordered, unordered_backup);
+
+  const auto stripped = workspace.path("stripped.sp");
+  const auto update =
+      run_spring_capture({"--update", "--format", "-i", source, "-o", stripped,
+                          "--strip", "i", "-t", "1"});
+  REQUIRE(update.status == 0);
+  CHECK(update.output.find("its format will not be updated") !=
+        std::string::npos);
+  CHECK(update.output.find("Continuing with other requested updates") !=
+        std::string::npos);
+  CHECK(update.output.find("No other requested archive settings") ==
+        std::string::npos);
+  const auto preview = run_spring_capture({"-p", stripped});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("Archive Format:    2") != std::string::npos);
+  CHECK(preview.output.find("Preserve IDs:      No") != std::string::npos);
+  expect_files_identical(source, backup);
+
+  const auto unchanged = workspace.path("unchanged.sp");
+  const auto redundant =
+      run_spring_capture({"--update", "--format", "-i", stripped, "-o",
+                          unchanged, "--strip", "i", "-t", "1"});
+  CHECK(redundant.status != 0);
+  CHECK(redundant.output.find("already in the latest appropriate format") !=
+        std::string::npos);
+  CHECK_FALSE(std::filesystem::exists(unchanged));
+
+  const auto noted = workspace.path("noted.sp");
+  const auto note_update =
+      run_spring_capture({"--update", "--format", "-i", source, "-o", noted,
+                          "--note", "new note", "-t", "1"});
+  REQUIRE(note_update.status == 0);
+  CHECK(note_update.output.find("its format will not be updated") !=
+        std::string::npos);
+  CHECK(note_update.output.find("Update published:") != std::string::npos);
+  const auto note_preview = run_spring_capture({"-p", noted});
+  CHECK(note_preview.output.find("new note") != std::string::npos);
+}
+
+TEST_CASE("Smoke format update preserves current format three and upgrades old "
+          "archives") {
+  const SmokeWorkspace workspace("update_format_versions");
+  const auto fasta = workspace.path("input.fasta");
+  const auto current = workspace.path("current.sp");
+  const auto stripped = workspace.path("stripped.sp");
+  {
+    std::ofstream out(fasta, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << ">read1\nACGTACGT\n";
+  }
+  run_spring({"-c", "--R1", fasta, "-o", current, "-t", "1"});
+  const auto current_preview = run_spring_capture({"-p", current});
+  REQUIRE(current_preview.output.find("Archive Format:    3") !=
+          std::string::npos);
+  const auto redundant =
+      run_spring_capture({"--update", "--format", "-i", current, "-t", "1"});
+  CHECK(redundant.status != 0);
+  CHECK(redundant.output.find("already in the latest appropriate format") !=
+        std::string::npos);
+  const auto result =
+      run_spring_capture({"--update", "--format", "-i", current, "-o", stripped,
+                          "--strip", "i", "-t", "1"});
+  REQUIRE(result.status == 0);
+  CHECK(result.output.find("its format will not be updated") !=
+        std::string::npos);
+  const auto updated_preview = run_spring_capture({"-p", stripped});
+  CHECK(updated_preview.output.find("Archive Format:    3") !=
+        std::string::npos);
+  CHECK(updated_preview.output.find("Preserve IDs:      No") !=
+        std::string::npos);
+
+  const auto upgraded = workspace.path("upgraded.sp");
+  const auto old = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  const auto upgrade = run_spring_capture(
+      {"--update", "--format", "-i", old, "-o", upgraded, "-t", "1"});
+  REQUIRE(upgrade.status == 0);
+  CHECK(upgrade.output.find("already in the latest appropriate format") ==
+        std::string::npos);
+  const auto upgraded_preview = run_spring_capture({"-p", upgraded});
+  CHECK(upgraded_preview.output.find("Archive Version:   2.0.0") !=
+        std::string::npos);
+}
+
+TEST_CASE("Smoke format update applies other changes to grouped archives") {
+  const SmokeWorkspace workspace("update_format_grouped");
+  const auto source = workspace.path("source.sp");
+  const auto output = workspace.path("output.sp");
+  run_spring({"-c", "--R1", asset_path("fixture_11_R1.fastq.gz"), "--R2",
+              asset_path("fixture_11_R2.fastq.gz"), "--I1",
+              asset_path("fixture_11_I1.fastq.gz"), "-o", source, "-t", "1"});
+  const auto result =
+      run_spring_capture({"--update", "--format", "-i", source, "-o", output,
+                          "--strip", "i", "-t", "1"});
+  REQUIRE(result.status == 0);
+  CHECK(result.output.find("its format will not be updated") !=
+        std::string::npos);
+  const auto preview = run_spring_capture({"-p", output});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("Preserve IDs:      No") != std::string::npos);
+  const auto audit = run_spring_capture({"-p", "-a", output, "-t", "1"});
+  CHECK(audit.status == 0);
+  CHECK(audit.output.find("VERIFIED") != std::string::npos);
+}
+
 TEST_CASE("Smoke CLI limits assay detection to preview") {
   const SmokeWorkspace workspace("preview_only_assay");
   const auto archive = workspace.path("archive.sp");

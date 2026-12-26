@@ -8,7 +8,6 @@
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -370,8 +369,8 @@ TEST_CASE(
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
              " -t 1 -q binary 10 20 10");
   REQUIRE(system_status(spring_exe() + " --update --format -i " + q(source) +
-                        " -o " + q(output) + " -t 2 -m 1 > " + q(log) +
-                        " 2>&1") == 0);
+                        " -o " + q(output) + " --level 3 -t 2 -m 1 > " +
+                        q(log) + " 2>&1") == 0);
   CHECK(read_file_binary(log).find(
             "reducing requested thread count from 2 to 1") !=
         std::string::npos);
@@ -386,8 +385,8 @@ TEST_CASE(
   const std::string too_small = (dir / "insufficient-memory.sp").string();
   const std::string source_bytes = read_file_binary(source);
   CHECK(system_status(spring_exe() + " --update --format -i " + q(source) +
-                      " -o " + q(too_small) + " -t 2 -m 0.00001 > " + q(log) +
-                      " 2>&1") != 0);
+                      " -o " + q(too_small) + " --level 3 -t 2 -m 0.00001 > " +
+                      q(log) + " 2>&1") != 0);
   CHECK_FALSE(fs::exists(too_small));
   CHECK(read_file_binary(source) == source_bytes);
 }
@@ -561,6 +560,30 @@ TEST_CASE("Previously binned quality is recorded without rebinning") {
                      spring::log_level::quiet);
   CHECK(read_file_binary(same_mode_restored) == records);
   fs::remove_all(dir);
+}
+
+TEST_CASE("Update verification permits regenerated FASTA headers only") {
+  const fs::path dir = "update_fasta_stripped_verification_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const auto source = dir / "source.fasta";
+  const auto candidate = dir / "candidate.fasta";
+  std::ofstream(source, std::ios::binary) << ">read1\r\nACGT\n";
+  std::ofstream(candidate, std::ios::binary) << "@1/1\r\nACGT\n";
+  spring::UpgradeVerificationLane lane{
+      .source_path = source.string(),
+      .candidate_path = candidate.string(),
+      .fasta = true,
+      .preserve_id = false,
+  };
+  CHECK_NOTHROW(spring::verify_upgrade_records({lane}, true, dir));
+  lane.preserve_id = true;
+  CHECK_THROWS_AS(spring::verify_upgrade_records({lane}, true, dir),
+                  std::runtime_error);
+  lane.preserve_id = false;
+  std::ofstream(candidate, std::ios::binary) << "@1/1\r\nAC\nGT\n";
+  CHECK_THROWS_AS(spring::verify_upgrade_records({lane}, true, dir),
+                  std::runtime_error);
 }
 
 TEST_CASE("Upgrade verification compares complete grouped tuples") {

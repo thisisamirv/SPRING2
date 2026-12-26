@@ -20,6 +20,8 @@ spring2 --preview --input new.sp
 
 See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for format and compatibility details.
 
+Settings that are already in effect do not count as changes and will not trigger an actual update.
+
 ## Preservation and verification
 
 Recompression compares recoverable records, including requested quality transformations, before publishing. Pass `--audit` for full source and output audits; unavailable checks are reported as skipped. Metadata-only updates also verify existing container integrity before changing a manifest. See [Archive Inspection](ARCHIVE_INSPECTION.md) for information about verification.

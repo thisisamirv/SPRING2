@@ -244,7 +244,12 @@ auto record_fields(const record &value, const UpgradeVerificationLane &lane,
     }
   }
   if (include_format) {
-    fields.emplace_back(value.format);
+    if (lane.fasta && !lane.preserve_id) {
+      // Stripped FASTA identifiers are regenerated with an '@' header.
+      fields.emplace_back(std::string_view(value.format).substr(2));
+    } else {
+      fields.emplace_back(value.format);
+    }
   }
   return fields;
 }
