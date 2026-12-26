@@ -521,6 +521,39 @@ TEST_CASE("Smoke omits SRR metadata when no valid accession exists") {
   CHECK(json.output.find("\"sra_accessions\"") == std::string::npos);
 }
 
+TEST_CASE("Smoke accession updates handle missing and stripped IDs") {
+  const SmokeWorkspace workspace("update_sra_absent");
+  const auto input = workspace.path("input.fastq");
+  const auto archive = workspace.path("archive.sp");
+  const auto unchanged = workspace.path("unchanged.sp");
+  {
+    std::ofstream out(input, std::ios::binary);
+    REQUIRE(out.is_open());
+    out << "@read1\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  run_spring({"-c", "--R1", input, "-o", archive, "-t", "1"});
+  const auto scan = run_spring_capture(
+      {"--update", "-an", "-i", archive, "-o", unchanged, "-t", "1"});
+  REQUIRE(scan.status == 0);
+  CHECK(scan.output.find("No new SRA accessions found") != std::string::npos);
+  expect_files_identical(archive, unchanged);
+  const auto current = run_spring_capture(
+      {"--update", "--format", "-an", "-i", archive, "-t", "1"});
+  CHECK(current.status != 0);
+  CHECK(current.output.find("No other requested archive settings require "
+                            "changes.") != std::string::npos);
+
+  const auto stripped = workspace.path("stripped.sp");
+  run_spring({"-c", "--R1", input, "-o", stripped, "--strip", "i", "-t", "1"});
+  const auto missing_ids =
+      run_spring_capture({"--update", "--accession-number", "-i", stripped});
+  CHECK(missing_ids.status == 0);
+  CHECK(missing_ids.output.find("read IDs were not preserved") !=
+        std::string::npos);
+  CHECK(run_spring_exit_code({"--preview", "-an", archive}) != 0);
+  CHECK(run_spring_exit_code({"--compress", "-an", "--R1", input}) != 0);
+}
+
 TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
   const SmokeWorkspace workspace("sra_metadata");
   const auto input = workspace.path("input.fastq");

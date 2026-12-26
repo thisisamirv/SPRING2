@@ -4,6 +4,7 @@
 #include "archive_decompression_plan.h"
 #include "archive_integrity.h"
 #include "archive_record_reconstruction.h"
+#include "archive_stream_reader.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "command_api.h"
@@ -141,6 +142,7 @@ auto metadata_from_params(const compression_params &cp)
       .input_filename_2 = cp.read_info.input_filename_2,
       .note = cp.read_info.note,
       .sra_accessions = cp.read_info.sra_accessions,
+      .collect_sra_accessions = false,
   };
 }
 
@@ -279,14 +281,44 @@ void replace_member_note(std::vector<tar_archive_source> &sources,
   source.from_memory = true;
 }
 
-void rewrite_note_archive(const ArchiveRewrite &paths,
-                          const std::string &note) {
+using AccessionChanges = std::unordered_map<std::string, sra_accession_set>;
+
+void apply_member_metadata(std::vector<tar_archive_source> &sources,
+                           const std::optional<std::string> &note,
+                           const sra_accession_set *accessions) {
+  if (note) {
+    replace_member_note(sources, *note);
+  }
+  if (accessions == nullptr) {
+    return;
+  }
+  const std::string name(kSraAccessionsMember);
+  const auto found =
+      std::ranges::find(sources, name, &tar_archive_source::archive_path);
+  if (found == sources.end()) {
+    sources.push_back({
+        .archive_path = name,
+        .disk_path = {},
+        .contents = serialize_sra_accessions(*accessions),
+        .from_memory = true,
+    });
+  } else {
+    found->contents = serialize_sra_accessions(*accessions);
+    found->from_memory = true;
+  }
+}
+
+void rewrite_metadata_archive(const ArchiveRewrite &paths,
+                              const std::optional<std::string> &note,
+                              const AccessionChanges &accessions) {
   rewrite_archive(paths, [&](std::vector<tar_archive_source> &sources) {
     const bool grouped = std::ranges::any_of(sources, [](const auto &source) {
       return source.archive_path == kBundleManifestName;
     });
     if (!grouped) {
-      replace_member_note(sources, note);
+      const auto found = accessions.find("");
+      apply_member_metadata(
+          sources, note, found == accessions.end() ? nullptr : &found->second);
       return;
     }
     const auto manifest = read_bundle_manifest_from_string(
@@ -299,6 +331,10 @@ void rewrite_note_archive(const ArchiveRewrite &paths,
       members.push_back(manifest.index_archive_name);
     }
     for (std::size_t index = 0; index < members.size(); ++index) {
+      const auto found = accessions.find(members.at(index));
+      if (!note && found == accessions.end()) {
+        continue;
+      }
       auto &source = find_source(sources, members.at(index));
       const ArchiveRewrite member{
           .input = source.disk_path,
@@ -307,7 +343,8 @@ void rewrite_note_archive(const ArchiveRewrite &paths,
           .directory = paths.directory / ("nested-" + std::to_string(index)),
       };
       rewrite_archive(member, [&](std::vector<tar_archive_source> &nested) {
-        replace_member_note(nested, note);
+        apply_member_metadata(
+            nested, note, found == accessions.end() ? nullptr : &found->second);
       });
       source.disk_path = member.output;
     }
@@ -454,6 +491,92 @@ auto inspect_upgrade_layout(const std::string &path,
                              "unknown creator version.");
   }
   return layout;
+}
+
+auto scan_accessions(const std::string &archive, const UpgradeLayout &source,
+                     int num_threads) -> AccessionChanges {
+  constexpr std::size_t kSampleFragments = 1000;
+  AccessionChanges changes;
+  sra_accession_set newly_detected;
+  const auto scan_member = [&](const std::string &member_name,
+                               SpringReaderLane lane,
+                               const compression_params &cp) {
+    if (!cp.encoding.preserve_id) {
+      std::cout << "SRA accession scan skipped for "
+                << (member_name.empty() ? "reads" : member_name)
+                << ": read IDs were not preserved.\n";
+      return;
+    }
+    SpringReader reader(archive, lane, num_threads,
+                        SpringReaderScope::FirstBlock);
+    sra_accession_set accessions = cp.read_info.sra_accessions;
+    ReadRecord first;
+    ReadRecord second;
+    for (std::size_t count = 0; count < kSampleFragments; ++count) {
+      throw_if_interrupted();
+      const bool read =
+          reader.paired_end() ? reader.next(first, second) : reader.next(first);
+      if (!read) {
+        break;
+      }
+      note_srr_accession(accessions, first.id);
+      if (reader.paired_end()) {
+        note_srr_accession(accessions, second.id);
+      }
+    }
+    if (accessions != cp.read_info.sra_accessions) {
+      for (const auto &accession : accessions) {
+        if (!cp.read_info.sra_accessions.contains(accession)) {
+          newly_detected.insert(accession);
+        }
+      }
+      changes.emplace(member_name, std::move(accessions));
+    }
+  };
+  const auto &manifest = source.manifest;
+  scan_member(manifest ? manifest->read_archive_name : "",
+              SpringReaderLane::Reads, source.reads);
+  if (manifest && manifest->has_r3 && manifest->read3_alias_source.empty()) {
+    scan_member(manifest->read3_archive_name, SpringReaderLane::Read3,
+                *source.read3);
+  }
+  if (manifest && manifest->has_index) {
+    scan_member(manifest->index_archive_name, SpringReaderLane::Index,
+                *source.index);
+  }
+  for (const auto &accession : newly_detected) {
+    std::cout << "Detected SRA accession: " << accession << '\n';
+  }
+  if (changes.empty()) {
+    std::cout << "No new SRA accessions found in sampled read IDs.\n";
+  }
+  return changes;
+}
+
+void apply_accession_changes(UpgradeLayout &layout,
+                             const AccessionChanges &changes) {
+  const auto apply = [&](const std::string &name, compression_params &cp) {
+    if (const auto found = changes.find(name); found != changes.end()) {
+      cp.read_info.sra_accessions = found->second;
+    }
+  };
+  if (!layout.manifest) {
+    apply("", layout.reads);
+    return;
+  }
+  const auto &manifest = *layout.manifest;
+  apply(manifest.read_archive_name, layout.reads);
+  if (layout.read3) {
+    if (manifest.read3_alias_source.empty()) {
+      apply(manifest.read3_archive_name, *layout.read3);
+    } else {
+      layout.read3->read_info.sra_accessions =
+          layout.reads.read_info.sra_accessions;
+    }
+  }
+  if (layout.index) {
+    apply(manifest.index_archive_name, *layout.index);
+  }
 }
 
 void audit_for_upgrade(const std::string &path, const int num_threads,
@@ -766,7 +889,7 @@ auto has_compression_setting_request(const UpdateOptions &options) -> bool {
 }
 
 auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
-                 bool force_format) -> UpdatePlan {
+                 bool force_format, bool accessions_changed) -> UpdatePlan {
   UpdatePlan plan;
   plan_quality_change(options, source, plan);
   const bool current = is_current_archive(source);
@@ -782,8 +905,9 @@ auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
         std::ranges::any_of(source.lanes, [&](const auto &lane) {
           return lane.params.read_info.note != *options.note;
         });
-    if (!plan.recompress && !note_changed) {
-      if (options.note || has_compression_setting_request(options)) {
+    if (!plan.recompress && !note_changed && !accessions_changed) {
+      if (options.note || options.accession_number ||
+          has_compression_setting_request(options)) {
         throw std::runtime_error(
             "Archive is already in the latest appropriate format.\n"
             "No other requested archive settings require changes.");
@@ -810,7 +934,8 @@ auto plan_update(const UpdateOptions &options, const UpgradeLayout &source,
 void finish_without_changes(const UpdateOptions &options,
                             const UpdateStaging &staging,
                             UpgradeWorkspace &output_workspace) {
-  const bool setting_requested = has_compression_setting_request(options);
+  const bool setting_requested =
+      options.accession_number || has_compression_setting_request(options);
   if (!options.audit && !setting_requested) {
     throw std::runtime_error("No archive update was requested.");
   }
@@ -827,23 +952,40 @@ void finish_without_changes(const UpdateOptions &options,
   std::cout << "No archive changes needed.\n";
 }
 
-void publish_note_update(const UpdateOptions &options, const std::string &note,
-                         const UpdateStaging &staging, const fs::path &work_dir,
-                         UpgradeWorkspace &output_workspace) {
+void publish_metadata_update(const UpdateOptions &options,
+                             const AccessionChanges &accessions,
+                             const UpdateStaging &staging,
+                             const fs::path &work_dir,
+                             UpgradeWorkspace &output_workspace) {
   if (options.audit) {
     audit_for_upgrade(staging.snapshot, options.num_threads, "Source");
   }
-  rewrite_note_archive(
+  rewrite_metadata_archive(
       {
           .input = staging.snapshot,
           .output = staging.candidate,
-          .directory = work_dir / "note",
+          .directory = work_dir / "metadata",
       },
-      note);
+      options.note, accessions);
   const auto updated = inspect_upgrade_layout(staging.candidate, false);
   for (const auto &lane : updated.lanes) {
-    if (lane.params.read_info.note != note) {
+    if (options.note && lane.params.read_info.note != *options.note) {
       throw std::runtime_error("Updated archive note verification failed.");
+    }
+  }
+  for (const auto &[member, expected] : accessions) {
+    const compression_params *cp = &updated.reads;
+    if (updated.manifest && member == updated.manifest->read3_archive_name &&
+        updated.read3) {
+      cp = &*updated.read3;
+    } else if (updated.manifest &&
+               member == updated.manifest->index_archive_name &&
+               updated.index) {
+      cp = &*updated.index;
+    }
+    if (cp->read_info.sra_accessions != expected) {
+      throw std::runtime_error(
+          "Updated archive SRA accession verification failed.");
     }
   }
   if (options.audit) {
@@ -999,6 +1141,17 @@ void verify_recompressed_archive(const UpdateOptions &options,
   }
   validate_output_metadata(source, upgraded, options,
                            plan.quality_changed ? &plan.quality : nullptr);
+  if (source.reads.read_info.sra_accessions !=
+          upgraded.reads.read_info.sra_accessions ||
+      (source.read3 &&
+       (!upgraded.read3 || source.read3->read_info.sra_accessions !=
+                               upgraded.read3->read_info.sra_accessions)) ||
+      (source.index &&
+       (!upgraded.index || source.index->read_info.sra_accessions !=
+                               upgraded.index->read_info.sra_accessions))) {
+    throw std::runtime_error(
+        "Updated archive SRA accession verification failed.");
+  }
   if (options.audit) {
     audit_for_upgrade(staging.candidate, options.num_threads, "Output");
   }
@@ -1040,12 +1193,18 @@ void update_impl(const UpdateOptions &options, bool force_format) {
     throw std::runtime_error(
         "Source archive changed while taking an upgrade snapshot.");
   }
-  const UpgradeLayout source = inspect_upgrade_layout(staging.snapshot, false);
-  const UpdatePlan plan = plan_update(options, source, force_format);
+  UpgradeLayout source = inspect_upgrade_layout(staging.snapshot, false);
+  const AccessionChanges accessions =
+      options.accession_number
+          ? scan_accessions(staging.snapshot, source, options.num_threads)
+          : AccessionChanges{};
+  const UpdatePlan plan =
+      plan_update(options, source, force_format, !accessions.empty());
+  apply_accession_changes(source, accessions);
   if (!plan.recompress) {
-    if (options.note) {
-      publish_note_update(options, *options.note, staging, workspace.path(),
-                          output_workspace);
+    if (options.note || !accessions.empty()) {
+      publish_metadata_update(options, accessions, staging, workspace.path(),
+                              output_workspace);
     } else {
       finish_without_changes(options, staging, output_workspace);
     }

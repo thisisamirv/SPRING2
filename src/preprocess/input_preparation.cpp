@@ -813,7 +813,9 @@ auto load_stream_block(const prep_state &state, int stream_index,
   observed_summary.sampled_fragments += step.reads_in_step;
   const auto &ids = stream_index == 0 ? id_array_1 : id_array_2;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    note_srr_accession(observed_summary.sra_accessions, ids.at(read_index));
+    if (cp.encoding.collect_sra_accessions) {
+      note_srr_accession(observed_summary.sra_accessions, ids.at(read_index));
+    }
     if (!observed_summary.contains_non_acgtn_symbols &&
         has_non_acgtn_symbol(read_array.at(read_index))) {
       observed_summary.contains_non_acgtn_symbols = true;

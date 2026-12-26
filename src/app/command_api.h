@@ -34,6 +34,7 @@ struct CompressionSourceMetadata {
   std::string input_filename_2;
   std::string note;
   sra_accession_set sra_accessions;
+  bool collect_sra_accessions = true;
 };
 
 // Named options for compress(). Prefer setting fields by name (or C++20
@@ -84,6 +85,7 @@ void upgrade(const UpgradeOptions &options);
 
 struct UpdateOptions : UpgradeOptions {
   bool format = false;
+  bool accession_number = false;
   bool audit = false;
   bool level_explicit = false;
   bool route_explicit = false;

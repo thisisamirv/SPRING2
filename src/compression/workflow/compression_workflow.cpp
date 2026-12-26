@@ -1853,6 +1853,10 @@ void compress_standard(
       }
     }
     compression_params cp = std::move(setup.cp);
+    if (source_metadata != nullptr) {
+      cp.encoding.collect_sra_accessions =
+          source_metadata->collect_sra_accessions;
+    }
     // Order-stripped grouped lanes arrive already rewritten in shared order.
     cp.encoding.record_text_format = setup.preserve_order &&
                                      staged_inputs.empty() &&
@@ -2017,8 +2021,10 @@ void compress_standard(
     } else {
       progress.finalize();
     }
-    for (const auto &accession : cp.read_info.sra_accessions) {
-      std::cout << "Detected SRA accession: " << accession << "\n";
+    if (cp.encoding.collect_sra_accessions) {
+      for (const auto &accession : cp.read_info.sra_accessions) {
+        std::cout << "Detected SRA accession: " << accession << "\n";
+      }
     }
 
     if (Logger::is_info_enabled()) {

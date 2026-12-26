@@ -22,6 +22,8 @@ See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for format and
 
 Settings that are already in effect do not count as changes and will not trigger an actual update.
 
+Use `--accession-number` (or `-an`) to add SRR accessions found in up to 1,000 sampled read pairs or records per archive member. The scan requires preserved IDs and may miss accessions outside the sample. Existing accessions are retained.
+
 ## Preservation and verification
 
 Recompression compares recoverable records, including requested quality transformations, before publishing. Pass `--audit` for full source and output audits; unavailable checks are reported as skipped. Metadata-only updates also verify existing container integrity before changing a manifest. See [Archive Inspection](ARCHIVE_INSPECTION.md) for information about verification.

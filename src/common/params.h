@@ -90,6 +90,7 @@ struct compression_params {
     // Compression-time only: capture departures from the default text form so
     // that order-preserving archives restore the input byte for byte.
     bool record_text_format = false;
+    bool collect_sra_accessions = true; // Compression-time only.
     // Stored as archive format version 3.
     bool has_text_format = false;
     // Ordered FASTA layouts use format 3's 32-bit segment counts.

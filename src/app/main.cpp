@@ -307,6 +307,7 @@ struct command_line_options {
   bool decompress_flag = false;
   bool upgrade_flag = false;
   bool format_flag = false;
+  bool accession_number_flag = false;
   bool pairing_only_flag = false;
   bool no_quality_flag = false;
   bool no_ids_flag = false;
@@ -439,6 +440,9 @@ auto build_options_description() -> std::string {
       << "  --update                        update an archive\n"
       << "  --format                        convert to the current archive "
          "format\n"
+      << "  -an [ --accession-number ]      add SRA accessions found in "
+         "sampled "
+         "read IDs\n"
       << "  -i [ --input ] arg              source archive\n"
       << "  -o [ --output ] arg             output archive (default: input)\n"
       << "  -n, -l, -s, -q, -r, -w, -a      compression and audit options\n"
@@ -575,6 +579,10 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
   }
   if (arg == "--format") {
     options.format_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-an", "--accession-number")) {
+    options.accession_number_flag = true;
     return true;
   }
   if (matches_option(arg, "-a", "--audit")) {
@@ -921,6 +929,9 @@ void reject_flag(const char *flag_name, const char *mode_name) {
 void validate_mode_specific_flags(const command_line_options &options) {
   if (options.format_flag && !options.upgrade_flag) {
     reject_flag("--format", "non-update");
+  }
+  if (options.accession_number_flag && !options.upgrade_flag) {
+    reject_flag("--accession-number/-an", "non-update");
   }
   if (options.upgrade_flag) {
     if (options.assay_flag) {
@@ -1293,6 +1304,7 @@ void run_requested_mode(const command_line_options &options) {
     update.temp_dir = options.temp_dir;
     update.verbosity = options.log_level;
     update.format = options.format_flag;
+    update.accession_number = options.accession_number_flag;
     update.audit = options.audit_flag;
     update.level_explicit = options.compression_level_was_explicit;
     update.route_explicit = options.compression_route_was_explicit;

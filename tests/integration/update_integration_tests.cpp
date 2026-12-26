@@ -1,4 +1,5 @@
 #include "app/command_api.h"
+#include "archive/archive_integrity.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "common/params.h"
@@ -42,6 +43,156 @@ using spring::log_level;
 using spring::SpringReader;
 
 namespace {
+
+auto without_accessions(const std::string &bytes) -> std::string {
+  auto members = spring::read_all_files_from_tar_bytes(bytes);
+  members.erase(std::string(spring::kSraAccessionsMember));
+  auto sources = memory_tar_sources(members);
+  spring::append_integrity_manifest_to_sources(sources);
+  return spring::create_tar_archive_from_sources_bytes(sources);
+}
+
+TEST_CASE("Update samples accession IDs only when requested") {
+  const fs::path dir = "update_accession_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const auto input = (dir / "reads.fastq").string();
+  const auto original = (dir / "original.sp").string();
+  const auto source = (dir / "source.sp").string();
+  const auto sampled = (dir / "sampled.sp").string();
+  const auto merge_source = (dir / "merge-source.sp").string();
+  const auto merged = (dir / "merged.sp").string();
+  const auto no_flag = (dir / "no-flag.sp").string();
+  const auto stripped = (dir / "stripped.sp").string();
+  const auto log = (dir / "update.log").string();
+  {
+    std::ofstream out(input, std::ios::binary);
+    out << "@SRR390728.1\nACGTACGT\n+\nIIIIIIII\n";
+    for (int i = 1; i < 1000; ++i) {
+      out << "@read" << i << "\nACGTACGT\n+\nIIIIIIII\n";
+    }
+    out << "@SRR42.1001\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(original) +
+             " -t 1");
+  std::ofstream(source, std::ios::binary)
+      << without_accessions(read_file_binary(original));
+
+  REQUIRE(system_status(spring_exe() + " --update --format -an -i " +
+                        q(source) + " -o " + q(sampled) + " -t 1 > " + q(log) +
+                        " 2>&1") == 0);
+  const auto messages = read_file_binary(log);
+  CHECK(messages.find("Detected SRA accession: SRR390728") !=
+        std::string::npos);
+  CHECK(messages.find("its format will not be updated") != std::string::npos);
+  auto members = spring::read_files_from_tar_memory(
+      sampled, {std::string(spring::kSraAccessionsMember)});
+  REQUIRE(members.contains(std::string(spring::kSraAccessionsMember)));
+  CHECK(spring::parse_sra_accessions(
+            members.at(std::string(spring::kSraAccessionsMember))) ==
+        spring::sra_accession_set{"SRR390728"});
+  REQUIRE(system_status(spring_exe() + " --preview -i " + q(sampled) + " > " +
+                        q(log) + " 2>&1") == 0);
+  CHECK(read_file_binary(log).find("SRR390728") != std::string::npos);
+  CHECK(read_file_binary(log).find("SRR42") == std::string::npos);
+  const auto decoded = (dir / "sampled.fastq").string();
+  decompress({sampled}, {decoded}, 1, log_level::quiet, true);
+  CHECK(read_file_binary(decoded) == read_file_binary(input));
+
+  auto existing = spring::read_all_files_from_tar_memory(original);
+  existing[std::string(spring::kSraAccessionsMember)] =
+      spring::serialize_sra_accessions({"SRR42"});
+  auto merge_sources = memory_tar_sources(existing);
+  spring::append_integrity_manifest_to_sources(merge_sources);
+  spring::create_tar_archive_from_sources(merge_source, merge_sources);
+  run_spring(spring_exe() + " --update -an -i " + q(merge_source) + " -o " +
+             q(merged) + " -t 1");
+  members = spring::read_files_from_tar_memory(
+      merged, {std::string(spring::kSraAccessionsMember)});
+  REQUIRE(members.contains(std::string(spring::kSraAccessionsMember)));
+  const spring::sra_accession_set expected_merged{"SRR390728", "SRR42"};
+  CHECK(spring::parse_sra_accessions(members.at(
+            std::string(spring::kSraAccessionsMember))) == expected_merged);
+
+  run_spring(spring_exe() + " --update -i " + q(source) + " -o " + q(no_flag) +
+             " --level 3 -t 1");
+  CHECK(spring::read_files_from_tar_memory(
+            no_flag, {std::string(spring::kSraAccessionsMember)})
+            .empty());
+  run_spring(spring_exe() + " --update --accession-number -i " + q(source) +
+             " -o " + q(stripped) + " --strip i -t 1");
+  members = spring::read_files_from_tar_memory(
+      stripped, {std::string(spring::kSraAccessionsMember)});
+  REQUIRE(members.contains(std::string(spring::kSraAccessionsMember)));
+  CHECK(spring::parse_sra_accessions(
+            members.at(std::string(spring::kSraAccessionsMember))) ==
+        spring::sra_accession_set{"SRR390728"});
+  SpringReader reader(stripped, 1);
+  CHECK_FALSE(reader.params().encoding.preserve_id);
+}
+
+TEST_CASE("Update records sampled accessions in grouped archive members") {
+  const fs::path dir = "update_grouped_accession_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const auto r1 = (dir / "r1.fastq").string();
+  const auto r2 = (dir / "r2.fastq").string();
+  const auto r3 = (dir / "r3.fastq").string();
+  const auto i1 = (dir / "i1.fastq").string();
+  const auto original = (dir / "original.sp").string();
+  const auto source = (dir / "source.sp").string();
+  const auto output = (dir / "output.sp").string();
+  const auto repacked = (dir / "repacked.sp").string();
+  const auto log = (dir / "audit.log").string();
+  for (const auto &[path, accession] :
+       std::vector<std::pair<std::string, std::string>>{
+           {r1, "SRR1"}, {r2, "SRR2"}, {r3, "SRR3"}, {i1, "SRR4"}}) {
+    std::ofstream out(path, std::ios::binary);
+    out << '@' << accession << ".1\nACGTACGT\n+\nIIIIIIII\n";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
+             q(r3) + " --I1 " + q(i1) + " -o " + q(original) + " -t 1");
+  auto outer = spring::read_all_files_from_tar_memory(original);
+  const auto manifest = spring::read_bundle_manifest_from_string(
+      outer.at(spring::kBundleManifestName));
+  for (const auto &name :
+       {manifest.read_archive_name, manifest.read3_archive_name,
+        manifest.index_archive_name}) {
+    outer.at(name) = without_accessions(outer.at(name));
+  }
+  auto sources = memory_tar_sources(outer);
+  spring::append_integrity_manifest_to_sources(sources);
+  spring::create_tar_archive_from_sources(source, sources);
+  run_spring(spring_exe() + " --update -an -i " + q(source) + " -o " +
+             q(output) + " -t 1");
+  outer = spring::read_all_files_from_tar_memory(output);
+  for (const auto &[name, expected] :
+       std::vector<std::pair<std::string, spring::sra_accession_set>>{
+           {manifest.read_archive_name, {"SRR1", "SRR2"}},
+           {manifest.read3_archive_name, {"SRR3"}},
+           {manifest.index_archive_name, {"SRR4"}}}) {
+    const auto nested = spring::read_files_from_tar_bytes(
+        outer.at(name), {std::string(spring::kSraAccessionsMember)});
+    REQUIRE(nested.contains(std::string(spring::kSraAccessionsMember)));
+    CHECK(spring::parse_sra_accessions(nested.at(
+              std::string(spring::kSraAccessionsMember))) == expected);
+  }
+  CHECK(system_status(spring_exe() + " --preview --audit -i " + q(output) +
+                      " -t 1 > " + q(log) + " 2>&1") == 0);
+  CHECK(read_file_binary(log).find("VERIFIED") != std::string::npos);
+  run_spring(spring_exe() + " --update -an --level 3 -i " + q(source) + " -o " +
+             q(repacked) + " -t 1");
+  const auto repacked_outer = spring::read_all_files_from_tar_memory(repacked);
+  for (const auto &name :
+       {manifest.read_archive_name, manifest.read3_archive_name,
+        manifest.index_archive_name}) {
+    const auto expected = spring::read_files_from_tar_bytes(
+        outer.at(name), {std::string(spring::kSraAccessionsMember)});
+    const auto actual = spring::read_files_from_tar_bytes(
+        repacked_outer.at(name), {std::string(spring::kSraAccessionsMember)});
+    CHECK(actual == expected);
+  }
+}
 
 TEST_CASE("Update changes notes without converting historical formats") {
   const fs::path dir = "update_historical_note_tmp";
