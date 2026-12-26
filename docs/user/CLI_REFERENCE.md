@@ -37,7 +37,7 @@ spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 - `-h`, `--help`: show command-line help
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s); not valid with preview
-- `-t`, `--threads <arg>`: worker count (`1..512`); default `min(max(1, hw_threads - 1), 16)`, or `8` when the hardware count is unavailable. Some operations may use fewer workers.
+- `-t`, `--threads <arg>`: number of worker threads (`1..512`). By default, SPRING2 leaves one CPU core free and uses at most 16 workers; if the hardware thread count is unavailable, it uses 8. Memory limits and some operations may reduce the worker count.
 - `-m`, `--memory <arg>`: nonnegative memory budget in GB (1 GB = 1024³ bytes; default `0`). During compression, this limits tracked heap allocations and estimated thread stacks, not total process memory or temporary disk. `0` uses detected available memory as headroom; compression fails if it cannot be detected. A positive value also caps compression, decompression, and update threads at approximately one per GB, with a minimum of one.
 - `-v`, `--verbose [info|debug]`: logging level; `--verbose` alone selects `info`
 

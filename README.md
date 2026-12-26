@@ -97,8 +97,9 @@ Allowed options:
                                     - decompress with one -o <prefix>:
                                       paired-end writes <prefix>.R1 / .R2;
                                       grouped also adds optional .R3 / .I1 / .I2
-  -t [ --threads ] arg            number of threads (default:
-                                  min(max(1, hw_threads - 1), 16))
+  -t [ --threads ] arg            number of worker threads (1-512;
+                                  default: leave one CPU core free,
+                                  up to 16; 8 if unavailable)
   -m [ --memory ] arg (=0)        strict tracked-heap budget in GB; also
                                   caps threads at about 1 GB per worker (0 uses
                                   detected available RAM)
