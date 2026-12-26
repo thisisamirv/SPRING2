@@ -1,16 +1,21 @@
 #include "upgrade/workflow/upgrade_verification.h"
 
+#include "bounded_access.h"
 #include "interrupt.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -24,7 +29,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr std::size_t kRunMemoryLimit = 8U * 1024U * 1024U;
+constexpr std::size_t kRunMemoryLimit = std::size_t{8} * 1024U * 1024U;
 constexpr std::size_t kMergeFanIn = 16;
 constexpr std::uint64_t kInterruptCheckMask = 4095;
 constexpr std::size_t kIoBufferSize = 1U << 20U;
@@ -326,15 +331,25 @@ public:
 
   owned_workspace(const owned_workspace &) = delete;
   auto operator=(const owned_workspace &) -> owned_workspace & = delete;
+  owned_workspace(owned_workspace &&) = delete;
+  auto operator=(owned_workspace &&) -> owned_workspace & = delete;
 
-  ~owned_workspace() {
-    if (created_) {
-      std::error_code error;
-      fs::remove_all(path_, error);
-      if (error) {
-        std::cerr << "Warning: cannot remove upgrade verification workspace '"
-                  << path_.string() << "': " << error.message() << '\n';
+  ~owned_workspace() noexcept {
+    try {
+      if (created_) {
+        std::error_code error;
+        fs::remove_all(path_, error);
+        if (error) {
+          std::cerr << "Warning: cannot remove upgrade verification workspace '"
+                    << path_.string() << "': " << error.message() << '\n';
+        }
       }
+    } catch (const std::bad_alloc &) {
+      static_cast<void>(std::fputs(
+          "Warning: cannot remove upgrade verification workspace.\n", stderr));
+    } catch (const std::system_error &) {
+      static_cast<void>(std::fputs(
+          "Warning: cannot remove upgrade verification workspace.\n", stderr));
     }
   }
 
@@ -385,7 +400,7 @@ auto read_u64(std::istream &input, const fs::path &path, bool &eof)
     eof = true;
     return 0;
   }
-  if (count != static_cast<std::streamsize>(bytes.size())) {
+  if (std::cmp_not_equal(count, bytes.size())) {
     throw std::runtime_error("Truncated upgrade verification file '" +
                              path.string() + "'.");
   }
@@ -404,7 +419,8 @@ void write_payload(std::ostream &output, const std::string_view payload,
   std::size_t offset = 0;
   while (offset < payload.size()) {
     const auto count = std::min(kIoBufferSize, payload.size() - offset);
-    output.write(payload.data() + offset, static_cast<std::streamsize>(count));
+    output.write(spring::offset_data(payload, offset),
+                 static_cast<std::streamsize>(count));
     if (!output) {
       throw std::runtime_error("Failed writing upgrade verification file '" +
                                path.string() + "'.");
@@ -455,7 +471,8 @@ public:
     std::size_t offset = 0;
     while (offset < value.size()) {
       const auto count = std::min(kIoBufferSize, value.size() - offset);
-      input_.read(value.data() + offset, static_cast<std::streamsize>(count));
+      input_.read(spring::offset_data(value, offset),
+                  static_cast<std::streamsize>(count));
       if (input_.gcount() != static_cast<std::streamsize>(count)) {
         throw std::runtime_error("Truncated upgrade verification file '" +
                                  path_.string() + "'.");
@@ -473,8 +490,8 @@ private:
 
 class run_builder {
 public:
-  run_builder(const fs::path &workspace, const char prefix)
-      : workspace_(workspace), prefix_(prefix) {}
+  run_builder(fs::path workspace, const char prefix)
+      : workspace_(std::move(workspace)), prefix_(prefix) {}
 
   void add(std::string value) {
     if (value.size() > std::numeric_limits<std::size_t>::max() - memory_used_) {
@@ -493,9 +510,9 @@ public:
       return;
     }
     throw_if_interrupted();
-    std::sort(values_.begin(), values_.end());
+    std::ranges::sort(values_);
     const fs::path path = run_path(0, count_);
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    std::ofstream output(path, std::ios::binary);
     if (!output) {
       throw std::runtime_error("Failed to create upgrade verification run '" +
                                path.string() + "'.");
@@ -516,8 +533,8 @@ public:
   [[nodiscard]] auto count() const -> std::size_t { return count_; }
 
 private:
-  auto run_path(const std::size_t generation, const std::size_t index) const
-      -> fs::path {
+  [[nodiscard]] auto run_path(const std::size_t generation,
+                              const std::size_t index) const -> fs::path {
     return workspace_ /
            (std::string(1, prefix_) + "-g" + std::to_string(generation) + "-r" +
             std::to_string(index));
@@ -538,9 +555,16 @@ auto run_path(const fs::path &workspace, const char prefix,
           std::to_string(index));
 }
 
+struct merge_run_range {
+  std::size_t generation;
+  std::size_t first;
+  std::size_t count;
+  std::size_t output_index;
+};
+
 void merge_run_group(const fs::path &workspace, const char prefix,
-                     const std::size_t generation, const std::size_t first,
-                     const std::size_t count, const std::size_t output_index) {
+                     const merge_run_range &range) {
+  const auto [generation, first, count, output_index] = range;
   const fs::path output_path =
       run_path(workspace, prefix, generation + 1, output_index);
   std::vector<std::unique_ptr<run_reader>> readers;
@@ -552,7 +576,7 @@ void merge_run_group(const fs::path &workspace, const char prefix,
         run_path(workspace, prefix, generation, first + index)));
   }
 
-  std::ofstream output(output_path, std::ios::binary | std::ios::trunc);
+  std::ofstream output(output_path, std::ios::binary);
   if (!output) {
     throw std::runtime_error("Failed to create upgrade verification run '" +
                              output_path.string() + "'.");
@@ -606,8 +630,13 @@ auto collapse_runs(const fs::path &workspace, const char prefix,
          first += kMergeFanIn, ++output_count) {
       throw_if_interrupted();
       const std::size_t group_count = std::min(kMergeFanIn, run_count - first);
-      merge_run_group(workspace, prefix, generation, first, group_count,
-                      output_count);
+      merge_run_group(workspace, prefix,
+                      {
+                          .generation = generation,
+                          .first = first,
+                          .count = group_count,
+                          .output_index = output_count,
+                      });
     }
     run_count = output_count;
     ++generation;

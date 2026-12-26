@@ -2,22 +2,32 @@
 
 #include "archive_audit_internal.h"
 #include "archive_decompression_plan.h"
+#include "archive_integrity.h"
+#include "archive_record_reconstruction.h"
+#include "bounded_access.h"
 #include "bundle_manifest.h"
 #include "command_api.h"
 #include "command_internal.h"
 #include "fs_utils.h"
+#include "integrity_utils.h"
 #include "interrupt.h"
+#include "params.h"
+#include "progress.h"
 #include "sha256.h"
 #include "thread_pool.h"
 #include "upgrade/workflow/upgrade_verification.h"
 
 #include <array>
+#include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <new>
 #include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -62,14 +72,24 @@ public:
   }
   UpgradeWorkspace(const UpgradeWorkspace &) = delete;
   auto operator=(const UpgradeWorkspace &) -> UpgradeWorkspace & = delete;
-  ~UpgradeWorkspace() {
-    if (!path_.empty()) {
-      std::error_code ec;
-      fs::remove_all(path_, ec);
-      if (ec) {
-        std::cerr << "Warning: cannot remove upgrade workspace '"
-                  << path_.string() << "': " << ec.message() << '\n';
+  UpgradeWorkspace(UpgradeWorkspace &&) = delete;
+  auto operator=(UpgradeWorkspace &&) -> UpgradeWorkspace & = delete;
+  ~UpgradeWorkspace() noexcept {
+    try {
+      if (!path_.empty()) {
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+        if (ec) {
+          std::cerr << "Warning: cannot remove upgrade workspace '"
+                    << path_.string() << "': " << ec.message() << '\n';
+        }
       }
+    } catch (const std::bad_alloc &) {
+      static_cast<void>(
+          std::fputs("Warning: cannot remove upgrade workspace.\n", stderr));
+    } catch (const std::system_error &) {
+      static_cast<void>(
+          std::fputs("Warning: cannot remove upgrade workspace.\n", stderr));
     }
   }
   [[nodiscard]] auto path() const -> const fs::path & { return path_; }
@@ -126,11 +146,16 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
       throw std::runtime_error("Source archive has no compression metadata.");
     }
     layout.reads = params_from_bytes(cp->second);
-    layout.lanes.push_back(
-        {layout.reads, layout.reads.read_info.input_filename_1});
+    layout.lanes.push_back({
+        .params = layout.reads,
+        .source_name = layout.reads.read_info.input_filename_1,
+    });
     if (layout.reads.encoding.paired_end) {
-      layout.lanes.push_back(
-          {layout.reads, layout.reads.read_info.input_filename_2, 1});
+      layout.lanes.push_back({
+          .params = layout.reads,
+          .source_name = layout.reads.read_info.input_filename_2,
+          .stream_index = 1,
+      });
     }
     return layout;
   }
@@ -161,15 +186,21 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
   if (!layout.reads.encoding.paired_end) {
     throw std::runtime_error("Grouped archive requires paired primary reads.");
   }
-  layout.lanes.push_back({layout.reads, manifest.r1_name});
-  layout.lanes.push_back({layout.reads, manifest.r2_name, 1});
+  layout.lanes.push_back(
+      {.params = layout.reads, .source_name = manifest.r1_name});
+  layout.lanes.push_back({
+      .params = layout.reads,
+      .source_name = manifest.r2_name,
+      .stream_index = 1,
+  });
   if (manifest.has_r3) {
     if (manifest.read3_alias_source.empty()) {
       layout.read3 = read_member(manifest.read3_archive_name);
     } else {
       layout.read3 = layout.reads;
       const std::size_t stream = manifest.read3_alias_source == "R2" ? 1U : 0U;
-      layout.read3->gzip.streams[0] = layout.reads.gzip.streams[stream];
+      layout.read3->gzip.streams[0] =
+          spring::at(layout.reads.gzip.streams, stream);
       layout.read3->encoding.paired_end = false;
       layout.read3->read_info.input_filename_1 = manifest.r3_name;
       layout.read3->read_info.input_filename_2.clear();
@@ -177,7 +208,8 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
     if (layout.read3->encoding.paired_end) {
       throw std::runtime_error("Grouped read3 member must be single-ended.");
     }
-    layout.lanes.push_back({*layout.read3, manifest.r3_name});
+    layout.lanes.push_back(
+        {.params = *layout.read3, .source_name = manifest.r3_name});
   }
   if (manifest.has_index) {
     layout.index = read_member(manifest.index_archive_name);
@@ -185,9 +217,14 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
       throw std::runtime_error(
           "Grouped index metadata does not match its layout.");
     }
-    layout.lanes.push_back({*layout.index, manifest.i1_name});
+    layout.lanes.push_back(
+        {.params = *layout.index, .source_name = manifest.i1_name});
     if (manifest.has_i2) {
-      layout.lanes.push_back({*layout.index, manifest.i2_name, 1});
+      layout.lanes.push_back({
+          .params = *layout.index,
+          .source_name = manifest.i2_name,
+          .stream_index = 1,
+      });
     }
   }
 
@@ -284,10 +321,12 @@ void audit_for_upgrade(const std::string &path, const int num_threads,
   };
   const ScopedParallelThreadBudget budget(num_threads);
   audit_archive(path,
-                {.warn_if_absent = true,
-                 .throw_on_container_mismatch = true,
-                 .require_alias_digests = false,
-                 .num_threads = num_threads},
+                {
+                    .warn_if_absent = true,
+                    .throw_on_container_mismatch = true,
+                    .require_alias_digests = false,
+                    .num_threads = num_threads,
+                },
                 events);
   if (!saw_member) {
     throw std::runtime_error(std::string(label) + " audit found no members.");
@@ -304,8 +343,10 @@ auto stage_paths(const UpgradeLayout &layout, const fs::path &root,
     const auto &lane = layout.lanes.at(index);
     const std::string suffix =
         lane.params.encoding.fasta_mode ? ".fasta" : ".fastq";
-    paths.push_back(
-        (root / (prefix + std::to_string(index) + suffix)).string());
+    std::string name = prefix;
+    name += std::to_string(index);
+    name += suffix;
+    paths.push_back((root / name).string());
   }
   return paths;
 }
@@ -322,8 +363,10 @@ void validate_output_metadata(const UpgradeLayout &source,
   for (std::size_t i = 0; i < source.lanes.size(); ++i) {
     const auto &before = source.lanes.at(i);
     const auto &after = output.lanes.at(i);
-    const auto &before_gzip = before.params.gzip.streams[before.stream_index];
-    const auto &after_gzip = after.params.gzip.streams[after.stream_index];
+    const auto &before_gzip =
+        spring::at(before.params.gzip.streams, before.stream_index);
+    const auto &after_gzip =
+        spring::at(after.params.gzip.streams, after.stream_index);
     if (before.params.encoding.preserve_id !=
             after.params.encoding.preserve_id ||
         before.params.encoding.preserve_quality !=
@@ -392,8 +435,8 @@ void upgrade(const UpgradeOptions &options) {
                                work_parent.string() + "': " + ec.message());
     }
   }
-  UpgradeWorkspace workspace(work_parent);
-  UpgradeWorkspace output_workspace(output_parent);
+  const UpgradeWorkspace workspace(work_parent);
+  const UpgradeWorkspace output_workspace(output_parent);
   const std::string snapshot = (workspace.path() / "source.sp").string();
   const std::string candidate =
       (output_workspace.path() / "candidate.sp").string();
@@ -430,15 +473,22 @@ void upgrade(const UpgradeOptions &options) {
   compression.source_metadata = metadata_from_params(source.reads);
   if (source.manifest) {
     const auto &manifest = *source.manifest;
-    compression.source_lane_names = {manifest.r1_name, manifest.r2_name,
-                                     manifest.r3_name, manifest.i1_name,
-                                     manifest.i2_name};
+    compression.source_lane_names = {
+        manifest.r1_name, manifest.r2_name, manifest.r3_name,
+        manifest.i1_name, manifest.i2_name,
+    };
     std::size_t next = 2;
     if (manifest.has_r3) {
+      if (!source.read3) {
+        throw std::runtime_error("Grouped read3 metadata is missing.");
+      }
       compression.r3_path = staged.at(next++);
       compression.source_read3_metadata = metadata_from_params(*source.read3);
     }
     if (manifest.has_index) {
+      if (!source.index) {
+        throw std::runtime_error("Grouped index metadata is missing.");
+      }
       compression.i1_path = staged.at(next++);
       if (manifest.has_i2) {
         compression.i2_path = staged.at(next++);

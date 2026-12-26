@@ -10,9 +10,9 @@ namespace spring {
 struct UpgradeVerificationLane {
   std::string source_path;
   std::string candidate_path;
-  bool fasta;
-  bool preserve_id;
-  bool preserve_quality;
+  bool fasta = false;
+  bool preserve_id = false;
+  bool preserve_quality = false;
 };
 
 void verify_upgrade_records(const std::vector<UpgradeVerificationLane> &lanes,

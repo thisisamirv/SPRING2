@@ -89,7 +89,7 @@ struct compression_params {
     bool record_text_format = false;
     // Stored as archive format version 3.
     bool has_text_format = false;
-    uint32_t cb_len = 16; // CB length for extraction/display.
+    uint32_t cb_len = 16;      // CB length for extraction/display.
     bool barcode_sort = false; // Legacy field; always false in new archives.
     bool bisulfite_ternary = false;
     // Per-stream depleted base for bisulfite reorder masking (and for gating

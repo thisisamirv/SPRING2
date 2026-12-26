@@ -3,6 +3,7 @@
 
 #include "assay_detector.h"
 
+#include "archive_record_reconstruction.h"
 #include "archive_stream_reader.h"
 #include "assay_atac.h"
 #include "assay_bisulfite.h"

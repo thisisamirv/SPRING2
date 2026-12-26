@@ -1,9 +1,11 @@
 #include "startup_input_sampling.h"
 
+#include "input_preparation.h"
 #include "io_utils.h"
 #include "text_format.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <istream>
 #include <limits>
@@ -88,7 +90,7 @@ void note_sequence(const std::string &sequence,
                    input_detection_summary &summary) {
   const auto length = static_cast<uint32_t>(
       (std::min)(sequence.size(), static_cast<std::size_t>(
-                                      (std::numeric_limits<uint32_t>::max)())));
+                                      std::numeric_limits<uint32_t>::max())));
   summary.max_read_length = (std::max)(summary.max_read_length, length);
   summary.contains_non_acgtn_symbols |=
       std::ranges::any_of(sequence, [](char base) {

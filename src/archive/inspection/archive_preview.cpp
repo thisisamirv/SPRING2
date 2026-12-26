@@ -975,7 +975,11 @@ auto inspect_archive_assay(const std::string &archive_path, int num_threads)
         (version.minor < 4 || (version.minor == 4 && version.patch == 0))));
   if (!cp.read_info.legacy_spring && historical &&
       !cp.read_info.assay.empty() && cp.read_info.assay != "auto") {
-    return {cp.read_info.assay, cp.read_info.assay_confidence, true};
+    return {
+        .type = cp.read_info.assay,
+        .confidence = cp.read_info.assay_confidence,
+        .recorded = true,
+    };
   }
 
   SpringReader reads(archive_path, SpringReaderLane::Reads, num_threads,
@@ -989,7 +993,11 @@ auto inspect_archive_assay(const std::string &archive_path, int num_threads)
   AssayDetector detector;
   const auto detected = detector.detect_sample(
       reads, read3.get(), grouped && (manifest.has_r3 || manifest.has_index));
-  return {detected.assay, detected.confidence, false};
+  return {
+      .type = detected.assay,
+      .confidence = detected.confidence,
+      .recorded = false,
+  };
 }
 
 void preview_json(const std::string &archive_path, std::ostream &out,

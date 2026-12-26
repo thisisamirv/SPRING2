@@ -39,6 +39,7 @@ constexpr double kMinWeakJunctionFraction = 0.0001;
 constexpr double kMinWeakTailFraction = 0.003;
 constexpr double kWeakCombinedRnaScore = 25.0;
 constexpr std::uint32_t kMaxPackedTailRun = 32767U;
+constexpr std::size_t kInterruptCheckMask = 0xfffU;
 
 } // namespace
 
@@ -191,7 +192,7 @@ auto has_poly_a_tail(const std::string &seq) -> bool {
   size_t run = 0;
   while (run < seq.size() &&
          dna_ascii_upper(seq.at(seq.size() - 1U - run)) == last) {
-    if ((run & 0xfffU) == 0) {
+    if ((run & kInterruptCheckMask) == 0) {
       throw_if_interrupted();
     }
     ++run;

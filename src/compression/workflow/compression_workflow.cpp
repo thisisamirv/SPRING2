@@ -1205,7 +1205,7 @@ template <typename State> void run_short_read_stream_compression(State &state) {
                 state.encoder_artifact_dir.string());
             state.reordered_streams_on_disk = true;
           }
-          auto stream_members = reorder_compress_streams(
+          const auto stream_members = reorder_compress_streams(
               state.cp.get(), state.encoder_artifact_dir.string(),
               resolve_archive_entry_disk_path(
                   state.encoder_artifact_dir.string(),
@@ -1719,6 +1719,29 @@ void assign_long_read_grouped_order(
   }
 }
 
+void apply_source_metadata(compression_params &cp,
+                           const CompressionSourceMetadata *source_metadata) {
+  if (source_metadata == nullptr) {
+    return;
+  }
+  if (source_metadata->preserve_id != cp.encoding.preserve_id ||
+      source_metadata->preserve_quality != cp.encoding.preserve_quality ||
+      cp.quality.ill_bin_flag || cp.quality.bin_thr_flag ||
+      (source_metadata->quality.ill_bin_flag &&
+       source_metadata->quality.bin_thr_flag) ||
+      (!cp.encoding.preserve_quality &&
+       (source_metadata->quality.ill_bin_flag ||
+        source_metadata->quality.bin_thr_flag))) {
+    throw std::runtime_error(
+        "Source quality metadata requires unmodified input.");
+  }
+  cp.quality = source_metadata->quality;
+  cp.gzip = source_metadata->gzip;
+  cp.read_info.input_filename_1 = source_metadata->input_filename_1;
+  cp.read_info.input_filename_2 = source_metadata->input_filename_2;
+  cp.read_info.note = source_metadata->note;
+}
+
 void compress_standard(
     const string_list &input_paths, const string_list &output_paths,
     const int num_thr, const bool pairing_only_flag, const bool no_quality_flag,
@@ -1882,24 +1905,7 @@ void compress_standard(
                                    grouped_order_output,
                                    cp.read_info.num_reads);
 
-    if (source_metadata != nullptr) {
-      if (source_metadata->preserve_id != cp.encoding.preserve_id ||
-          source_metadata->preserve_quality != cp.encoding.preserve_quality ||
-          cp.quality.ill_bin_flag || cp.quality.bin_thr_flag ||
-          (source_metadata->quality.ill_bin_flag &&
-           source_metadata->quality.bin_thr_flag) ||
-          (!cp.encoding.preserve_quality &&
-           (source_metadata->quality.ill_bin_flag ||
-            source_metadata->quality.bin_thr_flag))) {
-        throw std::runtime_error(
-            "Source quality metadata requires unmodified input.");
-      }
-      cp.quality = source_metadata->quality;
-      cp.gzip = source_metadata->gzip;
-      cp.read_info.input_filename_1 = source_metadata->input_filename_1;
-      cp.read_info.input_filename_2 = source_metadata->input_filename_2;
-      cp.read_info.note = source_metadata->note;
-    }
+    apply_source_metadata(cp, source_metadata);
 
     if (output_params != nullptr) {
       *output_params = cp;

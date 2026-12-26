@@ -965,13 +965,13 @@ auto archive_ordered_blocks(
         thread_members,
         std::filesystem::path(
             block_file_path(paths.id_output_paths.at(stream_index),
-                            num_blocks_done +
-                                static_cast<uint32_t>(thread_id)))
+                            num_blocks_done + static_cast<uint32_t>(thread_id)))
             .filename()
             .string(),
         compress_id_block_bytes(
-            thread_block_data(std::span<std::string>(id_array, env.reads_in_step),
-                              thread_id, num_reads_per_block),
+            thread_block_data(
+                std::span<std::string>(id_array, env.reads_in_step), thread_id,
+                num_reads_per_block),
             thread_read_count));
   }
   if (include_quality && cp.encoding.preserve_quality) {
@@ -1473,7 +1473,7 @@ auto make_item_state(const prep_state &base_state, ingest_buffers &buffers,
 
 auto ingest_prepared_input(const prep_state &base_state,
                            ingest_buffers &buffers) -> void {
-  auto &cp = *base_state.cp;
+  const auto &cp = *base_state.cp;
   auto &max_readlen = *base_state.max_readlen;
   auto &num_reads = *base_state.num_reads;
   const auto &num_reads_per_step = *base_state.num_reads_per_step;

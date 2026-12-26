@@ -4,7 +4,9 @@
 #include "params.h"
 
 #include <array>
+#include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace spring {
@@ -58,8 +60,10 @@ void restore_atac_adapter_tail(std::string &read, std::string *quality,
   if (adapter_info == 0) {
     return;
   }
-  constexpr std::array<std::string_view, 2> adapters = {"CTGTCTCTTATACACATCT",
-                                                        "AGATGTGTATAAGAGACAG"};
+  constexpr std::array<std::string_view, 2> adapters = {
+      "CTGTCTCTTATACACATCT",
+      "AGATGTGTATAAGAGACAG",
+  };
   const auto adapter = adapters.at(adapter_info & 1U);
   const uint32_t length = static_cast<uint32_t>(adapter_info) >> 1U;
   if (length > adapter.size()) {

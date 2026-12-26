@@ -1452,8 +1452,8 @@ auto reorder_compress_streams(const compression_params &cp,
                                      read_order_entries_path, block_buffers,
                                      scratch_root_dir, spilled_any);
   std::unordered_map<std::string, std::string> archive_members =
-      rebuild_stream_blocks(
-          cp, scratch_root_dir, spilled_any ? nullptr : &block_buffers);
+      rebuild_stream_blocks(cp, scratch_root_dir,
+                            spilled_any ? nullptr : &block_buffers);
   std::error_code cleanup_ec;
   std::filesystem::remove_all(scratch_root_dir, cleanup_ec);
   return archive_members;

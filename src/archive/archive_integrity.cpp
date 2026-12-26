@@ -246,11 +246,11 @@ auto verify_archive_integrity(
       std::ranges::sort(jobs, [&](std::size_t left, std::size_t right) {
         return payloads.at(left)->size() > payloads.at(right)->size();
       });
-      const int workers = static_cast<int>(std::min<std::size_t>(
+      const auto workers = static_cast<int>(std::min<std::size_t>(
           static_cast<std::size_t>(num_threads), jobs.size()));
       parallel_for(0, workers, workers, [&](std::int64_t worker) {
-        for (std::size_t pos = static_cast<std::size_t>(worker);
-             pos < jobs.size(); pos += static_cast<std::size_t>(workers)) {
+        for (auto pos = static_cast<std::size_t>(worker); pos < jobs.size();
+             pos += static_cast<std::size_t>(workers)) {
           const std::size_t index = jobs.at(pos);
           computed.at(index) = sha256_bytes(*payloads.at(index));
         }
