@@ -3,8 +3,8 @@
 ## Assay-Labeled Examples
 
 These examples are retained for historical reference. Current SPRING2
-compression uses the same general pipeline for all datasets; see the active
-end-to-end examples for current usage.
+compression uses the same general pipeline for all datasets; see the
+[Compression Guide](../../docs/user/COMPRESSION.md) for current usage.
 
 This page collects complete command sequences for common sequencing datasets. Compression uses the same general pipeline for all datasets.
 

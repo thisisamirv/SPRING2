@@ -4,29 +4,31 @@ This page lists the main command-line options by mode.
 
 ## General Syntax
 
+Select exactly one mode: `--compress`, `--decompress`, `--upgrade`, or `--preview`.
+
 Compression:
 
 ```bash
-spring2 -c --R1 <input_R1> [--R2 <input_R2>] [--R3 <input_R3>] [--I1 <input_I1>] [--I2 <input_I2>] [-o <archive.sp>]
+spring2 --compress --R1 <input_R1> [--R2 <input_R2>] [--R3 <input_R3>] [--I1 <input_I1>] [--I2 <input_I2>] [--output <archive.sp>]
 ```
 
 Decompression:
 
 ```bash
-spring2 -d -i <archive.sp> [-o <outputs...>] [--unzip]
-# or: spring2 -d <archive.sp> [-o <outputs...>] [--unzip]
+spring2 --decompress --input <archive.sp> [--output <outputs...>] [--unzip]
+# or: spring2 --decompress <archive.sp> [--output <outputs...>] [--unzip]
 ```
 
 Upgrade:
 
 ```bash
-spring2 --upgrade -i <old.sp> -o <new.sp> [-t <threads>] [-m <GB>]
+spring2 --upgrade --input <old.sp> --output <new.sp> [--threads <threads>] [--memory <GB>]
 ```
 
 Preview:
 
 ```bash
-spring2 --preview -i <archive.sp> [--assay] [--audit] [--json]
+spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 # or: spring2 --preview <archive.sp> [--assay] [--audit] [--json]
 ```
 
@@ -34,10 +36,10 @@ spring2 --preview -i <archive.sp> [--assay] [--audit] [--json]
 
 - `-h`, `--help`: show command-line help
 - `-V`, `--version`: print version information
-- `-o`, `--output <arg>`: output archive or restored output path(s)
-- `-t`, `--threads <arg>`: number of worker threads (`1..512`; default `min(max(1, hw_threads - 1), 16)`)
-- `-m`, `--memory <arg>`: strict tracked-heap budget in GB; also caps threads at about 1 GB per worker. `0` uses detected available RAM; threads may be reduced to reserve stack space. OS/runtime memory is outside this budget
-- `-v`, `--verbose [info|debug]`: logging level
+- `-o`, `--output <arg>`: output archive or restored output path(s); not valid with preview
+- `-t`, `--threads <arg>`: worker count (`1..512`); default `min(max(1, hw_threads - 1), 16)`, or `8` when the hardware count is unavailable. Some operations may use fewer workers.
+- `-m`, `--memory <arg>`: nonnegative memory budget in GB (1 GB = 1024³ bytes; default `0`). During compression, this limits tracked heap allocations and estimated thread stacks, not total process memory or temporary disk. `0` uses detected available memory as headroom; compression fails if it cannot be detected. A positive value also caps compression, decompression, and upgrade threads at approximately one per GB, with a minimum of one.
+- `-v`, `--verbose [info|debug]`: logging level; `--verbose` alone selects `info`
 
 ## Compression Options
 
@@ -47,20 +49,20 @@ spring2 --preview -i <archive.sp> [--assay] [--audit] [--json]
 - `-R3`, `--R3 <arg>`: optional read-3 input; requires `--R2`
 - `-I1`, `--I1 <arg>`: optional index-read-1 input; currently requires `--R2`
 - `-I2`, `--I2 <arg>`: optional index-read-2 input; requires `--I1`
-- `-l`, `--level <arg>`: compression level `1..9`
-- `-s`, `--strip <arg>`: discard one or more of `i`, `o`, `q`
-- `-q`, `--qmod ...`: quality storage mode
+- `-l`, `--level <arg>`: compression level `1..9` (default `6`); controls read-reordering search and can influence gzip restoration
+- `-s`, `--strip <arg>`: discard identifiers (`i`), original order (`o`), or quality scores (`q`); combine letters, for example `--strip io`
+- `-q`, `--qmod ...`: quality storage mode (default `lossless`); see [Quality Mode Forms](#quality-mode-forms)
 - `-n`, `--note <arg>`: store a custom note in archive metadata
 - `-r`, `--compression-route <auto|memory|disk>`: advanced compression routing override (`auto` is the default planner)
-- `-w`, `--tmp-dir <arg>`: advanced directory for disk-path workspaces (`.work-tmp` / `.grouped-tmp`); default is beside the output archive. With `-w`, the workspace is named `<archive filename>.<hash of the archive's absolute path>.work-tmp` so concurrent runs sharing one directory do not collide
-- `-a`, `--audit`: run post-compression verification
+- `-w`, `--tmp-dir <arg>`: directory for disk-path workspaces; default is beside the output archive. With `-w`, workspace names include a hash of the archive's absolute path to reduce collisions
+- `-a`, `--audit`: run post-compression verification; unavailable checks are skipped
 
 ## Decompression Options
 
 - `-d`, `--decompress`: decompression mode
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-a`, `--audit`: run a full in-memory archive integrity audit before writing outputs
-- `-u`, `--unzip`: force plain-text output even if the original input was gzipped
+- `-u`, `--unzip`: force plain-text output even if the original input was gzipped or an explicit output name ends in `.gz`
 
 ## Upgrade Options
 
@@ -68,12 +70,7 @@ spring2 --preview -i <archive.sp> [--assay] [--audit] [--json]
 - `-i`, `--input <arg>` and `-o`, `--output <arg>`: exactly one source and one distinct destination archive
 - `-t`, `--threads`, `-m`, `--memory`, `-l`, `--level`, `-r`, `--compression-route`, and `-w`, `--tmp-dir`: use compression's thread, budget, level, route, and workspace settings
 
-The memory budget applies to the compression phase as it does for `--compress`;
-the audit, decoding, verification, OS/runtime memory, and temporary files are
-not hard-limited by it. Upgrade always audits both archives and reports
-unavailable checks as skipped. It fails if grouped lane alignment cannot be
-established. See [Decompression Guide](DECOMPRESSION.md#upgrading-archives)
-for fidelity and workspace details.
+Upgrade always audits both archives and reports unavailable checks as skipped. It fails if grouped lane alignment cannot be established. `--strip` and `--qmod` are not accepted for upgrade. See [Archive Upgrade Guide](UPGRADE.md) for fidelity and workspace details.
 
 ## Preview Options
 
@@ -81,13 +78,13 @@ for fidelity and workspace details.
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-y`, `--assay`: report the recorded assay, or detect it from one decoded read block; can be combined with `--audit`
 - `-a`, `--audit`: verify the archive instead of printing metadata: container integrity plus record digests, reported as `VERIFIED`, `SKIPPED` or `FAILED` (exit code 1 on `FAILED`)
-- `-j`, `--json`: print the metadata (or, with `--audit`, the audit result) as one JSON document on stdout; `-v` logging is ignored so stdout stays a single document. See [Archive Inspection](ARCHIVE_INSPECTION.md#machine-readable-output)
+- `-j`, `--json`: print preview or audit results as one JSON document on stdout; `-v` logging is ignored. Some command-line errors can still produce plain text. See [Archive Inspection](ARCHIVE_INSPECTION.md#machine-readable-output)
 
 ## Quality Mode Forms
 
-- `-q lossless`
-- `-q ill_bin`
-- `-q binary <thr> <high> <low>`
+- `--qmod lossless`: preserve quality scores (default).
+- `--qmod ill_bin`: apply Illumina 8-level binning.
+- `--qmod binary <thr> <high> <low>`: map scores at or above `thr` to `high`, and lower scores to `low`. Each value must be an integer from `0` to `94`, with `low <= thr <= high`.
 
 ## Environment Variables
 
@@ -103,7 +100,7 @@ See [Compression Guide](COMPRESSION.md) for examples.
 
 - For paired-end or grouped archives, `-o prefix` expands to lane-specific suffixes such as `.R1`, `.R2`, and (when present) `.R3`, `.I1`, and `.I2`.
 - Explicit full output paths can still be passed for each mate or lane.
-- Generated defaults and prefixes append `.gz` when the original stream was gzipped (unless `--unzip` is set). Explicit paths ending in `.gz` write gzipped restored output.
+- Generated defaults and prefixes append `.gz` when the original stream was gzipped (unless `--unzip` is set). Explicit paths ending in `.gz` write gzipped restored output unless `--unzip` is set; `--unzip` does not rename explicit paths.
 
 ## See Also
 

@@ -260,7 +260,7 @@ static void test_argument_and_file_errors(const char *data_dir) {
   char *json = (char *)&sentinel;
   char *missing = join_path(data_dir, "compat/does_not_exist.sp");
   char *not_an_archive = join_path(data_dir, "fixture_4.fastq");
-  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
 
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
                spring2_reader_open(NULL, SPRING2_LANE_READS, 0, &reader));
@@ -304,7 +304,7 @@ static void test_argument_and_file_errors(const char *data_dir) {
 }
 
 static void test_single_end_stream(const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
   char *source_path = join_path(data_dir, "fixture_4.fastq");
   size_t source_size = 0;
   char *source = read_file(source_path, &source_size);
@@ -359,7 +359,7 @@ cleanup:
 }
 
 static void test_paired_stream(const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.5.0/dna_pe_fastq.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/dna_pe_fastq.sp");
   char *path1 = join_path(data_dir, "fixture_4.fastq");
   char *path2 = join_path(data_dir, "fixture_8.fastq");
   size_t size1 = 0;
@@ -463,7 +463,7 @@ static void test_grouped_lanes(const char *data_dir) {
 }
 
 static void test_json_documents(const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
   char *grouped = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
   char *json = NULL;
 
@@ -493,7 +493,7 @@ static void test_json_documents(const char *data_dir) {
 /* Both arguments are paths with distinct roles in this test. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static void test_corrupt_archive(const char *data_dir, const char *scratch) {
-  char *archive = join_path(data_dir, "compat/1.5.0/dna_se_fastq.sp");
+  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
   size_t size = 0;
   char *bytes = read_file(archive, &size);
   FILE *out = NULL;

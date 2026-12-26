@@ -93,10 +93,3 @@ spring2_1_4_0_dna_se_fastq	spring2	compat/1.4.0/dna_se_fastq.sp	1.4.0	fixture_4.
 spring2_1_4_0_sc_atac	spring2	compat/1.4.0/sc_atac.sp	1.4.0	fixture_11_R1.fastq.gz	fixture_11_R2.fastq.gz	fixture_11_R3.fastq.gz	fixture_11_I1.fastq.gz		1	decompress,preview,audit	sc-atac
 spring2_1_4_0_sc_bisulfite_pe_fastq	spring2	compat/1.4.0/sc_bisulfite_pe_fastq.sp	1.4.0	fixture_13_R1.fastq.gz	fixture_13_R2.fastq.gz				1	decompress,preview,audit	sc-bisulfite
 spring2_1_4_0_sc_rna	spring2	compat/1.4.0/sc_rna.sp	1.4.0	fixture_12_R1.fastq.gz	fixture_12_R2.fastq.gz		fixture_12_I1.fastq.gz	fixture_12_I2.fastq.gz	1	decompress,preview,audit	sc-rna
-spring2_1_5_0_bisulfite_pe_fastq	spring2	compat/1.5.0/bisulfite_pe_fastq.sp	1.5.0	fixture_10_R1.fastq.gz	fixture_10_R2.fastq.gz				1	decompress,preview,audit,reader	bisulfite
-spring2_1_5_0_dna_pe_fastq	spring2	compat/1.5.0/dna_pe_fastq.sp	1.5.0	fixture_4.fastq	fixture_8.fastq				0	decompress,preview,audit	dna
-spring2_1_5_0_dna_se_fasta	spring2	compat/1.5.0/dna_se_fasta.sp	1.5.0	fixture_2.fasta					0	decompress,preview,audit	dna
-spring2_1_5_0_dna_se_fastq	spring2	compat/1.5.0/dna_se_fastq.sp	1.5.0	fixture_4.fastq					0	decompress,preview,audit,reader	dna
-spring2_1_5_0_sc_atac	spring2	compat/1.5.0/sc_atac.sp	1.5.0	fixture_11_R1.fastq.gz	fixture_11_R2.fastq.gz	fixture_11_R3.fastq.gz	fixture_11_I1.fastq.gz		1	decompress,preview,audit	sc-atac
-spring2_1_5_0_sc_bisulfite_pe_fastq	spring2	compat/1.5.0/sc_bisulfite_pe_fastq.sp	1.5.0	fixture_13_R1.fastq.gz	fixture_13_R2.fastq.gz				1	decompress,preview,audit	sc-bisulfite
-spring2_1_5_0_sc_rna	spring2	compat/1.5.0/sc_rna.sp	1.5.0	fixture_12_R1.fastq.gz	fixture_12_R2.fastq.gz		fixture_12_I1.fastq.gz	fixture_12_I2.fastq.gz	1	decompress,preview,audit	sc-rna

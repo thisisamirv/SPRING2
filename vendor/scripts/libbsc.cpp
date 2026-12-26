@@ -5065,15 +5065,18 @@ void fill_short_pattern(std::span<std::byte> destination, std::int16_t value) {
 }
 
 auto static_model() -> const QlfcStatisticalModel1 & {
-  static const QlfcStatisticalModel1 model = [] {
-    QlfcStatisticalModel1 initialized{};
-    fill_short_pattern(std::as_writable_bytes(std::span(&initialized.Rank, 1)),
-                       2048);
-    fill_short_pattern(std::as_writable_bytes(std::span(&initialized.Run, 1)),
-                       2048);
-    return initialized;
-  }();
-  return model;
+  struct StaticModel {
+    QlfcStatisticalModel1 value{};
+
+    StaticModel() {
+      fill_short_pattern(std::as_writable_bytes(std::span(&value.Rank, 1)),
+                         2048);
+      fill_short_pattern(std::as_writable_bytes(std::span(&value.Run, 1)),
+                         2048);
+    }
+  };
+  static const StaticModel model;
+  return model.value;
 }
 
 auto bsc_qlfc_init_static_model() -> int {

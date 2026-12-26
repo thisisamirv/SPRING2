@@ -1,19 +1,17 @@
 # SPRING2 Usage Guide
 
-This page is the entry point for using SPRING2. The detailed task guides are split into smaller documents so common workflows are easier to find.
-
 ## Quick Start
 
 Compress paired-end FASTQ:
 
 ```bash
-spring2 -c --R1 sample_1.fastq --R2 sample_2.fastq -o sample.sp
+spring2 --compress --R1 sample_1.fastq --R2 sample_2.fastq --output sample.sp
 ```
 
 Decompress an archive:
 
 ```bash
-spring2 -d -i sample.sp -o restored_1.fastq restored_2.fastq
+spring2 --decompress --input sample.sp --output restored_1.fastq restored_2.fastq
 ```
 
 ### Preview Options
@@ -21,21 +19,21 @@ spring2 -d -i sample.sp -o restored_1.fastq restored_2.fastq
 Inspect archive metadata without extracting:
 
 ```bash
-spring2 -p -i sample.sp
+spring2 --preview --input sample.sp
 # or: spring2 --preview sample.sp
 ```
 
 Audit an archive without writing decompressed FASTQ to disk:
 
 ```bash
-spring2 --preview --audit -i sample.sp
+spring2 --preview --audit --input sample.sp
 ```
 
 ## Common Workflows
 
-- [Compression Guide](COMPRESSION.md): creating archives from FASTQ or FASTA, grouped lanes, gzip input handling, performance knobs, and notes.
-- [End-to-End Examples](EXAMPLES.md): complete command sequences for paired reads, grouped lanes, FASTA, and verification.
+- [Compression Guide](COMPRESSION.md): creating archives from FASTQ or FASTA, grouped lanes, performance tuning, and end-to-end examples.
 - [Decompression Guide](DECOMPRESSION.md): restoring archives, choosing output names, gzip restoration rules, grouped outputs, and `--unzip`.
+- [Archive Upgrade Guide](UPGRADE.md): convert older supported archives using the current writer.
 - [Archive Inspection](ARCHIVE_INSPECTION.md): preview mode, audit mode, stored metadata, and gzip/BGZF reporting.
 - [Quality Modes](QUALITY_MODES.md): lossy quality modes and `--strip`.
 - [CLI Reference](CLI_REFERENCE.md): complete flag-by-flag option list.
@@ -67,6 +65,5 @@ When grouped lanes are present, a single archive can preserve the read pair, rea
 
 ## Related Documentation
 
-- [Building Overview](BUILDING.md)
-- [End-to-End Examples](EXAMPLES.md)
-- [User Docs Index](README.md)
+- [Building Guide](BUILD.md)
+- [Documentation Index](../index.md)

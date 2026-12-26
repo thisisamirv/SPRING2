@@ -5,7 +5,6 @@
 #include "quality_id_reordering.h"
 #include "bounded_access.h"
 #include "core_utils.h"
-#include "interrupt.h"
 #include "io_utils.h"
 #include "params.h"
 #include "progress.h"
@@ -34,8 +33,6 @@
 namespace spring {
 
 namespace {
-
-constexpr uint32_t kInterruptionCheckMask = 0xfffU;
 
 struct batch_record {
   uint32_t relative_position;

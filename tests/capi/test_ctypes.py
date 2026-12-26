@@ -68,7 +68,7 @@ def check(condition: bool, message: str) -> None:
 def main() -> int:
     library, data_dir = sys.argv[1], Path(sys.argv[2])
     lib = load(library)
-    archive = str(data_dir / "compat" / "1.5.0" / "dna_se_fastq.sp").encode()
+    archive = str(data_dir / "compat" / "1.4.0" / "dna_se_fastq.sp").encode()
     source = (data_dir / "fixture_4.fastq").read_bytes().splitlines()
 
     check(lib.spring2_version().decode(), "empty version")

@@ -65,18 +65,16 @@ markdown_extensions:
 nav:
   - Home: index.md
   - User Docs:
-      - Overview: user/README.md
       - Installation: user/INSTALLING.md
-      - Building: user/BUILDING.md
-      - Platform Build Commands: user/BUILDING_PLATFORMS.md
+      - Building: user/BUILD.md
       - Usage: user/USAGE.md
-      - End-to-End Examples: user/EXAMPLES.md
       - Compression: user/COMPRESSION.md
       - Decompression: user/DECOMPRESSION.md
+      - Archive Upgrade: user/UPGRADE.md
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
       - Quality Modes: user/QUALITY_MODES.md
       - CLI Reference: user/CLI_REFERENCE.md
-      - C API and Library: user/LIBRARY.md
+      - C API and Library: user/C_API.md
   - Developer Docs:
       - Development Guide: dev/DEVELOPMENT.md
       - Archive Format Specification: spec/ARCHIVE_FORMAT.md

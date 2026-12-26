@@ -1,6 +1,6 @@
 # Installing SPRING2
 
-This page covers installing SPRING2 from prebuilt release artifacts. If you want to compile from source instead, see [Building SPRING2](BUILDING.md).
+This page covers installing SPRING2 from prebuilt release artifacts. If you want to compile from source instead, see [Building SPRING2](BUILD.md).
 
 ## Download Releases
 
@@ -16,31 +16,29 @@ Available release artifacts currently include:
 
 ### x86-64 CPU Requirements
 
-The project's default GCC/Clang x86-64 builds, including Linux and Intel macOS release builds, require **SSE4.1**. An x86-64 CPU without SSE4.1 can fail with an illegal-instruction error; selecting fewer threads does not provide a fallback. MSVC/ClangCL builds use their toolchain architecture defaults rather than forcing SSE4.1. Other distributors (including conda packages) may choose different compiler flags.
+The released x86-64 assets require **SSE4.1**. ARM64 releases are not affected. Most modern CPUs support this architecture.
 
-Check the CPU features exposed by the operating system or VM, not just the processor model. On Linux, `lscpu` reports `sse4_1` in the flags; on Intel macOS, inspect `sysctl -n machdep.cpu.features` for `SSE4.1`. For older x86-64 hardware, see the [SSE2 baseline source-build recipe](BUILDING.md#choose-a-build-style). ARM64 artifacts are unaffected by the x86 requirement.
+For older x86-64 CPUs, see the [SSE2 source-build instructions](BUILD.md#older-x86-64-cpus-sse2).
 
 ## Conda (bioconda)
 
 If you are using conda environments, install SPRING2 with:
 
 ```bash
-conda install -c bioconda spring2
+conda install --channel bioconda spring2
 ```
 
 Optional: create a dedicated environment first.
 
 ```bash
-conda create -n spring2-env -c bioconda spring2
+conda create --name spring2-env --channel bioconda spring2
 conda activate spring2-env
 spring2 --version
 ```
 
 ## Linux
 
-Linux releases provide portable AppImages.
-
-### AppImage
+Linux releases provide portable AppImages:
 
 1. Download the AppImage matching your architecture.
 2. Mark it executable.
@@ -94,8 +92,8 @@ Every release publishes a `SHA256SUMS` file and a CycloneDX SBOM (`sbom.cdx.json
 **Checksums** detect a corrupted or incomplete download. Download `SHA256SUMS` and the binary into one directory, then:
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS     # Linux
-shasum -a 256 --ignore-missing -c SHA256SUMS # macOS
+sha256sum --ignore-missing --check SHA256SUMS                 # Linux
+shasum --algorithm 256 --ignore-missing --check SHA256SUMS    # macOS
 ```
 
 ```powershell

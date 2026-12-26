@@ -1,18 +1,34 @@
 # SPRING2 Documentation
 
-Welcome to the published documentation for SPRING2.
+Documentation for building, running, and working with SPRING2 archives.
 
-## User Documentation
+## Start Here
 
-Start here if you want to build, run, or inspect archives created by SPRING2:
+- [Installation Guide](user/INSTALLING.md): prebuilt binaries, conda, and platform-specific install notes.
+- [Building Guide](user/BUILD.md): prerequisites and Linux, macOS, and Windows build commands.
+- [Usage Guide](user/USAGE.md): quick-start examples and a map of the runtime guides.
 
-- [User Docs Overview](user/README.md)
-- [Installation Guide](user/INSTALLING.md)
-- [Building Guide](user/BUILDING.md)
-- [Usage Guide](user/USAGE.md)
-- [End-to-End Examples](user/EXAMPLES.md)
-- [CLI Reference](user/CLI_REFERENCE.md)
+## Task Guides
 
-## Reference Material
+- [Compression Guide](user/COMPRESSION.md): input layouts, performance tuning, and examples for paired reads, grouped lanes, FASTA, and verification.
+- [Decompression Guide](user/DECOMPRESSION.md): output naming, gzip behavior, grouped archive restoration, and verification behavior.
+- [Archive Upgrade Guide](user/UPGRADE.md): convert older supported archives using the current writer.
+- [Archive Inspection](user/ARCHIVE_INSPECTION.md): preview mode, archive auditing, notes, gzip metadata, and what preview output means.
+- [Quality Modes](user/QUALITY_MODES.md): lossless and lossy quality modes, `--strip`, and historical assay archive support.
+- [CLI Reference](user/CLI_REFERENCE.md): option-by-option command reference.
+- [C API and Library](user/C_API.md): build and use the archive-reading library from other programs.
 
-- [Development Guide](dev/DEVELOPMENT.md)
+## Developer and Format References
+
+- [Development Guide](dev/DEVELOPMENT.md): contributor and maintenance documentation.
+- [Archive Format Specification](spec/ARCHIVE_FORMAT.md): archive layouts, versions, and compatibility.
+
+## Older Archives
+
+If your archives are created with legacy SPRING or SPRING2 v1.4.0 or earlier, please see [upgrade special cases](user/UPGRADE.md#special-cases).
+
+## Assay-aware Compression
+
+Assay-aware compression is deprecated as of SPRING2 v2.0.0: its compression gains were negligible (less than 1%) while adding significant overhead and maintenance complexity.
+
+Since v2.0.0, assay detection is only available when inspecting archives with `spring2 --preview --assay --input archive.sp`. See [Archive Inspection](user/ARCHIVE_INSPECTION.md#assay-detection).

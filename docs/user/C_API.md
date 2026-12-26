@@ -125,4 +125,4 @@ Rules of the road (the full contract is in the header):
 
 - Read side only: no compression, no writing of archives.
 - Not yet covered by the API: selecting a record range, random access, and the raw `cp.bin` fields (use the JSON documents instead).
-- Platform status: the library is built and tested in CI on Linux and macOS (GCC/Clang) and Windows with MinGW GCC. MSVC/ClangCL builds of the library are not part of CI yet.
+- Platform status: the library is built and tested in CI on Linux and macOS (GCC/Clang) and Windows x64 with MinGW GCC, MSVC, and ClangCL.

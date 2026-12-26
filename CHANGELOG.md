@@ -8,92 +8,51 @@
 
 SPRING2 v2.0.0 improves performance and reliability, adds integration features, and simplifies the build:
 
-- Compression takes up to ~70% less time than v1.4.0 in benchmarks. Compression is up to ~55% faster and decompression ~60% faster than legacy SPRING; results vary by input, hardware, and configuration.
-- Archives were up to ~35% smaller than v1.4.0 on 151 bp paired-end Illumina data, and builds were ~37% faster than v1.4.0.
-- Added an optional read-side C API and JSON output for archive preview and audit.
-- Preserved FASTA wrapping and blank lines when keeping read order.
-- Improved handling of corrupt or truncated archives, gzip input errors, and multithreaded compression.
-- Removed assay-specific compression; preview can detect assays, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
-- Dropped the [fragile bug-prone] OpenMP dependency completely.
+- **Much faster performance:** Up to ~70% faster compression than v1.4.0. Compression is also up to ~55% faster and decompression ~60% faster than legacy SPRING.
+- **Smaller archives and faster builds:** Older short-read archives with reads longer than 100 bp (e.g., 151 bp paired-end Illumina reads) are up to 35% smaller than v1.4.0. Builds are ~50% faster than v1.4.0.
+- **Better integration:** An optional read-side C API and JSON output are available for archive preview and audit.
+- **Archive upgrades:** Supported older SPRING2 and legacy SPRING archives can now be upgraded.
+- **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
+- **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
+- **DEPRECATED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
+- **No OpenMP dependency:** SPRING2 no longer depends on the fragile OpenMP library.
 
 ### Added
 
-- Add `--upgrade` to audit, reconstruct, recompress, and verify supported older SPRING2 and legacy SPRING archives without modifying the source; retain loss and gzip metadata, and fail when grouped lane alignment cannot be established.
-- Show the archive format version in text previews, or `legacy` for original SPRING archives.
-- Add `--preview --assay` (`-y`) to report recorded assay metadata or detect an assay from one decoded read block, optionally alongside a full audit. Preview JSON also accepts `-j` as an alias for `--json`.
-- Added scheduler-specific memory detection mechanisms. Now memory detection and estimation on schedulers like SLURM or LSF jobs are much more robust.
-- Restore the original uncompressed text byte for byte when read order is kept: mixed LF/CRLF line endings, any FASTQ `+` line text, a missing final newline, and a trailing blank line. Defaults come from the startup sample and only differing lines are stored.
-- Format impact: archives needing text-format metadata use version 3; other inputs continue to use version 2. Older builds without version 3 reject those archives.
-- Add the optional read-side `libspring2` C API for streaming records and pairs, including grouped R3/index lanes, and retrieving metadata and verification reports as JSON. It uses status codes and thread-local errors, exports only `spring2_*` symbols, and has an independent experimental 0.x version. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the header, CMake package, and pkg-config support; the executable and default build are unchanged. Linux, macOS, and MinGW CI exercise C and Python bindings.
-- Add release SHA-256 checksums, a CycloneDX SBOM for vendored libraries and licenses, and build-provenance and SBOM attestations for every binary. Workflow permissions default to read-only; only the publish job can write.
-- Add `--preview --audit` verification without restoration: it checks container integrity and stored record CRCs, reports `VERIFIED`, `SKIPPED`, or `FAILED`, and exits non-zero on failure instead of printing metadata. Add `--preview --json`, including audit mode, for versioned JSON results and errors.
-- Specify the archive container, metadata versions 0–2, integrity and bundle manifests, digests, and compatibility guarantees; an independent reader checks frozen compatibility archives in CI without changing archive bytes.
-- Preserve FASTA wrapping and blank lines when read order is kept, using optional compressed layout metadata; older archives without it retain single-line output.
-- Add deterministic resource-routing tests for unknown or zero memory, safety margins, forced routes, and saturated size estimates. Pin host-tool and doctest versions and check upstream releases monthly.
-- Add `SPRING2_REORDER_SHIFT_STEP` and `SPRING2_MAX_REORDER_SHIFT` overrides. Unset values use the automatic level/read-length policy; maximum shift `0` allows up to half the read length. Invalid values are ignored and logged.
-- Add cooperative cancellation checks between parallel work items, every 256 input/assay records, every 4096 records in side-stream permutations, every 4096 bases during sequence packing, and at workflow-stage boundaries. The CLI watchdog force-exits with status 130 after 850 ms if cancellation remains pending; OS scheduling and blocking calls prevent a universal response-time bound, and forced termination skips cleanup and may leave partial outputs or temporary files.
+- Add `--upgrade` to verify and recompress supported older archives without modifying the source, preserving loss and gzip metadata. It fails if grouped lane alignment cannot be established.
+- Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
+- Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
+- Write format 3 when text-format exception metadata is needed; other archives continue to use format 2. Older builds without format 3 support reject format 3 archives.
+- Add an experimental read-side C API for streaming records and retrieving preview and audit JSON. Enable it with `-DSPRING_BUILD_LIBRARY=ON` to install the library, header, and CMake package.
+- Add scheduler-aware memory detection for environments such as SLURM and LSF.
+- Publish release checksums, a software bill of materials, and build-provenance and SBOM attestations.
+- Document the archive format and compatibility guarantees; an independent reader checks compatibility fixtures in CI.
+- Add cooperative cancellation; a watchdog can force exit after 850 ms if cancellation remains pending. Forced termination can leave partial outputs or temporary files.
 
 ### Changed
 
-- Remove compression-time `--assay` and `--cb-len` along with all assay-specific compression transforms. Pre-release post-1.4.0 assay-specific formats are no longer supported.
-- Show assay information only with `--preview --assay`; preview JSON uses schema version 2 because its default `assay` field was removed.
-- Enforce `--memory` during compression as a tracked-heap budget, including C++ and bundled-library allocations plus estimated thread-stack reservations, including existing pool and temporary workers. Reduce worker counts or use serial work when needed and fail if an allocation cannot fit; `0` uses detected available memory as headroom. OS/runtime memory, mapped pages, and temporary-disk usage are not hard-limited by this budget.
-- Guard writes routed through the shared disk manager with live free-space checks and in-process reservations, preserving a reserve of 1% of filesystem capacity clamped to 16 MiB–1 GiB. This is a safety guard, not a hard disk quota; direct unmanaged writes and concurrent external disk use are outside the guarantee.
-- Change the default `auto` compression route from one pipeline-wide choice to independent memory/disk decisions for each processing stage. Recheck stage inputs before execution and switch an in-memory stage to disk when its updated memory estimate exceeds the available budget; estimate archive and workspace disk needs and warn when space may be insufficient.
-- If an automatic in-memory attempt is denied a tracked-heap allocation, restart the compression once with all stages disk-backed; explicit memory and disk routes are unchanged, and the retry remains subject to the same memory and disk guardrails.
-- A CRLF line first seen after the startup sample no longer restarts preprocessing.
-- Scan gzip input once rather than up to four times: use BGZF size trailers or a single inflate, cache the result, scan mates concurrently, and use a 128 KiB buffer.
-- Pipeline FASTQ parsing with encoding, using a second buffer set (roughly 0.5–1 GB for large inputs at default block sizes). Grow and reuse buffers as needed, with smaller initial batches and allocations only for active short-read blocks.
-- Compress ID and quality streams concurrently for single blocks and partially filled multiblock steps; avoid long-read prefix copies. Parallelize BSC blocks and plain FASTQ output, and use hardware SHA acceleration where available.
-- Speed up libbsc QLFC sub-blocks in parallel (about 2.5× faster decode and 1.5× faster encode for a 25 MiB block on six cores), libsais inverse BWT, gzip inflate/CRC, and libdeflate compressor reuse. Build the two dictionaries concurrently and use counting sort in pthash; these library optimizations preserve output.
-- Restore shared-dictionary short-read reorder/encode for `-t > 1`, with strided seeds and threads able to claim remaining reads. Single-thread archives remain bit-identical; multithread archive bytes may vary, while restored data remains consistent.
-- Accelerate reordering of fixed-length reads up to 32 bases in crowded dictionaries with an adaptive secondary index, budgeted to the lesser of 512 MiB or 1/64 of available memory; other inputs retain the existing search.
-- Under tight memory budgets, index more crowded buckets by omitting fixed key and padding bits without changing the Hamming threshold or candidate order.
-- Select reorder shift search by `--level` and read length: level 6 uses dense 1 bp shifts for reads up to 300 bp, levels 1–5 use coarser shifts above 100 bp, and level 9 is always dense.
-- Reduce reorder and singleton dictionary probes with xxHash fingerprints before locking, retaining exact comparisons at a cost of one byte per MPHF slot. Prefetch future probes, keep small candidate lists on the stack, skip empty buckets, and update shifted bitsets incrementally.
-- Accelerate Hamming scoring with limb XOR, hardware popcount when available, and early acceptance; use case-aware base lookup tables for short-read DNA packing while retaining validation and format compatibility.
-- Accelerate pthash construction and lookup with native multiply-high where available. Compact-pilot packing supports up to 16-bit widths with ARM64 NEON, runtime-dispatched AVX2 on supported x86 GCC/Clang, SSE2 where supported, and scalar fallbacks.
-- Size reorder chunks from available or specified memory, with a 50-million-read floor and 250-million-read cap; `SPRING2_REORDER_CHUNK_SIZE` remains a test-only absolute override.
-- Replace OpenMP with a shared `std::jthread` work queue; retain serial vendored libbsc/libsais implementations with application-provided libbsc sub-block parallelism. Remove obsolete runtime options, aliases, and sanitizer suppressions.
-- Replace libarchive with an in-tree C++20 ustar/pax codec supporting nested selective reads and guarded extraction. Remove unused zstd and indexed_bzip2/rapidgzip and prune the remaining libraries to SPRING2's required compression, decompression, and lookup paths.
-- Incorporate selected libbsc 3.4.1, libsais 2.12.3, and libdeflate 1.27 fixes for legacy truncation, decoded lengths, inverse BWT initialization, overflows, empty inputs, CRC arithmetic, and concurrent initialization.
-- Build the application core once for the executable and tests. Tests are now off by default; enable unit, integration, and smoke targets with `-DSPRING_BUILD_TESTS=ON`. Use process-unique smoke-test workspaces to prevent cross-build and parallel-run collisions.
-- Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends keep toolchain defaults, and older x86-64 CPUs can use an explicit SSE2 build. Restore Release optimization for ClangCL x86/x64 and MSVC ARM64 application code and libdeflate, retaining targeted vendor workarounds and the 32-bit ARM fallback.
+- Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
+- Enforce `--memory` as a compression budget for tracked heap allocations and estimated thread stacks; `0` uses detected available memory as headroom. It is not a hard limit on total process memory or temporary disk usage.
+- Choose memory or disk independently for each compression stage. Automatic routing can retry once with disk-backed stages if a tracked allocation fails; explicit routes remain unchanged.
+- Check free space and reserve capacity for writes through the disk manager. This is a safety guard, not a disk quota, and does not cover unmanaged or external writes.
+- Speed up gzip input, FASTQ processing, reordering, encoding, and decompression through pipelining, parallelism, and optimized bundled libraries. FASTQ pipelining uses additional buffers.
+- Restore shared-dictionary short-read compression across multiple threads. Multithreaded archive bytes may vary between runs, although restored records remain consistent.
+- Replace OpenMP with a shared work queue and libarchive with an in-tree tar codec; remove unused dependencies.
+- Build the application core once for the executable and tests. Tests are disabled by default and can be enabled with `-DSPRING_BUILD_TESTS=ON`.
+- Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends retain their toolchain defaults, and an explicit SSE2 build remains available.
+- Restore Release optimization for ClangCL x86/x64 and MSVC ARM64 builds, retaining a reduced-optimization fallback for 32-bit ARM ClangCL.
 
 ### Fixed
 
-- Fix an intermittent libdeflate AVX2 CRC32 crash in unoptimized MinGW builds caused by misaligned stack stores.
-- Harden decompression against malformed archives: reject invalid short-read flags and orientations, truncated noise lines and metadata fields, malformed text-format records, and unexpected bytes after versioned metadata trailers, and check ID-block counts and reference lengths (including legacy sequence metadata) before allocation.
-- Keep FASTA line wrapping when identifiers are stripped (`-s i`).
-- Preserve cross-lane alignment for new order-stripped grouped archives using a shared order, including when read IDs are stripped; warn when restoring affected archives created by SPRING2 1.4.0 or earlier.
-- Realign legacy order-stripped grouped CLI outputs using unique preserved read IDs and bounded-memory disk-backed matching; warn and leave lanes unaligned when IDs cannot be matched.
-- Bound legacy libbsc LZP tables, input reads, and decoded output; reject malformed stored blocks, block tables, index trailers, and truncated QLFC streams. Reject oversized gzip buffers and truncated members during size probing.
-- Reserve unique temporary directories for external pthash builds, divide the memory budget among concurrent builders, and report temporary write and close failures.
-- Optimize MSVC/ClangCL vendor builds with `/O1` instead of `/Od`; compile failure injection only into a test-specific core, not the application or C API. Fix dynamic CRT settings for ClangCL and MSVC ARM64 Debug and multi-configuration builds.
-- Preserve bare carriage returns in smoke-test comparisons while normalizing CRLF.
-- Route lowercase and space-containing sequences through the lossless long-read path rather than silently changing or mishandling them. Preserve wrapped FASTA and zero-length records in long-read and BGZF output.
-- Fix order-stripped decompression when ID-block counts differ from encoding thread counts; infer the count from sequence blocks instead.
-- Validate bundle names and restrict default outputs to plain names to prevent directory escape; add `.R1`/`.R2` suffixes when paired output names would otherwise collide.
-- Make shared `-w` workspaces unique per archive. Reject outputs that are hardlinks or symlinks to inputs, atomically install completed archives, and stage restored outputs until reconstruction and integrity verification succeed.
-- Break contigs before exceeding 32-bit position limits; check encoder/reorder buffers and packed-read capacity, reject incomplete singleton order records and oversized corrupt chunks, and reject FASTQ reads exceeding the supported 32-bit length.
-- Tolerate one trailing FASTQ blank line; warn about nonuniform `+` lines, mixed CRLF/LF endings, and missing final newlines that cannot be reproduced byte-for-byte.
-- Bound decompression string reads and reads per block, use overflow-safe bounds checks, and clamp `SPRING2_REORDER_CHUNK_SIZE` parsing.
-- Honor `-t` during dictionary building and sorting; prevent nested work-queue deadlocks, propagate task exceptions, and wait for queued work if submission fails. Isolate thread budgets across concurrent workflows and propagate them to workers.
-- Fix single-entry dictionary removal on ID mismatch and overlapping reverse-branch reference copies. Account for read bitset width when sizing reorder chunks.
-- Fix duplicate progress bars, saturate overflowing `-m` values, return JSON for preview option errors, preserve dotted input stems in default archive names, and warn rather than abort on a read-only backup.
-- Support non-ASCII paths in MinGW executables with a UTF-8 application manifest. Harden Windows argument handling, signals, and version-resource configuration.
-- Scrub archive paths before C API error classification, silence library stderr, and correctly reject directories in readability checks.
-- Verify release tags against the source version and mark hyphenated tags as prereleases. Make benchmarks fail on round-trip errors and fix Windows command quoting in integration tests.
-- Reject truncated disk-backed position records and partial writes. Fix reorder crashes when no read reaches a dictionary window.
-- Preserve full-width 64-bit pthash compact values, including values crossing word boundaries. Fix misaligned bucket/payload references, table widths, ACGTN validation, spill/order-map bounds, last-bucket removal, and high-thread-count offset overflow; make CI fail on UBSan findings.
-- Avoid holding singleton dictionary locks during Hamming scoring; restore early acceptance and remove all-shift parallel probing. Allocate dictionary/read locks for every thread count to prevent multithreaded encode crashes.
-- Correct reorder and MPHF progress reporting, remove duplicate stage messages, and distinguish dictionary timing from table size.
-- Warn during decompression when verifiable lossless channels lack stored digests; `--audit` remains the strict check.
-- Reject removed `--qmod qvz` and multiple compression outputs up front; harden repeated flags, path and `--strip` edge cases, temporary workspaces, compression levels, grouped gzip/metadata, I1/I2 pairing, preview lane metadata, and unknown-memory disk-route thread caps.
-- Harden preprocessing and encoding for invalid bases, wrapped FASTA detection, empty FASTA quality indexing, contig/order/packing bounds, worker exceptions, and disk-merge failures.
-- Harden archive readers against corrupt noise tables, trailing bytes, paired-read mismatches, ID blocks, empty mates, and legacy packed holes; surface disk-full failures instead of silently truncating output.
-- Harden gzip, BGZF, tar extraction, reverse complements on lowercase/high-bit bytes, and integrity hashing after mid-stream read errors.
-- Fix multithreaded libbsc/libsais compression crashes while retaining application parallelism. Fix static GCC runtime bundling, MSVC ARM64 parallelism, BMI2 libdeflate, POSIX-threaded WinLibs selection, and release packaging.
+- Preserve lane alignment in new order-stripped grouped archives, including when read IDs are stripped.
+- Realign affected older grouped archives when unique preserved read IDs permit it; otherwise warn and leave lanes unaligned.
+- Harden archive readers, gzip/BGZF handling, and decompression against corrupt, truncated, or oversized inputs.
+- Preserve lowercase and space-containing sequences using the lossless long-read path, and preserve zero-length records in long-read and BGZF output.
+- Fix order-stripped decompression when ID-block and encoding thread counts differ, and fix multithreaded compression crashes.
+- Prevent output paths from escaping their destination or overwriting inputs; stage restored outputs until reconstruction and integrity checks succeed.
+- Use unique workspaces and surface temporary-file and disk-write failures.
+- Warn when lossless channels lack verifiable digests; `--audit` remains the strict check.
+- Fix Windows runtime, CPU-specific, non-ASCII path, and release-packaging issues.
 
 ## V1.4.0
 
