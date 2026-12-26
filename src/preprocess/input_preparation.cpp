@@ -938,8 +938,12 @@ auto archive_fasta_layout_block(
                               static_cast<uint32_t>(slice.thread_id)))
           .filename()
           .string(),
-      bsc_compress_bytes(build_fasta_layout_block_bytes(
-          fasta_line_segments, seg_base, thread_read_count)));
+      bsc_compress_bytes(
+          state.cp->encoding.uses_fasta_layout_v3
+              ? build_fasta_layout_block_bytes_v3(fasta_line_segments, seg_base,
+                                                  thread_read_count)
+              : build_fasta_layout_block_bytes(fasta_line_segments, seg_base,
+                                               thread_read_count)));
 }
 
 auto archive_ordered_blocks(
@@ -1707,6 +1711,12 @@ auto finish_prepared_input(const prep_state &state) -> void {
     archive_text_format(cp, observed_summary, output_artifact);
   } else {
     report_input_format_notes(observed_summary, cp.encoding.paired_end);
+  }
+  if (cp.encoding.fasta_mode && cp.encoding.preserve_order &&
+      cp.encoding.has_text_format && !cp.encoding.uses_fasta_layout_v3) {
+    throw std::runtime_error(
+        "FASTA text formatting requires archive format 3; use --format when "
+        "updating this archive.");
   }
   if (!state.disk_artifact_dir->empty()) {
     for (int stream_index = 0; stream_index < 2; ++stream_index) {

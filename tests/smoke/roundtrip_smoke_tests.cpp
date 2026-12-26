@@ -602,6 +602,34 @@ TEST_CASE("Smoke wrapped FASTA keeps its layout for long records") {
   });
 }
 
+TEST_CASE("Smoke FASTA layouts exceed the 16-bit segment limit") {
+  const SmokeWorkspace workspace("large_fasta_layout");
+  const auto input = workspace.path("input.fasta");
+  std::string text = ">short\nAC\nGT\n>limit\n";
+  for (std::size_t i = 0; i < 65535; ++i) {
+    text += "ACGT\n";
+  }
+  text += ">over-limit\r\n";
+  for (std::size_t i = 0; i < 65536; ++i) {
+    text += i == 42 ? "\r\n" : "TGCA\n";
+  }
+  write_text({.path = input, .text = text});
+
+  for (const std::string route : {"memory", "disk"}) {
+    const auto archive = workspace.path(route + ".sp");
+    const auto output = workspace.path(route + ".fasta");
+    run_spring({"-c", "--R1", input, "-o", archive, "-t", "1",
+                "--compression-route", route});
+    const auto preview = smoke_test_support::run_spring_capture(
+        {"--preview", "-i", archive, "--json"});
+    REQUIRE(preview.status == 0);
+    CHECK(preview.output.find("\"archive_format_version\": 3") !=
+          std::string::npos);
+    run_spring({"-d", "-i", archive, "-o", output, "-t", "1"});
+    smoke_test_support::expect_files_identical(output, input);
+  }
+}
+
 TEST_CASE("Smoke FASTA records without sequence lines are preserved") {
   constexpr std::size_t kRecords = 60;
   constexpr std::size_t kLength = 120;

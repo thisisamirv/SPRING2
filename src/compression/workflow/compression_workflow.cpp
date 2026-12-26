@@ -1855,6 +1855,13 @@ void compress_standard(
     cp.encoding.record_text_format = setup.preserve_order &&
                                      staged_inputs.empty() &&
                                      memory_inputs == nullptr;
+    // Choose the layout encoding before preprocessing starts: blocks can be
+    // produced before text-format exceptions or large records are discovered.
+    cp.encoding.uses_fasta_layout_v3 =
+        setup.fasta_input && setup.preserve_order &&
+        !(source_metadata != nullptr &&
+          source_metadata->minimum_archive_format != 0 &&
+          source_metadata->minimum_archive_format < ARCHIVE_FORMAT_VERSION_V3);
     bool long_flag = setup.long_flag;
     const bool fasta_input = setup.fasta_input;
     const bool preserve_order = setup.preserve_order;

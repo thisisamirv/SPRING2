@@ -18,7 +18,7 @@ Run `spring2 --preview --input archive.sp` and look for **Archive Format**. The 
 | `2` | SPRING2 1.4.0 | Replaces the optional-group trailer with a length-prefixed trailer and explicit digest-presence flag. The trailer is parsed strictly. |
 | `3` | SPRING2 2.0.0 | Uses the same `cp.bin` layout as format 2 and supports text-format exception members needed for exact restoration of non-default input formatting. |
 
-SPRING2 2.0 writes **format 2 or 3**, choosing format 3 when a stream needs text-format exception metadata. It does not automatically upgrade every archive to format 3. Formats 2 and 3 do not imply an assay-specific encoding; new archives do not record an assay or enable those historical transforms. For example, mixed LF and CRLF line endings or unusual FASTQ `+` lines can require format 3. Format 3 alone does not guarantee byte-for-byte restoration: stripping and quality binning can still discard information. See [Exact Text Restoration](../user/DECOMPRESSION.md#exact-text-restoration).
+SPRING2 2.0 writes **format 2 or 3**, choosing format 3 for order-preserving FASTA or when a stream needs text-format exception metadata. Other new archives use format 2. Formats 2 and 3 do not imply an assay-specific encoding; new archives do not record an assay or enable those historical transforms. Format 3 alone does not guarantee byte-for-byte restoration: stripping and quality binning can still discard information. See [Exact Text Restoration](../user/DECOMPRESSION.md#exact-text-restoration).
 
 Archives from releases 1.0.0–1.3.6 have been observed using format 1, and archives from release 1.4.0 using format 2. Do not infer the format solely from the creator version. Format 0 predates the header. See [versioning and compatibility](#9-versioning-and-compatibility) for the decoder's separate creator-version restrictions, including the rejection of post-1.4.0 assay-specific encodings.
 
@@ -110,7 +110,7 @@ Standard-archive writers emit `cp.bin` first and `integrity.meta` last, with the
 | `id_<s>.<N>` | short reads unless identifiers are stripped (`-s i`); `id_2.*` is omitted when the paired identifiers match | identifier stream |
 | `quality_<s>.<N>` | short reads unless quality is stripped (`-s q`) | quality stream |
 | `read_*.bsc`, `read_seq.bin.bsc` | short reads | sequence and layout streams |
-| `fasta_layout_<s>.<N>` | FASTA input | record-layout stream |
+| `fasta_layout_<s>.<N>` | FASTA input | record-layout stream (32-bit segment counts in format 3) |
 | `format_<s>.bsc` | format 3, only for streams needing text-format exceptions | original text formatting needed for exact restoration |
 | `id_1.<N>.bsc`, `quality_1.<N>`, `read_1.<N>.bsc`, `readlength_1.<N>.bsc` | long-read mode (`long_flag`) | long-read streams |
 | `cb_prefix.dna.bsc`, `cb_prefix.qual.bsc`, `tail_<stream>.bin`, `atac_adapter_<stream>.bsc` | historical assay-specific archives through SPRING2 1.4.0 | side streams for stripped barcode prefixes, tails and adapters |
@@ -171,7 +171,7 @@ SPRING2 format 1:     [CSP2 + version 1] [core] [optional groups, no length pref
 SPRING2 formats 2/3:  [CSP2 + version]   [core] [trailer length] [trailer]
 ```
 
-The format 3 difference is not a new `cp.bin` field layout: it permits `format_<s>.bsc` payload members for text-format exceptions (§10).
+Format 3 uses the same `cp.bin` field layout, but permits `format_<s>.bsc` text-format exception members and uses 32-bit FASTA layout segment counts (§10).
 
 ### 7.1 Header and version detection
 
@@ -182,7 +182,7 @@ offset 4  uint32  format_version  1, 2 or 3
 
 If the first four bytes are not the magic the block is **format version 0** (headerless) and the core starts at offset 0. A `format_version` greater than 3 MUST be rejected.
 
-Version 3 has the version 2 metadata layout. SPRING2 2.0 emits it when an input stream needs `format_<s>.bsc` members to reproduce its original text byte for byte (§10). Readers that do not support version 3 must reject these archives, even if they understand the version 2 `cp.bin` fields.
+Version 3 has the version 2 metadata layout. SPRING2 2.0 emits it for order-preserving FASTA and when an input stream needs `format_<s>.bsc` members to reproduce its original text byte for byte (§10). Readers that do not support version 3 must reject these archives, even if they understand the version 2 `cp.bin` fields.
 
 Original SPRING (pre-SPRING2) archives have a fixed 64-byte `cp.bin` of an unrelated layout. They are a separate legacy family outside this specification; SPRING2 recognizes them from their members or fixed-size parameter block and routes them to a legacy decoder. Check for this legacy family before interpreting a headerless SPRING2 block; `legacy` and format 0 are distinct.
 
@@ -310,7 +310,7 @@ Three independent version axes exist; each fails differently.
 | Creator version | `compressor_version` | `MAJOR.MINOR[.PATCH]`; a trailing suffix such as `-rc.1` is ignored | decoder policy, below |
 | Side-car formats | `integrity.meta`, `bundle.meta` | `SPRING2_INTEGRITY_V1`, `SPRING2_BUNDLE_V1` | reject (fail closed) |
 
-**Format version history.** See the [comparison above](#start-here-which-format-is-this). Headerless format 0 archives without a stored creator version are treated as `1.0.0-rc.1`. SPRING2 2.0 selects format 2 or 3 based on the input's text-format metadata needs; builds without format 3 support reject format 3 archives. The application version and archive-format version are independent.
+**Format version history.** See the [comparison above](#start-here-which-format-is-this). Headerless format 0 archives without a stored creator version are treated as `1.0.0-rc.1`. SPRING2 2.0 selects format 3 for order-preserving FASTA and text-format exceptions; builds without format 3 support reject format 3 archives. The application version and archive-format version are independent.
 
 **Creator-version gate (decoder policy, not a format property).** A SPRING2 release decodes a bounded family of creator versions. SPRING2 2.0.x decodes generic archives from creators `1.0` through `1.4` and `2.0` (any patch), plus format-version-0 archives. Assay-specific archives are supported through 1.4.0 only. Other creator versions (including `1.6` and `2.1`) and missing or malformed creator versions for format versions 1 through 3 are rejected.
 
@@ -335,6 +335,7 @@ This section describes what the reference implementation does today. It aids ori
 - String-array streams (identifiers, quality, several side streams) are compressed in blocks of at most about 25 MiB with libbsc, each block preceded by a small header; blocks that do not compress are stored.
 - Short-read sequence data is a reordered, 2-bit-packed representation with separate position, reverse-complement, noise and unaligned streams. Historical bisulfite archives can use a ternary packing alphabet selected by `bisulfite_ternary_escape_base`; SPRING2 2.0 does not write that encoding.
 - Long reads use a simpler per-block layout (sequence, lengths, identifiers, quality) selected by `long_flag`.
+- `fasta_layout_<s>.<N>` records each sequence's line count followed by its line lengths. Counts are 16-bit in formats 0–2 and 32-bit in format 3; lengths are 32-bit little-endian integers in all formats.
 - Block counts per member derive from the numeric fields in `cp.bin` (`num_reads`, `num_reads_per_block`, `num_reads_per_block_long`).
 - `format_<s>.bsc` (version 3) is one libbsc-compressed record: a version byte, flags, the final-terminator kind, the line count, a CRC-32 of the original uncompressed text (when every field is preserved), runs of lines whose LF or CRLF ending differs from `use_crlf_by_stream`, and the FASTQ `+` lines that differ from `quality_header_has_id_by_stream`. With identifiers stripped, free-form `+` text is not stored.
 

@@ -848,7 +848,8 @@ auto restore_fasta_layout(const decompression_archive_artifact &artifact,
                           const uint32_t num_reads_per_block,
                           const std::span<const std::string> step_reads,
                           FastaLineSegments &step_fasta_layout,
-                          const short_step_location &location) -> bool {
+                          const short_step_location &location,
+                          const uint32_t archive_format_version) -> bool {
   const auto stream_index = location.stream_index;
   const auto num_reads_cur_step = location.num_reads_cur_step;
   const auto num_blocks_in_step = location.num_blocks_in_step;
@@ -888,7 +889,7 @@ auto restore_fasta_layout(const decompression_archive_artifact &artifact,
     FastaLineSegments block_layout;
     decode_fasta_layout_block_bytes(
         std::string_view(layout_bytes.data(), layout_bytes.size()),
-        block_layout, thread_read_count);
+        block_layout, thread_read_count, archive_format_version);
     for (uint32_t i = 0; i < thread_read_count; ++i) {
       step_fasta_layout.at(static_cast<size_t>(buffer_offset + i)) =
           std::move(block_layout.at(i));
@@ -980,7 +981,8 @@ auto finish_short_step(const short_step_state &state, DecompressionSink &sink,
                                  .num_reads_cur_step = num_reads_cur_step,
                                  .num_blocks_in_step = num_blocks_in_step,
                                  .num_blocks_done = num_blocks_done,
-                             });
+                             },
+                             cp.read_info.archive_format_version);
   }
   if (have_fasta_layout) {
     sink.set_fasta_layout_for_next_step(&step_fasta_layout);
@@ -1642,7 +1644,8 @@ void decompress_long(const decompression_archive_artifact &artifact,
                                    .num_reads_cur_step = num_reads_cur_step,
                                    .num_blocks_in_step = num_blocks_in_step,
                                    .num_blocks_done = num_blocks_done,
-                               })) {
+                               },
+                               cp.read_info.archive_format_version)) {
         sink.set_fasta_layout_for_next_step(&step_fasta_layout);
       }
       sink.consume_step(id_buffer.data(), stream_index, read_buffer.data(),

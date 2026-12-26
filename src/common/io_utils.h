@@ -4,6 +4,7 @@
 #ifndef SPRING_IO_UTILS_H_
 #define SPRING_IO_UTILS_H_
 
+#include "params.h"
 #include "text_format.h"
 #include <array>
 #include <cstddef>
@@ -80,9 +81,13 @@ auto build_fasta_layout_block_bytes(const FastaLineSegments &segments,
                                     uint32_t start_index, uint32_t num_reads)
     -> std::vector<char>;
 
-void decode_fasta_layout_block_bytes(std::string_view bytes,
-                                     FastaLineSegments &segments_out,
-                                     uint32_t num_reads);
+auto build_fasta_layout_block_bytes_v3(const FastaLineSegments &segments,
+                                       uint32_t start_index, uint32_t num_reads)
+    -> std::vector<char>;
+
+void decode_fasta_layout_block_bytes(
+    std::string_view bytes, FastaLineSegments &segments_out, uint32_t num_reads,
+    uint32_t archive_format_version = ARCHIVE_FORMAT_VERSION_V2);
 
 // Per-input-stream observations made while records are ingested. Content and
 // record digests are unaffected by any of these.

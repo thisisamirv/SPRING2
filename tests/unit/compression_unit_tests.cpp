@@ -40,12 +40,14 @@
 #include <vector>
 #include <zlib.h>
 
+using spring::ARCHIVE_FORMAT_VERSION_V3;
 using spring::bgzf_compress_buffer;
 using spring::bgzf_eof_block;
 using spring::bsc_compress_bytes;
 using spring::bsc_decompress_bytes;
 using spring::bsc_str_array_compress_bytes;
 using spring::build_fasta_layout_block_bytes;
+using spring::build_fasta_layout_block_bytes_v3;
 using spring::complement_base;
 using spring::compress_id_block_bytes;
 using spring::decode_fasta_layout_block_bytes;
@@ -661,6 +663,24 @@ TEST_CASE("FASTA layout round-trips blank and wrap segments") {
   CHECK(fasta_line_segments_are_trivial(decoded.at(0), kWrapWidth));
   CHECK_FALSE(fasta_line_segments_are_trivial(decoded.at(1), 200));
   CHECK(fasta_line_segments_are_trivial(decoded.at(2), 0));
+}
+
+TEST_CASE("FASTA layout format 3 supports more than 65535 segments") {
+  FastaLineSegments segments(1);
+  segments.at(0).assign(70000, 4);
+  const auto bytes = build_fasta_layout_block_bytes_v3(segments, 0, 1);
+  FastaLineSegments decoded;
+  decode_fasta_layout_block_bytes(std::string_view(bytes.data(), bytes.size()),
+                                  decoded, 1, ARCHIVE_FORMAT_VERSION_V3);
+  CHECK(decoded == segments);
+}
+
+TEST_CASE("FASTA layout rejects a truncated 32-bit segment count") {
+  const std::string bytes("\xff\xff\xff\xff", 4);
+  FastaLineSegments decoded;
+  CHECK_THROWS_AS(decode_fasta_layout_block_bytes(bytes, decoded, 1,
+                                                  ARCHIVE_FORMAT_VERSION_V3),
+                  std::runtime_error);
 }
 
 TEST_CASE("safe_bsc_str_array_decompress accepts trailing empty strings") {

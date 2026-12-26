@@ -12,28 +12,29 @@
 
 namespace spring {
 
-constexpr uint32_t ARCHIVE_METADATA_MAGIC = 0x32505343U;
-constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
+inline constexpr uint32_t ARCHIVE_METADATA_MAGIC = 0x32505343U;
+inline constexpr uint32_t LEGACY_ARCHIVE_FORMAT_VERSION = 0;
 // v1: optional trailing fields inferred via peek()!=eof (including digests).
 // v2: length-prefixed extension trailer with an explicit digests_present flag.
-constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
-constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
-constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION = ARCHIVE_FORMAT_VERSION_V2;
+inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V1 = 1;
+inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V2 = 2;
+inline constexpr uint32_t CURRENT_ARCHIVE_FORMAT_VERSION =
+    ARCHIVE_FORMAT_VERSION_V2;
 // v3: v2 layout plus text-format metadata.
-constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
+inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
 
 // Shared bounds and sentinel values used across the compression pipeline.
-constexpr uint16_t MAX_READ_LEN = 511;
-constexpr uint32_t MAX_READ_LEN_LONG = 4294967290U;
-constexpr uint32_t MAX_NUM_READS = 4294967290U;
+inline constexpr uint16_t MAX_READ_LEN = 511;
+inline constexpr uint32_t MAX_READ_LEN_LONG = 4294967290U;
+inline constexpr uint32_t MAX_NUM_READS = 4294967290U;
 
 // Reordering parameters.
-constexpr int NUM_DICT_REORDER = 2;
-constexpr int MAX_SEARCH_REORDER = 1000;
-constexpr int THRESH_REORDER = 4;
+inline constexpr int NUM_DICT_REORDER = 2;
+inline constexpr int MAX_SEARCH_REORDER = 1000;
+inline constexpr int THRESH_REORDER = 4;
 // Keep this a power of two so lock sharding can use fast masking.
-constexpr int NUM_LOCKS_REORDER = 0x10000;
-constexpr float STOP_CRITERIA_REORDER = 0.5F;
+inline constexpr int NUM_LOCKS_REORDER = 0x10000;
+inline constexpr float STOP_CRITERIA_REORDER = 0.5F;
 
 namespace detail {
 inline auto lock_shard(const uint64_t item_id) -> uint32_t {
@@ -49,25 +50,25 @@ inline auto owns_read(uint32_t read_id, int owner_tid, int num_thr) -> bool {
 } // namespace detail
 
 // Encoding parameters.
-constexpr int NUM_DICT_ENCODER = 2;
-constexpr int MAX_SEARCH_ENCODER = 1000;
-constexpr int THRESH_ENCODER = 24;
+inline constexpr int NUM_DICT_ENCODER = 2;
+inline constexpr int MAX_SEARCH_ENCODER = 1000;
+inline constexpr int THRESH_ENCODER = 24;
 
 // For small read pools, MPHF build overhead can dominate runtime. Use a
 // single dictionary in reorder/encoder to reduce build cost with minimal
 // sensitivity loss on tiny inputs.
-constexpr uint32_t DICT_SINGLE_STAGE_READ_THRESHOLD = 50000;
+inline constexpr uint32_t DICT_SINGLE_STAGE_READ_THRESHOLD = 50000;
 
 // Block sizing parameters for stream chunking.
-constexpr int NUM_READS_PER_BLOCK = 256000;
-constexpr int NUM_READS_PER_BLOCK_LONG = 10000;
+inline constexpr int NUM_READS_PER_BLOCK = 256000;
+inline constexpr int NUM_READS_PER_BLOCK_LONG = 10000;
 
 // Default compression level (1-9) for gzip output and read-reordering search.
-static constexpr int DEFAULT_COMPRESSION_LEVEL = 6;
+inline constexpr int DEFAULT_COMPRESSION_LEVEL = 6;
 
 // Maximum allowed growth (in bases) for a single consensus contig before
 // forcing a break to prevent memory exhaustion or pathological reordering.
-constexpr int64_t MAX_CONTIG_GROWTH = 64LL * 1024LL * 1024LL; // 64 MB
+inline constexpr int64_t MAX_CONTIG_GROWTH = 64LL * 1024LL * 1024LL; // 64 MB
 
 // These fixed-size arrays retain the established serialized stream layout.
 // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
@@ -90,6 +91,8 @@ struct compression_params {
     bool record_text_format = false;
     // Stored as archive format version 3.
     bool has_text_format = false;
+    // Ordered FASTA layouts use format 3's 32-bit segment counts.
+    bool uses_fasta_layout_v3 = false;
     uint32_t cb_len = 16;      // CB length for extraction/display.
     bool barcode_sort = false; // Legacy field; always false in new archives.
     bool bisulfite_ternary = false;

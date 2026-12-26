@@ -696,11 +696,43 @@ auto build_fasta_layout_block_bytes(const FastaLineSegments &segments,
   return bytes;
 }
 
+auto build_fasta_layout_block_bytes_v3(const FastaLineSegments &segments,
+                                       const uint32_t start_index,
+                                       const uint32_t num_reads)
+    -> std::vector<char> {
+  if (start_index > segments.size() ||
+      static_cast<uint64_t>(start_index) + num_reads > segments.size()) {
+    throw std::runtime_error("FASTA layout block out of range.");
+  }
+  std::vector<char> bytes;
+  auto const append_u32 = [&](uint32_t value) -> void {
+    bytes.push_back(static_cast<char>(value & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 8U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 16U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> 24U) & kLowByteMask));
+  };
+  for (uint32_t index = 0; index < num_reads; ++index) {
+    const auto &segs =
+        segments.at(static_cast<std::size_t>(start_index) + index);
+    if (segs.size() > std::numeric_limits<uint32_t>::max()) {
+      throw std::runtime_error("FASTA layout has too many line segments.");
+    }
+    append_u32(static_cast<uint32_t>(segs.size()));
+    for (uint32_t const len : segs) {
+      append_u32(len);
+    }
+  }
+  return bytes;
+}
+
 void decode_fasta_layout_block_bytes(const std::string_view bytes,
                                      FastaLineSegments &segments_out,
-                                     const uint32_t num_reads) {
+                                     const uint32_t num_reads,
+                                     const uint32_t archive_format_version) {
   segments_out.assign(num_reads, {});
   size_t cursor = 0;
+  const bool use_u32_segment_counts =
+      archive_format_version >= ARCHIVE_FORMAT_VERSION_V3;
   // Convert through uint8_t so bytes >= 0x80 are not sign-extended.
   auto const byte_at = [&](size_t index) -> uint32_t {
     return static_cast<uint8_t>(spring::at(bytes, index));
@@ -727,10 +759,15 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
     return value;
   };
   for (uint32_t index = 0; index < num_reads; ++index) {
-    const uint16_t nseg = read_u16();
+    const uint32_t nseg =
+        use_u32_segment_counts ? read_u32() : static_cast<uint32_t>(read_u16());
+    if (nseg > (bytes.size() - cursor) / sizeof(uint32_t)) {
+      throw std::runtime_error(
+          "Corrupt FASTA layout: truncated segment lengths.");
+    }
     std::vector<uint32_t> &record = segments_out.at(index);
     record.resize(nseg);
-    for (uint16_t segment_index = 0; segment_index < nseg; ++segment_index) {
+    for (uint32_t segment_index = 0; segment_index < nseg; ++segment_index) {
       record.at(segment_index) = read_u32();
     }
   }
