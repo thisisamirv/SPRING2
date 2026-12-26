@@ -65,7 +65,9 @@ endmacro()
 
 set(include_dir ${CMAKE_SOURCE_DIR}/src)
 
-add_library(spring_memory_budget STATIC
+add_library(
+    spring_memory_budget
+    STATIC
     "${CMAKE_SOURCE_DIR}/src/resource/memory_budget.cpp"
 )
 target_include_directories(

@@ -521,23 +521,42 @@ TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
                               asset_path("fixture_4.fastq")}) != 0);
 }
 
-TEST_CASE("Smoke upgrade rejects conflicting modes and lossy options") {
+TEST_CASE("Smoke update rejects conflicting modes and invalid options") {
   const SmokeWorkspace workspace("upgrade_invalid_options");
   const auto archive = workspace.path("source.sp");
   const auto output = workspace.path("output.sp");
   run_spring(
       {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-t", "1"});
   CHECK(run_spring_exit_code(
-            {"--upgrade", "--preview", "-i", archive, "-o", output}) != 0);
-  CHECK(run_spring_exit_code({"--upgrade", "-i", archive}) != 0);
+            {"--update", "--preview", "-i", archive, "-o", output}) != 0);
+  CHECK(run_spring_exit_code({"--update", "-i", archive}) != 0);
+  CHECK(run_spring_exit_code({"--upgrade", "-i", archive, "-o", output}) != 0);
   CHECK(run_spring_exit_code(
-            {"--upgrade", "-i", archive, "-o", output, "--strip", "q"}) != 0);
+            {"--update", "-i", archive, "-o", output, "-m", "-1"}) != 0);
   CHECK(run_spring_exit_code(
-            {"--upgrade", "-i", archive, "-o", output, "-q", "ill_bin"}) != 0);
-  CHECK(run_spring_exit_code(
-            {"--upgrade", "-i", archive, "-o", output, "-m", "-1"}) != 0);
-  CHECK(run_spring_exit_code(
-            {"--upgrade", "-i", archive, "-o", output, "-t", "0"}) != 0);
+            {"--update", "-i", archive, "-o", output, "-t", "0"}) != 0);
+  CHECK(run_spring_exit_code({"--preview", "--format", "-i", archive}) != 0);
+}
+
+TEST_CASE("Smoke update changes notes and compression settings") {
+  const SmokeWorkspace workspace("update_options");
+  const auto archive = workspace.path("source.sp");
+  const auto output = workspace.path("updated.sp");
+  run_spring(
+      {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-t", "1"});
+  run_spring(
+      {"--update", "-i", archive, "--note", "new note", "--audit", "-t", "1"});
+  const auto preview = run_spring_capture({"--preview", "-i", archive});
+  CHECK(preview.status == 0);
+  CHECK(preview.output.find("new note") != std::string::npos);
+  run_spring({"--update",  "-i",        archive,
+              "-o",        output,      "--level",
+              "3",         "--strip",   "o",
+              "--qmod",    "binary",    "20",
+              "30",        "5",         "--compression-route",
+              "disk",      "--tmp-dir", workspace.path("work"),
+              "--threads", "1",         "--memory",
+              "2",         "--verbose"});
 }
 
 TEST_CASE("Smoke CLI limits assay detection to preview") {

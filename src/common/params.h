@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace spring {
@@ -138,6 +139,8 @@ struct compression_params {
     unsigned int bin_thr_thr = 0;
     unsigned int bin_thr_high = 0;
     unsigned int bin_thr_low = 0;
+
+    auto operator==(const QualityConfig &) const -> bool = default;
   } quality;
 
   struct GzipMetadata {
@@ -200,6 +203,8 @@ void write_string(std::ostream &out, const std::string &value);
 auto read_string(std::istream &in) -> std::string;
 void write_compression_params(std::ostream &out, const compression_params &cp);
 void read_compression_params(std::istream &in, compression_params &cp);
+auto replace_compression_params_note(std::string_view bytes,
+                                     const std::string &note) -> std::string;
 
 } // namespace spring
 

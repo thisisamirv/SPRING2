@@ -3,10 +3,10 @@
 #include "archive/fs_utils.h"
 #include "common/params.h"
 #include "common/progress.h"
+#include "compression/update/update_verification.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
-#include "upgrade/workflow/upgrade_verification.h"
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -34,6 +34,7 @@ using integration_test_support::q;
 using integration_test_support::read_file_binary;
 using integration_test_support::run_spring;
 using integration_test_support::ScopedDirectoryCleanup;
+using integration_test_support::ScopedEnvVar;
 using integration_test_support::spring_exe;
 using integration_test_support::system_status;
 using spring::compression_params;
@@ -42,6 +43,266 @@ using spring::log_level;
 using spring::SpringReader;
 
 namespace {
+
+TEST_CASE("Update changes notes without converting historical formats") {
+  const fs::path dir = "update_historical_note_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string source = asset_path("compat/1.4.0/dna_se_fasta.sp");
+  const auto original = read_file_binary(source);
+  const std::string output = (dir / "updated.sp").string();
+  spring::UpdateOptions options;
+  options.input_path = source;
+  options.output_path = output;
+  options.note = "updated note";
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  spring::update(options);
+  SpringReader before(source, 1);
+  SpringReader after(output, 1);
+  CHECK(after.params().read_info.archive_format_version ==
+        before.params().read_info.archive_format_version);
+  CHECK(after.params().read_info.compressor_version ==
+        before.params().read_info.compressor_version);
+  CHECK(after.params().read_info.note == "updated note");
+  CHECK(read_file_binary(source) == original);
+  const auto before_path = (dir / "before.fasta").string();
+  const auto after_path = (dir / "after.fasta").string();
+  decompress({source}, {before_path}, 1, log_level::quiet, true);
+  decompress({output}, {after_path}, 1, log_level::quiet, true);
+  CHECK(read_file_binary(before_path) == read_file_binary(after_path));
+
+  options.output_path = (dir / "recompressed.sp").string();
+  options.strip_order = true;
+  CHECK_THROWS_AS(spring::update(options), std::runtime_error);
+  CHECK_FALSE(fs::exists(options.output_path));
+  options.strip_order = false;
+  options.input_path = asset_path("compat/legacy/pe_fastq.spring");
+  options.output_path = (dir / "legacy.sp").string();
+  CHECK_THROWS_AS(spring::update(options), std::runtime_error);
+  CHECK_FALSE(fs::exists(options.output_path));
+}
+
+TEST_CASE("Update restores in-place source if publication fails") {
+  const fs::path dir = "update_restore_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string source = (dir / "source.sp").string();
+  run_spring(spring_exe() + " -c --R1 " + q(asset_path("fixture_1.fastq")) +
+             " -o " + q(source) + " -t 1");
+  const auto original = read_file_binary(source);
+  spring::UpdateOptions options;
+  options.input_path = source;
+  options.note = "new note";
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  {
+    const ScopedEnvVar failure(
+        {.name = "SPRING_TEST_FAILURE_POINT", .value = "update-install"});
+    CHECK_THROWS_AS(spring::update(options), std::runtime_error);
+  }
+  CHECK(read_file_binary(source) == original);
+  spring::update(options);
+  SpringReader updated(source, 1);
+  CHECK(updated.params().read_info.note == "new note");
+
+  const auto with_note = read_file_binary(source);
+  options.note.reset();
+  options.level_explicit = true;
+  options.compression_level = updated.params().encoding.compression_level;
+  spring::update(options);
+  CHECK(read_file_binary(source) == with_note);
+  options.audit = true;
+  spring::update(options);
+  CHECK(read_file_binary(source) == with_note);
+  options.audit = false;
+  options.level_explicit = false;
+  options.note = "";
+  spring::update(options);
+  SpringReader cleared(source, 1);
+  CHECK(cleared.params().read_info.note.empty());
+
+  const std::string alias = (dir / "alias.sp").string();
+  fs::create_hard_link(source, alias);
+  const auto cleared_bytes = read_file_binary(source);
+  options.output_path = alias;
+  options.note = "must not publish";
+  CHECK_THROWS_AS(spring::update(options), std::runtime_error);
+  CHECK(read_file_binary(source) == cleared_bytes);
+  CHECK(read_file_binary(alias) == cleared_bytes);
+}
+
+TEST_CASE("Update recompresses changed settings without converting format") {
+  const fs::path dir = "update_recompress_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string source = (dir / "source.sp").string();
+  const std::string output = (dir / "updated.sp").string();
+  {
+    std::ofstream file(input, std::ios::binary);
+    file << "@a\nACGT\n+\n!I!I\n@b\nTGCA\n+\nI!I!\n";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
+             " -t 1");
+  SpringReader before(source, 1);
+  spring::UpdateOptions options;
+  options.input_path = source;
+  options.output_path = output;
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  options.strip_order = true;
+  options.quality_options = {"binary", "20", "30", "5"};
+  spring::update(options);
+  SpringReader after(output, 1);
+  CHECK(after.params().read_info.archive_format_version ==
+        before.params().read_info.archive_format_version);
+  CHECK_FALSE(after.params().encoding.preserve_order);
+  CHECK(after.params().quality.bin_thr_flag);
+  CHECK(after.params().quality.bin_thr_thr == 20);
+  CHECK(after.params().quality.bin_thr_high == 30);
+  CHECK(after.params().quality.bin_thr_low == 5);
+  const std::string decoded = (dir / "decoded.fastq").string();
+  decompress({output}, {decoded}, 1, log_level::quiet, true);
+  const auto records = read_file_binary(decoded);
+  CHECK(records.find("&?&?") != std::string::npos);
+  CHECK(records.find("?&?&") != std::string::npos);
+}
+
+TEST_CASE("Update changes grouped notes and quality values") {
+  const fs::path dir = "update_grouped_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string r1 = (dir / "r1.fastq").string();
+  const std::string r2 = (dir / "r2.fastq").string();
+  const std::string i1 = (dir / "i1.fastq").string();
+  const std::string i2 = (dir / "i2.fastq").string();
+  create_grouped_sc_rna_like_fastqs({
+      .r1_path = r1,
+      .r2_path = r2,
+      .i1_path = i1,
+      .i2_path = i2,
+      .num_records = 50,
+  });
+  const std::string source = (dir / "source.sp").string();
+  const std::string noted = (dir / "noted.sp").string();
+  const std::string output = (dir / "updated.sp").string();
+  run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --I1 " +
+             q(i1) + " --I2 " + q(i2) + " -o " + q(source) + " -t 1");
+  spring::UpdateOptions options;
+  options.input_path = source;
+  options.output_path = noted;
+  options.note = "group note";
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  spring::update(options);
+  SpringReader noted_reader(noted, 1);
+  CHECK(noted_reader.params().read_info.note == "group note");
+  options.input_path = noted;
+  options.output_path = output;
+  options.note.reset();
+  options.quality_options = {"binary", "20", "30", "5"};
+  spring::update(options);
+  const std::vector<std::string> before{
+      (dir / "b1").string(), (dir / "b2").string(), (dir / "b3").string(),
+      (dir / "b4").string()};
+  const std::vector<std::string> after{
+      (dir / "a1").string(), (dir / "a2").string(), (dir / "a3").string(),
+      (dir / "a4").string()};
+  decompress({noted}, before, 1, log_level::quiet, true);
+  decompress({output}, after, 1, log_level::quiet, true);
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    std::ifstream original(before.at(i), std::ios::binary);
+    std::ifstream updated(after.at(i), std::ios::binary);
+    std::string left;
+    std::string right;
+    std::size_t line = 0;
+    while (std::getline(original, left)) {
+      REQUIRE(static_cast<bool>(std::getline(updated, right)));
+      if (line % 4 == 3) {
+        std::transform(left.begin(), left.end(), left.begin(), [](char value) {
+          return static_cast<char>(
+              (static_cast<unsigned char>(value) - 33 >= 20 ? 30 : 5) + 33);
+        });
+      }
+      CHECK(left == right);
+      ++line;
+    }
+    CHECK_FALSE(static_cast<bool>(std::getline(updated, right)));
+  }
+
+  for (const auto &path : {r1, r2}) {
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream rewritten;
+    std::string line;
+    std::size_t line_index = 0;
+    while (std::getline(input, line)) {
+      if (line_index % 4 == 3) {
+        line.assign(line.size(), '+');
+      }
+      rewritten << line << '\n';
+      ++line_index;
+    }
+    input.close();
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << rewritten.str();
+  }
+  spring::CompressionSourceMetadata primary_metadata;
+  primary_metadata.quality.bin_thr_flag = true;
+  primary_metadata.quality.bin_thr_thr = 10;
+  primary_metadata.quality.bin_thr_high = 20;
+  primary_metadata.quality.bin_thr_low = 10;
+  primary_metadata.input_filename_1 = "r1.fastq";
+  primary_metadata.input_filename_2 = "r2.fastq";
+  spring::CompressOptions mixed;
+  mixed.input_paths = {r1, r2};
+  mixed.i1_path = i1;
+  mixed.i2_path = i2;
+  mixed.output_paths = {(dir / "mixed.sp").string()};
+  mixed.num_threads = 1;
+  mixed.verbosity = log_level::quiet;
+  mixed.source_metadata = primary_metadata;
+  spring::compress(mixed);
+  options.input_path = mixed.output_paths.front();
+  options.output_path = (dir / "mixed-updated.sp").string();
+  options.quality_options = {"binary", "10", "20", "10"};
+  spring::update(options);
+  const std::vector<std::string> mixed_after{
+      (dir / "m1").string(), (dir / "m2").string(), (dir / "m3").string(),
+      (dir / "m4").string()};
+  decompress({options.output_path}, mixed_after, 1, log_level::quiet, true);
+  CHECK(read_file_binary(mixed_after.at(0)) == read_file_binary(r1));
+  CHECK(read_file_binary(mixed_after.at(1)) == read_file_binary(r2));
+}
+
+TEST_CASE("Update preserves format three when stripping order") {
+  const fs::path dir = "update_format_three_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string input = (dir / "reads.fastq").string();
+  const std::string source = (dir / "source.sp").string();
+  const std::string output = (dir / "updated.sp").string();
+  {
+    std::ofstream file(input, std::ios::binary);
+    file << "@a\r\nACGT\r\n+description\r\n!!!!\r\n"
+            "@b\nTGCA\n+\n5555";
+  }
+  run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
+             " -t 1");
+  SpringReader before(source, 1);
+  REQUIRE(before.params().read_info.archive_format_version ==
+          spring::ARCHIVE_FORMAT_VERSION_V3);
+  spring::UpdateOptions options;
+  options.input_path = source;
+  options.output_path = output;
+  options.num_threads = 1;
+  options.verbosity = log_level::quiet;
+  options.strip_order = true;
+  spring::update(options);
+  SpringReader after(output, 1);
+  CHECK(after.params().read_info.archive_format_version ==
+        spring::ARCHIVE_FORMAT_VERSION_V3);
+  CHECK_FALSE(after.params().encoding.preserve_order);
+}
 
 TEST_CASE(
     "Upgrade preserves historical archives and does not replace outputs") {
@@ -108,8 +369,9 @@ TEST_CASE(
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
              " -t 1 -q binary 10 20 10");
-  REQUIRE(system_status(spring_exe() + " --upgrade -i " + q(source) + " -o " +
-                        q(output) + " -t 2 -m 1 > " + q(log) + " 2>&1") == 0);
+  REQUIRE(system_status(spring_exe() + " --update --format -i " + q(source) +
+                        " -o " + q(output) + " -t 2 -m 1 > " + q(log) +
+                        " 2>&1") == 0);
   CHECK(read_file_binary(log).find(
             "reducing requested thread count from 2 to 1") !=
         std::string::npos);
@@ -123,8 +385,8 @@ TEST_CASE(
   CHECK(reader.params().quality.bin_thr_high == 20);
   const std::string too_small = (dir / "insufficient-memory.sp").string();
   const std::string source_bytes = read_file_binary(source);
-  CHECK(system_status(spring_exe() + " --upgrade -i " + q(source) + " -o " +
-                      q(too_small) + " -t 2 -m 0.00001 > " + q(log) +
+  CHECK(system_status(spring_exe() + " --update --format -i " + q(source) +
+                      " -o " + q(too_small) + " -t 2 -m 0.00001 > " + q(log) +
                       " 2>&1") != 0);
   CHECK_FALSE(fs::exists(too_small));
   CHECK(read_file_binary(source) == source_bytes);
@@ -291,6 +553,13 @@ TEST_CASE("Previously binned quality is recorded without rebinning") {
   CHECK(cp.quality.bin_thr_flag);
   CHECK(cp.quality.bin_thr_thr == 10);
   CHECK(cp.read_info.input_filename_1 == "original.fastq");
+  options.output_paths = {(dir / "same-mode.sp").string()};
+  options.quality_options = {"binary", "10", "20", "10"};
+  spring::compress(options);
+  const std::string same_mode_restored = (dir / "same-mode.fastq").string();
+  spring::decompress(options.output_paths, {same_mode_restored}, 1,
+                     spring::log_level::quiet);
+  CHECK(read_file_binary(same_mode_restored) == records);
   fs::remove_all(dir);
 }
 

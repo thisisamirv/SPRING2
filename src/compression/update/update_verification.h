@@ -1,7 +1,9 @@
-#ifndef SPRING_UPGRADE_VERIFICATION_H_
-#define SPRING_UPGRADE_VERIFICATION_H_
+#ifndef SPRING_UPDATE_VERIFICATION_H_
+#define SPRING_UPDATE_VERIFICATION_H_
 
+#include <array>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,7 @@ struct UpgradeVerificationLane {
   bool fasta = false;
   bool preserve_id = false;
   bool preserve_quality = false;
+  std::optional<std::array<char, 256>> source_quality_mapping = std::nullopt;
 };
 
 void verify_upgrade_records(const std::vector<UpgradeVerificationLane> &lanes,
@@ -21,4 +24,4 @@ void verify_upgrade_records(const std::vector<UpgradeVerificationLane> &lanes,
 
 } // namespace spring
 
-#endif // SPRING_UPGRADE_VERIFICATION_H_
+#endif // SPRING_UPDATE_VERIFICATION_H_

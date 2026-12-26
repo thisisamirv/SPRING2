@@ -1,4 +1,4 @@
-#include "upgrade/workflow/upgrade_verification.h"
+#include "compression/update/update_verification.h"
 
 #include "bounded_access.h"
 #include "interrupt.h"
@@ -78,8 +78,10 @@ void append_line_ending(std::string &format, const text_line &line) {
 
 class record_reader {
 public:
-  record_reader(const std::string &path, const bool fasta)
-      : path_(path), fasta_(fasta), input_(path, std::ios::binary) {
+  record_reader(const std::string &path, const bool fasta,
+                const std::array<char, 256> *quality_mapping)
+      : path_(path), fasta_(fasta), input_(path, std::ios::binary),
+        quality_mapping_(quality_mapping) {
     if (!input_) {
       throw std::runtime_error("Failed to open upgrade verification input '" +
                                path + "'.");
@@ -202,6 +204,11 @@ private:
     if (out.sequence.size() != out.quality.size()) {
       malformed(path_, "sequence and quality lengths differ");
     }
+    if (quality_mapping_ != nullptr) {
+      for (char &value : out.quality) {
+        value = quality_mapping_->at(static_cast<unsigned char>(value));
+      }
+    }
     out.format.push_back('Q');
     append_line_ending(out.format, quality);
   }
@@ -209,6 +216,7 @@ private:
   std::string path_;
   bool fasta_;
   std::ifstream input_;
+  const std::array<char, 256> *quality_mapping_;
   std::optional<text_line> pending_;
   bool trailing_blank_ = false;
   std::string trailing_blank_format_;
@@ -293,7 +301,9 @@ auto make_readers(const std::vector<UpgradeVerificationLane> &lanes,
   readers.reserve(lanes.size());
   for (const auto &lane : lanes) {
     readers.push_back(std::make_unique<record_reader>(
-        source ? lane.source_path : lane.candidate_path, lane.fasta));
+        source ? lane.source_path : lane.candidate_path, lane.fasta,
+        source && lane.source_quality_mapping ? &*lane.source_quality_mapping
+                                              : nullptr));
   }
   return readers;
 }

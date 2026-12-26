@@ -11,7 +11,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - **Much faster performance:** Up to ~70% faster compression than v1.4.0. Compression is also up to ~55% faster and decompression ~60% faster than legacy SPRING.
 - **Smaller archives and faster builds:** Older short-read archives with reads longer than 100 bp (e.g., 151 bp paired-end Illumina reads) are up to 35% smaller than v1.4.0. Builds are ~50% faster than v1.4.0.
 - **Better integration:** An optional read-side C API and JSON output are available for archive preview and audit.
-- **Archive upgrades:** Supported older SPRING2 and legacy SPRING archives can now be upgraded.
+- **Archive updates:** Supported older archives can be converted, and existing archives can be updated in place.
 - **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
 - **DEPRECATED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
@@ -19,7 +19,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Added
 
-- Add `--upgrade` to verify and recompress supported older archives without modifying the source, preserving loss and gzip metadata. It fails if grouped lane alignment cannot be established.
+- Add `--update` to edit notes, recompress current archives, and convert supported older archives with `--format`. Optional audits verify source and output; grouped recompression requires lane alignment.
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
 - Write format 3 when text-format exception metadata is needed; other archives continue to use format 2. Older builds without format 3 support reject format 3 archives.

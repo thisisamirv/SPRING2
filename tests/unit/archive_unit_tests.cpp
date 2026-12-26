@@ -554,6 +554,26 @@ TEST_CASE("Format v1 peek-based digest trailer remains readable") {
   CHECK(parsed.read_info.digest_length_framed == true);
 }
 
+TEST_CASE("Replacing a note preserves archive metadata format and fields") {
+  for (const int version : {1, 2, 3}) {
+    spring::compression_params cp = make_sample_params();
+    cp.encoding.has_text_format = version == 3;
+    const std::string bytes = version == 1
+                                  ? serialize_v1_peek_archive_metadata(cp)
+                                  : serialize_current_archive_metadata(cp);
+    const std::string updated =
+        spring::replace_compression_params_note(bytes, "updated note");
+    std::istringstream input(updated, std::ios::binary);
+    spring::compression_params parsed{};
+    spring::read_compression_params(input, parsed);
+    CHECK(parsed.read_info.archive_format_version ==
+          static_cast<std::uint32_t>(version));
+    CHECK(parsed.read_info.note == "updated note");
+    CHECK(spring::replace_compression_params_note(updated, cp.read_info.note) ==
+          bytes);
+  }
+}
+
 TEST_CASE("Format v2 rejects truncated extension trailer") {
   const spring::compression_params cp = make_sample_params();
   std::string bytes = serialize_current_archive_metadata(cp);

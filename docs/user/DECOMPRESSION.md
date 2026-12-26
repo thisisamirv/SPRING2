@@ -64,7 +64,7 @@ The audit can take significant time and memory, and unavailable checks are skipp
 
 ## Upgrading archives
 
-To convert a supported older archive using the current writer, see the [Archive Upgrade Guide](UPGRADE.md).
+To convert a supported older archive using the current writer, see the [Archive Update Guide](UPDATE.md).
 
 ## Logging
 

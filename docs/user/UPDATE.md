@@ -1,16 +1,16 @@
-# SPRING2 Archive Upgrade Guide
+# SPRING2 Archive Update Guide
 
-Use `--upgrade` to convert a supported older SPRING2 or legacy SPRING archive using the current SPRING2 writer. Upgrade reads and verifies the source, recompresses its recoverable records, and verifies the new archive.
+Use `--update` to change an archive's note or compression settings. Add `--format` to convert a supported older SPRING2 or legacy SPRING archive using the current writer.
 
 **Note:** Upgrading is usually optional: current SPRING2 versions can read supported older archives directly. An upgrade can add integrity checks or save space in some cases; see [Special Cases](#special-cases).
 
-## Upgrade an archive
+## Update an archive
 
 ```bash
-spring2 --upgrade --input old.sp --output new.sp
+spring2 --update --format --input old.sp --output new.sp
 ```
 
-The source is left untouched. The output must be a different path and must not already exist. The destination filesystem must support hard links. Do not modify the source while the upgrade is running.
+Omit `--output`, or specify the input path, to update in place. SPRING2 snapshots the input and stages the candidate before replacing it; if publication fails, it restores the original when possible and reports the retained backup if restoration fails. A different output path must not already exist, including a separate hard link to the input. The destination filesystem must support hard links. Do not modify the source while an update is running.
 
 The current writer selects an archive format based on the data; an upgraded archive uses the highest format number appropriate for the data. Use preview to inspect the result:
 
@@ -22,9 +22,11 @@ See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for format and
 
 ## Preservation and verification
 
-Upgrade checks both archives and compares their recoverable records before publishing the output. Checks that cannot be performed are reported as skipped; a successful upgrade does not mean every historical check was available. See [Archive Inspection](ARCHIVE_INSPECTION.md) for information about verification.
+Recompression compares recoverable records, including requested quality transformations, before publishing. Pass `--audit` for full source and output audits; unavailable checks are reported as skipped. Metadata-only updates also verify existing container integrity before changing a manifest. See [Archive Inspection](ARCHIVE_INSPECTION.md) for information about verification.
 
-Stripped identifiers, qualities, or original ordering cannot be recovered. Previously binned quality values are retained without binning them again. Available input names, notes, and gzip metadata are carried forward, but gzip bytes need not be identical when restored. Historical assay metadata is not copied. `--strip` and `--qmod` cannot be used with `--upgrade`.
+Stripped identifiers, qualities, or original ordering cannot be recovered. Previously binned quality values are retained unless a different quality mode is requested; `--qmod lossless` cannot restore them. Available input names, notes, and gzip metadata are carried forward unless changed, but gzip bytes need not be identical when restored. Historical assay metadata is not copied during recompression.
+
+Without `--format`, `--note` updates metadata without recompression and preserves the archive format. Original SPRING archives have no note field and require `--format` to add one. Changed compression settings recompress current-version archives without changing their format; older archives require `--format` for recompression. An unchanged setting does not trigger recompression.
 
 For grouped archives, upgrade fails if lane alignment cannot be established or if the stored lane ordering cannot be represented by the current writer. It does not publish an output in these cases.
 
@@ -33,18 +35,18 @@ For grouped archives, upgrade fails if lane alignment cannot be established or i
 Use `--threads` and `--memory` as with compression:
 
 ```bash
-spring2 --upgrade --input old.sp --output new.sp --threads 4 --memory 8
+spring2 --update --format --input old.sp --output new.sp --threads 4 --memory 8
 ```
 
 Upgrade can require temporary space larger than the source archive. By default, its workspace is beside the output; use `--tmp-dir` to choose a different workspace parent:
 
 ```bash
-spring2 --upgrade --input old.sp --output new.sp --tmp-dir /scratch
+spring2 --update --format --input old.sp --output new.sp --tmp-dir /scratch
 ```
 
 Allow free space beside the destination too: the new archive is staged there before publication. For sensitive data on Windows, choose a temporary directory with appropriate access permissions. Forced termination can leave temporary files.
 
-You can also use `--level` and `--compression-route` to control recompression; see the [Compression Guide](COMPRESSION.md). Use `--verbose` or `--verbose debug` for additional logging.
+You can use `--level`, `--strip`, `--qmod`, and `--compression-route` as with compression; see the [Compression Guide](COMPRESSION.md). Use `--verbose` or `--verbose debug` for additional logging. `--update --audit` without other changes audits the input without replacing it.
 
 ## Special Cases
 

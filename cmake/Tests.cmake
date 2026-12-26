@@ -75,8 +75,9 @@ set(unit_test_sources
 add_executable(unit-tests ${unit_test_sources})
 target_sources(
     unit-tests
-    PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
-            tests/support/test_main.cpp
+    PRIVATE
+        ${source_dir}/resource/memory_budget_operators.cpp
+        tests/support/test_main.cpp
 )
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
@@ -120,13 +121,14 @@ set(integration_test_sources
     tests/integration/recovery_integration_tests.cpp
     tests/integration/reorder_integration_tests.cpp
     tests/integration/storage_integration_tests.cpp
-    tests/integration/upgrade_integration_tests.cpp
+    tests/integration/update_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
 target_sources(
     integration-tests
-    PRIVATE ${source_dir}/resource/memory_budget_operators.cpp
-            tests/support/test_main.cpp
+    PRIVATE
+        ${source_dir}/resource/memory_budget_operators.cpp
+        tests/support/test_main.cpp
 )
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)

@@ -30,7 +30,7 @@ SPRING2 is a compressor for FASTQ and FASTA sequencing data, including paired-en
 - Automatic FASTQ versus FASTA detection, plain-text versus gzipped input handling, and gzip-aware output restoration
 - Support for grouped archives with `R1`/`R2` plus optional `R3`, `I1`, and `I2` lanes
 - Decompression of assay-specific archives created by SPRING2 1.4.0 and earlier
-- Verified `--upgrade` conversion of supported older SPRING2 and legacy SPRING archives
+- Verified `--update` conversion and modification of supported SPRING2 and legacy SPRING archives
 - Adaptive memory and disk routing: selects a full in-memory path, or a disk path that may keep MPHF in RAM, use external MPHF, or thread-cap, based on available memory and disk budget
 - Preview mode for archive inspection and audit mode for dry-run integrity verification without full decompression
 - Optional shared library with a read-side C API (`-DSPRING_BUILD_LIBRARY=ON`) for bindings and downstream tools, see [C API and Library](docs/user/C_API.md)
@@ -143,11 +143,13 @@ Allowed options:
                                   plain-text output (and strip .gz
                                   from generated default/prefix names)
 --------------------------------------------------------------------------------
-* Upgrade Options:
-  --upgrade                       convert an archive to the current format
-  -i [ --input ] arg              source archive (left unchanged)
-  -o [ --output ] arg             new archive (must not exist)
-  -m, -t, -l, -r, -w              compression resource and route options
+* Update Options:
+  --update                        update an archive
+  --format                        convert to the current archive format
+  -i [ --input ] arg              source archive
+  -o [ --output ] arg             output archive (default: input)
+  -n, -l, -s, -q, -r, -w          compression options
+  -a, -t, -m, -v                  audit and resource options
 --------------------------------------------------------------------------------
 * Preview Options:
   -p [ --preview ]                inspect archive metadata without
@@ -169,12 +171,9 @@ Allowed options:
 For full documentation and examples see: https://spring2.readthedocs.io/
 ```
 
-## Upgrading Archives
+## Updating Archives
 
-Use `spring2 --upgrade --input old.sp --output new.sp --threads 4 --memory 8` to audit, decode,
-recompress, and verify a supported archive without modifying the source. The
-destination must not exist. See the [Archive Upgrade Guide](docs/user/UPGRADE.md)
-for fidelity, workspace, and memory-budget details.
+Use `spring2 --update --format --input old.sp --output new.sp --audit` to convert a supported archive with full audits. Omit `--output` to update in place. See the [Archive Update Guide](docs/user/UPDATE.md) for fidelity and workspace details.
 
 ## Previewing Archives
 

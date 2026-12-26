@@ -1720,13 +1720,13 @@ void assign_long_read_grouped_order(
 }
 
 void apply_source_metadata(compression_params &cp,
-                           const CompressionSourceMetadata *source_metadata) {
+                           const CompressionSourceMetadata *source_metadata,
+                           const bool quality_modified) {
   if (source_metadata == nullptr) {
     return;
   }
   if (source_metadata->preserve_id != cp.encoding.preserve_id ||
       source_metadata->preserve_quality != cp.encoding.preserve_quality ||
-      cp.quality.ill_bin_flag || cp.quality.bin_thr_flag ||
       (source_metadata->quality.ill_bin_flag &&
        source_metadata->quality.bin_thr_flag) ||
       (!cp.encoding.preserve_quality &&
@@ -1735,7 +1735,12 @@ void apply_source_metadata(compression_params &cp,
     throw std::runtime_error(
         "Source quality metadata requires unmodified input.");
   }
-  cp.quality = source_metadata->quality;
+  if (!quality_modified && cp.encoding.preserve_quality) {
+    cp.quality = source_metadata->quality;
+  }
+  if (source_metadata->minimum_archive_format == ARCHIVE_FORMAT_VERSION_V3) {
+    cp.encoding.has_text_format = true;
+  }
   cp.gzip = source_metadata->gzip;
   cp.read_info.input_filename_1 = source_metadata->input_filename_1;
   cp.read_info.input_filename_2 = source_metadata->input_filename_2;
@@ -1745,7 +1750,7 @@ void apply_source_metadata(compression_params &cp,
 void compress_standard(
     const string_list &input_paths, const string_list &output_paths,
     const int num_thr, const bool pairing_only_flag, const bool no_quality_flag,
-    const bool no_ids_flag, const string_list &quality_options,
+    const bool no_ids_flag, const string_list &requested_quality_options,
     const int compression_level, const std::string &note,
     const log_level /*verbosity_level*/, const bool audit_flag,
     compression_storage_plan &storage_plan,
@@ -1756,6 +1761,14 @@ void compress_standard(
     std::vector<uint32_t> *memory_grouped_order = nullptr,
     compression_params *output_params = nullptr,
     const CompressionSourceMetadata *source_metadata = nullptr) {
+  string_list quality_options = requested_quality_options;
+  if (source_metadata != nullptr && !quality_options.empty()) {
+    compression_params requested{};
+    configure_quality_options(requested, quality_options);
+    if (requested.quality == source_metadata->quality) {
+      quality_options.clear();
+    }
+  }
   const auto compression_start = clock_type::now();
   auto &stage_storage = storage_plan.stages;
   const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
@@ -1905,7 +1918,7 @@ void compress_standard(
                                    grouped_order_output,
                                    cp.read_info.num_reads);
 
-    apply_source_metadata(cp, source_metadata);
+    apply_source_metadata(cp, source_metadata, !quality_options.empty());
 
     if (output_params != nullptr) {
       *output_params = cp;

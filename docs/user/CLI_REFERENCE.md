@@ -4,7 +4,7 @@ This page lists the main command-line options by mode.
 
 ## General Syntax
 
-Select exactly one mode: `--compress`, `--decompress`, `--upgrade`, or `--preview`.
+Select exactly one mode: `--compress`, `--decompress`, `--update`, or `--preview`.
 
 Compression:
 
@@ -19,10 +19,10 @@ spring2 --decompress --input <archive.sp> [--output <outputs...>] [--unzip]
 # or: spring2 --decompress <archive.sp> [--output <outputs...>] [--unzip]
 ```
 
-Upgrade:
+Update:
 
 ```bash
-spring2 --upgrade --input <old.sp> --output <new.sp> [--threads <threads>] [--memory <GB>]
+spring2 --update --input <archive.sp> [--output <new.sp>] [--format] [compression options]
 ```
 
 Preview:
@@ -38,7 +38,7 @@ spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 - `-V`, `--version`: print version information
 - `-o`, `--output <arg>`: output archive or restored output path(s); not valid with preview
 - `-t`, `--threads <arg>`: worker count (`1..512`); default `min(max(1, hw_threads - 1), 16)`, or `8` when the hardware count is unavailable. Some operations may use fewer workers.
-- `-m`, `--memory <arg>`: nonnegative memory budget in GB (1 GB = 1024³ bytes; default `0`). During compression, this limits tracked heap allocations and estimated thread stacks, not total process memory or temporary disk. `0` uses detected available memory as headroom; compression fails if it cannot be detected. A positive value also caps compression, decompression, and upgrade threads at approximately one per GB, with a minimum of one.
+- `-m`, `--memory <arg>`: nonnegative memory budget in GB (1 GB = 1024³ bytes; default `0`). During compression, this limits tracked heap allocations and estimated thread stacks, not total process memory or temporary disk. `0` uses detected available memory as headroom; compression fails if it cannot be detected. A positive value also caps compression, decompression, and update threads at approximately one per GB, with a minimum of one.
 - `-v`, `--verbose [info|debug]`: logging level; `--verbose` alone selects `info`
 
 ## Compression Options
@@ -64,13 +64,16 @@ spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
 - `-a`, `--audit`: run a full in-memory archive integrity audit before writing outputs
 - `-u`, `--unzip`: force plain-text output even if the original input was gzipped or an explicit output name ends in `.gz`
 
-## Upgrade Options
+## Update Options
 
-- `--upgrade`: audit, decode, recompress, and verify an archive using the current writer. The source remains unchanged; the output must not already exist.
-- `-i`, `--input <arg>` and `-o`, `--output <arg>`: exactly one source and one distinct destination archive
-- `-t`, `--threads`, `-m`, `--memory`, `-l`, `--level`, `-r`, `--compression-route`, and `-w`, `--tmp-dir`: use compression's thread, budget, level, route, and workspace settings
+- `--update`: update one archive; when `--output` is omitted or names the input, replace it in place after verification
+- `--format`: convert an archive using the current writer; required to recompress older archives
+- `-i`, `--input <arg>` and `-o`, `--output <arg>`: source and optional destination; a different destination must not exist
+- `-n`, `--note <arg>`: change the note without recompression; pass an empty string to clear it
+- `-l`, `--level`, `-s`, `--strip`, `-q`, `--qmod`, `-r`, `--compression-route`, `-w`, `--tmp-dir`, `-t`, `--threads`, `-m`, `--memory`, and `-v`, `--verbose`: use the corresponding compression settings
+- `-a`, `--audit`: run full source and output audits; with no changes, audit the source only
 
-Upgrade always audits both archives and reports unavailable checks as skipped. It fails if grouped lane alignment cannot be established. `--strip` and `--qmod` are not accepted for upgrade. See [Archive Upgrade Guide](UPGRADE.md) for fidelity and workspace details.
+Without `--format`, changed compression settings recompress current-version archives while preserving their format. Older archives can be audited or have their notes changed without recompression; original SPRING archives require `--format` to add a note. Stripped or binned data cannot be recovered. Grouped recompression fails if lane alignment cannot be established. See [Archive Update Guide](UPDATE.md) for verification and workspace details.
 
 ## Preview Options
 

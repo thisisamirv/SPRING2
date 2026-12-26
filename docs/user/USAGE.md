@@ -33,7 +33,7 @@ spring2 --preview --audit --input sample.sp
 
 - [Compression Guide](COMPRESSION.md): creating archives from FASTQ or FASTA, grouped lanes, performance tuning, and end-to-end examples.
 - [Decompression Guide](DECOMPRESSION.md): restoring archives, choosing output names, gzip restoration rules, grouped outputs, and `--unzip`.
-- [Archive Upgrade Guide](UPGRADE.md): convert older supported archives using the current writer.
+- [Archive Update Guide](UPDATE.md): update archives or convert older supported archives using the current writer.
 - [Archive Inspection](ARCHIVE_INSPECTION.md): preview mode, audit mode, stored metadata, and gzip/BGZF reporting.
 - [Quality Modes](QUALITY_MODES.md): lossy quality modes and `--strip`.
 - [CLI Reference](CLI_REFERENCE.md): complete flag-by-flag option list.

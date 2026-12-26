@@ -70,7 +70,7 @@ nav:
       - Usage: user/USAGE.md
       - Compression: user/COMPRESSION.md
       - Decompression: user/DECOMPRESSION.md
-      - Archive Upgrade: user/UPGRADE.md
+      - Archive Update: user/UPDATE.md
       - Archive Inspection: user/ARCHIVE_INSPECTION.md
       - Quality Modes: user/QUALITY_MODES.md
       - CLI Reference: user/CLI_REFERENCE.md

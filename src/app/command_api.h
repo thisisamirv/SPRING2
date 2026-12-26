@@ -29,6 +29,7 @@ struct CompressionSourceMetadata {
   compression_params::GzipMetadata gzip{};
   bool preserve_id = true;
   bool preserve_quality = true;
+  uint32_t minimum_archive_format = 0;
   std::string input_filename_1;
   std::string input_filename_2;
   std::string note;
@@ -79,6 +80,20 @@ struct UpgradeOptions {
 };
 
 void upgrade(const UpgradeOptions &options);
+
+struct UpdateOptions : UpgradeOptions {
+  bool format = false;
+  bool audit = false;
+  bool level_explicit = false;
+  bool route_explicit = false;
+  bool strip_order = false;
+  bool strip_quality = false;
+  bool strip_ids = false;
+  string_list quality_options;
+  std::optional<std::string> note;
+};
+
+void update(const UpdateOptions &options);
 
 void decompress(const string_list &input_paths, const string_list &output_paths,
                 int num_thr = 1, log_level verbosity_level = log_level::info,

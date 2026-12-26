@@ -10,7 +10,8 @@ file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
 set(ASSAY_REFERENCE_GENERATED ${CMAKE_BINARY_DIR}/generated/assay_reference.cpp)
 add_custom_command(
     OUTPUT ${ASSAY_REFERENCE_GENERATED}
-    COMMAND ${Python3_EXECUTABLE}
+    COMMAND
+        ${Python3_EXECUTABLE}
         ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
         ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
         ${ASSAY_REFERENCE_GENERATED}
@@ -59,8 +60,8 @@ set(core_source_files
     ${source_dir}/decompression/workflow/decompression_workflow.cpp
     ${source_dir}/decompression/workflow/archive_decompression_plan.cpp
     ${source_dir}/decompression/workflow/grouped_lane_recovery.cpp
-    ${source_dir}/upgrade/workflow/upgrade_workflow.cpp
-    ${source_dir}/upgrade/workflow/upgrade_verification.cpp
+    ${source_dir}/compression/update/update_workflow.cpp
+    ${source_dir}/compression/update/update_verification.cpp
     ${source_dir}/app/command_support.cpp
     ${source_dir}/app/compression_io.cpp
     ${source_dir}/app/decompression_io.cpp

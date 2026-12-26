@@ -8,20 +8,26 @@
 #include "bundle_manifest.h"
 #include "command_api.h"
 #include "command_internal.h"
+#include "compression/update/update_verification.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
 #include "interrupt.h"
+#include "io_utils.h"
 #include "params.h"
 #include "progress.h"
 #include "sha256.h"
+#include "tar_utils.h"
+#include "test_failure_injection.h"
 #include "thread_pool.h"
-#include "upgrade/workflow/upgrade_verification.h"
+#include "version.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <new>
 #include <optional>
 #include <random>
@@ -29,6 +35,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -76,7 +83,7 @@ public:
   auto operator=(UpgradeWorkspace &&) -> UpgradeWorkspace & = delete;
   ~UpgradeWorkspace() noexcept {
     try {
-      if (!path_.empty()) {
+      if (!path_.empty() && !retain_) {
         std::error_code ec;
         fs::remove_all(path_, ec);
         if (ec) {
@@ -93,9 +100,11 @@ public:
     }
   }
   [[nodiscard]] auto path() const -> const fs::path & { return path_; }
+  void retain() noexcept { retain_ = true; }
 
 private:
   fs::path path_;
+  bool retain_ = false;
 };
 
 struct UpgradeLane {
@@ -129,13 +138,161 @@ auto metadata_from_params(const compression_params &cp)
       .gzip = cp.gzip,
       .preserve_id = cp.encoding.preserve_id,
       .preserve_quality = cp.encoding.preserve_quality,
+      .minimum_archive_format = cp.read_info.archive_format_version,
       .input_filename_1 = cp.read_info.input_filename_1,
       .input_filename_2 = cp.read_info.input_filename_2,
       .note = cp.read_info.note,
   };
 }
 
-auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
+auto stage_tar_members(const std::string &archive, const fs::path &directory)
+    -> std::vector<tar_archive_source> {
+  fs::create_directories(directory);
+  tar::Reader reader{tar::FromFile{archive}};
+  tar::Entry entry;
+  std::vector<tar_archive_source> sources;
+  std::unordered_set<std::string> names;
+  std::array<char, 64 * 1024> buffer{};
+  while (reader.next(entry)) {
+    throw_if_interrupted();
+    if (entry.type == tar::EntryType::Directory) {
+      reader.skip_payload();
+      continue;
+    }
+    if (entry.type != tar::EntryType::Regular) {
+      throw std::runtime_error("Unsupported archive member type: " +
+                               entry.path);
+    }
+    static_cast<void>(resolve_archive_entry_disk_path(directory, entry.path));
+    if (!names.insert(entry.path).second) {
+      throw std::runtime_error("Duplicate archive member: " + entry.path);
+    }
+    const fs::path path = directory / std::to_string(sources.size());
+    std::ofstream output(path, std::ios::binary);
+    if (!output) {
+      throw std::runtime_error("Cannot stage archive member: " + entry.path);
+    }
+    for (;;) {
+      const auto count =
+          reader.read_payload_chunk(buffer.data(), buffer.size());
+      if (count == 0) {
+        break;
+      }
+      output.write(buffer.data(), static_cast<std::streamsize>(count));
+      if (!output) {
+        throw std::runtime_error("Cannot write archive member: " + entry.path);
+      }
+    }
+    output.close();
+    if (!output) {
+      throw std::runtime_error("Cannot close archive member: " + entry.path);
+    }
+    sources.push_back({
+        .archive_path = entry.path,
+        .disk_path = path.string(),
+        .contents = {},
+        .from_memory = false,
+    });
+  }
+  return sources;
+}
+
+auto find_source(std::vector<tar_archive_source> &sources,
+                 const std::string &name) -> tar_archive_source & {
+  for (auto &source : sources) {
+    if (source.archive_path == name) {
+      return source;
+    }
+  }
+  throw std::runtime_error("Archive is missing member: " + name);
+}
+
+auto read_staged_member(const tar_archive_source &source) -> std::string {
+  constexpr std::uintmax_t kMaxMetadataBytes = 16U * 1024U * 1024U;
+  if (fs::file_size(source.disk_path) > kMaxMetadataBytes) {
+    throw std::runtime_error("Archive metadata is too large: " +
+                             source.archive_path);
+  }
+  std::ifstream input(source.disk_path, std::ios::binary);
+  if (!input) {
+    throw std::runtime_error("Cannot read staged member: " +
+                             source.archive_path);
+  }
+  std::string bytes{std::istreambuf_iterator<char>(input),
+                    std::istreambuf_iterator<char>()};
+  if (input.bad()) {
+    throw std::runtime_error("Cannot read staged member: " +
+                             source.archive_path);
+  }
+  return bytes;
+}
+
+auto verify_staged_manifest(std::vector<tar_archive_source> &sources) -> bool {
+  for (const auto &source : sources) {
+    if (source.archive_path != kIntegrityManifestName) {
+      continue;
+    }
+    const auto manifest = parse_integrity_manifest(read_staged_member(source));
+    if (manifest.members.size() + 1 != sources.size()) {
+      throw std::runtime_error("Archive integrity member count differs.");
+    }
+    for (const auto &member : manifest.members) {
+      const auto &staged = find_source(sources, member.path);
+      if (sha256_file(staged.disk_path) != member.digest) {
+        throw std::runtime_error("Archive integrity mismatch for " +
+                                 member.path);
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+void rewrite_note_archive(const std::string &input, const std::string &output,
+                          const fs::path &directory, const std::string &note) {
+  auto sources = stage_tar_members(input, directory);
+  const bool has_integrity = verify_staged_manifest(sources);
+  bool grouped = false;
+  for (const auto &source : sources) {
+    grouped |= source.archive_path == kBundleManifestName;
+  }
+  if (grouped) {
+    const auto manifest = read_bundle_manifest_from_string(
+        read_staged_member(find_source(sources, kBundleManifestName)));
+    std::vector<std::string> members{manifest.read_archive_name};
+    if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
+      members.push_back(manifest.read3_archive_name);
+    }
+    if (manifest.has_index) {
+      members.push_back(manifest.index_archive_name);
+    }
+    for (std::size_t index = 0; index < members.size(); ++index) {
+      auto &source = find_source(sources, members.at(index));
+      const auto rewritten = directory / ("updated-" + std::to_string(index));
+      rewrite_note_archive(source.disk_path, rewritten.string(),
+                           directory / ("nested-" + std::to_string(index)),
+                           note);
+      source.disk_path = rewritten.string();
+    }
+  } else {
+    auto &source = find_source(sources, "cp.bin");
+    const std::string bytes = read_staged_member(source);
+    if (params_from_bytes(bytes).read_info.legacy_spring) {
+      throw std::runtime_error(
+          "Original SPRING archives require --format to store a note.");
+    }
+    source.contents = replace_compression_params_note(bytes, note);
+    source.from_memory = true;
+  }
+  if (has_integrity) {
+    append_integrity_manifest_to_sources(sources);
+  }
+  create_tar_archive_from_sources(output, sources);
+}
+
+auto inspect_upgrade_layout(const std::string &path,
+                            const bool require_alignment = true)
+    -> UpgradeLayout {
   UpgradeLayout layout;
   const auto top =
       read_files_from_tar_memory(path, {"cp.bin", kBundleManifestName});
@@ -243,7 +400,8 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
   const bool independently_ordered = legacy_grouped || !version.valid ||
                                      different_creator(layout.read3) ||
                                      different_creator(layout.index);
-  if (independently_ordered && !layout.reads.encoding.preserve_order &&
+  if (require_alignment && independently_ordered &&
+      !layout.reads.encoding.preserve_order &&
       ((layout.read3 && manifest.read3_alias_source.empty() &&
         layout.read3->encoding.preserve_order) ||
        (layout.index && layout.index->encoding.preserve_order))) {
@@ -251,7 +409,7 @@ auto inspect_upgrade_layout(const std::string &path) -> UpgradeLayout {
         "Cannot upgrade grouped archive without losing independently "
         "preserved secondary lane order.");
   }
-  if (!version.valid &&
+  if (require_alignment && !version.valid &&
       (!layout.reads.encoding.preserve_order ||
        (layout.read3 && !layout.read3->encoding.preserve_order) ||
        (layout.index && !layout.index->encoding.preserve_order))) {
@@ -351,11 +509,13 @@ auto stage_paths(const UpgradeLayout &layout, const fs::path &root,
   return paths;
 }
 
-void validate_output_metadata(const UpgradeLayout &source,
-                              const UpgradeLayout &output) {
+void validate_output_metadata(
+    const UpgradeLayout &source, const UpgradeLayout &output,
+    const UpdateOptions &options,
+    const compression_params::QualityConfig *quality) {
   if (source.lanes.size() != output.lanes.size() ||
       source.manifest.has_value() != output.manifest.has_value() ||
-      source.reads.encoding.preserve_order !=
+      (source.reads.encoding.preserve_order && !options.strip_order) !=
           output.reads.encoding.preserve_order) {
     throw std::runtime_error(
         "Upgraded archive layout or order metadata differs.");
@@ -367,25 +527,28 @@ void validate_output_metadata(const UpgradeLayout &source,
         spring::at(before.params.gzip.streams, before.stream_index);
     const auto &after_gzip =
         spring::at(after.params.gzip.streams, after.stream_index);
-    if (before.params.encoding.preserve_id !=
+    const bool preserve_quality =
+        before.params.encoding.preserve_quality && !options.strip_quality;
+    compression_params::QualityConfig expected_quality{};
+    if (preserve_quality) {
+      expected_quality = quality != nullptr ? *quality : before.params.quality;
+    }
+    if ((before.params.encoding.preserve_id && !options.strip_ids) !=
             after.params.encoding.preserve_id ||
-        before.params.encoding.preserve_quality !=
-            after.params.encoding.preserve_quality ||
+        preserve_quality != after.params.encoding.preserve_quality ||
         before.params.encoding.fasta_mode != after.params.encoding.fasta_mode ||
-        before.params.quality.ill_bin_flag !=
-            after.params.quality.ill_bin_flag ||
-        before.params.quality.bin_thr_flag !=
-            after.params.quality.bin_thr_flag ||
-        before.params.quality.bin_thr_thr != after.params.quality.bin_thr_thr ||
-        before.params.quality.bin_thr_high !=
-            after.params.quality.bin_thr_high ||
-        before.params.quality.bin_thr_low != after.params.quality.bin_thr_low ||
+        expected_quality.ill_bin_flag != after.params.quality.ill_bin_flag ||
+        expected_quality.bin_thr_flag != after.params.quality.bin_thr_flag ||
+        expected_quality.bin_thr_thr != after.params.quality.bin_thr_thr ||
+        expected_quality.bin_thr_high != after.params.quality.bin_thr_high ||
+        expected_quality.bin_thr_low != after.params.quality.bin_thr_low ||
         before.source_name != after.source_name ||
         before.params.read_info.input_filename_1 !=
             after.params.read_info.input_filename_1 ||
         before.params.read_info.input_filename_2 !=
             after.params.read_info.input_filename_2 ||
-        before.params.read_info.note != after.params.read_info.note ||
+        options.note.value_or(before.params.read_info.note) !=
+            after.params.read_info.note ||
         before_gzip.was_gzipped != after_gzip.was_gzipped ||
         before_gzip.flg != after_gzip.flg ||
         before_gzip.mtime != after_gzip.mtime ||
@@ -404,27 +567,79 @@ void validate_output_metadata(const UpgradeLayout &source,
   }
 }
 
+void publish_update(const std::string &candidate, const std::string &target,
+                    const bool in_place, UpgradeWorkspace &workspace) {
+  std::error_code error;
+  if (!in_place) {
+    fs::create_hard_link(candidate, target, error);
+    if (error) {
+      throw std::runtime_error("Cannot publish update without replacing an "
+                               "existing file: " +
+                               error.message());
+    }
+    return;
+  }
+  const fs::path backup = workspace.path() / "original.sp";
+  fs::permissions(candidate, fs::status(target).permissions());
+  fs::rename(target, backup, error);
+  if (error) {
+    throw std::runtime_error("Cannot back up original archive: " +
+                             error.message());
+  }
+  if (spring::test_hooks::failure_requested("update-install")) {
+    error = std::make_error_code(std::errc::permission_denied);
+  } else {
+    fs::create_hard_link(candidate, target, error);
+  }
+  if (!error) {
+    return;
+  }
+  const std::string failure = error.message();
+  error.clear();
+  fs::create_hard_link(backup, target, error);
+  if (error) {
+    workspace.retain();
+    throw std::runtime_error("Cannot publish update: " + failure +
+                             "; original retained at " + backup.string() +
+                             " because restoration failed: " + error.message());
+  }
+  throw std::runtime_error("Cannot publish update; original restored: " +
+                           failure);
+}
+
 } // namespace
 
-void upgrade(const UpgradeOptions &options) {
+void update(const UpdateOptions &options) {
   Logger::set_level(options.verbosity);
-  if (options.input_path.empty() || options.output_path.empty() ||
-      options.num_threads <= 0) {
+  if (options.input_path.empty() || options.num_threads <= 0) {
     throw std::runtime_error(
-        "Upgrade requires an input, output, and positive thread count.");
+        "Update requires an input and positive thread count.");
   }
-  validate_output_targets(options.input_path, {options.output_path});
+  const fs::path input_target = fs::canonical(options.input_path);
+  const std::string output =
+      options.output_path.empty() ? options.input_path : options.output_path;
+  const bool same_file = paths_refer_to_same_file(output, options.input_path);
+  if (same_file && normalized_path_key(fs::canonical(output).string()) !=
+                       normalized_path_key(input_target.string())) {
+    throw std::runtime_error(
+        "Update output is a different hard link to the input archive.");
+  }
+  const bool in_place =
+      normalized_path_key(output) == normalized_path_key(options.input_path) ||
+      same_file;
+  const std::string target = in_place ? input_target.string() : output;
+  if (!in_place) {
+    validate_output_targets(options.input_path, {target});
+  }
   std::error_code target_ec;
-  if (fs::exists(fs::symlink_status(options.output_path, target_ec))) {
-    throw std::runtime_error("Upgrade output already exists: " +
-                             options.output_path);
+  if (!in_place && fs::exists(fs::symlink_status(target, target_ec))) {
+    throw std::runtime_error("Update output already exists: " + target);
   }
   if (target_ec && target_ec != std::errc::no_such_file_or_directory) {
     throw std::runtime_error("Cannot inspect upgrade output: " +
                              target_ec.message());
   }
-  const fs::path output_parent =
-      fs::absolute(fs::path(options.output_path)).parent_path();
+  const fs::path output_parent = fs::absolute(fs::path(target)).parent_path();
   const fs::path work_parent =
       options.temp_dir.empty() ? output_parent : fs::path(options.temp_dir);
   if (!options.temp_dir.empty()) {
@@ -436,7 +651,7 @@ void upgrade(const UpgradeOptions &options) {
     }
   }
   const UpgradeWorkspace workspace(work_parent);
-  const UpgradeWorkspace output_workspace(output_parent);
+  UpgradeWorkspace output_workspace(output_parent);
   const std::string snapshot = (workspace.path() / "source.sp").string();
   const std::string candidate =
       (output_workspace.path() / "candidate.sp").string();
@@ -449,8 +664,93 @@ void upgrade(const UpgradeOptions &options) {
     throw std::runtime_error(
         "Source archive changed while taking an upgrade snapshot.");
   }
-  const UpgradeLayout source = inspect_upgrade_layout(snapshot);
-  audit_for_upgrade(snapshot, options.num_threads, "Source");
+  const UpgradeLayout source = inspect_upgrade_layout(snapshot, false);
+  compression_params quality_params{};
+  if (!options.quality_options.empty()) {
+    configure_quality_options(quality_params, options.quality_options);
+  }
+  bool quality_changed = false;
+  bool current = true;
+  for (const auto &lane : source.lanes) {
+    const auto &cp = lane.params;
+    current &=
+        !cp.read_info.legacy_spring &&
+        cp.read_info.archive_format_version >= ARCHIVE_FORMAT_VERSION_V2 &&
+        cp.read_info.compressor_version == VERSION;
+    if (!options.quality_options.empty() && cp.encoding.preserve_quality &&
+        !options.strip_quality) {
+      if (options.quality_options.front() == "lossless" &&
+          (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag)) {
+        throw std::runtime_error("Lossy quality values cannot be restored.");
+      }
+      quality_changed |= cp.quality != quality_params.quality;
+    }
+  }
+  bool recompress =
+      options.format || quality_changed ||
+      (options.level_explicit &&
+       options.compression_level != source.reads.encoding.compression_level) ||
+      (options.strip_order && source.reads.encoding.preserve_order);
+  for (const auto &lane : source.lanes) {
+    recompress |=
+        (options.strip_ids && lane.params.encoding.preserve_id) ||
+        (options.strip_quality && lane.params.encoding.preserve_quality);
+  }
+  if (recompress && !options.format && !current) {
+    throw std::runtime_error(
+        "Recompressing an older archive requires --format.");
+  }
+  if (!recompress && options.route_explicit) {
+    std::cerr << "Warning: --compression-route has no effect without "
+                 "recompression.\n";
+  }
+  if (!recompress && !options.note) {
+    const bool setting_requested =
+        options.level_explicit || options.strip_order || options.strip_ids ||
+        options.strip_quality || !options.quality_options.empty();
+    if (!options.audit && !setting_requested) {
+      throw std::runtime_error("No archive update was requested.");
+    }
+    if (options.audit) {
+      audit_for_upgrade(snapshot, options.num_threads, "Source");
+    }
+    if (!in_place && !setting_requested) {
+      throw std::runtime_error("Audit-only update does not produce an output.");
+    }
+    if (!in_place) {
+      fs::copy_file(snapshot, candidate);
+      if (sha256_file(options.input_path) != source_digest) {
+        throw std::runtime_error("Source archive changed during update.");
+      }
+      publish_update(candidate, target, false, output_workspace);
+    }
+    std::cout << "No archive changes needed.\n";
+    return;
+  }
+  if (options.audit) {
+    audit_for_upgrade(snapshot, options.num_threads, "Source");
+  }
+  if (!recompress) {
+    rewrite_note_archive(snapshot, candidate, workspace.path() / "note",
+                         *options.note);
+    const auto updated = inspect_upgrade_layout(candidate, false);
+    for (const auto &lane : updated.lanes) {
+      if (lane.params.read_info.note != *options.note) {
+        throw std::runtime_error("Updated archive note verification failed.");
+      }
+    }
+    if (options.audit) {
+      audit_for_upgrade(candidate, options.num_threads, "Output");
+    }
+    throw_if_interrupted();
+    if (sha256_file(options.input_path) != source_digest) {
+      throw std::runtime_error("Source archive changed during update.");
+    }
+    publish_update(candidate, target, in_place, output_workspace);
+    std::cout << "Update published: " << target << '\n';
+    return;
+  }
+  static_cast<void>(inspect_upgrade_layout(snapshot, true));
   const string_list staged = stage_paths(source, workspace.path(), "source-");
   decompress({snapshot}, staged, options.num_threads, options.verbosity, true,
              true);
@@ -462,15 +762,37 @@ void upgrade(const UpgradeOptions &options) {
   }
   compression.output_paths = {candidate};
   compression.num_threads = options.num_threads;
-  compression.strip_order = !source.reads.encoding.preserve_order;
-  compression.strip_ids = !source.reads.encoding.preserve_id;
-  compression.strip_quality = !source.reads.encoding.preserve_quality;
-  compression.compression_level = options.compression_level;
+  compression.strip_order =
+      !source.reads.encoding.preserve_order || options.strip_order;
+  compression.strip_ids =
+      !source.reads.encoding.preserve_id || options.strip_ids;
+  compression.strip_quality =
+      !source.reads.encoding.preserve_quality || options.strip_quality;
+  if (quality_changed) {
+    compression.quality_options = options.quality_options;
+  }
+  compression.compression_level = options.level_explicit
+                                      ? options.compression_level
+                                      : source.reads.encoding.compression_level;
   compression.verbosity = options.verbosity;
   compression.memory_cap_gb = options.memory_cap_gb;
   compression.compression_route = options.compression_route;
   compression.temp_dir = workspace.path().string();
   compression.source_metadata = metadata_from_params(source.reads);
+  auto adjust_metadata = [&](CompressionSourceMetadata &metadata) {
+    if (options.format) {
+      metadata.minimum_archive_format = 0;
+    }
+    metadata.preserve_id &= !options.strip_ids;
+    metadata.preserve_quality &= !options.strip_quality;
+    if (!metadata.preserve_quality) {
+      metadata.quality = {};
+    }
+    if (options.note) {
+      metadata.note = *options.note;
+    }
+  };
+  adjust_metadata(*compression.source_metadata);
   if (source.manifest) {
     const auto &manifest = *source.manifest;
     compression.source_lane_names = {
@@ -484,6 +806,7 @@ void upgrade(const UpgradeOptions &options) {
       }
       compression.r3_path = staged.at(next++);
       compression.source_read3_metadata = metadata_from_params(*source.read3);
+      adjust_metadata(*compression.source_read3_metadata);
     }
     if (manifest.has_index) {
       if (!source.index) {
@@ -494,12 +817,28 @@ void upgrade(const UpgradeOptions &options) {
         compression.i2_path = staged.at(next++);
       }
       compression.source_index_metadata = metadata_from_params(*source.index);
+      adjust_metadata(*compression.source_index_metadata);
     }
   }
   compress(compression);
   const UpgradeLayout upgraded = inspect_upgrade_layout(candidate);
-  validate_output_metadata(source, upgraded);
-  audit_for_upgrade(candidate, options.num_threads, "Output");
+  if (!options.format) {
+    if (source.lanes.size() != upgraded.lanes.size()) {
+      throw std::runtime_error("Updated archive lane count differs.");
+    }
+    for (std::size_t index = 0; index < source.lanes.size(); ++index) {
+      if (source.lanes.at(index).params.read_info.archive_format_version !=
+          upgraded.lanes.at(index).params.read_info.archive_format_version) {
+        throw std::runtime_error(
+            "Recompression would change archive format; use --format.");
+      }
+    }
+  }
+  validate_output_metadata(source, upgraded, options,
+                           quality_changed ? &quality_params.quality : nullptr);
+  if (options.audit) {
+    audit_for_upgrade(candidate, options.num_threads, "Output");
+  }
   const string_list decoded =
       stage_paths(upgraded, workspace.path(), "output-");
   decompress({candidate}, decoded, options.num_threads, options.verbosity, true,
@@ -511,26 +850,54 @@ void upgrade(const UpgradeOptions &options) {
         .source_path = staged.at(i),
         .candidate_path = decoded.at(i),
         .fasta = cp.encoding.fasta_mode,
-        .preserve_id = cp.encoding.preserve_id,
-        .preserve_quality = cp.encoding.preserve_quality,
+        .preserve_id = cp.encoding.preserve_id && !options.strip_ids,
+        .preserve_quality =
+            cp.encoding.preserve_quality && !options.strip_quality,
     });
   }
-  verify_upgrade_records(lanes, source.reads.encoding.preserve_order,
-                         workspace.path());
+  if (quality_changed) {
+    std::array<char, 256> mapping{};
+    if (quality_params.quality.ill_bin_flag) {
+      generate_illumina_binning_table(mapping.data());
+    } else if (quality_params.quality.bin_thr_flag) {
+      generate_binary_binning_table(mapping.data(),
+                                    quality_params.quality.bin_thr_thr,
+                                    quality_params.quality.bin_thr_high,
+                                    quality_params.quality.bin_thr_low);
+    }
+    for (std::size_t i = 0; i < lanes.size(); ++i) {
+      if (lanes.at(i).preserve_quality &&
+          source.lanes.at(i).params.quality != quality_params.quality &&
+          (quality_params.quality.ill_bin_flag ||
+           quality_params.quality.bin_thr_flag)) {
+        lanes.at(i).source_quality_mapping = mapping;
+      }
+    }
+  }
+  verify_upgrade_records(
+      lanes, source.reads.encoding.preserve_order && !options.strip_order,
+      workspace.path());
   throw_if_interrupted();
   if (sha256_file(options.input_path) != source_digest) {
     throw std::runtime_error("Source archive changed during upgrade.");
   }
-  std::error_code publish_ec;
-  fs::create_hard_link(candidate, options.output_path, publish_ec);
-  if (publish_ec) {
-    throw std::runtime_error(
-        "Cannot publish upgraded archive without replacing "
-        "an existing file: " +
-        publish_ec.message());
+  publish_update(candidate, target, in_place, output_workspace);
+  std::cout << "Update verified and published: " << target << '\n';
+}
+
+void upgrade(const UpgradeOptions &options) {
+  if (options.output_path.empty() ||
+      normalized_path_key(options.input_path) ==
+          normalized_path_key(options.output_path) ||
+      paths_refer_to_same_file(options.input_path, options.output_path)) {
+    throw std::runtime_error("Upgrade requires a separate output archive.");
   }
-  std::cout << "Upgrade verified and published: " << options.output_path
-            << '\n';
+  UpdateOptions update_options;
+  static_cast<UpgradeOptions &>(update_options) = options;
+  update_options.format = true;
+  update_options.audit = true;
+  update_options.level_explicit = true;
+  update(update_options);
 }
 
 } // namespace spring
