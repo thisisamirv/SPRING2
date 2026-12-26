@@ -712,9 +712,6 @@ void validate_mode_specific_flags(const command_line_options &options) {
     return;
   }
   if (options.compress_flag) {
-    if (options.assay_flag) {
-      reject_flag("--assay", "compress");
-    }
     if (options.unzip_flag) {
       reject_flag("--unzip/-u", "compress");
     }
@@ -1005,6 +1002,10 @@ void run_requested_mode(const command_line_options &options) {
     return;
   }
   if (options.compress_flag) {
+    if (options.assay_flag) {
+      std::cerr << "Warning: --assay is deprecated and has no effect during "
+                   "compression.\n";
+    }
     spring::compress({
         .input_paths = options.input_paths,
         .output_paths = options.output_paths,

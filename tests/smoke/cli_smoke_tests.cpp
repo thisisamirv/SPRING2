@@ -491,18 +491,37 @@ TEST_CASE("Smoke CLI limits assay detection to preview") {
   const SmokeWorkspace workspace("preview_only_assay");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("restored.fastq");
-  const auto compression = run_spring_capture(
-      {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "--assay"});
-  CHECK(compression.status != 0);
-  CHECK(compression.output.find("--assay is not valid in compress mode") !=
-        std::string::npos);
-  run_spring(
-      {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-t", "1"});
+  const std::string warning =
+      "Warning: --assay is deprecated and has no effect during compression.";
+  for (const auto *flag : {"--assay", "-y"}) {
+    const auto target =
+        std::string(flag) == "--assay" ? archive : workspace.path("short.sp");
+    const auto compression =
+        run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
+                            target, "-t", "1", flag});
+    REQUIRE(compression.status == 0);
+    CHECK(compression.output.find(warning) != std::string::npos);
+  }
+  const auto normal =
+      run_spring_capture({"-c", "--R1", asset_path("fixture_4.fastq"), "-o",
+                          workspace.path("normal.sp"), "-t", "1"});
+  REQUIRE(normal.status == 0);
+  CHECK(normal.output.find(warning) == std::string::npos);
+  expect_files_identical(archive, workspace.path("normal.sp"));
+  expect_files_identical(workspace.path("short.sp"),
+                         workspace.path("normal.sp"));
+  const auto preview = run_spring_capture({"-p", "--assay", "--json", archive});
+  REQUIRE(preview.status == 0);
+  CHECK(preview.output.find("\"assay\"") != std::string::npos);
+  CHECK(preview.output.find(warning) == std::string::npos);
   const auto decompression =
       run_spring_capture({"-d", "-i", archive, "-o", output, "--assay"});
   CHECK(decompression.status != 0);
   CHECK(decompression.output.find("--assay is not valid in decompress mode") !=
         std::string::npos);
+  run_spring({"-d", "-i", archive, "-o", output, "-t", "1"});
+  expect_text_match(
+      {.actual = output, .expected = asset_path("fixture_4.fastq")});
   CHECK(run_spring_exit_code({"-c", "--R1", asset_path("fixture_4.fastq"),
                               "--cb-len", "16"}) != 0);
 }
