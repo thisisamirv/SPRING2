@@ -147,7 +147,7 @@ def reference_data_entry() -> dict[str, object]:
         "version": "GRCh38.p14-GENCODE-v49",
         "description": (
             "Curated genomic reference data embedded for assay detection; "
-            "see deprecated/docs/DEPRECATED_ASSAY_REFERENCE.md"
+            "see docs/dev/ASSAY_REFERENCE.md"
         ),
         "scope": "required",
         "hashes": [{"alg": "SHA-256", "content": sha256_of(reference_path)}],
@@ -162,12 +162,24 @@ def reference_data_entry() -> dict[str, object]:
                     "https://ftp.ebi.ac.uk/pub/databases/gencode/"
                     "Gencode_human/release_49/gencode.v49.annotation.gtf.gz"
                 ),
-                "comment": "Annotation used for splice-junction candidates.",
+                "comment": "Pinned annotation used to reproduce the assay reference.",
+                "hashes": [
+                    {
+                        "alg": "SHA-256",
+                        "content": "d6e6fe0515c95b2a8cd36a853c1989cee9115c736c60237c56ae92b9daaaf7c4",
+                    }
+                ],
             },
             {
                 "type": "distribution",
                 "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz",
-                "comment": "Genome used to screen splice-junction candidates.",
+                "comment": "Pinned genome used to reproduce the assay reference.",
+                "hashes": [
+                    {
+                        "alg": "SHA-256",
+                        "content": "c1dd87068c254eb53d944f71e51d1311964fce8de24d6fc0effc9c61c01527d4",
+                    }
+                ],
             },
             {
                 "type": "documentation",
@@ -196,10 +208,6 @@ def reference_data_entry() -> dict[str, object]:
             {
                 "type": "website",
                 "url": "https://genome.ucsc.edu/license/",
-                "comment": (
-                    "UCSC hg38 was used to screen junction candidates; the "
-                    "original reference FASTA source remains unrecorded"
-                ),
             },
         ],
         "properties": [
@@ -215,10 +223,9 @@ def reference_data_entry() -> dict[str, object]:
             {
                 "name": "spring2:provenance",
                 "value": (
-                    "GRCh38.p14/hg38 and GENCODE human v49; original "
-                    "reference sources are not pinned. Junction screening "
-                    "sources and checksums are recorded in "
-                    "deprecated/docs/DEPRECATED_ASSAY_REFERENCE.md"
+                    "The reference can be reproduced byte-for-byte from "
+                    "the pinned UCSC hg38 genome and GENCODE v49 annotation; "
+                    "see docs/dev/ASSAY_REFERENCE.md"
                 ),
             },
         ],

@@ -60,6 +60,11 @@ Other fuzz targets are `fastq`, `tar`, `metadata`, and `blocks`. LibFuzzer mutat
 
 For a quick performance and round-trip check, run `python tests/bench/quick.py`. Other benchmarks are in `tests/bench/`; set `SPRING_BIN` to use an existing executable. The manually dispatched Benchmark workflow runs all benchmark programs. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
 
+## Assay reference
+
+See the [assay reference guide](ASSAY_REFERENCE.md) for its construction and
+rebuild instructions.
+
 ## Archive format changes
 
 The [archive format specification](../spec/ARCHIVE_FORMAT.md) defines the compatibility contract. When changing archive members, `cp.bin`, manifests, digests, or version gating:

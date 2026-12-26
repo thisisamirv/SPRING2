@@ -78,4 +78,5 @@ nav:
       - C API and Library: user/C_API.md
   - Developer Docs:
       - Development Guide: dev/DEVELOPMENT.md
+      - Assay Reference: dev/ASSAY_REFERENCE.md
       - Archive Format Specification: spec/ARCHIVE_FORMAT.md
