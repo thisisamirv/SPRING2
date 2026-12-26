@@ -493,9 +493,14 @@ void read_extension_trailer_legacy_peek(
   }
 }
 
+// Stream offsets of the serialized note field.
+struct note_extent {
+  std::istream::pos_type begin;
+  std::istream::pos_type end;
+};
+
 void read_compression_params_core(std::istream &in, compression_params &cp,
-                                  std::istream::pos_type *note_begin = nullptr,
-                                  std::istream::pos_type *note_end = nullptr) {
+                                  note_extent *note_position = nullptr) {
   cp.encoding.paired_end = read_bool(in);
   cp.encoding.preserve_order = read_bool(in);
   cp.encoding.preserve_quality = read_bool(in);
@@ -530,12 +535,12 @@ void read_compression_params_core(std::istream &in, compression_params &cp,
   cp.encoding.use_crlf = read_bool(in);
   cp.read_info.input_filename_1 = read_string(in);
   cp.read_info.input_filename_2 = read_string(in);
-  if (note_begin != nullptr) {
-    *note_begin = in.tellg();
+  if (note_position != nullptr) {
+    note_position->begin = in.tellg();
   }
   cp.read_info.note = read_string(in);
-  if (note_end != nullptr) {
-    *note_end = in.tellg();
+  if (note_position != nullptr) {
+    note_position->end = in.tellg();
   }
   cp.encoding.fasta_mode = read_bool(in);
 
@@ -692,19 +697,20 @@ auto replace_compression_params_note(const std::string_view bytes,
   input.seekg(0);
   static_cast<void>(read_archive_metadata_header(input));
   compression_params core{};
-  std::istream::pos_type begin;
-  std::istream::pos_type end;
-  read_compression_params_core(input, core, &begin, &end);
-  if (begin < std::istream::pos_type(0) || end < begin) {
+  note_extent position;
+  read_compression_params_core(input, core, &position);
+  if (position.begin < std::istream::pos_type(0) ||
+      position.end < position.begin) {
     throw std::runtime_error("Cannot locate archive note metadata.");
   }
-  const auto start = static_cast<std::size_t>(begin);
-  const auto finish = static_cast<std::size_t>(end);
+  const auto start = static_cast<std::size_t>(position.begin);
+  const auto finish = static_cast<std::size_t>(position.end);
   if (finish > bytes.size()) {
     throw std::runtime_error("Archive note extends beyond metadata.");
   }
   std::ostringstream replacement(std::ios::binary);
-  replacement.write(bytes.data(), static_cast<std::streamsize>(start));
+  const auto prefix = bytes.substr(0, start);
+  replacement.write(prefix.data(), static_cast<std::streamsize>(prefix.size()));
   write_string(replacement, note);
   const auto suffix = bytes.substr(finish);
   replacement.write(suffix.data(), static_cast<std::streamsize>(suffix.size()));

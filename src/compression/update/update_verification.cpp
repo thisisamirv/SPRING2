@@ -15,7 +15,6 @@
 #include <iostream>
 #include <limits>
 #include <memory>
-#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -354,10 +353,8 @@ public:
                     << path_.string() << "': " << error.message() << '\n';
         }
       }
-    } catch (const std::bad_alloc &) {
-      static_cast<void>(std::fputs(
-          "Warning: cannot remove upgrade verification workspace.\n", stderr));
-    } catch (const std::system_error &) {
+    } catch (...) {
+      // Path conversion and stream errors must not escape a destructor.
       static_cast<void>(std::fputs(
           "Warning: cannot remove upgrade verification workspace.\n", stderr));
     }

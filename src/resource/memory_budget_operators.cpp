@@ -8,10 +8,10 @@ namespace {
 auto allocate_or_throw(const std::size_t size, const std::size_t alignment)
     -> void * {
   for (;;) {
+    // The pointee cannot be const: it is returned as mutable storage.
+    // NOLINTNEXTLINE(misc-const-correctness)
     void *const allocation =
-        alignment <= alignof(std::max_align_t)
-            ? spring_memory_budget_malloc(size)
-            : spring_memory_budget_aligned_malloc(size, alignment);
+        spring_memory_budget_aligned_malloc(size, alignment);
     if (allocation != nullptr) {
       return allocation;
     }
@@ -27,7 +27,8 @@ auto allocate_or_throw(const std::size_t size, const std::size_t alignment)
 
 // Route process-wide C++ heap operators through the tracked allocator.
 auto operator new(const std::size_t size) -> void * {
-  return allocate_or_throw(size, alignof(std::max_align_t));
+  // May exceed alignof(std::max_align_t), e.g. on arm64 macOS and MSVC.
+  return allocate_or_throw(size, __STDCPP_DEFAULT_NEW_ALIGNMENT__);
 }
 
 auto operator new[](const std::size_t size) -> void * {

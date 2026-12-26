@@ -75,9 +75,10 @@ struct decompress_progress_point {
   bool paired_end = false;
 };
 
-void update_decompress_progress(const decompress_progress_point &point) {
+void update_decompress_progress(const DecompressionSink &sink,
+                                const decompress_progress_point &point) {
   auto *progress = ProgressBar::GlobalInstance();
-  if (progress == nullptr) {
+  if (progress == nullptr || !sink.reports_progress()) {
     return;
   }
   const uint32_t progress_total =
@@ -1486,11 +1487,11 @@ void decompress_short(const decompression_archive_artifact &artifact,
     }
 
     num_reads_done += num_reads_cur_step;
-    update_decompress_progress(decompress_progress_point{
-        .reads_done = num_reads_done,
-        .reads_total = num_reads,
-        .paired_end = paired_end,
-    });
+    update_decompress_progress(sink, decompress_progress_point{
+                                         .reads_done = num_reads_done,
+                                         .reads_total = num_reads,
+                                         .paired_end = paired_end,
+                                     });
     num_blocks_done += archive_encoding_thread_count;
     if (first_block_only) {
       return;
@@ -1650,11 +1651,11 @@ void decompress_long(const decompression_archive_artifact &artifact,
     }
 
     num_reads_done += num_reads_cur_step;
-    update_decompress_progress(decompress_progress_point{
-        .reads_done = num_reads_done,
-        .reads_total = num_reads,
-        .paired_end = paired_end,
-    });
+    update_decompress_progress(sink, decompress_progress_point{
+                                         .reads_done = num_reads_done,
+                                         .reads_total = num_reads,
+                                         .paired_end = paired_end,
+                                     });
     num_blocks_done += archive_encoding_thread_count;
     if (first_block_only) {
       return;

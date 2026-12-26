@@ -109,6 +109,40 @@ TEST_CASE("strict memory budget accounts C heap allocations") {
         baseline);
 }
 
+TEST_CASE("tracked operator new honors the default new alignment") {
+  std::array<void *, 16> blocks{};
+  for (std::size_t i = 0; i < blocks.size(); ++i) {
+    blocks[i] = ::operator new(i * 8 + 1);
+  }
+  const bool all_aligned =
+      std::ranges::all_of(blocks, [](const void *const block) {
+        return reinterpret_cast<uintptr_t>(block) %
+                   __STDCPP_DEFAULT_NEW_ALIGNMENT__ ==
+               0;
+      });
+  for (void *const block : blocks) {
+    ::operator delete(block);
+  }
+  CHECK(all_aligned);
+}
+
+TEST_CASE("tracked C++ allocations balance after string reallocation") {
+  const uint64_t baseline = spring::memory_budget_used_bytes();
+  bool all_nonempty = true;
+  for (int i = 0; i < 100; ++i) {
+    const std::string value =
+        std::string("Effective encoding options: paired_end=") +
+        (i % 2 == 0 ? "true" : "false") +
+        ", preserve_order=" + (i % 3 == 0 ? "true" : "false") +
+        ", preserve_id=" + (i % 4 == 0 ? "true" : "false") +
+        ", preserve_quality=" + (i % 5 == 0 ? "true" : "false");
+    all_nonempty = all_nonempty && !value.empty();
+  }
+  const uint64_t after = spring::memory_budget_used_bytes();
+  CHECK(all_nonempty);
+  CHECK(after == baseline);
+}
+
 TEST_CASE("strict memory budget rejects over-budget heap allocations") {
   const uint64_t baseline = spring::memory_budget_used_bytes() +
                             spring::memory_budget_thread_stack_bytes();

@@ -78,6 +78,7 @@ add_library(
     ${source_dir}/decompression/archive_stream_reader.cpp
     ${source_dir}/decompression/decompress_archive_io.cpp
     ${source_dir}/decompression/legacy_assay_decode.cpp
+    ${source_dir}/decompression/workflow/archive_decompression_plan.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_estimator.cpp
     ${source_dir}/compression/workflow/storage/compression_storage_disk_space.cpp
     ${source_dir}/app/command_support.cpp

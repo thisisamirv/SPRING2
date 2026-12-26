@@ -5076,6 +5076,8 @@ auto static_model() -> const QlfcStatisticalModel1 & {
     }
   };
   static const StaticModel model;
+  // The model has static storage duration.
+  // cppcheck-suppress returnReference
   return model.value;
 }
 

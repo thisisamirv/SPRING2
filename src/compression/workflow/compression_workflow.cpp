@@ -1719,6 +1719,21 @@ void assign_long_read_grouped_order(
   }
 }
 
+// Drops requested quality options that match what the source already stores.
+auto options_changing_quality(const string_list &requested_options,
+                              const CompressionSourceMetadata *source_metadata)
+    -> string_list {
+  if (source_metadata == nullptr || requested_options.empty()) {
+    return requested_options;
+  }
+  compression_params requested{};
+  configure_quality_options(requested, requested_options);
+  if (requested.quality == source_metadata->quality) {
+    return {};
+  }
+  return requested_options;
+}
+
 void apply_source_metadata(compression_params &cp,
                            const CompressionSourceMetadata *source_metadata,
                            const bool quality_modified) {
@@ -1761,14 +1776,8 @@ void compress_standard(
     std::vector<uint32_t> *memory_grouped_order = nullptr,
     compression_params *output_params = nullptr,
     const CompressionSourceMetadata *source_metadata = nullptr) {
-  string_list quality_options = requested_quality_options;
-  if (source_metadata != nullptr && !quality_options.empty()) {
-    compression_params requested{};
-    configure_quality_options(requested, quality_options);
-    if (requested.quality == source_metadata->quality) {
-      quality_options.clear();
-    }
-  }
+  const string_list quality_options =
+      options_changing_quality(requested_quality_options, source_metadata);
   const auto compression_start = clock_type::now();
   auto &stage_storage = storage_plan.stages;
   const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;

@@ -21,14 +21,15 @@
 #include "thread_pool.h"
 #include "version.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <new>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -91,10 +92,8 @@ public:
                     << path_.string() << "': " << ec.message() << '\n';
         }
       }
-    } catch (const std::bad_alloc &) {
-      static_cast<void>(
-          std::fputs("Warning: cannot remove upgrade workspace.\n", stderr));
-    } catch (const std::system_error &) {
+    } catch (...) {
+      // Path conversion and stream errors must not escape a destructor.
       static_cast<void>(
           std::fputs("Warning: cannot remove upgrade workspace.\n", stderr));
     }
@@ -152,7 +151,7 @@ auto stage_tar_members(const std::string &archive, const fs::path &directory)
   tar::Entry entry;
   std::vector<tar_archive_source> sources;
   std::unordered_set<std::string> names;
-  std::array<char, 64 * 1024> buffer{};
+  std::array<char, std::size_t{64} * 1024> buffer{};
   while (reader.next(entry)) {
     throw_if_interrupted();
     if (entry.type == tar::EntryType::Directory) {
@@ -208,7 +207,8 @@ auto find_source(std::vector<tar_archive_source> &sources,
 }
 
 auto read_staged_member(const tar_archive_source &source) -> std::string {
-  constexpr std::uintmax_t kMaxMetadataBytes = 16U * 1024U * 1024U;
+  constexpr std::uintmax_t kMaxMetadataBytes =
+      std::uintmax_t{16} * 1024U * 1024U;
   if (fs::file_size(source.disk_path) > kMaxMetadataBytes) {
     throw std::runtime_error("Archive metadata is too large: " +
                              source.archive_path);
@@ -248,15 +248,47 @@ auto verify_staged_manifest(std::vector<tar_archive_source> &sources) -> bool {
   return false;
 }
 
-void rewrite_note_archive(const std::string &input, const std::string &output,
-                          const fs::path &directory, const std::string &note) {
-  auto sources = stage_tar_members(input, directory);
+struct ArchiveRewrite {
+  std::string input;
+  std::string output;
+  fs::path directory;
+};
+
+// Restages an archive, applies `edit` to its members and writes the result with
+// a refreshed integrity manifest.
+template <typename Edit>
+void rewrite_archive(const ArchiveRewrite &paths, const Edit &edit) {
+  auto sources = stage_tar_members(paths.input, paths.directory);
   const bool has_integrity = verify_staged_manifest(sources);
-  bool grouped = false;
-  for (const auto &source : sources) {
-    grouped |= source.archive_path == kBundleManifestName;
+  edit(sources);
+  if (has_integrity) {
+    append_integrity_manifest_to_sources(sources);
   }
-  if (grouped) {
+  create_tar_archive_from_sources(paths.output, sources);
+}
+
+void replace_member_note(std::vector<tar_archive_source> &sources,
+                         const std::string &note) {
+  auto &source = find_source(sources, "cp.bin");
+  const std::string bytes = read_staged_member(source);
+  if (params_from_bytes(bytes).read_info.legacy_spring) {
+    throw std::runtime_error(
+        "Original SPRING archives require --format to store a note.");
+  }
+  source.contents = replace_compression_params_note(bytes, note);
+  source.from_memory = true;
+}
+
+void rewrite_note_archive(const ArchiveRewrite &paths,
+                          const std::string &note) {
+  rewrite_archive(paths, [&](std::vector<tar_archive_source> &sources) {
+    const bool grouped = std::ranges::any_of(sources, [](const auto &source) {
+      return source.archive_path == kBundleManifestName;
+    });
+    if (!grouped) {
+      replace_member_note(sources, note);
+      return;
+    }
     const auto manifest = read_bundle_manifest_from_string(
         read_staged_member(find_source(sources, kBundleManifestName)));
     std::vector<std::string> members{manifest.read_archive_name};
@@ -268,26 +300,18 @@ void rewrite_note_archive(const std::string &input, const std::string &output,
     }
     for (std::size_t index = 0; index < members.size(); ++index) {
       auto &source = find_source(sources, members.at(index));
-      const auto rewritten = directory / ("updated-" + std::to_string(index));
-      rewrite_note_archive(source.disk_path, rewritten.string(),
-                           directory / ("nested-" + std::to_string(index)),
-                           note);
-      source.disk_path = rewritten.string();
+      const ArchiveRewrite member{
+          .input = source.disk_path,
+          .output =
+              (paths.directory / ("updated-" + std::to_string(index))).string(),
+          .directory = paths.directory / ("nested-" + std::to_string(index)),
+      };
+      rewrite_archive(member, [&](std::vector<tar_archive_source> &nested) {
+        replace_member_note(nested, note);
+      });
+      source.disk_path = member.output;
     }
-  } else {
-    auto &source = find_source(sources, "cp.bin");
-    const std::string bytes = read_staged_member(source);
-    if (params_from_bytes(bytes).read_info.legacy_spring) {
-      throw std::runtime_error(
-          "Original SPRING archives require --format to store a note.");
-    }
-    source.contents = replace_compression_params_note(bytes, note);
-    source.from_memory = true;
-  }
-  if (has_integrity) {
-    append_integrity_manifest_to_sources(sources);
-  }
-  create_tar_archive_from_sources(output, sources);
+  });
 }
 
 auto inspect_upgrade_layout(const std::string &path,
@@ -607,14 +631,12 @@ void publish_update(const std::string &candidate, const std::string &target,
                            failure);
 }
 
-} // namespace
+struct UpdateTarget {
+  std::string path;
+  bool in_place = false;
+};
 
-void update(const UpdateOptions &options) {
-  Logger::set_level(options.verbosity);
-  if (options.input_path.empty() || options.num_threads <= 0) {
-    throw std::runtime_error(
-        "Update requires an input and positive thread count.");
-  }
+auto resolve_update_target(const UpdateOptions &options) -> UpdateTarget {
   const fs::path input_target = fs::canonical(options.input_path);
   const std::string output =
       options.output_path.empty() ? options.input_path : options.output_path;
@@ -639,128 +661,203 @@ void update(const UpdateOptions &options) {
     throw std::runtime_error("Cannot inspect upgrade output: " +
                              target_ec.message());
   }
-  const fs::path output_parent = fs::absolute(fs::path(target)).parent_path();
-  const fs::path work_parent =
-      options.temp_dir.empty() ? output_parent : fs::path(options.temp_dir);
-  if (!options.temp_dir.empty()) {
-    std::error_code ec;
-    fs::create_directories(work_parent, ec);
-    if (ec) {
-      throw std::runtime_error("Cannot create upgrade temporary directory '" +
-                               work_parent.string() + "': " + ec.message());
-    }
-  }
-  const UpgradeWorkspace workspace(work_parent);
-  UpgradeWorkspace output_workspace(output_parent);
-  const std::string snapshot = (workspace.path() / "source.sp").string();
-  const std::string candidate =
-      (output_workspace.path() / "candidate.sp").string();
+  return {.path = target, .in_place = in_place};
+}
 
+auto prepare_work_parent(const UpdateOptions &options,
+                         const fs::path &output_parent) -> fs::path {
+  if (options.temp_dir.empty()) {
+    return output_parent;
+  }
+  fs::path work_parent(options.temp_dir);
+  std::error_code ec;
+  fs::create_directories(work_parent, ec);
+  if (ec) {
+    throw std::runtime_error("Cannot create upgrade temporary directory '" +
+                             work_parent.string() + "': " + ec.message());
+  }
+  return work_parent;
+}
+
+struct UpdateStaging {
+  sha256_digest source_digest{};
+  std::string snapshot;
+  std::string candidate;
+  UpdateTarget target;
+};
+
+void publish_if_source_unchanged(const UpdateOptions &options,
+                                 const UpdateStaging &staging,
+                                 UpgradeWorkspace &output_workspace) {
   throw_if_interrupted();
-  const auto source_digest = sha256_file(options.input_path);
-  fs::copy_file(options.input_path, snapshot);
-  if (sha256_file(snapshot) != source_digest ||
-      sha256_file(options.input_path) != source_digest) {
-    throw std::runtime_error(
-        "Source archive changed while taking an upgrade snapshot.");
+  if (sha256_file(options.input_path) != staging.source_digest) {
+    throw std::runtime_error("Source archive changed during update.");
   }
-  const UpgradeLayout source = inspect_upgrade_layout(snapshot, false);
-  compression_params quality_params{};
-  if (!options.quality_options.empty()) {
-    configure_quality_options(quality_params, options.quality_options);
-  }
+  publish_update(staging.candidate, staging.target.path,
+                 staging.target.in_place, output_workspace);
+}
+
+struct UpdatePlan {
+  compression_params::QualityConfig quality{};
   bool quality_changed = false;
-  bool current = true;
+  bool recompress = false;
+};
+
+void plan_quality_change(const UpdateOptions &options,
+                         const UpgradeLayout &source, UpdatePlan &plan) {
+  if (options.quality_options.empty()) {
+    return;
+  }
+  compression_params requested{};
+  configure_quality_options(requested, options.quality_options);
+  plan.quality = requested.quality;
+  if (options.strip_quality) {
+    return;
+  }
   for (const auto &lane : source.lanes) {
     const auto &cp = lane.params;
-    current &=
-        !cp.read_info.legacy_spring &&
-        cp.read_info.archive_format_version >= ARCHIVE_FORMAT_VERSION_V2 &&
-        cp.read_info.compressor_version == VERSION;
-    if (!options.quality_options.empty() && cp.encoding.preserve_quality &&
-        !options.strip_quality) {
-      if (options.quality_options.front() == "lossless" &&
-          (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag)) {
-        throw std::runtime_error("Lossy quality values cannot be restored.");
-      }
-      quality_changed |= cp.quality != quality_params.quality;
+    if (!cp.encoding.preserve_quality) {
+      continue;
     }
+    if (options.quality_options.front() == "lossless" &&
+        (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag)) {
+      throw std::runtime_error("Lossy quality values cannot be restored.");
+    }
+    plan.quality_changed |= cp.quality != plan.quality;
   }
-  bool recompress =
-      options.format || quality_changed ||
+}
+
+auto is_current_archive(const UpgradeLayout &source) -> bool {
+  return std::ranges::all_of(source.lanes, [](const UpgradeLane &lane) {
+    const auto &info = lane.params.read_info;
+    return !info.legacy_spring &&
+           info.archive_format_version >= ARCHIVE_FORMAT_VERSION_V2 &&
+           info.compressor_version == VERSION;
+  });
+}
+
+auto removes_stored_data(const UpdateOptions &options,
+                         const UpgradeLayout &source) -> bool {
+  return (options.strip_order && source.reads.encoding.preserve_order) ||
+         std::ranges::any_of(source.lanes, [&](const UpgradeLane &lane) {
+           return (options.strip_ids && lane.params.encoding.preserve_id) ||
+                  (options.strip_quality &&
+                   lane.params.encoding.preserve_quality);
+         });
+}
+
+auto plan_update(const UpdateOptions &options, const UpgradeLayout &source)
+    -> UpdatePlan {
+  UpdatePlan plan;
+  plan_quality_change(options, source, plan);
+  plan.recompress =
+      options.format || plan.quality_changed ||
       (options.level_explicit &&
        options.compression_level != source.reads.encoding.compression_level) ||
-      (options.strip_order && source.reads.encoding.preserve_order);
-  for (const auto &lane : source.lanes) {
-    recompress |=
-        (options.strip_ids && lane.params.encoding.preserve_id) ||
-        (options.strip_quality && lane.params.encoding.preserve_quality);
-  }
-  if (recompress && !options.format && !current) {
+      removes_stored_data(options, source);
+  if (plan.recompress && !options.format && !is_current_archive(source)) {
     throw std::runtime_error(
         "Recompressing an older archive requires --format.");
   }
-  if (!recompress && options.route_explicit) {
+  if (!plan.recompress && options.route_explicit) {
     std::cerr << "Warning: --compression-route has no effect without "
                  "recompression.\n";
   }
-  if (!recompress && !options.note) {
-    const bool setting_requested =
-        options.level_explicit || options.strip_order || options.strip_ids ||
-        options.strip_quality || !options.quality_options.empty();
-    if (!options.audit && !setting_requested) {
-      throw std::runtime_error("No archive update was requested.");
-    }
-    if (options.audit) {
-      audit_for_upgrade(snapshot, options.num_threads, "Source");
-    }
-    if (!in_place && !setting_requested) {
-      throw std::runtime_error("Audit-only update does not produce an output.");
-    }
-    if (!in_place) {
-      fs::copy_file(snapshot, candidate);
-      if (sha256_file(options.input_path) != source_digest) {
-        throw std::runtime_error("Source archive changed during update.");
-      }
-      publish_update(candidate, target, false, output_workspace);
-    }
-    std::cout << "No archive changes needed.\n";
-    return;
+  return plan;
+}
+
+// Handles requests that need neither recompression nor a note change.
+void finish_without_changes(const UpdateOptions &options,
+                            const UpdateStaging &staging,
+                            UpgradeWorkspace &output_workspace) {
+  const bool setting_requested =
+      options.level_explicit || options.strip_order || options.strip_ids ||
+      options.strip_quality || !options.quality_options.empty();
+  if (!options.audit && !setting_requested) {
+    throw std::runtime_error("No archive update was requested.");
   }
   if (options.audit) {
-    audit_for_upgrade(snapshot, options.num_threads, "Source");
+    audit_for_upgrade(staging.snapshot, options.num_threads, "Source");
   }
-  if (!recompress) {
-    rewrite_note_archive(snapshot, candidate, workspace.path() / "note",
-                         *options.note);
-    const auto updated = inspect_upgrade_layout(candidate, false);
-    for (const auto &lane : updated.lanes) {
-      if (lane.params.read_info.note != *options.note) {
-        throw std::runtime_error("Updated archive note verification failed.");
-      }
+  if (!staging.target.in_place) {
+    if (!setting_requested) {
+      throw std::runtime_error("Audit-only update does not produce an output.");
     }
-    if (options.audit) {
-      audit_for_upgrade(candidate, options.num_threads, "Output");
-    }
-    throw_if_interrupted();
-    if (sha256_file(options.input_path) != source_digest) {
-      throw std::runtime_error("Source archive changed during update.");
-    }
-    publish_update(candidate, target, in_place, output_workspace);
-    std::cout << "Update published: " << target << '\n';
-    return;
+    fs::copy_file(staging.snapshot, staging.candidate);
+    publish_if_source_unchanged(options, staging, output_workspace);
   }
-  static_cast<void>(inspect_upgrade_layout(snapshot, true));
-  const string_list staged = stage_paths(source, workspace.path(), "source-");
-  decompress({snapshot}, staged, options.num_threads, options.verbosity, true,
-             true);
+  std::cout << "No archive changes needed.\n";
+}
 
+void publish_note_update(const UpdateOptions &options, const std::string &note,
+                         const UpdateStaging &staging, const fs::path &work_dir,
+                         UpgradeWorkspace &output_workspace) {
+  if (options.audit) {
+    audit_for_upgrade(staging.snapshot, options.num_threads, "Source");
+  }
+  rewrite_note_archive(
+      {
+          .input = staging.snapshot,
+          .output = staging.candidate,
+          .directory = work_dir / "note",
+      },
+      note);
+  const auto updated = inspect_upgrade_layout(staging.candidate, false);
+  for (const auto &lane : updated.lanes) {
+    if (lane.params.read_info.note != note) {
+      throw std::runtime_error("Updated archive note verification failed.");
+    }
+  }
+  if (options.audit) {
+    audit_for_upgrade(staging.candidate, options.num_threads, "Output");
+  }
+  publish_if_source_unchanged(options, staging, output_workspace);
+  std::cout << "Update published: " << staging.target.path << '\n';
+}
+
+template <typename AdjustMetadata>
+void add_grouped_inputs(CompressOptions &compression,
+                        const UpgradeLayout &source,
+                        const bundle_manifest &manifest,
+                        const string_list &staged,
+                        const AdjustMetadata &adjust_metadata) {
+  compression.source_lane_names = {
+      manifest.r1_name, manifest.r2_name, manifest.r3_name,
+      manifest.i1_name, manifest.i2_name,
+  };
+  std::size_t next = 2;
+  if (manifest.has_r3) {
+    if (!source.read3) {
+      throw std::runtime_error("Grouped read3 metadata is missing.");
+    }
+    compression.r3_path = staged.at(next++);
+    compression.source_read3_metadata = metadata_from_params(*source.read3);
+    adjust_metadata(*compression.source_read3_metadata);
+  }
+  if (manifest.has_index) {
+    if (!source.index) {
+      throw std::runtime_error("Grouped index metadata is missing.");
+    }
+    compression.i1_path = staged.at(next++);
+    if (manifest.has_i2) {
+      compression.i2_path = staged.at(next++);
+    }
+    compression.source_index_metadata = metadata_from_params(*source.index);
+    adjust_metadata(*compression.source_index_metadata);
+  }
+}
+
+auto make_compress_options(const UpdateOptions &options,
+                           const UpgradeLayout &source, const UpdatePlan &plan,
+                           const string_list &staged,
+                           const UpdateStaging &staging,
+                           const fs::path &work_dir) -> CompressOptions {
   CompressOptions compression;
   compression.input_paths.push_back(staged.at(0));
   if (source.reads.encoding.paired_end) {
     compression.input_paths.push_back(staged.at(1));
   }
-  compression.output_paths = {candidate};
+  compression.output_paths = {staging.candidate};
   compression.num_threads = options.num_threads;
   compression.strip_order =
       !source.reads.encoding.preserve_order || options.strip_order;
@@ -768,7 +865,7 @@ void update(const UpdateOptions &options) {
       !source.reads.encoding.preserve_id || options.strip_ids;
   compression.strip_quality =
       !source.reads.encoding.preserve_quality || options.strip_quality;
-  if (quality_changed) {
+  if (plan.quality_changed) {
     compression.quality_options = options.quality_options;
   }
   compression.compression_level = options.level_explicit
@@ -777,9 +874,9 @@ void update(const UpdateOptions &options) {
   compression.verbosity = options.verbosity;
   compression.memory_cap_gb = options.memory_cap_gb;
   compression.compression_route = options.compression_route;
-  compression.temp_dir = workspace.path().string();
+  compression.temp_dir = work_dir.string();
   compression.source_metadata = metadata_from_params(source.reads);
-  auto adjust_metadata = [&](CompressionSourceMetadata &metadata) {
+  const auto adjust_metadata = [&](CompressionSourceMetadata &metadata) {
     if (options.format) {
       metadata.minimum_archive_format = 0;
     }
@@ -794,34 +891,62 @@ void update(const UpdateOptions &options) {
   };
   adjust_metadata(*compression.source_metadata);
   if (source.manifest) {
-    const auto &manifest = *source.manifest;
-    compression.source_lane_names = {
-        manifest.r1_name, manifest.r2_name, manifest.r3_name,
-        manifest.i1_name, manifest.i2_name,
-    };
-    std::size_t next = 2;
-    if (manifest.has_r3) {
-      if (!source.read3) {
-        throw std::runtime_error("Grouped read3 metadata is missing.");
-      }
-      compression.r3_path = staged.at(next++);
-      compression.source_read3_metadata = metadata_from_params(*source.read3);
-      adjust_metadata(*compression.source_read3_metadata);
-    }
-    if (manifest.has_index) {
-      if (!source.index) {
-        throw std::runtime_error("Grouped index metadata is missing.");
-      }
-      compression.i1_path = staged.at(next++);
-      if (manifest.has_i2) {
-        compression.i2_path = staged.at(next++);
-      }
-      compression.source_index_metadata = metadata_from_params(*source.index);
-      adjust_metadata(*compression.source_index_metadata);
+    add_grouped_inputs(compression, source, *source.manifest, staged,
+                       adjust_metadata);
+  }
+  return compression;
+}
+
+struct DecodedRecords {
+  string_list source;
+  string_list candidate;
+};
+
+auto make_verification_lanes(const UpdateOptions &options,
+                             const UpgradeLayout &source,
+                             const UpdatePlan &plan,
+                             const DecodedRecords &decoded)
+    -> std::vector<UpgradeVerificationLane> {
+  std::vector<UpgradeVerificationLane> lanes;
+  for (std::size_t i = 0; i < source.lanes.size(); ++i) {
+    const auto &cp = source.lanes.at(i).params;
+    lanes.push_back({
+        .source_path = decoded.source.at(i),
+        .candidate_path = decoded.candidate.at(i),
+        .fasta = cp.encoding.fasta_mode,
+        .preserve_id = cp.encoding.preserve_id && !options.strip_ids,
+        .preserve_quality =
+            cp.encoding.preserve_quality && !options.strip_quality,
+    });
+  }
+  const auto &quality = plan.quality;
+  if (!plan.quality_changed ||
+      (!quality.ill_bin_flag && !quality.bin_thr_flag)) {
+    return lanes;
+  }
+  std::array<char, 256> mapping{};
+  if (quality.ill_bin_flag) {
+    generate_illumina_binning_table(mapping.data());
+  } else {
+    generate_binary_binning_table(mapping.data(), quality.bin_thr_thr,
+                                  quality.bin_thr_high, quality.bin_thr_low);
+  }
+  for (std::size_t i = 0; i < lanes.size(); ++i) {
+    if (lanes.at(i).preserve_quality &&
+        source.lanes.at(i).params.quality != quality) {
+      lanes.at(i).source_quality_mapping = mapping;
     }
   }
-  compress(compression);
-  const UpgradeLayout upgraded = inspect_upgrade_layout(candidate);
+  return lanes;
+}
+
+void verify_recompressed_archive(const UpdateOptions &options,
+                                 const UpgradeLayout &source,
+                                 const UpdatePlan &plan,
+                                 const string_list &staged,
+                                 const UpdateStaging &staging,
+                                 const fs::path &work_dir) {
+  const UpgradeLayout upgraded = inspect_upgrade_layout(staging.candidate);
   if (!options.format) {
     if (source.lanes.size() != upgraded.lanes.size()) {
       throw std::runtime_error("Updated archive lane count differs.");
@@ -835,54 +960,71 @@ void update(const UpdateOptions &options) {
     }
   }
   validate_output_metadata(source, upgraded, options,
-                           quality_changed ? &quality_params.quality : nullptr);
+                           plan.quality_changed ? &plan.quality : nullptr);
   if (options.audit) {
-    audit_for_upgrade(candidate, options.num_threads, "Output");
+    audit_for_upgrade(staging.candidate, options.num_threads, "Output");
   }
-  const string_list decoded =
-      stage_paths(upgraded, workspace.path(), "output-");
-  decompress({candidate}, decoded, options.num_threads, options.verbosity, true,
-             true);
-  std::vector<UpgradeVerificationLane> lanes;
-  for (std::size_t i = 0; i < source.lanes.size(); ++i) {
-    const auto &cp = source.lanes.at(i).params;
-    lanes.push_back({
-        .source_path = staged.at(i),
-        .candidate_path = decoded.at(i),
-        .fasta = cp.encoding.fasta_mode,
-        .preserve_id = cp.encoding.preserve_id && !options.strip_ids,
-        .preserve_quality =
-            cp.encoding.preserve_quality && !options.strip_quality,
-    });
-  }
-  if (quality_changed) {
-    std::array<char, 256> mapping{};
-    if (quality_params.quality.ill_bin_flag) {
-      generate_illumina_binning_table(mapping.data());
-    } else if (quality_params.quality.bin_thr_flag) {
-      generate_binary_binning_table(mapping.data(),
-                                    quality_params.quality.bin_thr_thr,
-                                    quality_params.quality.bin_thr_high,
-                                    quality_params.quality.bin_thr_low);
-    }
-    for (std::size_t i = 0; i < lanes.size(); ++i) {
-      if (lanes.at(i).preserve_quality &&
-          source.lanes.at(i).params.quality != quality_params.quality &&
-          (quality_params.quality.ill_bin_flag ||
-           quality_params.quality.bin_thr_flag)) {
-        lanes.at(i).source_quality_mapping = mapping;
-      }
-    }
-  }
+  const DecodedRecords decoded{
+      .source = staged,
+      .candidate = stage_paths(upgraded, work_dir, "output-"),
+  };
+  decompress({staging.candidate}, decoded.candidate, options.num_threads,
+             options.verbosity, true, true);
   verify_upgrade_records(
-      lanes, source.reads.encoding.preserve_order && !options.strip_order,
-      workspace.path());
-  throw_if_interrupted();
-  if (sha256_file(options.input_path) != source_digest) {
-    throw std::runtime_error("Source archive changed during upgrade.");
+      make_verification_lanes(options, source, plan, decoded),
+      source.reads.encoding.preserve_order && !options.strip_order, work_dir);
+}
+
+} // namespace
+
+void update(const UpdateOptions &options) {
+  Logger::set_level(options.verbosity);
+  if (options.input_path.empty() || options.num_threads <= 0) {
+    throw std::runtime_error(
+        "Update requires an input and positive thread count.");
   }
-  publish_update(candidate, target, in_place, output_workspace);
-  std::cout << "Update verified and published: " << target << '\n';
+  UpdateStaging staging;
+  staging.target = resolve_update_target(options);
+  const fs::path output_parent =
+      fs::absolute(fs::path(staging.target.path)).parent_path();
+  const UpgradeWorkspace workspace(prepare_work_parent(options, output_parent));
+  UpgradeWorkspace output_workspace(output_parent);
+  staging.snapshot = (workspace.path() / "source.sp").string();
+  staging.candidate = (output_workspace.path() / "candidate.sp").string();
+
+  throw_if_interrupted();
+  staging.source_digest = sha256_file(options.input_path);
+  fs::copy_file(options.input_path, staging.snapshot);
+  if (sha256_file(staging.snapshot) != staging.source_digest ||
+      sha256_file(options.input_path) != staging.source_digest) {
+    throw std::runtime_error(
+        "Source archive changed while taking an upgrade snapshot.");
+  }
+  const UpgradeLayout source = inspect_upgrade_layout(staging.snapshot, false);
+  const UpdatePlan plan = plan_update(options, source);
+  if (!plan.recompress) {
+    if (options.note) {
+      publish_note_update(options, *options.note, staging, workspace.path(),
+                          output_workspace);
+    } else {
+      finish_without_changes(options, staging, output_workspace);
+    }
+    return;
+  }
+  if (options.audit) {
+    audit_for_upgrade(staging.snapshot, options.num_threads, "Source");
+  }
+  static_cast<void>(inspect_upgrade_layout(staging.snapshot, true));
+  const string_list staged = stage_paths(source, workspace.path(), "source-");
+  decompress({staging.snapshot}, staged, options.num_threads, options.verbosity,
+             true, true);
+  const CompressOptions compression = make_compress_options(
+      options, source, plan, staged, staging, workspace.path());
+  compress(compression);
+  verify_recompressed_archive(options, source, plan, staged, staging,
+                              workspace.path());
+  publish_if_source_unchanged(options, staging, output_workspace);
+  std::cout << "Update verified and published: " << staging.target.path << '\n';
 }
 
 void upgrade(const UpgradeOptions &options) {

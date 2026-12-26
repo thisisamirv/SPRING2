@@ -77,6 +77,10 @@ public:
   auto operator=(DecompressionSink &&) -> DecompressionSink & = default;
   virtual ~DecompressionSink() = default;
 
+  // The global progress bar belongs to the thread running a CLI workflow, so
+  // sinks fed from another thread must not report on it.
+  [[nodiscard]] virtual auto reports_progress() const -> bool { return true; }
+
   /**
    * @brief Called when a batch of records for a specific stream has been
    * reconstructed.

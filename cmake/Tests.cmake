@@ -73,16 +73,14 @@ set(unit_test_sources
 )
 
 add_executable(unit-tests ${unit_test_sources})
-target_sources(
-    unit-tests
-    PRIVATE
-        ${source_dir}/resource/memory_budget_operators.cpp
-        tests/support/test_main.cpp
-)
+target_sources(unit-tests PRIVATE tests/support/test_main.cpp)
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(unit-tests)
-target_link_libraries(unit-tests PRIVATE spring_core_test)
+target_link_libraries(
+    unit-tests
+    PRIVATE spring_core_test spring_allocation_operators
+)
 spring_link_project_libraries(unit-tests PRIVATE)
 spring_link_windows_system_libraries(unit-tests)
 
@@ -124,12 +122,7 @@ set(integration_test_sources
     tests/integration/update_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
-target_sources(
-    integration-tests
-    PRIVATE
-        ${source_dir}/resource/memory_budget_operators.cpp
-        tests/support/test_main.cpp
-)
+target_sources(integration-tests PRIVATE tests/support/test_main.cpp)
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
 target_include_directories(
@@ -137,7 +130,10 @@ target_include_directories(
     PRIVATE ${spring_test_include_dirs}
 )
 spring_apply_common_target_settings(integration-tests)
-target_link_libraries(integration-tests PRIVATE spring_core_test)
+target_link_libraries(
+    integration-tests
+    PRIVATE spring_core_test spring_allocation_operators
+)
 spring_link_project_libraries(integration-tests PRIVATE)
 spring_link_windows_system_libraries(integration-tests)
 

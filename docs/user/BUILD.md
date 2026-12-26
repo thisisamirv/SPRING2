@@ -65,6 +65,8 @@ cmake --install out\build --prefix out
 
 The executable and any required runtime DLLs are installed in `out\bin`.
 
+MinGW executables always link the C++ runtime statically, even with `-DSPRING_STATIC_RUNTIMES=OFF`: a runtime DLL would bypass the allocator that tracks SPRING2's memory budget and crash the program.
+
 ## Windows: Visual Studio
 
 Install Visual Studio with C++ development tools, CMake, and Python 3. Choose the generator for your installed Visual Studio version; for example:

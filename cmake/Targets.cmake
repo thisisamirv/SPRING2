@@ -13,12 +13,7 @@ endif()
 # Main application target
 # =============================================================================
 
-add_executable(
-    spring2
-    ${source_dir}/app/main.cpp
-    ${source_dir}/resource/memory_budget_operators.cpp
-    ${win_resources}
-)
+add_executable(spring2 ${source_dir}/app/main.cpp ${win_resources})
 
 # Shared target configuration helpers.
 option(
@@ -106,6 +101,33 @@ elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     )
 endif()
 
+# Replacement global operator new/delete: linking this target routes an
+# executable's C++ heap through the tracked allocator.
+add_library(
+    spring_allocation_operators
+    OBJECT
+    ${source_dir}/resource/memory_budget_operators.cpp
+)
+spring_apply_common_target_settings(spring_allocation_operators)
+target_link_libraries(spring_allocation_operators PUBLIC spring_memory_budget)
+# LTO would inline the operators into their callers, where the compiler may
+# assume nothing precedes a new'ed object and miscompile the header reads.
+set_target_properties(
+    spring_allocation_operators
+    PROPERTIES INTERPROCEDURAL_OPTIMIZATION FALSE
+)
+if(NOT MSVC)
+    target_compile_options(spring_allocation_operators PRIVATE -fno-lto)
+endif()
+# A C++ runtime DLL keeps its own operator new/delete on Windows, so memory
+# crossing the DLL boundary would corrupt the heap.
+if(MINGW)
+    target_link_options(
+        spring_allocation_operators
+        INTERFACE -static-libgcc -static-libstdc++
+    )
+endif()
+
 # Production core used by the executable and optional C API library.
 spring_add_core_object_library(spring_core)
 
@@ -116,7 +138,7 @@ spring_enable_precompiled_headers_if_requested(spring2)
 # as libbsc, pthash, and the vendored libdeflate sources.
 target_include_directories(spring2 PRIVATE ${spring_app_include_dirs})
 spring_apply_common_target_settings(spring2)
-target_link_libraries(spring2 PRIVATE spring_core)
+target_link_libraries(spring2 PRIVATE spring_core spring_allocation_operators)
 spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)
 

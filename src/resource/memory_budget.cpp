@@ -88,7 +88,7 @@ auto try_reserve(const std::size_t bytes) noexcept -> bool {
 }
 
 // The aligned allocator relies on a manually managed in-band allocation header.
-// NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
+// NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 auto try_allocate(const std::size_t requested_bytes,
                   const std::size_t requested_alignment) noexcept -> void * {
   const std::size_t payload_bytes = std::max<std::size_t>(requested_bytes, 1);
@@ -145,7 +145,7 @@ void release_allocation(void *address) noexcept {
   memory_budget_state_instance().used_bytes.fetch_sub(
       allocation_bytes, std::memory_order_release);
 }
-// NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
+// NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic)
 
 auto saturating_multiply(const uint64_t value,
                          const uint64_t multiplier) noexcept -> uint64_t {
@@ -162,6 +162,7 @@ auto default_thread_stack_bytes() noexcept -> uint64_t {
 #ifdef _WIN32
   return kFallbackThreadStackBytes;
 #else
+  // NOLINTNEXTLINE(misc-include-cleaner): declared by <pthread.h>.
   pthread_attr_t attributes{};
   std::size_t stack_bytes = 0;
   if (pthread_attr_init(&attributes) == 0) {

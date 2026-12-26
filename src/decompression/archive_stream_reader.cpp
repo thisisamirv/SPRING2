@@ -84,6 +84,8 @@ public:
     set_digest_length_framed(digest_length_framed);
   }
 
+  [[nodiscard]] auto reports_progress() const -> bool override { return false; }
+
   void consume_step(std::string *id_buffer, int stream_index,
                     std::string *read_buffer, uint32_t count,
                     const std::string *quality_buffer) override {

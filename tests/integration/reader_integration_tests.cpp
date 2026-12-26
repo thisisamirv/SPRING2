@@ -1,6 +1,7 @@
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
 #include "common/params.h"
+#include "common/progress.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
@@ -182,6 +183,42 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
                   std::runtime_error);
   CHECK_THROWS_AS(SpringReader(archive_path, SpringReaderLane::Index, 1),
                   std::runtime_error);
+
+  fs::remove_all(test_dir);
+}
+
+// A global progress bar belongs to the workflow that created it and may be
+// destroyed while the reader's decode thread is still running.
+TEST_CASE("SpringReader leaves the global progress bar alone") {
+  const std::string test_dir = "reader_progress_test_tmp";
+  fs::create_directories(test_dir);
+
+  const std::string input_fastq = test_dir + "/input.fastq";
+  const std::string archive_path = test_dir + "/progress.sp";
+  create_dummy_fastq(input_fastq, 100);
+  run_spring(spring_exe() + " -c --R1 " + q(input_fastq) + " -o " +
+             q(archive_path) + " -t 1");
+
+  spring::Logger::set_level(spring::log_level::quiet);
+  std::ostringstream rendered;
+  int records_read = 0;
+  {
+    spring::ProgressBar bar(true);
+    bar.set_stage("Other work", {.start_pct = 0.0F, .end_pct = 1.0F});
+    spring::ProgressBar::SetGlobalInstance(&bar);
+    auto *const console = std::cout.rdbuf(rendered.rdbuf());
+    {
+      SpringReader reader(archive_path, 1);
+      ReadRecord record;
+      while (reader.next(record)) {
+        ++records_read;
+      }
+    }
+    std::cout.rdbuf(console);
+    spring::ProgressBar::SetGlobalInstance(nullptr);
+  }
+  CHECK(records_read == 100);
+  CHECK(rendered.str().empty());
 
   fs::remove_all(test_dir);
 }
