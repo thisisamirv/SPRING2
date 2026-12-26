@@ -676,6 +676,8 @@ TEST_CASE("Smoke update rejects conflicting modes and invalid options") {
   CHECK(run_spring_exit_code(
             {"--update", "-i", archive, "-o", output, "-t", "0"}) != 0);
   CHECK(run_spring_exit_code({"--preview", "--format", "-i", archive}) != 0);
+  CHECK(run_spring_exit_code({"--preview", "-f", "-i", archive}) != 0);
+  CHECK(run_spring_exit_code({"-d", "-u", "-i", archive}) != 0);
 }
 
 TEST_CASE("Smoke update changes notes and compression settings") {
@@ -684,8 +686,7 @@ TEST_CASE("Smoke update changes notes and compression settings") {
   const auto output = workspace.path("updated.sp");
   run_spring(
       {"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive, "-t", "1"});
-  run_spring(
-      {"--update", "-i", archive, "--note", "new note", "--audit", "-t", "1"});
+  run_spring({"-u", "-i", archive, "--note", "new note", "--audit", "-t", "1"});
   const auto preview = run_spring_capture({"--preview", "-i", archive});
   CHECK(preview.status == 0);
   CHECK(preview.output.find("new note") != std::string::npos);
@@ -816,8 +817,8 @@ TEST_CASE("Smoke format update preserves current format three and upgrades old "
 
   const auto upgraded = workspace.path("upgraded.sp");
   const auto old = asset_path("compat/1.4.0/dna_se_fastq.sp");
-  const auto upgrade = run_spring_capture(
-      {"--update", "--format", "-i", old, "-o", upgraded, "-t", "1"});
+  const auto upgrade =
+      run_spring_capture({"-u", "-f", "-i", old, "-o", upgraded, "-t", "1"});
   REQUIRE(upgrade.status == 0);
   CHECK(upgrade.output.find("already in the latest appropriate format") ==
         std::string::npos);
@@ -967,8 +968,8 @@ TEST_CASE("Smoke multi-thread round-trips like single-thread") {
       threads,
   });
 
-  run_spring({"-d", "-i", archive_t1, "-o", out_t1, "-u"});
-  run_spring({"-d", "-i", archive_mt, "-o", out_mt, "-u"});
+  run_spring({"-d", "-i", archive_t1, "-o", out_t1, "-uz"});
+  run_spring({"-d", "-i", archive_mt, "-o", out_mt, "-uz"});
   expect_files_identical(workspace.path("t1_out.R1"),
                          workspace.path("mt_out.R1"));
   expect_files_identical(workspace.path("t1_out.R2"),

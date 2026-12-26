@@ -67,12 +67,12 @@ for examples and restrictions.
 - `-d`, `--decompress`: decompression mode
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-a`, `--audit`: run a full in-memory archive integrity audit before writing outputs
-- `-u`, `--unzip`: force plain-text output even if the original input was gzipped or an explicit output name ends in `.gz`
+- `-uz`, `--unzip`: force plain-text output even if the original input was gzipped or an explicit output name ends in `.gz`
 
 ## Update Options
 
-- `--update`: update one archive; when `--output` is omitted or names the input, replace it in place after verification
-- `--format`: convert an archive using the current writer; required to recompress older archives
+- `-u`, `--update`: update one archive; when `--output` is omitted or names the input, replace it in place after verification
+- `-f`, `--format`: convert an archive using the current writer; required to recompress older archives
 - `-an`, `--accession-number`: sample preserved read IDs and add discovered SRR accessions
 - `-i`, `--input <arg>` and `-o`, `--output <arg>`: source and optional destination; a different destination must not exist
 - `-n`, `--note <arg>`: change the note without recompression; pass an empty string to clear it

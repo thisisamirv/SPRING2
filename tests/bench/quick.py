@@ -49,7 +49,7 @@ def main() -> int:
         log_path=LOG_DIR / f"{stem}.compress.log",
     )
     decompression = run_logged_process(
-        [str(binary), "-d", "-u", "-i", str(archive), "-o", str(restored)],
+        [str(binary), "-d", "--unzip", "-i", str(archive), "-o", str(restored)],
         log_path=LOG_DIR / f"{stem}.decompress.log",
     )
     matched = normalized_fastq_match([input_path], [restored])

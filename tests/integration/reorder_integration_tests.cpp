@@ -124,8 +124,8 @@ TEST_CASE(
 
   run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
              q(archive) + " -t 4 -r memory -q lossless --audit");
-  run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(out1) + " " +
-             q(out2) + " -t 4 --audit");
+  run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(out1) +
+             " " + q(out2) + " -t 4 --audit");
   check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
                     "complex gzip R1 round-trip");
   check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
@@ -352,7 +352,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
         std::string::npos;
     CHECK(used_disk_path == variant.expect_disk_path);
 
-    run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " +
+    run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " +
                q(output_r1) + " " + q(output_r2) + " -t " +
                std::to_string(variant.threads));
     check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),

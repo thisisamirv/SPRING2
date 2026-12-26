@@ -85,7 +85,7 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
       CHECK(name.find("cb_prefix.") == std::string::npos);
       CHECK(name.find("tail_sparse_") == std::string::npos);
     }
-    run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(output) +
+    run_spring(spring_exe() + " -d -uz -i " + q(archive) + " -o " + q(output) +
                " -t 1");
     check_bytes_equal(read_file_binary(output), read_file_binary(input),
                       "generic assay-like input round-trip");

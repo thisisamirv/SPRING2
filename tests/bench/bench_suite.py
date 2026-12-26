@@ -286,13 +286,13 @@ def run_benchmark(
         decompress_args = ["-d", "-i", str(compressed_paths[0]), "-o"]
         decompress_args.extend(str(path) for path in decompressed_paths)
     else:
-        # SPRING2 --unzip: PE single-prefix writes name.R1/.R2; without -u,
+        # SPRING2 --unzip: PE single-prefix writes name.R1/.R2; without it,
         # gzipped originals become name.R1.gz/.R2.gz and break path checks.
         # -v enables step timers (progress bars are quiet-mode only).
         decompress_args = [
             "-v",
             "-d",
-            "-u",
+            "--unzip",
             "-i",
             str(compressed_paths[0]),
             "-o",

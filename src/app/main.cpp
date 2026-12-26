@@ -430,15 +430,15 @@ auto build_options_description() -> std::string {
       << "  -a [ --audit ]                  run a full archive integrity "
          "audit\n"
       << "                                  before writing outputs\n"
-      << "  -u [ --unzip ]                  during decompression, force\n"
+      << "  -uz [ --unzip ]                 during decompression, force\n"
       << "                                  plain-text output (and strip .gz\n"
       << "                                  from generated default/prefix "
          "names)\n"
       << "---------------------------------------------------------------------"
          "-----------\n"
       << "* Update Options:\n"
-      << "  --update                        update an archive\n"
-      << "  --format                        convert to the current archive "
+      << "  -u [ --update ]                 update an archive\n"
+      << "  -f [ --format ]                 convert to the current archive "
          "format\n"
       << "  -an [ --accession-number ]      add SRA accessions found in "
          "sampled "
@@ -573,11 +573,11 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
     options.decompress_flag = true;
     return true;
   }
-  if (arg == "--update") {
+  if (matches_option(arg, "-u", "--update")) {
     options.upgrade_flag = true;
     return true;
   }
-  if (arg == "--format") {
+  if (matches_option(arg, "-f", "--format")) {
     options.format_flag = true;
     return true;
   }
@@ -589,7 +589,7 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
     options.audit_flag = true;
     return true;
   }
-  if (matches_option(arg, "-u", "--unzip")) {
+  if (matches_option(arg, "-uz", "--unzip")) {
     options.unzip_flag = true;
     return true;
   }
@@ -938,7 +938,7 @@ void validate_mode_specific_flags(const command_line_options &options) {
       reject_flag("--assay", "update");
     }
     if (options.unzip_flag) {
-      reject_flag("--unzip/-u", "update");
+      reject_flag("--unzip/-uz", "update");
     }
     if (options.json_flag) {
       reject_flag("--json", "update");
@@ -947,7 +947,7 @@ void validate_mode_specific_flags(const command_line_options &options) {
   }
   if (options.compress_flag) {
     if (options.unzip_flag) {
-      reject_flag("--unzip/-u", "compress");
+      reject_flag("--unzip/-uz", "compress");
     }
     if (options.json_flag) {
       reject_flag("--json", "compress");
@@ -987,7 +987,7 @@ void validate_mode_specific_flags(const command_line_options &options) {
   // Preview mode (with or without --audit) is read-only.
   const char *const inspection_mode = "preview";
   if (options.unzip_flag) {
-    reject_flag("--unzip/-u", inspection_mode);
+    reject_flag("--unzip/-uz", inspection_mode);
   }
   if (options.pairing_only_flag || options.no_quality_flag ||
       options.no_ids_flag) {

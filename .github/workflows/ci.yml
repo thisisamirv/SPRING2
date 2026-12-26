@@ -972,7 +972,7 @@ jobs:
 
           echo "--- gzipped FASTQ input round-trip ---"
           run spring2 -c --R1 "$DATA/fixture_5.fastq.gz" -o "$TMP/gz.sp"
-          run spring2 -d -i "$TMP/gz.sp" -o "$TMP/gz_out.fastq" -u
+          run spring2 -d -i "$TMP/gz.sp" -o "$TMP/gz_out.fastq" -uz
           diff "$DATA/fixture_4.fastq" "$TMP/gz_out.fastq"
 
           echo "--- archive preview ---"

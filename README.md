@@ -144,13 +144,13 @@ Allowed options:
   -i [ --input ] arg              input archive file (.sp)
   -a [ --audit ]                  run a full archive integrity audit
                                   before writing outputs
-  -u [ --unzip ]                  during decompression, force
+  -uz [ --unzip ]                 during decompression, force
                                   plain-text output (and strip .gz
                                   from generated default/prefix names)
 --------------------------------------------------------------------------------
 * Update Options:
-  --update                        update an archive
-  --format                        convert to the current archive format
+  -u [ --update ]                 update an archive
+  -f [ --format ]                 convert to the current archive format
   -i [ --input ] arg              source archive
   -o [ --output ] arg             output archive (default: input)
   -n, -l, -s, -q, -r, -w          compression options

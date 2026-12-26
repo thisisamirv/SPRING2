@@ -285,7 +285,7 @@ def _decompression_scenario(
     command = [
         str(binary),
         "-d",
-        "-u",
+        "--unzip",
         "-i",
         str(archive),
         "-o",

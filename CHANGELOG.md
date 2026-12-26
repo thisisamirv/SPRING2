@@ -20,7 +20,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 ### Added
 
 - Add stdin and stdout pipeline support for compression and single-end decompression, with disk-staged streams and diagnostics on stderr.
-- Add `--update` to edit notes, recompress current archives, and convert supported older archives with `--format`. Optional audits verify source and output; grouped recompression requires lane alignment.
+- Add `--update` (`-u`) to edit notes, recompress current archives, and convert supported older archives with `--format` (`-f`). Optional audits verify source and output; grouped recompression requires lane alignment.
 - Detect SRR accessions in input read headers during compression, store them in archive metadata, and display them in preview when present. Use `--update --accession-number` (or `-an`) to add accessions from up to 1,000 sampled records or pairs per archive member when read IDs were preserved.
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
@@ -33,6 +33,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- Change the `--unzip` short option from `-u` to `-uz`; `-u` now selects update mode.
 - Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Enforce `--memory` as a compression budget for tracked heap allocations and estimated thread stacks; `0` uses detected available memory as headroom. It is not a hard limit on total process memory or temporary disk usage.
 - Choose memory or disk independently for each compression stage. Automatic routing can retry once with disk-backed stages if a tracked allocation fails; explicit routes remain unchanged.

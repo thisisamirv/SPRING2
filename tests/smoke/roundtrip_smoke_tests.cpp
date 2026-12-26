@@ -323,7 +323,7 @@ TEST_CASE("Smoke paired fastq gzipped input round-trip") {
       "-o",
       archive,
   });
-  run_spring({"-d", "-i", archive, "-o", output_prefix, "-u"});
+  run_spring({"-d", "-i", archive, "-o", output_prefix, "-uz"});
   expect_text_match({
       .actual = workspace.path("tmp.R1"),
       .expected = asset_path("fixture_4.fastq"),
@@ -348,7 +348,7 @@ TEST_CASE("Smoke paired fasta gzipped input round-trip") {
       "-o",
       archive,
   });
-  run_spring({"-d", "-i", archive, "-o", output_prefix, "-u"});
+  run_spring({"-d", "-i", archive, "-o", output_prefix, "-uz"});
   expect_text_match({
       .actual = workspace.path("tmp.R1"),
       .expected = asset_path("fixture_2.fasta"),
@@ -371,7 +371,7 @@ TEST_CASE("Smoke single gzipped fastq round-trip") {
       "-o",
       archive,
   });
-  run_spring({"-d", "-i", archive, "-o", output, "-u"});
+  run_spring({"-d", "-i", archive, "-o", output, "-uz"});
   expect_text_match(
       {.actual = output, .expected = asset_path("fixture_4.fastq")});
 }
