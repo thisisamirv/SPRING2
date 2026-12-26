@@ -20,7 +20,7 @@ ctest --preset tests
 ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$'
 ```
 
-The `dev` and `tests` presets use separate Ninja build directories. Tests use doctest and are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. The historical archive group is `integration_compat`.
+The `dev` and `tests` presets use separate Ninja build directories. Tests use doctest and are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives.
 
 For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available.
 

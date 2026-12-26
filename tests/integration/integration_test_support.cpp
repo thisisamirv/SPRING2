@@ -1,22 +1,29 @@
 #include "integration_test_support.h"
+#include "archive/fs_utils.h"
 #include "archive/tar_utils.h"
 #include "common/bounded_access.h"
 #include "common/io_utils.h"
+#include "common/params.h"
 #include "common/stream_modes.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iostream>
 #include <iterator>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 #include <zlib.h>
 
@@ -74,6 +81,85 @@ auto lcg_base(uint32_t state) -> char {
 }
 
 } // namespace
+
+auto data_root() -> std::string {
+#ifdef INTEGRATION_TEST_ASSET_DIR
+  return fs::path(INTEGRATION_TEST_ASSET_DIR).generic_string();
+#else
+  return (fs::path("..") / ".." / "data").generic_string();
+#endif
+}
+
+auto asset_path(const std::string &relative) -> std::string {
+  return (fs::path(data_root()) / relative).generic_string();
+}
+
+auto sample_asset_path(const std::string &name) -> std::string {
+#ifdef INTEGRATION_TEST_ASSET_DIR
+  return (fs::path(INTEGRATION_TEST_ASSET_DIR) / name).generic_string();
+#else
+  return (fs::path("..") / ".." / "data" / "samples" / name).generic_string();
+#endif
+}
+
+ScopedDirectoryCleanup::ScopedDirectoryCleanup(fs::path cleanup_path)
+    : path(std::move(cleanup_path)) {}
+
+ScopedDirectoryCleanup::~ScopedDirectoryCleanup() noexcept {
+  std::error_code error;
+  try {
+    fs::remove_all(path, error);
+  } catch (const std::bad_alloc &) {
+    static_cast<void>(
+        std::fputs("Failed to clean up integration test directory.\n", stderr));
+    return;
+  }
+  if (error) {
+    static_cast<void>(
+        std::fputs("Failed to clean up integration test directory.\n", stderr));
+  }
+}
+
+ScopedCoutCapture::ScopedCoutCapture(std::ostream &output)
+    : previous_(std::cout.rdbuf(output.rdbuf())) {}
+
+ScopedCoutCapture::~ScopedCoutCapture() noexcept {
+  try {
+    std::cout.rdbuf(previous_);
+  } catch (...) {
+    std::terminate();
+  }
+}
+
+void corrupt_sequence_digest(
+    std::unordered_map<std::string, std::string> &members) {
+  REQUIRE(members.contains("cp.bin"));
+  spring::compression_params cp{};
+  std::istringstream cp_input(members.at("cp.bin"), std::ios::binary);
+  spring::read_compression_params(cp_input, cp);
+  REQUIRE(cp.read_info.digests_present);
+  cp.read_info.sequence_crc[0] ^= 1U;
+  std::ostringstream cp_output(std::ios::binary);
+  spring::write_compression_params(cp_output, cp);
+  members.at("cp.bin") = cp_output.str();
+  members.erase("integrity.meta");
+}
+
+auto memory_tar_sources(
+    const std::unordered_map<std::string, std::string> &members)
+    -> std::vector<spring::tar_archive_source> {
+  std::vector<spring::tar_archive_source> sources;
+  sources.reserve(members.size());
+  for (const auto &[name, contents] : members) {
+    sources.push_back({
+        .archive_path = name,
+        .disk_path = {},
+        .contents = contents,
+        .from_memory = true,
+    });
+  }
+  return sources;
+}
 
 auto read_file_binary(const std::string &path) -> std::string {
   std::ifstream input(path, std::ios::binary);

@@ -4,12 +4,56 @@
 #include "../support/doctest.h"
 #include <filesystem>
 #include <fstream>
+#include <iosfwd>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+namespace spring {
+struct tar_archive_source;
+}
 
 namespace integration_test_support {
 
 inline constexpr int default_read_length = 80;
+inline constexpr int kIntegrityRecords = 100;
+
+auto data_root() -> std::string;
+auto asset_path(const std::string &relative) -> std::string;
+auto sample_asset_path(const std::string &name) -> std::string;
+
+struct ScopedDirectoryCleanup {
+  explicit ScopedDirectoryCleanup(std::filesystem::path cleanup_path);
+  ~ScopedDirectoryCleanup() noexcept;
+
+  ScopedDirectoryCleanup(const ScopedDirectoryCleanup &) = delete;
+  auto operator=(const ScopedDirectoryCleanup &)
+      -> ScopedDirectoryCleanup & = delete;
+  ScopedDirectoryCleanup(ScopedDirectoryCleanup &&) = delete;
+  auto operator=(ScopedDirectoryCleanup &&)
+      -> ScopedDirectoryCleanup & = delete;
+
+  std::filesystem::path path;
+};
+
+class ScopedCoutCapture {
+public:
+  explicit ScopedCoutCapture(std::ostream &output);
+  ~ScopedCoutCapture() noexcept;
+  ScopedCoutCapture(const ScopedCoutCapture &) = delete;
+  auto operator=(const ScopedCoutCapture &) -> ScopedCoutCapture & = delete;
+  ScopedCoutCapture(ScopedCoutCapture &&) = delete;
+  auto operator=(ScopedCoutCapture &&) -> ScopedCoutCapture & = delete;
+
+private:
+  std::streambuf *previous_;
+};
+
+void corrupt_sequence_digest(
+    std::unordered_map<std::string, std::string> &members);
+auto memory_tar_sources(
+    const std::unordered_map<std::string, std::string> &members)
+    -> std::vector<spring::tar_archive_source>;
 
 auto read_file_binary(const std::string &path) -> std::string;
 auto read_gzip_file_binary(const std::string &path) -> std::string;

@@ -1,0 +1,413 @@
+#include "app/command_api.h"
+#include "app/command_internal.h"
+#include "common/progress.h"
+#include "compression_storage_types.h"
+#include "integration_test_support.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iostream>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using integration_test_support::check_bytes_equal;
+using integration_test_support::create_custom_fastq;
+using integration_test_support::create_gzip_copy;
+using integration_test_support::create_late_long_fastq;
+using integration_test_support::q;
+using integration_test_support::read_file_binary;
+using integration_test_support::run_spring;
+using integration_test_support::sample_asset_path;
+using integration_test_support::ScopedCoutCapture;
+using integration_test_support::ScopedEnvVar;
+using integration_test_support::spring_exe;
+using integration_test_support::system_status;
+using integration_test_support::write_fastq_record;
+using spring::log_level;
+
+namespace {
+
+enum class ChunkOrderFixture : uint8_t { Random, Aligned, UnevenN };
+
+constexpr uint32_t kChunkOrderSeed = 9382U;
+constexpr uint32_t kAlignedTemplateSeed = 751U;
+constexpr int kChunkOrderReadLength = 150;
+constexpr int kChunkOrderRecords = 200;
+constexpr std::size_t kAlignedTagBases = 8;
+constexpr std::size_t kUnevenNIndex = 37;
+constexpr int kQualityBias = 53;
+
+auto random_base(std::mt19937 &generator,
+                 std::uniform_int_distribution<int> &base_distribution,
+                 const std::array<char, 4> &bases) -> char {
+  return bases.at(static_cast<std::size_t>(base_distribution(generator)));
+}
+
+void create_chunk_order_fastq(const std::string &path, const int mate,
+                              const ChunkOrderFixture fixture,
+                              const int num_records = kChunkOrderRecords,
+                              const bool complex_ids = false) {
+  static constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
+  std::mt19937 rng(kChunkOrderSeed + static_cast<uint32_t>(mate));
+  // Both mates must share one deterministic aligned template.
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
+  std::mt19937 template_rng(kAlignedTemplateSeed);
+  std::uniform_int_distribution<int> base_distribution(0, 3);
+
+  std::string aligned_template(kChunkOrderReadLength, 'A');
+  for (char &base : aligned_template) {
+    base = random_base(template_rng, base_distribution, kBases);
+  }
+
+  std::ofstream output(path, std::ios::binary);
+  for (int record = 0; record < num_records; ++record) {
+    std::string sequence(kChunkOrderReadLength, 'A');
+    for (char &base : sequence) {
+      base = random_base(rng, base_distribution, kBases);
+    }
+
+    if (fixture == ChunkOrderFixture::Aligned) {
+      sequence = aligned_template;
+      const auto tag =
+          static_cast<uint32_t>(record + ((mate - 1) * num_records));
+      for (std::size_t base_index = 0; base_index < kAlignedTagBases;
+           ++base_index) {
+        const auto base_selector =
+            static_cast<std::size_t>((tag >> (2U * base_index)) & 3U);
+        sequence.at(base_index) = kBases.at(base_selector);
+      }
+    }
+    if (fixture == ChunkOrderFixture::UnevenN &&
+        record % (mate == 1 ? 13 : 7) == 0) {
+      sequence.at(kUnevenNIndex) = 'N';
+    }
+
+    std::string quality(kChunkOrderReadLength, '!');
+    for (int base_index = 0; base_index < kChunkOrderReadLength; ++base_index) {
+      const int quality_offset =
+          (((record * 3) + base_index + (mate * 5)) % 21);
+      quality.at(static_cast<std::size_t>(base_index)) =
+          static_cast<char>(kQualityBias + quality_offset);
+    }
+    const std::string id =
+        complex_ids
+            ? "@A00123:42:HGLX:1:1101:1234:" + std::to_string(record + 1) +
+                  " " + std::to_string(mate) + ":N:0:ACGT+TGCA"
+            : "@pair" + std::to_string(record + 1) + "/" + std::to_string(mate);
+    write_fastq_record(output, id, sequence, quality, false, false);
+  }
+}
+
+TEST_CASE(
+    "Paired gzip reads with varied qualities and complex IDs round-trip") {
+  const std::string test_dir = "paired_complex_gzip_test_tmp";
+  const std::string r1 = test_dir + "/input_R1.fastq";
+  const std::string r2 = test_dir + "/input_R2.fastq";
+  const std::string gz1 = r1 + ".gz";
+  const std::string gz2 = r2 + ".gz";
+  const std::string archive = test_dir + "/archive.sp";
+  const std::string out1 = test_dir + "/output_R1.fastq";
+  const std::string out2 = test_dir + "/output_R2.fastq";
+
+  fs::create_directories(test_dir);
+  constexpr int kRecords = 512;
+  create_chunk_order_fastq(r1, 1, ChunkOrderFixture::Aligned, kRecords, true);
+  create_chunk_order_fastq(r2, 2, ChunkOrderFixture::Aligned, kRecords, true);
+  create_gzip_copy({.input_path = r1, .output_path = gz1, .level = 1});
+  create_gzip_copy({.input_path = r2, .output_path = gz2, .level = 9});
+
+  run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
+             q(archive) + " -t 4 -r memory -q lossless --audit");
+  run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " + q(out1) + " " +
+             q(out2) + " -t 4 --audit");
+  check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
+                    "complex gzip R1 round-trip");
+  check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
+                    "complex gzip R2 round-trip");
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Reorder stage info logs appear in verbose compression") {
+  const std::string test_dir = "reorder_log_test_tmp";
+  const std::string input = sample_asset_path("fixture_4.fastq");
+  const std::string archive = test_dir + "/out.sp";
+  const std::string log = test_dir + "/out.log";
+
+  REQUIRE(fs::exists(input));
+  fs::create_directories(test_dir);
+
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
+
+  const std::string log_contents = read_file_binary(log);
+  // "Reordering reads" fires before the parallel region; "Reorder pass time:"
+  // fires after it.  Both must appear to prove the log path is active.
+  CHECK(log_contents.find("Reordering reads") != std::string::npos);
+  CHECK(log_contents.find("Reorder pass time:") != std::string::npos);
+  CHECK(log_contents.find("Reorder dictionary stage time:") !=
+        std::string::npos);
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Maxshift cap log fires for reads longer than 100 bp") {
+  const std::string test_dir = "maxshift_cap_log_test_tmp";
+  const std::string input = test_dir + "/long_reads.fastq";
+  const std::string archive = test_dir + "/out.sp";
+  const std::string log = test_dir + "/out.log";
+
+  fs::create_directories(test_dir);
+  // 120 bp + --level < 6 selects coarse search: maxshift=min(60,50)=50,
+  // shift_step=2. Default level 6 keeps Illumina-scale reads in dense mode.
+  constexpr int kMaxshiftRecords = 200;
+  constexpr int kMaxshiftReadLength = 120;
+  create_custom_fastq(input, kMaxshiftRecords, false, false,
+                      kMaxshiftReadLength);
+
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -l 5 -m 1024 -v info > " +
+                          q(log) + " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
+
+  const std::string log_contents = read_file_binary(log);
+  CHECK(
+      log_contents.find("Reorder shift search: coarse (step=2, maxshift=50") !=
+      std::string::npos);
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE(
+    "Disk-path staging log appears when preprocessing members are staged") {
+  const std::string test_dir = "staging_log_test_tmp";
+  const std::string input = sample_asset_path("fixture_4.fastq");
+  const std::string archive = test_dir + "/out.sp";
+  const std::string log = test_dir + "/out.log";
+
+  REQUIRE(fs::exists(input));
+  fs::create_directories(test_dir);
+
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 1 -r disk -v info > " +
+                          q(log) + " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
+
+  const std::string log_contents = read_file_binary(log);
+  CHECK(log_contents.find("preprocess archive members to work directory") !=
+        std::string::npos);
+  CHECK(log_contents.find("Staging done.") != std::string::npos);
+  CHECK_FALSE(fs::exists(archive + ".work-tmp"));
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
+  const std::string test_dir = "chunked_reorder_log_test_tmp";
+  const std::string input = test_dir + "/reads.fastq";
+  const std::string archive = test_dir + "/out.sp";
+  const std::string log = test_dir + "/out.log";
+  const std::string restored = test_dir + "/decomp/out.fastq";
+
+  fs::create_directories(test_dir);
+  // 200 reads, 75 bp — comfortably above the forced chunk size of 10.
+  constexpr int kChunkedReorderRecords = 200;
+  constexpr int kChunkedReorderReadLength = 75;
+  create_custom_fastq(input, kChunkedReorderRecords, false, false,
+                      kChunkedReorderReadLength);
+
+  // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
+  const integration_test_support::ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
+
+  const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
+                          q(archive) + " -t 1 -m 1024 -v info > " + q(log) +
+                          " 2>&1";
+  REQUIRE(system_status(cmd) == 0);
+
+  const std::string log_contents = read_file_binary(log);
+  CHECK(log_contents.find("splitting") != std::string::npos);
+  CHECK(log_contents.find("chunks of up to 10 reads") != std::string::npos);
+  CHECK(log_contents.find("Reorder chunk 1") != std::string::npos);
+
+  // Verify the archive decompresses correctly even after chunked reorder.
+  fs::create_directories(test_dir + "/decomp");
+  const std::string decomp_cmd = spring_exe() + " -d -i " + q(archive) +
+                                 " -o " + q(restored) + " > " + q(log) +
+                                 " 2>&1";
+  REQUIRE(system_status(decomp_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "chunked reorder round-trip");
+
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
+  const std::string test_dir = "chunked_short_dictionary_test_tmp";
+  const std::string input = test_dir + "/reads.fastq";
+  const std::string archive = test_dir + "/out.sp";
+  const std::string restored = test_dir + "/restored.fastq";
+  const std::string log = test_dir + "/out.log";
+  fs::create_directories(test_dir);
+  constexpr int kShortRecords = 100;
+  constexpr int kShortLength = 20;
+  constexpr int kLongLength = 100;
+  create_late_long_fastq({
+      .path = input,
+      .short_records = kShortRecords,
+      .total_records = kShortRecords + 1,
+      .short_len = kShortLength,
+      .long_len = kLongLength,
+  });
+  const integration_test_support::ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
+  const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input) +
+                                   " -o " + q(archive) + " -t 1 -v info > " +
+                                   q(log) + " 2>&1";
+  REQUIRE(system_status(compress_cmd) == 0);
+  const std::string log_contents = read_file_binary(log);
+  CHECK(log_contents.find("chunks of up to 100 reads") != std::string::npos);
+  CHECK(log_contents.find("Reorder chunk 1") != std::string::npos);
+  const std::string decompress_cmd = spring_exe() + " -d -i " + q(archive) +
+                                     " -o " + q(restored) + " -t 1 > " +
+                                     q(log) + " 2>&1";
+  REQUIRE(system_status(decompress_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "mixed-length chunk round-trip");
+  fs::remove_all(test_dir);
+}
+
+TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
+  struct Variant {
+    const char *name;
+    ChunkOrderFixture fixture;
+    const char *memory;
+    int threads;
+    bool expect_disk_path;
+  };
+
+  const std::vector<Variant> variants = {
+      {
+          .name = "singleton_memory",
+          .fixture = ChunkOrderFixture::Random,
+          .memory = "1024",
+          .threads = 1,
+          .expect_disk_path = false,
+      },
+      {
+          .name = "aligned_disk",
+          .fixture = ChunkOrderFixture::Aligned,
+          .memory = "4",
+          .threads = 4,
+          .expect_disk_path = true,
+      },
+      {
+          .name = "uneven_n_memory",
+          .fixture = ChunkOrderFixture::UnevenN,
+          .memory = "1024",
+          .threads = 1,
+          .expect_disk_path = false,
+      },
+  };
+
+  for (const Variant &variant : variants) {
+    CAPTURE(variant.name);
+    const std::string test_dir =
+        std::string("paired_chunk_order_") + variant.name + "_tmp";
+    const std::string input_r1 = test_dir + "/input_R1.fastq";
+    const std::string input_r2 = test_dir + "/input_R2.fastq";
+    const std::string archive = test_dir + "/archive.sp";
+    const std::string output_r1 = test_dir + "/output_R1.fastq";
+    const std::string output_r2 = test_dir + "/output_R2.fastq";
+    const std::string log = test_dir + "/compress.log";
+
+    fs::remove_all(test_dir);
+    fs::create_directories(test_dir);
+    create_chunk_order_fastq(input_r1, 1, variant.fixture);
+    create_chunk_order_fastq(input_r2, 2, variant.fixture);
+
+    const integration_test_support::ScopedEnvVar chunk_size(
+        {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
+
+    const std::string compress_cmd =
+        spring_exe() + " -c --R1 " + q(input_r1) + " --R2 " + q(input_r2) +
+        " -o " + q(archive) + " -t " + std::to_string(variant.threads) +
+        " -m " + variant.memory + (variant.expect_disk_path ? " -r disk" : "") +
+        " -q lossless --audit -v info > " + q(log) + " 2>&1";
+    const int compress_status = system_status(compress_cmd);
+
+    REQUIRE(compress_status == 0);
+    const std::string log_contents = read_file_binary(log);
+    CHECK(log_contents.find("Reorder chunk 2") != std::string::npos);
+    CHECK(log_contents.find("Audit verified digests:") != std::string::npos);
+    const bool used_disk_path =
+        log_contents.find("Disk-backed compression path selected") !=
+        std::string::npos;
+    CHECK(used_disk_path == variant.expect_disk_path);
+
+    run_spring(spring_exe() + " -d -u -i " + q(archive) + " -o " +
+               q(output_r1) + " " + q(output_r2) + " -t " +
+               std::to_string(variant.threads));
+    check_bytes_equal(read_file_binary(output_r1), read_file_binary(input_r1),
+                      "paired multi-chunk R1 round-trip");
+    check_bytes_equal(read_file_binary(output_r2), read_file_binary(input_r2),
+                      "paired multi-chunk R2 round-trip");
+
+    fs::remove_all(test_dir);
+  }
+}
+
+TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
+  const std::string test_dir = "chunked_reorder_spill_test_tmp";
+  const std::string input = test_dir + "/reads.fastq";
+  const std::string archive = test_dir + "/out.sp";
+  const std::string restored = test_dir + "/decomp/out.fastq";
+
+  fs::create_directories(test_dir);
+  // 300 reads, 75 bp (all distinct so most will be singletons).
+  constexpr int kSpillRecords = 300;
+  constexpr int kSpillReadLength = 75;
+  create_custom_fastq(input, kSpillRecords, false, false, kSpillReadLength);
+
+  // Keep preprocessing in memory while forcing reordering to disk; this
+  // exercises spilling the in-memory read streams at the reorder boundary.
+  const integration_test_support::ScopedEnvVar chunk_size(
+      {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
+
+  spring::CompressOptions options;
+  options.input_paths = {input};
+  options.output_paths = {archive};
+  options.num_threads = 1;
+  options.verbosity = spring::log_level::info;
+  auto plan = spring::build_compression_storage_plan(
+      options.input_paths, 1024.0, spring::CompressionStorageRoute::memory);
+  plan.stages.reordering = spring::compression_storage_path::disk_path;
+  std::ostringstream captured_output;
+  {
+    const ScopedCoutCapture capture(captured_output);
+    spring::compress_standard_with_storage_plan(options, plan);
+  }
+  const std::string log_contents = captured_output.str();
+  CHECK(log_contents.find("Spilled read stream 0") != std::string::npos);
+  CHECK(log_contents.find("freed from RAM") != std::string::npos);
+  CHECK(log_contents.find("pre-spilled to") != std::string::npos);
+
+  // Verify round-trip correctness after chunked spill reorder.
+  fs::create_directories(test_dir + "/decomp");
+  const std::string decomp_cmd =
+      spring_exe() + " -d -i " + q(archive) + " -o " + q(restored);
+  REQUIRE(system_status(decomp_cmd) == 0);
+  check_bytes_equal(read_file_binary(restored), read_file_binary(input),
+                    "chunked spill reorder round-trip");
+
+  fs::remove_all(test_dir);
+}
+
+} // namespace

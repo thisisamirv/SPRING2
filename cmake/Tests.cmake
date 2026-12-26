@@ -110,8 +110,17 @@ set_tests_properties(unit_concurrency PROPERTIES TIMEOUT 300)
 set(integration_test_sources
     tests/integration/integration_tests.cpp
     tests/integration/integration_test_support.cpp
+    tests/integration/alignment_integration_tests.cpp
     tests/integration/archive_integration_tests.cpp
-    tests/integration/workflow_integration_tests.cpp
+    tests/integration/compat_integration_tests.cpp
+    tests/integration/grouped_integration_tests.cpp
+    tests/integration/inspection_integration_tests.cpp
+    tests/integration/metadata_integration_tests.cpp
+    tests/integration/reader_integration_tests.cpp
+    tests/integration/recovery_integration_tests.cpp
+    tests/integration/reorder_integration_tests.cpp
+    tests/integration/storage_integration_tests.cpp
+    tests/integration/upgrade_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
 target_sources(
@@ -144,42 +153,22 @@ list(
     REMOVE_ITEM integration_test_group_sources
     tests/integration/integration_tests.cpp
     tests/integration/integration_test_support.cpp
-    tests/integration/archive_integration_tests.cpp
 )
 spring_add_doctest_source_groups(
     integration-tests
     integration
     "${integration_test_group_sources}"
     integration_tests
-    180
+    600
 )
-add_test(
-    NAME integration_archive
-    COMMAND
-        integration-tests "--source-file=*archive_integration_tests.cpp"
-        "--test-case-exclude=Compat manifest fixtures decompress under current SPRING2"
-)
-add_test(
-    NAME integration_compat
-    COMMAND
-        integration-tests "--source-file=*archive_integration_tests.cpp"
-        "--test-case=Compat manifest fixtures decompress under current SPRING2"
-)
+set_tests_properties(integration_compat PROPERTIES TIMEOUT 1200)
 set_tests_properties(
-    integration_archive
-    PROPERTIES
-        TIMEOUT 600
-        RESOURCE_LOCK integration_workdir
-        WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
+    integration_metadata
+    integration_reader
+    integration_reorder
+    integration_storage
+    PROPERTIES TIMEOUT 300
 )
-set_tests_properties(
-    integration_compat
-    PROPERTIES
-        TIMEOUT 1200
-        RESOURCE_LOCK integration_workdir
-        WORKING_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}"
-)
-set_tests_properties(integration_workflow PROPERTIES TIMEOUT 300)
 
 set(smoke_test_sources
     tests/smoke/smoke_tests.cpp
