@@ -11,6 +11,8 @@
 
 namespace spring {
 
+inline constexpr std::uint32_t kAtacAdapterMinMatch = 12;
+
 [[nodiscard]] auto
 grouped_archive_allows_atac_adapter_stripping(const std::string &archive_note)
     -> bool;
@@ -20,7 +22,7 @@ grouped_archive_allows_atac_adapter_stripping(const std::string &archive_note)
     -> AssayScoreBreakdown;
 
 // True when the read ends with a Tn5/Nextera mosaic-end overlap of at least
-// ATAC_ADAPTER_MIN_MATCH bases (same rule as terminal adapter stripping).
+// kAtacAdapterMinMatch bases (same rule as terminal adapter stripping).
 [[nodiscard]] auto has_atac_adapter(const std::string &seq) -> bool;
 
 // Full mosaic-end matches require separate terminal-adapter classification.

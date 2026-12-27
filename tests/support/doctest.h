@@ -20,7 +20,7 @@
 // implementation idioms.
 // NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename)
 
-#ifdef __clang__
+#if defined(__clang__) && __INCLUDE_LEVEL__ > 0
 #pragma clang system_header
 #endif
 #ifndef DOCTEST_PARTS_PUBLIC_VERSION

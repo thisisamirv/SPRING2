@@ -102,7 +102,7 @@ void encode_sparse(DenseTailSource &source, uint32_t read_count,
     offset += sizeof(info);
     const uint32_t length = static_cast<uint32_t>(info) >> 1U;
     if (length != 0) {
-      if (length <= POLY_AT_TAIL_MIN_LEN || length > MAX_READ_LEN) {
+      if (length <= kPolyAtTailMinLen || length > MAX_READ_LEN) {
         throw std::runtime_error("Invalid dense RNA tail stream");
       }
       const uint32_t index =
@@ -193,7 +193,7 @@ auto encode_inferred(DenseTailSource &source, uint32_t read_count,
     const uint32_t length = info >> 1U;
     if ((length == 0 && info != 0) ||
         (length != 0 &&
-         (length <= POLY_AT_TAIL_MIN_LEN || length >= original_length))) {
+         (length <= kPolyAtTailMinLen || length >= original_length))) {
       throw std::runtime_error("Invalid dense RNA tail stream");
     }
     const uint32_t index =
@@ -278,7 +278,7 @@ SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
     const uint32_t info = read_integer(bytes, offset, 2);
     const uint32_t count = read_integer(bytes, offset, 4);
     const uint32_t length = info >> 1U;
-    if (info <= previous_info || length <= POLY_AT_TAIL_MIN_LEN ||
+    if (info <= previous_info || length <= kPolyAtTailMinLen ||
         length > MAX_READ_LEN || count == 0 ||
         count > read_count - records_.size()) {
       throw std::runtime_error("Corrupt sparse RNA tail group");
@@ -354,7 +354,7 @@ void SparseRnaTailReader::add_quality_lengths(
     const uint32_t expected = original_length_ - prefix_length_;
     for (auto &length : lengths) {
       if (length == 0 || length > expected ||
-          (length != expected && expected - length <= POLY_AT_TAIL_MIN_LEN)) {
+          (length != expected && expected - length <= kPolyAtTailMinLen)) {
         throw std::runtime_error("Corrupt inferred RNA quality length");
       }
       length = expected;
@@ -387,7 +387,7 @@ void SparseRnaTailReader::restore(std::string &read, std::string *quality) {
     }
     const auto tail_length = original_length_ - read.size();
     if ((tail_length == 0 && is_t) ||
-        (tail_length != 0 && tail_length <= POLY_AT_TAIL_MIN_LEN)) {
+        (tail_length != 0 && tail_length <= kPolyAtTailMinLen)) {
       throw std::runtime_error("Corrupt inferred RNA tail length");
     }
     if (tail_length != 0) {

@@ -4,8 +4,6 @@
 #include "decompression/workflow/grouped_lane_recovery.h"
 #include "integration_test_support.h"
 #include <array>
-#include <cctype>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ios>

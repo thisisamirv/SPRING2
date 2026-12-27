@@ -10,7 +10,6 @@
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>

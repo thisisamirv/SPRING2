@@ -3,7 +3,7 @@
 #ifndef SPRING_ENVIRONMENT_H_
 #define SPRING_ENVIRONMENT_H_
 
-#include <cstdlib>
+#include <cstdlib> // IWYU pragma: keep
 #include <optional>
 #include <string>
 #include <string_view>

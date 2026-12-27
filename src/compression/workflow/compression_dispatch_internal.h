@@ -17,9 +17,9 @@ using reorder_template_main_fn = reorder_encoder_artifact (*)(
 using encoder_template_main_fn = reordered_stream_artifact (*)(
     const reorder_encoder_artifact &, compression_params &);
 
-constexpr size_t kBitsetStep = 64;
-constexpr size_t kMaxReorderBitsetSize = 1024;
-constexpr size_t kMaxEncoderBitsetSize = 1536;
+inline constexpr size_t kBitsetStep = 64;
+inline constexpr size_t kMaxReorderBitsetSize = 1024;
+inline constexpr size_t kMaxEncoderBitsetSize = 1536;
 
 extern const std::array<reorder_template_main_fn, 16> reorder_dispatchers;
 extern const std::array<encoder_template_main_fn, 24> encoder_dispatchers;

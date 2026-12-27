@@ -5,9 +5,9 @@
 #include <algorithm>
 #include <array>
 
-#include <cctype>
+#include <cctype> // IWYU pragma: keep
 #include <charconv>
-#include <cmath>
+#include <cmath> // IWYU pragma: keep
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>

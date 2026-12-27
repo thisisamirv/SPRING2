@@ -1794,7 +1794,6 @@ auto make_sc_rna_cp(const std::string &confidence, bool cb_len_was_explicit,
   cp.encoding.long_flag = false;
   cp.encoding.cb_len = 16;
   cp.encoding.cb_len_was_explicit = cb_len_was_explicit;
-  cp.encoding.cb_prefix_source_external = false;
   cp.read_info.assay = "sc-rna";
   cp.read_info.assay_confidence = confidence;
   return cp;
@@ -1830,9 +1829,9 @@ TEST_CASE("RNA transforms allow either read order and low confidence") {
   CHECK(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 
-TEST_CASE("External CB source disables R1 CB strip") {
+TEST_CASE("Zero CB length disables R1 CB strip") {
   compression_params cp = make_sc_rna_cp("N/A", /*cb_len_was_explicit=*/true);
-  cp.encoding.cb_prefix_source_external = true;
+  cp.encoding.cb_len = 0;
   CHECK_FALSE(should_enable_sc_rna_cb_prefix_stripping(cp));
 }
 

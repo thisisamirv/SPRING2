@@ -11,7 +11,6 @@
 #include <iomanip>
 #include <iostream>
 #include <mutex>
-#include <stdexcept>
 #include <string>
 
 namespace spring {

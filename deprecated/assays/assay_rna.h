@@ -12,6 +12,8 @@
 
 namespace spring {
 
+inline constexpr std::uint32_t kPolyAtTailMinLen = 20;
+
 inline constexpr std::string_view kWeakCombinedRnaEvidence =
     "weak poly-A/T tails and splice junctions";
 
@@ -32,7 +34,7 @@ should_enable_rna_tail_stripping(const compression_params &cp) -> bool;
     -> AssayScoreBreakdown;
 
 // True when the read ends with a contiguous A or T run longer than
-// POLY_AT_TAIL_MIN_LEN (same rule as terminal poly-A/T stripping).
+// kPolyAtTailMinLen (same rule as terminal poly-A/T stripping).
 [[nodiscard]] auto has_poly_a_tail(const std::string &seq) -> bool;
 
 // Returns packed tail info (run << 1 | is_T) without mutating the read, or 0.

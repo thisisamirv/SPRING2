@@ -1,9 +1,7 @@
 #include "common/io_utils.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
-#include <cctype>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <ios>

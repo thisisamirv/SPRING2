@@ -62,7 +62,7 @@ auto should_enable_rna_tail_stripping(const compression_params &cp) -> bool {
 }
 
 auto detect_long_rna_tail(const std::string &read) -> rna_long_tail {
-  if (read.size() <= POLY_AT_TAIL_MIN_LEN || read.size() > MAX_READ_LEN_LONG) {
+  if (read.size() <= kPolyAtTailMinLen || read.size() > MAX_READ_LEN_LONG) {
     return {};
   }
   const char base = read.back();
@@ -79,7 +79,7 @@ auto detect_long_rna_tail(const std::string &read) -> rna_long_tail {
     }
     run = read.at(i) == base ? run + 1U : 0U;
   }
-  if (run <= POLY_AT_TAIL_MIN_LEN || run == read.size()) {
+  if (run <= kPolyAtTailMinLen || run == read.size()) {
     return {};
   }
   return {.length = run, .base = base};
@@ -191,7 +191,7 @@ auto score_rna_assay(const AssayDetectionStats &stats, bool reference_loaded,
 
 auto detect_rna_tail_info(const std::string &read_str, uint32_t read_length)
     -> uint16_t {
-  if (read_length <= POLY_AT_TAIL_MIN_LEN || read_length > read_str.size()) {
+  if (read_length <= kPolyAtTailMinLen || read_length > read_str.size()) {
     return 0;
   }
   const char last = dna_ascii_upper(read_str.at(read_length - 1U));
@@ -206,7 +206,7 @@ auto detect_rna_tail_info(const std::string &read_str, uint32_t read_length)
   // Leave at least one residual base so short-read encode never sees length 0.
   // Packed as (run << 1) | is_T into uint16_t — reject runs that would shift
   // out of range (short-read MAX_READ_LEN is 511; this guards misuse).
-  if (run <= POLY_AT_TAIL_MIN_LEN || run >= read_length ||
+  if (run <= kPolyAtTailMinLen || run >= read_length ||
       run > kMaxPackedTailRun) {
     return 0;
   }
@@ -216,7 +216,7 @@ auto detect_rna_tail_info(const std::string &read_str, uint32_t read_length)
 
 auto has_poly_a_tail(const std::string &seq) -> bool {
   // Same criterion as strip: contiguous terminal A/T run >
-  // POLY_AT_TAIL_MIN_LEN. Composition counts in a fixed window can label RNA
+  // kPolyAtTailMinLen. Composition counts in a fixed window can label RNA
   // from non-strippable tails.
   if (seq.size() > std::numeric_limits<uint32_t>::max()) {
     return false;

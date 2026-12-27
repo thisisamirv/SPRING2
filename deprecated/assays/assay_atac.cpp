@@ -183,7 +183,7 @@ auto update_atac_adapter_strip_sample(AtacAdapterStripSample &sample,
 auto detect_atac_adapter_tail_info(const std::string &read_str,
                                    uint32_t read_length) -> uint8_t {
   // Leave at least one residual base so short-read encode never sees length 0.
-  if (read_length <= ATAC_ADAPTER_MIN_MATCH || read_length > read_str.size()) {
+  if (read_length <= kAtacAdapterMinMatch || read_length > read_str.size()) {
     return 0;
   }
 
@@ -195,7 +195,7 @@ auto detect_atac_adapter_tail_info(const std::string &read_str,
         static_cast<uint32_t>(adapter.size()),
         kMaxEncodableOverlap,
     });
-    for (uint32_t overlap = max_overlap; overlap >= ATAC_ADAPTER_MIN_MATCH;
+    for (uint32_t overlap = max_overlap; overlap >= kAtacAdapterMinMatch;
          --overlap) {
       const auto read_offset = static_cast<std::size_t>(read_length - overlap);
       bool matches = true;
@@ -210,7 +210,7 @@ auto detect_atac_adapter_tail_info(const std::string &read_str,
         return static_cast<uint8_t>((overlap << 1U) |
                                     static_cast<uint32_t>(adapter_id));
       }
-      if (overlap == ATAC_ADAPTER_MIN_MATCH) {
+      if (overlap == kAtacAdapterMinMatch) {
         break;
       }
     }
