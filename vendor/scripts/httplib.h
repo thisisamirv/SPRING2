@@ -1304,10 +1304,6 @@ public:
     return &static_cast<const detail::any_value<T> *>(it->second.get())->value;
   }
 
-  auto has(const std::string &key) const noexcept -> bool {
-    return entries_.contains(key);
-  }
-
   void erase(const std::string &key) { entries_.erase(key); }
 
   void clear() noexcept { entries_.clear(); }
@@ -1431,79 +1427,6 @@ struct FormDataProvider {
   std::string content_type;
 };
 using FormDataProviderItems = std::vector<FormDataProvider>;
-
-inline auto make_file_provider(const std::string &name,
-                               const std::string &filepath,
-                               const std::string &filename = std::string(),
-                               const std::string &content_type = std::string())
-    -> FormDataProvider {
-  FormDataProvider form_provider;
-  form_provider.name = name;
-  form_provider.filename = filename.empty() ? filepath : filename;
-  form_provider.content_type = content_type;
-  form_provider.provider = [filepath](size_t offset, DataSink &sink) -> bool {
-    std::ifstream input_file(filepath, std::ios::binary);
-    if (!input_file) {
-      return false;
-    }
-    if (offset > 0) {
-      input_file.seekg(static_cast<std::streamoff>(offset));
-      if (!input_file.good()) {
-        sink.done();
-        return true;
-      }
-    }
-    char buffer[8192];
-    input_file.read(buffer, sizeof(buffer));
-    auto bytes_read = static_cast<size_t>(input_file.gcount());
-    if (bytes_read > 0) {
-      return sink.write(buffer, bytes_read);
-    }
-    sink.done();
-    return true;
-  };
-  return form_provider;
-}
-
-inline auto make_file_body(const std::string &filepath)
-    -> std::pair<size_t, ContentProvider> {
-  size_t size = 0;
-  {
-    std::ifstream input_file(filepath, std::ios::binary | std::ios::ate);
-    if (!input_file) {
-      return {0, ContentProvider{}};
-    }
-    size = static_cast<size_t>(input_file.tellg());
-  }
-
-  ContentProvider provider = [filepath](size_t offset, size_t length,
-                                        DataSink &sink) -> bool {
-    std::ifstream input_file(filepath, std::ios::binary);
-    if (!input_file) {
-      return false;
-    }
-    input_file.seekg(static_cast<std::streamoff>(offset));
-    if (!input_file.good()) {
-      return false;
-    }
-    char buffer[8192];
-    while (length > 0) {
-      auto to_read = (std::min)(sizeof(buffer), length);
-      input_file.read(buffer, static_cast<std::streamsize>(to_read));
-      auto bytes_read = static_cast<size_t>(input_file.gcount());
-
-      if (bytes_read == 0) {
-        return false;
-      }
-      if (!sink.write(buffer, bytes_read)) {
-        return false;
-      }
-      length -= bytes_read;
-    }
-    return true;
-  };
-  return {size, std::move(provider)};
-}
 
 using ContentReceiverWithProgress = std::function<bool(
     const char *data, size_t data_length, size_t offset, size_t total_length)>;
@@ -1951,11 +1874,6 @@ public:
         request_headers_(std::move(request_headers)), ssl_error_(ssl_error),
         ssl_backend_error_(ssl_backend_error) {}
 
-  [[nodiscard]] auto ssl_error() const -> int { return ssl_error_; }
-  [[nodiscard]] auto ssl_backend_error() const -> uint64_t {
-    return ssl_backend_error_;
-  }
-
 private:
   int ssl_error_ = 0;
   uint64_t ssl_backend_error_ = 0;
@@ -1978,9 +1896,6 @@ struct BodyReader {
   Error last_error = Error::Success;
 
   auto read(char *buf, size_t len) -> ssize_t;
-  [[nodiscard]] auto has_error() const -> bool {
-    return last_error != Error::Success;
-  }
 };
 
 inline auto read_body_content(Stream *stream, BodyReader &br, char *buf,
@@ -3070,83 +2985,6 @@ inline auto fits_in_size_t(uint64_t value) -> bool {
   return static_cast<uint64_t>(static_cast<size_t>(value)) == value;
 }
 
-inline auto file_mtime_to_http_date(time_t mtime) -> std::string {
-
-  static const char *const day_names[] = {"Sun", "Mon", "Tue", "Wed",
-                                          "Thu", "Fri", "Sat"};
-  static const char *const month_names[] = {"Jan", "Feb", "Mar", "Apr",
-                                            "May", "Jun", "Jul", "Aug",
-                                            "Sep", "Oct", "Nov", "Dec"};
-
-  if (mtime < 0) {
-    return {};
-  }
-
-  struct tm tm_buf{};
-  if (gmtime_r(&mtime, &tm_buf) == nullptr) {
-    return {};
-  }
-
-  if (tm_buf.tm_wday < 0 || tm_buf.tm_wday > 6 || tm_buf.tm_mon < 0 ||
-      tm_buf.tm_mon > 11) {
-    return {};
-  }
-
-  char buf[64];
-  auto len = snprintf(buf, sizeof(buf), "%s, %02d %s %04lld %02d:%02d:%02d GMT",
-                      day_names[tm_buf.tm_wday], tm_buf.tm_mday,
-                      month_names[tm_buf.tm_mon],
-                      static_cast<long long>(tm_buf.tm_year) + 1900,
-                      tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
-  if (len <= 0 || static_cast<size_t>(len) >= sizeof(buf)) {
-    return {};
-  }
-
-  return {buf, static_cast<size_t>(len)};
-}
-
-inline auto parse_http_date(const std::string &date_str) -> time_t {
-  struct tm tm_buf{};
-
-  const std::locale &classic_locale = std::locale::classic();
-
-  auto try_parse = [&](const char *fmt) -> bool {
-    std::istringstream ss(date_str);
-    ss.imbue(classic_locale);
-
-    memset(&tm_buf, 0, sizeof(tm_buf));
-    ss >> std::get_time(&tm_buf, fmt);
-
-    return !ss.fail();
-  };
-
-  if (!try_parse("%a, %d %b %Y %H:%M:%S")) {
-
-    if (!try_parse("%A, %d-%b-%y %H:%M:%S")) {
-
-      if (!try_parse("%a %b %d %H:%M:%S %Y")) {
-        return static_cast<time_t>(-1);
-      }
-    }
-  }
-
-#ifdef _AIX
-  return mktime(&tm_buf);
-#else
-  return timegm(&tm_buf);
-#endif
-}
-
-inline auto is_weak_etag(const std::string &etag) -> bool {
-
-  return etag.size() > 3 && etag[0] == 'W' && etag[1] == '/' && etag[2] == '"';
-}
-
-inline auto is_strong_etag(const std::string &etag) -> bool {
-
-  return etag.size() >= 2 && etag[0] == '"' && etag.back() == '"';
-}
-
 inline auto to_utf8(int code, char *buff) -> size_t {
   if (code < 0x0080) {
     buff[0] = static_cast<char>(code & 0x7F);
@@ -3229,53 +3067,6 @@ inline void fill_random_bytes(unsigned char *out, size_t byte_count) {
 
 namespace detail {
 
-inline auto is_valid_path(const std::string &path) -> bool {
-  if (path.empty() || path[0] != '/') {
-    return false;
-  }
-
-  auto beg = size_t{1};
-  for (auto i = beg; i <= path.size(); i++) {
-    if (i < path.size() && path[i] != '/') {
-      if (path[i] == '\0' || path[i] == '\\') {
-        return false;
-      }
-      continue;
-    }
-    auto len = i - beg;
-    if ((len == 0 && i < path.size()) ||
-        (len > 0 && (path[i - 1] == '.' || path[i - 1] == ' '))) {
-      return false;
-    }
-    beg = i + 1;
-  }
-  return true;
-}
-
-inline auto canonicalize_path(const char *path, std::string &resolved) -> bool {
-#ifdef PATH_MAX
-  char buf[PATH_MAX];
-  if (realpath(path, buf) == nullptr) {
-    return false;
-  }
-  resolved = buf;
-#else
-  auto buf = realpath(path, nullptr);
-  auto guard = scope_exit([&]() { std::free(buf); });
-  if (buf == nullptr) {
-    return false;
-  }
-  resolved = buf;
-#endif
-  return true;
-}
-
-inline auto is_path_within_base(const std::string &resolved_path,
-                                const std::string &resolved_base) -> bool {
-  return strncmp(resolved_path.c_str(), resolved_base.c_str(),
-                 resolved_base.size()) == 0;
-}
-
 inline void append_percent_encoded_byte(std::string &result,
                                         unsigned char byte) {
   constexpr std::string_view digits = "0123456789ABCDEF";
@@ -3321,17 +3112,6 @@ inline auto encode_path(const std::string &path) -> std::string {
   }
 
   return result;
-}
-
-inline auto file_extension(const std::string &path) -> std::string {
-  auto position = path.size();
-  while (position > 0 && is_ascii_alnum(path[position - 1])) {
-    position--;
-  }
-  if (position == path.size() || position == 0 || path[position - 1] != '.') {
-    return {};
-  }
-  return path.substr(position);
 }
 
 inline auto is_space_or_tab(char character) -> bool {
@@ -4028,86 +3808,6 @@ private:
   static const size_t read_buff_size_ = 1024L * 4;
 };
 
-template <typename F>
-inline auto keep_alive_while(const std::atomic<socket_t> &svr_sock,
-                             socket_t sock, time_t keep_alive_timeout_sec,
-                             F keep_waiting) -> ssize_t {
-  using namespace std::chrono;
-
-  const auto interval_usec =
-      CPPHTTPLIB_KEEPALIVE_TIMEOUT_CHECK_INTERVAL_USECOND;
-
-  if (select_read(sock, 0, interval_usec) > 0) {
-    return 1;
-  }
-
-  const auto start = steady_clock::now() - microseconds{interval_usec};
-  const auto timeout = seconds{keep_alive_timeout_sec};
-
-  while (true) {
-    if (svr_sock == INVALID_SOCKET) {
-      return -1;
-    }
-    if (!keep_waiting()) {
-      return 0;
-    }
-    auto val = select_read(sock, 0, interval_usec);
-    if (val != 0) {
-      return val;
-    }
-    if (steady_clock::now() - start > timeout) {
-      return -1;
-    }
-  }
-}
-
-inline auto keep_alive(const std::atomic<socket_t> &svr_sock, socket_t sock,
-                       time_t keep_alive_timeout_sec) -> bool {
-  return keep_alive_while(svr_sock, sock, keep_alive_timeout_sec,
-                          [] { return true; }) > 0;
-}
-
-template <typename S, typename W, typename T>
-inline auto process_server_socket_core(S &strm, size_t &served,
-                                       size_t keep_alive_max_count,
-                                       W wait_for_next_request, T callback)
-    -> bool {
-  auto ret = false;
-
-  for (; keep_alive_max_count == 0 || served < keep_alive_max_count; served++) {
-    if (!strm.is_readable()) {
-      if (!wait_for_next_request()) {
-        break;
-      }
-      strm.set_readable_hint();
-    }
-    auto close_connection = served + 1 == keep_alive_max_count;
-    auto connection_closed = false;
-    ret = callback(strm, close_connection, connection_closed);
-    if (!ret || connection_closed) {
-      break;
-    }
-  }
-  return ret;
-}
-
-template <typename T>
-inline auto
-process_server_socket(const std::atomic<socket_t> &svr_sock, socket_t sock,
-                      size_t keep_alive_max_count,
-                      time_t keep_alive_timeout_sec, time_t read_timeout_sec,
-                      time_t read_timeout_usec, time_t write_timeout_sec,
-                      time_t write_timeout_usec, T callback) -> bool {
-
-  SocketStream strm(sock, read_timeout_sec, read_timeout_usec,
-                    write_timeout_sec, write_timeout_usec);
-  size_t served = 0;
-  return process_server_socket_core(
-      strm, served, keep_alive_max_count,
-      [&]() { return keep_alive(svr_sock, sock, keep_alive_timeout_sec); },
-      callback);
-}
-
 inline auto process_client_socket(
     socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
     time_t write_timeout_sec, time_t write_timeout_usec,
@@ -4122,37 +3822,6 @@ inline auto process_client_socket(
 
 inline auto shutdown_socket(socket_t sock) noexcept -> int {
   return shutdown(sock, SHUT_RDWR);
-}
-
-inline void drain_and_close_socket(socket_t sock,
-                                   time_t wait_msec = 100) noexcept {
-  shutdown(sock, SHUT_WR);
-
-  char buf[CPPHTTPLIB_RECV_BUFSIZ];
-  size_t total = 0;
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_msec);
-  auto usec_left = [&]() {
-    const auto left = std::chrono::duration_cast<std::chrono::microseconds>(
-                          deadline - std::chrono::steady_clock::now())
-                          .count();
-    return static_cast<time_t>(
-        (std::max)(left, static_cast<std::chrono::microseconds::rep>(0)));
-  };
-
-  do {
-    if (select_read(sock, 0, usec_left()) <= 0) {
-      break;
-    }
-    const auto n = read_socket(sock, buf, sizeof(buf), CPPHTTPLIB_RECV_FLAGS);
-    if (n <= 0) {
-      break;
-    }
-    total += static_cast<size_t>(n);
-  } while (total < static_cast<size_t>(1024U * 1024U) && usec_left() > 0);
-
-  shutdown_socket(sock);
-  close_socket(sock);
 }
 
 inline auto escape_abstract_namespace_unix_domain(const std::string &s)
@@ -4576,28 +4245,6 @@ auto open_socket(const std::string &host, const std::string &ip, int port,
   return open(result);
 }
 
-template <typename BindOrConnect>
-auto create_socket(const std::string &host, const std::string &ip, int port,
-                   int address_family, int socket_flags, bool tcp_nodelay,
-                   bool ipv6_v6only, const SocketOptions &socket_options,
-                   BindOrConnect bind_or_connect) -> socket_t {
-  return open_socket(host, ip, port, address_family, socket_flags,
-                     [&](const struct addrinfo *list) -> socket_t {
-                       for (const auto *rp = list; rp; rp = rp->ai_next) {
-                         auto sock = create_socket_for(
-                             *rp, tcp_nodelay, ipv6_v6only, socket_options);
-                         if (sock == INVALID_SOCKET) {
-                           continue;
-                         }
-                         if (bind_or_connect(sock, *rp)) {
-                           return sock;
-                         }
-                         close_socket(sock);
-                       }
-                       return INVALID_SOCKET;
-                     });
-}
-
 inline void set_nonblocking(socket_t sock, bool nonblocking) {
   auto flags = fcntl(sock, F_GETFL, 0);
   fcntl(sock, F_SETFL,
@@ -4605,10 +4252,6 @@ inline void set_nonblocking(socket_t sock, bool nonblocking) {
 }
 
 inline auto is_connection_error() -> bool { return errno != EINPROGRESS; }
-
-inline auto is_would_block_error() -> bool {
-  return errno == EAGAIN || errno == EWOULDBLOCK;
-}
 
 inline auto bind_ip_address(socket_t sock, const std::string &host) -> bool {
   struct addrinfo hints{};
@@ -4904,81 +4547,6 @@ inline void get_remote_ip_and_port(socket_t sock, std::string &ip, int &port) {
 }
 
 inline auto
-find_content_type(const std::string &path,
-                  const std::map<std::string, std::string> &user_data,
-                  const std::string &default_content_type) -> std::string {
-
-  auto ext = case_ignore::to_lower(file_extension(path));
-
-  auto it = user_data.find(ext);
-  if (it != user_data.end()) {
-    return it->second;
-  }
-
-  static const struct {
-    const char *ext;
-    const char *type;
-  } types[] = {
-      {.ext = "css", .type = "text/css"},
-      {.ext = "csv", .type = "text/csv"},
-      {.ext = "htm", .type = "text/html"},
-      {.ext = "html", .type = "text/html"},
-      {.ext = "js", .type = "text/javascript"},
-      {.ext = "mjs", .type = "text/javascript"},
-      {.ext = "txt", .type = "text/plain"},
-      {.ext = "vtt", .type = "text/vtt"},
-
-      {.ext = "apng", .type = "image/apng"},
-      {.ext = "avif", .type = "image/avif"},
-      {.ext = "bmp", .type = "image/bmp"},
-      {.ext = "gif", .type = "image/gif"},
-      {.ext = "png", .type = "image/png"},
-      {.ext = "svg", .type = "image/svg+xml"},
-      {.ext = "webp", .type = "image/webp"},
-      {.ext = "ico", .type = "image/x-icon"},
-      {.ext = "tif", .type = "image/tiff"},
-      {.ext = "tiff", .type = "image/tiff"},
-      {.ext = "jpg", .type = "image/jpeg"},
-      {.ext = "jpeg", .type = "image/jpeg"},
-
-      {.ext = "mp4", .type = "video/mp4"},
-      {.ext = "mpeg", .type = "video/mpeg"},
-      {.ext = "webm", .type = "video/webm"},
-
-      {.ext = "mp3", .type = "audio/mpeg"},
-      {.ext = "mpga", .type = "audio/mpeg"},
-      {.ext = "weba", .type = "audio/webm"},
-      {.ext = "wav", .type = "audio/wave"},
-
-      {.ext = "otf", .type = "font/otf"},
-      {.ext = "ttf", .type = "font/ttf"},
-      {.ext = "woff", .type = "font/woff"},
-      {.ext = "woff2", .type = "font/woff2"},
-
-      {.ext = "7z", .type = "application/x-7z-compressed"},
-      {.ext = "atom", .type = "application/atom+xml"},
-      {.ext = "pdf", .type = "application/pdf"},
-      {.ext = "json", .type = "application/json"},
-      {.ext = "rss", .type = "application/rss+xml"},
-      {.ext = "tar", .type = "application/x-tar"},
-      {.ext = "xht", .type = "application/xhtml+xml"},
-      {.ext = "xhtml", .type = "application/xhtml+xml"},
-      {.ext = "xslt", .type = "application/xslt+xml"},
-      {.ext = "xml", .type = "application/xml"},
-      {.ext = "gz", .type = "application/gzip"},
-      {.ext = "zip", .type = "application/zip"},
-      {.ext = "wasm", .type = "application/wasm"},
-  };
-
-  for (const auto &t : types) {
-    if (ext == t.ext) {
-      return t.type;
-    }
-  }
-  return default_content_type;
-}
-
-inline auto
 extract_media_type(const std::string &content_type,
                    std::map<std::string, std::string> *params = nullptr)
     -> std::string {
@@ -5176,24 +4744,6 @@ inline auto encoding_type(const Request &req, const Response &res)
   return encoding_type(req, res, res.get_header_value("Content-Type"));
 }
 
-inline auto make_compressor(EncodingType type) -> std::unique_ptr<compressor> {
-  (void)type;
-  return nullptr;
-}
-
-inline auto encoding_name(EncodingType type) -> const char * {
-  switch (type) {
-  case EncodingType::Gzip:
-    return "gzip";
-  case EncodingType::Brotli:
-    return "br";
-  case EncodingType::Zstd:
-    return "zstd";
-  default:
-    return "";
-  }
-}
-
 inline auto nocompressor::compress(const char *data, size_t data_length,
                                    bool /*last*/, Callback callback) -> bool {
   if (data_length == 0U) {
@@ -5305,16 +4855,6 @@ inline void set_header(Headers &headers, const std::string &key,
                        const std::string &val) {
   if (fields::is_field_valid(key, val)) {
     headers.emplace(key, val);
-  }
-}
-
-inline void erase_invalid_fields(Headers &headers) {
-  for (auto it = headers.begin(); it != headers.end();) {
-    if (fields::is_field_valid(it->first, it->second)) {
-      ++it;
-    } else {
-      it = headers.erase(it);
-    }
   }
 }
 
@@ -5724,21 +5264,6 @@ inline auto write_request_line(Stream &strm, const std::string &method,
   return strm.write(s.data(), s.size());
 }
 
-inline auto write_response_line(Stream &strm, int status,
-                                const std::string &reason = std::string())
-    -> ssize_t {
-  std::string s = "HTTP/1.1 ";
-  s += std::to_string(status);
-  s += ' ';
-  if (reason.empty()) {
-    s += httplib::status_message(status);
-  } else {
-    s += reason;
-  }
-  s += "\r\n";
-  return strm.write(s.data(), s.size());
-}
-
 inline auto write_headers(Stream &strm, const Headers &headers) -> ssize_t {
   ssize_t write_len = 0;
   for (const auto &x : headers) {
@@ -5860,105 +5385,6 @@ inline auto write_content(Stream &strm, const ContentProvider &content_provider,
   auto error = Error::Success;
   return write_content(strm, content_provider, offset, length, is_shutting_down,
                        error);
-}
-
-template <typename T>
-inline auto
-write_content_without_length(Stream &strm,
-                             const ContentProvider &content_provider,
-                             const T &is_shutting_down) -> bool {
-  size_t offset = 0;
-  auto data_available = true;
-  auto ok = true;
-  DataSink data_sink;
-
-  data_sink.write = [&](const char *d, size_t l) -> bool {
-    if (ok) {
-      offset += l;
-      if (!write_data(strm, d, l)) {
-        ok = false;
-      }
-    }
-    return ok;
-  };
-
-  data_sink.is_writable = [&]() -> bool { return strm.is_peer_alive(); };
-
-  data_sink.done = [&]() { data_available = false; };
-
-  while (data_available && !is_shutting_down()) {
-    if (!strm.wait_writable() || !strm.is_peer_alive() ||
-        !content_provider(offset, 0, data_sink) || !ok) {
-      return false;
-    }
-  }
-  return !data_available;
-}
-
-inline auto compress_content_provider(const ContentProvider &content_provider,
-                                      size_t length, compressor &cmp,
-                                      std::string &out) -> bool {
-  size_t offset = 0;
-  auto ok = true;
-  auto finished = false;
-  DataSink data_sink;
-
-  auto append = [&](const char *data, size_t data_len) {
-    out.append(data, data_len);
-    return true;
-  };
-
-  data_sink.write = [&](const char *d, size_t l) -> bool {
-    if (!ok) {
-      return false;
-    }
-    offset += l;
-    if (l > 0 && !cmp.compress(d, l, false, append)) {
-      ok = false;
-    }
-    return ok;
-  };
-
-  data_sink.done = [&]() { finished = true; };
-
-  while (offset < length && !finished) {
-    auto prev_offset = offset;
-    if (!content_provider(offset, length - offset, data_sink) || !ok) {
-      return false;
-    }
-
-    if (offset == prev_offset) {
-      return false;
-    }
-  }
-
-  if (offset != length) {
-    return false;
-  }
-
-  return cmp.compress(nullptr, 0, true, append);
-}
-
-inline void set_file_content_provider(Response &res,
-                                      const std::shared_ptr<mmap> &m,
-                                      const std::string &content_type,
-                                      EncodingType encoding) {
-
-  auto buf = std::make_shared<std::vector<char>>(
-      (std::min)(m->size(), static_cast<size_t>(256 * 1024)));
-  res.set_content_provider(
-      m->size(), content_type,
-      [m, buf](size_t offset, size_t length, DataSink &sink) -> bool {
-        auto n = m->read(offset, buf->data(), (std::min)(length, buf->size()));
-        if (n == 0) {
-          return false;
-        }
-        sink.write(buf->data(), n);
-        return true;
-      });
-
-  res.is_file_content_provider_ = true;
-  res.content_coding_ = encoding;
 }
 
 template <typename T, typename U>
@@ -6452,10 +5878,6 @@ inline auto random_string(size_t length) -> std::string {
   return result;
 }
 
-inline auto make_multipart_data_boundary() -> std::string {
-  return "--cpp-httplib-multipart-data-" + detail::random_string(16);
-}
-
 inline auto is_multipart_boundary_chars_valid(const std::string &boundary)
     -> bool {
   auto valid = true;
@@ -6530,29 +5952,6 @@ inline auto serialize_multipart_formdata_item_end() -> std::string {
 inline auto serialize_multipart_formdata_finish(const std::string &boundary)
     -> std::string {
   return "--" + boundary + "--\r\n";
-}
-
-inline auto
-serialize_multipart_formdata_get_content_type(const std::string &boundary)
-    -> std::string {
-  return "multipart/form-data; boundary=" + boundary;
-}
-
-inline auto serialize_multipart_formdata(const UploadFormDataItems &items,
-                                         const std::string &boundary,
-                                         bool finish = true) -> std::string {
-  std::string body;
-
-  for (const auto &item : items) {
-    body += serialize_multipart_formdata_item_begin(item, boundary);
-    body += item.content + serialize_multipart_formdata_item_end();
-  }
-
-  if (finish) {
-    body += serialize_multipart_formdata_finish(boundary);
-  }
-
-  return body;
 }
 
 inline auto get_multipart_content_length(const UploadFormDataItems &items,
@@ -6652,255 +6051,6 @@ inline auto make_multipart_content_provider(const UploadFormDataItems &items,
     }
     return true;
   };
-}
-
-inline void coalesce_ranges(Ranges &ranges, size_t content_length) {
-  if (ranges.size() <= 1) {
-    return;
-  }
-
-  std::sort(ranges.begin(), ranges.end(),
-            [](const Range &a, const Range &b) { return a.first < b.first; });
-
-  Ranges coalesced;
-  coalesced.reserve(ranges.size());
-
-  for (auto &r : ranges) {
-    auto first_pos = r.first;
-    auto last_pos = r.second;
-
-    if (first_pos == -1 && last_pos == -1) {
-      first_pos = 0;
-      last_pos = static_cast<ssize_t>(content_length);
-    }
-
-    if (first_pos == -1) {
-      first_pos = static_cast<ssize_t>(content_length) - last_pos;
-      last_pos = static_cast<ssize_t>(content_length) - 1;
-    }
-
-    if (last_pos == -1 || std::cmp_greater_equal(last_pos, content_length)) {
-      last_pos = static_cast<ssize_t>(content_length) - 1;
-    }
-
-    if (first_pos < 0 || first_pos > last_pos ||
-        !std::cmp_less(last_pos, content_length)) {
-      continue;
-    }
-
-    if (!coalesced.empty()) {
-      auto &prev = coalesced.back();
-
-      if (first_pos <= prev.second + 1 &&
-          (first_pos != prev.first || last_pos != prev.second)) {
-
-        prev.second = (std::max)(prev.second, last_pos);
-        continue;
-      }
-    }
-
-    coalesced.emplace_back(first_pos, last_pos);
-  }
-
-  ranges = std::move(coalesced);
-}
-
-inline auto is_partial_content(const Request &req, const Response &res)
-    -> bool {
-  return !req.ranges.empty() && res.status == StatusCode::PartialContent_206;
-}
-
-inline auto range_error(Request &req, Response &res) -> bool {
-  if (is_partial_content(req, res)) {
-    if (res.body.empty() && res.owned_provider_.provider &&
-        res.content_length_ == 0) {
-      req.ranges.clear();
-      res.status = StatusCode::OK_200;
-      return false;
-    }
-
-    auto const content_len = static_cast<ssize_t>(
-        (res.content_length_ != 0U) ? res.content_length_ : res.body.size());
-
-    Ranges satisfiable_ranges;
-    size_t overwrapping_count = 0;
-
-    if (CPPHTTPLIB_RANGE_MAX_COUNT > 0 &&
-        req.ranges.size() > CPPHTTPLIB_RANGE_MAX_COUNT) {
-      return true;
-    }
-
-    satisfiable_ranges.reserve(req.ranges.size());
-
-    for (auto r : req.ranges) {
-      auto &first_pos = r.first;
-      auto &last_pos = r.second;
-
-      if (first_pos == -1 && last_pos == -1) {
-        first_pos = 0;
-        last_pos = content_len;
-      }
-
-      if (first_pos == -1) {
-        first_pos = (std::max)(static_cast<ssize_t>(0), content_len - last_pos);
-        last_pos = content_len - 1;
-      }
-
-      if (last_pos == -1 || last_pos >= content_len) {
-        last_pos = content_len - 1;
-      }
-
-      if (0 > first_pos || first_pos > last_pos || last_pos > content_len - 1) {
-        continue;
-      }
-
-      for (const auto &prev : satisfiable_ranges) {
-        if (last_pos >= prev.first && first_pos <= prev.second) {
-          overwrapping_count++;
-          if (overwrapping_count > 2) {
-            return true;
-          }
-          break;
-        }
-      }
-
-      satisfiable_ranges.push_back(r);
-    }
-
-    if (satisfiable_ranges.empty()) {
-      return true;
-    }
-    req.ranges = std::move(satisfiable_ranges);
-
-    coalesce_ranges(req.ranges, static_cast<size_t>(content_len));
-  }
-
-  return false;
-}
-
-inline auto get_range_offset_and_length(Range r, size_t content_length)
-    -> std::pair<size_t, size_t> {
-  assert(r.first != -1 && r.second != -1);
-  assert(0 <= r.first && std::cmp_less(r.first, content_length));
-  assert(r.first <= r.second && std::cmp_less(r.second, content_length));
-  (void)(content_length);
-  return std::make_pair(static_cast<size_t>(r.first),
-                        static_cast<size_t>(r.second - r.first) + 1);
-}
-
-inline auto make_content_range_header_field(
-    const std::pair<size_t, size_t> &offset_and_length, size_t content_length)
-    -> std::string {
-  auto st = offset_and_length.first;
-  auto ed = st + offset_and_length.second - 1;
-
-  std::string field = "bytes ";
-  field += std::to_string(st);
-  field += '-';
-  field += std::to_string(ed);
-  field += '/';
-  field += std::to_string(content_length);
-  return field;
-}
-
-template <typename SToken, typename CToken, typename Content>
-auto process_multipart_ranges_data(const Request &req,
-                                   const std::string &boundary,
-                                   const std::string &content_type,
-                                   size_t content_length, SToken stoken,
-                                   CToken ctoken, Content content) -> bool {
-  for (const auto &range : req.ranges) {
-    ctoken("--");
-    stoken(boundary);
-    ctoken("\r\n");
-    if (!content_type.empty()) {
-      ctoken("Content-Type: ");
-      stoken(content_type);
-      ctoken("\r\n");
-    }
-
-    auto offset_and_length = get_range_offset_and_length(range, content_length);
-
-    ctoken("Content-Range: ");
-    stoken(make_content_range_header_field(offset_and_length, content_length));
-    ctoken("\r\n");
-    ctoken("\r\n");
-
-    if (!content(offset_and_length.first, offset_and_length.second)) {
-      return false;
-    }
-    ctoken("\r\n");
-  }
-
-  ctoken("--");
-  stoken(boundary);
-  ctoken("--");
-
-  return true;
-}
-
-inline void make_multipart_ranges_data(const Request &req, Response &res,
-                                       const std::string &boundary,
-                                       const std::string &content_type,
-                                       size_t content_length,
-                                       std::string &data) {
-  process_multipart_ranges_data(
-      req, boundary, content_type, content_length,
-      [&](const std::string &token) { data += token; },
-      [&](const std::string &token) { data += token; },
-      [&](size_t offset, size_t length) {
-        assert(offset + length <= content_length);
-        data += res.body.substr(offset, length);
-        return true;
-      });
-}
-
-inline auto get_multipart_ranges_data_length(const Request &req,
-                                             const std::string &boundary,
-                                             const std::string &content_type,
-                                             size_t content_length) -> size_t {
-  size_t data_length = 0;
-
-  process_multipart_ranges_data(
-      req, boundary, content_type, content_length,
-      [&](const std::string &token) { data_length += token.size(); },
-      [&](const std::string &token) { data_length += token.size(); },
-      [&](size_t, size_t length) {
-        data_length += length;
-        return true;
-      });
-
-  return data_length;
-}
-
-template <typename T>
-inline auto write_multipart_ranges_data(Stream &strm, const Request &req,
-                                        Response &res,
-                                        const std::string &boundary,
-                                        const std::string &content_type,
-                                        size_t content_length,
-                                        const T &is_shutting_down) -> bool {
-  return process_multipart_ranges_data(
-      req, boundary, content_type, content_length,
-      [&](const std::string &token) { strm.write(token); },
-      [&](const std::string &token) { strm.write(token); },
-      [&](size_t offset, size_t length) {
-        return write_content(strm, res.owned_provider_.provider, offset, length,
-                             is_shutting_down);
-      });
-}
-
-inline auto has_framed_body(const Request &req) -> bool {
-  return is_chunked_transfer_encoding(req.headers) ||
-         req.get_header_value_u64("Content-Length") > 0;
-}
-
-inline auto expect_content(const Request &req) -> bool {
-  if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH" ||
-      req.method == "DELETE") {
-    return true;
-  }
-  return has_framed_body(req);
 }
 
 inline auto unescape_quoted_pairs(const std::string &input) -> std::string {
@@ -7014,14 +6164,6 @@ inline auto is_request_target(const std::string &target) -> bool {
   return std::all_of(target.begin(), target.end(), is_field_vchar);
 }
 
-inline auto is_reason_phrase(const std::string &phrase) -> bool {
-  return !phrase.empty() &&
-         std::all_of(phrase.begin(), phrase.end(), [](char character) {
-           return character == '\t' || character == ' ' ||
-                  is_field_vchar(character);
-         });
-}
-
 inline auto is_host(const std::string &hostname) -> bool {
   return std::all_of(hostname.begin(), hostname.end(), [](char character) {
     return is_ascii_alnum(character) || character == '-' || character == '.' ||
@@ -7061,33 +6203,6 @@ inline auto is_ip_address(const std::string &host) -> bool {
   struct in6_addr addr6{};
   return inet_pton(AF_INET, host.c_str(), &addr4) == 1 ||
          inet_pton(AF_INET6, host.c_str(), &addr6) == 1;
-}
-
-inline auto canonical_ip(const std::string &addr) -> std::string {
-  struct in6_addr addr6{};
-  if (addr.find('%') != std::string::npos ||
-      inet_pton(AF_INET6, addr.c_str(), &addr6) != 1) {
-    return addr;
-  }
-
-  char buf[INET6_ADDRSTRLEN];
-  if (IN6_IS_ADDR_V4MAPPED(&addr6)) {
-    return (inet_ntop(AF_INET, &addr6.s6_addr[12], buf, sizeof(buf)) != nullptr)
-               ? buf
-               : addr;
-  }
-  return (inet_ntop(AF_INET6, &addr6, buf, sizeof(buf)) != nullptr) ? buf
-                                                                    : addr;
-}
-
-inline auto is_trusted_proxy(const std::string &addr,
-                             const std::vector<std::string> &trusted_proxies)
-    -> bool {
-  if (trusted_proxies.empty()) {
-    return false;
-  }
-  return std::find(trusted_proxies.begin(), trusted_proxies.end(),
-                   canonical_ip(addr)) != trusted_proxies.end();
 }
 
 inline void apply_addr_map(const std::map<std::string, std::string> &addr_map,
@@ -7191,22 +6306,6 @@ inline auto SHA_256(const std::string &s) -> std::string {
 
 inline auto SHA_512(const std::string &s) -> std::string {
   return message_digest(s, EVP_sha512());
-}
-
-template <typename T>
-inline auto process_server_socket_ssl(
-    const std::atomic<socket_t> &svr_sock, tls::session_t session,
-    socket_t sock, size_t keep_alive_max_count, time_t keep_alive_timeout_sec,
-    time_t read_timeout_sec, time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, T callback) -> bool {
-
-  SSLSocketStream strm(sock, session, read_timeout_sec, read_timeout_usec,
-                       write_timeout_sec, write_timeout_usec);
-  size_t served = 0;
-  return process_server_socket_core(
-      strm, served, keep_alive_max_count,
-      [&]() { return keep_alive(svr_sock, sock, keep_alive_timeout_sec); },
-      callback);
 }
 
 template <typename T>
@@ -7381,82 +6480,6 @@ inline auto make_digest_authentication_header(
 
   const auto *key = is_proxy ? "Proxy-Authorization" : "Authorization";
   return std::make_pair(key, field);
-}
-
-inline auto match_hostname(const std::string &pattern,
-                           const std::string &hostname) -> bool {
-
-  auto host = hostname;
-  if (host.size() > 1 && host.back() == '.') {
-    host.pop_back();
-  }
-
-  if (detail::case_ignore::equal(host, pattern)) {
-    return true;
-  }
-
-  auto labels = [](const std::string &s) {
-    std::vector<std::string> v;
-    size_t b = 0;
-    while (true) {
-      auto e = s.find('.', b);
-      v.push_back(s.substr(b, e - b));
-      if (e == std::string::npos) {
-        return v;
-      }
-      b = e + 1;
-    }
-  };
-  auto pattern_components = labels(pattern);
-  auto host_components = labels(host);
-  auto has_empty_label = [](const std::vector<std::string> &v) {
-    return std::any_of(v.begin(), v.end(),
-                       [](const std::string &l) { return l.empty(); });
-  };
-  if (has_empty_label(pattern_components) || has_empty_label(host_components)) {
-    return false;
-  }
-
-  if (host_components.size() != pattern_components.size()) {
-    return false;
-  }
-
-  const auto &leftmost = pattern_components.front();
-  if (leftmost.find('*') != std::string::npos &&
-      (pattern_components.size() < 3 ||
-       case_ignore::equal(leftmost.substr(0, 4), "xn--"))) {
-    return false;
-  }
-
-  auto itr = pattern_components.begin();
-  for (const auto &h : host_components) {
-    auto &p = *itr;
-    auto is_leftmost = itr == pattern_components.begin();
-    if (!detail::case_ignore::equal(p, h) && !(is_leftmost && p == "*")) {
-      bool partial_match = false;
-      if (is_leftmost && !p.empty() && p[p.size() - 1] == '*') {
-        const auto prefix_length = p.size() - 1;
-        if (prefix_length == 0) {
-          partial_match = true;
-        } else if (h.size() >= prefix_length) {
-          partial_match =
-              std::equal(p.begin(),
-                         p.begin() + static_cast<std::string::difference_type>(
-                                         prefix_length),
-                         h.begin(), [](const char ca, const char cb) {
-                           return detail::case_ignore::to_lower(ca) ==
-                                  detail::case_ignore::to_lower(cb);
-                         });
-        }
-      }
-      if (!partial_match) {
-        return false;
-      }
-    }
-    ++itr;
-  }
-
-  return true;
 }
 
 inline auto load_client_ca_config(tls::ctx_t ctx,
@@ -8385,70 +7408,10 @@ inline void clear_content(Response &res) {
   clear_content_provider(res);
 }
 
-inline void replace_status(Response &res, int status) {
-  res.status = status;
-  res.reason.clear();
-}
-
 inline void set_content_type(Response &res, std::string content_type) {
   res.headers.erase("Content-Type");
   if (fields::is_field_value(content_type)) {
     res.headers.emplace("Content-Type", std::move(content_type));
-  }
-}
-
-inline void prefer_assigned_body(Response &res) {
-  if (!res.body.empty() &&
-      (res.owned_provider_.provider || !res.file_content_path_.empty())) {
-    clear_content_provider(res);
-  }
-}
-
-inline auto body_allowed_for_status(int status) -> bool {
-  return status >= 200 && status != StatusCode::NoContent_204 &&
-         status != StatusCode::NotModified_304;
-}
-
-inline void set_framing_headers(const Request &req, Response &res,
-                                const std::string &boundary,
-                                const std::string &content_type) {
-
-  auto head_length = req.method == "HEAD"
-                         ? res.get_header_value("Content-Length")
-                         : std::string();
-  res.headers.erase("Content-Length");
-  res.headers.erase("Transfer-Encoding");
-
-  if (!body_allowed_for_status(res.status)) {
-    return;
-  }
-
-  if (res.owned_provider_.provider) {
-    if (res.content_length_ == 0) {
-      if (res.is_chunked_content_provider_) {
-        res.set_header("Transfer-Encoding", "chunked");
-      } else if (req.method != "HEAD") {
-
-        res.headers.erase("Keep-Alive");
-        if (!has_header_token(res.headers, "Connection", "close")) {
-          res.set_header("Connection", "close");
-        }
-      }
-      return;
-    }
-
-    auto length = res.content_length_;
-    if (is_partial_content(req, res)) {
-      length = req.ranges.size() == 1
-                   ? get_range_offset_and_length(req.ranges[0], length).second
-                   : get_multipart_ranges_data_length(req, boundary,
-                                                      content_type, length);
-    }
-    res.set_header("Content-Length", std::to_string(length));
-  } else if (!res.body.empty()) {
-    res.set_header("Content-Length", std::to_string(res.body.size()));
-  } else {
-    res.set_header("Content-Length", head_length.empty() ? "0" : head_length);
   }
 }
 
@@ -11441,82 +10404,6 @@ inline auto run_verify_callback(const VerifyCallback &callback,
   }
 #endif
 }
-
-inline auto is_ipv4_address(const std::string &str) -> bool {
-  int dots = 0;
-  for (char const c : str) {
-    if (c == '.') {
-      dots++;
-    } else if (!detail::is_ascii_digit(c)) {
-      return false;
-    }
-  }
-  return dots == 3;
-}
-
-inline auto parse_ipv4(const std::string &str, unsigned char *out) -> bool {
-  const char *p = str.c_str();
-  for (int i = 0; i < 4; i++) {
-    if (i > 0) {
-      if (*p != '.') {
-        return false;
-      }
-      p++;
-    }
-    int val = 0;
-    int digits = 0;
-    while (detail::is_ascii_digit(*p)) {
-      val = (val * 10) + (*p - '0');
-      if (val > 255) {
-        return false;
-      }
-      p++;
-      digits++;
-    }
-    if (digits == 0) {
-      return false;
-    }
-
-    if (digits > 1 && *(p - digits) == '0') {
-      return false;
-    }
-    out[i] = static_cast<unsigned char>(val);
-  }
-  return *p == '\0';
-}
-
-inline auto parse_ip_address(const std::string &str, unsigned char *out)
-    -> size_t {
-  if (is_ipv4_address(str)) {
-    return parse_ipv4(str, out) ? 4 : 0;
-  }
-  struct in6_addr addr6 = {};
-  if (inet_pton(AF_INET6, str.c_str(), &addr6) == 1) {
-    memcpy(out, &addr6, 16);
-    return 16;
-  }
-  return 0;
-}
-
-#if !defined(_WIN32) && !(defined(__APPLE__) &&                                \
-                          defined(CPPHTTPLIB_USE_CERTS_FROM_MACOSX_KEYCHAIN))
-
-inline auto system_ca_paths() -> const char *const * {
-  static const char *const paths[] = {"/etc/ssl/certs/ca-certificates.crt",
-                                      "/etc/pki/tls/certs/ca-bundle.crt",
-                                      "/etc/ssl/ca-bundle.pem",
-                                      "/etc/pki/tls/cacert.pem",
-                                      "/etc/ssl/cert.pem",
-                                      nullptr};
-  return paths;
-}
-
-inline auto system_ca_dirs() -> const char *const * {
-  static const char *const dirs[] = {"/etc/ssl/certs", "/etc/pki/tls/certs",
-                                     "/usr/share/ca-certificates", nullptr};
-  return dirs;
-}
-#endif
 
 } // namespace impl
 
