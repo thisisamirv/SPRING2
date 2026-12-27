@@ -846,15 +846,6 @@ inline auto resolve_relative_location(const std::string &location,
 
 } // namespace detail
 
-enum class SSLVerifierResponse {
-
-  NoDecisionMade,
-
-  CertificateAccepted,
-
-  CertificateRejected
-};
-
 enum class SystemCAMode { Auto, Enabled, Disabled };
 
 enum StatusCode {
@@ -1338,20 +1329,6 @@ using FormFiles = detail::insertion_ordered_multimap<FormData, std::equal_to<>>;
 struct MultipartFormData {
   FormFields fields;
   FormFiles files;
-
-  [[nodiscard]] auto get_field(const std::string &key, size_t id = 0) const
-      -> std::string;
-  [[nodiscard]] auto get_fields(const std::string &key) const
-      -> std::vector<std::string>;
-  [[nodiscard]] auto has_field(const std::string &key) const -> bool;
-  [[nodiscard]] auto get_field_count(const std::string &key) const -> size_t;
-
-  [[nodiscard]] auto get_file(const std::string &key, size_t id = 0) const
-      -> FormData;
-  [[nodiscard]] auto get_files(const std::string &key) const
-      -> std::vector<FormData>;
-  [[nodiscard]] auto has_file(const std::string &key) const -> bool;
-  [[nodiscard]] auto get_file_count(const std::string &key) const -> size_t;
 };
 
 struct UploadFormData {
@@ -1418,8 +1395,6 @@ using ContentProvider =
 using ContentProviderWithoutLength =
     std::function<bool(size_t offset, DataSink &sink)>;
 
-using ContentProviderResourceReleaser = std::function<void(bool success)>;
-
 struct FormDataProvider {
   std::string name;
   ContentProviderWithoutLength provider;
@@ -1447,37 +1422,11 @@ using ctx_t = void *;
 using session_t = void *;
 using const_session_t = const void *;
 using cert_t = void *;
-using ca_store_t = void *;
 
 enum class Version {
   TLS1_2 = 0x0303,
   TLS1_3 = 0x0304,
 };
-
-enum class SanType { DNS, IP, EMAIL, URI, OTHER };
-
-struct SanEntry {
-  SanType type = SanType::OTHER;
-  std::string value;
-};
-
-struct VerifyContext {
-  session_t session;
-  cert_t cert;
-  int depth;
-  bool preverify_ok;
-  long error_code;
-  const char *error_string;
-
-  [[nodiscard]] auto subject_cn() const -> std::string;
-  [[nodiscard]] auto issuer_name() const -> std::string;
-  auto check_hostname(const char *hostname) const -> bool;
-  [[nodiscard]] auto sans() const -> std::vector<SanEntry>;
-  auto validity(time_t &not_before, time_t &not_after) const -> bool;
-  [[nodiscard]] auto serial() const -> std::string;
-};
-
-using VerifyCallback = std::function<bool(const VerifyContext &ctx)>;
 
 enum class ErrorCode : int {
   Success = 0,
@@ -1494,35 +1443,7 @@ struct TlsError {
   ErrorCode code = ErrorCode::Fatal;
   uint64_t backend_code = 0;
   int sys_errno = 0;
-
-  static auto verify_error_to_string(long error_code) -> std::string;
 };
-
-class PeerCert {
-public:
-  PeerCert();
-  PeerCert(PeerCert &&other) noexcept;
-  auto operator=(PeerCert &&other) noexcept -> PeerCert &;
-  ~PeerCert();
-
-  PeerCert(const PeerCert &) = delete;
-  auto operator=(const PeerCert &) -> PeerCert & = delete;
-
-  explicit operator bool() const;
-  [[nodiscard]] auto subject_cn() const -> std::string;
-  [[nodiscard]] auto issuer_name() const -> std::string;
-  auto check_hostname(const char *hostname) const -> bool;
-  [[nodiscard]] auto sans() const -> std::vector<SanEntry>;
-  auto validity(time_t &not_before, time_t &not_after) const -> bool;
-  [[nodiscard]] auto serial() const -> std::string;
-
-private:
-  explicit PeerCert(cert_t cert);
-  cert_t cert_ = nullptr;
-  friend auto get_peer_cert_from_session(const_session_t session) -> PeerCert;
-};
-
-using ContextSetupCallback = std::function<bool(ctx_t ctx)>;
 
 } // namespace tls
 #endif
@@ -1562,20 +1483,6 @@ struct Request {
   auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
-  auto has_trailer(const std::string &key) const -> bool;
-  auto get_trailer_value(const std::string &key, size_t id = 0) const
-      -> std::string;
-  auto get_trailer_value_count(const std::string &key) const -> size_t;
-
-  auto has_param(const std::string &key) const -> bool;
-  auto get_param_value(const std::string &key, size_t id = 0) const
-      -> std::string;
-  auto get_param_values(const std::string &key) const
-      -> std::vector<std::string>;
-  auto get_param_value_count(const std::string &key) const -> size_t;
-
-  auto is_multipart_form_data() const -> bool;
-
   bool body_read_started_ = false;
   bool body_consumed_ = false;
   bool expect_100_continue_pending_ = false;
@@ -1589,50 +1496,12 @@ struct Request {
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
   tls::const_session_t ssl = nullptr;
-  auto peer_cert() const -> tls::PeerCert;
-  auto sni() const -> std::string;
 #endif
 };
 
 namespace detail {
 
 enum class EncodingType { None = 0, Gzip, Brotli, Zstd };
-
-class OwnedContentProvider {
-public:
-  OwnedContentProvider() = default;
-  OwnedContentProvider(const OwnedContentProvider &) = delete;
-  auto operator=(const OwnedContentProvider &)
-      -> OwnedContentProvider & = delete;
-  OwnedContentProvider(OwnedContentProvider &&rhs) noexcept { swap(rhs); }
-  auto operator=(OwnedContentProvider &&rhs) noexcept
-      -> OwnedContentProvider & {
-
-    OwnedContentProvider tmp(std::move(rhs));
-    swap(tmp);
-    return *this;
-  }
-  ~OwnedContentProvider() { release(); }
-
-  void release() {
-    ContentProviderResourceReleaser fn;
-    fn.swap(releaser);
-    if (fn) {
-      fn(success);
-    }
-  }
-
-  ContentProvider provider;
-  ContentProviderResourceReleaser releaser;
-  bool success = false;
-
-private:
-  void swap(OwnedContentProvider &rhs) noexcept {
-    provider.swap(rhs.provider);
-    releaser.swap(rhs.releaser);
-    std::swap(success, rhs.success);
-  }
-};
 
 } // namespace detail
 
@@ -1655,32 +1524,6 @@ struct Response {
   auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
-  auto has_trailer(const std::string &key) const -> bool;
-  auto get_trailer_value(const std::string &key, size_t id = 0) const
-      -> std::string;
-  auto get_trailer_value_count(const std::string &key) const -> size_t;
-
-  void set_redirect(const std::string &url, int status = StatusCode::Found_302);
-
-  void set_content(const char *content_data, size_t content_length,
-                   std::string content_type);
-  void set_content(std::string content, std::string content_type);
-
-  void set_content_provider(
-      size_t length, std::string content_type, ContentProvider provider,
-      ContentProviderResourceReleaser resource_releaser = nullptr);
-
-  void set_content_provider(
-      std::string content_type, ContentProviderWithoutLength provider,
-      ContentProviderResourceReleaser resource_releaser = nullptr);
-
-  void set_chunked_content_provider(
-      std::string content_type, ContentProviderWithoutLength provider,
-      ContentProviderResourceReleaser resource_releaser = nullptr);
-
-  void set_file_content(std::string path, std::string content_type);
-  void set_file_content(std::string path);
-
   Response() = default;
 
   Response(const Response &) = delete;
@@ -1688,16 +1531,6 @@ struct Response {
   Response(Response &&) = default;
   auto operator=(Response &&) -> Response & = default;
   ~Response() = default;
-
-  size_t content_length_ = 0;
-  bool is_chunked_content_provider_ = false;
-  bool is_file_content_provider_ = false;
-  std::string file_content_path_;
-  std::string file_content_content_type_;
-
-  detail::EncodingType content_coding_ = detail::EncodingType::None;
-
-  detail::OwnedContentProvider owned_provider_;
 };
 
 enum class Error {
@@ -1799,13 +1632,7 @@ using ErrorLogger = std::function<void(const Error &, const Request *)>;
 
 using SocketOptions = std::function<void(socket_t sock)>;
 
-void default_socket_options(socket_t sock);
-
 auto set_socket_opt(socket_t sock, int level, int optname, int optval) -> bool;
-
-auto status_message(int status) -> const char *;
-
-auto get_bearer_token_auth(const Request &req) -> std::string;
 
 namespace detail {
 
@@ -1816,16 +1643,7 @@ auto write_headers(Stream &strm, const Headers &headers) -> ssize_t;
 auto set_socket_opt_time(socket_t sock, int level, int optname, time_t sec,
                          time_t usec) -> bool;
 
-auto get_multipart_content_length(const UploadFormDataItems &items,
-                                  const std::string &boundary) -> size_t;
-
-auto make_multipart_content_provider(const UploadFormDataItems &items,
-                                     const std::string &boundary)
-    -> ContentProvider;
-
 } // namespace detail
-
-auto is_valid_multipart_boundary(const std::string &boundary) -> bool;
 
 class Result {
 public:
@@ -1846,16 +1664,6 @@ public:
   auto operator->() -> Response * { return res_.get(); }
 
   [[nodiscard]] auto error() const -> Error { return err_; }
-
-  [[nodiscard]] auto has_request_header(const std::string &key) const -> bool;
-  auto get_request_header_value(const std::string &key, const char *def = "",
-                                size_t id = 0) const -> std::string;
-  [[nodiscard]] auto get_request_header_value_u64(const std::string &key,
-                                                  size_t def = 0,
-                                                  size_t id = 0) const
-      -> size_t;
-  [[nodiscard]] auto
-  get_request_header_value_count(const std::string &key) const -> size_t;
 
 private:
   std::unique_ptr<Response> res_;
@@ -1964,8 +1772,6 @@ public:
   auto is_socket_open() const -> size_t;
   auto socket() const -> socket_t;
 
-  [[deprecated("Use set_direct_hostname_addr_map() instead.")]]
-  void set_hostname_addr_map(std::map<std::string, std::string> addr_map);
   void
   set_direct_hostname_addr_map(std::map<std::string, std::string> addr_map);
   void
@@ -2239,7 +2045,6 @@ protected:
   bool server_certificate_verification_ = true;
   bool server_hostname_verification_ = true;
   SystemCAMode system_ca_mode_ = SystemCAMode::Auto;
-  std::string ca_cert_pem_;
   int last_ssl_error_ = 0;
   uint64_t last_backend_error_ = 0;
 #endif
@@ -2298,8 +2103,6 @@ public:
   [[nodiscard]] auto is_socket_open() const -> size_t;
   [[nodiscard]] auto socket() const -> socket_t;
 
-  [[deprecated("Use set_direct_hostname_addr_map() instead.")]]
-  void set_hostname_addr_map(std::map<std::string, std::string> addr_map);
   void
   set_direct_hostname_addr_map(std::map<std::string, std::string> addr_map);
   void
@@ -2370,16 +2173,6 @@ public:
   void set_ca_cert_path(const std::string &ca_cert_file_path,
                         const std::string &ca_cert_dir_path = std::string());
 
-  void set_ca_cert_store(tls::ca_store_t ca_cert_store);
-  void load_ca_cert_store(const char *ca_cert, std::size_t size);
-
-  void set_server_certificate_verifier(tls::VerifyCallback verifier);
-
-  void set_session_verifier(
-      std::function<SSLVerifierResponse(tls::session_t)> verifier);
-
-  [[nodiscard]] auto tls_context() const -> tls::ctx_t;
-
 private:
   bool is_ssl_ = false;
 #endif
@@ -2409,16 +2202,6 @@ public:
   ~SSLClient() override;
 
   auto is_valid() const -> bool override;
-
-  void set_ca_cert_store(tls::ca_store_t ca_cert_store);
-  void load_ca_cert_store(const char *ca_cert, std::size_t size);
-
-  void set_server_certificate_verifier(tls::VerifyCallback verifier);
-
-  void set_session_verifier(
-      std::function<SSLVerifierResponse(tls::session_t)> verifier);
-
-  auto tls_context() const -> tls::ctx_t { return ctx_; }
 
 private:
   auto create_and_connect_socket(Socket &socket, Error &error) -> bool override;
@@ -2450,14 +2233,6 @@ private:
   tls::ctx_t ctx_ = nullptr;
   std::mutex ctx_mutex_;
   std::once_flag initialize_cert_;
-
-  bool ca_cert_store_set_ = false;
-
-  bool custom_ca_loaded_ = false;
-
-  std::function<SSLVerifierResponse(tls::session_t)> session_verifier_;
-
-  tls::VerifyCallback server_certificate_verifier_;
 
   friend class ClientImpl;
 };
@@ -2585,11 +2360,6 @@ auto hosted_at(const std::string &hostname) -> std::string;
 
 void hosted_at(const std::string &hostname, std::vector<std::string> &addrs);
 
-auto encode_uri_component(const std::string &value) -> std::string;
-auto encode_uri(const std::string &value) -> std::string;
-auto decode_uri_component(const std::string &value) -> std::string;
-auto decode_uri(const std::string &value) -> std::string;
-
 auto encode_path_component(const std::string &component) -> std::string;
 auto decode_path_component(const std::string &component) -> std::string;
 auto encode_query_component(const std::string &component,
@@ -2597,13 +2367,8 @@ auto encode_query_component(const std::string &component,
 auto decode_query_component(const std::string &component,
                             bool plus_as_space = true) -> std::string;
 
-auto sanitize_filename(const std::string &filename) -> std::string;
-
 auto append_query_params(const std::string &path, const Params &params)
     -> std::string;
-
-auto make_range_header(const Ranges &ranges)
-    -> std::pair<std::string, std::string>;
 
 auto make_basic_authentication_header(const std::string &username,
                                       const std::string &password,
@@ -2673,17 +2438,6 @@ auto params_to_query_str(const Params &params) -> std::string;
 void parse_query_text(const char *data, std::size_t size, Params &params);
 
 void parse_query_text(const std::string &query_text, Params &params);
-
-auto parse_multipart_boundary(const std::string &content_type,
-                              std::string &boundary) -> bool;
-
-auto parse_range_header(const std::string &range_header, Ranges &ranges)
-    -> bool;
-
-auto parse_accept_header(const std::string &accept_header,
-                         std::vector<std::string> &content_types) -> bool;
-
-void parse_disposition_params(const std::string &disposition, Params &params);
 
 auto send_socket(socket_t sock, const void *ptr, size_t size, int flags)
     -> ssize_t;
@@ -2818,7 +2572,6 @@ auto is_field_content(const std::string &value) -> bool;
 auto is_field_value(const std::string &value) -> bool;
 auto is_field_valid(const std::string &name, const std::string &value) -> bool;
 auto is_request_target(const std::string &target) -> bool;
-auto is_host(const std::string &hostname) -> bool;
 
 } // namespace fields
 } // namespace detail
@@ -2834,7 +2587,6 @@ namespace tls {
 auto create_client_context() -> ctx_t;
 void free_context(ctx_t ctx);
 auto set_min_version(ctx_t ctx, Version version) -> bool;
-auto load_ca_pem(ctx_t ctx, const char *pem, size_t len) -> bool;
 auto load_ca_file(ctx_t ctx, const char *file_path) -> bool;
 auto load_ca_dir(ctx_t ctx, const char *dir_path) -> bool;
 auto load_system_certs(ctx_t ctx) -> bool;
@@ -2842,14 +2594,6 @@ auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
                          const char *password) -> bool;
 auto set_client_cert_file(ctx_t ctx, const char *cert_path,
                           const char *key_path, const char *password) -> bool;
-
-auto create_server_context() -> ctx_t;
-auto set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                         const char *password) -> bool;
-auto set_server_cert_file(ctx_t ctx, const char *cert_path,
-                          const char *key_path, const char *password) -> bool;
-auto set_client_ca_file(ctx_t ctx, const char *ca_file, const char *ca_dir)
-    -> bool;
 void set_verify_client(ctx_t ctx, bool require);
 
 auto create_session(ctx_t ctx, socket_t sock) -> session_t;
@@ -2858,17 +2602,10 @@ auto set_sni(session_t session, const char *hostname, bool verify_hostname)
     -> bool;
 
 auto connect(session_t session) -> TlsError;
-auto accept(session_t session) -> TlsError;
-
 auto connect_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
                          time_t timeout_usec, TlsError *err,
                          const std::function<bool()> &interrupted = nullptr)
     -> bool;
-auto accept_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
-                        time_t timeout_usec, TlsError *err,
-                        const std::function<bool()> &interrupted = nullptr)
-    -> bool;
-
 auto read(session_t session, void *buf, size_t len, TlsError &err) -> ssize_t;
 auto write(session_t session, const void *buf, size_t len, TlsError &err)
     -> ssize_t;
@@ -2879,42 +2616,11 @@ auto is_peer_closed(session_t session, socket_t sock) -> bool;
 auto is_peer_closed(session_t session, socket_t sock, TlsError &err) -> bool;
 
 auto get_peer_cert(const_session_t session) -> cert_t;
-
-auto get_peer_certs(const_session_t session, std::vector<cert_t> &certs)
-    -> size_t;
 void free_cert(cert_t cert);
-
 auto verify_hostname(cert_t cert, const char *hostname) -> bool;
 auto hostname_mismatch_code() -> uint64_t;
 auto get_verify_result(const_session_t session) -> long;
-
-auto get_cert_subject_cn(cert_t cert) -> std::string;
-auto get_cert_issuer_name(cert_t cert) -> std::string;
-auto get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) -> bool;
-auto get_cert_validity(cert_t cert, time_t &not_before, time_t &not_after)
-    -> bool;
-auto get_cert_serial(cert_t cert) -> std::string;
-auto get_cert_der(cert_t cert, std::vector<unsigned char> &der) -> bool;
-auto get_sni(const_session_t session) -> const char *;
-
-auto create_ca_store(const char *pem, size_t len) -> ca_store_t;
-void free_ca_store(ca_store_t store);
-auto set_ca_store(ctx_t ctx, ca_store_t store) -> bool;
-
-auto get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) -> size_t;
-auto get_ca_names(ctx_t ctx) -> std::vector<std::string>;
-
-auto update_server_cert(ctx_t ctx, const char *cert_pem, const char *key_pem,
-                        const char *password) -> bool;
-auto update_server_client_ca(ctx_t ctx, const char *ca_pem) -> bool;
-
-auto set_verify_callback(ctx_t ctx, VerifyCallback callback) -> bool;
-auto get_verify_error(const_session_t session) -> long;
-auto verify_error_string(long error_code) -> std::string;
-
-auto peek_error() -> uint64_t;
 auto get_error() -> uint64_t;
-auto error_string(uint64_t code) -> std::string;
 
 } // namespace tls
 #endif
@@ -3783,10 +3489,6 @@ public:
   auto buffered_data(size_t &size) const -> const char * override;
   void consume_buffered(size_t size) override;
 
-  void set_readable_hint() { readable_hint_ = true; }
-
-  void release_buffer();
-
 private:
   auto ensure_readable() -> bool;
 
@@ -3803,8 +3505,6 @@ private:
   std::vector<char> read_buff_;
   size_t read_buff_off_ = 0;
   size_t read_buff_content_size_ = 0;
-  bool readable_hint_ = false;
-
   static const size_t read_buff_size_ = 1024L * 4;
 };
 
@@ -4840,17 +4540,6 @@ inline auto has_header_token(const Headers &headers, const std::string &key,
   return false;
 }
 
-template <typename Map>
-inline auto get_multimap_value(const Map &m, const std::string &key, size_t id)
-    -> typename Map::mapped_type {
-  auto rng = m.equal_range(key);
-  auto it = bounded_next(rng.first, id, rng.second);
-  if (it != rng.second) {
-    return it->second;
-  }
-  return typename Map::mapped_type();
-}
-
 inline void set_header(Headers &headers, const std::string &key,
                        const std::string &val) {
   if (fields::is_field_valid(key, val)) {
@@ -5663,209 +5352,6 @@ inline auto encode_request_target(const std::string &uri, bool path_encode)
   return result;
 }
 
-inline auto parse_multipart_boundary(const std::string &content_type,
-                                     std::string &boundary) -> bool {
-  std::map<std::string, std::string> params;
-  extract_media_type(content_type, &params);
-  auto it = params.find("boundary");
-  if (it == params.end()) {
-    return false;
-  }
-  boundary = it->second;
-
-  return !boundary.empty() && boundary.size() <= 70;
-}
-
-inline void parse_disposition_params(const std::string &disposition,
-                                     Params &params) {
-  std::set<std::string> cache;
-  split_unquoted(
-      disposition.data(), disposition.data() + disposition.size(), ';',
-      [&](const char *parameter_begin, const char *parameter_end) {
-        std::string const kv(parameter_begin, parameter_end);
-        if (cache.contains(kv)) {
-          return;
-        }
-        cache.insert(kv);
-
-        std::string key;
-        std::string val;
-        divide_param_pair(parameter_begin, parameter_end, key, val);
-
-        if (!key.empty()) {
-          params.emplace(case_ignore::to_lower(trim_double_quotes_copy(key)),
-                         unquote_param(val));
-        }
-      });
-}
-
-#ifdef CPPHTTPLIB_NO_EXCEPTIONS
-inline bool parse_range_header(const std::string &range_header,
-                               Ranges &ranges) {
-#else
-inline auto parse_range_header(const std::string &range_header, Ranges &ranges)
-    -> bool try {
-#endif
-  auto is_valid = [](const std::string &str) {
-    return std::all_of(str.cbegin(), str.cend(), is_ascii_digit);
-  };
-
-  if (range_header.size() > 7 &&
-      case_ignore::equal(range_header.substr(0, 6), "bytes=")) {
-    const auto pos = static_cast<size_t>(6);
-    const auto len = static_cast<size_t>(range_header.size() - 6);
-    auto all_valid_ranges = true;
-    split(&range_header[pos], &range_header[pos + len], ',',
-          [&](const char *range_begin, const char *range_end) {
-            if (!all_valid_ranges) {
-              return;
-            }
-
-            const auto *const separator =
-                std::find(range_begin, range_end, '-');
-            if (separator == range_end) {
-              all_valid_ranges = false;
-              return;
-            }
-
-            const auto lhs = std::string(range_begin, separator);
-            const auto rhs = std::string(separator + 1, range_end);
-            if (!is_valid(lhs) || !is_valid(rhs)) {
-              all_valid_ranges = false;
-              return;
-            }
-
-            ssize_t first = -1;
-            if (!lhs.empty()) {
-
-              auto res = detail::from_chars(lhs.data(), lhs.data() + lhs.size(),
-                                            first);
-              if (res.ec != std::errc{}) {
-                all_valid_ranges = false;
-                return;
-              }
-            }
-
-            ssize_t last = -1;
-            if (!rhs.empty()) {
-
-              ssize_t parsed_last = 0;
-              auto res = detail::from_chars(rhs.data(), rhs.data() + rhs.size(),
-                                            parsed_last);
-              if (res.ec == std::errc{}) {
-                last = parsed_last;
-              }
-            }
-
-            if ((first == -1 && last == -1) ||
-                (first != -1 && last != -1 && first > last)) {
-              all_valid_ranges = false;
-              return;
-            }
-
-            ranges.emplace_back(first, last);
-          });
-    return all_valid_ranges && !ranges.empty();
-  }
-  return false;
-#ifdef CPPHTTPLIB_NO_EXCEPTIONS
-}
-#else
-} catch (...) {
-  return false;
-}
-#endif
-
-inline auto remove_quoted_strings(const std::string &s) -> std::string {
-  std::string out;
-  auto in_quotes = false;
-  for (size_t i = 0; i < s.size(); i++) {
-    if (s[i] == '"') {
-      in_quotes = !in_quotes;
-    } else if (!in_quotes) {
-      out += s[i];
-    } else if (s[i] == '\\') {
-      i++;
-    }
-  }
-  return out;
-}
-
-inline auto parse_accept_header(const std::string &accept_header,
-                                std::vector<std::string> &content_types)
-    -> bool {
-
-  if (accept_header.find('"') != std::string::npos) {
-    return parse_accept_header(remove_quoted_strings(accept_header),
-                               content_types);
-  }
-
-  content_types.clear();
-
-  if (accept_header.empty()) {
-    return true;
-  }
-
-  struct AcceptEntry {
-    std::string media_type;
-    double quality{};
-    int order{};
-  };
-
-  std::vector<AcceptEntry> entries;
-  int order = 0;
-  bool has_invalid_entry = false;
-
-  split(accept_header.data(), accept_header.data() + accept_header.size(), ',',
-        [&](const char *entry_begin, const char *entry_end) {
-          std::string entry(entry_begin, entry_end);
-          entry = trim_copy(entry);
-
-          AcceptEntry accept_entry;
-          accept_entry.order = order++;
-
-          if (!parse_quality(entry.data(), entry.data() + entry.size(),
-                             accept_entry.media_type, accept_entry.quality)) {
-            has_invalid_entry = true;
-            return;
-          }
-
-          accept_entry.media_type = extract_media_type(accept_entry.media_type);
-
-          if (accept_entry.media_type.empty()) {
-            has_invalid_entry = true;
-            return;
-          }
-
-          if (accept_entry.media_type != "*" &&
-              accept_entry.media_type.find('/') == std::string::npos) {
-            has_invalid_entry = true;
-            return;
-          }
-
-          entries.push_back(std::move(accept_entry));
-        });
-
-  if (has_invalid_entry) {
-    return false;
-  }
-
-  std::sort(entries.begin(), entries.end(),
-            [](const AcceptEntry &a, const AcceptEntry &b) {
-              if (a.quality != b.quality) {
-                return a.quality > b.quality;
-              }
-              return a.order < b.order;
-            });
-
-  content_types.reserve(entries.size());
-  for (auto &entry : entries) {
-    content_types.push_back(std::move(entry.media_type));
-  }
-
-  return true;
-}
-
 inline auto random_string(size_t length) -> std::string {
   constexpr const char data[] =
       "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -5876,181 +5362,6 @@ inline auto random_string(size_t length) -> std::string {
     c = data[static_cast<unsigned char>(c) % (sizeof(data) - 1)];
   }
   return result;
-}
-
-inline auto is_multipart_boundary_chars_valid(const std::string &boundary)
-    -> bool {
-  auto valid = true;
-  for (const char c : boundary) {
-    if (!is_ascii_alnum(c) && c != '-' && c != '_') {
-      valid = false;
-      break;
-    }
-  }
-  return valid;
-}
-
-inline auto escape_multipart_field(const std::string &s, bool quoted = true)
-    -> std::string {
-  std::string result;
-  result.reserve(s.size());
-  for (auto c : s) {
-    switch (c) {
-    case '"':
-      if (quoted) {
-        result += "%22";
-      } else {
-        result += c;
-      }
-      break;
-    case '\\':
-
-      if (quoted) {
-        result += '\\';
-      }
-      result += c;
-      break;
-    case '\r':
-      result += "%0D";
-      break;
-    case '\n':
-      result += "%0A";
-      break;
-    default:
-      result += c;
-      break;
-    }
-  }
-  return result;
-}
-
-template <typename T>
-inline auto serialize_multipart_formdata_item_begin(const T &item,
-                                                    const std::string &boundary)
-    -> std::string {
-  std::string body = "--" + boundary + "\r\n";
-  body += "Content-Disposition: form-data; name=\"" +
-          escape_multipart_field(item.name) + "\"";
-  if (!item.filename.empty()) {
-    body += "; filename=\"" + escape_multipart_field(item.filename) + "\"";
-  }
-  body += "\r\n";
-  if (!item.content_type.empty()) {
-    body +=
-        "Content-Type: " + escape_multipart_field(item.content_type, false) +
-        "\r\n";
-  }
-  body += "\r\n";
-
-  return body;
-}
-
-inline auto serialize_multipart_formdata_item_end() -> std::string {
-  return "\r\n";
-}
-
-inline auto serialize_multipart_formdata_finish(const std::string &boundary)
-    -> std::string {
-  return "--" + boundary + "--\r\n";
-}
-
-inline auto get_multipart_content_length(const UploadFormDataItems &items,
-                                         const std::string &boundary)
-    -> size_t {
-  size_t total = 0;
-  for (const auto &item : items) {
-    total += serialize_multipart_formdata_item_begin(item, boundary).size();
-    total += item.content.size();
-    total += serialize_multipart_formdata_item_end().size();
-  }
-  total += serialize_multipart_formdata_finish(boundary).size();
-  return total;
-}
-
-struct MultipartSegment {
-  const char *data;
-  size_t size;
-};
-
-inline auto make_multipart_content_provider(const UploadFormDataItems &items,
-                                            const std::string &boundary)
-    -> ContentProvider {
-
-  std::vector<std::string> owned;
-  owned.reserve(items.size() + 1);
-  for (const auto &item : items) {
-    owned.push_back(serialize_multipart_formdata_item_begin(item, boundary));
-  }
-  owned.push_back(serialize_multipart_formdata_finish(boundary));
-
-  std::vector<MultipartSegment> segs;
-  segs.reserve((items.size() * 3) + 1);
-  static const char crlf[] = "\r\n";
-  for (size_t i = 0; i < items.size(); i++) {
-    segs.push_back({owned[i].data(), owned[i].size()});
-    segs.push_back({items[i].content.data(), items[i].content.size()});
-    segs.push_back({crlf, 2});
-  }
-  segs.push_back({owned.back().data(), owned.back().size()});
-
-  struct MultipartState {
-    std::vector<std::string> owned;
-    std::vector<MultipartSegment> segs;
-    std::vector<char> buf = std::vector<char>(CPPHTTPLIB_SEND_BUFSIZ);
-  };
-  auto state = std::make_shared<MultipartState>();
-  state->owned = std::move(owned);
-
-  state->segs = std::move(segs);
-
-  return [state](size_t offset, size_t length, DataSink &sink) -> bool {
-    auto &buf = state->buf;
-    auto buf_size = buf.size();
-    size_t buf_len = 0;
-    size_t remaining = length;
-
-    size_t pos = 0;
-    size_t seg_idx = 0;
-    for (; seg_idx < state->segs.size(); seg_idx++) {
-      const auto &seg = state->segs[seg_idx];
-      if (seg.size > 0 && offset - pos < seg.size) {
-        break;
-      }
-      pos += seg.size;
-    }
-
-    size_t seg_offset = (seg_idx < state->segs.size()) ? offset - pos : 0;
-
-    for (; seg_idx < state->segs.size() && remaining > 0; seg_idx++) {
-      const auto &seg = state->segs[seg_idx];
-      size_t const available = seg.size - seg_offset;
-      size_t to_copy = (std::min)(available, remaining);
-      const char *src = seg.data + seg_offset;
-      seg_offset = 0;
-
-      while (to_copy > 0) {
-        size_t const space = buf_size - buf_len;
-        size_t const chunk = (std::min)(to_copy, space);
-        std::memcpy(buf.data() + buf_len, src, chunk);
-        buf_len += chunk;
-        src += chunk;
-        to_copy -= chunk;
-        remaining -= chunk;
-
-        if (buf_len == buf_size) {
-          if (!sink.write(buf.data(), buf_len)) {
-            return false;
-          }
-          buf_len = 0;
-        }
-      }
-    }
-
-    if (buf_len > 0) {
-      return sink.write(buf.data(), buf_len);
-    }
-    return true;
-  };
 }
 
 inline auto unescape_quoted_pairs(const std::string &input) -> std::string {
@@ -6077,20 +5388,6 @@ inline auto escape_quoted_pairs(const std::string &input) -> std::string {
   }
   return out;
 }
-
-class ContentProviderAdapter {
-public:
-  explicit ContentProviderAdapter(
-      ContentProviderWithoutLength &&content_provider)
-      : content_provider_(std::move(content_provider)) {}
-
-  auto operator()(size_t offset, size_t /*unused*/, DataSink &sink) -> bool {
-    return content_provider_(offset, sink);
-  }
-
-private:
-  ContentProviderWithoutLength content_provider_;
-};
 
 namespace fields {
 
@@ -6162,18 +5459,6 @@ inline auto is_field_valid(const std::string &name, const std::string &value)
 
 inline auto is_request_target(const std::string &target) -> bool {
   return std::all_of(target.begin(), target.end(), is_field_vchar);
-}
-
-inline auto is_host(const std::string &hostname) -> bool {
-  return std::all_of(hostname.begin(), hostname.end(), [](char character) {
-    return is_ascii_alnum(character) || character == '-' || character == '.' ||
-           character == '_' || character == '~' || character == '!' ||
-           character == '$' || character == '&' || character == '\'' ||
-           character == '(' || character == ')' || character == '*' ||
-           character == '+' || character == ',' || character == ';' ||
-           character == '=' || character == '%' || character == ':' ||
-           character == '[' || character == ']';
-  });
 }
 
 } // namespace fields
@@ -6252,8 +5537,6 @@ public:
   void set_max_timeout(time_t msec) override;
   void set_read_interrupt(std::function<bool()> interrupted) override;
 
-  void set_readable_hint() { readable_hint_ = true; }
-
   auto tls_error() const -> const tls::TlsError & { return tls_error_; }
 
 private:
@@ -6270,8 +5553,6 @@ private:
   time_t max_timeout_msec_;
   std::chrono::time_point<std::chrono::steady_clock> start_time_;
   std::function<bool()> read_interrupted_;
-  bool readable_hint_ = false;
-
   mutable tls::TlsError tls_error_;
 };
 
@@ -6485,8 +5766,8 @@ inline auto make_digest_authentication_header(
 inline auto load_client_ca_config(tls::ctx_t ctx,
                                   const std::string &ca_cert_file_path,
                                   const std::string &ca_cert_dir_path,
-                                  bool has_custom_store, SystemCAMode mode,
-                                  uint64_t &backend_error) -> bool {
+                                  SystemCAMode mode, uint64_t &backend_error)
+    -> bool {
   auto ret = true;
 
   if (!ca_cert_file_path.empty()) {
@@ -6501,8 +5782,7 @@ inline auto load_client_ca_config(tls::ctx_t ctx,
     }
   }
 
-  auto has_custom_ca = !ca_cert_file_path.empty() ||
-                       !ca_cert_dir_path.empty() || has_custom_store;
+  auto has_custom_ca = !ca_cert_file_path.empty() || !ca_cert_dir_path.empty();
   if (mode == SystemCAMode::Enabled ||
       (mode == SystemCAMode::Auto && !has_custom_ca)) {
     if (!tls::load_system_certs(ctx)) {
@@ -6511,26 +5791,6 @@ inline auto load_client_ca_config(tls::ctx_t ctx,
   }
 
   return ret;
-}
-
-inline auto ca_certs_to_pem(tls::ctx_t ctx) -> std::string {
-  std::string pem;
-  std::vector<tls::cert_t> certs;
-  tls::get_ca_certs(ctx, certs);
-  for (auto *cert : certs) {
-    std::vector<unsigned char> der;
-    if (tls::get_cert_der(cert, der)) {
-      auto b64 = base64_encode(std::string(der.begin(), der.end()));
-      pem += "-----BEGIN CERTIFICATE-----\n";
-      for (size_t i = 0; i < b64.size(); i += 64) {
-        pem += b64.substr(i, 64);
-        pem += '\n';
-      }
-      pem += "-----END CERTIFICATE-----\n";
-    }
-    tls::free_cert(cert);
-  }
-  return pem;
 }
 
 inline auto pem_c_str(const char *pem, size_t len, std::string &buf) -> const
@@ -6545,8 +5805,6 @@ inline auto pem_c_str(const char *pem, size_t len, std::string &buf) -> const
 struct ClientTlsSessionOptions {
 
   bool server_hostname_verification = true;
-  std::function<SSLVerifierResponse(tls::session_t)> session_verifier;
-
   std::function<bool()> interrupted;
 
   std::mutex *ctx_mutex = nullptr;
@@ -6590,20 +5848,13 @@ inline auto setup_client_tls_session(
     return fail(Error::SSLConnection, 0, 0);
   }
 
-  auto windows_verifies_chain = false;
-
-  auto verify_in_handshake =
-      server_certificate_verification && !windows_verifies_chain;
-
-  verify_in_handshake = verify_in_handshake && !options.session_verifier;
-
   {
     std::unique_lock<std::mutex> guard;
     if (options.ctx_mutex != nullptr) {
       guard = std::unique_lock<std::mutex>(*options.ctx_mutex);
     }
 
-    set_verify_client(ctx, verify_in_handshake);
+    set_verify_client(ctx, server_certificate_verification);
     session = create_session(ctx, sock);
   }
   if (session == nullptr) {
@@ -6612,7 +5863,8 @@ inline auto setup_client_tls_session(
 
   if (!is_ip_address(host)) {
     if (!set_sni(session, host.c_str(),
-                 verify_in_handshake && options.server_hostname_verification)) {
+                 server_certificate_verification &&
+                     options.server_hostname_verification)) {
       return fail(Error::SSLConnection, 0, get_error());
     }
   }
@@ -6623,23 +5875,11 @@ inline auto setup_client_tls_session(
     return fail_tls(tls_err.code, tls_err.backend_code);
   }
 
-  auto verification_status = SSLVerifierResponse::NoDecisionMade;
-  if (options.session_verifier) {
-    verification_status = options.session_verifier(session);
-  }
-
-  if (verification_status == SSLVerifierResponse::CertificateRejected) {
-    return fail(Error::SSLServerVerification, 0, get_error());
-  }
-
-  if (verification_status == SSLVerifierResponse::NoDecisionMade &&
-      server_certificate_verification) {
-    if (!windows_verifies_chain) {
-      auto verify_result = get_verify_result(session);
-      if (verify_result != 0) {
-        return fail_tls(ErrorCode::CertVerifyFailed,
-                        static_cast<uint64_t>(verify_result));
-      }
+  if (server_certificate_verification) {
+    auto verify_result = get_verify_result(session);
+    if (verify_result != 0) {
+      return fail_tls(ErrorCode::CertVerifyFailed,
+                      static_cast<uint64_t>(verify_result));
     }
 
     auto *server_cert = get_peer_cert(session);
@@ -6661,170 +5901,10 @@ inline auto setup_client_tls_session(
 } // namespace detail
 #endif
 
-inline void default_socket_options(socket_t sock) {
-  set_socket_opt(sock, SOL_SOCKET,
-#ifdef SO_REUSEPORT
-                 SO_REUSEPORT,
-#else
-                 SO_REUSEADDR,
-#endif
-                 1);
-}
-
 inline auto set_socket_opt(socket_t sock, int level, int optname, int optval)
     -> bool {
   return detail::set_socket_opt_impl(sock, level, optname, &optval,
                                      sizeof(optval));
-}
-
-inline auto get_bearer_token_auth(const Request &req) -> std::string {
-
-  constexpr const char bearer_prefix[] = "Bearer ";
-  constexpr auto bearer_prefix_len = detail::str_len(bearer_prefix);
-  auto value = req.get_header_value("Authorization");
-  if (value.size() >= bearer_prefix_len &&
-      detail::case_ignore::equal(value.substr(0, bearer_prefix_len),
-                                 bearer_prefix)) {
-    auto pos = value.find_first_not_of(' ', bearer_prefix_len);
-    if (pos != std::string::npos) {
-      return value.substr(pos);
-    }
-  }
-  return "";
-}
-
-inline auto status_message(int status) -> const char * {
-  switch (status) {
-  case StatusCode::Continue_100:
-    return "Continue";
-  case StatusCode::SwitchingProtocol_101:
-    return "Switching Protocols";
-  case StatusCode::Processing_102:
-    return "Processing";
-  case StatusCode::EarlyHints_103:
-    return "Early Hints";
-  case StatusCode::OK_200:
-    return "OK";
-  case StatusCode::Created_201:
-    return "Created";
-  case StatusCode::Accepted_202:
-    return "Accepted";
-  case StatusCode::NonAuthoritativeInformation_203:
-    return "Non-Authoritative Information";
-  case StatusCode::NoContent_204:
-    return "No Content";
-  case StatusCode::ResetContent_205:
-    return "Reset Content";
-  case StatusCode::PartialContent_206:
-    return "Partial Content";
-  case StatusCode::MultiStatus_207:
-    return "Multi-Status";
-  case StatusCode::AlreadyReported_208:
-    return "Already Reported";
-  case StatusCode::IMUsed_226:
-    return "IM Used";
-  case StatusCode::MultipleChoices_300:
-    return "Multiple Choices";
-  case StatusCode::MovedPermanently_301:
-    return "Moved Permanently";
-  case StatusCode::Found_302:
-    return "Found";
-  case StatusCode::SeeOther_303:
-    return "See Other";
-  case StatusCode::NotModified_304:
-    return "Not Modified";
-  case StatusCode::UseProxy_305:
-    return "Use Proxy";
-  case StatusCode::unused_306:
-    return "unused";
-  case StatusCode::TemporaryRedirect_307:
-    return "Temporary Redirect";
-  case StatusCode::PermanentRedirect_308:
-    return "Permanent Redirect";
-  case StatusCode::BadRequest_400:
-    return "Bad Request";
-  case StatusCode::Unauthorized_401:
-    return "Unauthorized";
-  case StatusCode::PaymentRequired_402:
-    return "Payment Required";
-  case StatusCode::Forbidden_403:
-    return "Forbidden";
-  case StatusCode::NotFound_404:
-    return "Not Found";
-  case StatusCode::MethodNotAllowed_405:
-    return "Method Not Allowed";
-  case StatusCode::NotAcceptable_406:
-    return "Not Acceptable";
-  case StatusCode::ProxyAuthenticationRequired_407:
-    return "Proxy Authentication Required";
-  case StatusCode::RequestTimeout_408:
-    return "Request Timeout";
-  case StatusCode::Conflict_409:
-    return "Conflict";
-  case StatusCode::Gone_410:
-    return "Gone";
-  case StatusCode::LengthRequired_411:
-    return "Length Required";
-  case StatusCode::PreconditionFailed_412:
-    return "Precondition Failed";
-  case StatusCode::PayloadTooLarge_413:
-    return "Content Too Large";
-  case StatusCode::UriTooLong_414:
-    return "URI Too Long";
-  case StatusCode::UnsupportedMediaType_415:
-    return "Unsupported Media Type";
-  case StatusCode::RangeNotSatisfiable_416:
-    return "Range Not Satisfiable";
-  case StatusCode::ExpectationFailed_417:
-    return "Expectation Failed";
-  case StatusCode::ImATeapot_418:
-    return "I'm a teapot";
-  case StatusCode::MisdirectedRequest_421:
-    return "Misdirected Request";
-  case StatusCode::UnprocessableContent_422:
-    return "Unprocessable Content";
-  case StatusCode::Locked_423:
-    return "Locked";
-  case StatusCode::FailedDependency_424:
-    return "Failed Dependency";
-  case StatusCode::TooEarly_425:
-    return "Too Early";
-  case StatusCode::UpgradeRequired_426:
-    return "Upgrade Required";
-  case StatusCode::PreconditionRequired_428:
-    return "Precondition Required";
-  case StatusCode::TooManyRequests_429:
-    return "Too Many Requests";
-  case StatusCode::RequestHeaderFieldsTooLarge_431:
-    return "Request Header Fields Too Large";
-  case StatusCode::UnavailableForLegalReasons_451:
-    return "Unavailable For Legal Reasons";
-  case StatusCode::NotImplemented_501:
-    return "Not Implemented";
-  case StatusCode::BadGateway_502:
-    return "Bad Gateway";
-  case StatusCode::ServiceUnavailable_503:
-    return "Service Unavailable";
-  case StatusCode::GatewayTimeout_504:
-    return "Gateway Timeout";
-  case StatusCode::HttpVersionNotSupported_505:
-    return "HTTP Version Not Supported";
-  case StatusCode::VariantAlsoNegotiates_506:
-    return "Variant Also Negotiates";
-  case StatusCode::InsufficientStorage_507:
-    return "Insufficient Storage";
-  case StatusCode::LoopDetected_508:
-    return "Loop Detected";
-  case StatusCode::NotExtended_510:
-    return "Not Extended";
-  case StatusCode::NetworkAuthenticationRequired_511:
-    return "Network Authentication Required";
-
-  case StatusCode::InternalServerError_500:
-    return "Internal Server Error";
-  default:
-    return "";
-  }
 }
 
 inline auto to_string(const Error error) -> std::string {
@@ -6957,98 +6037,6 @@ inline void hosted_at(const std::string &hostname,
   }
 }
 
-inline auto encode_uri_component(const std::string &value) -> std::string {
-  std::ostringstream escaped;
-  escaped.fill('0');
-  escaped << std::hex;
-
-  for (auto c : value) {
-    if (detail::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' ||
-        c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')') {
-      escaped << c;
-    } else {
-      escaped << std::uppercase;
-      escaped << '%' << std::setw(2)
-              << static_cast<int>(static_cast<unsigned char>(c));
-      escaped << std::nouppercase;
-    }
-  }
-
-  return escaped.str();
-}
-
-inline auto encode_uri(const std::string &value) -> std::string {
-  std::ostringstream escaped;
-  escaped.fill('0');
-  escaped << std::hex;
-
-  for (auto c : value) {
-    if (detail::is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' ||
-        c == '!' || c == '~' || c == '*' || c == '\'' || c == '(' || c == ')' ||
-        c == ';' || c == '/' || c == '?' || c == ':' || c == '@' || c == '&' ||
-        c == '=' || c == '+' || c == '$' || c == ',' || c == '#') {
-      escaped << c;
-    } else {
-      escaped << std::uppercase;
-      escaped << '%' << std::setw(2)
-              << static_cast<int>(static_cast<unsigned char>(c));
-      escaped << std::nouppercase;
-    }
-  }
-
-  return escaped.str();
-}
-
-inline auto decode_uri_component(const std::string &value) -> std::string {
-  std::string result;
-
-  for (size_t i = 0; i < value.size(); i++) {
-    if (value[i] == '%' && i + 2 < value.size()) {
-      auto val = 0;
-      if (detail::from_hex_to_i(value, i + 1, 2, val)) {
-        result += static_cast<char>(val);
-        i += 2;
-      } else {
-        result += value[i];
-      }
-    } else {
-      result += value[i];
-    }
-  }
-
-  return result;
-}
-
-inline auto decode_uri(const std::string &value) -> std::string {
-  std::string result;
-
-  for (size_t i = 0; i < value.size(); i++) {
-    if (value[i] == '%' && i + 2 < value.size()) {
-      auto val = 0;
-      if (detail::from_hex_to_i(value, i + 1, 2, val)) {
-        auto c = static_cast<char>(val);
-
-        if (c == ';' || c == '/' || c == '?' || c == ':' || c == '@' ||
-            c == '&' || c == '=' || c == '+' || c == '$' || c == ',' ||
-            c == '#') {
-          result += value[i];
-          result += value[i + 1];
-          result += value[i + 2];
-        } else {
-          result += c;
-        }
-        i += 2;
-      } else {
-        result += value[i];
-      }
-    } else {
-      result += value[i];
-    }
-  }
-
-  return result;
-}
-
 inline auto encode_path_component(const std::string &component) -> std::string {
   std::string result;
   result.reserve(component.size() * 3);
@@ -7170,29 +6158,6 @@ inline auto decode_query_component(const std::string &component,
   return result;
 }
 
-inline auto sanitize_filename(const std::string &filename) -> std::string {
-
-  auto pos = filename.find_last_of("/\\");
-  auto result =
-      (pos != std::string::npos) ? filename.substr(pos + 1) : filename;
-
-  result.erase(std::remove(result.begin(), result.end(), '\0'), result.end());
-
-  {
-    auto start = result.find_first_not_of(" \t");
-    auto end = result.find_last_not_of(" \t");
-    result = (start == std::string::npos)
-                 ? ""
-                 : result.substr(start, end - start + 1);
-  }
-
-  if (result == "." || result == "..") {
-    return "";
-  }
-
-  return result;
-}
-
 inline auto append_query_params(const std::string &path, const Params &params)
     -> std::string {
 
@@ -7204,26 +6169,6 @@ inline auto append_query_params(const std::string &path, const Params &params)
     path_with_query.append(path, fragment_pos);
   }
   return path_with_query;
-}
-
-inline auto make_range_header(const Ranges &ranges)
-    -> std::pair<std::string, std::string> {
-  std::string field = "bytes=";
-  auto i = 0;
-  for (const auto &r : ranges) {
-    if (i != 0) {
-      field += ", ";
-    }
-    if (r.first != -1) {
-      field += std::to_string(r.first);
-    }
-    field += '-';
-    if (r.second != -1) {
-      field += std::to_string(r.second);
-    }
-    i++;
-  }
-  return std::make_pair("Range", std::move(field));
 }
 
 inline auto make_basic_authentication_header(const std::string &username,
@@ -7286,137 +6231,6 @@ inline void Request::set_header(const std::string &key,
   detail::set_header(headers, key, val);
 }
 
-inline auto Request::has_trailer(const std::string &key) const -> bool {
-  return trailers.find(key) != trailers.end();
-}
-
-inline auto Request::get_trailer_value(const std::string &key, size_t id) const
-    -> std::string {
-  return detail::get_multimap_value(trailers, key, id);
-}
-
-inline auto Request::get_trailer_value_count(const std::string &key) const
-    -> size_t {
-  return trailers.count(key);
-}
-
-inline auto Request::has_param(const std::string &key) const -> bool {
-  return params.find(key) != params.end();
-}
-
-inline auto Request::get_param_value(const std::string &key, size_t id) const
-    -> std::string {
-  return detail::get_multimap_value(params, key, id);
-}
-
-inline auto Request::get_param_values(const std::string &key) const
-    -> std::vector<std::string> {
-  auto rng = params.equal_range(key);
-  std::vector<std::string> values;
-  values.reserve(static_cast<size_t>(std::distance(rng.first, rng.second)));
-  for (auto it = rng.first; it != rng.second; ++it) {
-    values.push_back(it->second);
-  }
-  return values;
-}
-
-inline auto Request::get_param_value_count(const std::string &key) const
-    -> size_t {
-  return params.count(key);
-}
-
-inline auto Request::is_multipart_form_data() const -> bool {
-  const auto &content_type = get_header_value("Content-Type");
-  return detail::case_ignore::equal(detail::extract_media_type(content_type),
-                                    "multipart/form-data");
-}
-
-inline auto MultipartFormData::get_field(const std::string &key,
-                                         size_t id) const -> std::string {
-  auto rng = fields.equal_range(key);
-  auto it = detail::bounded_next(rng.first, id, rng.second);
-  if (it != rng.second) {
-    return it->second.content;
-  }
-  return {};
-}
-
-inline auto MultipartFormData::get_fields(const std::string &key) const
-    -> std::vector<std::string> {
-  std::vector<std::string> values;
-  auto rng = fields.equal_range(key);
-  for (auto it = rng.first; it != rng.second; it++) {
-    values.push_back(it->second.content);
-  }
-  return values;
-}
-
-inline auto MultipartFormData::has_field(const std::string &key) const -> bool {
-  return fields.find(key) != fields.end();
-}
-
-inline auto MultipartFormData::get_field_count(const std::string &key) const
-    -> size_t {
-  return fields.count(key);
-}
-
-inline auto MultipartFormData::get_file(const std::string &key, size_t id) const
-    -> FormData {
-  return detail::get_multimap_value(files, key, id);
-}
-
-inline auto MultipartFormData::get_files(const std::string &key) const
-    -> std::vector<FormData> {
-  std::vector<FormData> values;
-  auto rng = files.equal_range(key);
-  for (auto it = rng.first; it != rng.second; it++) {
-    values.push_back(it->second);
-  }
-  return values;
-}
-
-inline auto MultipartFormData::has_file(const std::string &key) const -> bool {
-  return files.find(key) != files.end();
-}
-
-inline auto MultipartFormData::get_file_count(const std::string &key) const
-    -> size_t {
-  return files.count(key);
-}
-
-inline auto is_valid_multipart_boundary(const std::string &boundary) -> bool {
-  return detail::is_multipart_boundary_chars_valid(boundary);
-}
-
-namespace detail {
-
-inline void clear_content_provider(Response &res) {
-  auto old = std::move(res.owned_provider_);
-
-  res.content_length_ = 0;
-  res.is_chunked_content_provider_ = false;
-  res.is_file_content_provider_ = false;
-  res.content_coding_ = EncodingType::None;
-  res.file_content_path_.clear();
-  res.file_content_content_type_.clear();
-
-  old.release();
-}
-
-inline void clear_content(Response &res) {
-  res.body.clear();
-  clear_content_provider(res);
-}
-
-inline void set_content_type(Response &res, std::string content_type) {
-  res.headers.erase("Content-Type");
-  if (fields::is_field_value(content_type)) {
-    res.headers.emplace("Content-Type", std::move(content_type));
-  }
-}
-
-} // namespace detail
-
 inline auto Response::get_header_value_u64(const std::string &key, size_t def,
                                            size_t id) const -> size_t {
   return detail::get_header_value_u64(headers, key, def, id);
@@ -7440,112 +6254,6 @@ inline void Response::set_header(const std::string &key,
                                  const std::string &val) {
   detail::set_header(headers, key, val);
 }
-inline auto Response::has_trailer(const std::string &key) const -> bool {
-  return trailers.find(key) != trailers.end();
-}
-
-inline auto Response::get_trailer_value(const std::string &key, size_t id) const
-    -> std::string {
-  return detail::get_multimap_value(trailers, key, id);
-}
-
-inline auto Response::get_trailer_value_count(const std::string &key) const
-    -> size_t {
-  return trailers.count(key);
-}
-
-inline void Response::set_redirect(const std::string &url, int stat) {
-  if (detail::fields::is_field_value(url)) {
-    set_header("Location", url);
-    if (300 <= stat && stat < 400) {
-      this->status = stat;
-    } else {
-      this->status = StatusCode::Found_302;
-    }
-  }
-}
-
-inline void Response::set_content(const char *content_data,
-                                  size_t content_length,
-                                  std::string content_type) {
-  body.assign(content_data, content_length);
-  detail::clear_content_provider(*this);
-  detail::set_content_type(*this, std::move(content_type));
-}
-
-inline void Response::set_content(std::string content,
-                                  std::string content_type) {
-  body = std::move(content);
-  detail::clear_content_provider(*this);
-  detail::set_content_type(*this, std::move(content_type));
-}
-
-inline void Response::set_content_provider(
-    size_t in_length, std::string content_type, ContentProvider provider,
-    ContentProviderResourceReleaser resource_releaser) {
-  detail::clear_content(*this);
-  detail::set_content_type(*this, std::move(content_type));
-
-  content_length_ = in_length;
-  if (in_length > 0) {
-    owned_provider_.provider = std::move(provider);
-  }
-  owned_provider_.releaser = std::move(resource_releaser);
-}
-
-inline void Response::set_content_provider(
-    std::string content_type, ContentProviderWithoutLength provider,
-    ContentProviderResourceReleaser resource_releaser) {
-  detail::clear_content(*this);
-  detail::set_content_type(*this, std::move(content_type));
-
-  owned_provider_.provider =
-      detail::ContentProviderAdapter(std::move(provider));
-  owned_provider_.releaser = std::move(resource_releaser);
-}
-
-inline void Response::set_chunked_content_provider(
-    std::string content_type, ContentProviderWithoutLength provider,
-    ContentProviderResourceReleaser resource_releaser) {
-  set_content_provider(std::move(content_type), std::move(provider),
-                       std::move(resource_releaser));
-  is_chunked_content_provider_ = true;
-}
-
-inline void Response::set_file_content(std::string path,
-                                       std::string content_type) {
-  detail::clear_content(*this);
-  headers.erase("Content-Type");
-
-  file_content_path_ = std::move(path);
-  file_content_content_type_ = std::move(content_type);
-}
-
-inline void Response::set_file_content(std::string path) {
-  set_file_content(std::move(path), std::string());
-}
-
-inline auto Result::get_request_header_value_u64(const std::string &key,
-                                                 size_t def, size_t id) const
-    -> size_t {
-  return detail::get_header_value_u64(request_headers_, key, def, id);
-}
-
-inline auto Result::has_request_header(const std::string &key) const -> bool {
-  return request_headers_.find(key) != request_headers_.end();
-}
-
-inline auto Result::get_request_header_value(const std::string &key,
-                                             const char *def, size_t id) const
-    -> std::string {
-  return detail::get_header_value(request_headers_, key, def, id);
-}
-
-inline auto Result::get_request_header_value_count(const std::string &key) const
-    -> size_t {
-  return request_headers_.count(key);
-}
-
 inline auto Stream::write(const char *ptr) -> ssize_t {
   return write(ptr, strlen(ptr));
 }
@@ -7684,22 +6392,11 @@ inline auto SocketStream::wait_writable() const -> bool {
   return select_write(sock_, write_timeout_sec_, write_timeout_usec_) > 0;
 }
 
-inline auto SocketStream::ensure_readable() -> bool {
-  if (readable_hint_) {
-    readable_hint_ = false;
-    return true;
-  }
-  return wait_readable();
-}
+inline auto SocketStream::ensure_readable() -> bool { return wait_readable(); }
 
 inline auto SocketStream::buffered_data(size_t &size) const -> const char * {
   size = read_buff_content_size_ - read_buff_off_;
   return (size != 0U) ? read_buff_.data() + read_buff_off_ : nullptr;
-}
-
-inline void SocketStream::release_buffer() {
-  assert(read_buff_off_ == read_buff_content_size_);
-  std::vector<char>().swap(read_buff_);
 }
 
 inline void SocketStream::consume_buffered(size_t size) {
@@ -8180,10 +6877,6 @@ inline auto SSLSocketStream::wait_writable() const -> bool {
 }
 
 inline auto SSLSocketStream::ensure_readable() -> bool {
-  if (readable_hint_) {
-    readable_hint_ = false;
-    return true;
-  }
   return wait_readable();
 }
 
@@ -9035,28 +7728,6 @@ inline auto ClientImpl::create_redirect_client(
 
     redirect_client.set_ca_cert_path(ca_cert_file_path_, ca_cert_dir_path_);
 
-    if (is_ssl()) {
-      auto &self = dynamic_cast<SSLClient &>(*this);
-
-      if (self.ca_cert_store_set_) {
-        std::string pem;
-        {
-          std::scoped_lock const guard(self.ctx_mutex_);
-          pem = detail::ca_certs_to_pem(self.ctx_);
-        }
-        redirect_client.load_ca_cert_store(pem.data(), pem.size());
-        redirect_client.ca_cert_store_set_ = true;
-      } else if (self.custom_ca_loaded_) {
-        redirect_client.load_ca_cert_store(ca_cert_pem_.c_str(),
-                                           ca_cert_pem_.size());
-      }
-      redirect_client.set_session_verifier(self.session_verifier_);
-      if (self.server_certificate_verifier_) {
-        redirect_client.set_server_certificate_verifier(
-            self.server_certificate_verifier_);
-      }
-    }
-
     return send_redirect(redirect_client, req, res, path, location, error);
 #else
 
@@ -9632,11 +8303,6 @@ inline void ClientImpl::set_follow_location(bool on) { follow_location_ = on; }
 
 inline void ClientImpl::set_path_encode(bool on) { path_encode_ = on; }
 
-inline void
-ClientImpl::set_hostname_addr_map(std::map<std::string, std::string> addr_map) {
-  set_direct_hostname_addr_map(std::move(addr_map));
-}
-
 inline void ClientImpl::set_direct_hostname_addr_map(
     std::map<std::string, std::string> addr_map) {
   addr_map_ = std::move(addr_map);
@@ -9847,11 +8513,6 @@ inline auto Client::is_socket_open() const -> size_t {
 }
 
 inline auto Client::socket() const -> socket_t { return cli_->socket(); }
-
-inline void
-Client::set_hostname_addr_map(std::map<std::string, std::string> addr_map) {
-  cli_->set_direct_hostname_addr_map(std::move(addr_map));
-}
 
 inline void Client::set_direct_hostname_addr_map(
     std::map<std::string, std::string> addr_map) {
@@ -10206,52 +8867,6 @@ inline SSLClient::SSLClient(const std::string &host, int port,
   }
 }
 
-inline void SSLClient::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
-  if ((ca_cert_store != nullptr) && (ctx_ != nullptr)) {
-
-    tls::set_ca_store(ctx_, ca_cert_store);
-    ca_cert_store_set_ = true;
-  } else if (ca_cert_store != nullptr) {
-    tls::free_ca_store(ca_cert_store);
-  }
-  custom_ca_loaded_ = true;
-  tls_settings_changed();
-}
-
-inline void
-SSLClient::set_server_certificate_verifier(tls::VerifyCallback verifier) {
-  if (ctx_ == nullptr) {
-    return;
-  }
-  server_certificate_verifier_ = verifier;
-  {
-
-    std::scoped_lock const guard(ctx_mutex_);
-    tls::set_verify_callback(ctx_, std::move(verifier));
-  }
-  tls_settings_changed();
-}
-
-inline void SSLClient::set_session_verifier(
-    std::function<SSLVerifierResponse(tls::session_t)> verifier) {
-  session_verifier_ = std::move(verifier);
-  tls_settings_changed();
-}
-
-inline void SSLClient::load_ca_cert_store(const char *ca_cert,
-                                          std::size_t size) {
-  if ((ctx_ != nullptr) && (ca_cert != nullptr) && size > 0) {
-
-    if (!ca_cert_pem_.empty() && ca_cert_pem_.back() != '\n') {
-      ca_cert_pem_ += '\n';
-    }
-    ca_cert_pem_.append(ca_cert, size);
-    tls::load_ca_pem(ctx_, ca_cert, size);
-  }
-  custom_ca_loaded_ = true;
-  tls_settings_changed();
-}
-
 inline auto SSLClient::load_certs() -> bool {
   auto ret = true;
 
@@ -10259,8 +8874,8 @@ inline auto SSLClient::load_certs() -> bool {
     std::scoped_lock const guard(ctx_mutex_);
 
     ret = detail::load_client_ca_config(ctx_, ca_cert_file_path_,
-                                        ca_cert_dir_path_, custom_ca_loaded_,
-                                        system_ca_mode_, last_backend_error_);
+                                        ca_cert_dir_path_, system_ca_mode_,
+                                        last_backend_error_);
   });
 
   return ret;
@@ -10277,7 +8892,6 @@ inline auto SSLClient::initialize_ssl(Socket &socket, Error &error) -> bool {
 
   detail::ClientTlsSessionOptions options;
   options.server_hostname_verification = server_hostname_verification_;
-  options.session_verifier = session_verifier_;
   options.interrupted = stop_interrupt();
   options.ctx_mutex = &ctx_mutex_;
 
@@ -10333,223 +8947,18 @@ inline void Client::set_ca_cert_path(const std::string &ca_cert_file_path,
   cli_->set_ca_cert_path(ca_cert_file_path, ca_cert_dir_path);
 }
 
-inline void Client::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
-  if (is_ssl_) {
-    dynamic_cast<SSLClient &>(*cli_).set_ca_cert_store(ca_cert_store);
-  } else if (ca_cert_store != nullptr) {
-    tls::free_ca_store(ca_cert_store);
-  }
-}
-
-inline void Client::load_ca_cert_store(const char *ca_cert, std::size_t size) {
-  if (is_ssl_) {
-
-    dynamic_cast<SSLClient &>(*cli_).load_ca_cert_store(ca_cert, size);
-  }
-}
-
-inline void
-Client::set_server_certificate_verifier(tls::VerifyCallback verifier) {
-  if (is_ssl_) {
-    dynamic_cast<SSLClient &>(*cli_).set_server_certificate_verifier(
-        std::move(verifier));
-  }
-}
-
-inline void Client::set_session_verifier(
-    std::function<SSLVerifierResponse(tls::session_t)> verifier) {
-  if (is_ssl_) {
-    dynamic_cast<SSLClient &>(*cli_).set_session_verifier(std::move(verifier));
-  }
-}
-
-inline auto Client::tls_context() const -> tls::ctx_t {
-  if (is_ssl_) {
-    return dynamic_cast<SSLClient &>(*cli_).tls_context();
-  }
-  return nullptr;
-}
-
 #endif
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
 
 namespace tls {
 
-inline auto get_peer_cert_from_session(const_session_t session) -> PeerCert {
-  return PeerCert(get_peer_cert(session));
-}
-
 inline auto is_peer_closed(session_t session, socket_t sock) -> bool {
   TlsError err;
   return is_peer_closed(session, sock, err);
 }
 
-namespace impl {
-
-inline auto verify_callback_mutex() -> std::mutex & {
-  static std::mutex mutex;
-  return mutex;
-}
-
-inline auto run_verify_callback(const VerifyCallback &callback,
-                                const VerifyContext &ctx) -> bool {
-#ifdef CPPHTTPLIB_NO_EXCEPTIONS
-  return callback(ctx);
-#else
-  try {
-    return callback(ctx);
-  } catch (...) {
-    return false;
-  }
-#endif
-}
-
-} // namespace impl
-
-inline auto set_client_ca_file(ctx_t ctx, const char *ca_file,
-                               const char *ca_dir) -> bool {
-  if (ctx == nullptr) {
-    return false;
-  }
-
-  bool success = true;
-  if ((ca_file != nullptr) && (*ca_file != 0)) {
-    if (!load_ca_file(ctx, ca_file)) {
-      success = false;
-    }
-  }
-  if ((ca_dir != nullptr) && (*ca_dir != 0)) {
-    if (!load_ca_dir(ctx, ca_dir)) {
-      success = false;
-    }
-  }
-
-  if ((ca_file != nullptr) && (*ca_file != 0)) {
-    auto *list = SSL_load_client_CA_file(ca_file);
-    if (list != nullptr) {
-      SSL_CTX_set_client_CA_list(static_cast<SSL_CTX *>(ctx), list);
-    }
-  }
-
-  return success;
-}
-
-inline auto set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                                const char *password) -> bool {
-  return set_client_cert_pem(ctx, cert, key, password);
-}
-
-inline auto set_server_cert_file(ctx_t ctx, const char *cert_path,
-                                 const char *key_path, const char *password)
-    -> bool {
-  return set_client_cert_file(ctx, cert_path, key_path, password);
-}
-
-inline PeerCert::PeerCert() = default;
-
-inline PeerCert::PeerCert(cert_t cert) : cert_(cert) {}
-
-inline PeerCert::PeerCert(PeerCert &&other) noexcept : cert_(other.cert_) {
-  other.cert_ = nullptr;
-}
-
-inline auto PeerCert::operator=(PeerCert &&other) noexcept -> PeerCert & {
-  if (this != &other) {
-    if (cert_ != nullptr) {
-      free_cert(cert_);
-    }
-    cert_ = other.cert_;
-    other.cert_ = nullptr;
-  }
-  return *this;
-}
-
-inline PeerCert::~PeerCert() {
-  if (cert_ != nullptr) {
-    free_cert(cert_);
-  }
-}
-
-inline PeerCert::operator bool() const { return cert_ != nullptr; }
-
-inline auto PeerCert::subject_cn() const -> std::string {
-  return (cert_ != nullptr) ? get_cert_subject_cn(cert_) : std::string();
-}
-
-inline auto PeerCert::issuer_name() const -> std::string {
-  return (cert_ != nullptr) ? get_cert_issuer_name(cert_) : std::string();
-}
-
-inline auto PeerCert::check_hostname(const char *hostname) const -> bool {
-  return (cert_ != nullptr) ? verify_hostname(cert_, hostname) : false;
-}
-
-inline auto PeerCert::sans() const -> std::vector<SanEntry> {
-  std::vector<SanEntry> result;
-  if (cert_ != nullptr) {
-    get_cert_sans(cert_, result);
-  }
-  return result;
-}
-
-inline auto PeerCert::validity(time_t &not_before, time_t &not_after) const
-    -> bool {
-  return (cert_ != nullptr) ? get_cert_validity(cert_, not_before, not_after)
-                            : false;
-}
-
-inline auto PeerCert::serial() const -> std::string {
-  return (cert_ != nullptr) ? get_cert_serial(cert_) : std::string();
-}
-
-inline auto VerifyContext::subject_cn() const -> std::string {
-  return (cert != nullptr) ? get_cert_subject_cn(cert) : std::string();
-}
-
-inline auto VerifyContext::issuer_name() const -> std::string {
-  return (cert != nullptr) ? get_cert_issuer_name(cert) : std::string();
-}
-
-inline auto VerifyContext::check_hostname(const char *hostname) const -> bool {
-  return (cert != nullptr) ? verify_hostname(cert, hostname) : false;
-}
-
-inline auto VerifyContext::sans() const -> std::vector<SanEntry> {
-  std::vector<SanEntry> result;
-  if (cert != nullptr) {
-    get_cert_sans(cert, result);
-  }
-  return result;
-}
-
-inline auto VerifyContext::validity(time_t &not_before, time_t &not_after) const
-    -> bool {
-  return (cert != nullptr) ? get_cert_validity(cert, not_before, not_after)
-                           : false;
-}
-
-inline auto VerifyContext::serial() const -> std::string {
-  return (cert != nullptr) ? get_cert_serial(cert) : std::string();
-}
-
-inline auto TlsError::verify_error_to_string(long error_code) -> std::string {
-  return verify_error_string(error_code);
-}
-
 } // namespace tls
-
-inline auto Request::peer_cert() const -> tls::PeerCert {
-  return tls::get_peer_cert_from_session(ssl);
-}
-
-inline auto Request::sni() const -> std::string {
-  if (ssl == nullptr) {
-    return {};
-  }
-  const char *s = tls::get_sni(ssl);
-  return (s != nullptr) ? std::string(s) : std::string();
-}
 
 #endif
 
@@ -10596,130 +9005,10 @@ inline void fill_connect_error(SSL *ssl, int ret, TlsError &err) {
   err.backend_code = static_cast<uint64_t>(verify_result);
 }
 
-inline auto create_client_ca_list_from_pem(const char *ca_pem)
-    -> STACK_OF(X509_NAME) * {
-  if (ca_pem == nullptr) {
-    return nullptr;
-  }
-
-  auto *ca_list = sk_X509_NAME_new_null();
-  if (ca_list == nullptr) {
-    return nullptr;
-  }
-
-  BIO *bio = BIO_new_mem_buf(ca_pem, -1);
-  if (bio == nullptr) {
-    sk_X509_NAME_pop_free(ca_list, X509_NAME_free);
-    return nullptr;
-  }
-
-  X509 *cert = nullptr;
-  while ((cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) !=
-         nullptr) {
-    const X509_NAME *name = X509_get_subject_name(cert);
-    if (name != nullptr) {
-      sk_X509_NAME_push(ca_list, X509_NAME_dup(const_cast<X509_NAME *>(name)));
-    }
-    X509_free(cert);
-  }
-  BIO_free(bio);
-
-  return ca_list;
-}
-
-inline auto x509_name_to_string(const X509_NAME *name) -> std::string {
-  auto *str = X509_NAME_oneline(name, nullptr, 0);
-  if (str == nullptr) {
-    return {};
-  }
-  auto se = detail::scope_exit([&] { OPENSSL_free(str); });
-  return {str};
-}
-
-inline void free_verify_callback(void * /*unused*/, void *ptr,
-                                 CRYPTO_EX_DATA * /*unused*/, int /*unused*/,
-                                 long /*unused*/, void * /*unused*/) {
-  delete static_cast<std::shared_ptr<VerifyCallback> *>(ptr);
-}
-
-inline auto verify_callback_index() -> int {
-  static const auto index = SSL_CTX_get_ex_new_index(
-      0, nullptr, nullptr, nullptr, free_verify_callback);
-  return index;
-}
-
-inline auto openssl_verify_callback(int preverify_ok, X509_STORE_CTX *ctx)
-    -> int {
-
-  auto *ssl = static_cast<SSL *>(
-      X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
-  if (ssl == nullptr) {
-    return preverify_ok;
-  }
-
-  std::shared_ptr<VerifyCallback> callback;
-  {
-    std::scoped_lock const guard(verify_callback_mutex());
-    auto *stored = static_cast<std::shared_ptr<VerifyCallback> *>(
-        SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), verify_callback_index()));
-    if (stored != nullptr) {
-      callback = *stored;
-    }
-  }
-  if (!callback) {
-    return preverify_ok;
-  }
-
-  auto *cert = X509_STORE_CTX_get_current_cert(ctx);
-  int const depth = X509_STORE_CTX_get_error_depth(ctx);
-  int const error = X509_STORE_CTX_get_error(ctx);
-
-  VerifyContext verify_ctx{};
-  verify_ctx.session = static_cast<session_t>(ssl);
-  verify_ctx.cert = static_cast<cert_t>(cert);
-  verify_ctx.depth = depth;
-  verify_ctx.preverify_ok = (preverify_ok != 0);
-  verify_ctx.error_code = error;
-  verify_ctx.error_string =
-      (error != X509_V_OK) ? X509_verify_cert_error_string(error) : nullptr;
-
-  auto accepted = run_verify_callback(*callback, verify_ctx);
-
-  if ((SSL_is_server(ssl) == 0) &&
-      ((SSL_get_verify_mode(ssl) & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) != 0)) {
-    accepted = accepted && (preverify_ok != 0);
-  }
-  return accepted ? 1 : 0;
-}
-
 inline void apply_verify_mode(SSL_CTX *ssl_ctx, bool require) {
-  auto has_callback =
-      SSL_CTX_get_ex_data(ssl_ctx, verify_callback_index()) != nullptr;
   auto mode = require ? (SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT)
-                      : (has_callback ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
-  SSL_CTX_set_verify(ssl_ctx, mode,
-                     has_callback ? openssl_verify_callback : nullptr);
-}
-
-#if !defined(OPENSSL_IS_BORINGSSL) && !defined(LIBRESSL_VERSION_NUMBER) &&     \
-    OPENSSL_VERSION_NUMBER >= 0x30300000L
-#define CPPHTTPLIB_HAS_X509_STORE_GET1_OBJECTS
-#endif
-
-inline auto get_store_objects(X509_STORE *store) -> STACK_OF(X509_OBJECT) * {
-#ifdef CPPHTTPLIB_HAS_X509_STORE_GET1_OBJECTS
-  return X509_STORE_get1_objects(store);
-#else
-  return X509_STORE_get0_objects(store);
-#endif
-}
-
-inline void release_store_objects(STACK_OF(X509_OBJECT) * objs) {
-#ifdef CPPHTTPLIB_HAS_X509_STORE_GET1_OBJECTS
-  sk_X509_OBJECT_pop_free(objs, X509_OBJECT_free);
-#else
-  (void)objs;
-#endif
+                      : SSL_VERIFY_NONE;
+  SSL_CTX_set_verify(ssl_ctx, mode, nullptr);
 }
 
 } // namespace impl
@@ -10747,44 +9036,6 @@ inline auto set_min_version(ctx_t ctx, Version version) -> bool {
   }
   return SSL_CTX_set_min_proto_version(static_cast<SSL_CTX *>(ctx),
                                        static_cast<uint16_t>(version)) == 1;
-}
-
-inline auto load_ca_pem(ctx_t ctx, const char *pem, size_t len) -> bool {
-  if ((ctx == nullptr) || (pem == nullptr) || len == 0) {
-    return false;
-  }
-
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (store == nullptr) {
-    return false;
-  }
-
-  auto *bio = BIO_new_mem_buf(pem, static_cast<int>(len));
-  if (bio == nullptr) {
-    return false;
-  }
-
-  bool ok = true;
-  X509 *cert = nullptr;
-  while ((cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) !=
-         nullptr) {
-    if (X509_STORE_add_cert(store, cert) != 1) {
-
-      auto err = ERR_peek_last_error();
-      if (ERR_GET_REASON(err) != X509_R_CERT_ALREADY_IN_HASH_TABLE) {
-        ok = false;
-      }
-    }
-    X509_free(cert);
-    if (!ok) {
-      break;
-    }
-  }
-  BIO_free(bio);
-
-  ERR_clear_error();
-  return ok;
 }
 
 inline auto load_ca_file(ctx_t ctx, const char *file_path) -> bool {
@@ -10874,21 +9125,6 @@ inline auto set_client_cert_file(ctx_t ctx, const char *cert_path,
          SSL_CTX_use_PrivateKey_file(ssl_ctx, key_path, SSL_FILETYPE_PEM) == 1;
 }
 
-inline auto create_server_context() -> ctx_t {
-  SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
-  if (ctx != nullptr) {
-
-    SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION |
-                                 SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION |
-                                 SSL_OP_NO_RENEGOTIATION);
-    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-
-    static const unsigned char sid_ctx[] = "cpp-httplib";
-    SSL_CTX_set_session_id_context(ctx, sid_ctx, sizeof(sid_ctx) - 1);
-  }
-  return static_cast<ctx_t>(ctx);
-}
-
 inline void set_verify_client(ctx_t ctx, bool require) {
   if (ctx == nullptr) {
     return;
@@ -10967,25 +9203,6 @@ inline auto connect(session_t session) -> TlsError {
   return err;
 }
 
-inline auto accept(session_t session) -> TlsError {
-  if (session == nullptr) {
-    return {};
-  }
-
-  auto *ssl = static_cast<SSL *>(session);
-  auto ret = SSL_accept(ssl);
-
-  TlsError err;
-  if (ret == 1) {
-    err.code = ErrorCode::Success;
-  } else {
-    auto ssl_err = SSL_get_error(ssl, ret);
-    err.code = impl::map_ssl_error(ssl_err, err.sys_errno);
-    err.backend_code = ERR_get_error();
-  }
-  return err;
-}
-
 inline auto connect_nonblocking(session_t session, socket_t sock,
                                 time_t timeout_sec, time_t timeout_usec,
                                 TlsError *err,
@@ -11033,63 +9250,6 @@ inline auto connect_nonblocking(session_t session, socket_t sock,
     }
     if (err != nullptr) {
       impl::fill_connect_error(ssl, res, *err);
-    }
-    return false;
-  }
-  if (err != nullptr) {
-    err->code = ErrorCode::Success;
-  }
-  return true;
-}
-
-inline auto accept_nonblocking(session_t session, socket_t sock,
-                               time_t timeout_sec, time_t timeout_usec,
-                               TlsError *err,
-                               const std::function<bool()> &interrupted)
-    -> bool {
-  if (session == nullptr) {
-    if (err != nullptr) {
-      err->code = ErrorCode::Fatal;
-    }
-    return false;
-  }
-
-  auto *ssl = static_cast<SSL *>(session);
-  auto *bio = SSL_get_rbio(ssl);
-
-  detail::set_nonblocking(sock, true);
-  if (bio != nullptr) {
-    BIO_set_nbio(bio, 1);
-  }
-
-  auto cleanup = detail::scope_exit([&]() {
-    if (bio) {
-      BIO_set_nbio(bio, 0);
-    }
-    detail::set_nonblocking(sock, false);
-  });
-
-  auto deadline = detail::deadline_after(timeout_sec, timeout_usec);
-  auto res = 0;
-  while ((res = SSL_accept(ssl)) != 1) {
-    auto ssl_err = SSL_get_error(ssl, res);
-    switch (ssl_err) {
-    case SSL_ERROR_WANT_READ:
-      if (detail::select_until(sock, POLLIN, deadline, interrupted) > 0) {
-        continue;
-      }
-      break;
-    case SSL_ERROR_WANT_WRITE:
-      if (detail::select_until(sock, POLLOUT, deadline, interrupted) > 0) {
-        continue;
-      }
-      break;
-    default:
-      break;
-    }
-    if (err != nullptr) {
-      err->code = impl::map_ssl_error(ssl_err, err->sys_errno);
-      err->backend_code = ERR_get_error();
     }
     return false;
   }
@@ -11207,30 +9367,6 @@ inline auto get_peer_cert(const_session_t session) -> cert_t {
       static_cast<SSL *>(const_cast<void *>(session))));
 }
 
-inline auto get_peer_certs(const_session_t session, std::vector<cert_t> &certs)
-    -> size_t {
-  certs.clear();
-  if (session == nullptr) {
-    return 0;
-  }
-  const auto *ssl = static_cast<const SSL *>(session);
-
-  if (SSL_is_server(ssl) != 0) {
-    if (auto *leaf = get_peer_cert(session)) {
-      certs.push_back(leaf);
-    }
-  }
-  if (auto *sk = SSL_get_peer_cert_chain(ssl)) {
-    auto count = sk_X509_num(sk);
-    for (decltype(count) i = 0; i < count; i++) {
-      auto *x509 = sk_X509_value(sk, i);
-      X509_up_ref(x509);
-      certs.push_back(static_cast<cert_t>(x509));
-    }
-  }
-  return certs.size();
-}
-
 inline void free_cert(cert_t cert) {
   if (cert != nullptr) {
     X509_free(static_cast<X509 *>(cert));
@@ -11262,496 +9398,7 @@ inline auto get_verify_result(const_session_t session) -> long {
   return SSL_get_verify_result(static_cast<SSL *>(const_cast<void *>(session)));
 }
 
-inline auto get_cert_subject_cn(cert_t cert) -> std::string {
-  if (cert == nullptr) {
-    return "";
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-  auto *subject_name = X509_get_subject_name(x509);
-  if (subject_name == nullptr) {
-    return "";
-  }
-
-  auto idx = X509_NAME_get_index_by_NID(subject_name, NID_commonName, -1);
-  if (idx < 0) {
-    return "";
-  }
-
-  auto *entry = X509_NAME_get_entry(subject_name, idx);
-  if (entry == nullptr) {
-    return "";
-  }
-
-  auto *data = X509_NAME_ENTRY_get_data(entry);
-  if (data == nullptr) {
-    return "";
-  }
-
-  return {reinterpret_cast<const char *>(ASN1_STRING_get0_data(data)),
-          static_cast<size_t>(ASN1_STRING_length(data))};
-}
-
-inline auto get_cert_issuer_name(cert_t cert) -> std::string {
-  if (cert == nullptr) {
-    return "";
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-  auto *issuer_name = X509_get_issuer_name(x509);
-  if (issuer_name == nullptr) {
-    return "";
-  }
-
-  return impl::x509_name_to_string(issuer_name);
-}
-
-inline auto get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) -> bool {
-  sans.clear();
-  if (cert == nullptr) {
-    return false;
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-
-  auto *names = static_cast<GENERAL_NAMES *>(
-      X509_get_ext_d2i(x509, NID_subject_alt_name, nullptr, nullptr));
-  if (names == nullptr) {
-    return true;
-  }
-
-  auto count = sk_GENERAL_NAME_num(names);
-  for (decltype(count) i = 0; i < count; i++) {
-    auto *gen = sk_GENERAL_NAME_value(names, i);
-    if (gen == nullptr) {
-      continue;
-    }
-
-    SanEntry entry;
-    switch (gen->type) {
-    case GEN_DNS:
-      entry.type = SanType::DNS;
-      if (gen->d.dNSName != nullptr) {
-        entry.value = std::string(
-            reinterpret_cast<const char *>(
-                ASN1_STRING_get0_data(gen->d.dNSName)),
-            static_cast<size_t>(ASN1_STRING_length(gen->d.dNSName)));
-      }
-      break;
-    case GEN_IPADD:
-      entry.type = SanType::IP;
-      if (gen->d.iPAddress != nullptr) {
-        const auto *data = ASN1_STRING_get0_data(gen->d.iPAddress);
-        auto len = ASN1_STRING_length(gen->d.iPAddress);
-        if (len == 4) {
-
-          char buf[INET_ADDRSTRLEN];
-          inet_ntop(AF_INET, data, buf, sizeof(buf));
-          entry.value = buf;
-        } else if (len == 16) {
-
-          char buf[INET6_ADDRSTRLEN];
-          inet_ntop(AF_INET6, data, buf, sizeof(buf));
-          entry.value = buf;
-        }
-      }
-      break;
-    case GEN_EMAIL:
-      entry.type = SanType::EMAIL;
-      if (gen->d.rfc822Name != nullptr) {
-        entry.value = std::string(
-            reinterpret_cast<const char *>(
-                ASN1_STRING_get0_data(gen->d.rfc822Name)),
-            static_cast<size_t>(ASN1_STRING_length(gen->d.rfc822Name)));
-      }
-      break;
-    case GEN_URI:
-      entry.type = SanType::URI;
-      if (gen->d.uniformResourceIdentifier != nullptr) {
-        entry.value = std::string(
-            reinterpret_cast<const char *>(
-                ASN1_STRING_get0_data(gen->d.uniformResourceIdentifier)),
-            static_cast<size_t>(
-                ASN1_STRING_length(gen->d.uniformResourceIdentifier)));
-      }
-      break;
-    default:
-      entry.type = SanType::OTHER;
-      break;
-    }
-
-    if (!entry.value.empty()) {
-      sans.push_back(std::move(entry));
-    }
-  }
-
-  GENERAL_NAMES_free(names);
-  return true;
-}
-
-inline auto get_cert_validity(cert_t cert, time_t &not_before,
-                              time_t &not_after) -> bool {
-  if (cert == nullptr) {
-    return false;
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-
-  const auto *nb = X509_get0_notBefore(x509);
-  const auto *na = X509_get0_notAfter(x509);
-  if ((nb == nullptr) || (na == nullptr)) {
-    return false;
-  }
-
-  ASN1_TIME *epoch = ASN1_TIME_new();
-  if (epoch == nullptr) {
-    return false;
-  }
-  auto se = detail::scope_exit([&] { ASN1_TIME_free(epoch); });
-
-  if (ASN1_TIME_set(epoch, 0) == nullptr) {
-    return false;
-  }
-
-  int pday = 0;
-  int psec = 0;
-
-  if (ASN1_TIME_diff(&pday, &psec, epoch, nb) == 0) {
-    return false;
-  }
-  not_before = (86400 * static_cast<time_t>(pday)) + psec;
-
-  if (ASN1_TIME_diff(&pday, &psec, epoch, na) == 0) {
-    return false;
-  }
-  not_after = (86400 * static_cast<time_t>(pday)) + psec;
-
-  return true;
-}
-
-inline auto get_cert_serial(cert_t cert) -> std::string {
-  if (cert == nullptr) {
-    return "";
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-
-  auto *serial = X509_get_serialNumber(x509);
-  if (serial == nullptr) {
-    return "";
-  }
-
-  auto *bn = ASN1_INTEGER_to_BN(serial, nullptr);
-  if (bn == nullptr) {
-    return "";
-  }
-
-  auto *hex = BN_bn2hex(bn);
-  BN_free(bn);
-  if (hex == nullptr) {
-    return "";
-  }
-
-  std::string result(hex);
-  OPENSSL_free(hex);
-  return result;
-}
-
-inline auto get_cert_der(cert_t cert, std::vector<unsigned char> &der) -> bool {
-  if (cert == nullptr) {
-    return false;
-  }
-  auto *x509 = static_cast<X509 *>(cert);
-  auto len = i2d_X509(x509, nullptr);
-  if (len < 0) {
-    return false;
-  }
-  der.resize(static_cast<size_t>(len));
-  auto *p = der.data();
-  i2d_X509(x509, &p);
-  return true;
-}
-
-inline auto get_sni(const_session_t session) -> const char * {
-  if (session == nullptr) {
-    return nullptr;
-  }
-  auto *ssl = static_cast<SSL *>(const_cast<void *>(session));
-  return SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-}
-
-inline auto peek_error() -> uint64_t { return ERR_peek_last_error(); }
-
 inline auto get_error() -> uint64_t { return ERR_get_error(); }
-
-inline auto error_string(uint64_t code) -> std::string {
-  char buf[256];
-  ERR_error_string_n(static_cast<decltype(ERR_get_error())>(code), buf,
-                     sizeof(buf));
-  return {buf};
-}
-
-inline auto create_ca_store(const char *pem, size_t len) -> ca_store_t {
-  auto *mem = BIO_new_mem_buf(pem, static_cast<int>(len));
-  if (mem == nullptr) {
-    return nullptr;
-  }
-  auto mem_guard = detail::scope_exit([&] { BIO_free_all(mem); });
-
-  auto *inf = PEM_X509_INFO_read_bio(mem, nullptr, nullptr, nullptr);
-  if (inf == nullptr) {
-    return nullptr;
-  }
-
-  auto *store = X509_STORE_new();
-  if (store != nullptr) {
-    auto count = sk_X509_INFO_num(inf);
-    for (decltype(count) i = 0; i < count; i++) {
-      auto *itmp = sk_X509_INFO_value(inf, i);
-      if (itmp == nullptr) {
-        continue;
-      }
-      if (itmp->x509 != nullptr) {
-        X509_STORE_add_cert(store, itmp->x509);
-      }
-      if (itmp->crl != nullptr) {
-        X509_STORE_add_crl(store, itmp->crl);
-      }
-    }
-  }
-
-  sk_X509_INFO_pop_free(inf, X509_INFO_free);
-  return static_cast<ca_store_t>(store);
-}
-
-inline void free_ca_store(ca_store_t store) {
-  if (store != nullptr) {
-    X509_STORE_free(static_cast<X509_STORE *>(store));
-  }
-}
-
-inline auto set_ca_store(ctx_t ctx, ca_store_t store) -> bool {
-  if ((ctx == nullptr) || (store == nullptr)) {
-    return false;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-  auto *x509_store = static_cast<X509_STORE *>(store);
-
-  if (SSL_CTX_get_cert_store(ssl_ctx) == x509_store) {
-    return true;
-  }
-
-  SSL_CTX_set_cert_store(ssl_ctx, x509_store);
-  return true;
-}
-
-inline auto get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) -> size_t {
-  certs.clear();
-  if (ctx == nullptr) {
-    return 0;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-
-  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (store == nullptr) {
-    return 0;
-  }
-
-  auto *objs = impl::get_store_objects(store);
-  if (objs == nullptr) {
-    return 0;
-  }
-  auto se = detail::scope_exit([&] { impl::release_store_objects(objs); });
-
-  auto count = sk_X509_OBJECT_num(objs);
-  for (decltype(count) i = 0; i < count; i++) {
-    auto *obj = sk_X509_OBJECT_value(objs, i);
-    if (obj == nullptr) {
-      continue;
-    }
-    if (X509_OBJECT_get_type(obj) == X509_LU_X509) {
-      auto *x509 = X509_OBJECT_get0_X509(obj);
-      if (x509 != nullptr) {
-
-        X509_up_ref(x509);
-        certs.push_back(static_cast<cert_t>(x509));
-      }
-    }
-  }
-  return certs.size();
-}
-
-inline auto get_ca_names(ctx_t ctx) -> std::vector<std::string> {
-  std::vector<std::string> names;
-  if (ctx == nullptr) {
-    return names;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-
-  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (store == nullptr) {
-    return names;
-  }
-
-  auto *objs = impl::get_store_objects(store);
-  if (objs == nullptr) {
-    return names;
-  }
-  auto se = detail::scope_exit([&] { impl::release_store_objects(objs); });
-
-  auto count = sk_X509_OBJECT_num(objs);
-  for (decltype(count) i = 0; i < count; i++) {
-    auto *obj = sk_X509_OBJECT_value(objs, i);
-    if (obj == nullptr) {
-      continue;
-    }
-    if (X509_OBJECT_get_type(obj) == X509_LU_X509) {
-      auto *x509 = X509_OBJECT_get0_X509(obj);
-      if (x509 != nullptr) {
-        auto *subject = X509_get_subject_name(x509);
-        if (subject != nullptr) {
-          names.push_back(impl::x509_name_to_string(subject));
-        }
-      }
-    }
-  }
-  return names;
-}
-
-inline auto update_server_cert(ctx_t ctx, const char *cert_pem,
-                               const char *key_pem, const char *password)
-    -> bool {
-  if ((ctx == nullptr) || (cert_pem == nullptr) || (key_pem == nullptr)) {
-    return false;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-
-  auto *cert_bio = BIO_new_mem_buf(cert_pem, -1);
-  if (cert_bio == nullptr) {
-    return false;
-  }
-  auto *cert = PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr);
-  BIO_free(cert_bio);
-  if (cert == nullptr) {
-    return false;
-  }
-
-  auto *key_bio = BIO_new_mem_buf(key_pem, -1);
-  if (key_bio == nullptr) {
-    X509_free(cert);
-    return false;
-  }
-  auto *key = PEM_read_bio_PrivateKey(
-      key_bio, nullptr, nullptr,
-      (password != nullptr) ? const_cast<char *>(password) : nullptr);
-  BIO_free(key_bio);
-  if (key == nullptr) {
-    X509_free(cert);
-    return false;
-  }
-
-  auto ret = SSL_CTX_use_certificate(ssl_ctx, cert) == 1 &&
-             SSL_CTX_use_PrivateKey(ssl_ctx, key) == 1;
-
-  X509_free(cert);
-  EVP_PKEY_free(key);
-  return ret;
-}
-
-inline auto update_server_client_ca(ctx_t ctx, const char *ca_pem) -> bool {
-  if ((ctx == nullptr) || (ca_pem == nullptr)) {
-    return false;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-
-  auto *store = create_ca_store(ca_pem, strlen(ca_pem));
-  if (store == nullptr) {
-    return false;
-  }
-
-#if defined(OPENSSL_IS_BORINGSSL) || defined(LIBRESSL_VERSION_NUMBER)
-  unsigned char ticket_keys[48];
-#else
-  unsigned char ticket_keys[80];
-#endif
-  if (RAND_bytes(ticket_keys, sizeof(ticket_keys)) != 1 ||
-      SSL_CTX_set_tlsext_ticket_keys(ssl_ctx, ticket_keys,
-                                     sizeof(ticket_keys)) != 1) {
-    free_ca_store(store);
-    return false;
-  }
-
-  SSL_CTX_set_cert_store(ssl_ctx, static_cast<X509_STORE *>(store));
-
-  auto *ca_list = impl::create_client_ca_list_from_pem(ca_pem);
-  if (ca_list != nullptr) {
-
-    SSL_CTX_set_client_CA_list(ssl_ctx, ca_list);
-  }
-
-#if OPENSSL_VERSION_NUMBER >= 0x30400000L
-  SSL_CTX_flush_sessions_ex(ssl_ctx, (std::numeric_limits<time_t>::max)());
-#else
-  SSL_CTX_flush_sessions(ssl_ctx, (std::numeric_limits<long>::max)());
-#endif
-
-  return true;
-}
-
-inline auto set_verify_callback(ctx_t ctx, VerifyCallback callback) -> bool {
-  if (ctx == nullptr) {
-    return false;
-  }
-  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
-
-  auto index = impl::verify_callback_index();
-  if (index < 0) {
-    return false;
-  }
-  std::shared_ptr<VerifyCallback> *stored = nullptr;
-  if (callback) {
-    stored = new std::shared_ptr<VerifyCallback>(
-        std::make_shared<VerifyCallback>(std::move(callback)));
-  }
-  std::shared_ptr<VerifyCallback> const *previous = nullptr;
-  {
-    std::scoped_lock const guard(impl::verify_callback_mutex());
-    previous = static_cast<std::shared_ptr<VerifyCallback> *>(
-        SSL_CTX_get_ex_data(ssl_ctx, index));
-    if (SSL_CTX_set_ex_data(ssl_ctx, index, stored) != 1) {
-      delete stored;
-      return false;
-    }
-  }
-
-  delete previous;
-
-  if (stored != nullptr) {
-    SSL_CTX_set_options(ssl_ctx, SSL_OP_NO_TICKET);
-    SSL_CTX_set_session_cache_mode(ssl_ctx, SSL_SESS_CACHE_OFF);
-#if !defined(OPENSSL_IS_BORINGSSL) && !defined(LIBRESSL_VERSION_NUMBER)
-
-    SSL_CTX_set_num_tickets(ssl_ctx, 0);
-#endif
-  }
-
-  auto require =
-      (SSL_CTX_get_verify_mode(ssl_ctx) & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) != 0;
-  impl::apply_verify_mode(ssl_ctx, require);
-  return true;
-}
-
-inline auto get_verify_error(const_session_t session) -> long {
-  if (session == nullptr) {
-    return -1;
-  }
-  auto *ssl = static_cast<SSL *>(const_cast<void *>(session));
-  return SSL_get_verify_result(ssl);
-}
-
-inline auto verify_error_string(long error_code) -> std::string {
-  if (error_code == X509_V_OK) {
-    return "";
-  }
-  const char *str = X509_verify_cert_error_string(static_cast<int>(error_code));
-  return (str != nullptr) ? str : "unknown error";
-}
-
 } // namespace tls
 
 } // namespace httplib
