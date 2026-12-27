@@ -29,8 +29,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_features(spring2_metadata_openssl PRIVATE cxx_std_20)
     target_compile_definitions(
         spring2_metadata_openssl
-        PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT
-                SPRING_METADATA_OPENSSL_MODULE
+        PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT SPRING_METADATA_OPENSSL_MODULE
     )
     target_include_directories(
         spring2_metadata_openssl
@@ -62,9 +61,7 @@ function(spring_enable_sra_metadata target_name)
         )
         set_source_files_properties(
             "${source_dir}/archive/inspection/metadata_http.cpp"
-            PROPERTIES
-                LANGUAGE OBJCXX
-                COMPILE_OPTIONS "-fobjc-arc"
+            PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc"
         )
         set_target_properties(
             ${target_name}

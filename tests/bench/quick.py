@@ -43,8 +43,16 @@ def main() -> int:
     threads = str(int(os.environ.get("THREADS", "8")))
     compression = run_logged_process(
         [
-            str(binary), "-c", "--R1", str(input_path), "-o", str(archive),
-            "-t", threads, "-q", "lossless",
+            str(binary),
+            "-c",
+            "--R1",
+            str(input_path),
+            "-o",
+            str(archive),
+            "-t",
+            threads,
+            "-q",
+            "lossless",
         ],
         log_path=LOG_DIR / f"{stem}.compress.log",
     )

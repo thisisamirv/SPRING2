@@ -1,6 +1,6 @@
 # SPRING2 Vendored Libraries
 
-Most of these are extensively modified, amalgamated, and pruned derivatives, not untouched upstream distributions. We have removed unused APIs, algorithms, configuration branches, utility code, and build/export machinery, and specialized those implementations for SPRING2's actual callers. The goal is a lean, efficient dependency set optimized for SPRING2, while preserving required compression, hashing, archive compatibility, and supported-platform behavior.
+Most of these are extensively modified, amalgamated, and pruned derivatives, not untouched upstream distributions. We have removed unused APIs, algorithms, configuration branches, utility code, and build/export machinery, and specialized those implementations for SPRING2's actual callers. The goal is a lean, efficient dependency set optimized for SPRING2, while preserving required compression, hashing, archive compatibility, and supported-platform behavior. LLMs with clang-tidy were also used extensively for improving code readability to ease maintenance and modification.
 
 The modified libraries' APIs intentionally differ from upstream and are not drop-in replacements for the original libraries. An upstream version below identifies their starting point, not a promise that the full feature set or API remains available.
 
