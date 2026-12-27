@@ -5,7 +5,35 @@
 //  MIT License
 //
 
-#if defined(__linux__)
+#ifdef __linux__
+
+#include <asm-generic/socket.h>
+#include <bits/types/struct_timeval.h>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <initializer_list>
+#include <limits>
+#include <locale>
+#include <openssl/asn1.h>
+#include <openssl/bio.h>
+#include <openssl/bn.h>
+#include <openssl/crypto.h>
+#include <openssl/obj_mac.h>
+#include <openssl/opensslv.h>
+#include <openssl/pem.h>
+#include <openssl/prov_ssl.h>
+#include <openssl/safestack.h>
+#include <openssl/sslerr.h>
+#include <openssl/tls1.h>
+#include <openssl/x509.h>
+#include <openssl/x509_vfy.h>
+#include <openssl/x509err.h>
+#include <stdexcept>
+#include <sys/poll.h>
+#include <sys/types.h>
 
 #ifndef CPPHTTPLIB_HTTPLIB_H
 #define CPPHTTPLIB_HTTPLIB_H
@@ -13,7 +41,7 @@
 #define CPPHTTPLIB_VERSION "0.73.0"
 #define CPPHTTPLIB_VERSION_NUM "0x004900"
 
-#if defined(__SANITIZE_THREAD__)
+#ifdef __SANITIZE_THREAD__
 #define CPPHTTPLIB_THREAD_SANITIZER
 #elif defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -138,7 +166,7 @@
 #endif
 
 #ifndef CPPHTTPLIB_PAYLOAD_MAX_LENGTH
-#define CPPHTTPLIB_PAYLOAD_MAX_LENGTH (100 * 1024 * 1024)
+#define CPPHTTPLIB_PAYLOAD_MAX_LENGTH (size_t{100} * 1024 * 1024)
 #endif
 
 #ifndef CPPHTTPLIB_UNREAD_PAYLOAD_MAX_LENGTH
@@ -285,17 +313,13 @@ static_assert(CPPHTTPLIB_MAX_LINE_LENGTH > 0,
 #define NI_MAXHOST 1025
 #endif
 #endif
-#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <resolv.h>
 #undef _res
-#include <csignal>
+#include <algorithm>
 #include <netinet/tcp.h>
 #include <poll.h>
-#include <pthread.h>
-#include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -314,12 +338,12 @@ using socket_t = int;
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <climits>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
-#include <errno.h>
 #include <exception>
 #include <fcntl.h>
 #include <fstream>
@@ -337,6 +361,7 @@ using socket_t = int;
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <system_error>
 #include <thread>
@@ -380,9 +405,6 @@ using socket_t = int;
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
-#include <iostream>
-#include <sstream>
-
 #if defined(OPENSSL_IS_BORINGSSL) || defined(LIBRESSL_VERSION_NUMBER)
 #if OPENSSL_VERSION_NUMBER < 0x1010107f
 #error Please use OpenSSL or a current version of BoringSSL
@@ -399,92 +421,85 @@ namespace httplib {
 namespace detail {
 
 template <class T, class... Args>
-typename std::enable_if<!std::is_array<T>::value, std::unique_ptr<T>>::type
-make_unique(Args &&...args) {
+  requires(!std::is_array_v<T>)
+auto make_unique(Args &&...args) -> std::unique_ptr<T> {
   return std::unique_ptr<T>(new T(std::forward<Args>(args)...));
 }
 
 template <class T>
-typename std::enable_if<std::is_array<T>::value, std::unique_ptr<T>>::type
-make_unique(std::size_t n) {
-  typedef typename std::remove_extent<T>::type RT;
-  return std::unique_ptr<T>(new RT[n]);
+  requires(std::is_array_v<T>)
+auto make_unique(std::size_t count) -> std::unique_ptr<T> {
+  using RT = std::remove_extent_t<T>;
+  return std::unique_ptr<T>(new RT[count]);
 }
 
-inline bool is_ascii_digit(char c) { return '0' <= c && c <= '9'; }
-
-inline bool is_ascii_alpha(char c) {
-  return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z');
+inline auto is_ascii_digit(char character) -> bool {
+  return '0' <= character && character <= '9';
 }
 
-inline bool is_ascii_alnum(char c) {
-  return is_ascii_digit(c) || is_ascii_alpha(c);
+inline auto is_ascii_alpha(char character) -> bool {
+  return ('a' <= character && character <= 'z') ||
+         ('A' <= character && character <= 'Z');
+}
+
+inline auto is_ascii_alnum(char character) -> bool {
+  return is_ascii_digit(character) || is_ascii_alpha(character);
 }
 
 namespace case_ignore {
 
-inline unsigned char to_lower(int c) {
-  const static unsigned char table[256] = {
-      0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,
-      15,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25,  26,  27,  28,  29,
-      30,  31,  32,  33,  34,  35,  36,  37,  38,  39,  40,  41,  42,  43,  44,
-      45,  46,  47,  48,  49,  50,  51,  52,  53,  54,  55,  56,  57,  58,  59,
-      60,  61,  62,  63,  64,  97,  98,  99,  100, 101, 102, 103, 104, 105, 106,
-      107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
-      122, 91,  92,  93,  94,  95,  96,  97,  98,  99,  100, 101, 102, 103, 104,
-      105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119,
-      120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134,
-      135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149,
-      150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164,
-      165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179,
-      180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 224, 225, 226,
-      227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241,
-      242, 243, 244, 245, 246, 215, 248, 249, 250, 251, 252, 253, 254, 223, 224,
-      225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239,
-      240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254,
-      255,
+inline auto to_lower(int character) -> unsigned char {
+  const static unsigned char lowercase_table[256] = {
+#include "../tables/httplib_lowercase_table.inc"
   };
-  return table[(unsigned char)(char)c];
+  return lowercase_table[static_cast<unsigned char>(
+      static_cast<char>(character))];
 }
 
-inline std::string to_lower(const std::string &s) {
-  std::string result = s;
-  std::transform(
-      result.begin(), result.end(), result.begin(),
-      [](unsigned char c) { return static_cast<char>(to_lower(c)); });
+inline auto to_lower(const std::string &value) -> std::string {
+  std::string result = value;
+  std::transform(result.begin(), result.end(), result.begin(),
+                 [](unsigned char character) {
+                   return static_cast<char>(to_lower(character));
+                 });
   return result;
 }
 
-inline bool equal(const std::string &a, const std::string &b) {
-  return a.size() == b.size() &&
-         std::equal(a.begin(), a.end(), b.begin(), [](char ca, char cb) {
-           return to_lower(ca) == to_lower(cb);
-         });
+inline auto equal(const std::string &left, const std::string &right) -> bool {
+  return left.size() == right.size() &&
+         std::equal(left.begin(), left.end(), right.begin(),
+                    [](char left_character, char right_character) {
+                      return to_lower(left_character) ==
+                             to_lower(right_character);
+                    });
 }
 
 template <size_t N>
-inline bool equal(const std::string &a, const char (&b)[N]) {
-  return a.size() == N - 1 &&
-         std::equal(a.begin(), a.end(), b, [](char ca, char cb) {
-           return to_lower(ca) == to_lower(cb);
-         });
+inline auto equal(const std::string &value, const char (&literal)[N]) -> bool {
+  return value.size() == N - 1 &&
+         std::equal(value.begin(), value.end(), literal,
+                    [](char left_character, char right_character) {
+                      return to_lower(left_character) ==
+                             to_lower(right_character);
+                    });
 }
 
 struct equal_to {
-  bool operator()(const std::string &a, const std::string &b) const {
-    return equal(a, b);
+  auto operator()(const std::string &left, const std::string &right) const
+      -> bool {
+    return equal(left, right);
   }
 };
 
 struct hash {
-  size_t operator()(const std::string &key) const {
-    size_t h = 0;
-    for (auto c : key) {
-
-      h = (((std::numeric_limits<size_t>::max)() >> 6) & h * 33) ^
-          static_cast<unsigned char>(to_lower(c));
+  auto operator()(const std::string &key) const -> size_t {
+    size_t hash_value = 0;
+    for (const auto character : key) {
+      hash_value =
+          (((std::numeric_limits<size_t>::max)() >> 6) & hash_value * 33) ^
+          to_lower(character);
     }
-    return h;
+    return hash_value;
   }
 };
 
@@ -495,13 +510,13 @@ using unordered_set = std::unordered_set<T, detail::case_ignore::hash,
 } // namespace case_ignore
 
 struct scope_exit {
-  explicit scope_exit(std::function<void(void)> &&f)
-      : exit_function(std::move(f)), execute_on_destruction{true} {}
+  explicit scope_exit(std::function<void(void)> &&function)
+      : exit_function(std::move(function)) {}
 
-  scope_exit(scope_exit &&rhs) noexcept
-      : exit_function(std::move(rhs.exit_function)),
-        execute_on_destruction{rhs.execute_on_destruction} {
-    rhs.release();
+  scope_exit(scope_exit &&other) noexcept
+      : exit_function(std::move(other.exit_function)),
+        execute_on_destruction{other.execute_on_destruction} {
+    other.release();
   }
 
   ~scope_exit() {
@@ -515,10 +530,10 @@ struct scope_exit {
 private:
   scope_exit(const scope_exit &) = delete;
   void operator=(const scope_exit &) = delete;
-  scope_exit &operator=(scope_exit &&) = delete;
+  auto operator=(scope_exit &&) -> scope_exit & = delete;
 
   std::function<void(void)> exit_function;
-  bool execute_on_destruction;
+  bool execute_on_destruction{true};
 };
 
 template <typename T> struct from_chars_result {
@@ -527,31 +542,31 @@ template <typename T> struct from_chars_result {
 };
 
 template <typename T>
-inline from_chars_result<T> from_chars(const char *first, const char *last,
-                                       T &value, int base = 10) {
+inline auto from_chars(const char *first, const char *last, T &value,
+                       int base = 10) -> from_chars_result<T> {
   value = 0;
-  const char *p = first;
+  const char *current = first;
   bool negative = false;
 
-  if (p != last && *p == '-') {
+  if (current != last && *current == '-') {
     negative = true;
-    ++p;
+    ++current;
   }
-  if (p == last) {
+  if (current == last) {
     return {first, std::errc::invalid_argument};
   }
 
   auto radix = static_cast<T>(base);
   T result = 0;
-  for (; p != last; ++p) {
-    char c = *p;
+  for (; current != last; ++current) {
+    const char character = *current;
     int digit = -1;
-    if (is_ascii_digit(c)) {
-      digit = c - '0';
-    } else if ('a' <= c && c <= 'z') {
-      digit = c - 'a' + 10;
-    } else if ('A' <= c && c <= 'Z') {
-      digit = c - 'A' + 10;
+    if (is_ascii_digit(character)) {
+      digit = character - '0';
+    } else if ('a' <= character && character <= 'z') {
+      digit = character - 'a' + 10;
+    } else if ('A' <= character && character <= 'Z') {
+      digit = character - 'A' + 10;
     } else {
       break;
     }
@@ -559,25 +574,25 @@ inline from_chars_result<T> from_chars(const char *first, const char *last,
     if (digit < 0 || digit >= base) {
       break;
     }
-    auto d = static_cast<T>(digit);
-    if (result > ((std::numeric_limits<T>::max)() - d) / radix) {
-      return {p, std::errc::result_out_of_range};
+    auto converted_digit = static_cast<T>(digit);
+    if (result > ((std::numeric_limits<T>::max)() - converted_digit) / radix) {
+      return {current, std::errc::result_out_of_range};
     }
-    result = result * radix + d;
+    result = (result * radix) + converted_digit;
   }
 
-  if (p == first || (negative && p == first + 1)) {
+  if (current == first || (negative && current == first + 1)) {
     return {first, std::errc::invalid_argument};
   }
 
   value = negative ? T(0) - result : result;
-  return {p, std::errc{}};
+  return {current, std::errc{}};
 }
 
-inline from_chars_result<double> from_chars(const char *first, const char *last,
-                                            double &value) {
+inline auto from_chars(const char *first, const char *last, double &value)
+    -> from_chars_result<double> {
   value = 0.0;
-  const char *p = first;
+  const char *current = first;
 
   static const double powers_of_ten[] = {
       1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8, 1e9,
@@ -590,54 +605,55 @@ inline from_chars_result<double> from_chars(const char *first, const char *last,
   bool seen_digit = false;
 
   const uint64_t limit = ((std::numeric_limits<uint64_t>::max)() - 9) / 10;
-  auto accumulate = [&](char c) {
+  auto accumulate = [&](char character) {
     if (mantissa <= limit) {
-      mantissa = mantissa * 10 + static_cast<uint64_t>(c - '0');
+      mantissa = (mantissa * 10) + static_cast<uint64_t>(character - '0');
       return true;
     }
     return false;
   };
 
-  for (; p != last && is_ascii_digit(*p); ++p) {
+  for (; current != last && is_ascii_digit(*current); ++current) {
     seen_digit = true;
-    accumulate(*p);
+    accumulate(*current);
   }
 
-  if (p != last && *p == '.') {
-    ++p;
-    for (; p != last && is_ascii_digit(*p); ++p) {
+  if (current != last && *current == '.') {
+    ++current;
+    for (; current != last && is_ascii_digit(*current); ++current) {
       seen_digit = true;
-      if (frac_digits < max_frac_digits && accumulate(*p)) {
+      if (frac_digits < max_frac_digits && accumulate(*current)) {
         ++frac_digits;
       }
     }
   }
 
   if (!seen_digit) {
-    return {first, std::errc::invalid_argument};
+    return {.ptr = first, .ec = std::errc::invalid_argument};
   }
 
   value = static_cast<double>(mantissa) / powers_of_ten[frac_digits];
-  return {p, std::errc{}};
+  return {.ptr = current, .ec = std::errc{}};
 }
 
-inline bool parse_int_in_range(const char *s, size_t len, int lo, int hi,
-                               int &out) {
-  int val = 0;
-  auto r = from_chars(s, s + len, val);
-  if (r.ec != std::errc{} || r.ptr != s + len || val < lo || val > hi) {
+inline auto parse_int_in_range(const char *text, size_t length, int lower_bound,
+                               int upper_bound, int &output) -> bool {
+  int parsed_value = 0;
+  auto parse_result = from_chars(text, text + length, parsed_value);
+  if (parse_result.ec != std::errc{} || parse_result.ptr != text + length ||
+      parsed_value < lower_bound || parsed_value > upper_bound) {
     return false;
   }
-  out = val;
+  output = parsed_value;
   return true;
 }
 
-inline bool parse_port(const char *s, size_t len, int &port) {
-  return parse_int_in_range(s, len, 1, 65535, port);
+inline auto parse_port(const char *text, size_t length, int &port) -> bool {
+  return parse_int_in_range(text, length, 1, 65535, port);
 }
 
-inline bool parse_port(const std::string &s, int &port) {
-  return parse_port(s.data(), s.size(), port);
+inline auto parse_port(const std::string &text, int &port) -> bool {
+  return parse_port(text.data(), text.size(), port);
 }
 
 struct UrlComponents {
@@ -648,87 +664,101 @@ struct UrlComponents {
   std::string query;
 };
 
-inline bool parse_url(const std::string &url, UrlComponents &uc) {
-  uc = {};
-  size_t pos = 0;
-
+inline auto parse_url_scheme(const std::string &url, UrlComponents &components,
+                             size_t &pos) -> bool {
   auto sep = url.find("://");
   if (sep < url.find_first_of("/?#")) {
-
-    uc.scheme = case_ignore::to_lower(url.substr(0, sep));
-
-    if (uc.scheme.empty()) {
+    components.scheme = case_ignore::to_lower(url.substr(0, sep));
+    if (components.scheme.empty()) {
       return false;
     }
-    for (auto c : uc.scheme) {
-      if (c < 'a' || c > 'z') {
+    for (const auto character : components.scheme) {
+      if (character < 'a' || character > 'z') {
         return false;
       }
     }
-
     pos = sep + 3;
-  } else if (url.compare(0, 2, "//") == 0) {
+  } else if (url.starts_with("//")) {
     pos = 2;
   }
+  return true;
+}
 
-  auto has_authority_prefix = pos > 0;
-  auto has_authority = has_authority_prefix || (!url.empty() && url[0] != '/' &&
-                                                url[0] != '?' && url[0] != '#');
-  if (has_authority) {
+inline auto parse_url_authority(const std::string &url,
+                                UrlComponents &components, size_t &pos,
+                                bool has_authority_prefix) -> bool {
+  const bool has_authority =
+      has_authority_prefix ||
+      (!url.empty() && url[0] != '/' && url[0] != '?' && url[0] != '#');
+  if (!has_authority) {
+    return true;
+  }
 
-    if (url.find_first_of("@\\", pos) < url.find_first_of("/?#", pos)) {
+  if (url.find_first_of("@\\", pos) < url.find_first_of("/?#", pos)) {
+    return false;
+  }
+
+  if (pos < url.size() && url[pos] == '[') {
+    const auto close = url.find(']', pos);
+    if (close == std::string::npos) {
       return false;
     }
-
-    if (pos < url.size() && url[pos] == '[') {
-      auto close = url.find(']', pos);
-      if (close == std::string::npos) {
+    components.host = url.substr(pos + 1, close - pos - 1);
+    if (components.host.empty()) {
+      return false;
+    }
+    for (const auto character : components.host) {
+      if (!is_ascii_digit(character) && (character < 'a' || character > 'f') &&
+          (character < 'A' || character > 'F') && character != ':') {
         return false;
       }
-      uc.host = url.substr(pos + 1, close - pos - 1);
+    }
 
-      if (uc.host.empty()) {
+    pos = close + 1;
+    if (pos < url.size()) {
+      const auto character = url[pos];
+      if (character != ':' && character != '/' && character != '?' &&
+          character != '#') {
         return false;
       }
-      for (auto c : uc.host) {
-        if (!(is_ascii_digit(c) || (c >= 'a' && c <= 'f') ||
-              (c >= 'A' && c <= 'F') || c == ':')) {
-          return false;
-        }
-      }
-
-      pos = close + 1;
-
-      if (pos < url.size()) {
-        auto c = url[pos];
-        if (c != ':' && c != '/' && c != '?' && c != '#') {
-          return false;
-        }
-      }
-    } else {
-      auto end = url.find_first_of(":/?#", pos);
-      if (end == std::string::npos) {
-        end = url.size();
-      }
-      uc.host = url.substr(pos, end - pos);
-      pos = end;
     }
-
-    if (pos < url.size() && url[pos] == ':') {
-      ++pos;
-      auto end = url.find_first_of("/?#", pos);
-      if (end == std::string::npos) {
-        end = url.size();
-      }
-      uc.port = url.substr(pos, end - pos);
-      pos = end;
+  } else {
+    auto end = url.find_first_of(":/?#", pos);
+    if (end == std::string::npos) {
+      end = url.size();
     }
+    components.host = url.substr(pos, end - pos);
+    pos = end;
+  }
 
-    if (!has_authority_prefix && pos < url.size()) {
-      uc.host.clear();
-      uc.port.clear();
-      pos = 0;
+  if (pos < url.size() && url[pos] == ':') {
+    ++pos;
+    auto end = url.find_first_of("/?#", pos);
+    if (end == std::string::npos) {
+      end = url.size();
     }
+    components.port = url.substr(pos, end - pos);
+    pos = end;
+  }
+
+  if (!has_authority_prefix && pos < url.size()) {
+    components.host.clear();
+    components.port.clear();
+    pos = 0;
+  }
+  return true;
+}
+
+inline auto parse_url(const std::string &url, UrlComponents &uc) -> bool {
+  uc = {};
+  size_t pos = 0;
+  if (!parse_url_scheme(url, uc, pos)) {
+    return false;
+  }
+
+  const bool has_authority_prefix = pos > 0;
+  if (!parse_url_authority(url, uc, pos, has_authority_prefix)) {
+    return false;
   }
 
   if (pos < url.size() && url[pos] != '?' && url[pos] != '#') {
@@ -751,34 +781,35 @@ inline bool parse_url(const std::string &url, UrlComponents &uc) {
   return true;
 }
 
-inline std::string remove_dot_segments(const std::string &path) {
-  std::string out;
-  size_t i = 0;
-  while (i < path.size()) {
-    auto next = (std::min)(path.find('/', i + 1), path.size());
-    auto segment = path.substr(i + 1, next - i - 1);
-    auto is_last = next == path.size();
+inline auto remove_dot_segments(const std::string &path) -> std::string {
+  std::string normalized_path;
+  size_t position = 0;
+  while (position < path.size()) {
+    auto next_position = (std::min)(path.find('/', position + 1), path.size());
+    auto segment = path.substr(position + 1, next_position - position - 1);
+    auto is_last = next_position == path.size();
     if (segment == "." || segment == "..") {
       if (segment == "..") {
-        out.erase((std::min)(out.rfind('/'), out.size()));
+        normalized_path.erase(
+            (std::min)(normalized_path.rfind('/'), normalized_path.size()));
       }
       if (is_last) {
-        out += '/';
+        normalized_path += '/';
       }
     } else {
-      out += '/';
-      out += segment;
+      normalized_path += '/';
+      normalized_path += segment;
     }
-    i = next;
+    position = next_position;
   }
-  if (out.empty()) {
-    out = "/";
+  if (normalized_path.empty()) {
+    normalized_path = "/";
   }
-  return out;
+  return normalized_path;
 }
 
-inline std::string resolve_relative_location(const std::string &location,
-                                             const std::string &base) {
+inline auto resolve_relative_location(const std::string &location,
+                                      const std::string &base) -> std::string {
   if (location.empty() || location[0] == '/') {
     return location;
   }
@@ -788,7 +819,7 @@ inline std::string resolve_relative_location(const std::string &location,
   }
 
   auto on_this_host = [](std::string path) -> std::string {
-    if (path.compare(0, 2, "//") == 0) {
+    if (path.starts_with("//")) {
       path.insert(0, "/.");
     }
     return path;
@@ -910,10 +941,11 @@ public:
   using const_reference = const value_type &;
 
 private:
-  static size_type npos() { return static_cast<size_type>(-1); }
+  static auto npos() -> size_type { return static_cast<size_type>(-1); }
 
-  static bool keys_equal(const std::string &a, const std::string &b) {
-    return KeyEqual()(a, b);
+  static auto keys_equal(const std::string &left, const std::string &right)
+      -> bool {
+    return KeyEqual()(left, right);
   }
 
   template <typename V> class iterator_t {
@@ -926,17 +958,16 @@ private:
 
     iterator_t() : data_(nullptr), idx_(0), size_(0), key_idx_(npos()) {}
 
-    template <typename U,
-              typename std::enable_if<std::is_convertible<U *, V *>::value,
-                                      int>::type = 0>
+    template <typename U>
     iterator_t(const iterator_t<U> &rhs)
+      requires(std::is_convertible_v<U *, V *>)
         : data_(rhs.data_), idx_(rhs.idx_), size_(rhs.size_),
           key_idx_(rhs.key_idx_) {}
 
-    reference operator*() const { return data_[idx_]; }
-    pointer operator->() const { return data_ + idx_; }
+    auto operator*() const -> reference { return data_[idx_]; }
+    auto operator->() const -> pointer { return data_ + idx_; }
 
-    iterator_t &operator++() {
+    auto operator++() -> iterator_t & {
 
       if (idx_ >= size_) {
         return *this;
@@ -950,13 +981,13 @@ private:
       return *this;
     }
 
-    iterator_t operator++(int) {
+    auto operator++(int) -> iterator_t {
       auto tmp = *this;
       ++*this;
       return tmp;
     }
 
-    iterator_t &operator--() {
+    auto operator--() -> iterator_t & {
       if (idx_ == 0) {
         return *this;
       }
@@ -969,17 +1000,19 @@ private:
       return *this;
     }
 
-    iterator_t operator--(int) {
+    auto operator--(int) -> iterator_t {
       auto tmp = *this;
       --*this;
       return tmp;
     }
 
-    template <typename U> bool operator==(const iterator_t<U> &rhs) const {
+    template <typename U>
+    auto operator==(const iterator_t<U> &rhs) const -> bool {
       return idx_ == rhs.idx_;
     }
 
-    template <typename U> bool operator!=(const iterator_t<U> &rhs) const {
+    template <typename U>
+    auto operator!=(const iterator_t<U> &rhs) const -> bool {
       return idx_ != rhs.idx_;
     }
 
@@ -990,8 +1023,8 @@ private:
     iterator_t(V *data, size_type idx, size_type size, size_type key_idx)
         : data_(data), idx_(idx), size_(size), key_idx_(key_idx) {}
 
-    bool matches(size_type i) const {
-      return keys_equal(data_[i].first, data_[key_idx_].first);
+    [[nodiscard]] auto matches(size_type index) const -> bool {
+      return keys_equal(data_[index].first, data_[key_idx_].first);
     }
 
     V *data_;
@@ -1011,72 +1044,78 @@ public:
   insertion_ordered_multimap(InputIt first, InputIt last)
       : entries_(first, last) {}
 
-  iterator begin() { return make_iter(0, npos()); }
-  iterator end() { return make_iter(entries_.size(), npos()); }
-  const_iterator begin() const { return make_citer(0, npos()); }
-  const_iterator end() const { return make_citer(entries_.size(), npos()); }
-  const_iterator cbegin() const { return begin(); }
-  const_iterator cend() const { return end(); }
+  auto begin() -> iterator { return make_iter(0, npos()); }
+  auto end() -> iterator { return make_iter(entries_.size(), npos()); }
+  [[nodiscard]] auto begin() const -> const_iterator {
+    return make_citer(0, npos());
+  }
+  [[nodiscard]] auto end() const -> const_iterator {
+    return make_citer(entries_.size(), npos());
+  }
+  [[nodiscard]] auto cbegin() const -> const_iterator { return begin(); }
+  [[nodiscard]] auto cend() const -> const_iterator { return end(); }
 
-  bool empty() const { return entries_.empty(); }
-  size_type size() const { return entries_.size(); }
+  [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
+  [[nodiscard]] auto size() const -> size_type { return entries_.size(); }
   void clear() { entries_.clear(); }
-  void swap(insertion_ordered_multimap &rhs) { entries_.swap(rhs.entries_); }
+  void swap(insertion_ordered_multimap &rhs) noexcept {
+    entries_.swap(rhs.entries_);
+  }
 
-  iterator insert(const value_type &val) {
+  auto insert(const value_type &val) -> iterator {
     entries_.push_back(val);
     return make_iter(entries_.size() - 1, npos());
   }
 
-  iterator insert(value_type &&val) {
+  auto insert(value_type &&val) -> iterator {
     entries_.push_back(std::move(val));
     return make_iter(entries_.size() - 1, npos());
   }
 
-  template <typename... Args> iterator emplace(Args &&...args) {
+  template <typename... Args> auto emplace(Args &&...args) -> iterator {
     entries_.emplace_back(std::forward<Args>(args)...);
     return make_iter(entries_.size() - 1, npos());
   }
 
-  template <typename... Args> iterator emplace_front(Args &&...args) {
+  template <typename... Args> auto emplace_front(Args &&...args) -> iterator {
     entries_.emplace(entries_.begin(), std::forward<Args>(args)...);
     return make_iter(0, npos());
   }
 
-  iterator find(const std::string &key) {
-    auto i = index_of(key);
-    return i == npos() ? end() : make_iter(i, i);
+  auto find(const std::string &key) -> iterator {
+    auto index = index_of(key);
+    return index == npos() ? end() : make_iter(index, index);
   }
 
-  const_iterator find(const std::string &key) const {
-    auto i = index_of(key);
-    return i == npos() ? end() : make_citer(i, i);
+  [[nodiscard]] auto find(const std::string &key) const -> const_iterator {
+    auto index = index_of(key);
+    return index == npos() ? end() : make_citer(index, index);
   }
 
-  size_type count(const std::string &key) const {
-    size_type n = 0;
+  [[nodiscard]] auto count(const std::string &key) const -> size_type {
+    size_type match_count = 0;
     for (const auto &entry : entries_) {
       if (keys_equal(entry.first, key)) {
-        n++;
+        match_count++;
       }
     }
-    return n;
+    return match_count;
   }
 
-  std::pair<iterator, iterator> equal_range(const std::string &key) {
-    auto i = index_of(key);
-    return i == npos() ? std::make_pair(end(), end())
-                       : std::make_pair(make_iter(i, i), end());
+  auto equal_range(const std::string &key) -> std::pair<iterator, iterator> {
+    auto index = index_of(key);
+    return index == npos() ? std::make_pair(end(), end())
+                           : std::make_pair(make_iter(index, index), end());
   }
 
-  std::pair<const_iterator, const_iterator>
-  equal_range(const std::string &key) const {
-    auto i = index_of(key);
-    return i == npos() ? std::make_pair(end(), end())
-                       : std::make_pair(make_citer(i, i), end());
+  [[nodiscard]] auto equal_range(const std::string &key) const
+      -> std::pair<const_iterator, const_iterator> {
+    auto index = index_of(key);
+    return index == npos() ? std::make_pair(end(), end())
+                           : std::make_pair(make_citer(index, index), end());
   }
 
-  size_type erase(const std::string &key) {
+  auto erase(const std::string &key) -> size_type {
     auto before = entries_.size();
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
                                   [key](const value_type &entry) {
@@ -1086,12 +1125,12 @@ public:
     return before - entries_.size();
   }
 
-  iterator erase(const_iterator pos) {
+  auto erase(const_iterator pos) -> iterator {
     entries_.erase(entries_.begin() + static_cast<difference_type>(pos.idx_));
     return make_iter(pos.idx_, npos());
   }
 
-  iterator erase(const_iterator first, const_iterator last) {
+  auto erase(const_iterator first, const_iterator last) -> iterator {
     auto from = first.idx_;
     auto to = last.idx_;
     if (from >= to) {
@@ -1125,31 +1164,32 @@ public:
     return make_iter(from, npos());
   }
 
-  friend bool operator==(const insertion_ordered_multimap &lhs,
-                         const insertion_ordered_multimap &rhs) {
+  friend auto operator==(const insertion_ordered_multimap &lhs,
+                         const insertion_ordered_multimap &rhs) -> bool {
     return lhs.entries_ == rhs.entries_;
   }
 
-  friend bool operator!=(const insertion_ordered_multimap &lhs,
-                         const insertion_ordered_multimap &rhs) {
+  friend auto operator!=(const insertion_ordered_multimap &lhs,
+                         const insertion_ordered_multimap &rhs) -> bool {
     return !(lhs == rhs);
   }
 
 private:
-  size_type index_of(const std::string &key) const {
-    for (size_type i = 0; i < entries_.size(); i++) {
-      if (keys_equal(entries_[i].first, key)) {
-        return i;
+  [[nodiscard]] auto index_of(const std::string &key) const -> size_type {
+    for (size_type index = 0; index < entries_.size(); index++) {
+      if (keys_equal(entries_[index].first, key)) {
+        return index;
       }
     }
     return npos();
   }
 
-  iterator make_iter(size_type idx, size_type key_idx) {
+  auto make_iter(size_type idx, size_type key_idx) -> iterator {
     return iterator(entries_.data(), idx, entries_.size(), key_idx);
   }
 
-  const_iterator make_citer(size_type idx, size_type key_idx) const {
+  [[nodiscard]] auto make_citer(size_type idx, size_type key_idx) const
+      -> const_iterator {
     return const_iterator(entries_.data(), idx, entries_.size(), key_idx);
   }
 
@@ -1162,8 +1202,7 @@ using Headers =
     detail::insertion_ordered_multimap<std::string,
                                        detail::case_ignore::equal_to>;
 
-using Params =
-    detail::insertion_ordered_multimap<std::string, std::equal_to<std::string>>;
+using Params = detail::insertion_ordered_multimap<std::string, std::equal_to<>>;
 using Match = std::smatch;
 
 struct Progress {
@@ -1179,30 +1218,34 @@ namespace detail {
 
 using BodyProgress = std::function<bool(size_t current, size_t total)>;
 
-}
+} // namespace detail
 
 namespace detail {
 
 using any_type_id = const void *;
 
-template <typename T> any_type_id any_typeid() noexcept {
+template <typename T> auto any_typeid() noexcept -> any_type_id {
   static const char id = 0;
   return &id;
 }
 
 struct any_storage {
   virtual ~any_storage() = default;
-  virtual std::unique_ptr<any_storage> clone() const = 0;
-  virtual any_type_id type_id() const noexcept = 0;
+  [[nodiscard]] virtual auto clone() const -> std::unique_ptr<any_storage> = 0;
+  [[nodiscard]] virtual auto type_id() const noexcept -> any_type_id = 0;
 };
 
 template <typename T> struct any_value final : any_storage {
   T value;
-  template <typename U> explicit any_value(U &&v) : value(std::forward<U>(v)) {}
-  std::unique_ptr<any_storage> clone() const override {
+  template <typename U>
+    requires(!std::is_same_v<std::remove_cvref_t<U>, any_value<T>>)
+  explicit any_value(U &&value_arg) : value(std::forward<U>(value_arg)) {}
+  [[nodiscard]] auto clone() const -> std::unique_ptr<any_storage> override {
     return std::unique_ptr<any_storage>(new any_value<T>(value));
   }
-  any_type_id type_id() const noexcept override { return any_typeid<T>(); }
+  [[nodiscard]] auto type_id() const noexcept -> any_type_id override {
+    return any_typeid<T>();
+  }
 };
 
 } // namespace detail
@@ -1211,22 +1254,22 @@ class UserData {
 public:
   UserData() = default;
   UserData(UserData &&) noexcept = default;
-  UserData &operator=(UserData &&) noexcept = default;
+  auto operator=(UserData &&) noexcept -> UserData & = default;
 
-  UserData(const UserData &o) {
-    for (const auto &e : o.entries_) {
-      if (e.second) {
-        entries_[e.first] = e.second->clone();
+  UserData(const UserData &other) {
+    for (const auto &entry : other.entries_) {
+      if (entry.second) {
+        entries_[entry.first] = entry.second->clone();
       }
     }
   }
 
-  UserData &operator=(const UserData &o) {
-    if (this != &o) {
+  auto operator=(const UserData &other) -> UserData & {
+    if (this != &other) {
       entries_.clear();
-      for (const auto &e : o.entries_) {
-        if (e.second) {
-          entries_[e.first] = e.second->clone();
+      for (const auto &entry : other.entries_) {
+        if (entry.second) {
+          entries_[entry.first] = entry.second->clone();
         }
       }
     }
@@ -1234,11 +1277,11 @@ public:
   }
 
   template <typename T> void set(const std::string &key, T &&value) {
-    using D = typename std::decay<T>::type;
+    using D = std::decay_t<T>;
     entries_[key].reset(new detail::any_value<D>(std::forward<T>(value)));
   }
 
-  template <typename T> T *get(const std::string &key) noexcept {
+  template <typename T> auto get(const std::string &key) noexcept -> T * {
     auto it = entries_.find(key);
     if (it == entries_.end() || !it->second) {
       return nullptr;
@@ -1249,7 +1292,8 @@ public:
     return &static_cast<detail::any_value<T> *>(it->second.get())->value;
   }
 
-  template <typename T> const T *get(const std::string &key) const noexcept {
+  template <typename T>
+  auto get(const std::string &key) const noexcept -> const T * {
     auto it = entries_.find(key);
     if (it == entries_.end() || !it->second) {
       return nullptr;
@@ -1260,8 +1304,8 @@ public:
     return &static_cast<const detail::any_value<T> *>(it->second.get())->value;
   }
 
-  bool has(const std::string &key) const noexcept {
-    return entries_.find(key) != entries_.end();
+  auto has(const std::string &key) const noexcept -> bool {
+    return entries_.contains(key);
   }
 
   void erase(const std::string &key) { entries_.erase(key); }
@@ -1291,24 +1335,27 @@ struct FormField {
 };
 
 using FormFields =
-    detail::insertion_ordered_multimap<FormField, std::equal_to<std::string>>;
+    detail::insertion_ordered_multimap<FormField, std::equal_to<>>;
 
-using FormFiles =
-    detail::insertion_ordered_multimap<FormData, std::equal_to<std::string>>;
+using FormFiles = detail::insertion_ordered_multimap<FormData, std::equal_to<>>;
 
 struct MultipartFormData {
   FormFields fields;
   FormFiles files;
 
-  std::string get_field(const std::string &key, size_t id = 0) const;
-  std::vector<std::string> get_fields(const std::string &key) const;
-  bool has_field(const std::string &key) const;
-  size_t get_field_count(const std::string &key) const;
+  [[nodiscard]] auto get_field(const std::string &key, size_t id = 0) const
+      -> std::string;
+  [[nodiscard]] auto get_fields(const std::string &key) const
+      -> std::vector<std::string>;
+  [[nodiscard]] auto has_field(const std::string &key) const -> bool;
+  [[nodiscard]] auto get_field_count(const std::string &key) const -> size_t;
 
-  FormData get_file(const std::string &key, size_t id = 0) const;
-  std::vector<FormData> get_files(const std::string &key) const;
-  bool has_file(const std::string &key) const;
-  size_t get_file_count(const std::string &key) const;
+  [[nodiscard]] auto get_file(const std::string &key, size_t id = 0) const
+      -> FormData;
+  [[nodiscard]] auto get_files(const std::string &key) const
+      -> std::vector<FormData>;
+  [[nodiscard]] auto has_file(const std::string &key) const -> bool;
+  [[nodiscard]] auto get_file_count(const std::string &key) const -> size_t;
 };
 
 struct UploadFormData {
@@ -1324,9 +1371,9 @@ public:
   DataSink() : os(&sb_), sb_(*this) {}
 
   DataSink(const DataSink &) = delete;
-  DataSink &operator=(const DataSink &) = delete;
+  auto operator=(const DataSink &) -> DataSink & = delete;
   DataSink(DataSink &&) = delete;
-  DataSink &operator=(DataSink &&) = delete;
+  auto operator=(DataSink &&) -> DataSink & = delete;
 
   std::function<bool(const char *data, size_t data_len)> write;
 
@@ -1343,19 +1390,20 @@ private:
     explicit data_sink_streambuf(DataSink &sink) : sink_(sink) {}
 
   protected:
-    std::streamsize xsputn(const char *s, std::streamsize n) override {
-      if (sink_.write(s, static_cast<size_t>(n))) {
-        return n;
+    auto xsputn(const char *source, std::streamsize count)
+        -> std::streamsize override {
+      if (sink_.write(source, static_cast<size_t>(count))) {
+        return count;
       }
       return 0;
     }
 
-    int_type overflow(int_type ch) override {
+    auto overflow(int_type ch) -> int_type override {
       if (traits_type::eq_int_type(ch, traits_type::eof())) {
         return traits_type::not_eof(ch);
       }
-      auto c = traits_type::to_char_type(ch);
-      if (sink_.write(&c, 1)) {
+      auto character = traits_type::to_char_type(ch);
+      if (sink_.write(&character, 1)) {
         return ch;
       }
       return traits_type::eof();
@@ -1384,72 +1432,73 @@ struct FormDataProvider {
 };
 using FormDataProviderItems = std::vector<FormDataProvider>;
 
-inline FormDataProvider
-make_file_provider(const std::string &name, const std::string &filepath,
-                   const std::string &filename = std::string(),
-                   const std::string &content_type = std::string()) {
-  FormDataProvider fdp;
-  fdp.name = name;
-  fdp.filename = filename.empty() ? filepath : filename;
-  fdp.content_type = content_type;
-  fdp.provider = [filepath](size_t offset, DataSink &sink) -> bool {
-    std::ifstream f(filepath, std::ios::binary);
-    if (!f) {
+inline auto make_file_provider(const std::string &name,
+                               const std::string &filepath,
+                               const std::string &filename = std::string(),
+                               const std::string &content_type = std::string())
+    -> FormDataProvider {
+  FormDataProvider form_provider;
+  form_provider.name = name;
+  form_provider.filename = filename.empty() ? filepath : filename;
+  form_provider.content_type = content_type;
+  form_provider.provider = [filepath](size_t offset, DataSink &sink) -> bool {
+    std::ifstream input_file(filepath, std::ios::binary);
+    if (!input_file) {
       return false;
     }
     if (offset > 0) {
-      f.seekg(static_cast<std::streamoff>(offset));
-      if (!f.good()) {
+      input_file.seekg(static_cast<std::streamoff>(offset));
+      if (!input_file.good()) {
         sink.done();
         return true;
       }
     }
-    char buf[8192];
-    f.read(buf, sizeof(buf));
-    auto n = static_cast<size_t>(f.gcount());
-    if (n > 0) {
-      return sink.write(buf, n);
+    char buffer[8192];
+    input_file.read(buffer, sizeof(buffer));
+    auto bytes_read = static_cast<size_t>(input_file.gcount());
+    if (bytes_read > 0) {
+      return sink.write(buffer, bytes_read);
     }
     sink.done();
     return true;
   };
-  return fdp;
+  return form_provider;
 }
 
-inline std::pair<size_t, ContentProvider>
-make_file_body(const std::string &filepath) {
+inline auto make_file_body(const std::string &filepath)
+    -> std::pair<size_t, ContentProvider> {
   size_t size = 0;
   {
-    std::ifstream f(filepath, std::ios::binary | std::ios::ate);
-    if (!f) {
+    std::ifstream input_file(filepath, std::ios::binary | std::ios::ate);
+    if (!input_file) {
       return {0, ContentProvider{}};
     }
-    size = static_cast<size_t>(f.tellg());
+    size = static_cast<size_t>(input_file.tellg());
   }
 
   ContentProvider provider = [filepath](size_t offset, size_t length,
                                         DataSink &sink) -> bool {
-    std::ifstream f(filepath, std::ios::binary);
-    if (!f) {
+    std::ifstream input_file(filepath, std::ios::binary);
+    if (!input_file) {
       return false;
     }
-    f.seekg(static_cast<std::streamoff>(offset));
-    if (!f.good()) {
+    input_file.seekg(static_cast<std::streamoff>(offset));
+    if (!input_file.good()) {
       return false;
     }
-    char buf[8192];
+    char buffer[8192];
     while (length > 0) {
-      auto to_read = (std::min)(sizeof(buf), length);
-      f.read(buf, static_cast<std::streamsize>(to_read));
-      auto n = static_cast<size_t>(f.gcount());
+      auto to_read = (std::min)(sizeof(buffer), length);
+      input_file.read(buffer, static_cast<std::streamsize>(to_read));
+      auto bytes_read = static_cast<size_t>(input_file.gcount());
 
-      if (n == 0) {
+      if (bytes_read == 0) {
         return false;
       }
-      if (!sink.write(buf, n)) {
+      if (!sink.write(buffer, bytes_read)) {
         return false;
       }
-      length -= n;
+      length -= bytes_read;
     }
     return true;
   };
@@ -1485,7 +1534,7 @@ enum class Version {
 enum class SanType { DNS, IP, EMAIL, URI, OTHER };
 
 struct SanEntry {
-  SanType type;
+  SanType type = SanType::OTHER;
   std::string value;
 };
 
@@ -1497,12 +1546,12 @@ struct VerifyContext {
   long error_code;
   const char *error_string;
 
-  std::string subject_cn() const;
-  std::string issuer_name() const;
-  bool check_hostname(const char *hostname) const;
-  std::vector<SanEntry> sans() const;
-  bool validity(time_t &not_before, time_t &not_after) const;
-  std::string serial() const;
+  [[nodiscard]] auto subject_cn() const -> std::string;
+  [[nodiscard]] auto issuer_name() const -> std::string;
+  auto check_hostname(const char *hostname) const -> bool;
+  [[nodiscard]] auto sans() const -> std::vector<SanEntry>;
+  auto validity(time_t &not_before, time_t &not_after) const -> bool;
+  [[nodiscard]] auto serial() const -> std::string;
 };
 
 using VerifyCallback = std::function<bool(const VerifyContext &ctx)>;
@@ -1523,31 +1572,31 @@ struct TlsError {
   uint64_t backend_code = 0;
   int sys_errno = 0;
 
-  static std::string verify_error_to_string(long error_code);
+  static auto verify_error_to_string(long error_code) -> std::string;
 };
 
 class PeerCert {
 public:
   PeerCert();
   PeerCert(PeerCert &&other) noexcept;
-  PeerCert &operator=(PeerCert &&other) noexcept;
+  auto operator=(PeerCert &&other) noexcept -> PeerCert &;
   ~PeerCert();
 
   PeerCert(const PeerCert &) = delete;
-  PeerCert &operator=(const PeerCert &) = delete;
+  auto operator=(const PeerCert &) -> PeerCert & = delete;
 
   explicit operator bool() const;
-  std::string subject_cn() const;
-  std::string issuer_name() const;
-  bool check_hostname(const char *hostname) const;
-  std::vector<SanEntry> sans() const;
-  bool validity(time_t &not_before, time_t &not_after) const;
-  std::string serial() const;
+  [[nodiscard]] auto subject_cn() const -> std::string;
+  [[nodiscard]] auto issuer_name() const -> std::string;
+  auto check_hostname(const char *hostname) const -> bool;
+  [[nodiscard]] auto sans() const -> std::vector<SanEntry>;
+  auto validity(time_t &not_before, time_t &not_after) const -> bool;
+  [[nodiscard]] auto serial() const -> std::string;
 
 private:
   explicit PeerCert(cert_t cert);
   cert_t cert_ = nullptr;
-  friend PeerCert get_peer_cert_from_session(const_session_t session);
+  friend auto get_peer_cert_from_session(const_session_t session) -> PeerCert;
 };
 
 using ContextSetupCallback = std::function<bool(ctx_t ctx)>;
@@ -1582,24 +1631,27 @@ struct Request {
   ContentReceiverWithProgress content_receiver;
   ProgressHandler progress_handler;
 
-  bool has_header(const std::string &key) const;
-  std::string get_header_value(const std::string &key, const char *def = "",
-                               size_t id = 0) const;
-  size_t get_header_value_u64(const std::string &key, size_t def = 0,
-                              size_t id = 0) const;
-  size_t get_header_value_count(const std::string &key) const;
+  auto has_header(const std::string &key) const -> bool;
+  auto get_header_value(const std::string &key, const char *def = "",
+                        size_t id = 0) const -> std::string;
+  auto get_header_value_u64(const std::string &key, size_t def = 0,
+                            size_t id = 0) const -> size_t;
+  auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
-  bool has_trailer(const std::string &key) const;
-  std::string get_trailer_value(const std::string &key, size_t id = 0) const;
-  size_t get_trailer_value_count(const std::string &key) const;
+  auto has_trailer(const std::string &key) const -> bool;
+  auto get_trailer_value(const std::string &key, size_t id = 0) const
+      -> std::string;
+  auto get_trailer_value_count(const std::string &key) const -> size_t;
 
-  bool has_param(const std::string &key) const;
-  std::string get_param_value(const std::string &key, size_t id = 0) const;
-  std::vector<std::string> get_param_values(const std::string &key) const;
-  size_t get_param_value_count(const std::string &key) const;
+  auto has_param(const std::string &key) const -> bool;
+  auto get_param_value(const std::string &key, size_t id = 0) const
+      -> std::string;
+  auto get_param_values(const std::string &key) const
+      -> std::vector<std::string>;
+  auto get_param_value_count(const std::string &key) const -> size_t;
 
-  bool is_multipart_form_data() const;
+  auto is_multipart_form_data() const -> bool;
 
   bool body_read_started_ = false;
   bool body_consumed_ = false;
@@ -1614,8 +1666,8 @@ struct Request {
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
   tls::const_session_t ssl = nullptr;
-  tls::PeerCert peer_cert() const;
-  std::string sni() const;
+  auto peer_cert() const -> tls::PeerCert;
+  auto sni() const -> std::string;
 #endif
 };
 
@@ -1627,9 +1679,11 @@ class OwnedContentProvider {
 public:
   OwnedContentProvider() = default;
   OwnedContentProvider(const OwnedContentProvider &) = delete;
-  OwnedContentProvider &operator=(const OwnedContentProvider &) = delete;
+  auto operator=(const OwnedContentProvider &)
+      -> OwnedContentProvider & = delete;
   OwnedContentProvider(OwnedContentProvider &&rhs) noexcept { swap(rhs); }
-  OwnedContentProvider &operator=(OwnedContentProvider &&rhs) noexcept {
+  auto operator=(OwnedContentProvider &&rhs) noexcept
+      -> OwnedContentProvider & {
 
     OwnedContentProvider tmp(std::move(rhs));
     swap(tmp);
@@ -1670,22 +1724,24 @@ struct Response {
 
   UserData user_data;
 
-  bool has_header(const std::string &key) const;
-  std::string get_header_value(const std::string &key, const char *def = "",
-                               size_t id = 0) const;
-  size_t get_header_value_u64(const std::string &key, size_t def = 0,
-                              size_t id = 0) const;
-  size_t get_header_value_count(const std::string &key) const;
+  auto has_header(const std::string &key) const -> bool;
+  auto get_header_value(const std::string &key, const char *def = "",
+                        size_t id = 0) const -> std::string;
+  auto get_header_value_u64(const std::string &key, size_t def = 0,
+                            size_t id = 0) const -> size_t;
+  auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
-  bool has_trailer(const std::string &key) const;
-  std::string get_trailer_value(const std::string &key, size_t id = 0) const;
-  size_t get_trailer_value_count(const std::string &key) const;
+  auto has_trailer(const std::string &key) const -> bool;
+  auto get_trailer_value(const std::string &key, size_t id = 0) const
+      -> std::string;
+  auto get_trailer_value_count(const std::string &key) const -> size_t;
 
   void set_redirect(const std::string &url, int status = StatusCode::Found_302);
 
-  void set_content(const char *s, size_t n, std::string content_type);
-  void set_content(std::string s, std::string content_type);
+  void set_content(const char *content_data, size_t content_length,
+                   std::string content_type);
+  void set_content(std::string content, std::string content_type);
 
   void set_content_provider(
       size_t length, std::string content_type, ContentProvider provider,
@@ -1705,9 +1761,9 @@ struct Response {
   Response() = default;
 
   Response(const Response &) = delete;
-  Response &operator=(const Response &) = delete;
+  auto operator=(const Response &) -> Response & = delete;
   Response(Response &&) = default;
-  Response &operator=(Response &&) = default;
+  auto operator=(Response &&) -> Response & = default;
   ~Response() = default;
 
   size_t content_length_ = 0;
@@ -1763,26 +1819,28 @@ enum class Error {
   SSLPeerCouldBeClosed_,
 };
 
-std::string to_string(Error error);
+auto to_string(Error error) -> std::string;
 
-std::ostream &operator<<(std::ostream &os, const Error &obj);
+auto operator<<(std::ostream &os, const Error &obj) -> std::ostream &;
 
 class Stream {
 public:
   virtual ~Stream() = default;
 
-  virtual bool is_readable() const = 0;
-  virtual bool wait_readable() const = 0;
-  virtual bool wait_writable() const = 0;
-  virtual bool is_peer_alive() const { return wait_writable(); }
+  [[nodiscard]] virtual auto is_readable() const -> bool = 0;
+  [[nodiscard]] virtual auto wait_readable() const -> bool = 0;
+  [[nodiscard]] virtual auto wait_writable() const -> bool = 0;
+  [[nodiscard]] virtual auto is_peer_alive() const -> bool {
+    return wait_writable();
+  }
 
-  virtual ssize_t read(char *ptr, size_t size) = 0;
-  virtual ssize_t write(const char *ptr, size_t size) = 0;
+  virtual auto read(char *ptr, size_t size) -> ssize_t = 0;
+  virtual auto write(const char *ptr, size_t size) -> ssize_t = 0;
   virtual void get_remote_ip_and_port(std::string &ip, int &port) const = 0;
   virtual void get_local_ip_and_port(std::string &ip, int &port) const = 0;
-  virtual socket_t socket() const = 0;
+  [[nodiscard]] virtual auto socket() const -> socket_t = 0;
 
-  virtual time_t duration() const = 0;
+  [[nodiscard]] virtual auto duration() const -> time_t = 0;
 
   virtual void set_read_timeout(time_t sec, time_t usec = 0) {
     (void)sec;
@@ -1795,17 +1853,17 @@ public:
     (void)interrupted;
   }
 
-  virtual const char *buffered_data(size_t &size) const {
+  virtual auto buffered_data(size_t &size) const -> const char * {
     size = 0;
     return nullptr;
   }
 
   virtual void consume_buffered(size_t size) { (void)size; }
 
-  ssize_t write(const char *ptr);
-  ssize_t write(const std::string &s);
+  auto write(const char *ptr) -> ssize_t;
+  auto write(const std::string &data) -> ssize_t;
 
-  Error get_error() const { return error_; }
+  [[nodiscard]] auto get_error() const -> Error { return error_; }
 
 protected:
   Error error_ = Error::Success;
@@ -1820,35 +1878,31 @@ using SocketOptions = std::function<void(socket_t sock)>;
 
 void default_socket_options(socket_t sock);
 
-bool set_socket_opt(socket_t sock, int level, int optname, int optval);
+auto set_socket_opt(socket_t sock, int level, int optname, int optval) -> bool;
 
-const char *status_message(int status);
+auto status_message(int status) -> const char *;
 
-std::string to_string(Error error);
-
-std::ostream &operator<<(std::ostream &os, const Error &obj);
-
-std::string get_bearer_token_auth(const Request &req);
+auto get_bearer_token_auth(const Request &req) -> std::string;
 
 namespace detail {
 
-int close_socket(socket_t sock) noexcept;
+auto close_socket(socket_t sock) noexcept -> int;
 
-ssize_t write_headers(Stream &strm, const Headers &headers);
+auto write_headers(Stream &strm, const Headers &headers) -> ssize_t;
 
-bool set_socket_opt_time(socket_t sock, int level, int optname, time_t sec,
-                         time_t usec);
+auto set_socket_opt_time(socket_t sock, int level, int optname, time_t sec,
+                         time_t usec) -> bool;
 
-size_t get_multipart_content_length(const UploadFormDataItems &items,
-                                    const std::string &boundary);
+auto get_multipart_content_length(const UploadFormDataItems &items,
+                                  const std::string &boundary) -> size_t;
 
-ContentProvider
-make_multipart_content_provider(const UploadFormDataItems &items,
-                                const std::string &boundary);
+auto make_multipart_content_provider(const UploadFormDataItems &items,
+                                     const std::string &boundary)
+    -> ContentProvider;
 
 } // namespace detail
 
-bool is_valid_multipart_boundary(const std::string &boundary);
+auto is_valid_multipart_boundary(const std::string &boundary) -> bool;
 
 class Result {
 public:
@@ -1858,25 +1912,27 @@ public:
       : res_(std::move(res)), err_(err),
         request_headers_(std::move(request_headers)) {}
 
-  operator bool() const { return res_ != nullptr; }
-  bool operator==(std::nullptr_t) const { return res_ == nullptr; }
-  bool operator!=(std::nullptr_t) const { return res_ != nullptr; }
-  const Response &value() const { return *res_; }
-  Response &value() { return *res_; }
-  const Response &operator*() const { return *res_; }
-  Response &operator*() { return *res_; }
-  const Response *operator->() const { return res_.get(); }
-  Response *operator->() { return res_.get(); }
+  explicit operator bool() const { return res_ != nullptr; }
+  auto operator==(std::nullptr_t) const -> bool { return res_ == nullptr; }
+  auto operator!=(std::nullptr_t) const -> bool { return res_ != nullptr; }
+  [[nodiscard]] auto value() const -> const Response & { return *res_; }
+  auto value() -> Response & { return *res_; }
+  auto operator*() const -> const Response & { return *res_; }
+  auto operator*() -> Response & { return *res_; }
+  auto operator->() const -> const Response * { return res_.get(); }
+  auto operator->() -> Response * { return res_.get(); }
 
-  Error error() const { return err_; }
+  [[nodiscard]] auto error() const -> Error { return err_; }
 
-  bool has_request_header(const std::string &key) const;
-  std::string get_request_header_value(const std::string &key,
-                                       const char *def = "",
-                                       size_t id = 0) const;
-  size_t get_request_header_value_u64(const std::string &key, size_t def = 0,
-                                      size_t id = 0) const;
-  size_t get_request_header_value_count(const std::string &key) const;
+  [[nodiscard]] auto has_request_header(const std::string &key) const -> bool;
+  auto get_request_header_value(const std::string &key, const char *def = "",
+                                size_t id = 0) const -> std::string;
+  [[nodiscard]] auto get_request_header_value_u64(const std::string &key,
+                                                  size_t def = 0,
+                                                  size_t id = 0) const
+      -> size_t;
+  [[nodiscard]] auto
+  get_request_header_value_count(const std::string &key) const -> size_t;
 
 private:
   std::unique_ptr<Response> res_;
@@ -1895,8 +1951,10 @@ public:
         request_headers_(std::move(request_headers)), ssl_error_(ssl_error),
         ssl_backend_error_(ssl_backend_error) {}
 
-  int ssl_error() const { return ssl_error_; }
-  uint64_t ssl_backend_error() const { return ssl_backend_error_; }
+  [[nodiscard]] auto ssl_error() const -> int { return ssl_error_; }
+  [[nodiscard]] auto ssl_backend_error() const -> uint64_t {
+    return ssl_backend_error_;
+  }
 
 private:
   int ssl_error_ = 0;
@@ -1919,12 +1977,14 @@ struct BodyReader {
   std::unique_ptr<ChunkedDecoder> chunked_decoder;
   Error last_error = Error::Success;
 
-  ssize_t read(char *buf, size_t len);
-  bool has_error() const { return last_error != Error::Success; }
+  auto read(char *buf, size_t len) -> ssize_t;
+  [[nodiscard]] auto has_error() const -> bool {
+    return last_error != Error::Success;
+  }
 };
 
-inline ssize_t read_body_content(Stream *stream, BodyReader &br, char *buf,
-                                 size_t len) {
+inline auto read_body_content(Stream *stream, BodyReader &br, char *buf,
+                              size_t len) -> ssize_t {
   (void)stream;
   return br.read(buf, len);
 }
@@ -1963,30 +2023,31 @@ public:
   explicit ClientImpl(const std::string &host, int port);
 
   explicit ClientImpl(const std::string &host, int port,
-                      const std::string &client_cert_path,
-                      const std::string &client_key_path);
+                      std::string client_cert_path,
+                      std::string client_key_path);
 
   virtual ~ClientImpl();
 
-  virtual bool is_valid() const;
+  virtual auto is_valid() const -> bool;
 
-  Result Get(const std::string &path, const Headers &headers,
-             ContentReceiver content_receiver,
-             ProgressHandler progress = nullptr);
-  Result Get(const std::string &path, const Headers &headers,
-             ResponseHandler response_handler, ContentReceiver content_receiver,
-             ProgressHandler progress = nullptr);
+  auto Get(const std::string &path, const Headers &headers,
+           ContentReceiver content_receiver, ProgressHandler progress = nullptr)
+      -> Result;
+  auto Get(const std::string &path, const Headers &headers,
+           ResponseHandler response_handler,
+           const ContentReceiver &content_receiver,
+           ProgressHandler progress = nullptr) -> Result;
 
-  bool send(Request &req, Response &res, Error &error);
-  Result send(const Request &req);
+  auto send(Request &req, Response &res, Error &error) -> bool;
+  auto send(const Request &req) -> Result;
 
   void stop();
 
-  std::string host() const;
-  int port() const;
+  auto host() const -> std::string;
+  auto port() const -> int;
 
-  size_t is_socket_open() const;
-  socket_t socket() const;
+  auto is_socket_open() const -> size_t;
+  auto socket() const -> socket_t;
 
   [[deprecated("Use set_direct_hostname_addr_map() instead.")]]
   void set_hostname_addr_map(std::map<std::string, std::string> addr_map);
@@ -2051,43 +2112,45 @@ protected:
   struct Socket {
     socket_t sock = INVALID_SOCKET;
 
-    bool is_open() const { return sock != INVALID_SOCKET; }
+    [[nodiscard]] auto is_open() const -> bool {
+      return sock != INVALID_SOCKET;
+    }
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
     tls::session_t ssl = nullptr;
 #endif
   };
 
-  virtual bool create_and_connect_socket(Socket &socket, Error &error);
-  virtual bool ensure_socket_connection(Socket &socket, Error &error);
-  virtual bool setup_proxy_connection(
+  virtual auto create_and_connect_socket(Socket &socket, Error &error) -> bool;
+  virtual auto ensure_socket_connection(Socket &socket, Error &error) -> bool;
+  virtual auto setup_proxy_connection(
       Socket &socket,
       std::chrono::time_point<std::chrono::steady_clock> start_time,
-      Response &res, bool &success, Error &error);
+      Response &res, bool &success, Error &error) -> bool;
 
-  bool is_proxy_enabled_for_host(const std::string &host) const;
+  auto is_proxy_enabled_for_host(const std::string &host) const -> bool;
 
   virtual void shutdown_ssl(Socket &socket, bool shutdown_gracefully);
-  void shutdown_socket(Socket &socket) const;
+  static void shutdown_socket(Socket &socket);
   void close_socket(Socket &socket);
   void disconnect(bool gracefully);
 
-  bool socket_reusable();
+  auto socket_reusable() -> bool;
 
-  bool
+  auto
   prepare_socket(std::unique_lock<std::mutex> &guard,
                  std::chrono::time_point<std::chrono::steady_clock> start_time,
-                 Response &res, bool &success, Error &error);
+                 Response &res, bool &success, Error &error) -> bool;
 
   void tls_settings_changed() { tls_settings_version_++; }
 
-  std::string make_request_target(const Request &req) const;
-  bool process_request(Stream &strm, Request &req, Response &res,
-                       bool close_connection, Error &error);
+  auto make_request_target(const Request &req) const -> std::string;
+  auto process_request(Stream &strm, Request &req, Response &res,
+                       bool close_connection, Error &error) -> bool;
 
-  bool write_content_with_provider(Stream &strm, const Request &req,
+  auto write_content_with_provider(Stream &strm, const Request &req,
                                    const detail::BodyProgress &progress,
-                                   Error &error) const;
+                                   Error &error) const -> bool;
 
   void output_log(const Request &req, const Response &res) const;
   void output_error_log(const Error &err, const Request *req) const;
@@ -2104,7 +2167,7 @@ protected:
   size_t socket_tls_settings_version_ = 0;
 
   size_t socket_requests_in_flight_ = 0;
-  std::thread::id socket_requests_are_from_thread_ = std::thread::id();
+  std::thread::id socket_requests_are_from_thread_;
   bool socket_should_be_closed_when_request_is_done_ = false;
 
   ClientImpl *redirect_client_ = nullptr;
@@ -2115,7 +2178,7 @@ protected:
   size_t request_lock_depth_ = 0;
 
   std::function<bool()> redirecting_call_stopped_;
-  std::function<bool()> stop_interrupt() const {
+  auto stop_interrupt() const -> std::function<bool()> {
     auto at_start = stop_count_at_start_;
     return [this, at_start] {
       return stop_count_ != at_start ||
@@ -2200,40 +2263,44 @@ protected:
   ErrorLogger error_logger_;
 
 private:
-  bool send_(Request &req, Response &res, Error &error);
-  Result send_(Request &&req);
+  auto send_(Request &req, Response &res, Error &error) -> bool;
+  auto send_(Request &&req) -> Result;
 
-  socket_t create_client_socket(Error &error) const;
-  bool read_response_line(Stream &strm, const Request &req, Response &res,
-                          bool skip_100_continue = true) const;
-  bool write_request(Stream &strm, Request &req, bool close_connection,
+  auto create_client_socket(Error &error) const -> socket_t;
+  static auto read_response_line(Stream &strm, const Request &req,
+                                 Response &res, bool skip_100_continue = true)
+      -> bool;
+  auto write_request(Stream &strm, Request &req, bool close_connection,
                      const detail::BodyProgress &progress, Error &error,
-                     bool skip_body, bool &rejected_locally);
-  bool write_request_body(Stream &strm, Request &req,
-                          const detail::BodyProgress &progress, Error &error);
+                     bool skip_body, bool &rejected_locally) -> bool;
+  auto write_request_body(Stream &strm, Request &req,
+                          const detail::BodyProgress &progress, Error &error)
+      -> bool;
   void prepare_default_headers(Request &r, bool for_stream,
                                const std::string &ct);
-  bool redirect(Request &req, Response &res, Error &error);
-  bool create_redirect_client(const std::string &scheme,
+  auto redirect(Request &req, Response &res, Error &error) -> bool;
+  auto create_redirect_client(const std::string &scheme,
                               const std::string &host, int port, Request &req,
                               Response &res, const std::string &path,
-                              const std::string &location, Error &error);
+                              const std::string &location, Error &error)
+      -> bool;
   template <typename ClientType> void setup_redirect_client(ClientType &client);
-  bool send_redirect(ClientImpl &client, Request &req, Response &res,
+  auto send_redirect(ClientImpl &client, Request &req, Response &res,
                      const std::string &path, const std::string &location,
-                     Error &error);
-  bool handle_request(Stream &strm, Request &req, Response &res,
-                      bool close_connection, Error &error);
-  bool answers_auth_challenge(const Request &req, const Response &res,
-                              std::map<std::string, std::string> &auth) const;
-  virtual bool
+                     Error &error) -> bool;
+  auto handle_request(Stream &strm, Request &req, Response &res,
+                      bool close_connection, Error &error) -> bool;
+  auto answers_auth_challenge(const Request &req, const Response &res,
+                              std::map<std::string, std::string> &auth) const
+      -> bool;
+  virtual auto
   process_socket(const Socket &socket,
                  std::chrono::time_point<std::chrono::steady_clock> start_time,
-                 std::function<bool(Stream &strm)> callback);
-  virtual bool is_ssl() const;
+                 std::function<bool(Stream &strm)> callback) -> bool;
+  virtual auto is_ssl() const -> bool;
 
   void add_credential_headers(Request &req);
-  std::string proxy_target_prefix() const;
+  auto proxy_target_prefix() const -> std::string;
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
 public:
@@ -2268,10 +2335,11 @@ namespace detail {
 class InvalidClientImpl final : public ClientImpl {
 public:
   InvalidClientImpl() : ClientImpl(std::string(), 0) {}
-  bool is_valid() const override { return false; }
+  auto is_valid() const -> bool override { return false; }
 
 private:
-  bool create_and_connect_socket(Socket &, Error &error) override {
+  auto create_and_connect_socket(Socket & /*socket*/, Error &error)
+      -> bool override {
     error = Error::Connection;
     return false;
   }
@@ -2294,26 +2362,26 @@ public:
                   const std::string &client_key_path);
 
   Client(Client &&) = default;
-  Client &operator=(Client &&) = default;
+  auto operator=(Client &&) -> Client & = default;
 
   ~Client();
 
-  bool is_valid() const;
+  [[nodiscard]] auto is_valid() const -> bool;
 
-  Result Get(const std::string &path, const Headers &headers,
-             ContentReceiver content_receiver,
-             ProgressHandler progress = nullptr);
+  auto Get(const std::string &path, const Headers &headers,
+           ContentReceiver content_receiver, ProgressHandler progress = nullptr)
+      -> Result;
 
-  bool send(Request &req, Response &res, Error &error);
-  Result send(const Request &req);
+  auto send(Request &req, Response &res, Error &error) -> bool;
+  auto send(const Request &req) -> Result;
 
   void stop();
 
-  std::string host() const;
-  int port() const;
+  [[nodiscard]] auto host() const -> std::string;
+  [[nodiscard]] auto port() const -> int;
 
-  size_t is_socket_open() const;
-  socket_t socket() const;
+  [[nodiscard]] auto is_socket_open() const -> size_t;
+  [[nodiscard]] auto socket() const -> socket_t;
 
   [[deprecated("Use set_direct_hostname_addr_map() instead.")]]
   void set_hostname_addr_map(std::map<std::string, std::string> addr_map);
@@ -2395,7 +2463,7 @@ public:
   void set_session_verifier(
       std::function<SSLVerifierResponse(tls::session_t)> verifier);
 
-  tls::ctx_t tls_context() const;
+  [[nodiscard]] auto tls_context() const -> tls::ctx_t;
 
 private:
   bool is_ssl_ = false;
@@ -2425,7 +2493,7 @@ public:
 
   ~SSLClient() override;
 
-  bool is_valid() const override;
+  auto is_valid() const -> bool override;
 
   void set_ca_cert_store(tls::ca_store_t ca_cert_store);
   void load_ca_cert_store(const char *ca_cert, std::size_t size);
@@ -2435,34 +2503,34 @@ public:
   void set_session_verifier(
       std::function<SSLVerifierResponse(tls::session_t)> verifier);
 
-  tls::ctx_t tls_context() const { return ctx_; }
+  auto tls_context() const -> tls::ctx_t { return ctx_; }
 
 private:
-  bool create_and_connect_socket(Socket &socket, Error &error) override;
-  bool ensure_socket_connection(Socket &socket, Error &error) override;
+  auto create_and_connect_socket(Socket &socket, Error &error) -> bool override;
+  auto ensure_socket_connection(Socket &socket, Error &error) -> bool override;
   void shutdown_ssl(Socket &socket, bool shutdown_gracefully) override;
   void shutdown_ssl_impl(Socket &socket, bool shutdown_gracefully);
 
-  bool
+  auto
   process_socket(const Socket &socket,
                  std::chrono::time_point<std::chrono::steady_clock> start_time,
-                 std::function<bool(Stream &strm)> callback) override;
-  bool is_ssl() const override;
+                 std::function<bool(Stream &strm)> callback) -> bool override;
+  auto is_ssl() const -> bool override;
 
-  bool setup_proxy_connection(
+  auto setup_proxy_connection(
       Socket &socket,
       std::chrono::time_point<std::chrono::steady_clock> start_time,
-      Response &res, bool &success, Error &error) override;
-  bool connect_with_proxy(
+      Response &res, bool &success, Error &error) -> bool override;
+  auto connect_with_proxy(
       Socket &sock,
       std::chrono::time_point<std::chrono::steady_clock> start_time,
-      Response &res, bool &success, Error &error);
-  bool initialize_ssl(Socket &socket, Error &error);
+      Response &res, bool &success, Error &error) -> bool;
+  auto initialize_ssl(Socket &socket, Error &error) -> bool;
 
   void init_ctx();
   void reset_ctx_on_error();
 
-  bool load_certs();
+  auto load_certs() -> bool;
 
   tls::ctx_t ctx_ = nullptr;
   std::mutex ctx_mutex_;
@@ -2491,24 +2559,26 @@ inline void duration_to_sec_and_usec(const T &duration, U callback) {
   callback(static_cast<time_t>(sec), static_cast<time_t>(usec));
 }
 
-template <size_t N> inline constexpr size_t str_len(const char (&)[N]) {
+template <size_t N>
+constexpr auto str_len(const char (& /*unused*/)[N]) -> size_t {
   return N - 1;
 }
 
-inline bool is_numeric(const std::string &str) {
+inline auto is_numeric(const std::string &str) -> bool {
   return !str.empty() && std::all_of(str.cbegin(), str.cend(), is_ascii_digit);
 }
 
-template <typename It> inline It bounded_next(It first, size_t n, It last) {
-  for (; n > 0 && first != last; --n) {
+template <typename It>
+inline auto bounded_next(It first, size_t count, It last) -> It {
+  for (; count > 0 && first != last; --count) {
     ++first;
   }
   return first;
 }
 
-inline size_t get_header_value_u64(const Headers &headers,
-                                   const std::string &key, size_t def,
-                                   size_t id, bool &is_invalid_value) {
+inline auto get_header_value_u64(const Headers &headers, const std::string &key,
+                                 size_t def, size_t id, bool &is_invalid_value)
+    -> size_t {
   is_invalid_value = false;
   auto rng = headers.equal_range(key);
   auto it = bounded_next(rng.first, id, rng.second);
@@ -2516,23 +2586,22 @@ inline size_t get_header_value_u64(const Headers &headers,
     if (is_numeric(it->second)) {
 
       size_t val = 0;
-      const auto &s = it->second;
-      auto r = from_chars(s.data(), s.data() + s.size(), val);
-      if (r.ec == std::errc::result_out_of_range) {
+      const auto &value_string = it->second;
+      auto parse_result = from_chars(
+          value_string.data(), value_string.data() + value_string.size(), val);
+      if (parse_result.ec == std::errc::result_out_of_range) {
         is_invalid_value = true;
         return (std::numeric_limits<size_t>::max)();
       }
       return val;
-    } else {
-      is_invalid_value = true;
     }
+    is_invalid_value = true;
   }
   return def;
 }
 
-inline size_t get_header_value_u64(const Headers &headers,
-                                   const std::string &key, size_t def,
-                                   size_t id) {
+inline auto get_header_value_u64(const Headers &headers, const std::string &key,
+                                 size_t def, size_t id) -> size_t {
   auto dummy = false;
   return get_header_value_u64(headers, key, def, id, dummy);
 }
@@ -2597,132 +2666,138 @@ Client::set_max_timeout(const std::chrono::duration<Rep, Period> &duration) {
   cli_->set_max_timeout(duration);
 }
 
-std::string hosted_at(const std::string &hostname);
+auto hosted_at(const std::string &hostname) -> std::string;
 
 void hosted_at(const std::string &hostname, std::vector<std::string> &addrs);
 
-std::string encode_uri_component(const std::string &value);
-std::string encode_uri(const std::string &value);
-std::string decode_uri_component(const std::string &value);
-std::string decode_uri(const std::string &value);
+auto encode_uri_component(const std::string &value) -> std::string;
+auto encode_uri(const std::string &value) -> std::string;
+auto decode_uri_component(const std::string &value) -> std::string;
+auto decode_uri(const std::string &value) -> std::string;
 
-std::string encode_path_component(const std::string &component);
-std::string decode_path_component(const std::string &component);
-std::string encode_query_component(const std::string &component,
-                                   bool space_as_plus = true);
-std::string decode_query_component(const std::string &component,
-                                   bool plus_as_space = true);
+auto encode_path_component(const std::string &component) -> std::string;
+auto decode_path_component(const std::string &component) -> std::string;
+auto encode_query_component(const std::string &component,
+                            bool space_as_plus = true) -> std::string;
+auto decode_query_component(const std::string &component,
+                            bool plus_as_space = true) -> std::string;
 
-std::string sanitize_filename(const std::string &filename);
+auto sanitize_filename(const std::string &filename) -> std::string;
 
-std::string append_query_params(const std::string &path, const Params &params);
+auto append_query_params(const std::string &path, const Params &params)
+    -> std::string;
 
-std::pair<std::string, std::string> make_range_header(const Ranges &ranges);
+auto make_range_header(const Ranges &ranges)
+    -> std::pair<std::string, std::string>;
 
-std::pair<std::string, std::string>
-make_basic_authentication_header(const std::string &username,
-                                 const std::string &password,
-                                 bool is_proxy = false);
+auto make_basic_authentication_header(const std::string &username,
+                                      const std::string &password,
+                                      bool is_proxy = false)
+    -> std::pair<std::string, std::string>;
 
 namespace detail {
 
-std::string make_host_and_port_string(const std::string &host, int port,
-                                      bool is_ssl);
+auto make_host_and_port_string(const std::string &host, int port, bool is_ssl)
+    -> std::string;
 
 template <typename T>
-bool check_and_write_headers(Stream &strm, Request &req, T header_writer,
-                             Error &error);
+auto check_and_write_headers(Stream &strm, Request &req, const T &header_writer,
+                             Error &error) -> bool;
 
-bool write_data(Stream &strm, const char *d, size_t l);
+auto write_data(Stream &strm, const char *data, size_t data_length) -> bool;
 
-std::string trim_copy(const std::string &s);
+auto trim_copy(const std::string &input) -> std::string;
+
+void divide(const char *data, std::size_t size, char delimiter,
+            const std::function<void(const char *, std::size_t, const char *,
+                                     std::size_t)> &fn);
 
 void divide(
-    const char *data, std::size_t size, char d,
+    const std::string &value, char delimiter,
     std::function<void(const char *, std::size_t, const char *, std::size_t)>
         fn);
 
-void divide(
-    const std::string &str, char d,
-    std::function<void(const char *, std::size_t, const char *, std::size_t)>
-        fn);
-
-void split(const char *b, const char *e, char d,
+void split(const char *begin, const char *end, char delimiter,
            std::function<void(const char *, const char *)> fn);
 
-void split(const char *b, const char *e, char d, size_t m,
-           std::function<void(const char *, const char *)> fn);
+void split(const char *begin, const char *end, char delimiter, size_t max_parts,
+           const std::function<void(const char *, const char *)> &fn);
 
-bool split_find(const char *b, const char *e, char d,
-                std::function<bool(const char *, const char *)> fn);
+auto split_find(const char *begin, const char *end, char delimiter,
+                std::function<bool(const char *, const char *)> fn) -> bool;
 
-bool has_header_token(const Headers &headers, const std::string &key,
-                      const std::string &token);
+auto has_header_token(const Headers &headers, const std::string &key,
+                      const std::string &token) -> bool;
 
-bool process_client_socket(
+auto process_client_socket(
     socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
     time_t write_timeout_sec, time_t write_timeout_usec,
     time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    std::function<bool(Stream &)> callback);
+    const std::function<bool(Stream &)> &callback) -> bool;
 
-socket_t create_client_socket(
-    const std::string &host, const std::string &ip, int port,
-    int address_family, bool tcp_nodelay, bool ipv6_v6only,
-    SocketOptions socket_options, time_t connection_timeout_sec,
-    time_t connection_timeout_usec, time_t read_timeout_sec,
-    time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, const std::string &intf, Error &error,
-    const std::function<bool()> &interrupted = nullptr);
+auto create_client_socket(const std::string &host, const std::string &ip,
+                          int port, int address_family, bool tcp_nodelay,
+                          bool ipv6_v6only, SocketOptions socket_options,
+                          time_t connection_timeout_sec,
+                          time_t connection_timeout_usec,
+                          time_t read_timeout_sec, time_t read_timeout_usec,
+                          time_t write_timeout_sec, time_t write_timeout_usec,
+                          const std::string &intf, Error &error,
+                          const std::function<bool()> &interrupted = nullptr)
+    -> socket_t;
 
-const char *get_header_value(const Headers &headers, const std::string &key,
-                             const char *def, size_t id);
+auto get_header_value(const Headers &headers, const std::string &key,
+                      const char *def, size_t id) -> const char *;
 
-std::string get_combined_header_value(const Headers &headers,
-                                      const std::string &key);
+auto get_combined_header_value(const Headers &headers, const std::string &key)
+    -> std::string;
 
-std::string params_to_query_str(const Params &params);
+auto params_to_query_str(const Params &params) -> std::string;
 
 void parse_query_text(const char *data, std::size_t size, Params &params);
 
-void parse_query_text(const std::string &s, Params &params);
+void parse_query_text(const std::string &query_text, Params &params);
 
-bool parse_multipart_boundary(const std::string &content_type,
-                              std::string &boundary);
+auto parse_multipart_boundary(const std::string &content_type,
+                              std::string &boundary) -> bool;
 
-bool parse_range_header(const std::string &s, Ranges &ranges);
+auto parse_range_header(const std::string &range_header, Ranges &ranges)
+    -> bool;
 
-bool parse_accept_header(const std::string &s,
-                         std::vector<std::string> &content_types);
+auto parse_accept_header(const std::string &accept_header,
+                         std::vector<std::string> &content_types) -> bool;
 
-void parse_disposition_params(const std::string &s, Params &params);
+void parse_disposition_params(const std::string &disposition, Params &params);
 
-ssize_t send_socket(socket_t sock, const void *ptr, size_t size, int flags);
+auto send_socket(socket_t sock, const void *ptr, size_t size, int flags)
+    -> ssize_t;
 
-ssize_t read_socket(socket_t sock, void *ptr, size_t size, int flags);
+auto read_socket(socket_t sock, void *ptr, size_t size, int flags) -> ssize_t;
 
-EncodingType encoding_type(const Request &req, const std::string &content_type);
+auto encoding_type(const Request &req, const std::string &content_type)
+    -> EncodingType;
 
-EncodingType encoding_type(const Request &req, const Response &res,
-                           const std::string &content_type);
+auto encoding_type(const Request &req, const Response &res,
+                   const std::string &content_type) -> EncodingType;
 
-EncodingType encoding_type(const Request &req, const Response &res);
+auto encoding_type(const Request &req, const Response &res) -> EncodingType;
 class BufferStream final : public Stream {
 public:
   BufferStream() = default;
   ~BufferStream() override = default;
 
-  bool is_readable() const override;
-  bool wait_readable() const override;
-  bool wait_writable() const override;
-  ssize_t read(char *ptr, size_t size) override;
-  ssize_t write(const char *ptr, size_t size) override;
+  [[nodiscard]] auto is_readable() const -> bool override;
+  [[nodiscard]] auto wait_readable() const -> bool override;
+  [[nodiscard]] auto wait_writable() const -> bool override;
+  auto read(char *ptr, size_t size) -> ssize_t override;
+  auto write(const char *ptr, size_t size) -> ssize_t override;
   void get_remote_ip_and_port(std::string &ip, int &port) const override;
   void get_local_ip_and_port(std::string &ip, int &port) const override;
-  socket_t socket() const override;
-  time_t duration() const override;
+  [[nodiscard]] auto socket() const -> socket_t override;
+  [[nodiscard]] auto duration() const -> time_t override;
 
-  const std::string &get_buffer() const;
+  [[nodiscard]] auto get_buffer() const -> const std::string &;
 
 private:
   std::string buffer;
@@ -2733,39 +2808,39 @@ class compressor {
 public:
   virtual ~compressor() = default;
 
-  typedef std::function<bool(const char *data, size_t data_len)> Callback;
-  virtual bool compress(const char *data, size_t data_length, bool last,
-                        Callback callback) = 0;
+  using Callback = std::function<bool(const char *data, size_t data_len)>;
+  virtual auto compress(const char *data, size_t data_length, bool last,
+                        Callback callback) -> bool = 0;
 };
 
 class decompressor {
 public:
   virtual ~decompressor() = default;
 
-  virtual bool is_valid() const = 0;
+  [[nodiscard]] virtual auto is_valid() const -> bool = 0;
 
-  typedef std::function<bool(const char *data, size_t data_len)> Callback;
-  virtual bool decompress(const char *data, size_t data_length,
-                          Callback callback) = 0;
-  virtual bool is_finished() const = 0;
+  using Callback = std::function<bool(const char *data, size_t data_len)>;
+  virtual auto decompress(const char *data, size_t data_length,
+                          Callback callback) -> bool = 0;
+  [[nodiscard]] virtual auto is_finished() const -> bool = 0;
 };
 
 class nocompressor final : public compressor {
 public:
   ~nocompressor() override = default;
 
-  bool compress(const char *data, size_t data_length, bool,
-                Callback callback) override;
+  auto compress(const char *data, size_t data_length, bool /*last*/,
+                Callback callback) -> bool override;
 };
 
 class stream_line_reader {
 public:
   stream_line_reader(Stream &strm, char *fixed_buffer,
                      size_t fixed_buffer_size);
-  const char *ptr() const;
-  size_t size() const;
-  bool end_with_crlf() const;
-  bool getline();
+  [[nodiscard]] auto ptr() const -> const char *;
+  [[nodiscard]] auto size() const -> size_t;
+  [[nodiscard]] auto end_with_crlf() const -> bool;
+  auto getline() -> bool;
 
 private:
   void append(char c);
@@ -2778,38 +2853,38 @@ private:
   std::string growable_buffer_;
 };
 
-bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
-                    const Headers &src_headers);
+auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
+                    const Headers &src_headers) -> bool;
 
 struct ChunkedDecoder {
   Stream &strm;
   size_t chunk_remaining = 0;
   bool finished = false;
-  char line_buf[64];
+  char line_buf[64]{};
   size_t last_chunk_total = 0;
   size_t last_chunk_offset = 0;
   size_t overhead = 0;
 
-  explicit ChunkedDecoder(Stream &s);
+  explicit ChunkedDecoder(Stream &stream);
 
-  ssize_t read_payload(char *buf, size_t len, size_t &out_chunk_offset,
-                       size_t &out_chunk_total);
+  auto read_payload(char *buf, size_t len, size_t &out_chunk_offset,
+                    size_t &out_chunk_total) -> ssize_t;
 
-  bool parse_trailers_into(Headers &dest, const Headers &src_headers);
+  auto parse_trailers_into(Headers &dest, const Headers &src_headers) -> bool;
 };
 
 class mmap {
 public:
-  mmap(const char *path);
+  explicit mmap(const char *path);
   ~mmap();
 
-  bool open(const char *path);
+  auto open(const char *path) -> bool;
   void close();
 
-  bool is_open() const;
-  size_t size() const;
+  [[nodiscard]] auto is_open() const -> bool;
+  [[nodiscard]] auto size() const -> size_t;
 
-  size_t read(size_t offset, char *buf, size_t len) const;
+  auto read(size_t offset, char *buf, size_t len) const -> size_t;
 
 private:
   int fd_ = -1;
@@ -2818,17 +2893,17 @@ private:
 
 namespace fields {
 
-bool is_token_char(char c);
-bool is_token(const std::string &s);
-bool is_field_name(const std::string &s);
-bool is_vchar(char c);
-bool is_obs_text(char c);
-bool is_field_vchar(char c);
-bool is_field_content(const std::string &s);
-bool is_field_value(const std::string &s);
-bool is_field_valid(const std::string &name, const std::string &value);
-bool is_request_target(const std::string &s);
-bool is_host(const std::string &s);
+auto is_token_char(char character) -> bool;
+auto is_token(const std::string &value) -> bool;
+auto is_field_name(const std::string &name) -> bool;
+auto is_vchar(char character) -> bool;
+auto is_obs_text(char character) -> bool;
+auto is_field_vchar(char character) -> bool;
+auto is_field_content(const std::string &value) -> bool;
+auto is_field_value(const std::string &value) -> bool;
+auto is_field_valid(const std::string &name, const std::string &value) -> bool;
+auto is_request_target(const std::string &target) -> bool;
+auto is_host(const std::string &hostname) -> bool;
 
 } // namespace fields
 } // namespace detail
@@ -2841,130 +2916,139 @@ bool is_host(const std::string &s);
 
 namespace tls {
 
-ctx_t create_client_context();
+auto create_client_context() -> ctx_t;
 void free_context(ctx_t ctx);
-bool set_min_version(ctx_t ctx, Version version);
-bool load_ca_pem(ctx_t ctx, const char *pem, size_t len);
-bool load_ca_file(ctx_t ctx, const char *file_path);
-bool load_ca_dir(ctx_t ctx, const char *dir_path);
-bool load_system_certs(ctx_t ctx);
-bool set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                         const char *password);
-bool set_client_cert_file(ctx_t ctx, const char *cert_path,
-                          const char *key_path, const char *password);
+auto set_min_version(ctx_t ctx, Version version) -> bool;
+auto load_ca_pem(ctx_t ctx, const char *pem, size_t len) -> bool;
+auto load_ca_file(ctx_t ctx, const char *file_path) -> bool;
+auto load_ca_dir(ctx_t ctx, const char *dir_path) -> bool;
+auto load_system_certs(ctx_t ctx) -> bool;
+auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
+                         const char *password) -> bool;
+auto set_client_cert_file(ctx_t ctx, const char *cert_path,
+                          const char *key_path, const char *password) -> bool;
 
-ctx_t create_server_context();
-bool set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                         const char *password);
-bool set_server_cert_file(ctx_t ctx, const char *cert_path,
-                          const char *key_path, const char *password);
-bool set_client_ca_file(ctx_t ctx, const char *ca_file, const char *ca_dir);
+auto create_server_context() -> ctx_t;
+auto set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
+                         const char *password) -> bool;
+auto set_server_cert_file(ctx_t ctx, const char *cert_path,
+                          const char *key_path, const char *password) -> bool;
+auto set_client_ca_file(ctx_t ctx, const char *ca_file, const char *ca_dir)
+    -> bool;
 void set_verify_client(ctx_t ctx, bool require);
 
-session_t create_session(ctx_t ctx, socket_t sock);
+auto create_session(ctx_t ctx, socket_t sock) -> session_t;
 void free_session(session_t session);
-bool set_sni(session_t session, const char *hostname, bool verify_hostname);
+auto set_sni(session_t session, const char *hostname, bool verify_hostname)
+    -> bool;
 
-TlsError connect(session_t session);
-TlsError accept(session_t session);
+auto connect(session_t session) -> TlsError;
+auto accept(session_t session) -> TlsError;
 
-bool connect_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
+auto connect_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
                          time_t timeout_usec, TlsError *err,
-                         const std::function<bool()> &interrupted = nullptr);
-bool accept_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
+                         const std::function<bool()> &interrupted = nullptr)
+    -> bool;
+auto accept_nonblocking(session_t session, socket_t sock, time_t timeout_sec,
                         time_t timeout_usec, TlsError *err,
-                        const std::function<bool()> &interrupted = nullptr);
+                        const std::function<bool()> &interrupted = nullptr)
+    -> bool;
 
-ssize_t read(session_t session, void *buf, size_t len, TlsError &err);
-ssize_t write(session_t session, const void *buf, size_t len, TlsError &err);
-int pending(const_session_t session);
+auto read(session_t session, void *buf, size_t len, TlsError &err) -> ssize_t;
+auto write(session_t session, const void *buf, size_t len, TlsError &err)
+    -> ssize_t;
+auto pending(const_session_t session) -> int;
 void shutdown(session_t session, bool graceful);
 
-bool is_peer_closed(session_t session, socket_t sock);
-bool is_peer_closed(session_t session, socket_t sock, TlsError &err);
+auto is_peer_closed(session_t session, socket_t sock) -> bool;
+auto is_peer_closed(session_t session, socket_t sock, TlsError &err) -> bool;
 
-cert_t get_peer_cert(const_session_t session);
+auto get_peer_cert(const_session_t session) -> cert_t;
 
-size_t get_peer_certs(const_session_t session, std::vector<cert_t> &certs);
+auto get_peer_certs(const_session_t session, std::vector<cert_t> &certs)
+    -> size_t;
 void free_cert(cert_t cert);
 
-bool verify_hostname(cert_t cert, const char *hostname);
-uint64_t hostname_mismatch_code();
-long get_verify_result(const_session_t session);
+auto verify_hostname(cert_t cert, const char *hostname) -> bool;
+auto hostname_mismatch_code() -> uint64_t;
+auto get_verify_result(const_session_t session) -> long;
 
-std::string get_cert_subject_cn(cert_t cert);
-std::string get_cert_issuer_name(cert_t cert);
-bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans);
-bool get_cert_validity(cert_t cert, time_t &not_before, time_t &not_after);
-std::string get_cert_serial(cert_t cert);
-bool get_cert_der(cert_t cert, std::vector<unsigned char> &der);
-const char *get_sni(const_session_t session);
+auto get_cert_subject_cn(cert_t cert) -> std::string;
+auto get_cert_issuer_name(cert_t cert) -> std::string;
+auto get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) -> bool;
+auto get_cert_validity(cert_t cert, time_t &not_before, time_t &not_after)
+    -> bool;
+auto get_cert_serial(cert_t cert) -> std::string;
+auto get_cert_der(cert_t cert, std::vector<unsigned char> &der) -> bool;
+auto get_sni(const_session_t session) -> const char *;
 
-ca_store_t create_ca_store(const char *pem, size_t len);
+auto create_ca_store(const char *pem, size_t len) -> ca_store_t;
 void free_ca_store(ca_store_t store);
-bool set_ca_store(ctx_t ctx, ca_store_t store);
+auto set_ca_store(ctx_t ctx, ca_store_t store) -> bool;
 
-size_t get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs);
-std::vector<std::string> get_ca_names(ctx_t ctx);
+auto get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) -> size_t;
+auto get_ca_names(ctx_t ctx) -> std::vector<std::string>;
 
-bool update_server_cert(ctx_t ctx, const char *cert_pem, const char *key_pem,
-                        const char *password);
-bool update_server_client_ca(ctx_t ctx, const char *ca_pem);
+auto update_server_cert(ctx_t ctx, const char *cert_pem, const char *key_pem,
+                        const char *password) -> bool;
+auto update_server_client_ca(ctx_t ctx, const char *ca_pem) -> bool;
 
-bool set_verify_callback(ctx_t ctx, VerifyCallback callback);
-long get_verify_error(const_session_t session);
-std::string verify_error_string(long error_code);
+auto set_verify_callback(ctx_t ctx, VerifyCallback callback) -> bool;
+auto get_verify_error(const_session_t session) -> long;
+auto verify_error_string(long error_code) -> std::string;
 
-uint64_t peek_error();
-uint64_t get_error();
-std::string error_string(uint64_t code);
+auto peek_error() -> uint64_t;
+auto get_error() -> uint64_t;
+auto error_string(uint64_t code) -> std::string;
 
 } // namespace tls
 #endif
 
 namespace detail {
 
-inline bool set_socket_opt_impl(socket_t sock, int level, int optname,
-                                const void *optval, socklen_t optlen) {
+inline auto set_socket_opt_impl(socket_t sock, int level, int optname,
+                                const void *optval, socklen_t optlen) -> bool {
   return setsockopt(sock, level, optname, optval, optlen) == 0;
 }
 
-inline bool set_socket_opt_time(socket_t sock, int level, int optname,
-                                time_t sec, time_t usec) {
-  timeval timeout;
+inline auto set_socket_opt_time(socket_t sock, int level, int optname,
+                                time_t sec, time_t usec) -> bool {
+  timeval timeout{};
   timeout.tv_sec = static_cast<long>(sec);
   timeout.tv_usec = static_cast<decltype(timeout.tv_usec)>(usec);
   return set_socket_opt_impl(sock, level, optname, &timeout, sizeof(timeout));
 }
 
-inline bool is_hex(char c, int &v) {
-  if (is_ascii_digit(c)) {
-    v = c - '0';
+inline auto is_hex(char character, int &hex_value) -> bool {
+  if (is_ascii_digit(character)) {
+    hex_value = character - '0';
     return true;
-  } else if ('A' <= c && c <= 'F') {
-    v = c - 'A' + 10;
+  }
+  if ('A' <= character && character <= 'F') {
+    hex_value = character - 'A' + 10;
     return true;
-  } else if ('a' <= c && c <= 'f') {
-    v = c - 'a' + 10;
+  }
+  if ('a' <= character && character <= 'f') {
+    hex_value = character - 'a' + 10;
     return true;
   }
   return false;
 }
 
-inline bool from_hex_to_i(const std::string &s, size_t i, size_t cnt,
-                          int &val) {
-  if (i >= s.size()) {
+inline auto from_hex_to_i(const std::string &input, size_t position,
+                          size_t digit_count, int &value) -> bool {
+  if (position >= input.size()) {
     return false;
   }
 
-  val = 0;
-  for (; cnt; i++, cnt--) {
-    if (!s[i]) {
+  value = 0;
+  for (; digit_count != 0U; position++, digit_count--) {
+    if (position >= input.size() || input[position] == 0) {
       return false;
     }
-    auto v = 0;
-    if (is_hex(s[i], v)) {
-      val = val * 16 + v;
+    auto hex_value = 0;
+    if (is_hex(input[position], hex_value)) {
+      value = (value * 16) + hex_value;
     } else {
       return false;
     }
@@ -2972,21 +3056,21 @@ inline bool from_hex_to_i(const std::string &s, size_t i, size_t cnt,
   return true;
 }
 
-inline std::string from_i_to_hex(size_t n) {
-  static const auto charset = "0123456789abcdef";
+inline auto from_i_to_hex(size_t value) -> std::string {
+  static const auto *const charset = "0123456789abcdef";
   std::string ret;
   do {
-    ret = charset[n & 15] + ret;
-    n >>= 4;
-  } while (n > 0);
+    ret = charset[value & 15] + ret;
+    value >>= 4;
+  } while (value > 0);
   return ret;
 }
 
-inline bool fits_in_size_t(uint64_t n) {
-  return static_cast<uint64_t>(static_cast<size_t>(n)) == n;
+inline auto fits_in_size_t(uint64_t value) -> bool {
+  return static_cast<uint64_t>(static_cast<size_t>(value)) == value;
 }
 
-inline std::string file_mtime_to_http_date(time_t mtime) {
+inline auto file_mtime_to_http_date(time_t mtime) -> std::string {
 
   static const char *const day_names[] = {"Sun", "Mon", "Tue", "Wed",
                                           "Thu", "Fri", "Sat"};
@@ -2995,17 +3079,17 @@ inline std::string file_mtime_to_http_date(time_t mtime) {
                                             "Sep", "Oct", "Nov", "Dec"};
 
   if (mtime < 0) {
-    return std::string();
+    return {};
   }
 
-  struct tm tm_buf;
+  struct tm tm_buf{};
   if (gmtime_r(&mtime, &tm_buf) == nullptr) {
-    return std::string();
+    return {};
   }
 
   if (tm_buf.tm_wday < 0 || tm_buf.tm_wday > 6 || tm_buf.tm_mon < 0 ||
       tm_buf.tm_mon > 11) {
-    return std::string();
+    return {};
   }
 
   char buf[64];
@@ -3015,16 +3099,16 @@ inline std::string file_mtime_to_http_date(time_t mtime) {
                       static_cast<long long>(tm_buf.tm_year) + 1900,
                       tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
   if (len <= 0 || static_cast<size_t>(len) >= sizeof(buf)) {
-    return std::string();
+    return {};
   }
 
-  return std::string(buf, static_cast<size_t>(len));
+  return {buf, static_cast<size_t>(len)};
 }
 
-inline time_t parse_http_date(const std::string &date_str) {
-  struct tm tm_buf;
+inline auto parse_http_date(const std::string &date_str) -> time_t {
+  struct tm tm_buf{};
 
-  const std::locale classic_locale = std::locale::classic();
+  const std::locale &classic_locale = std::locale::classic();
 
   auto try_parse = [&](const char *fmt) -> bool {
     std::istringstream ss(date_str);
@@ -3046,44 +3130,43 @@ inline time_t parse_http_date(const std::string &date_str) {
     }
   }
 
-#if defined _AIX
+#ifdef _AIX
   return mktime(&tm_buf);
 #else
   return timegm(&tm_buf);
 #endif
 }
 
-inline bool is_weak_etag(const std::string &s) {
+inline auto is_weak_etag(const std::string &etag) -> bool {
 
-  return s.size() > 3 && s[0] == 'W' && s[1] == '/' && s[2] == '"';
+  return etag.size() > 3 && etag[0] == 'W' && etag[1] == '/' && etag[2] == '"';
 }
 
-inline bool is_strong_etag(const std::string &s) {
+inline auto is_strong_etag(const std::string &etag) -> bool {
 
-  return s.size() >= 2 && s[0] == '"' && s.back() == '"';
+  return etag.size() >= 2 && etag[0] == '"' && etag.back() == '"';
 }
 
-inline size_t to_utf8(int code, char *buff) {
+inline auto to_utf8(int code, char *buff) -> size_t {
   if (code < 0x0080) {
     buff[0] = static_cast<char>(code & 0x7F);
     return 1;
-  } else if (code < 0x0800) {
+  }
+  if (code < 0x0800) {
     buff[0] = static_cast<char>(0xC0 | ((code >> 6) & 0x1F));
     buff[1] = static_cast<char>(0x80 | (code & 0x3F));
     return 2;
-  } else if (code < 0xD800) {
-    buff[0] = static_cast<char>(0xE0 | ((code >> 12) & 0xF));
-    buff[1] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
-    buff[2] = static_cast<char>(0x80 | (code & 0x3F));
-    return 3;
-  } else if (code < 0xE000) {
+  }
+  if (code >= 0xD800 && code < 0xE000) {
     return 0;
-  } else if (code < 0x10000) {
+  }
+  if (code < 0x10000) {
     buff[0] = static_cast<char>(0xE0 | ((code >> 12) & 0xF));
     buff[1] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
     buff[2] = static_cast<char>(0x80 | (code & 0x3F));
     return 3;
-  } else if (code < 0x110000) {
+  }
+  if (code < 0x110000) {
     buff[0] = static_cast<char>(0xF0 | ((code >> 18) & 0x7));
     buff[1] = static_cast<char>(0x80 | ((code >> 12) & 0x3F));
     buff[2] = static_cast<char>(0x80 | ((code >> 6) & 0x3F));
@@ -3098,8 +3181,8 @@ inline size_t to_utf8(int code, char *buff) {
 
 namespace detail {
 
-inline std::string base64_encode(const std::string &in) {
-  static const auto lookup =
+inline auto base64_encode(const std::string &in) -> std::string {
+  static const auto *const lookup =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
   std::string out;
@@ -3108,8 +3191,8 @@ inline std::string base64_encode(const std::string &in) {
   uint32_t val = 0;
   auto valb = -6;
 
-  for (auto c : in) {
-    val = (val << 8) + static_cast<uint8_t>(c);
+  for (auto input_byte : in) {
+    val = (val << 8) + static_cast<uint8_t>(input_byte);
     valb += 8;
     while (valb >= 0) {
       out.push_back(lookup[(val >> valb) & 0x3F]);
@@ -3121,20 +3204,23 @@ inline std::string base64_encode(const std::string &in) {
     out.push_back(lookup[((val << 8) >> (valb + 8)) & 0x3F]);
   }
 
-  while (out.size() % 4) {
+  while ((out.size() % 4) != 0U) {
     out.push_back('=');
   }
 
   return out;
 }
 
-inline void fill_random_bytes(unsigned char *out, size_t n) {
+inline void fill_random_bytes(unsigned char *out, size_t byte_count) {
   thread_local std::random_device rd;
   size_t filled = 0;
-  while (filled < n) {
-    auto v = rd();
-    for (size_t b = 0; b < sizeof(v) && filled < n; ++b, ++filled) {
-      out[filled] = static_cast<unsigned char>((v >> (b * 8)) & 0xFFu);
+  while (filled < byte_count) {
+    auto random_value = rd();
+    for (size_t byte_index = 0;
+         byte_index < sizeof(random_value) && filled < byte_count;
+         ++byte_index, ++filled) {
+      out[filled] = static_cast<unsigned char>(
+          (random_value >> (byte_index * 8)) & 0xFFU);
     }
   }
 }
@@ -3143,7 +3229,7 @@ inline void fill_random_bytes(unsigned char *out, size_t n) {
 
 namespace detail {
 
-inline bool is_valid_path(const std::string &path) {
+inline auto is_valid_path(const std::string &path) -> bool {
   if (path.empty() || path[0] != '/') {
     return false;
   }
@@ -3166,8 +3252,8 @@ inline bool is_valid_path(const std::string &path) {
   return true;
 }
 
-inline bool canonicalize_path(const char *path, std::string &resolved) {
-#if defined(PATH_MAX)
+inline auto canonicalize_path(const char *path, std::string &resolved) -> bool {
+#ifdef PATH_MAX
   char buf[PATH_MAX];
   if (realpath(path, buf) == nullptr) {
     return false;
@@ -3184,18 +3270,28 @@ inline bool canonicalize_path(const char *path, std::string &resolved) {
   return true;
 }
 
-inline bool is_path_within_base(const std::string &resolved_path,
-                                const std::string &resolved_base) {
+inline auto is_path_within_base(const std::string &resolved_path,
+                                const std::string &resolved_base) -> bool {
   return strncmp(resolved_path.c_str(), resolved_base.c_str(),
                  resolved_base.size()) == 0;
 }
 
-inline std::string encode_path(const std::string &s) {
-  std::string result;
-  result.reserve(s.size());
+inline void append_percent_encoded_byte(std::string &result,
+                                        unsigned char byte) {
+  constexpr std::string_view digits = "0123456789ABCDEF";
+  auto const value = static_cast<unsigned int>(byte);
+  result += '%';
+  result += digits[value >> 4U];
+  result += digits[value & 0x0FU];
+}
 
-  for (size_t i = 0; s[i]; i++) {
-    switch (s[i]) {
+inline auto encode_path(const std::string &path) -> std::string {
+  std::string result;
+  result.reserve(path.size());
+
+  for (size_t position = 0; position < path.size() && path[position] != '\0';
+       position++) {
+    switch (path[position]) {
     case ' ':
       result += "%20";
       break;
@@ -3213,16 +3309,12 @@ inline std::string encode_path(const std::string &s) {
       result += "%3B";
       break;
     default:
-      auto c = static_cast<uint8_t>(s[i]);
+      auto byte = static_cast<uint8_t>(path[position]);
 
-      if (c < 0x20 || c == 0x7f || c >= 0x80) {
-        result += '%';
-        char hex[4];
-        auto len = snprintf(hex, sizeof(hex) - 1, "%02X", c);
-        assert(len == 2);
-        result.append(hex, static_cast<size_t>(len));
+      if (byte < 0x20 || byte == 0x7f || byte >= 0x80) {
+        append_percent_encoded_byte(result, byte);
       } else {
-        result += s[i];
+        result += path[position];
       }
       break;
     }
@@ -3231,61 +3323,63 @@ inline std::string encode_path(const std::string &s) {
   return result;
 }
 
-inline std::string file_extension(const std::string &path) {
-  auto i = path.size();
-  while (i > 0 && is_ascii_alnum(path[i - 1])) {
-    i--;
+inline auto file_extension(const std::string &path) -> std::string {
+  auto position = path.size();
+  while (position > 0 && is_ascii_alnum(path[position - 1])) {
+    position--;
   }
-  if (i == path.size() || i == 0 || path[i - 1] != '.') {
-    return std::string();
+  if (position == path.size() || position == 0 || path[position - 1] != '.') {
+    return {};
   }
-  return path.substr(i);
+  return path.substr(position);
 }
 
-inline bool is_space_or_tab(char c) { return c == ' ' || c == '\t'; }
+inline auto is_space_or_tab(char character) -> bool {
+  return character == ' ' || character == '\t';
+}
 
 template <typename T>
-inline bool parse_header(const char *beg, const char *end, T fn);
+inline auto parse_header(const char *beg, const char *end, T fn) -> bool;
 
 template <typename T>
-inline bool parse_header(const char *beg, const char *end, T fn) {
+inline auto parse_header(const char *beg, const char *end, T fn) -> bool {
 
   while (beg < end && is_space_or_tab(end[-1])) {
     end--;
   }
 
-  auto p = beg;
-  while (p < end && *p != ':') {
-    p++;
+  const auto *colon_position = beg;
+  while (colon_position < end && *colon_position != ':') {
+    colon_position++;
   }
 
-  auto name = std::string(beg, p);
+  auto name = std::string(beg, colon_position);
   if (!detail::fields::is_field_name(name)) {
     return false;
   }
 
-  if (p == end) {
+  if (colon_position == end) {
     return false;
   }
 
-  auto key_end = p;
+  const auto *key_end = colon_position;
 
-  if (*p++ != ':') {
+  if (*colon_position++ != ':') {
     return false;
   }
 
-  while (p < end && is_space_or_tab(*p)) {
-    p++;
+  while (colon_position < end && is_space_or_tab(*colon_position)) {
+    colon_position++;
   }
 
-  if (p <= end) {
+  if (colon_position <= end) {
     auto key_len = key_end - beg;
     if (!key_len) {
       return false;
     }
 
     auto key = std::string(beg, key_end);
-    auto val = std::string(p, end);
+    auto val = std::string(colon_position, end);
 
     if (!detail::fields::is_field_value(val)) {
       return false;
@@ -3299,36 +3393,36 @@ inline bool parse_header(const char *beg, const char *end, T fn) {
   return false;
 }
 
-inline bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
-                           const Headers &src_headers) {
+inline auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
+                           const Headers &src_headers) -> bool {
 
-  thread_local case_ignore::unordered_set<std::string> prohibited_trailers = {
-      "transfer-encoding",
-      "content-length",
-      "host",
-      "authorization",
-      "www-authenticate",
-      "proxy-authenticate",
-      "proxy-authorization",
-      "cookie",
-      "set-cookie",
-      "cache-control",
-      "expect",
-      "max-forwards",
-      "pragma",
-      "range",
-      "te",
-      "age",
-      "expires",
-      "date",
-      "location",
-      "retry-after",
-      "vary",
-      "warning",
-      "content-encoding",
-      "content-type",
-      "content-range",
-      "trailer"};
+  thread_local const case_ignore::unordered_set<std::string>
+      prohibited_trailers = {"transfer-encoding",
+                             "content-length",
+                             "host",
+                             "authorization",
+                             "www-authenticate",
+                             "proxy-authenticate",
+                             "proxy-authorization",
+                             "cookie",
+                             "set-cookie",
+                             "cache-control",
+                             "expect",
+                             "max-forwards",
+                             "pragma",
+                             "range",
+                             "te",
+                             "age",
+                             "expires",
+                             "date",
+                             "location",
+                             "retry-after",
+                             "vary",
+                             "warning",
+                             "content-encoding",
+                             "content-type",
+                             "content-range",
+                             "trailer"};
 
   case_ignore::unordered_set<std::string> declared_trailers;
   auto trailer_header = get_combined_header_value(src_headers, "Trailer");
@@ -3339,8 +3433,8 @@ inline bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
             if (declared_trailers.size() >= CPPHTTPLIB_HEADER_MAX_COUNT) {
               return;
             }
-            std::string key(b, e);
-            if (prohibited_trailers.find(key) == prohibited_trailers.end()) {
+            std::string const key(b, e);
+            if (!prohibited_trailers.contains(key)) {
               declared_trailers.insert(key);
             }
           });
@@ -3357,14 +3451,13 @@ inline bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
     }
 
     constexpr auto line_terminator_len = 2;
-    auto line_beg = line_reader.ptr();
-    auto line_end =
+    const auto *line_beg = line_reader.ptr();
+    const auto *line_end =
         line_reader.ptr() + line_reader.size() - line_terminator_len;
 
     if (!parse_header(line_beg, line_end,
                       [&](const std::string &key, const std::string &val) {
-                        if (declared_trailers.find(key) !=
-                            declared_trailers.end()) {
+                        if (declared_trailers.contains(key)) {
                           dest.emplace(key, val);
                         }
                       })) {
@@ -3381,172 +3474,190 @@ inline bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
   return true;
 }
 
-inline std::pair<size_t, size_t> trim(const char *b, const char *e, size_t left,
-                                      size_t right) {
-  while (b + left < e && is_space_or_tab(b[left])) {
+inline auto trim(const char *begin, const char *end, size_t left, size_t right)
+    -> std::pair<size_t, size_t> {
+  while (begin + left < end && is_space_or_tab(begin[left])) {
     left++;
   }
-  while (right > 0 && is_space_or_tab(b[right - 1])) {
+  while (right > 0 && is_space_or_tab(begin[right - 1])) {
     right--;
   }
   return std::make_pair(left, right);
 }
 
-inline std::string trim_copy(const std::string &s) {
-  auto r = trim(s.data(), s.data() + s.size(), 0, s.size());
-  return s.substr(r.first, r.second - r.first);
+inline auto trim_copy(const std::string &input) -> std::string {
+  auto trimmed_range =
+      trim(input.data(), input.data() + input.size(), 0, input.size());
+  return input.substr(trimmed_range.first,
+                      trimmed_range.second - trimmed_range.first);
 }
 
-inline std::string trim_double_quotes_copy(const std::string &s) {
-  if (s.length() >= 2 && s.front() == '"' && s.back() == '"') {
-    return s.substr(1, s.size() - 2);
+inline auto trim_double_quotes_copy(const std::string &value) -> std::string {
+  if (value.length() >= 2 && value.front() == '"' && value.back() == '"') {
+    return value.substr(1, value.size() - 2);
   }
-  return s;
+  return value;
 }
 
-inline std::string unquote_param(const std::string &s) {
-  if (s.size() < 2 || s.front() != '"' || s.back() != '"') {
-    return s;
+inline auto unquote_param(const std::string &value) -> std::string {
+  if (value.size() < 2 || value.front() != '"' || value.back() != '"') {
+    return value;
   }
-  std::string out;
-  for (size_t i = 1; i + 1 < s.size(); i++) {
-    if (s[i] == '\\' && i + 2 < s.size() &&
-        (s[i + 1] == '"' || s[i + 1] == '\\')) {
-      i++;
+  std::string unquoted_value;
+  for (size_t position = 1; position + 1 < value.size(); position++) {
+    if (value[position] == '\\' && position + 2 < value.size() &&
+        (value[position + 1] == '"' || value[position + 1] == '\\')) {
+      position++;
     }
-    out += s[i];
+    unquoted_value += value[position];
   }
-  return out;
+  return unquoted_value;
 }
 
-inline void
-divide(const char *data, std::size_t size, char d,
-       std::function<void(const char *, std::size_t, const char *, std::size_t)>
-           fn) {
-  const auto it = std::find(data, data + size, d);
-  const auto found = static_cast<std::size_t>(it != data + size);
-  const auto lhs_data = data;
-  const auto lhs_size = static_cast<std::size_t>(it - data);
-  const auto rhs_data = it + found;
+inline void divide(const char *data, std::size_t size, char delimiter,
+                   const std::function<void(const char *, std::size_t,
+                                            const char *, std::size_t)> &fn) {
+  const auto *const delimiter_position =
+      std::find(data, data + size, delimiter);
+  const auto found =
+      static_cast<std::size_t>(delimiter_position != data + size);
+  const auto *const lhs_data = data;
+  const auto lhs_size = static_cast<std::size_t>(delimiter_position - data);
+  const auto *const rhs_data = delimiter_position + found;
   const auto rhs_size = size - lhs_size - found;
 
   fn(lhs_data, lhs_size, rhs_data, rhs_size);
 }
 
 inline void
-divide(const std::string &str, char d,
+divide(const std::string &value, char delimiter,
        std::function<void(const char *, std::size_t, const char *, std::size_t)>
            fn) {
-  divide(str.data(), str.size(), d, std::move(fn));
+  divide(value.data(), value.size(), delimiter, fn);
 }
 
-inline void split(const char *b, const char *e, char d,
+inline void split(const char *begin, const char *end, char delimiter,
                   std::function<void(const char *, const char *)> fn) {
-  return split(b, e, d, (std::numeric_limits<size_t>::max)(), std::move(fn));
+  split(begin, end, delimiter, (std::numeric_limits<size_t>::max)(), fn);
 }
 
-inline void split(const char *b, const char *e, char d, size_t m,
-                  std::function<void(const char *, const char *)> fn) {
-  size_t i = 0;
-  size_t beg = 0;
-  size_t count = 1;
+inline void split(const char *begin, const char *end, char delimiter,
+                  size_t max_parts,
+                  const std::function<void(const char *, const char *)> &fn) {
+  size_t position = 0;
+  size_t segment_begin = 0;
+  size_t part_count = 1;
 
-  while (e ? (b + i < e) : (b[i] != '\0')) {
-    if (b[i] == d && count < m) {
-      auto r = trim(b, e, beg, i);
-      if (r.first < r.second) {
-        fn(&b[r.first], &b[r.second]);
+  while ((end != nullptr) ? (begin + position < end)
+                          : (begin[position] != '\0')) {
+    if (begin[position] == delimiter && part_count < max_parts) {
+      auto trimmed_range = trim(begin, end, segment_begin, position);
+      if (trimmed_range.first < trimmed_range.second) {
+        fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
       }
-      beg = i + 1;
-      count++;
+      segment_begin = position + 1;
+      part_count++;
     }
-    i++;
+    position++;
   }
 
-  if (i) {
-    auto r = trim(b, e, beg, i);
-    if (r.first < r.second) {
-      fn(&b[r.first], &b[r.second]);
+  if (position != 0U) {
+    auto trimmed_range = trim(begin, end, segment_begin, position);
+    if (trimmed_range.first < trimmed_range.second) {
+      fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
     }
   }
 }
 
-inline void split_unquoted(const char *b, const char *e, char d, size_t m,
-                           std::function<void(const char *, const char *)> fn) {
-  size_t i = 0;
-  size_t beg = 0;
-  size_t count = 1;
+inline void
+split_unquoted(const char *begin, const char *end, char delimiter,
+               size_t max_parts,
+               const std::function<void(const char *, const char *)> &fn) {
+  size_t position = 0;
+  size_t segment_begin = 0;
+  size_t part_count = 1;
   auto in_quotes = false;
 
-  auto has = [&](size_t j) { return e ? (b + j < e) : (b[j] != '\0'); };
-  while (has(i)) {
-    if (in_quotes && b[i] == '\\' && has(i + 1)) {
+  auto has_character = [&](size_t index) {
+    return end ? (begin + index < end) : (begin[index] != '\0');
+  };
+  while (has_character(position)) {
+    if (in_quotes && begin[position] == '\\' && has_character(position + 1)) {
 
-      i++;
-    } else if (b[i] == '"') {
+      position++;
+    } else if (begin[position] == '"') {
       in_quotes = !in_quotes;
-    } else if (b[i] == d && !in_quotes && count < m) {
-      auto r = trim(b, e, beg, i);
-      if (r.first < r.second) {
-        fn(&b[r.first], &b[r.second]);
+    } else if (begin[position] == delimiter && !in_quotes &&
+               part_count < max_parts) {
+      auto trimmed_range = trim(begin, end, segment_begin, position);
+      if (trimmed_range.first < trimmed_range.second) {
+        fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
       }
-      beg = i + 1;
-      count++;
+      segment_begin = position + 1;
+      part_count++;
     }
-    i++;
+    position++;
   }
 
-  if (i) {
-    auto r = trim(b, e, beg, i);
-    if (r.first < r.second) {
-      fn(&b[r.first], &b[r.second]);
+  if (position != 0U) {
+    auto trimmed_range = trim(begin, end, segment_begin, position);
+    if (trimmed_range.first < trimmed_range.second) {
+      fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
     }
   }
 }
 
-inline void split_unquoted(const char *b, const char *e, char d,
+inline void split_unquoted(const char *begin, const char *end, char delimiter,
                            std::function<void(const char *, const char *)> fn) {
-  return split_unquoted(b, e, d, (std::numeric_limits<size_t>::max)(),
-                        std::move(fn));
+  split_unquoted(begin, end, delimiter, (std::numeric_limits<size_t>::max)(),
+                 fn);
 }
 
-inline void divide_param_pair(const char *b, const char *e, std::string &key,
-                              std::string &val) {
-  divide(
-      b, static_cast<std::size_t>(e - b), '=',
-      [&](const char *kb, std::size_t klen, const char *vb, std::size_t vlen) {
-        const auto kr = trim(kb, kb + klen, 0, klen);
-        key.assign(kb + kr.first, kb + kr.second);
-        const auto vr = trim(vb, vb + vlen, 0, vlen);
-        val.assign(vb + vr.first, vb + vr.second);
-      });
+inline void divide_param_pair(const char *begin, const char *end,
+                              std::string &key, std::string &value) {
+  divide(begin, static_cast<std::size_t>(end - begin), '=',
+         [&](const char *key_begin, std::size_t key_length,
+             const char *value_begin, std::size_t value_length) {
+           const auto key_range =
+               trim(key_begin, key_begin + key_length, 0, key_length);
+           key.assign(key_begin + key_range.first,
+                      key_begin + key_range.second);
+           const auto value_range =
+               trim(value_begin, value_begin + value_length, 0, value_length);
+           value.assign(value_begin + value_range.first,
+                        value_begin + value_range.second);
+         });
 }
 
-inline bool split_find(const char *b, const char *e, char d, size_t m,
-                       std::function<bool(const char *, const char *)> fn) {
-  size_t i = 0;
-  size_t beg = 0;
-  size_t count = 1;
+inline auto
+split_find(const char *begin, const char *end, char delimiter, size_t max_parts,
+           const std::function<bool(const char *, const char *)> &fn) -> bool {
+  size_t position = 0;
+  size_t segment_begin = 0;
+  size_t part_count = 1;
 
-  while (e ? (b + i < e) : (b[i] != '\0')) {
-    if (b[i] == d && count < m) {
-      auto r = trim(b, e, beg, i);
-      if (r.first < r.second) {
-        auto found = fn(&b[r.first], &b[r.second]);
+  while ((end != nullptr) ? (begin + position < end)
+                          : (begin[position] != '\0')) {
+    if (begin[position] == delimiter && part_count < max_parts) {
+      auto trimmed_range = trim(begin, end, segment_begin, position);
+      if (trimmed_range.first < trimmed_range.second) {
+        auto found =
+            fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
         if (found) {
           return true;
         }
       }
-      beg = i + 1;
-      count++;
+      segment_begin = position + 1;
+      part_count++;
     }
-    i++;
+    position++;
   }
 
-  if (i) {
-    auto r = trim(b, e, beg, i);
-    if (r.first < r.second) {
-      auto found = fn(&b[r.first], &b[r.second]);
+  if (position != 0U) {
+    auto trimmed_range = trim(begin, end, segment_begin, position);
+    if (trimmed_range.first < trimmed_range.second) {
+      auto found =
+          fn(&begin[trimmed_range.first], &begin[trimmed_range.second]);
       if (found) {
         return true;
       }
@@ -3556,10 +3667,11 @@ inline bool split_find(const char *b, const char *e, char d, size_t m,
   return false;
 }
 
-inline bool split_find(const char *b, const char *e, char d,
-                       std::function<bool(const char *, const char *)> fn) {
-  return split_find(b, e, d, (std::numeric_limits<size_t>::max)(),
-                    std::move(fn));
+inline auto split_find(const char *begin, const char *end, char delimiter,
+                       std::function<bool(const char *, const char *)> fn)
+    -> bool {
+  return split_find(begin, end, delimiter, (std::numeric_limits<size_t>::max)(),
+                    fn);
 }
 
 inline stream_line_reader::stream_line_reader(Stream &strm, char *fixed_buffer,
@@ -3567,28 +3679,26 @@ inline stream_line_reader::stream_line_reader(Stream &strm, char *fixed_buffer,
     : strm_(strm), fixed_buffer_(fixed_buffer),
       fixed_buffer_size_(fixed_buffer_size) {}
 
-inline const char *stream_line_reader::ptr() const {
+inline auto stream_line_reader::ptr() const -> const char * {
   if (growable_buffer_.empty()) {
     return fixed_buffer_;
-  } else {
-    return growable_buffer_.data();
   }
+  return growable_buffer_.data();
 }
 
-inline size_t stream_line_reader::size() const {
+inline auto stream_line_reader::size() const -> size_t {
   if (growable_buffer_.empty()) {
     return fixed_buffer_used_size_;
-  } else {
-    return growable_buffer_.size();
   }
+  return growable_buffer_.size();
 }
 
-inline bool stream_line_reader::end_with_crlf() const {
-  auto end = ptr() + size();
+inline auto stream_line_reader::end_with_crlf() const -> bool {
+  const auto *end = ptr() + size();
   return size() >= 2 && end[-2] == '\r' && end[-1] == '\n';
 }
 
-inline bool stream_line_reader::getline() {
+inline auto stream_line_reader::getline() -> bool {
   fixed_buffer_used_size_ = 0;
   growable_buffer_.clear();
 
@@ -3599,14 +3709,14 @@ inline bool stream_line_reader::getline() {
   for (size_t i = 0;; i++) {
 
     size_t buffered_size = 0;
-    if (auto buffered = strm_.buffered_data(buffered_size)) {
+    if (const auto *buffered = strm_.buffered_data(buffered_size)) {
       auto take = buffered_size;
       auto terminated = false;
 
       for (size_t at = 0; at < buffered_size;) {
-        auto nl = static_cast<const char *>(
+        const auto *nl = static_cast<const char *>(
             memchr(buffered + at, '\n', buffered_size - at));
-        if (!nl) {
+        if (nl == nullptr) {
           break;
         }
         auto pos = static_cast<size_t>(nl - buffered);
@@ -3644,17 +3754,17 @@ inline bool stream_line_reader::getline() {
 
       return false;
     }
-    char byte;
+    char byte = 0;
     auto n = strm_.read(&byte, 1);
 
     if (n < 0) {
       return false;
-    } else if (n == 0) {
+    }
+    if (n == 0) {
       if (i == 0) {
         return false;
-      } else {
-        break;
       }
+      break;
     }
 
     append(byte);
@@ -3696,7 +3806,7 @@ inline mmap::mmap(const char *path) { open(path); }
 
 inline mmap::~mmap() { close(); }
 
-inline bool mmap::open(const char *path) {
+inline auto mmap::open(const char *path) -> bool {
   close();
 
   fd_ = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -3704,7 +3814,7 @@ inline bool mmap::open(const char *path) {
     return false;
   }
 
-  struct stat sb;
+  struct stat sb{};
   if (fstat(fd_, &sb) == -1 || !S_ISREG(sb.st_mode) ||
       !fits_in_size_t(static_cast<uint64_t>(sb.st_size))) {
     close();
@@ -3715,9 +3825,9 @@ inline bool mmap::open(const char *path) {
   return true;
 }
 
-inline bool mmap::is_open() const { return fd_ != -1; }
+inline auto mmap::is_open() const -> bool { return fd_ != -1; }
 
-inline size_t mmap::size() const { return size_; }
+inline auto mmap::size() const -> size_t { return size_; }
 
 inline void mmap::close() {
   if (fd_ != -1) {
@@ -3726,9 +3836,9 @@ inline void mmap::close() {
   }
   size_ = 0;
 }
-inline int close_socket(socket_t sock) noexcept { return close(sock); }
+inline auto close_socket(socket_t sock) noexcept -> int { return close(sock); }
 
-template <typename T> inline ssize_t handle_EINTR(T fn) {
+template <typename T> inline auto handle_EINTR(T fn) -> ssize_t {
   ssize_t res = 0;
   while (true) {
     res = fn();
@@ -3741,7 +3851,7 @@ template <typename T> inline ssize_t handle_EINTR(T fn) {
   return res;
 }
 
-inline size_t mmap::read(size_t offset, char *buf, size_t len) const {
+inline auto mmap::read(size_t offset, char *buf, size_t len) const -> size_t {
   if (offset >= size_) {
     return 0;
   }
@@ -3751,41 +3861,42 @@ inline size_t mmap::read(size_t offset, char *buf, size_t len) const {
   return n > 0 ? static_cast<size_t>(n) : 0;
 }
 
-inline ssize_t read_socket(socket_t sock, void *ptr, size_t size, int flags) {
+inline auto read_socket(socket_t sock, void *ptr, size_t size, int flags)
+    -> ssize_t {
   return handle_EINTR([&]() { return recv(sock, ptr, size, flags); });
 }
 
-inline ssize_t send_socket(socket_t sock, const void *ptr, size_t size,
-                           int flags) {
+inline auto send_socket(socket_t sock, const void *ptr, size_t size, int flags)
+    -> ssize_t {
   return handle_EINTR([&]() { return send(sock, ptr, size, flags); });
 }
 
-inline int poll_wrapper(struct pollfd *fds, nfds_t nfds, int timeout) {
+inline auto poll_wrapper(struct pollfd *fds, nfds_t nfds, int timeout) -> int {
   return ::poll(fds, nfds, timeout);
 }
 
-inline ssize_t select_impl(socket_t sock, short events, time_t sec,
-                           time_t usec) {
-  struct pollfd pfd;
+inline auto select_impl(socket_t sock, short events, time_t sec, time_t usec)
+    -> ssize_t {
+  struct pollfd pfd{};
   pfd.fd = sock;
   pfd.events = events;
   pfd.revents = 0;
 
-  auto timeout = sec < 0 ? -1 : static_cast<int>(sec * 1000 + usec / 1000);
+  auto timeout = sec < 0 ? -1 : static_cast<int>((sec * 1000) + (usec / 1000));
 
   return handle_EINTR([&]() { return poll_wrapper(&pfd, 1, timeout); });
 }
 
-inline ssize_t select_read(socket_t sock, time_t sec, time_t usec) {
+inline auto select_read(socket_t sock, time_t sec, time_t usec) -> ssize_t {
   return select_impl(sock, POLLIN, sec, usec);
 }
 
-inline ssize_t select_write(socket_t sock, time_t sec, time_t usec) {
+inline auto select_write(socket_t sock, time_t sec, time_t usec) -> ssize_t {
   return select_impl(sock, POLLOUT, sec, usec);
 }
 
-inline std::chrono::steady_clock::time_point deadline_after(time_t sec,
-                                                            time_t usec) {
+inline auto deadline_after(time_t sec, time_t usec)
+    -> std::chrono::steady_clock::time_point {
   auto now = std::chrono::steady_clock::now();
   auto never = (std::chrono::steady_clock::time_point::max)();
   if (sec < 0 ||
@@ -3796,9 +3907,10 @@ inline std::chrono::steady_clock::time_point deadline_after(time_t sec,
   return now + std::chrono::seconds(sec) + std::chrono::microseconds(usec);
 }
 
-inline ssize_t poll_until(struct pollfd *fds, nfds_t nfds,
-                          std::chrono::steady_clock::time_point deadline,
-                          const std::function<bool()> &interrupted = nullptr) {
+inline auto poll_until(struct pollfd *fds, nfds_t nfds,
+                       std::chrono::steady_clock::time_point deadline,
+                       const std::function<bool()> &interrupted = nullptr)
+    -> ssize_t {
   assert(nfds > 0);
   const auto never = (std::chrono::steady_clock::time_point::max)();
   const auto slice_msec = 100;
@@ -3827,37 +3939,39 @@ inline ssize_t poll_until(struct pollfd *fds, nfds_t nfds,
   return 0;
 }
 
-inline ssize_t
-select_until(socket_t sock, short events,
-             std::chrono::steady_clock::time_point deadline,
-             const std::function<bool()> &interrupted = nullptr) {
-  struct pollfd pfd;
+inline auto select_until(socket_t sock, short events,
+                         std::chrono::steady_clock::time_point deadline,
+                         const std::function<bool()> &interrupted = nullptr)
+    -> ssize_t {
+  struct pollfd pfd{};
   pfd.fd = sock;
   pfd.events = events;
   pfd.revents = 0;
   return poll_until(&pfd, 1, deadline, interrupted);
 }
 
-inline ssize_t select_interruptible(socket_t sock, short events, time_t sec,
-                                    time_t usec,
-                                    const std::function<bool()> &interrupted) {
+inline auto select_interruptible(socket_t sock, short events, time_t sec,
+                                 time_t usec,
+                                 const std::function<bool()> &interrupted)
+    -> ssize_t {
   if (!interrupted) {
     return select_impl(sock, events, sec, usec);
   }
   return select_until(sock, events, deadline_after(sec, usec), interrupted);
 }
 
-inline ssize_t
-select_read_interruptible(socket_t sock, time_t sec, time_t usec,
-                          const std::function<bool()> &interrupted) {
+inline auto select_read_interruptible(socket_t sock, time_t sec, time_t usec,
+                                      const std::function<bool()> &interrupted)
+    -> ssize_t {
   return select_interruptible(sock, POLLIN, sec, usec, interrupted);
 }
 
-inline bool is_socket_alive(socket_t sock) {
+inline auto is_socket_alive(socket_t sock) -> bool {
   const auto val = detail::select_read(sock, 0, 0);
   if (val == 0) {
     return true;
-  } else if (val < 0 && errno == EBADF) {
+  }
+  if (val < 0 && errno == EBADF) {
     return false;
   }
   char buf[1];
@@ -3873,20 +3987,20 @@ public:
                    (std::chrono::steady_clock::time_point::min)());
   ~SocketStream() override;
 
-  bool is_readable() const override;
-  bool wait_readable() const override;
-  bool wait_writable() const override;
-  bool is_peer_alive() const override;
-  ssize_t read(char *ptr, size_t size) override;
-  ssize_t write(const char *ptr, size_t size) override;
+  [[nodiscard]] auto is_readable() const -> bool override;
+  [[nodiscard]] auto wait_readable() const -> bool override;
+  [[nodiscard]] auto wait_writable() const -> bool override;
+  [[nodiscard]] auto is_peer_alive() const -> bool override;
+  auto read(char *ptr, size_t size) -> ssize_t override;
+  auto write(const char *ptr, size_t size) -> ssize_t override;
   void get_remote_ip_and_port(std::string &ip, int &port) const override;
   void get_local_ip_and_port(std::string &ip, int &port) const override;
-  socket_t socket() const override;
-  time_t duration() const override;
+  [[nodiscard]] auto socket() const -> socket_t override;
+  [[nodiscard]] auto duration() const -> time_t override;
   void set_read_timeout(time_t sec, time_t usec = 0) override;
   void set_max_timeout(time_t msec) override;
   void set_read_interrupt(std::function<bool()> interrupted) override;
-  const char *buffered_data(size_t &size) const override;
+  auto buffered_data(size_t &size) const -> const char * override;
   void consume_buffered(size_t size) override;
 
   void set_readable_hint() { readable_hint_ = true; }
@@ -3894,7 +4008,7 @@ public:
   void release_buffer();
 
 private:
-  bool ensure_readable();
+  auto ensure_readable() -> bool;
 
   socket_t sock_;
 
@@ -3911,13 +4025,13 @@ private:
   size_t read_buff_content_size_ = 0;
   bool readable_hint_ = false;
 
-  static const size_t read_buff_size_ = 1024l * 4;
+  static const size_t read_buff_size_ = 1024L * 4;
 };
 
 template <typename F>
-inline ssize_t keep_alive_while(const std::atomic<socket_t> &svr_sock,
-                                socket_t sock, time_t keep_alive_timeout_sec,
-                                F keep_waiting) {
+inline auto keep_alive_while(const std::atomic<socket_t> &svr_sock,
+                             socket_t sock, time_t keep_alive_timeout_sec,
+                             F keep_waiting) -> ssize_t {
   using namespace std::chrono;
 
   const auto interval_usec =
@@ -3947,16 +4061,17 @@ inline ssize_t keep_alive_while(const std::atomic<socket_t> &svr_sock,
   }
 }
 
-inline bool keep_alive(const std::atomic<socket_t> &svr_sock, socket_t sock,
-                       time_t keep_alive_timeout_sec) {
+inline auto keep_alive(const std::atomic<socket_t> &svr_sock, socket_t sock,
+                       time_t keep_alive_timeout_sec) -> bool {
   return keep_alive_while(svr_sock, sock, keep_alive_timeout_sec,
                           [] { return true; }) > 0;
 }
 
 template <typename S, typename W, typename T>
-inline bool process_server_socket_core(S &strm, size_t &served,
+inline auto process_server_socket_core(S &strm, size_t &served,
                                        size_t keep_alive_max_count,
-                                       W wait_for_next_request, T callback) {
+                                       W wait_for_next_request, T callback)
+    -> bool {
   auto ret = false;
 
   for (; keep_alive_max_count == 0 || served < keep_alive_max_count; served++) {
@@ -3977,12 +4092,12 @@ inline bool process_server_socket_core(S &strm, size_t &served,
 }
 
 template <typename T>
-inline bool
+inline auto
 process_server_socket(const std::atomic<socket_t> &svr_sock, socket_t sock,
                       size_t keep_alive_max_count,
                       time_t keep_alive_timeout_sec, time_t read_timeout_sec,
                       time_t read_timeout_usec, time_t write_timeout_sec,
-                      time_t write_timeout_usec, T callback) {
+                      time_t write_timeout_usec, T callback) -> bool {
 
   SocketStream strm(sock, read_timeout_sec, read_timeout_usec,
                     write_timeout_sec, write_timeout_usec);
@@ -3993,19 +4108,19 @@ process_server_socket(const std::atomic<socket_t> &svr_sock, socket_t sock,
       callback);
 }
 
-inline bool process_client_socket(
+inline auto process_client_socket(
     socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
     time_t write_timeout_sec, time_t write_timeout_usec,
     time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    std::function<bool(Stream &)> callback) {
+    const std::function<bool(Stream &)> &callback) -> bool {
   SocketStream strm(sock, read_timeout_sec, read_timeout_usec,
                     write_timeout_sec, write_timeout_usec, max_timeout_msec,
                     start_time);
   return callback(strm);
 }
 
-inline int shutdown_socket(socket_t sock) noexcept {
+inline auto shutdown_socket(socket_t sock) noexcept -> int {
   return shutdown(sock, SHUT_RDWR);
 }
 
@@ -4022,7 +4137,7 @@ inline void drain_and_close_socket(socket_t sock,
                           deadline - std::chrono::steady_clock::now())
                           .count();
     return static_cast<time_t>(
-        (std::max)(left, std::chrono::microseconds::rep(0)));
+        (std::max)(left, static_cast<std::chrono::microseconds::rep>(0)));
   };
 
   do {
@@ -4034,13 +4149,14 @@ inline void drain_and_close_socket(socket_t sock,
       break;
     }
     total += static_cast<size_t>(n);
-  } while (total < size_t(1024u * 1024u) && usec_left() > 0);
+  } while (total < static_cast<size_t>(1024U * 1024U) && usec_left() > 0);
 
   shutdown_socket(sock);
   close_socket(sock);
 }
 
-inline std::string escape_abstract_namespace_unix_domain(const std::string &s) {
+inline auto escape_abstract_namespace_unix_domain(const std::string &s)
+    -> std::string {
   if (s.size() > 1 && s[0] == '\0') {
     auto ret = s;
     ret[0] = '@';
@@ -4049,8 +4165,8 @@ inline std::string escape_abstract_namespace_unix_domain(const std::string &s) {
   return s;
 }
 
-inline std::string
-unescape_abstract_namespace_unix_domain(const std::string &s) {
+inline auto unescape_abstract_namespace_unix_domain(const std::string &s)
+    -> std::string {
   if (s.size() > 1 && s[0] == '@') {
     auto ret = s;
     ret[0] = '\0';
@@ -4060,14 +4176,15 @@ unescape_abstract_namespace_unix_domain(const std::string &s) {
 }
 
 inline void freeaddrinfo_with_timeout(struct addrinfo *res) {
-  if (res) {
+  if (res != nullptr) {
     freeaddrinfo(res);
   }
 }
 
-inline int getaddrinfo_with_timeout(const char *node, const char *service,
-                                    const struct addrinfo *hints,
-                                    struct addrinfo **res, time_t timeout_sec) {
+inline auto getaddrinfo_with_timeout(const char *node, const char *service,
+                                     const struct addrinfo *hints,
+                                     struct addrinfo **res, time_t timeout_sec)
+    -> int {
 #ifdef CPPHTTPLIB_USE_NON_BLOCKING_GETADDRINFO
   if (timeout_sec <= 0) {
 
@@ -4193,7 +4310,8 @@ inline int getaddrinfo_with_timeout(const char *node, const char *service,
         reinterpret_cast<const struct sockaddr *>(CFDataGetBytePtr(addr_data));
     socklen_t sockaddr_len = static_cast<socklen_t>(CFDataGetLength(addr_data));
 
-    *current = static_cast<struct addrinfo *>(malloc(sizeof(struct addrinfo)));
+    *current =
+        static_cast<struct addrinfo *>(std::malloc(sizeof(struct addrinfo)));
     if (!*current) {
       freeaddrinfo(result_addrinfo);
       CFRelease(context.addresses);
@@ -4208,7 +4326,8 @@ inline int getaddrinfo_with_timeout(const char *node, const char *service,
     (*current)->ai_protocol = hints ? hints->ai_protocol : IPPROTO_TCP;
     (*current)->ai_addrlen = sockaddr_len;
 
-    (*current)->ai_addr = static_cast<struct sockaddr *>(malloc(sockaddr_len));
+    (*current)->ai_addr =
+        static_cast<struct sockaddr *>(std::malloc(sockaddr_len));
     if (!(*current)->ai_addr) {
       freeaddrinfo(result_addrinfo);
       CFRelease(context.addresses);
@@ -4340,9 +4459,9 @@ inline int getaddrinfo_with_timeout(const char *node, const char *service,
 #endif
 }
 
-inline socket_t create_socket_for(const struct addrinfo &ai, bool tcp_nodelay,
-                                  bool ipv6_v6only,
-                                  const SocketOptions &socket_options) {
+inline auto create_socket_for(const struct addrinfo &ai, bool tcp_nodelay,
+                              bool ipv6_v6only,
+                              const SocketOptions &socket_options) -> socket_t {
   if (ai.ai_family == AF_UNIX) {
 #ifdef SOCK_CLOEXEC
     auto sock =
@@ -4399,13 +4518,13 @@ inline socket_t create_socket_for(const struct addrinfo &ai, bool tcp_nodelay,
 }
 
 template <typename Open>
-socket_t open_socket(const std::string &host, const std::string &ip, int port,
-                     int address_family, int socket_flags, Open open,
-                     time_t timeout_sec = 0) {
+auto open_socket(const std::string &host, const std::string &ip, int port,
+                 int address_family, int socket_flags, Open open,
+                 time_t timeout_sec = 0) -> socket_t {
 
   const char *node = nullptr;
-  struct addrinfo hints;
-  struct addrinfo *result;
+  struct addrinfo hints{};
+  struct addrinfo *result = nullptr;
 
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_socktype = SOCK_STREAM;
@@ -4458,13 +4577,13 @@ socket_t open_socket(const std::string &host, const std::string &ip, int port,
 }
 
 template <typename BindOrConnect>
-socket_t create_socket(const std::string &host, const std::string &ip, int port,
-                       int address_family, int socket_flags, bool tcp_nodelay,
-                       bool ipv6_v6only, SocketOptions socket_options,
-                       BindOrConnect bind_or_connect) {
+auto create_socket(const std::string &host, const std::string &ip, int port,
+                   int address_family, int socket_flags, bool tcp_nodelay,
+                   bool ipv6_v6only, const SocketOptions &socket_options,
+                   BindOrConnect bind_or_connect) -> socket_t {
   return open_socket(host, ip, port, address_family, socket_flags,
                      [&](const struct addrinfo *list) -> socket_t {
-                       for (auto rp = list; rp; rp = rp->ai_next) {
+                       for (const auto *rp = list; rp; rp = rp->ai_next) {
                          auto sock = create_socket_for(
                              *rp, tcp_nodelay, ipv6_v6only, socket_options);
                          if (sock == INVALID_SOCKET) {
@@ -4485,31 +4604,31 @@ inline void set_nonblocking(socket_t sock, bool nonblocking) {
         nonblocking ? (flags | O_NONBLOCK) : (flags & (~O_NONBLOCK)));
 }
 
-inline bool is_connection_error() { return errno != EINPROGRESS; }
+inline auto is_connection_error() -> bool { return errno != EINPROGRESS; }
 
-inline bool is_would_block_error() {
+inline auto is_would_block_error() -> bool {
   return errno == EAGAIN || errno == EWOULDBLOCK;
 }
 
-inline bool bind_ip_address(socket_t sock, const std::string &host) {
-  struct addrinfo hints;
-  struct addrinfo *result;
+inline auto bind_ip_address(socket_t sock, const std::string &host) -> bool {
+  struct addrinfo hints{};
+  struct addrinfo *result = nullptr;
 
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   hints.ai_protocol = 0;
 
-  if (getaddrinfo_with_timeout(host.c_str(), "0", &hints, &result, 0)) {
+  if (getaddrinfo_with_timeout(host.c_str(), "0", &hints, &result, 0) != 0) {
     return false;
   }
 
   auto se = detail::scope_exit([&] { freeaddrinfo_with_timeout(result); });
 
   auto ret = false;
-  for (auto rp = result; rp; rp = rp->ai_next) {
+  for (auto *rp = result; rp != nullptr; rp = rp->ai_next) {
     const auto &ai = *rp;
-    if (!::bind(sock, ai.ai_addr, static_cast<socklen_t>(ai.ai_addrlen))) {
+    if (::bind(sock, ai.ai_addr, static_cast<socklen_t>(ai.ai_addrlen)) == 0) {
       ret = true;
       break;
     }
@@ -4523,33 +4642,35 @@ inline bool bind_ip_address(socket_t sock, const std::string &host) {
 #endif
 
 #ifdef USE_IF2IP
-inline std::string if2ip(int address_family, const std::string &ifn) {
-  struct ifaddrs *ifap;
+inline auto if2ip(int address_family, const std::string &ifn) -> std::string {
+  struct ifaddrs *ifap = nullptr;
   getifaddrs(&ifap);
   auto se = detail::scope_exit([&] { freeifaddrs(ifap); });
 
   std::string addr_candidate;
-  for (auto ifa = ifap; ifa; ifa = ifa->ifa_next) {
-    if (ifa->ifa_addr && ifn == ifa->ifa_name &&
+  for (auto *ifa = ifap; ifa != nullptr; ifa = ifa->ifa_next) {
+    if ((ifa->ifa_addr != nullptr) && ifn == ifa->ifa_name &&
         (AF_UNSPEC == address_family ||
-         ifa->ifa_addr->sa_family == address_family)) {
+         std::cmp_equal(ifa->ifa_addr->sa_family, address_family))) {
       if (ifa->ifa_addr->sa_family == AF_INET) {
-        auto sa = reinterpret_cast<struct sockaddr_in *>(ifa->ifa_addr);
+        auto *sa = reinterpret_cast<struct sockaddr_in *>(ifa->ifa_addr);
         char buf[INET_ADDRSTRLEN];
-        if (inet_ntop(AF_INET, &sa->sin_addr, buf, INET_ADDRSTRLEN)) {
-          return std::string(buf, INET_ADDRSTRLEN);
+        if (inet_ntop(AF_INET, &sa->sin_addr, buf, INET_ADDRSTRLEN) !=
+            nullptr) {
+          return {buf};
         }
       } else if (ifa->ifa_addr->sa_family == AF_INET6) {
-        auto sa = reinterpret_cast<struct sockaddr_in6 *>(ifa->ifa_addr);
+        auto *sa = reinterpret_cast<struct sockaddr_in6 *>(ifa->ifa_addr);
         if (!IN6_IS_ADDR_LINKLOCAL(&sa->sin6_addr)) {
           char buf[INET6_ADDRSTRLEN] = {};
-          if (inet_ntop(AF_INET6, &sa->sin6_addr, buf, INET6_ADDRSTRLEN)) {
+          if (inet_ntop(AF_INET6, &sa->sin6_addr, buf, INET6_ADDRSTRLEN) !=
+              nullptr) {
 
             auto s6_addr_head = sa->sin6_addr.s6_addr[0];
             if (s6_addr_head == 0xfc || s6_addr_head == 0xfd) {
-              addr_candidate = std::string(buf, INET6_ADDRSTRLEN);
+              addr_candidate = std::string(buf);
             } else {
-              return std::string(buf, INET6_ADDRSTRLEN);
+              return {buf};
             }
           }
         }
@@ -4560,11 +4681,11 @@ inline std::string if2ip(int address_family, const std::string &ifn) {
 }
 #endif
 
-inline std::vector<const struct addrinfo *>
-interleave_address_families(const struct addrinfo *list) {
+inline auto interleave_address_families(const struct addrinfo *list)
+    -> std::vector<const struct addrinfo *> {
   std::vector<const struct addrinfo *> first;
   std::vector<const struct addrinfo *> other;
-  for (auto rp = list; rp; rp = rp->ai_next) {
+  for (const auto *rp = list; rp != nullptr; rp = rp->ai_next) {
     (rp->ai_family == list->ai_family ? first : other).push_back(rp);
   }
 
@@ -4580,12 +4701,13 @@ interleave_address_families(const struct addrinfo *list) {
   return addrs;
 }
 
-inline socket_t
-connect_to_any(const std::vector<const struct addrinfo *> &addrs,
-               bool tcp_nodelay, bool ipv6_v6only,
-               const SocketOptions &socket_options, const std::string &bind_ip,
-               time_t timeout_sec, time_t timeout_usec,
-               const std::function<bool()> &interrupted, Error &error) {
+inline auto connect_to_any(const std::vector<const struct addrinfo *> &addrs,
+                           bool tcp_nodelay, bool ipv6_v6only,
+                           const SocketOptions &socket_options,
+                           const std::string &bind_ip, time_t timeout_sec,
+                           time_t timeout_usec,
+                           const std::function<bool()> &interrupted,
+                           Error &error) -> socket_t {
   using clock = std::chrono::steady_clock;
   const auto delay =
       std::chrono::milliseconds(CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND);
@@ -4623,7 +4745,7 @@ connect_to_any(const std::vector<const struct addrinfo *> &addrs,
       return INVALID_SOCKET;
     }
 
-    struct pollfd pfd;
+    struct pollfd pfd{};
     pfd.fd = sock;
     pfd.events = POLLIN | POLLOUT;
     pfd.revents = 0;
@@ -4666,7 +4788,7 @@ connect_to_any(const std::vector<const struct addrinfo *> &addrs,
     }
 
     for (auto it = pending.begin(); it != pending.end();) {
-      if (!it->revents) {
+      if (it->revents == 0) {
         ++it;
         continue;
       }
@@ -4677,7 +4799,7 @@ connect_to_any(const std::vector<const struct addrinfo *> &addrs,
       socklen_t len = sizeof(err);
       if (getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err),
                      &len) >= 0 &&
-          !err) {
+          (err == 0)) {
         return sock;
       }
       close_socket(sock);
@@ -4687,15 +4809,14 @@ connect_to_any(const std::vector<const struct addrinfo *> &addrs,
   }
 }
 
-inline socket_t
-create_client_socket(const std::string &host, const std::string &ip, int port,
-                     int address_family, bool tcp_nodelay, bool ipv6_v6only,
-                     SocketOptions socket_options,
-                     time_t connection_timeout_sec,
-                     time_t connection_timeout_usec, time_t read_timeout_sec,
-                     time_t read_timeout_usec, time_t write_timeout_sec,
-                     time_t write_timeout_usec, const std::string &intf,
-                     Error &error, const std::function<bool()> &interrupted) {
+inline auto create_client_socket(
+    const std::string &host, const std::string &ip, int port,
+    int address_family, bool tcp_nodelay, bool ipv6_v6only,
+    SocketOptions socket_options, time_t connection_timeout_sec,
+    time_t connection_timeout_usec, time_t read_timeout_sec,
+    time_t read_timeout_usec, time_t write_timeout_sec,
+    time_t write_timeout_usec, const std::string &intf, Error &error,
+    const std::function<bool()> &interrupted) -> socket_t {
   std::string bind_ip;
   if (!intf.empty()) {
 #ifdef USE_IF2IP
@@ -4732,8 +4853,9 @@ create_client_socket(const std::string &host, const std::string &ip, int port,
   return sock;
 }
 
-inline bool get_ip_and_port(const struct sockaddr_storage &addr,
-                            socklen_t addr_len, std::string &ip, int &port) {
+inline auto get_ip_and_port(const struct sockaddr_storage &addr,
+                            socklen_t addr_len, std::string &ip, int &port)
+    -> bool {
   if (addr.ss_family == AF_INET) {
     port = ntohs(reinterpret_cast<const struct sockaddr_in *>(&addr)->sin_port);
   } else if (addr.ss_family == AF_INET6) {
@@ -4746,7 +4868,7 @@ inline bool get_ip_and_port(const struct sockaddr_storage &addr,
   std::array<char, NI_MAXHOST> ipstr{};
   if (getnameinfo(reinterpret_cast<const struct sockaddr *>(&addr), addr_len,
                   ipstr.data(), static_cast<socklen_t>(ipstr.size()), nullptr,
-                  0, NI_NUMERICHOST)) {
+                  0, NI_NUMERICHOST) != 0) {
     return false;
   }
 
@@ -4755,22 +4877,22 @@ inline bool get_ip_and_port(const struct sockaddr_storage &addr,
 }
 
 inline void get_local_ip_and_port(socket_t sock, std::string &ip, int &port) {
-  struct sockaddr_storage addr;
+  struct sockaddr_storage addr{};
   socklen_t addr_len = sizeof(addr);
-  if (!getsockname(sock, reinterpret_cast<struct sockaddr *>(&addr),
-                   &addr_len)) {
+  if (getsockname(sock, reinterpret_cast<struct sockaddr *>(&addr),
+                  &addr_len) == 0) {
     get_ip_and_port(addr, addr_len, ip, port);
   }
 }
 
 inline void get_remote_ip_and_port(socket_t sock, std::string &ip, int &port) {
-  struct sockaddr_storage addr;
+  struct sockaddr_storage addr{};
   socklen_t addr_len = sizeof(addr);
 
-  if (!getpeername(sock, reinterpret_cast<struct sockaddr *>(&addr),
-                   &addr_len)) {
+  if (getpeername(sock, reinterpret_cast<struct sockaddr *>(&addr),
+                  &addr_len) == 0) {
     if (addr.ss_family == AF_UNIX) {
-      struct ucred ucred;
+      struct ucred ucred{};
       socklen_t len = sizeof(ucred);
       if (getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &ucred, &len) == 0) {
         port = ucred.pid;
@@ -4781,10 +4903,10 @@ inline void get_remote_ip_and_port(socket_t sock, std::string &ip, int &port) {
   }
 }
 
-inline std::string
+inline auto
 find_content_type(const std::string &path,
                   const std::map<std::string, std::string> &user_data,
-                  const std::string &default_content_type) {
+                  const std::string &default_content_type) -> std::string {
 
   auto ext = case_ignore::to_lower(file_extension(path));
 
@@ -4797,55 +4919,55 @@ find_content_type(const std::string &path,
     const char *ext;
     const char *type;
   } types[] = {
-      {"css", "text/css"},
-      {"csv", "text/csv"},
-      {"htm", "text/html"},
-      {"html", "text/html"},
-      {"js", "text/javascript"},
-      {"mjs", "text/javascript"},
-      {"txt", "text/plain"},
-      {"vtt", "text/vtt"},
+      {.ext = "css", .type = "text/css"},
+      {.ext = "csv", .type = "text/csv"},
+      {.ext = "htm", .type = "text/html"},
+      {.ext = "html", .type = "text/html"},
+      {.ext = "js", .type = "text/javascript"},
+      {.ext = "mjs", .type = "text/javascript"},
+      {.ext = "txt", .type = "text/plain"},
+      {.ext = "vtt", .type = "text/vtt"},
 
-      {"apng", "image/apng"},
-      {"avif", "image/avif"},
-      {"bmp", "image/bmp"},
-      {"gif", "image/gif"},
-      {"png", "image/png"},
-      {"svg", "image/svg+xml"},
-      {"webp", "image/webp"},
-      {"ico", "image/x-icon"},
-      {"tif", "image/tiff"},
-      {"tiff", "image/tiff"},
-      {"jpg", "image/jpeg"},
-      {"jpeg", "image/jpeg"},
+      {.ext = "apng", .type = "image/apng"},
+      {.ext = "avif", .type = "image/avif"},
+      {.ext = "bmp", .type = "image/bmp"},
+      {.ext = "gif", .type = "image/gif"},
+      {.ext = "png", .type = "image/png"},
+      {.ext = "svg", .type = "image/svg+xml"},
+      {.ext = "webp", .type = "image/webp"},
+      {.ext = "ico", .type = "image/x-icon"},
+      {.ext = "tif", .type = "image/tiff"},
+      {.ext = "tiff", .type = "image/tiff"},
+      {.ext = "jpg", .type = "image/jpeg"},
+      {.ext = "jpeg", .type = "image/jpeg"},
 
-      {"mp4", "video/mp4"},
-      {"mpeg", "video/mpeg"},
-      {"webm", "video/webm"},
+      {.ext = "mp4", .type = "video/mp4"},
+      {.ext = "mpeg", .type = "video/mpeg"},
+      {.ext = "webm", .type = "video/webm"},
 
-      {"mp3", "audio/mpeg"},
-      {"mpga", "audio/mpeg"},
-      {"weba", "audio/webm"},
-      {"wav", "audio/wave"},
+      {.ext = "mp3", .type = "audio/mpeg"},
+      {.ext = "mpga", .type = "audio/mpeg"},
+      {.ext = "weba", .type = "audio/webm"},
+      {.ext = "wav", .type = "audio/wave"},
 
-      {"otf", "font/otf"},
-      {"ttf", "font/ttf"},
-      {"woff", "font/woff"},
-      {"woff2", "font/woff2"},
+      {.ext = "otf", .type = "font/otf"},
+      {.ext = "ttf", .type = "font/ttf"},
+      {.ext = "woff", .type = "font/woff"},
+      {.ext = "woff2", .type = "font/woff2"},
 
-      {"7z", "application/x-7z-compressed"},
-      {"atom", "application/atom+xml"},
-      {"pdf", "application/pdf"},
-      {"json", "application/json"},
-      {"rss", "application/rss+xml"},
-      {"tar", "application/x-tar"},
-      {"xht", "application/xhtml+xml"},
-      {"xhtml", "application/xhtml+xml"},
-      {"xslt", "application/xslt+xml"},
-      {"xml", "application/xml"},
-      {"gz", "application/gzip"},
-      {"zip", "application/zip"},
-      {"wasm", "application/wasm"},
+      {.ext = "7z", .type = "application/x-7z-compressed"},
+      {.ext = "atom", .type = "application/atom+xml"},
+      {.ext = "pdf", .type = "application/pdf"},
+      {.ext = "json", .type = "application/json"},
+      {.ext = "rss", .type = "application/rss+xml"},
+      {.ext = "tar", .type = "application/x-tar"},
+      {.ext = "xht", .type = "application/xhtml+xml"},
+      {.ext = "xhtml", .type = "application/xhtml+xml"},
+      {.ext = "xslt", .type = "application/xslt+xml"},
+      {.ext = "xml", .type = "application/xml"},
+      {.ext = "gz", .type = "application/gzip"},
+      {.ext = "zip", .type = "application/zip"},
+      {.ext = "wasm", .type = "application/wasm"},
   };
 
   for (const auto &t : types) {
@@ -4856,9 +4978,10 @@ find_content_type(const std::string &path,
   return default_content_type;
 }
 
-inline std::string
+inline auto
 extract_media_type(const std::string &content_type,
-                   std::map<std::string, std::string> *params = nullptr) {
+                   std::map<std::string, std::string> *params = nullptr)
+    -> std::string {
 
   auto media_type = content_type;
   auto semicolon_pos = media_type.find(';');
@@ -4866,7 +4989,7 @@ extract_media_type(const std::string &content_type,
     auto param_str = media_type.substr(semicolon_pos + 1);
     media_type = media_type.substr(0, semicolon_pos);
 
-    if (params) {
+    if (params != nullptr) {
 
       split_unquoted(param_str.data(), param_str.data() + param_str.size(), ';',
                      [&](const char *b, const char *e) {
@@ -4885,7 +5008,7 @@ extract_media_type(const std::string &content_type,
   return trim_copy(media_type);
 }
 
-inline bool can_compress_content_type(const std::string &content_type) {
+inline auto can_compress_content_type(const std::string &content_type) -> bool {
 
   auto mime_type = case_ignore::to_lower(extract_media_type(content_type));
 
@@ -4903,16 +5026,16 @@ inline bool can_compress_content_type(const std::string &content_type) {
       "application/protobuf",
   };
 
-  for (auto type : compressible) {
+  for (const auto *type : compressible) {
     if (mime_type == type) {
       return true;
     }
   }
-  return mime_type != "text/event-stream" && !mime_type.rfind("text/", 0);
+  return mime_type != "text/event-stream" && mime_type.starts_with("text/");
 }
 
-inline bool parse_quality(const char *b, const char *e, std::string &token,
-                          double &quality) {
+inline auto parse_quality(const char *b, const char *e, std::string &token,
+                          double &quality) -> bool {
   quality = 1.0;
   token.clear();
 
@@ -4969,25 +5092,25 @@ inline bool parse_quality(const char *b, const char *e, std::string &token,
   return !invalid;
 }
 
-inline bool is_gzip_encoding(const std::string &encoding) {
+inline auto is_gzip_encoding(const std::string &encoding) -> bool {
   return case_ignore::equal(encoding, "gzip") ||
          case_ignore::equal(encoding, "x-gzip");
 }
 
-inline bool is_zlib_encoding(const std::string &encoding) {
+inline auto is_zlib_encoding(const std::string &encoding) -> bool {
   return is_gzip_encoding(encoding) || case_ignore::equal(encoding, "deflate");
 }
 
-inline bool is_brotli_encoding(const std::string &encoding) {
+inline auto is_brotli_encoding(const std::string &encoding) -> bool {
   return case_ignore::equal(encoding, "br");
 }
 
-inline bool is_zstd_encoding(const std::string &encoding) {
+inline auto is_zstd_encoding(const std::string &encoding) -> bool {
   return case_ignore::equal(encoding, "zstd");
 }
 
-inline EncodingType encoding_type(const Request &req,
-                                  const std::string &content_type) {
+inline auto encoding_type(const Request &req, const std::string &content_type)
+    -> EncodingType {
   if (!can_compress_content_type(content_type)) {
     return EncodingType::None;
   }
@@ -5023,7 +5146,7 @@ inline EncodingType encoding_type(const Request &req,
       return;
     }
 
-    EncodingType type = EncodingType::None;
+    EncodingType const type = EncodingType::None;
 
     if (type == EncodingType::None) {
       return;
@@ -5039,8 +5162,8 @@ inline EncodingType encoding_type(const Request &req,
   return best;
 }
 
-inline EncodingType encoding_type(const Request &req, const Response &res,
-                                  const std::string &content_type) {
+inline auto encoding_type(const Request &req, const Response &res,
+                          const std::string &content_type) -> EncodingType {
 
   if (res.has_header("Content-Encoding")) {
     return EncodingType::None;
@@ -5048,16 +5171,17 @@ inline EncodingType encoding_type(const Request &req, const Response &res,
   return encoding_type(req, content_type);
 }
 
-inline EncodingType encoding_type(const Request &req, const Response &res) {
+inline auto encoding_type(const Request &req, const Response &res)
+    -> EncodingType {
   return encoding_type(req, res, res.get_header_value("Content-Type"));
 }
 
-inline std::unique_ptr<compressor> make_compressor(EncodingType type) {
+inline auto make_compressor(EncodingType type) -> std::unique_ptr<compressor> {
   (void)type;
   return nullptr;
 }
 
-inline const char *encoding_name(EncodingType type) {
+inline auto encoding_name(EncodingType type) -> const char * {
   switch (type) {
   case EncodingType::Gzip:
     return "gzip";
@@ -5070,37 +5194,30 @@ inline const char *encoding_name(EncodingType type) {
   }
 }
 
-inline bool nocompressor::compress(const char *data, size_t data_length, bool,
-                                   Callback callback) {
-  if (!data_length) {
+inline auto nocompressor::compress(const char *data, size_t data_length,
+                                   bool /*last*/, Callback callback) -> bool {
+  if (data_length == 0U) {
     return true;
   }
   return callback(data, data_length);
 }
 
-inline bool is_known_content_encoding(const std::string &encoding) {
+inline auto is_known_content_encoding(const std::string &encoding) -> bool {
   return is_zlib_encoding(encoding) || is_brotli_encoding(encoding) ||
          is_zstd_encoding(encoding);
 }
 
-inline std::unique_ptr<decompressor>
-create_decompressor(const std::string &encoding) {
-  std::unique_ptr<decompressor> decompressor;
-
-  if (is_zlib_encoding(encoding)) {
-  } else if (is_brotli_encoding(encoding)) {
-  } else if (is_zstd_encoding(encoding)) {
-  }
-
-  return decompressor;
+inline auto create_decompressor(const std::string & /*encoding*/)
+    -> std::unique_ptr<decompressor> {
+  return nullptr;
 }
 
-inline std::pair<std::unique_ptr<compressor>, const char *>
-create_compressor() {
+inline auto create_compressor()
+    -> std::pair<std::unique_ptr<compressor>, const char *> {
   return {nullptr, nullptr};
 }
 
-inline bool is_prohibited_header_name(const std::string &name) {
+inline auto is_prohibited_header_name(const std::string &name) -> bool {
 
   return case_ignore::equal(name, "REMOTE_ADDR") ||
          case_ignore::equal(name, "REMOTE_PORT") ||
@@ -5108,19 +5225,19 @@ inline bool is_prohibited_header_name(const std::string &name) {
          case_ignore::equal(name, "LOCAL_PORT");
 }
 
-inline bool has_header(const Headers &headers, const std::string &key) {
+inline auto has_header(const Headers &headers, const std::string &key) -> bool {
   if (is_prohibited_header_name(key)) {
     return false;
   }
   return headers.find(key) != headers.end();
 }
 
-inline const char *get_header_value(const Headers &headers,
-                                    const std::string &key, const char *def,
-                                    size_t id) {
+inline auto get_header_value(const Headers &headers, const std::string &key,
+                             const char *def, size_t id) -> const char * {
   if (is_prohibited_header_name(key)) {
 #ifndef CPPHTTPLIB_NO_EXCEPTIONS
-    std::string msg = "Prohibited header name '" + key + "' is specified.";
+    std::string const msg =
+        "Prohibited header name '" + key + "' is specified.";
     throw std::invalid_argument(msg);
 #else
     return "";
@@ -5135,13 +5252,13 @@ inline const char *get_header_value(const Headers &headers,
   return def;
 }
 
-inline size_t get_header_value_count(const Headers &headers,
-                                     const std::string &key) {
+inline auto get_header_value_count(const Headers &headers,
+                                   const std::string &key) -> size_t {
   return headers.count(key);
 }
 
-inline std::string get_combined_header_value(const Headers &headers,
-                                             const std::string &key) {
+inline auto get_combined_header_value(const Headers &headers,
+                                      const std::string &key) -> std::string {
   std::string combined;
   auto rng = headers.equal_range(key);
   for (auto it = rng.first; it != rng.second; ++it) {
@@ -5157,8 +5274,8 @@ inline std::string get_combined_header_value(const Headers &headers,
   return combined;
 }
 
-inline bool has_header_token(const Headers &headers, const std::string &key,
-                             const std::string &token) {
+inline auto has_header_token(const Headers &headers, const std::string &key,
+                             const std::string &token) -> bool {
 
   auto rng = headers.equal_range(key);
   for (auto it = rng.first; it != rng.second; ++it) {
@@ -5174,8 +5291,8 @@ inline bool has_header_token(const Headers &headers, const std::string &key,
 }
 
 template <typename Map>
-inline typename Map::mapped_type
-get_multimap_value(const Map &m, const std::string &key, size_t id) {
+inline auto get_multimap_value(const Map &m, const std::string &key, size_t id)
+    -> typename Map::mapped_type {
   auto rng = m.equal_range(key);
   auto it = bounded_next(rng.first, id, rng.second);
   if (it != rng.second) {
@@ -5201,8 +5318,8 @@ inline void erase_invalid_fields(Headers &headers) {
   }
 }
 
-inline bool read_headers(Stream &strm, Headers &headers,
-                         size_t max_field_length) {
+inline auto read_headers(Stream &strm, Headers &headers,
+                         size_t max_field_length) -> bool {
   const auto bufsiz = 2048;
   char buf[bufsiz];
   stream_line_reader line_reader(strm, buf, bufsiz);
@@ -5240,7 +5357,8 @@ inline bool read_headers(Stream &strm, Headers &headers,
       return false;
     }
 
-    auto end = line_reader.ptr() + line_reader.size() - line_terminator_len;
+    const auto *end =
+        line_reader.ptr() + line_reader.size() - line_terminator_len;
 
     if (!parse_header(line_reader.ptr(), end,
                       [&](const std::string &key, const std::string &val) {
@@ -5265,8 +5383,8 @@ inline bool read_headers(Stream &strm, Headers &headers,
   return true;
 }
 
-inline bool parse_status_line(const char *line, std::string &version,
-                              int &status, std::string &reason) {
+inline auto parse_status_line(const char *line, std::string &version,
+                              int &status, std::string &reason) -> bool {
   if (std::strncmp(line, "HTTP/1.", 7) != 0 ||
       (line[7] != '0' && line[7] != '1') || line[8] != ' ' ||
       !is_ascii_digit(line[9]) || !is_ascii_digit(line[10]) ||
@@ -5274,13 +5392,13 @@ inline bool parse_status_line(const char *line, std::string &version,
     return false;
   }
 
-  auto p = line + 12;
-  auto reason_begin = p;
+  const auto *p = line + 12;
+  const auto *reason_begin = p;
   if (*p == ' ') {
     reason_begin = ++p;
     p += std::strcspn(p, "\r\n");
   }
-  auto reason_end = p;
+  const auto *reason_end = p;
 
 #ifdef CPPHTTPLIB_ALLOW_LF_AS_LINE_TERMINATOR
   if (*p == '\r') {
@@ -5291,21 +5409,26 @@ inline bool parse_status_line(const char *line, std::string &version,
     return false;
   }
 #endif
-  if (*p++ != '\n' || *p != '\0') {
+  if (*p != '\n') {
+    return false;
+  }
+  ++p;
+  if (*p != '\0') {
     return false;
   }
 
   version.assign(line, 8);
-  status = (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
+  status = ((line[9] - '0') * 100) + ((line[10] - '0') * 10) + (line[11] - '0');
   reason.assign(reason_begin, reason_end);
   return true;
 }
 
 enum class ReadContentResult { Success, PayloadTooLarge, Error };
 
-inline ReadContentResult read_content_with_length(
-    Stream &strm, size_t len, ContentReceiverWithProgress out,
-    size_t payload_max_length = (std::numeric_limits<size_t>::max)()) {
+inline auto read_content_with_length(
+    Stream &strm, size_t len, const ContentReceiverWithProgress &out,
+    size_t payload_max_length = (std::numeric_limits<size_t>::max)())
+    -> ReadContentResult {
   char buf[CPPHTTPLIB_RECV_BUFSIZ];
 
   detail::BodyReader br;
@@ -5319,7 +5442,7 @@ inline ReadContentResult read_content_with_length(
 
   size_t r = 0;
   while (r < len) {
-    auto read_len = static_cast<size_t>(len - r);
+    auto read_len = (len - r);
     auto to_read = (std::min)(read_len, CPPHTTPLIB_RECV_BUFSIZ);
     auto n = detail::read_body_content(&strm, br, buf, to_read);
     if (n <= 0) {
@@ -5339,15 +5462,15 @@ inline ReadContentResult read_content_with_length(
   return ReadContentResult::Success;
 }
 
-inline bool exceeds_payload_max_length(size_t size, size_t n,
-                                       size_t payload_max_length) {
+inline auto exceeds_payload_max_length(size_t size, size_t n,
+                                       size_t payload_max_length) -> bool {
   return payload_max_length > 0 &&
          (size > payload_max_length || n > payload_max_length - size);
 }
 
-inline ReadContentResult
-read_content_without_length(Stream &strm, size_t payload_max_length,
-                            ContentReceiverWithProgress out) {
+inline auto read_content_without_length(Stream &strm, size_t payload_max_length,
+                                        const ContentReceiverWithProgress &out)
+    -> ReadContentResult {
   char buf[CPPHTTPLIB_RECV_BUFSIZ];
   size_t r = 0;
   for (;;) {
@@ -5374,9 +5497,9 @@ read_content_without_length(Stream &strm, size_t payload_max_length,
 }
 
 template <typename T>
-inline ReadContentResult read_content_chunked(Stream &strm, T &x,
-                                              size_t payload_max_length,
-                                              ContentReceiverWithProgress out) {
+inline auto read_content_chunked(Stream &strm, T &x, size_t payload_max_length,
+                                 const ContentReceiverWithProgress &out)
+    -> ReadContentResult {
   detail::ChunkedDecoder dec(strm);
 
   char buf[CPPHTTPLIB_RECV_BUFSIZ];
@@ -5410,7 +5533,7 @@ inline ReadContentResult read_content_chunked(Stream &strm, T &x,
   }
 }
 
-inline bool is_chunked_transfer_encoding(const Headers &headers) {
+inline auto is_chunked_transfer_encoding(const Headers &headers) -> bool {
 
   auto rng = headers.equal_range("Transfer-Encoding");
   if (rng.first == rng.second) {
@@ -5429,30 +5552,33 @@ inline bool is_chunked_transfer_encoding(const Headers &headers) {
   return case_ignore::equal(last_coding, "chunked");
 }
 
-template <typename T> inline bool has_faulty_transfer_encoding(const T &msg) {
+template <typename T>
+inline auto has_faulty_transfer_encoding(const T &msg) -> bool {
   return msg.has_header("Transfer-Encoding") &&
          (msg.has_header("Content-Length") || msg.version == "HTTP/1.0");
 }
 
-inline bool has_conflicting_content_length(const Headers &headers) {
+inline auto has_conflicting_content_length(const Headers &headers) -> bool {
 
   return has_header(headers, "Transfer-Encoding") &&
          get_header_value_u64(headers, "Content-Length", 0, 0) > 0;
 }
 
-inline Error response_read_error(const Stream &strm) {
+inline auto response_read_error(const Stream &strm) -> Error {
   return strm.get_error() == Error::Timeout ? Error::Timeout : Error::Read;
 }
 
-inline Error wait_readable_error(const std::function<bool()> &interrupted) {
+inline auto wait_readable_error(const std::function<bool()> &interrupted)
+    -> Error {
   return interrupted && interrupted() ? Error::Read : Error::Timeout;
 }
 
 template <typename T, typename U>
-bool prepare_content_receiver(T &x, int &status,
-                              ContentReceiverWithProgress receiver,
+auto prepare_content_receiver(T &x, int &status,
+                              const ContentReceiverWithProgress &receiver,
                               bool decompress, size_t payload_max_length,
-                              bool &exceed_payload_max_length, U callback) {
+                              bool &exceed_payload_max_length, U callback)
+    -> bool {
   if (decompress) {
     auto encoding = get_combined_header_value(x.headers, "Content-Encoding");
     std::unique_ptr<decompressor> decompressor;
@@ -5470,8 +5596,8 @@ bool prepare_content_receiver(T &x, int &status,
       if (decompressor->is_valid()) {
         size_t decompressed_size = 0;
         auto received = false;
-        ContentReceiverWithProgress out = [&](const char *buf, size_t n,
-                                              size_t off, size_t len) {
+        ContentReceiverWithProgress const out = [&](const char *buf, size_t n,
+                                                    size_t off, size_t len) {
           if (n > 0) {
             received = true;
           }
@@ -5494,24 +5620,24 @@ bool prepare_content_receiver(T &x, int &status,
           return false;
         }
         return true;
-      } else {
-        status = StatusCode::InternalServerError_500;
-        return false;
       }
+      status = StatusCode::InternalServerError_500;
+      return false;
     }
   }
 
-  ContentReceiverWithProgress out = [&](const char *buf, size_t n, size_t off,
-                                        size_t len) {
+  ContentReceiverWithProgress const out = [&](const char *buf, size_t n,
+                                              size_t off, size_t len) {
     return receiver(buf, n, off, len);
   };
   return callback(std::move(out));
 }
 
 template <typename T>
-bool read_content(Stream &strm, T &x, size_t payload_max_length, int &status,
-                  BodyProgress progress, ContentReceiverWithProgress receiver,
-                  bool decompress) {
+auto read_content(Stream &strm, T &x, size_t payload_max_length, int &status,
+                  const BodyProgress &progress,
+                  ContentReceiverWithProgress receiver, bool decompress)
+    -> bool {
   bool exceed_payload_max_length = false;
   return prepare_content_receiver(
       x, status, std::move(receiver), decompress, payload_max_length,
@@ -5581,8 +5707,8 @@ bool read_content(Stream &strm, T &x, size_t payload_max_length, int &status,
       });
 }
 
-inline ssize_t write_request_line(Stream &strm, const std::string &method,
-                                  const std::string &path) {
+inline auto write_request_line(Stream &strm, const std::string &method,
+                               const std::string &path) -> ssize_t {
 
   if (!fields::is_token(method)) {
     return -1;
@@ -5598,8 +5724,9 @@ inline ssize_t write_request_line(Stream &strm, const std::string &method,
   return strm.write(s.data(), s.size());
 }
 
-inline ssize_t write_response_line(Stream &strm, int status,
-                                   const std::string &reason = std::string()) {
+inline auto write_response_line(Stream &strm, int status,
+                                const std::string &reason = std::string())
+    -> ssize_t {
   std::string s = "HTTP/1.1 ";
   s += std::to_string(status);
   s += ' ';
@@ -5612,7 +5739,7 @@ inline ssize_t write_response_line(Stream &strm, int status,
   return strm.write(s.data(), s.size());
 }
 
-inline ssize_t write_headers(Stream &strm, const Headers &headers) {
+inline auto write_headers(Stream &strm, const Headers &headers) -> ssize_t {
   ssize_t write_len = 0;
   for (const auto &x : headers) {
     std::string s;
@@ -5635,10 +5762,11 @@ inline ssize_t write_headers(Stream &strm, const Headers &headers) {
   return write_len;
 }
 
-inline bool write_data(Stream &strm, const char *d, size_t l) {
+inline auto write_data(Stream &strm, const char *data, size_t data_length)
+    -> bool {
   size_t offset = 0;
-  while (offset < l) {
-    auto length = strm.write(d + offset, l - offset);
+  while (offset < data_length) {
+    auto length = strm.write(data + offset, data_length - offset);
     if (length < 0) {
       return false;
     }
@@ -5647,18 +5775,19 @@ inline bool write_data(Stream &strm, const char *d, size_t l) {
   return true;
 }
 
-inline Error content_provider_error(bool write_ok, bool canceled) {
+inline auto content_provider_error(bool write_ok, bool canceled) -> Error {
   return write_ok || canceled ? Error::Canceled : Error::Write;
 }
 
 template <typename T>
-inline bool
-write_content_with_progress(Stream &strm,
-                            const ContentProvider &content_provider,
-                            size_t offset, size_t length, T is_shutting_down,
-                            const BodyProgress &progress, Error &error) {
-  size_t end_offset = offset + length;
-  size_t start_offset = offset;
+inline auto write_content_with_progress(Stream &strm,
+                                        const ContentProvider &content_provider,
+                                        size_t offset, size_t length,
+                                        T is_shutting_down,
+                                        const BodyProgress &progress,
+                                        Error &error) -> bool {
+  size_t const end_offset = offset + length;
+  size_t const start_offset = offset;
   auto ok = true;
   auto canceled = false;
   auto finished = false;
@@ -5695,8 +5824,8 @@ write_content_with_progress(Stream &strm,
     if (!strm.wait_writable() || !strm.is_peer_alive()) {
       error = Error::Write;
       return false;
-    } else if (!content_provider(offset, end_offset - offset, data_sink) ||
-               !ok) {
+    }
+    if (!content_provider(offset, end_offset - offset, data_sink) || !ok) {
       error = content_provider_error(ok, canceled);
       return false;
     }
@@ -5717,27 +5846,27 @@ write_content_with_progress(Stream &strm,
 }
 
 template <typename T>
-inline bool write_content(Stream &strm, const ContentProvider &content_provider,
+inline auto write_content(Stream &strm, const ContentProvider &content_provider,
                           size_t offset, size_t length, T is_shutting_down,
-                          Error &error) {
+                          Error &error) -> bool {
   return write_content_with_progress<T>(strm, content_provider, offset, length,
                                         is_shutting_down, nullptr, error);
 }
 
 template <typename T>
-inline bool write_content(Stream &strm, const ContentProvider &content_provider,
+inline auto write_content(Stream &strm, const ContentProvider &content_provider,
                           size_t offset, size_t length,
-                          const T &is_shutting_down) {
+                          const T &is_shutting_down) -> bool {
   auto error = Error::Success;
   return write_content(strm, content_provider, offset, length, is_shutting_down,
                        error);
 }
 
 template <typename T>
-inline bool
+inline auto
 write_content_without_length(Stream &strm,
                              const ContentProvider &content_provider,
-                             const T &is_shutting_down) {
+                             const T &is_shutting_down) -> bool {
   size_t offset = 0;
   auto data_available = true;
   auto ok = true;
@@ -5755,23 +5884,20 @@ write_content_without_length(Stream &strm,
 
   data_sink.is_writable = [&]() -> bool { return strm.is_peer_alive(); };
 
-  data_sink.done = [&](void) { data_available = false; };
+  data_sink.done = [&]() { data_available = false; };
 
   while (data_available && !is_shutting_down()) {
-    if (!strm.wait_writable() || !strm.is_peer_alive()) {
-      return false;
-    } else if (!content_provider(offset, 0, data_sink)) {
-      return false;
-    } else if (!ok) {
+    if (!strm.wait_writable() || !strm.is_peer_alive() ||
+        !content_provider(offset, 0, data_sink) || !ok) {
       return false;
     }
   }
   return !data_available;
 }
 
-inline bool compress_content_provider(const ContentProvider &content_provider,
+inline auto compress_content_provider(const ContentProvider &content_provider,
                                       size_t length, compressor &cmp,
-                                      std::string &out) {
+                                      std::string &out) -> bool {
   size_t offset = 0;
   auto ok = true;
   auto finished = false;
@@ -5819,7 +5945,7 @@ inline void set_file_content_provider(Response &res,
                                       EncodingType encoding) {
 
   auto buf = std::make_shared<std::vector<char>>(
-      (std::min)(m->size(), size_t(256 * 1024)));
+      (std::min)(m->size(), static_cast<size_t>(256 * 1024)));
   res.set_content_provider(
       m->size(), content_type,
       [m, buf](size_t offset, size_t length, DataSink &sink) -> bool {
@@ -5836,10 +5962,11 @@ inline void set_file_content_provider(Response &res,
 }
 
 template <typename T, typename U>
-inline bool write_content_chunked(Stream &strm,
+inline auto write_content_chunked(Stream &strm,
                                   const ContentProvider &content_provider,
                                   const T &is_shutting_down, U &compressor,
-                                  const BodyProgress &progress, Error &error) {
+                                  const BodyProgress &progress, Error &error)
+    -> bool {
   auto offset = size_t{0};
   auto written = size_t{0};
   auto data_available = true;
@@ -5920,7 +6047,7 @@ inline bool write_content_chunked(Stream &strm,
     }
   };
 
-  data_sink.done = [&](void) { done_with_trailer(nullptr); };
+  data_sink.done = [&]() { done_with_trailer(nullptr); };
 
   data_sink.done_with_trailer = [&](const Headers &trailer) {
     done_with_trailer(&trailer);
@@ -5930,7 +6057,8 @@ inline bool write_content_chunked(Stream &strm,
     if (!strm.wait_writable() || !strm.is_peer_alive()) {
       error = Error::Write;
       return false;
-    } else if (!content_provider(offset, 0, data_sink) || !ok) {
+    }
+    if (!content_provider(offset, 0, data_sink) || !ok) {
       error = content_provider_error(ok, canceled);
       return false;
     }
@@ -5946,18 +6074,19 @@ inline bool write_content_chunked(Stream &strm,
 }
 
 template <typename T, typename U>
-inline bool write_content_chunked(Stream &strm,
+inline auto write_content_chunked(Stream &strm,
                                   const ContentProvider &content_provider,
-                                  const T &is_shutting_down, U &compressor) {
+                                  const T &is_shutting_down, U &compressor)
+    -> bool {
   auto error = Error::Success;
   return write_content_chunked(strm, content_provider, is_shutting_down,
                                compressor, nullptr, error);
 }
 
 template <typename T>
-inline bool redirect(T &cli, Request &req, Response &res,
+inline auto redirect(T &cli, Request &req, Response &res,
                      const std::string &path, const std::string &location,
-                     Error &error) {
+                     Error &error) -> bool {
   Request new_req = req;
   new_req.path = path;
   new_req.params.clear();
@@ -5993,7 +6122,7 @@ inline bool redirect(T &cli, Request &req, Response &res,
   return ret;
 }
 
-inline std::string params_to_query_str(const Params &params) {
+inline auto params_to_query_str(const Params &params) -> std::string {
   std::string query;
 
   for (auto it = params.begin(); it != params.end(); ++it) {
@@ -6007,66 +6136,69 @@ inline std::string params_to_query_str(const Params &params) {
   return query;
 }
 
-inline void divide_query_pair(const char *b, const char *e, std::string &key,
-                              std::string &val) {
-  divide(b, static_cast<std::size_t>(e - b), '=',
+inline void divide_query_pair(const char *begin, const char *end,
+                              std::string &key, std::string &value) {
+  divide(begin, static_cast<std::size_t>(end - begin), '=',
          [&](const char *lhs_data, std::size_t lhs_size, const char *rhs_data,
              std::size_t rhs_size) {
            key.assign(lhs_data, lhs_size);
-           val.assign(rhs_data, rhs_size);
+           value.assign(rhs_data, rhs_size);
          });
 }
 
 inline void parse_query_text(const char *data, std::size_t size,
                              Params &params) {
   std::set<std::string> cache;
-  split(data, data + size, '&', [&](const char *b, const char *e) {
-    std::string kv(b, e);
-    if (cache.find(kv) != cache.end()) {
-      return;
-    }
-    cache.insert(std::move(kv));
+  split(data, data + size, '&',
+        [&](const char *segment_begin, const char *segment_end) {
+          std::string kv(segment_begin, segment_end);
+          if (cache.contains(kv)) {
+            return;
+          }
+          cache.insert(std::move(kv));
 
-    std::string key;
-    std::string val;
-    divide_query_pair(b, e, key, val);
-
-    if (!key.empty()) {
-      params.emplace(decode_query_component(key), decode_query_component(val));
-    }
-  });
-}
-
-inline void parse_query_text(const std::string &s, Params &params) {
-  parse_query_text(s.data(), s.size(), params);
-}
-
-inline std::string normalize_query_string(const std::string &query) {
-  std::string result;
-  split(query.data(), query.data() + query.size(), '&',
-        [&](const char *b, const char *e) {
           std::string key;
           std::string val;
-          divide_query_pair(b, e, key, val);
+          divide_query_pair(segment_begin, segment_end, key, val);
 
           if (!key.empty()) {
-            auto dec_key = decode_query_component(key);
-            auto dec_val = decode_query_component(val);
+            params.emplace(decode_query_component(key),
+                           decode_query_component(val));
+          }
+        });
+}
+
+inline void parse_query_text(const std::string &query_text, Params &params) {
+  parse_query_text(query_text.data(), query_text.size(), params);
+}
+
+inline auto normalize_query_string(const std::string &query) -> std::string {
+  std::string result;
+  split(query.data(), query.data() + query.size(), '&',
+        [&](const char *segment_begin, const char *segment_end) {
+          std::string key;
+          std::string val;
+          divide_query_pair(segment_begin, segment_end, key, val);
+
+          if (!key.empty()) {
+            auto decoded_key = decode_query_component(key);
+            auto decoded_value = decode_query_component(val);
 
             if (!result.empty()) {
               result += '&';
             }
-            result += encode_query_component(dec_key);
-            if (!val.empty() || std::find(b, e, '=') != e) {
+            result += encode_query_component(decoded_key);
+            if (!val.empty() ||
+                std::find(segment_begin, segment_end, '=') != segment_end) {
               result += '=';
-              result += encode_query_component(dec_val);
+              result += encode_query_component(decoded_value);
             }
           }
         });
   return result;
 }
 
-inline std::string query_of(const std::string &path) {
+inline auto query_of(const std::string &path) -> std::string {
   auto fragment_pos = path.find('#');
   auto query_pos = path.find('?');
   return query_pos < fragment_pos
@@ -6074,8 +6206,8 @@ inline std::string query_of(const std::string &path) {
              : std::string();
 }
 
-inline std::string encode_request_target(const std::string &uri,
-                                         bool path_encode) {
+inline auto encode_request_target(const std::string &uri, bool path_encode)
+    -> std::string {
 
   auto target = uri.substr(0, uri.find('#'));
 
@@ -6105,8 +6237,8 @@ inline std::string encode_request_target(const std::string &uri,
   return result;
 }
 
-inline bool parse_multipart_boundary(const std::string &content_type,
-                                     std::string &boundary) {
+inline auto parse_multipart_boundary(const std::string &content_type,
+                                     std::string &boundary) -> bool {
   std::map<std::string, std::string> params;
   extract_media_type(content_type, &params);
   auto it = params.find("boundary");
@@ -6118,19 +6250,21 @@ inline bool parse_multipart_boundary(const std::string &content_type,
   return !boundary.empty() && boundary.size() <= 70;
 }
 
-inline void parse_disposition_params(const std::string &s, Params &params) {
+inline void parse_disposition_params(const std::string &disposition,
+                                     Params &params) {
   std::set<std::string> cache;
   split_unquoted(
-      s.data(), s.data() + s.size(), ';', [&](const char *b, const char *e) {
-        std::string kv(b, e);
-        if (cache.find(kv) != cache.end()) {
+      disposition.data(), disposition.data() + disposition.size(), ';',
+      [&](const char *parameter_begin, const char *parameter_end) {
+        std::string const kv(parameter_begin, parameter_end);
+        if (cache.contains(kv)) {
           return;
         }
         cache.insert(kv);
 
         std::string key;
         std::string val;
-        divide_param_pair(b, e, key, val);
+        divide_param_pair(parameter_begin, parameter_end, key, val);
 
         if (!key.empty()) {
           params.emplace(case_ignore::to_lower(trim_double_quotes_copy(key)),
@@ -6140,65 +6274,71 @@ inline void parse_disposition_params(const std::string &s, Params &params) {
 }
 
 #ifdef CPPHTTPLIB_NO_EXCEPTIONS
-inline bool parse_range_header(const std::string &s, Ranges &ranges) {
+inline bool parse_range_header(const std::string &range_header,
+                               Ranges &ranges) {
 #else
-inline bool parse_range_header(const std::string &s, Ranges &ranges) try {
+inline auto parse_range_header(const std::string &range_header, Ranges &ranges)
+    -> bool try {
 #endif
   auto is_valid = [](const std::string &str) {
     return std::all_of(str.cbegin(), str.cend(), is_ascii_digit);
   };
 
-  if (s.size() > 7 && case_ignore::equal(s.substr(0, 6), "bytes=")) {
+  if (range_header.size() > 7 &&
+      case_ignore::equal(range_header.substr(0, 6), "bytes=")) {
     const auto pos = static_cast<size_t>(6);
-    const auto len = static_cast<size_t>(s.size() - 6);
+    const auto len = static_cast<size_t>(range_header.size() - 6);
     auto all_valid_ranges = true;
-    split(&s[pos], &s[pos + len], ',', [&](const char *b, const char *e) {
-      if (!all_valid_ranges) {
-        return;
-      }
+    split(&range_header[pos], &range_header[pos + len], ',',
+          [&](const char *range_begin, const char *range_end) {
+            if (!all_valid_ranges) {
+              return;
+            }
 
-      const auto it = std::find(b, e, '-');
-      if (it == e) {
-        all_valid_ranges = false;
-        return;
-      }
+            const auto *const separator =
+                std::find(range_begin, range_end, '-');
+            if (separator == range_end) {
+              all_valid_ranges = false;
+              return;
+            }
 
-      const auto lhs = std::string(b, it);
-      const auto rhs = std::string(it + 1, e);
-      if (!is_valid(lhs) || !is_valid(rhs)) {
-        all_valid_ranges = false;
-        return;
-      }
+            const auto lhs = std::string(range_begin, separator);
+            const auto rhs = std::string(separator + 1, range_end);
+            if (!is_valid(lhs) || !is_valid(rhs)) {
+              all_valid_ranges = false;
+              return;
+            }
 
-      ssize_t first = -1;
-      if (!lhs.empty()) {
+            ssize_t first = -1;
+            if (!lhs.empty()) {
 
-        auto res =
-            detail::from_chars(lhs.data(), lhs.data() + lhs.size(), first);
-        if (res.ec != std::errc{}) {
-          all_valid_ranges = false;
-          return;
-        }
-      }
+              auto res = detail::from_chars(lhs.data(), lhs.data() + lhs.size(),
+                                            first);
+              if (res.ec != std::errc{}) {
+                all_valid_ranges = false;
+                return;
+              }
+            }
 
-      ssize_t last = -1;
-      if (!rhs.empty()) {
+            ssize_t last = -1;
+            if (!rhs.empty()) {
 
-        ssize_t v;
-        auto res = detail::from_chars(rhs.data(), rhs.data() + rhs.size(), v);
-        if (res.ec == std::errc{}) {
-          last = v;
-        }
-      }
+              ssize_t parsed_last = 0;
+              auto res = detail::from_chars(rhs.data(), rhs.data() + rhs.size(),
+                                            parsed_last);
+              if (res.ec == std::errc{}) {
+                last = parsed_last;
+              }
+            }
 
-      if ((first == -1 && last == -1) ||
-          (first != -1 && last != -1 && first > last)) {
-        all_valid_ranges = false;
-        return;
-      }
+            if ((first == -1 && last == -1) ||
+                (first != -1 && last != -1 && first > last)) {
+              all_valid_ranges = false;
+              return;
+            }
 
-      ranges.emplace_back(first, last);
-    });
+            ranges.emplace_back(first, last);
+          });
     return all_valid_ranges && !ranges.empty();
   }
   return false;
@@ -6210,7 +6350,7 @@ inline bool parse_range_header(const std::string &s, Ranges &ranges) try {
 }
 #endif
 
-inline std::string remove_quoted_strings(const std::string &s) {
+inline auto remove_quoted_strings(const std::string &s) -> std::string {
   std::string out;
   auto in_quotes = false;
   for (size_t i = 0; i < s.size(); i++) {
@@ -6225,57 +6365,60 @@ inline std::string remove_quoted_strings(const std::string &s) {
   return out;
 }
 
-inline bool parse_accept_header(const std::string &s,
-                                std::vector<std::string> &content_types) {
+inline auto parse_accept_header(const std::string &accept_header,
+                                std::vector<std::string> &content_types)
+    -> bool {
 
-  if (s.find('"') != std::string::npos) {
-    return parse_accept_header(remove_quoted_strings(s), content_types);
+  if (accept_header.find('"') != std::string::npos) {
+    return parse_accept_header(remove_quoted_strings(accept_header),
+                               content_types);
   }
 
   content_types.clear();
 
-  if (s.empty()) {
+  if (accept_header.empty()) {
     return true;
   }
 
   struct AcceptEntry {
     std::string media_type;
-    double quality;
-    int order;
+    double quality{};
+    int order{};
   };
 
   std::vector<AcceptEntry> entries;
   int order = 0;
   bool has_invalid_entry = false;
 
-  split(s.data(), s.data() + s.size(), ',', [&](const char *b, const char *e) {
-    std::string entry(b, e);
-    entry = trim_copy(entry);
+  split(accept_header.data(), accept_header.data() + accept_header.size(), ',',
+        [&](const char *entry_begin, const char *entry_end) {
+          std::string entry(entry_begin, entry_end);
+          entry = trim_copy(entry);
 
-    AcceptEntry accept_entry;
-    accept_entry.order = order++;
+          AcceptEntry accept_entry;
+          accept_entry.order = order++;
 
-    if (!parse_quality(entry.data(), entry.data() + entry.size(),
-                       accept_entry.media_type, accept_entry.quality)) {
-      has_invalid_entry = true;
-      return;
-    }
+          if (!parse_quality(entry.data(), entry.data() + entry.size(),
+                             accept_entry.media_type, accept_entry.quality)) {
+            has_invalid_entry = true;
+            return;
+          }
 
-    accept_entry.media_type = extract_media_type(accept_entry.media_type);
+          accept_entry.media_type = extract_media_type(accept_entry.media_type);
 
-    if (accept_entry.media_type.empty()) {
-      has_invalid_entry = true;
-      return;
-    }
+          if (accept_entry.media_type.empty()) {
+            has_invalid_entry = true;
+            return;
+          }
 
-    if (accept_entry.media_type != "*" &&
-        accept_entry.media_type.find('/') == std::string::npos) {
-      has_invalid_entry = true;
-      return;
-    }
+          if (accept_entry.media_type != "*" &&
+              accept_entry.media_type.find('/') == std::string::npos) {
+            has_invalid_entry = true;
+            return;
+          }
 
-    entries.push_back(std::move(accept_entry));
-  });
+          entries.push_back(std::move(accept_entry));
+        });
 
   if (has_invalid_entry) {
     return false;
@@ -6297,26 +6440,26 @@ inline bool parse_accept_header(const std::string &s,
   return true;
 }
 
-inline std::string random_string(size_t length) {
+inline auto random_string(size_t length) -> std::string {
   constexpr const char data[] =
       "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
   std::string result(length, '\0');
-  fill_random_bytes(reinterpret_cast<unsigned char *>(&result[0]), length);
+  fill_random_bytes(reinterpret_cast<unsigned char *>(result.data()), length);
   for (auto &c : result) {
     c = data[static_cast<unsigned char>(c) % (sizeof(data) - 1)];
   }
   return result;
 }
 
-inline std::string make_multipart_data_boundary() {
+inline auto make_multipart_data_boundary() -> std::string {
   return "--cpp-httplib-multipart-data-" + detail::random_string(16);
 }
 
-inline bool is_multipart_boundary_chars_valid(const std::string &boundary) {
+inline auto is_multipart_boundary_chars_valid(const std::string &boundary)
+    -> bool {
   auto valid = true;
-  for (size_t i = 0; i < boundary.size(); i++) {
-    auto c = boundary[i];
+  for (const char c : boundary) {
     if (!is_ascii_alnum(c) && c != '-' && c != '_') {
       valid = false;
       break;
@@ -6325,8 +6468,8 @@ inline bool is_multipart_boundary_chars_valid(const std::string &boundary) {
   return valid;
 }
 
-inline std::string escape_multipart_field(const std::string &s,
-                                          bool quoted = true) {
+inline auto escape_multipart_field(const std::string &s, bool quoted = true)
+    -> std::string {
   std::string result;
   result.reserve(s.size());
   for (auto c : s) {
@@ -6360,9 +6503,9 @@ inline std::string escape_multipart_field(const std::string &s,
 }
 
 template <typename T>
-inline std::string
-serialize_multipart_formdata_item_begin(const T &item,
-                                        const std::string &boundary) {
+inline auto serialize_multipart_formdata_item_begin(const T &item,
+                                                    const std::string &boundary)
+    -> std::string {
   std::string body = "--" + boundary + "\r\n";
   body += "Content-Disposition: form-data; name=\"" +
           escape_multipart_field(item.name) + "\"";
@@ -6380,21 +6523,24 @@ serialize_multipart_formdata_item_begin(const T &item,
   return body;
 }
 
-inline std::string serialize_multipart_formdata_item_end() { return "\r\n"; }
+inline auto serialize_multipart_formdata_item_end() -> std::string {
+  return "\r\n";
+}
 
-inline std::string
-serialize_multipart_formdata_finish(const std::string &boundary) {
+inline auto serialize_multipart_formdata_finish(const std::string &boundary)
+    -> std::string {
   return "--" + boundary + "--\r\n";
 }
 
-inline std::string
-serialize_multipart_formdata_get_content_type(const std::string &boundary) {
+inline auto
+serialize_multipart_formdata_get_content_type(const std::string &boundary)
+    -> std::string {
   return "multipart/form-data; boundary=" + boundary;
 }
 
-inline std::string
-serialize_multipart_formdata(const UploadFormDataItems &items,
-                             const std::string &boundary, bool finish = true) {
+inline auto serialize_multipart_formdata(const UploadFormDataItems &items,
+                                         const std::string &boundary,
+                                         bool finish = true) -> std::string {
   std::string body;
 
   for (const auto &item : items) {
@@ -6409,8 +6555,9 @@ serialize_multipart_formdata(const UploadFormDataItems &items,
   return body;
 }
 
-inline size_t get_multipart_content_length(const UploadFormDataItems &items,
-                                           const std::string &boundary) {
+inline auto get_multipart_content_length(const UploadFormDataItems &items,
+                                         const std::string &boundary)
+    -> size_t {
   size_t total = 0;
   for (const auto &item : items) {
     total += serialize_multipart_formdata_item_begin(item, boundary).size();
@@ -6426,18 +6573,19 @@ struct MultipartSegment {
   size_t size;
 };
 
-inline ContentProvider
-make_multipart_content_provider(const UploadFormDataItems &items,
-                                const std::string &boundary) {
+inline auto make_multipart_content_provider(const UploadFormDataItems &items,
+                                            const std::string &boundary)
+    -> ContentProvider {
 
   std::vector<std::string> owned;
   owned.reserve(items.size() + 1);
-  for (const auto &item : items)
+  for (const auto &item : items) {
     owned.push_back(serialize_multipart_formdata_item_begin(item, boundary));
+  }
   owned.push_back(serialize_multipart_formdata_finish(boundary));
 
   std::vector<MultipartSegment> segs;
-  segs.reserve(items.size() * 3 + 1);
+  segs.reserve((items.size() * 3) + 1);
   static const char crlf[] = "\r\n";
   for (size_t i = 0; i < items.size(); i++) {
     segs.push_back({owned[i].data(), owned[i].size()});
@@ -6476,14 +6624,14 @@ make_multipart_content_provider(const UploadFormDataItems &items,
 
     for (; seg_idx < state->segs.size() && remaining > 0; seg_idx++) {
       const auto &seg = state->segs[seg_idx];
-      size_t available = seg.size - seg_offset;
+      size_t const available = seg.size - seg_offset;
       size_t to_copy = (std::min)(available, remaining);
       const char *src = seg.data + seg_offset;
       seg_offset = 0;
 
       while (to_copy > 0) {
-        size_t space = buf_size - buf_len;
-        size_t chunk = (std::min)(to_copy, space);
+        size_t const space = buf_size - buf_len;
+        size_t const chunk = (std::min)(to_copy, space);
         std::memcpy(buf.data() + buf_len, src, chunk);
         buf_len += chunk;
         src += chunk;
@@ -6507,8 +6655,9 @@ make_multipart_content_provider(const UploadFormDataItems &items,
 }
 
 inline void coalesce_ranges(Ranges &ranges, size_t content_length) {
-  if (ranges.size() <= 1)
+  if (ranges.size() <= 1) {
     return;
+  }
 
   std::sort(ranges.begin(), ranges.end(),
             [](const Range &a, const Range &b) { return a.first < b.first; });
@@ -6530,12 +6679,12 @@ inline void coalesce_ranges(Ranges &ranges, size_t content_length) {
       last_pos = static_cast<ssize_t>(content_length) - 1;
     }
 
-    if (last_pos == -1 || last_pos >= static_cast<ssize_t>(content_length)) {
+    if (last_pos == -1 || std::cmp_greater_equal(last_pos, content_length)) {
       last_pos = static_cast<ssize_t>(content_length) - 1;
     }
 
-    if (!(0 <= first_pos && first_pos <= last_pos &&
-          last_pos < static_cast<ssize_t>(content_length))) {
+    if (first_pos < 0 || first_pos > last_pos ||
+        !std::cmp_less(last_pos, content_length)) {
       continue;
     }
 
@@ -6543,7 +6692,7 @@ inline void coalesce_ranges(Ranges &ranges, size_t content_length) {
       auto &prev = coalesced.back();
 
       if (first_pos <= prev.second + 1 &&
-          !(first_pos == prev.first && last_pos == prev.second)) {
+          (first_pos != prev.first || last_pos != prev.second)) {
 
         prev.second = (std::max)(prev.second, last_pos);
         continue;
@@ -6556,11 +6705,12 @@ inline void coalesce_ranges(Ranges &ranges, size_t content_length) {
   ranges = std::move(coalesced);
 }
 
-inline bool is_partial_content(const Request &req, const Response &res) {
+inline auto is_partial_content(const Request &req, const Response &res)
+    -> bool {
   return !req.ranges.empty() && res.status == StatusCode::PartialContent_206;
 }
 
-inline bool range_error(Request &req, Response &res) {
+inline auto range_error(Request &req, Response &res) -> bool {
   if (is_partial_content(req, res)) {
     if (res.body.empty() && res.owned_provider_.provider &&
         res.content_length_ == 0) {
@@ -6569,8 +6719,8 @@ inline bool range_error(Request &req, Response &res) {
       return false;
     }
 
-    ssize_t content_len = static_cast<ssize_t>(
-        res.content_length_ ? res.content_length_ : res.body.size());
+    auto const content_len = static_cast<ssize_t>(
+        (res.content_length_ != 0U) ? res.content_length_ : res.body.size());
 
     Ranges satisfiable_ranges;
     size_t overwrapping_count = 0;
@@ -6600,13 +6750,12 @@ inline bool range_error(Request &req, Response &res) {
         last_pos = content_len - 1;
       }
 
-      if (!(0 <= first_pos && first_pos <= last_pos &&
-            last_pos <= content_len - 1)) {
+      if (0 > first_pos || first_pos > last_pos || last_pos > content_len - 1) {
         continue;
       }
 
       for (const auto &prev : satisfiable_ranges) {
-        if (!(last_pos < prev.first || first_pos > prev.second)) {
+        if (last_pos >= prev.first && first_pos <= prev.second) {
           overwrapping_count++;
           if (overwrapping_count > 2) {
             return true;
@@ -6629,19 +6778,19 @@ inline bool range_error(Request &req, Response &res) {
   return false;
 }
 
-inline std::pair<size_t, size_t>
-get_range_offset_and_length(Range r, size_t content_length) {
+inline auto get_range_offset_and_length(Range r, size_t content_length)
+    -> std::pair<size_t, size_t> {
   assert(r.first != -1 && r.second != -1);
-  assert(0 <= r.first && r.first < static_cast<ssize_t>(content_length));
-  assert(r.first <= r.second &&
-         r.second < static_cast<ssize_t>(content_length));
+  assert(0 <= r.first && std::cmp_less(r.first, content_length));
+  assert(r.first <= r.second && std::cmp_less(r.second, content_length));
   (void)(content_length);
   return std::make_pair(static_cast<size_t>(r.first),
                         static_cast<size_t>(r.second - r.first) + 1);
 }
 
-inline std::string make_content_range_header_field(
-    const std::pair<size_t, size_t> &offset_and_length, size_t content_length) {
+inline auto make_content_range_header_field(
+    const std::pair<size_t, size_t> &offset_and_length, size_t content_length)
+    -> std::string {
   auto st = offset_and_length.first;
   auto ed = st + offset_and_length.second - 1;
 
@@ -6655,12 +6804,12 @@ inline std::string make_content_range_header_field(
 }
 
 template <typename SToken, typename CToken, typename Content>
-bool process_multipart_ranges_data(const Request &req,
+auto process_multipart_ranges_data(const Request &req,
                                    const std::string &boundary,
                                    const std::string &content_type,
                                    size_t content_length, SToken stoken,
-                                   CToken ctoken, Content content) {
-  for (size_t i = 0; i < req.ranges.size(); i++) {
+                                   CToken ctoken, Content content) -> bool {
+  for (const auto &range : req.ranges) {
     ctoken("--");
     stoken(boundary);
     ctoken("\r\n");
@@ -6670,8 +6819,7 @@ bool process_multipart_ranges_data(const Request &req,
       ctoken("\r\n");
     }
 
-    auto offset_and_length =
-        get_range_offset_and_length(req.ranges[i], content_length);
+    auto offset_and_length = get_range_offset_and_length(range, content_length);
 
     ctoken("Content-Range: ");
     stoken(make_content_range_header_field(offset_and_length, content_length));
@@ -6707,10 +6855,10 @@ inline void make_multipart_ranges_data(const Request &req, Response &res,
       });
 }
 
-inline size_t get_multipart_ranges_data_length(const Request &req,
-                                               const std::string &boundary,
-                                               const std::string &content_type,
-                                               size_t content_length) {
+inline auto get_multipart_ranges_data_length(const Request &req,
+                                             const std::string &boundary,
+                                             const std::string &content_type,
+                                             size_t content_length) -> size_t {
   size_t data_length = 0;
 
   process_multipart_ranges_data(
@@ -6726,11 +6874,12 @@ inline size_t get_multipart_ranges_data_length(const Request &req,
 }
 
 template <typename T>
-inline bool
-write_multipart_ranges_data(Stream &strm, const Request &req, Response &res,
-                            const std::string &boundary,
-                            const std::string &content_type,
-                            size_t content_length, const T &is_shutting_down) {
+inline auto write_multipart_ranges_data(Stream &strm, const Request &req,
+                                        Response &res,
+                                        const std::string &boundary,
+                                        const std::string &content_type,
+                                        size_t content_length,
+                                        const T &is_shutting_down) -> bool {
   return process_multipart_ranges_data(
       req, boundary, content_type, content_length,
       [&](const std::string &token) { strm.write(token); },
@@ -6741,12 +6890,12 @@ write_multipart_ranges_data(Stream &strm, const Request &req, Response &res,
       });
 }
 
-inline bool has_framed_body(const Request &req) {
+inline auto has_framed_body(const Request &req) -> bool {
   return is_chunked_transfer_encoding(req.headers) ||
          req.get_header_value_u64("Content-Length") > 0;
 }
 
-inline bool expect_content(const Request &req) {
+inline auto expect_content(const Request &req) -> bool {
   if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH" ||
       req.method == "DELETE") {
     return true;
@@ -6754,27 +6903,27 @@ inline bool expect_content(const Request &req) {
   return has_framed_body(req);
 }
 
-inline std::string unescape_quoted_pairs(const std::string &s) {
+inline auto unescape_quoted_pairs(const std::string &input) -> std::string {
   std::string out;
-  out.reserve(s.size());
-  for (size_t i = 0; i < s.size(); i++) {
-    if (s[i] == '\\' && i + 1 < s.size()) {
-      out += s[++i];
+  out.reserve(input.size());
+  for (size_t position = 0; position < input.size(); position++) {
+    if (input[position] == '\\' && position + 1 < input.size()) {
+      out += input[++position];
     } else {
-      out += s[i];
+      out += input[position];
     }
   }
   return out;
 }
 
-inline std::string escape_quoted_pairs(const std::string &s) {
+inline auto escape_quoted_pairs(const std::string &input) -> std::string {
   std::string out;
-  out.reserve(s.size());
-  for (auto c : s) {
-    if (c == '\\' || c == '"') {
+  out.reserve(input.size());
+  for (auto character : input) {
+    if (character == '\\' || character == '"') {
       out += '\\';
     }
-    out += c;
+    out += character;
   }
   return out;
 }
@@ -6785,7 +6934,7 @@ public:
       ContentProviderWithoutLength &&content_provider)
       : content_provider_(std::move(content_provider)) {}
 
-  bool operator()(size_t offset, size_t, DataSink &sink) {
+  auto operator()(size_t offset, size_t /*unused*/, DataSink &sink) -> bool {
     return content_provider_(offset, sink);
   }
 
@@ -6795,83 +6944,93 @@ private:
 
 namespace fields {
 
-inline bool is_token_char(char c) {
-  return is_ascii_alnum(c) || c == '!' || c == '#' || c == '$' || c == '%' ||
-         c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' ||
-         c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~';
+inline auto is_token_char(char character) -> bool {
+  return is_ascii_alnum(character) || character == '!' || character == '#' ||
+         character == '$' || character == '%' || character == '&' ||
+         character == '\'' || character == '*' || character == '+' ||
+         character == '-' || character == '.' || character == '^' ||
+         character == '_' || character == '`' || character == '|' ||
+         character == '~';
 }
 
-inline bool is_token(const std::string &s) {
-  if (s.empty()) {
-    return false;
-  }
-  for (auto c : s) {
-    if (!is_token_char(c)) {
-      return false;
-    }
-  }
-  return true;
+inline auto is_token(const std::string &value) -> bool {
+  return !value.empty() && std::ranges::all_of(value, is_token_char);
 }
 
-inline bool is_field_name(const std::string &s) { return is_token(s); }
+inline auto is_field_name(const std::string &name) -> bool {
+  return is_token(name);
+}
 
-inline bool is_vchar(char c) { return c >= 33 && c <= 126; }
+inline auto is_vchar(char character) -> bool {
+  return character >= 33 && character <= 126;
+}
 
-inline bool is_obs_text(char c) { return 128 <= static_cast<unsigned char>(c); }
+inline auto is_obs_text(char character) -> bool {
+  return 128 <= static_cast<unsigned char>(character);
+}
 
-inline bool is_field_vchar(char c) { return is_vchar(c) || is_obs_text(c); }
+inline auto is_field_vchar(char character) -> bool {
+  return is_vchar(character) || is_obs_text(character);
+}
 
-inline bool is_field_content(const std::string &s) {
-  if (s.empty()) {
+inline auto is_field_content(const std::string &value) -> bool {
+  if (value.empty()) {
     return true;
   }
 
-  if (s.size() == 1) {
-    return is_field_vchar(s[0]);
-  } else if (s.size() == 2) {
-    return is_field_vchar(s[0]) && is_field_vchar(s[1]);
-  } else {
-    size_t i = 0;
+  if (value.size() == 1) {
+    return is_field_vchar(value[0]);
+  }
+  if (value.size() == 2) {
+    return is_field_vchar(value[0]) && is_field_vchar(value[1]);
+  }
+  size_t position = 0;
 
-    if (!is_field_vchar(s[i])) {
+  if (!is_field_vchar(value[position])) {
+    return false;
+  }
+  position++;
+
+  while (position < value.size() - 1) {
+    auto character = value[position++];
+    if (character != ' ' && character != '\t' && !is_field_vchar(character)) {
       return false;
     }
-    i++;
-
-    while (i < s.size() - 1) {
-      auto c = s[i++];
-      if (c == ' ' || c == '\t' || is_field_vchar(c)) {
-      } else {
-        return false;
-      }
-    }
-
-    return is_field_vchar(s[i]);
   }
+
+  return is_field_vchar(value.back());
 }
 
-inline bool is_field_value(const std::string &s) { return is_field_content(s); }
+inline auto is_field_value(const std::string &value) -> bool {
+  return is_field_content(value);
+}
 
-inline bool is_field_valid(const std::string &name, const std::string &value) {
+inline auto is_field_valid(const std::string &name, const std::string &value)
+    -> bool {
   return is_field_name(name) && is_field_value(value);
 }
 
-inline bool is_request_target(const std::string &s) {
-  return std::all_of(s.begin(), s.end(), is_field_vchar);
+inline auto is_request_target(const std::string &target) -> bool {
+  return std::all_of(target.begin(), target.end(), is_field_vchar);
 }
 
-inline bool is_reason_phrase(const std::string &s) {
-  return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
-    return c == '\t' || c == ' ' || is_field_vchar(c);
-  });
+inline auto is_reason_phrase(const std::string &phrase) -> bool {
+  return !phrase.empty() &&
+         std::all_of(phrase.begin(), phrase.end(), [](char character) {
+           return character == '\t' || character == ' ' ||
+                  is_field_vchar(character);
+         });
 }
 
-inline bool is_host(const std::string &s) {
-  return std::all_of(s.begin(), s.end(), [](char c) {
-    return is_ascii_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~' ||
-           c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' ||
-           c == ')' || c == '*' || c == '+' || c == ',' || c == ';' ||
-           c == '=' || c == '%' || c == ':' || c == '[' || c == ']';
+inline auto is_host(const std::string &hostname) -> bool {
+  return std::all_of(hostname.begin(), hostname.end(), [](char character) {
+    return is_ascii_alnum(character) || character == '-' || character == '.' ||
+           character == '_' || character == '~' || character == '!' ||
+           character == '$' || character == '&' || character == '\'' ||
+           character == '(' || character == ')' || character == '*' ||
+           character == '+' || character == ',' || character == ';' ||
+           character == '=' || character == '%' || character == ':' ||
+           character == '[' || character == ']';
   });
 }
 
@@ -6897,15 +7056,15 @@ inline void set_request_framing_headers(Request &req) {
   }
 }
 
-inline bool is_ip_address(const std::string &host) {
-  struct in_addr addr4;
-  struct in6_addr addr6;
+inline auto is_ip_address(const std::string &host) -> bool {
+  struct in_addr addr4{};
+  struct in6_addr addr6{};
   return inet_pton(AF_INET, host.c_str(), &addr4) == 1 ||
          inet_pton(AF_INET6, host.c_str(), &addr6) == 1;
 }
 
-inline std::string canonical_ip(const std::string &addr) {
-  struct in6_addr addr6;
+inline auto canonical_ip(const std::string &addr) -> std::string {
+  struct in6_addr addr6{};
   if (addr.find('%') != std::string::npos ||
       inet_pton(AF_INET6, addr.c_str(), &addr6) != 1) {
     return addr;
@@ -6913,14 +7072,17 @@ inline std::string canonical_ip(const std::string &addr) {
 
   char buf[INET6_ADDRSTRLEN];
   if (IN6_IS_ADDR_V4MAPPED(&addr6)) {
-    return inet_ntop(AF_INET, &addr6.s6_addr[12], buf, sizeof(buf)) ? buf
-                                                                    : addr;
+    return (inet_ntop(AF_INET, &addr6.s6_addr[12], buf, sizeof(buf)) != nullptr)
+               ? buf
+               : addr;
   }
-  return inet_ntop(AF_INET6, &addr6, buf, sizeof(buf)) ? buf : addr;
+  return (inet_ntop(AF_INET6, &addr6, buf, sizeof(buf)) != nullptr) ? buf
+                                                                    : addr;
 }
 
-inline bool is_trusted_proxy(const std::string &addr,
-                             const std::vector<std::string> &trusted_proxies) {
+inline auto is_trusted_proxy(const std::string &addr,
+                             const std::vector<std::string> &trusted_proxies)
+    -> bool {
   if (trusted_proxies.empty()) {
     return false;
   }
@@ -6961,27 +7123,27 @@ public:
           (std::chrono::steady_clock::time_point::min)());
   ~SSLSocketStream() override;
 
-  bool is_readable() const override;
-  bool wait_readable() const override;
-  bool wait_writable() const override;
-  bool is_peer_alive() const override;
-  ssize_t read(char *ptr, size_t size) override;
-  ssize_t write(const char *ptr, size_t size) override;
+  auto is_readable() const -> bool override;
+  auto wait_readable() const -> bool override;
+  auto wait_writable() const -> bool override;
+  auto is_peer_alive() const -> bool override;
+  auto read(char *ptr, size_t size) -> ssize_t override;
+  auto write(const char *ptr, size_t size) -> ssize_t override;
   void get_remote_ip_and_port(std::string &ip, int &port) const override;
   void get_local_ip_and_port(std::string &ip, int &port) const override;
-  socket_t socket() const override;
-  time_t duration() const override;
+  auto socket() const -> socket_t override;
+  auto duration() const -> time_t override;
   void set_read_timeout(time_t sec, time_t usec = 0) override;
   void set_max_timeout(time_t msec) override;
   void set_read_interrupt(std::function<bool()> interrupted) override;
 
   void set_readable_hint() { readable_hint_ = true; }
 
-  const tls::TlsError &tls_error() const { return tls_error_; }
+  auto tls_error() const -> const tls::TlsError & { return tls_error_; }
 
 private:
-  bool ensure_readable();
-  bool is_peer_closed() const;
+  auto ensure_readable() -> bool;
+  auto is_peer_closed() const -> bool;
   void set_tls_error(const tls::TlsError &err) const;
 
   socket_t sock_;
@@ -6998,7 +7160,8 @@ private:
   mutable tls::TlsError tls_error_;
 };
 
-inline std::string message_digest(const std::string &s, const EVP_MD *algo) {
+inline auto message_digest(const std::string &s, const EVP_MD *algo)
+    -> std::string {
   auto context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>(
       EVP_MD_CTX_new(), EVP_MD_CTX_free);
 
@@ -7010,7 +7173,7 @@ inline std::string message_digest(const std::string &s, const EVP_MD *algo) {
   EVP_DigestFinal_ex(context.get(), hash, &hash_length);
 
   std::stringstream ss;
-  for (auto i = 0u; i < hash_length; ++i) {
+  for (auto i = 0U; i < hash_length; ++i) {
     ss << std::hex << std::setw(2) << std::setfill('0')
        << static_cast<unsigned int>(hash[i]);
   }
@@ -7018,24 +7181,24 @@ inline std::string message_digest(const std::string &s, const EVP_MD *algo) {
   return ss.str();
 }
 
-inline std::string MD5(const std::string &s) {
+inline auto MD5(const std::string &s) -> std::string {
   return message_digest(s, EVP_md5());
 }
 
-inline std::string SHA_256(const std::string &s) {
+inline auto SHA_256(const std::string &s) -> std::string {
   return message_digest(s, EVP_sha256());
 }
 
-inline std::string SHA_512(const std::string &s) {
+inline auto SHA_512(const std::string &s) -> std::string {
   return message_digest(s, EVP_sha512());
 }
 
 template <typename T>
-inline bool process_server_socket_ssl(
+inline auto process_server_socket_ssl(
     const std::atomic<socket_t> &svr_sock, tls::session_t session,
     socket_t sock, size_t keep_alive_max_count, time_t keep_alive_timeout_sec,
     time_t read_timeout_sec, time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, T callback) {
+    time_t write_timeout_usec, T callback) -> bool {
 
   SSLSocketStream strm(sock, session, read_timeout_sec, read_timeout_usec,
                        write_timeout_sec, write_timeout_usec);
@@ -7047,11 +7210,12 @@ inline bool process_server_socket_ssl(
 }
 
 template <typename T>
-inline bool process_client_socket_ssl(
+inline auto process_client_socket_ssl(
     tls::session_t session, socket_t sock, time_t read_timeout_sec,
     time_t read_timeout_usec, time_t write_timeout_sec,
     time_t write_timeout_usec, time_t max_timeout_msec,
-    std::chrono::time_point<std::chrono::steady_clock> start_time, T callback) {
+    std::chrono::time_point<std::chrono::steady_clock> start_time, T callback)
+    -> bool {
   SSLSocketStream strm(sock, session, read_timeout_sec, read_timeout_usec,
                        write_timeout_sec, write_timeout_usec, max_timeout_msec,
                        start_time);
@@ -7073,11 +7237,11 @@ inline DigestHash digest_hash(const std::string &algorithm) {
   return nullptr;
 }
 
-inline std::string select_digest_qop(const std::string &options) {
+inline auto select_digest_qop(const std::string &options) -> std::string {
   std::string qop;
   split(options.data(), options.data() + options.size(), ',',
         [&](const char *b, const char *e) {
-          std::string option(b, e);
+          std::string const option(b, e);
           if (case_ignore::equal(option, "auth")) {
             qop = "auth";
           } else if (qop.empty() && case_ignore::equal(option, "auth-int")) {
@@ -7087,17 +7251,17 @@ inline std::string select_digest_qop(const std::string &options) {
   return qop;
 }
 
-inline bool parse_www_authenticate(const Response &res,
+inline auto parse_www_authenticate(const Response &res,
                                    std::map<std::string, std::string> &auth,
-                                   bool is_proxy) {
-  auto auth_key = is_proxy ? "Proxy-Authenticate" : "WWW-Authenticate";
+                                   bool is_proxy) -> bool {
+  const auto *auth_key = is_proxy ? "Proxy-Authenticate" : "WWW-Authenticate";
   auto combined = get_combined_header_value(res.headers, auth_key);
   if (combined.empty()) {
     return false;
   }
 
   auto answerable = [](const std::map<std::string, std::string> &c) {
-    if (c.find("realm") == c.end() || c.find("nonce") == c.end()) {
+    if (!c.contains("realm") || !c.contains("nonce")) {
       return false;
     }
     auto algo_it = c.find("algorithm");
@@ -7122,7 +7286,7 @@ inline bool parse_www_authenticate(const Response &res,
   split_unquoted(
       combined.data(), combined.data() + combined.size(), ',',
       [&](const char *b, const char *e) {
-        std::string segment(b, e);
+        std::string const segment(b, e);
         auto eq_pos = segment.find('=');
 
         auto key_part = trim_copy(
@@ -7159,11 +7323,12 @@ inline bool parse_www_authenticate(const Response &res,
   return found;
 }
 
-inline std::pair<std::string, std::string> make_digest_authentication_header(
+inline auto make_digest_authentication_header(
     const Request &req, const std::string &uri,
     const std::map<std::string, std::string> &auth, size_t cnonce_count,
     const std::string &cnonce, const std::string &username,
-    const std::string &password, bool is_proxy = false) {
+    const std::string &password, bool is_proxy = false)
+    -> std::pair<std::string, std::string> {
   std::string nc;
   {
     std::stringstream ss;
@@ -7198,7 +7363,7 @@ inline std::pair<std::string, std::string> make_digest_authentication_header(
     }
   }
 
-  auto opaque = (auth.find("opaque") != auth.end()) ? auth.at("opaque") : "";
+  auto opaque = (auth.contains("opaque")) ? auth.at("opaque") : "";
 
   auto field =
       "Digest username=\"" + detail::escape_quoted_pairs(username) +
@@ -7214,12 +7379,12 @@ inline std::pair<std::string, std::string> make_digest_authentication_header(
            ? ""
            : ", opaque=\"" + detail::escape_quoted_pairs(opaque) + "\"");
 
-  auto key = is_proxy ? "Proxy-Authorization" : "Authorization";
+  const auto *key = is_proxy ? "Proxy-Authorization" : "Authorization";
   return std::make_pair(key, field);
 }
 
-inline bool match_hostname(const std::string &pattern,
-                           const std::string &hostname) {
+inline auto match_hostname(const std::string &pattern,
+                           const std::string &hostname) -> bool {
 
   auto host = hostname;
   if (host.size() > 1 && host.back() == '.') {
@@ -7294,11 +7459,11 @@ inline bool match_hostname(const std::string &pattern,
   return true;
 }
 
-inline bool load_client_ca_config(tls::ctx_t ctx,
+inline auto load_client_ca_config(tls::ctx_t ctx,
                                   const std::string &ca_cert_file_path,
                                   const std::string &ca_cert_dir_path,
                                   bool has_custom_store, SystemCAMode mode,
-                                  uint64_t &backend_error) {
+                                  uint64_t &backend_error) -> bool {
   auto ret = true;
 
   if (!ca_cert_file_path.empty()) {
@@ -7325,11 +7490,11 @@ inline bool load_client_ca_config(tls::ctx_t ctx,
   return ret;
 }
 
-inline std::string ca_certs_to_pem(tls::ctx_t ctx) {
+inline auto ca_certs_to_pem(tls::ctx_t ctx) -> std::string {
   std::string pem;
   std::vector<tls::cert_t> certs;
   tls::get_ca_certs(ctx, certs);
-  for (auto cert : certs) {
+  for (auto *cert : certs) {
     std::vector<unsigned char> der;
     if (tls::get_cert_der(cert, der)) {
       auto b64 = base64_encode(std::string(der.begin(), der.end()));
@@ -7345,8 +7510,9 @@ inline std::string ca_certs_to_pem(tls::ctx_t ctx) {
   return pem;
 }
 
-inline const char *pem_c_str(const char *pem, size_t len, std::string &buf) {
-  if (!pem || len == 0) {
+inline auto pem_c_str(const char *pem, size_t len, std::string &buf) -> const
+    char * {
+  if ((pem == nullptr) || len == 0) {
     return pem;
   }
   buf.assign(pem, len);
@@ -7369,11 +7535,12 @@ struct ClientTlsSessionError {
   uint64_t backend_error = 0;
 };
 
-inline bool setup_client_tls_session(
+inline auto setup_client_tls_session(
     const std::string &host, tls::ctx_t ctx, tls::session_t &session,
     socket_t sock, bool server_certificate_verification, time_t timeout_sec,
     time_t timeout_usec, ClientTlsSessionError *out_error = nullptr,
-    const ClientTlsSessionOptions &options = ClientTlsSessionOptions()) {
+    const ClientTlsSessionOptions &options = ClientTlsSessionOptions())
+    -> bool {
   using namespace tls;
 
   auto fail = [&](Error error, int ssl_error, uint64_t backend_error) {
@@ -7395,7 +7562,7 @@ inline bool setup_client_tls_session(
     return fail(error, static_cast<int>(code), backend_error);
   };
 
-  if (!ctx) {
+  if (ctx == nullptr) {
     session = nullptr;
     return fail(Error::SSLConnection, 0, 0);
   }
@@ -7409,14 +7576,14 @@ inline bool setup_client_tls_session(
 
   {
     std::unique_lock<std::mutex> guard;
-    if (options.ctx_mutex) {
+    if (options.ctx_mutex != nullptr) {
       guard = std::unique_lock<std::mutex>(*options.ctx_mutex);
     }
 
     set_verify_client(ctx, verify_in_handshake);
     session = create_session(ctx, sock);
   }
-  if (!session) {
+  if (session == nullptr) {
     return fail(Error::SSLConnection, 0, get_error());
   }
 
@@ -7452,8 +7619,8 @@ inline bool setup_client_tls_session(
       }
     }
 
-    auto server_cert = get_peer_cert(session);
-    if (!server_cert) {
+    auto *server_cert = get_peer_cert(session);
+    if (server_cert == nullptr) {
       return fail_tls(ErrorCode::CertVerifyFailed, get_error());
     }
     auto cert_guard = detail::scope_exit([&] { free_cert(server_cert); });
@@ -7481,12 +7648,13 @@ inline void default_socket_options(socket_t sock) {
                  1);
 }
 
-inline bool set_socket_opt(socket_t sock, int level, int optname, int optval) {
+inline auto set_socket_opt(socket_t sock, int level, int optname, int optval)
+    -> bool {
   return detail::set_socket_opt_impl(sock, level, optname, &optval,
                                      sizeof(optval));
 }
 
-inline std::string get_bearer_token_auth(const Request &req) {
+inline auto get_bearer_token_auth(const Request &req) -> std::string {
 
   constexpr const char bearer_prefix[] = "Bearer ";
   constexpr auto bearer_prefix_len = detail::str_len(bearer_prefix);
@@ -7502,7 +7670,7 @@ inline std::string get_bearer_token_auth(const Request &req) {
   return "";
 }
 
-inline const char *status_message(int status) {
+inline auto status_message(int status) -> const char * {
   switch (status) {
   case StatusCode::Continue_100:
     return "Continue";
@@ -7636,7 +7804,7 @@ inline const char *status_message(int status) {
   }
 }
 
-inline std::string to_string(const Error error) {
+inline auto to_string(const Error error) -> std::string {
   switch (error) {
   case Error::Success:
     return "Success (no error)";
@@ -7719,25 +7887,25 @@ inline std::string to_string(const Error error) {
   return "Invalid";
 }
 
-inline std::ostream &operator<<(std::ostream &os, const Error &obj) {
+inline auto operator<<(std::ostream &os, const Error &obj) -> std::ostream & {
   os << to_string(obj);
-  os << " (" << static_cast<std::underlying_type<Error>::type>(obj) << ')';
+  os << " (" << static_cast<std::underlying_type_t<Error>>(obj) << ')';
   return os;
 }
 
-inline std::string hosted_at(const std::string &hostname) {
+inline auto hosted_at(const std::string &hostname) -> std::string {
   std::vector<std::string> addrs;
   hosted_at(hostname, addrs);
   if (addrs.empty()) {
-    return std::string();
+    return {};
   }
   return addrs[0];
 }
 
 inline void hosted_at(const std::string &hostname,
                       std::vector<std::string> &addrs) {
-  struct addrinfo hints;
-  struct addrinfo *result;
+  struct addrinfo hints{};
+  struct addrinfo *result = nullptr;
 
   memset(&hints, 0, sizeof(struct addrinfo));
   hints.ai_family = AF_UNSPEC;
@@ -7745,7 +7913,7 @@ inline void hosted_at(const std::string &hostname,
   hints.ai_protocol = 0;
 
   if (detail::getaddrinfo_with_timeout(hostname.c_str(), nullptr, &hints,
-                                       &result, 0)) {
+                                       &result, 0) != 0) {
 #if defined __linux__ && !defined __ANDROID__
     res_init();
 #endif
@@ -7754,7 +7922,7 @@ inline void hosted_at(const std::string &hostname,
   auto se =
       detail::scope_exit([&] { detail::freeaddrinfo_with_timeout(result); });
 
-  for (auto rp = result; rp; rp = rp->ai_next) {
+  for (auto *rp = result; rp != nullptr; rp = rp->ai_next) {
     const auto &addr =
         *reinterpret_cast<struct sockaddr_storage *>(rp->ai_addr);
     std::string ip;
@@ -7766,7 +7934,7 @@ inline void hosted_at(const std::string &hostname,
   }
 }
 
-inline std::string encode_uri_component(const std::string &value) {
+inline auto encode_uri_component(const std::string &value) -> std::string {
   std::ostringstream escaped;
   escaped.fill('0');
   escaped << std::hex;
@@ -7786,7 +7954,7 @@ inline std::string encode_uri_component(const std::string &value) {
   return escaped.str();
 }
 
-inline std::string encode_uri(const std::string &value) {
+inline auto encode_uri(const std::string &value) -> std::string {
   std::ostringstream escaped;
   escaped.fill('0');
   escaped << std::hex;
@@ -7808,7 +7976,7 @@ inline std::string encode_uri(const std::string &value) {
   return escaped.str();
 }
 
-inline std::string decode_uri_component(const std::string &value) {
+inline auto decode_uri_component(const std::string &value) -> std::string {
   std::string result;
 
   for (size_t i = 0; i < value.size(); i++) {
@@ -7828,7 +7996,7 @@ inline std::string decode_uri_component(const std::string &value) {
   return result;
 }
 
-inline std::string decode_uri(const std::string &value) {
+inline auto decode_uri(const std::string &value) -> std::string {
   std::string result;
 
   for (size_t i = 0; i < value.size(); i++) {
@@ -7858,41 +8026,26 @@ inline std::string decode_uri(const std::string &value) {
   return result;
 }
 
-inline std::string encode_path_component(const std::string &component) {
+inline auto encode_path_component(const std::string &component) -> std::string {
   std::string result;
   result.reserve(component.size() * 3);
 
-  for (size_t i = 0; i < component.size(); i++) {
-    auto c = static_cast<unsigned char>(component[i]);
+  for (const char i : component) {
+    auto c = static_cast<unsigned char>(i);
 
     if (detail::is_ascii_alnum(static_cast<char>(c)) || c == '-' || c == '.' ||
-        c == '_' || c == '~') {
-      result += static_cast<char>(c);
-    }
-
-    else if (c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' ||
-             c == ')' || c == '*' || c == '+' || c == ',' || c == ';' ||
-             c == '=') {
-      result += static_cast<char>(c);
-    }
-
-    else if (c == ':') {
-      result += static_cast<char>(c);
-    }
-
-    else if (c == '@') {
+        c == '_' || c == '~' || c == '!' || c == '$' || c == '&' || c == '\'' ||
+        c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' ||
+        c == '=' || c == ':' || c == '@') {
       result += static_cast<char>(c);
     } else {
-      result += '%';
-      char hex[3];
-      snprintf(hex, sizeof(hex), "%02X", c);
-      result.append(hex, 2);
+      detail::append_percent_encoded_byte(result, c);
     }
   }
   return result;
 }
 
-inline std::string decode_path_component(const std::string &component) {
+inline auto decode_path_component(const std::string &component) -> std::string {
   std::string result;
   result.reserve(component.size());
 
@@ -7904,8 +8057,10 @@ inline std::string decode_path_component(const std::string &component) {
 
         char buff[4];
         size_t len = 0;
-        if (detail::from_hex_to_i(component, i + 2, 4, val) &&
-            (len = detail::to_utf8(val, buff)) > 0) {
+        if (detail::from_hex_to_i(component, i + 2, 4, val)) {
+          len = detail::to_utf8(val, buff);
+        }
+        if (len > 0) {
           result.append(buff, len);
           i += 5;
         } else {
@@ -7930,62 +8085,47 @@ inline std::string decode_path_component(const std::string &component) {
   return result;
 }
 
-inline std::string encode_query_component(const std::string &component,
-                                          bool space_as_plus) {
+inline auto encode_query_component(const std::string &component,
+                                   bool space_as_plus) -> std::string {
   std::string result;
   result.reserve(component.size() * 3);
 
-  for (size_t i = 0; i < component.size(); i++) {
-    auto c = static_cast<unsigned char>(component[i]);
+  for (const char i : component) {
+    auto c = static_cast<unsigned char>(i);
 
     if (detail::is_ascii_alnum(static_cast<char>(c)) || c == '-' || c == '.' ||
         c == '_' || c == '~') {
       result += static_cast<char>(c);
+      continue;
     }
 
-    else if (c == ' ') {
+    if (c == ' ') {
       if (space_as_plus) {
         result += '+';
       } else {
         result += "%20";
       }
+      continue;
     }
 
-    else if (c == '+') {
-      if (space_as_plus) {
-        result += "%2B";
-      } else {
-        result += static_cast<char>(c);
-      }
+    if (c == '+' && space_as_plus) {
+      result += "%2B";
+      continue;
     }
 
-    else if (c == '!' || c == '$' || c == '\'' || c == '(' || c == ')' ||
-             c == '*' || c == ',' || c == ';') {
+    if (c == '!' || c == '$' || c == '\'' || c == '(' || c == ')' || c == '*' ||
+        c == '+' || c == ',' || c == ';' || c == ':' || c == '@' || c == '/' ||
+        c == '?') {
       result += static_cast<char>(c);
+      continue;
     }
-
-    else if (c == ':' || c == '@') {
-      result += static_cast<char>(c);
-    }
-
-    else if (c == '/') {
-      result += static_cast<char>(c);
-    }
-
-    else if (c == '?') {
-      result += static_cast<char>(c);
-    } else {
-      result += '%';
-      char hex[3];
-      snprintf(hex, sizeof(hex), "%02X", c);
-      result.append(hex, 2);
-    }
+    detail::append_percent_encoded_byte(result, c);
   }
   return result;
 }
 
-inline std::string decode_query_component(const std::string &component,
-                                          bool plus_as_space) {
+inline auto decode_query_component(const std::string &component,
+                                   bool plus_as_space) -> std::string {
   std::string result;
   result.reserve(component.size());
 
@@ -8007,7 +8147,7 @@ inline std::string decode_query_component(const std::string &component,
   return result;
 }
 
-inline std::string sanitize_filename(const std::string &filename) {
+inline auto sanitize_filename(const std::string &filename) -> std::string {
 
   auto pos = filename.find_last_of("/\\");
   auto result =
@@ -8030,21 +8170,21 @@ inline std::string sanitize_filename(const std::string &filename) {
   return result;
 }
 
-inline std::string append_query_params(const std::string &path,
-                                       const Params &params) {
+inline auto append_query_params(const std::string &path, const Params &params)
+    -> std::string {
 
   auto fragment_pos = path.find('#');
   auto path_with_query = path.substr(0, fragment_pos);
   path_with_query += path_with_query.find('?') == std::string::npos ? '?' : '&';
   path_with_query += detail::params_to_query_str(params);
   if (fragment_pos != std::string::npos) {
-    path_with_query.append(path, fragment_pos, std::string::npos);
+    path_with_query.append(path, fragment_pos);
   }
   return path_with_query;
 }
 
-inline std::pair<std::string, std::string>
-make_range_header(const Ranges &ranges) {
+inline auto make_range_header(const Ranges &ranges)
+    -> std::pair<std::string, std::string> {
   std::string field = "bytes=";
   auto i = 0;
   for (const auto &r : ranges) {
@@ -8063,19 +8203,20 @@ make_range_header(const Ranges &ranges) {
   return std::make_pair("Range", std::move(field));
 }
 
-inline std::pair<std::string, std::string>
-make_basic_authentication_header(const std::string &username,
-                                 const std::string &password, bool is_proxy) {
+inline auto make_basic_authentication_header(const std::string &username,
+                                             const std::string &password,
+                                             bool is_proxy)
+    -> std::pair<std::string, std::string> {
   auto field = "Basic " + detail::base64_encode(username + ":" + password);
-  auto key = is_proxy ? "Proxy-Authorization" : "Authorization";
+  const auto *key = is_proxy ? "Proxy-Authorization" : "Authorization";
   return std::make_pair(key, std::move(field));
 }
 
-inline std::pair<std::string, std::string>
-make_bearer_token_authentication_header(const std::string &token,
-                                        bool is_proxy = false) {
+inline auto make_bearer_token_authentication_header(const std::string &token,
+                                                    bool is_proxy = false)
+    -> std::pair<std::string, std::string> {
   auto field = "Bearer " + token;
-  auto key = is_proxy ? "Proxy-Authorization" : "Authorization";
+  const auto *key = is_proxy ? "Proxy-Authorization" : "Authorization";
   return std::make_pair(key, std::move(field));
 }
 
@@ -8098,21 +8239,22 @@ inline void add_authorization_header(Request &req, const std::string &username,
 
 } // namespace detail
 
-inline size_t Request::get_header_value_u64(const std::string &key, size_t def,
-                                            size_t id) const {
+inline auto Request::get_header_value_u64(const std::string &key, size_t def,
+                                          size_t id) const -> size_t {
   return detail::get_header_value_u64(headers, key, def, id);
 }
 
-inline bool Request::has_header(const std::string &key) const {
+inline auto Request::has_header(const std::string &key) const -> bool {
   return detail::has_header(headers, key);
 }
 
-inline std::string Request::get_header_value(const std::string &key,
-                                             const char *def, size_t id) const {
+inline auto Request::get_header_value(const std::string &key, const char *def,
+                                      size_t id) const -> std::string {
   return detail::get_header_value(headers, key, def, id);
 }
 
-inline size_t Request::get_header_value_count(const std::string &key) const {
+inline auto Request::get_header_value_count(const std::string &key) const
+    -> size_t {
   return detail::get_header_value_count(headers, key);
 }
 
@@ -8121,30 +8263,31 @@ inline void Request::set_header(const std::string &key,
   detail::set_header(headers, key, val);
 }
 
-inline bool Request::has_trailer(const std::string &key) const {
+inline auto Request::has_trailer(const std::string &key) const -> bool {
   return trailers.find(key) != trailers.end();
 }
 
-inline std::string Request::get_trailer_value(const std::string &key,
-                                              size_t id) const {
+inline auto Request::get_trailer_value(const std::string &key, size_t id) const
+    -> std::string {
   return detail::get_multimap_value(trailers, key, id);
 }
 
-inline size_t Request::get_trailer_value_count(const std::string &key) const {
+inline auto Request::get_trailer_value_count(const std::string &key) const
+    -> size_t {
   return trailers.count(key);
 }
 
-inline bool Request::has_param(const std::string &key) const {
+inline auto Request::has_param(const std::string &key) const -> bool {
   return params.find(key) != params.end();
 }
 
-inline std::string Request::get_param_value(const std::string &key,
-                                            size_t id) const {
+inline auto Request::get_param_value(const std::string &key, size_t id) const
+    -> std::string {
   return detail::get_multimap_value(params, key, id);
 }
 
-inline std::vector<std::string>
-Request::get_param_values(const std::string &key) const {
+inline auto Request::get_param_values(const std::string &key) const
+    -> std::vector<std::string> {
   auto rng = params.equal_range(key);
   std::vector<std::string> values;
   values.reserve(static_cast<size_t>(std::distance(rng.first, rng.second)));
@@ -8154,28 +8297,29 @@ Request::get_param_values(const std::string &key) const {
   return values;
 }
 
-inline size_t Request::get_param_value_count(const std::string &key) const {
+inline auto Request::get_param_value_count(const std::string &key) const
+    -> size_t {
   return params.count(key);
 }
 
-inline bool Request::is_multipart_form_data() const {
+inline auto Request::is_multipart_form_data() const -> bool {
   const auto &content_type = get_header_value("Content-Type");
   return detail::case_ignore::equal(detail::extract_media_type(content_type),
                                     "multipart/form-data");
 }
 
-inline std::string MultipartFormData::get_field(const std::string &key,
-                                                size_t id) const {
+inline auto MultipartFormData::get_field(const std::string &key,
+                                         size_t id) const -> std::string {
   auto rng = fields.equal_range(key);
   auto it = detail::bounded_next(rng.first, id, rng.second);
   if (it != rng.second) {
     return it->second.content;
   }
-  return std::string();
+  return {};
 }
 
-inline std::vector<std::string>
-MultipartFormData::get_fields(const std::string &key) const {
+inline auto MultipartFormData::get_fields(const std::string &key) const
+    -> std::vector<std::string> {
   std::vector<std::string> values;
   auto rng = fields.equal_range(key);
   for (auto it = rng.first; it != rng.second; it++) {
@@ -8184,21 +8328,22 @@ MultipartFormData::get_fields(const std::string &key) const {
   return values;
 }
 
-inline bool MultipartFormData::has_field(const std::string &key) const {
+inline auto MultipartFormData::has_field(const std::string &key) const -> bool {
   return fields.find(key) != fields.end();
 }
 
-inline size_t MultipartFormData::get_field_count(const std::string &key) const {
+inline auto MultipartFormData::get_field_count(const std::string &key) const
+    -> size_t {
   return fields.count(key);
 }
 
-inline FormData MultipartFormData::get_file(const std::string &key,
-                                            size_t id) const {
+inline auto MultipartFormData::get_file(const std::string &key, size_t id) const
+    -> FormData {
   return detail::get_multimap_value(files, key, id);
 }
 
-inline std::vector<FormData>
-MultipartFormData::get_files(const std::string &key) const {
+inline auto MultipartFormData::get_files(const std::string &key) const
+    -> std::vector<FormData> {
   std::vector<FormData> values;
   auto rng = files.equal_range(key);
   for (auto it = rng.first; it != rng.second; it++) {
@@ -8207,15 +8352,16 @@ MultipartFormData::get_files(const std::string &key) const {
   return values;
 }
 
-inline bool MultipartFormData::has_file(const std::string &key) const {
+inline auto MultipartFormData::has_file(const std::string &key) const -> bool {
   return files.find(key) != files.end();
 }
 
-inline size_t MultipartFormData::get_file_count(const std::string &key) const {
+inline auto MultipartFormData::get_file_count(const std::string &key) const
+    -> size_t {
   return files.count(key);
 }
 
-inline bool is_valid_multipart_boundary(const std::string &boundary) {
+inline auto is_valid_multipart_boundary(const std::string &boundary) -> bool {
   return detail::is_multipart_boundary_chars_valid(boundary);
 }
 
@@ -8258,7 +8404,7 @@ inline void prefer_assigned_body(Response &res) {
   }
 }
 
-inline bool body_allowed_for_status(int status) {
+inline auto body_allowed_for_status(int status) -> bool {
   return status >= 200 && status != StatusCode::NoContent_204 &&
          status != StatusCode::NotModified_304;
 }
@@ -8308,22 +8454,22 @@ inline void set_framing_headers(const Request &req, Response &res,
 
 } // namespace detail
 
-inline size_t Response::get_header_value_u64(const std::string &key, size_t def,
-                                             size_t id) const {
+inline auto Response::get_header_value_u64(const std::string &key, size_t def,
+                                           size_t id) const -> size_t {
   return detail::get_header_value_u64(headers, key, def, id);
 }
 
-inline bool Response::has_header(const std::string &key) const {
+inline auto Response::has_header(const std::string &key) const -> bool {
   return headers.find(key) != headers.end();
 }
 
-inline std::string Response::get_header_value(const std::string &key,
-                                              const char *def,
-                                              size_t id) const {
+inline auto Response::get_header_value(const std::string &key, const char *def,
+                                       size_t id) const -> std::string {
   return detail::get_header_value(headers, key, def, id);
 }
 
-inline size_t Response::get_header_value_count(const std::string &key) const {
+inline auto Response::get_header_value_count(const std::string &key) const
+    -> size_t {
   return detail::get_header_value_count(headers, key);
 }
 
@@ -8331,16 +8477,17 @@ inline void Response::set_header(const std::string &key,
                                  const std::string &val) {
   detail::set_header(headers, key, val);
 }
-inline bool Response::has_trailer(const std::string &key) const {
+inline auto Response::has_trailer(const std::string &key) const -> bool {
   return trailers.find(key) != trailers.end();
 }
 
-inline std::string Response::get_trailer_value(const std::string &key,
-                                               size_t id) const {
+inline auto Response::get_trailer_value(const std::string &key, size_t id) const
+    -> std::string {
   return detail::get_multimap_value(trailers, key, id);
 }
 
-inline size_t Response::get_trailer_value_count(const std::string &key) const {
+inline auto Response::get_trailer_value_count(const std::string &key) const
+    -> size_t {
   return trailers.count(key);
 }
 
@@ -8355,15 +8502,17 @@ inline void Response::set_redirect(const std::string &url, int stat) {
   }
 }
 
-inline void Response::set_content(const char *s, size_t n,
+inline void Response::set_content(const char *content_data,
+                                  size_t content_length,
                                   std::string content_type) {
-  body.assign(s, n);
+  body.assign(content_data, content_length);
   detail::clear_content_provider(*this);
   detail::set_content_type(*this, std::move(content_type));
 }
 
-inline void Response::set_content(std::string s, std::string content_type) {
-  body = std::move(s);
+inline void Response::set_content(std::string content,
+                                  std::string content_type) {
+  body = std::move(content);
   detail::clear_content_provider(*this);
   detail::set_content_type(*this, std::move(content_type));
 }
@@ -8413,37 +8562,37 @@ inline void Response::set_file_content(std::string path) {
   set_file_content(std::move(path), std::string());
 }
 
-inline size_t Result::get_request_header_value_u64(const std::string &key,
-                                                   size_t def,
-                                                   size_t id) const {
+inline auto Result::get_request_header_value_u64(const std::string &key,
+                                                 size_t def, size_t id) const
+    -> size_t {
   return detail::get_header_value_u64(request_headers_, key, def, id);
 }
 
-inline bool Result::has_request_header(const std::string &key) const {
+inline auto Result::has_request_header(const std::string &key) const -> bool {
   return request_headers_.find(key) != request_headers_.end();
 }
 
-inline std::string Result::get_request_header_value(const std::string &key,
-                                                    const char *def,
-                                                    size_t id) const {
+inline auto Result::get_request_header_value(const std::string &key,
+                                             const char *def, size_t id) const
+    -> std::string {
   return detail::get_header_value(request_headers_, key, def, id);
 }
 
-inline size_t
-Result::get_request_header_value_count(const std::string &key) const {
+inline auto Result::get_request_header_value_count(const std::string &key) const
+    -> size_t {
   return request_headers_.count(key);
 }
 
-inline ssize_t Stream::write(const char *ptr) {
+inline auto Stream::write(const char *ptr) -> ssize_t {
   return write(ptr, strlen(ptr));
 }
 
-inline ssize_t Stream::write(const std::string &s) {
-  return write(s.data(), s.size());
+inline auto Stream::write(const std::string &data) -> ssize_t {
+  return write(data.data(), data.size());
 }
 
-inline ssize_t detail::BodyReader::read(char *buf, size_t len) {
-  if (!stream) {
+inline auto detail::BodyReader::read(char *buf, size_t len) -> ssize_t {
+  if (stream == nullptr) {
     last_error = Error::Connection;
     return -1;
   }
@@ -8489,7 +8638,7 @@ inline ssize_t detail::BodyReader::read(char *buf, size_t len) {
   }
 
   if (!chunked_decoder) {
-    chunked_decoder.reset(new ChunkedDecoder(*stream));
+    chunked_decoder = std::make_unique<ChunkedDecoder>(*stream);
   }
 
   size_t chunk_offset = 0;
@@ -8530,9 +8679,7 @@ inline void calc_actual_timeout(time_t max_timeout_msec, time_t duration_msec,
   auto actual_timeout_msec =
       (std::min)(max_timeout_msec - duration_msec, timeout_msec);
 
-  if (actual_timeout_msec < 0) {
-    actual_timeout_msec = 0;
-  }
+  actual_timeout_msec = std::max<long>(actual_timeout_msec, 0);
 
   actual_timeout_sec = actual_timeout_msec / 1000;
   actual_timeout_usec = (actual_timeout_msec % 1000) * 1000;
@@ -8551,18 +8698,18 @@ inline SocketStream::SocketStream(
 
 inline SocketStream::~SocketStream() = default;
 
-inline bool SocketStream::is_readable() const {
+inline auto SocketStream::is_readable() const -> bool {
   return read_buff_off_ < read_buff_content_size_;
 }
 
-inline bool SocketStream::wait_readable() const {
+inline auto SocketStream::wait_readable() const -> bool {
   if (max_timeout_msec_ <= 0) {
     return select_read_interruptible(sock_, read_timeout_sec_,
                                      read_timeout_usec_, read_interrupted_) > 0;
   }
 
-  time_t read_timeout_sec;
-  time_t read_timeout_usec;
+  time_t read_timeout_sec = 0;
+  time_t read_timeout_usec = 0;
   calc_actual_timeout(max_timeout_msec_, duration(), read_timeout_sec_,
                       read_timeout_usec_, read_timeout_sec, read_timeout_usec);
 
@@ -8570,11 +8717,11 @@ inline bool SocketStream::wait_readable() const {
                                    read_interrupted_) > 0;
 }
 
-inline bool SocketStream::wait_writable() const {
+inline auto SocketStream::wait_writable() const -> bool {
   return select_write(sock_, write_timeout_sec_, write_timeout_usec_) > 0;
 }
 
-inline bool SocketStream::ensure_readable() {
+inline auto SocketStream::ensure_readable() -> bool {
   if (readable_hint_) {
     readable_hint_ = false;
     return true;
@@ -8582,9 +8729,9 @@ inline bool SocketStream::ensure_readable() {
   return wait_readable();
 }
 
-inline const char *SocketStream::buffered_data(size_t &size) const {
+inline auto SocketStream::buffered_data(size_t &size) const -> const char * {
   size = read_buff_content_size_ - read_buff_off_;
-  return size ? read_buff_.data() + read_buff_off_ : nullptr;
+  return (size != 0U) ? read_buff_.data() + read_buff_off_ : nullptr;
 }
 
 inline void SocketStream::release_buffer() {
@@ -8597,11 +8744,11 @@ inline void SocketStream::consume_buffered(size_t size) {
   read_buff_off_ += size;
 }
 
-inline bool SocketStream::is_peer_alive() const {
+inline auto SocketStream::is_peer_alive() const -> bool {
   return detail::is_socket_alive(sock_);
 }
 
-inline ssize_t SocketStream::read(char *ptr, size_t size) {
+inline auto SocketStream::read(char *ptr, size_t size) -> ssize_t {
 
   error_ = Error::Success;
   size = (std::min)(size,
@@ -8613,11 +8760,10 @@ inline ssize_t SocketStream::read(char *ptr, size_t size) {
       memcpy(ptr, read_buff_.data() + read_buff_off_, size);
       read_buff_off_ += size;
       return static_cast<ssize_t>(size);
-    } else {
-      memcpy(ptr, read_buff_.data() + read_buff_off_, remaining_size);
-      read_buff_off_ += remaining_size;
-      return static_cast<ssize_t>(remaining_size);
     }
+    memcpy(ptr, read_buff_.data() + read_buff_off_, remaining_size);
+    read_buff_off_ += remaining_size;
+    return static_cast<ssize_t>(remaining_size);
   }
 
   if (!ensure_readable()) {
@@ -8642,7 +8788,8 @@ inline ssize_t SocketStream::read(char *ptr, size_t size) {
         error_ = Error::Read;
       }
       return n;
-    } else if (n <= static_cast<ssize_t>(size)) {
+    }
+    if (n <= static_cast<ssize_t>(size)) {
       memcpy(ptr, read_buff_.data(), static_cast<size_t>(n));
       return n;
     } else {
@@ -8664,7 +8811,7 @@ inline ssize_t SocketStream::read(char *ptr, size_t size) {
   }
 }
 
-inline ssize_t SocketStream::write(const char *ptr, size_t size) {
+inline auto SocketStream::write(const char *ptr, size_t size) -> ssize_t {
   if (!wait_writable()) {
     return -1;
   }
@@ -8674,17 +8821,17 @@ inline ssize_t SocketStream::write(const char *ptr, size_t size) {
 
 inline void SocketStream::get_remote_ip_and_port(std::string &ip,
                                                  int &port) const {
-  return detail::get_remote_ip_and_port(sock_, ip, port);
+  detail::get_remote_ip_and_port(sock_, ip, port);
 }
 
 inline void SocketStream::get_local_ip_and_port(std::string &ip,
                                                 int &port) const {
-  return detail::get_local_ip_and_port(sock_, ip, port);
+  detail::get_local_ip_and_port(sock_, ip, port);
 }
 
-inline socket_t SocketStream::socket() const { return sock_; }
+inline auto SocketStream::socket() const -> socket_t { return sock_; }
 
-inline time_t SocketStream::duration() const {
+inline auto SocketStream::duration() const -> time_t {
   return static_cast<time_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() - start_time_)
@@ -8706,13 +8853,13 @@ SocketStream::set_read_interrupt(std::function<bool()> interrupted) {
   read_interrupted_ = std::move(interrupted);
 }
 
-inline bool BufferStream::is_readable() const { return true; }
+inline auto BufferStream::is_readable() const -> bool { return true; }
 
-inline bool BufferStream::wait_readable() const { return true; }
+inline auto BufferStream::wait_readable() const -> bool { return true; }
 
-inline bool BufferStream::wait_writable() const { return true; }
+inline auto BufferStream::wait_writable() const -> bool { return true; }
 
-inline ssize_t BufferStream::read(char *ptr, size_t size) {
+inline auto BufferStream::read(char *ptr, size_t size) -> ssize_t {
 #if defined(_MSC_VER) && _MSC_VER < 1910
   auto len_read = buffer._Copy_s(ptr, size, size, position);
 #else
@@ -8722,35 +8869,37 @@ inline ssize_t BufferStream::read(char *ptr, size_t size) {
   return static_cast<ssize_t>(len_read);
 }
 
-inline ssize_t BufferStream::write(const char *ptr, size_t size) {
+inline auto BufferStream::write(const char *ptr, size_t size) -> ssize_t {
   buffer.append(ptr, size);
   return static_cast<ssize_t>(size);
 }
 
-inline void BufferStream::get_remote_ip_and_port(std::string &, int &) const {}
+inline void BufferStream::get_remote_ip_and_port(std::string & /*ip*/,
+                                                 int & /*port*/) const {}
 
-inline void BufferStream::get_local_ip_and_port(std::string &, int &) const {}
+inline void BufferStream::get_local_ip_and_port(std::string & /*ip*/,
+                                                int & /*port*/) const {}
 
-inline socket_t BufferStream::socket() const { return 0; }
+inline auto BufferStream::socket() const -> socket_t { return 0; }
 
-inline time_t BufferStream::duration() const { return 0; }
+inline auto BufferStream::duration() const -> time_t { return 0; }
 
-inline const std::string &BufferStream::get_buffer() const { return buffer; }
+inline auto BufferStream::get_buffer() const -> const std::string & {
+  return buffer;
+}
 
-inline std::string prepare_host_string(const std::string &host) {
+inline auto prepare_host_string(const std::string &host) -> std::string {
 
   if (host.find(':') == std::string::npos ||
       (!host.empty() && host[0] == '[')) {
 
     return host;
-  } else {
-
-    return "[" + host + "]";
   }
+  return "[" + host + "]";
 }
 
-inline std::string make_host_and_port_string(const std::string &host, int port,
-                                             bool is_ssl) {
+inline auto make_host_and_port_string(const std::string &host, int port,
+                                      bool is_ssl) -> std::string {
   auto result = prepare_host_string(host);
 
   if ((!is_ssl && port == 80) || (is_ssl && port == 443)) {
@@ -8762,30 +8911,29 @@ inline std::string make_host_and_port_string(const std::string &host, int port,
   return result;
 }
 
-inline std::string
-make_host_and_port_string_always_port(const std::string &host, int port) {
+inline auto make_host_and_port_string_always_port(const std::string &host,
+                                                  int port) -> std::string {
   return prepare_host_string(host) + ":" + std::to_string(port);
 }
 
-inline std::string
-addr_map_target(const std::map<std::string, std::string> &addr_map,
-                const std::string &host) {
+inline auto addr_map_target(const std::map<std::string, std::string> &addr_map,
+                            const std::string &host) -> std::string {
   std::string connect_host;
   std::string ip;
   apply_addr_map(addr_map, host, connect_host, ip);
   return ip.empty() ? connect_host : ip;
 }
 
-inline std::string
+inline auto
 make_connect_request_target(const std::map<std::string, std::string> &addr_map,
-                            const std::string &host, int port) {
+                            const std::string &host, int port) -> std::string {
   return make_host_and_port_string_always_port(addr_map_target(addr_map, host),
                                                port);
 }
 
-inline std::string make_default_host_header_value(const std::string &host,
-                                                  int port, bool is_ssl,
-                                                  int address_family) {
+inline auto make_default_host_header_value(const std::string &host, int port,
+                                           bool is_ssl, int address_family)
+    -> std::string {
   if (address_family == AF_UNIX) {
     return "localhost";
   }
@@ -8803,21 +8951,22 @@ inline void add_default_user_agent_header(Request &req) {
 #endif
 }
 
-bool parse_no_proxy_entry(const std::string &token, NoProxyEntry &out);
-NormalizedTarget normalize_target(const std::string &host);
-bool ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits);
-bool host_matches_no_proxy(const NormalizedTarget &target,
-                           const std::vector<NoProxyEntry> &entries);
+auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out) -> bool;
+auto normalize_target(const std::string &host) -> NormalizedTarget;
+auto ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits) -> bool;
+auto host_matches_no_proxy(const NormalizedTarget &target,
+                           const std::vector<NoProxyEntry> &entries) -> bool;
 
-inline bool ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits) {
+inline auto ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits)
+    -> bool {
   if (prefix_bits < 0 || prefix_bits > 128) {
     return false;
   }
   if (prefix_bits == 0) {
     return true;
   }
-  int full_bytes = prefix_bits / 8;
-  int rem_bits = prefix_bits % 8;
+  int const full_bytes = prefix_bits / 8;
+  int const rem_bits = prefix_bits % 8;
   if (full_bytes > 0 && std::memcmp(ip.data(), net.data(),
                                     static_cast<size_t>(full_bytes)) != 0) {
     return false;
@@ -8826,11 +8975,12 @@ inline bool ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits) {
     return true;
   }
   auto i = static_cast<size_t>(full_bytes);
-  auto mask = static_cast<uint8_t>(0xFFu << (8 - rem_bits));
+  auto mask = static_cast<uint8_t>(0xFFU << (8 - rem_bits));
   return (ip[i] & mask) == (net[i] & mask);
 }
 
-inline bool parse_no_proxy_entry(const std::string &token, NoProxyEntry &out) {
+inline auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out)
+    -> bool {
   if (token.empty()) {
     return false;
   }
@@ -8850,14 +9000,14 @@ inline bool parse_no_proxy_entry(const std::string &token, NoProxyEntry &out) {
     return false;
   }
 
-  bool bracketed = addr_part.size() >= 2 && addr_part.front() == '[' &&
-                   addr_part.back() == ']';
+  bool const bracketed = addr_part.size() >= 2 && addr_part.front() == '[' &&
+                         addr_part.back() == ']';
   if (bracketed) {
     addr_part = addr_part.substr(1, addr_part.size() - 2);
   }
 
   if (!bracketed) {
-    struct in_addr v4;
+    struct in_addr v4{};
     if (inet_pton(AF_INET, addr_part.c_str(), &v4) == 1) {
       int prefix = 32;
       if (!prefix_part.empty() &&
@@ -8872,7 +9022,7 @@ inline bool parse_no_proxy_entry(const std::string &token, NoProxyEntry &out) {
     }
   }
 
-  struct in6_addr v6;
+  struct in6_addr v6{};
   if (inet_pton(AF_INET6, addr_part.c_str(), &v6) == 1) {
     int prefix = 128;
     if (!prefix_part.empty() &&
@@ -8914,8 +9064,8 @@ inline bool parse_no_proxy_entry(const std::string &token, NoProxyEntry &out) {
   return true;
 }
 
-inline std::vector<NoProxyEntry>
-parse_no_proxy_entries(const std::vector<std::string> &patterns) {
+inline auto parse_no_proxy_entries(const std::vector<std::string> &patterns)
+    -> std::vector<NoProxyEntry> {
   std::vector<NoProxyEntry> entries;
   entries.reserve(patterns.size());
   for (const auto &p : patterns) {
@@ -8931,7 +9081,7 @@ parse_no_proxy_entries(const std::vector<std::string> &patterns) {
   return entries;
 }
 
-inline NormalizedTarget normalize_target(const std::string &host) {
+inline auto normalize_target(const std::string &host) -> NormalizedTarget {
   NormalizedTarget t;
   std::string h = host;
 
@@ -8946,8 +9096,8 @@ inline NormalizedTarget normalize_target(const std::string &host) {
   t.hostname = case_ignore::to_lower(h);
 
   if (!t.hostname.empty()) {
-    struct in_addr v4;
-    struct in6_addr v6;
+    struct in_addr v4{};
+    struct in6_addr v6{};
     if (inet_pton(AF_INET, t.hostname.c_str(), &v4) == 1) {
       t.is_ipv4 = true;
       std::memcpy(t.ip.data(), &v4, sizeof(v4));
@@ -8959,8 +9109,9 @@ inline NormalizedTarget normalize_target(const std::string &host) {
   return t;
 }
 
-inline bool host_matches_no_proxy(const NormalizedTarget &target,
-                                  const std::vector<NoProxyEntry> &entries) {
+inline auto host_matches_no_proxy(const NormalizedTarget &target,
+                                  const std::vector<NoProxyEntry> &entries)
+    -> bool {
   if (target.hostname.empty()) {
     return false;
   }
@@ -9001,8 +9152,9 @@ inline bool host_matches_no_proxy(const NormalizedTarget &target,
 }
 
 template <typename T>
-inline bool check_and_write_headers(Stream &strm, Request &req, T header_writer,
-                                    Error &error) {
+inline auto check_and_write_headers(Stream &strm, Request &req,
+                                    const T &header_writer, Error &error)
+    -> bool {
   for (const auto &h : req.headers) {
     if (!detail::fields::is_field_valid(h.first, h.second)) {
       error = Error::InvalidHeaders;
@@ -9040,18 +9192,18 @@ inline SSLSocketStream::SSLSocketStream(
 
 inline SSLSocketStream::~SSLSocketStream() = default;
 
-inline bool SSLSocketStream::is_readable() const {
+inline auto SSLSocketStream::is_readable() const -> bool {
   return tls::pending(session_) > 0;
 }
 
-inline bool SSLSocketStream::wait_readable() const {
+inline auto SSLSocketStream::wait_readable() const -> bool {
   if (max_timeout_msec_ <= 0) {
     return select_read_interruptible(sock_, read_timeout_sec_,
                                      read_timeout_usec_, read_interrupted_) > 0;
   }
 
-  time_t read_timeout_sec;
-  time_t read_timeout_usec;
+  time_t read_timeout_sec = 0;
+  time_t read_timeout_usec = 0;
   calc_actual_timeout(max_timeout_msec_, duration(), read_timeout_sec_,
                       read_timeout_usec_, read_timeout_sec, read_timeout_usec);
 
@@ -9059,12 +9211,12 @@ inline bool SSLSocketStream::wait_readable() const {
                                    read_interrupted_) > 0;
 }
 
-inline bool SSLSocketStream::wait_writable() const {
+inline auto SSLSocketStream::wait_writable() const -> bool {
   return select_write(sock_, write_timeout_sec_, write_timeout_usec_) > 0 &&
          !is_peer_closed();
 }
 
-inline bool SSLSocketStream::ensure_readable() {
+inline auto SSLSocketStream::ensure_readable() -> bool {
   if (readable_hint_) {
     readable_hint_ = false;
     return true;
@@ -9072,9 +9224,11 @@ inline bool SSLSocketStream::ensure_readable() {
   return wait_readable();
 }
 
-inline bool SSLSocketStream::is_peer_alive() const { return !is_peer_closed(); }
+inline auto SSLSocketStream::is_peer_alive() const -> bool {
+  return !is_peer_closed();
+}
 
-inline bool SSLSocketStream::is_peer_closed() const {
+inline auto SSLSocketStream::is_peer_closed() const -> bool {
   if (tls_error_.code == tls::ErrorCode::Fatal) {
     return true;
   }
@@ -9092,7 +9246,7 @@ inline void SSLSocketStream::set_tls_error(const tls::TlsError &err) const {
   }
 }
 
-inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
+inline auto SSLSocketStream::read(char *ptr, size_t size) -> ssize_t {
 
   error_ = Error::Success;
   if (tls::pending(session_) > 0) {
@@ -9104,42 +9258,44 @@ inline ssize_t SSLSocketStream::read(char *ptr, size_t size) {
       set_tls_error(err);
     }
     return ret;
-  } else if (ensure_readable()) {
-    tls::TlsError err;
-    auto ret = tls::read(session_, ptr, size, err);
-    if (ret < 0) {
-      auto n = 1000;
-      while (--n >= 0 && err.code == tls::ErrorCode::WantRead) {
-        if (tls::pending(session_) > 0) {
-          ret = tls::read(session_, ptr, size, err);
-          if (ret >= 0) {
-            return ret;
-          }
-          break;
-        } else if (wait_readable()) {
-          std::this_thread::sleep_for(std::chrono::microseconds{10});
-          ret = tls::read(session_, ptr, size, err);
-          if (ret >= 0) {
-            return ret;
-          }
-        } else {
-          error_ = wait_readable_error(read_interrupted_);
-          break;
-        }
-      }
-      assert(ret < 0);
-      set_tls_error(err);
-    } else if (ret == 0 || err.code == tls::ErrorCode::PeerClosed) {
-      error_ = Error::ConnectionClosed;
-    }
-    return ret;
-  } else {
+  }
+  if (!ensure_readable()) {
     error_ = wait_readable_error(read_interrupted_);
     return -1;
   }
+
+  tls::TlsError err;
+  auto ret = tls::read(session_, ptr, size, err);
+  if (ret < 0) {
+    auto n = 1000;
+    while (--n >= 0 && err.code == tls::ErrorCode::WantRead) {
+      if (tls::pending(session_) > 0) {
+        ret = tls::read(session_, ptr, size, err);
+        if (ret >= 0) {
+          return ret;
+        }
+        break;
+      }
+      if (wait_readable()) {
+        std::this_thread::sleep_for(std::chrono::microseconds{10});
+        ret = tls::read(session_, ptr, size, err);
+        if (ret >= 0) {
+          return ret;
+        }
+      } else {
+        error_ = wait_readable_error(read_interrupted_);
+        break;
+      }
+    }
+    assert(ret < 0);
+    set_tls_error(err);
+  } else if (ret == 0 || err.code == tls::ErrorCode::PeerClosed) {
+    error_ = Error::ConnectionClosed;
+  }
+  return ret;
 }
 
-inline ssize_t SSLSocketStream::write(const char *ptr, size_t size) {
+inline auto SSLSocketStream::write(const char *ptr, size_t size) -> ssize_t {
   if (wait_writable()) {
     auto handle_size =
         std::min<size_t>(size, (std::numeric_limits<int>::max)());
@@ -9177,9 +9333,9 @@ inline void SSLSocketStream::get_local_ip_and_port(std::string &ip,
   detail::get_local_ip_and_port(sock_, ip, port);
 }
 
-inline socket_t SSLSocketStream::socket() const { return sock_; }
+inline auto SSLSocketStream::socket() const -> socket_t { return sock_; }
 
-inline time_t SSLSocketStream::duration() const {
+inline auto SSLSocketStream::duration() const -> time_t {
   return static_cast<time_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
           std::chrono::steady_clock::now() - start_time_)
@@ -9211,17 +9367,18 @@ inline ClientImpl::ClientImpl(const std::string &host, int port)
     : ClientImpl(host, port, std::string(), std::string()) {}
 
 inline ClientImpl::ClientImpl(const std::string &host, int port,
-                              const std::string &client_cert_path,
-                              const std::string &client_key_path)
+                              std::string client_cert_path,
+                              std::string client_key_path)
     : host_(detail::escape_abstract_namespace_unix_domain(host)), port_(port),
-      client_cert_path_(client_cert_path), client_key_path_(client_key_path) {}
+      client_cert_path_(std::move(client_cert_path)),
+      client_key_path_(std::move(client_key_path)) {}
 
 inline ClientImpl::~ClientImpl() {
 
   size_t retry_count = 10;
   while (retry_count-- > 0) {
     {
-      std::lock_guard<std::mutex> guard(socket_mutex_);
+      std::scoped_lock const guard(socket_mutex_);
       if (socket_requests_in_flight_ == 0) {
         break;
       }
@@ -9229,15 +9386,15 @@ inline ClientImpl::~ClientImpl() {
     std::this_thread::sleep_for(std::chrono::milliseconds{1});
   }
 
-  std::lock_guard<std::mutex> guard(socket_mutex_);
+  std::scoped_lock const guard(socket_mutex_);
   shutdown_socket(socket_);
   close_socket(socket_);
 }
 
-inline bool ClientImpl::is_valid() const { return true; }
+inline auto ClientImpl::is_valid() const -> bool { return true; }
 
-inline bool
-ClientImpl::is_proxy_enabled_for_host(const std::string &host) const {
+inline auto ClientImpl::is_proxy_enabled_for_host(const std::string &host) const
+    -> bool {
   if (proxy_host_.empty() || proxy_port_ == -1) {
     return false;
   }
@@ -9256,7 +9413,7 @@ ClientImpl::is_proxy_enabled_for_host(const std::string &host) const {
   return !detail::host_matches_no_proxy(target, no_proxy_entries_);
 }
 
-inline socket_t ClientImpl::create_client_socket(Error &error) const {
+inline auto ClientImpl::create_client_socket(Error &error) const -> socket_t {
   if (is_proxy_enabled_for_host(host_)) {
     return detail::create_client_socket(
         proxy_host_, std::string(), proxy_port_, address_family_, tcp_nodelay_,
@@ -9277,8 +9434,8 @@ inline socket_t ClientImpl::create_client_socket(Error &error) const {
       write_timeout_usec_, interface_, error, stop_interrupt());
 }
 
-inline bool ClientImpl::create_and_connect_socket(Socket &socket,
-                                                  Error &error) {
+inline auto ClientImpl::create_and_connect_socket(Socket &socket, Error &error)
+    -> bool {
   auto sock = create_client_socket(error);
   if (sock == INVALID_SOCKET) {
     return false;
@@ -9287,24 +9444,26 @@ inline bool ClientImpl::create_and_connect_socket(Socket &socket,
   return true;
 }
 
-inline bool ClientImpl::ensure_socket_connection(Socket &socket, Error &error) {
+inline auto ClientImpl::ensure_socket_connection(Socket &socket, Error &error)
+    -> bool {
   socket_tls_settings_version_ = tls_settings_version_;
   return create_and_connect_socket(socket, error);
 }
 
-inline bool ClientImpl::setup_proxy_connection(
-    Socket &, std::chrono::time_point<std::chrono::steady_clock>, Response &,
-    bool &, Error &) {
+inline auto ClientImpl::setup_proxy_connection(
+    Socket & /*unused*/,
+    std::chrono::time_point<std::chrono::steady_clock> /*unused*/,
+    Response & /*unused*/, bool & /*unused*/, Error & /*unused*/) -> bool {
   return true;
 }
 
-inline void ClientImpl::shutdown_ssl(Socket &, bool) {
+inline void ClientImpl::shutdown_ssl(Socket & /*unused*/, bool /*unused*/) {
 
   assert(socket_requests_in_flight_ == 0 ||
          socket_requests_are_from_thread_ == std::this_thread::get_id());
 }
 
-inline void ClientImpl::shutdown_socket(Socket &socket) const {
+inline void ClientImpl::shutdown_socket(Socket &socket) {
   if (socket.sock == INVALID_SOCKET) {
     return;
   }
@@ -9333,7 +9492,7 @@ inline void ClientImpl::disconnect(bool gracefully) {
   close_socket(socket_);
 }
 
-inline bool ClientImpl::socket_reusable() {
+inline auto ClientImpl::socket_reusable() -> bool {
   if (!socket_.is_open()) {
     return false;
   }
@@ -9350,10 +9509,10 @@ inline bool ClientImpl::socket_reusable() {
   return true;
 }
 
-inline bool ClientImpl::prepare_socket(
+inline auto ClientImpl::prepare_socket(
     std::unique_lock<std::mutex> &guard,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    Response &res, bool &success, Error &error) {
+    Response &res, bool &success, Error &error) -> bool {
   auto stopped = stop_interrupt();
   auto opened = true;
   if (!stopped() && !socket_reusable()) {
@@ -9380,7 +9539,7 @@ inline bool ClientImpl::prepare_socket(
 
 inline bool ClientImpl::read_response_line(Stream &strm, const Request &req,
                                            Response &res,
-                                           bool skip_100_continue) const {
+                                           bool skip_100_continue) {
   std::array<char, 2048> buf{};
 
   detail::stream_line_reader line_reader(strm, buf.data(), buf.size());
@@ -9419,8 +9578,9 @@ inline bool ClientImpl::read_response_line(Stream &strm, const Request &req,
   return true;
 }
 
-inline bool ClientImpl::send(Request &req, Response &res, Error &error) {
-  RequestLock request_lock(*this);
+inline auto ClientImpl::send(Request &req, Response &res, Error &error)
+    -> bool {
+  RequestLock const request_lock(*this);
 
   auto outermost = send_depth_++ == 0;
   auto se = detail::scope_exit([&] { send_depth_--; });
@@ -9449,7 +9609,8 @@ inline bool ClientImpl::send(Request &req, Response &res, Error &error) {
   return ret;
 }
 
-inline bool ClientImpl::send_(Request &req, Response &res, Error &error) {
+inline auto ClientImpl::send_(Request &req, Response &res, Error &error)
+    -> bool {
 #ifdef CPPHTTPLIB_SSL_ENABLED
 
   if (is_valid()) {
@@ -9485,7 +9646,7 @@ inline bool ClientImpl::send_(Request &req, Response &res, Error &error) {
   auto close_connection = !keep_alive_;
 
   auto se = detail::scope_exit([&]() {
-    std::lock_guard<std::mutex> guard(socket_mutex_);
+    std::scoped_lock const guard(socket_mutex_);
     socket_requests_in_flight_ -= 1;
     if (socket_requests_in_flight_ <= 0) {
       assert(socket_requests_in_flight_ == 0);
@@ -9512,17 +9673,17 @@ inline bool ClientImpl::send_(Request &req, Response &res, Error &error) {
   return ret;
 }
 
-inline Result ClientImpl::send(const Request &req) {
+inline auto ClientImpl::send(const Request &req) -> Result {
   auto req2 = req;
   return send_(std::move(req2));
 }
 
-inline Result ClientImpl::send_(Request &&req) {
+inline auto ClientImpl::send_(Request &&req) -> Result {
   auto res = detail::make_unique<Response>();
   auto error = Error::Success;
 #ifdef CPPHTTPLIB_SSL_ENABLED
 
-  RequestLock request_lock(*this);
+  RequestLock const request_lock(*this);
 #endif
   auto ret = send(req, *res, error);
 #ifdef CPPHTTPLIB_SSL_ENABLED
@@ -9557,7 +9718,7 @@ inline void ClientImpl::prepare_default_headers(Request &r, bool for_stream,
 
   if (!r.content_receiver) {
     if (!r.has_header("Accept-Encoding")) {
-      std::string accept_encoding;
+      std::string const accept_encoding;
       r.set_header("Accept-Encoding", accept_encoding);
     }
 
@@ -9571,11 +9732,11 @@ inline void ClientImpl::prepare_default_headers(Request &r, bool for_stream,
 
 namespace detail {
 
-inline ChunkedDecoder::ChunkedDecoder(Stream &s) : strm(s) {}
+inline ChunkedDecoder::ChunkedDecoder(Stream &stream) : strm(stream) {}
 
-inline ssize_t ChunkedDecoder::read_payload(char *buf, size_t len,
-                                            size_t &out_chunk_offset,
-                                            size_t &out_chunk_total) {
+inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
+                                         size_t &out_chunk_offset,
+                                         size_t &out_chunk_total) -> ssize_t {
   if (finished) {
     return 0;
   }
@@ -9624,7 +9785,7 @@ inline ssize_t ChunkedDecoder::read_payload(char *buf, size_t len,
 
     overhead += lr.size() + 2;
     overhead = overhead > 16 ? overhead - 16 : 0;
-    overhead = chunk_len > overhead / 2 ? 0 : overhead - 2 * chunk_len;
+    overhead = chunk_len > overhead / 2 ? 0 : overhead - (2 * chunk_len);
     if (overhead > CPPHTTPLIB_HEADER_MAX_LENGTH) {
       return -1;
     }
@@ -9668,8 +9829,9 @@ inline ssize_t ChunkedDecoder::read_payload(char *buf, size_t len,
   return n;
 }
 
-inline bool ChunkedDecoder::parse_trailers_into(Headers &dest,
-                                                const Headers &src_headers) {
+inline auto ChunkedDecoder::parse_trailers_into(Headers &dest,
+                                                const Headers &src_headers)
+    -> bool {
   stream_line_reader lr(strm, line_buf, sizeof(line_buf));
   if (!lr.getline()) {
     return false;
@@ -9677,7 +9839,7 @@ inline bool ChunkedDecoder::parse_trailers_into(Headers &dest,
   return parse_trailers(lr, dest, src_headers);
 }
 
-inline bool is_redirect(const Response &res) {
+inline auto is_redirect(const Response &res) -> bool {
   switch (res.status) {
   case StatusCode::MovedPermanently_301:
   case StatusCode::Found_302:
@@ -9692,16 +9854,16 @@ inline bool is_redirect(const Response &res) {
 
 } // namespace detail
 
-inline std::string ClientImpl::proxy_target_prefix() const {
+inline auto ClientImpl::proxy_target_prefix() const -> std::string {
   if (is_ssl() || !is_proxy_enabled_for_host(host_)) {
-    return std::string();
+    return {};
   }
   return "http://" + detail::make_host_and_port_string(host_, port_, false);
 }
 
-inline bool ClientImpl::answers_auth_challenge(
+inline auto ClientImpl::answers_auth_challenge(
     const Request &req, const Response &res,
-    std::map<std::string, std::string> &auth) const {
+    std::map<std::string, std::string> &auth) const -> bool {
 #ifdef CPPHTTPLIB_SSL_ENABLED
   if ((res.status != StatusCode::Unauthorized_401 &&
        res.status != StatusCode::ProxyAuthenticationRequired_407) ||
@@ -9710,7 +9872,7 @@ inline bool ClientImpl::answers_auth_challenge(
   }
   auto is_proxy = res.status == StatusCode::ProxyAuthenticationRequired_407;
 
-  if (is_proxy && !(!is_ssl() && is_proxy_enabled_for_host(host_))) {
+  if (is_proxy && (is_ssl() || !is_proxy_enabled_for_host(host_))) {
     return false;
   }
 
@@ -9728,9 +9890,9 @@ inline bool ClientImpl::answers_auth_challenge(
 #endif
 }
 
-inline bool ClientImpl::handle_request(Stream &strm, Request &req,
+inline auto ClientImpl::handle_request(Stream &strm, Request &req,
                                        Response &res, bool close_connection,
-                                       Error &error) {
+                                       Error &error) -> bool {
   if (req.path.empty()) {
     error = Error::Connection;
     return false;
@@ -9738,7 +9900,7 @@ inline bool ClientImpl::handle_request(Stream &strm, Request &req,
 
   auto req_save = req;
 
-  bool ret;
+  bool ret = false;
 
   auto prefix = proxy_target_prefix();
   if (!prefix.empty()) {
@@ -9763,7 +9925,7 @@ inline bool ClientImpl::handle_request(Stream &strm, Request &req,
 
   {
 
-    std::lock_guard<std::mutex> guard(socket_mutex_);
+    std::scoped_lock const guard(socket_mutex_);
 
     if (socket_should_be_closed_when_request_is_done_ || close_connection ||
         strm.is_readable() ||
@@ -9807,7 +9969,8 @@ inline bool ClientImpl::handle_request(Stream &strm, Request &req,
   return ret;
 }
 
-inline bool ClientImpl::redirect(Request &req, Response &res, Error &error) {
+inline auto ClientImpl::redirect(Request &req, Response &res, Error &error)
+    -> bool {
   if (req.redirect_count_ == 0) {
     error = Error::ExceedRedirectCount;
     return false;
@@ -9829,7 +9992,7 @@ inline bool ClientImpl::redirect(Request &req, Response &res, Error &error) {
     return false;
   }
 
-  auto scheme = is_ssl() ? "https" : "http";
+  const auto *scheme = is_ssl() ? "https" : "http";
 
   auto next_scheme = std::move(uc.scheme);
   auto next_host = std::move(uc.host);
@@ -9876,10 +10039,10 @@ inline bool ClientImpl::redirect(Request &req, Response &res, Error &error) {
                                 path, location, error);
 }
 
-inline bool ClientImpl::create_redirect_client(
+inline auto ClientImpl::create_redirect_client(
     const std::string &scheme, const std::string &host, int port, Request &req,
     Response &res, const std::string &path, const std::string &location,
-    Error &error) {
+    Error &error) -> bool {
 
   auto need_ssl = (scheme == "https");
 
@@ -9910,12 +10073,12 @@ inline bool ClientImpl::create_redirect_client(
     redirect_client.set_ca_cert_path(ca_cert_file_path_, ca_cert_dir_path_);
 
     if (is_ssl()) {
-      auto &self = static_cast<SSLClient &>(*this);
+      auto &self = dynamic_cast<SSLClient &>(*this);
 
       if (self.ca_cert_store_set_) {
         std::string pem;
         {
-          std::lock_guard<std::mutex> guard(self.ctx_mutex_);
+          std::scoped_lock const guard(self.ctx_mutex_);
           pem = detail::ca_certs_to_pem(self.ctx_);
         }
         redirect_client.load_ca_cert_store(pem.data(), pem.size());
@@ -9947,12 +10110,12 @@ inline bool ClientImpl::create_redirect_client(
   }
 }
 
-inline bool ClientImpl::send_redirect(ClientImpl &client, Request &req,
+inline auto ClientImpl::send_redirect(ClientImpl &client, Request &req,
                                       Response &res, const std::string &path,
-                                      const std::string &location,
-                                      Error &error) {
+                                      const std::string &location, Error &error)
+    -> bool {
   auto let_stop_reach = [this](ClientImpl *redirect_client) {
-    std::lock_guard<std::mutex> guard(socket_mutex_);
+    std::scoped_lock const guard(socket_mutex_);
     redirect_client_ = redirect_client;
   };
 
@@ -10024,10 +10187,10 @@ inline void ClientImpl::setup_redirect_client(ClientType &client) {
   }
 }
 
-inline bool
+inline auto
 ClientImpl::write_content_with_provider(Stream &strm, const Request &req,
                                         const detail::BodyProgress &progress,
-                                        Error &error) const {
+                                        Error &error) const -> bool {
   auto is_shutting_down = []() { return false; };
 
   if (req.is_chunked_content_provider_) {
@@ -10040,14 +10203,14 @@ ClientImpl::write_content_with_provider(Stream &strm, const Request &req,
     return detail::write_content_chunked(strm, req.content_provider_,
                                          is_shutting_down, *compressor,
                                          progress, error);
-  } else {
-    return detail::write_content_with_progress(
-        strm, req.content_provider_, 0, req.content_length_, is_shutting_down,
-        progress, error);
   }
+  return detail::write_content_with_progress(strm, req.content_provider_, 0,
+                                             req.content_length_,
+                                             is_shutting_down, progress, error);
 }
 
-inline std::string ClientImpl::make_request_target(const Request &req) const {
+inline auto ClientImpl::make_request_target(const Request &req) const
+    -> std::string {
   auto target = detail::encode_request_target(req.path, path_encode_);
   if (detail::query_of(req.path).empty() && !req.params.empty()) {
     target = append_query_params(target, req.params);
@@ -10072,11 +10235,11 @@ inline void ClientImpl::add_credential_headers(Request &req) {
   }
 }
 
-inline bool ClientImpl::write_request(Stream &strm, Request &req,
+inline auto ClientImpl::write_request(Stream &strm, Request &req,
                                       bool close_connection,
                                       const detail::BodyProgress &progress,
                                       Error &error, bool skip_body,
-                                      bool &rejected_locally) {
+                                      bool &rejected_locally) -> bool {
   rejected_locally = false;
 
   if (close_connection) {
@@ -10114,7 +10277,7 @@ inline bool ClientImpl::write_request(Stream &strm, Request &req,
       return false;
     }
 
-    auto &data = bstrm.get_buffer();
+    const auto &data = bstrm.get_buffer();
     if (!detail::write_data(strm, data.data(), data.size())) {
       error = Error::Write;
       return false;
@@ -10128,9 +10291,9 @@ inline bool ClientImpl::write_request(Stream &strm, Request &req,
   return write_request_body(strm, req, progress, error);
 }
 
-inline bool ClientImpl::write_request_body(Stream &strm, Request &req,
+inline auto ClientImpl::write_request_body(Stream &strm, Request &req,
                                            const detail::BodyProgress &progress,
-                                           Error &error) {
+                                           Error &error) -> bool {
   if (req.body.empty()) {
     return write_content_with_provider(strm, req, progress, error);
   }
@@ -10138,10 +10301,11 @@ inline bool ClientImpl::write_request_body(Stream &strm, Request &req,
   if (progress) {
     auto body_size = req.body.size();
     size_t written = 0;
-    auto data = req.body.data();
+    auto *data = req.body.data();
 
     while (written < body_size) {
-      size_t to_write = (std::min)(CPPHTTPLIB_SEND_BUFSIZ, body_size - written);
+      size_t const to_write =
+          (std::min)(CPPHTTPLIB_SEND_BUFSIZ, body_size - written);
       if (!detail::write_data(strm, data + written, to_write)) {
         error = Error::Write;
         return false;
@@ -10166,7 +10330,7 @@ inline bool ClientImpl::write_request_body(Stream &strm, Request &req,
 inline void ClientImpl::output_log(const Request &req,
                                    const Response &res) const {
   if (logger_) {
-    std::lock_guard<std::mutex> guard(logger_mutex_);
+    std::scoped_lock const guard(logger_mutex_);
     logger_(req, res);
   }
 }
@@ -10174,14 +10338,14 @@ inline void ClientImpl::output_log(const Request &req,
 inline void ClientImpl::output_error_log(const Error &err,
                                          const Request *req) const {
   if (error_logger_) {
-    std::lock_guard<std::mutex> guard(logger_mutex_);
+    std::scoped_lock const guard(logger_mutex_);
     error_logger_(err, req);
   }
 }
 
-inline bool ClientImpl::process_request(Stream &strm, Request &req,
+inline auto ClientImpl::process_request(Stream &strm, Request &req,
                                         Response &res, bool close_connection,
-                                        Error &error) {
+                                        Error &error) -> bool {
 
   if (CPPHTTPLIB_EXPECT_100_THRESHOLD > 0 && !req.has_header("Expect")) {
     auto body_size = req.body.empty() ? req.content_length_ : req.body.size();
@@ -10237,8 +10401,10 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
   auto status_line_read = false;
   if (expect_100_continue && write_request_success) {
     if (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
-      time_t sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000;
-      time_t usec = (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) * 1000;
+      time_t const sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND / 1000;
+      time_t const usec =
+          static_cast<time_t>(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND % 1000) *
+          1000;
       strm.set_read_timeout(sec, usec);
       status_line_read = read_response_line(strm, req, res, false);
       strm.set_read_timeout(read_timeout_sec_, read_timeout_usec_);
@@ -10284,7 +10450,7 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
       }
     } else {
 
-      std::lock_guard<std::mutex> guard(socket_mutex_);
+      std::scoped_lock const guard(socket_mutex_);
       socket_should_be_closed_when_request_is_done_ = true;
     }
   }
@@ -10299,7 +10465,7 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
         return false;
       }
       if (detail::has_faulty_transfer_encoding(res)) {
-        std::lock_guard<std::mutex> guard(socket_mutex_);
+        std::scoped_lock const guard(socket_mutex_);
         socket_should_be_closed_when_request_is_done_ = true;
       }
     }
@@ -10358,8 +10524,7 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
           return false;
         }
 
-        auto reserve_len =
-            (std::min)(static_cast<size_t>(len), size_t(1024 * 1024));
+        auto reserve_len = (std::min)(len, static_cast<size_t>(1024 * 1024));
         if (payload_max_length_ > 0) {
           reserve_len = (std::min)(reserve_len, payload_max_length_);
         }
@@ -10373,7 +10538,7 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
                             ? (std::numeric_limits<size_t>::max)()
                             : payload_max_length_;
       if (!detail::read_content(strm, res, max_length, content_status,
-                                std::move(download_progress), std::move(out),
+                                download_progress, std::move(out),
                                 decompress_)) {
         if (error != Error::Canceled) {
 
@@ -10402,28 +10567,27 @@ inline bool ClientImpl::process_request(Stream &strm, Request &req,
   return true;
 }
 
-inline bool ClientImpl::process_socket(
+inline auto ClientImpl::process_socket(
     const Socket &socket,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    std::function<bool(Stream &strm)> callback) {
+    std::function<bool(Stream &strm)> callback) -> bool {
   return detail::process_client_socket(
       socket.sock, read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
-      write_timeout_usec_, max_timeout_msec_, start_time, std::move(callback));
+      write_timeout_usec_, max_timeout_msec_, start_time, callback);
 }
 
-inline bool ClientImpl::is_ssl() const { return false; }
+inline auto ClientImpl::is_ssl() const -> bool { return false; }
 
-inline Result ClientImpl::Get(const std::string &path, const Headers &headers,
-                              ContentReceiver content_receiver,
-                              ProgressHandler progress) {
-  return Get(path, headers, nullptr, std::move(content_receiver),
-             std::move(progress));
+inline auto ClientImpl::Get(const std::string &path, const Headers &headers,
+                            ContentReceiver content_receiver,
+                            ProgressHandler progress) -> Result {
+  return Get(path, headers, nullptr, content_receiver, std::move(progress));
 }
 
-inline Result ClientImpl::Get(const std::string &path, const Headers &headers,
-                              ResponseHandler response_handler,
-                              ContentReceiver content_receiver,
-                              ProgressHandler progress) {
+inline auto ClientImpl::Get(const std::string &path, const Headers &headers,
+                            ResponseHandler response_handler,
+                            const ContentReceiver &content_receiver,
+                            ProgressHandler progress) -> Result {
   Request req;
   req.method = "GET";
   req.path = path;
@@ -10442,10 +10606,10 @@ inline Result ClientImpl::Get(const std::string &path, const Headers &headers,
 }
 
 inline void ClientImpl::stop() {
-  std::lock_guard<std::mutex> guard(socket_mutex_);
+  std::scoped_lock const guard(socket_mutex_);
 
   stop_count_++;
-  if (redirect_client_) {
+  if (redirect_client_ != nullptr) {
     redirect_client_->stop();
   }
 
@@ -10459,16 +10623,16 @@ inline void ClientImpl::stop() {
   disconnect(true);
 }
 
-inline std::string ClientImpl::host() const { return host_; }
+inline auto ClientImpl::host() const -> std::string { return host_; }
 
-inline int ClientImpl::port() const { return port_; }
+inline auto ClientImpl::port() const -> int { return port_; }
 
-inline size_t ClientImpl::is_socket_open() const {
-  std::lock_guard<std::mutex> guard(socket_mutex_);
-  return socket_.is_open();
+inline auto ClientImpl::is_socket_open() const -> size_t {
+  std::scoped_lock const guard(socket_mutex_);
+  return static_cast<size_t>(socket_.is_open());
 }
 
-inline socket_t ClientImpl::socket() const { return socket_.sock; }
+inline auto ClientImpl::socket() const -> socket_t { return socket_.sock; }
 
 inline void ClientImpl::set_connection_timeout(time_t sec, time_t usec) {
   connection_timeout_sec_ = sec;
@@ -10557,7 +10721,7 @@ inline void ClientImpl::set_interface(const std::string &intf) {
 inline void ClientImpl::set_proxy(const std::string &host, int port) {
   proxy_host_ = host;
   proxy_port_ = port;
-  std::lock_guard<std::mutex> guard(socket_mutex_);
+  std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
 
@@ -10573,7 +10737,7 @@ inline void ClientImpl::set_proxy_bearer_token_auth(const std::string &token) {
 
 inline void ClientImpl::set_no_proxy(const std::vector<std::string> &patterns) {
   no_proxy_entries_ = detail::parse_no_proxy_entries(patterns);
-  std::lock_guard<std::mutex> guard(socket_mutex_);
+  std::scoped_lock const guard(socket_mutex_);
   disconnect(true);
 }
 
@@ -10641,7 +10805,7 @@ inline Client::Client(const std::string &scheme_host_port,
     if (!scheme.empty() && scheme != "http") {
 #endif
 #ifndef CPPHTTPLIB_NO_EXCEPTIONS
-      std::string msg = "'" + scheme + "' scheme is not supported.";
+      std::string const msg = "'" + scheme + "' scheme is not supported.";
       throw std::invalid_argument(msg);
 #endif
       cli_ = detail::make_unique<detail::InvalidClientImpl>();
@@ -10668,7 +10832,7 @@ inline Client::Client(const std::string &scheme_host_port,
       cli_ = detail::make_unique<ClientImpl>(host, port, client_cert_path,
                                              client_key_path);
     }
-  } else if (scheme_host_port.compare(0, 2, "//") == 0 ||
+  } else if (scheme_host_port.starts_with("//") ||
              scheme_host_port.find("://") < scheme_host_port.find('/')) {
 
     cli_ = detail::make_unique<detail::InvalidClientImpl>();
@@ -10690,32 +10854,36 @@ inline Client::Client(const std::string &host, int port,
 
 inline Client::~Client() = default;
 
-inline bool Client::is_valid() const {
+inline auto Client::is_valid() const -> bool {
   return cli_ != nullptr && cli_->is_valid();
 }
 
-inline Result Client::Get(const std::string &path, const Headers &headers,
-                          ContentReceiver content_receiver,
-                          ProgressHandler progress) {
+inline auto Client::Get(const std::string &path, const Headers &headers,
+                        ContentReceiver content_receiver,
+                        ProgressHandler progress) -> Result {
   return cli_->Get(path, headers, std::move(content_receiver),
                    std::move(progress));
 }
 
-inline bool Client::send(Request &req, Response &res, Error &error) {
+inline auto Client::send(Request &req, Response &res, Error &error) -> bool {
   return cli_->send(req, res, error);
 }
 
-inline Result Client::send(const Request &req) { return cli_->send(req); }
+inline auto Client::send(const Request &req) -> Result {
+  return cli_->send(req);
+}
 
 inline void Client::stop() { cli_->stop(); }
 
-inline std::string Client::host() const { return cli_->host(); }
+inline auto Client::host() const -> std::string { return cli_->host(); }
 
-inline int Client::port() const { return cli_->port(); }
+inline auto Client::port() const -> int { return cli_->port(); }
 
-inline size_t Client::is_socket_open() const { return cli_->is_socket_open(); }
+inline auto Client::is_socket_open() const -> size_t {
+  return cli_->is_socket_open();
+}
 
-inline socket_t Client::socket() const { return cli_->socket(); }
+inline auto Client::socket() const -> socket_t { return cli_->socket(); }
 
 inline void
 Client::set_hostname_addr_map(std::map<std::string, std::string> addr_map) {
@@ -10817,13 +10985,13 @@ inline void Client::set_error_logger(ErrorLogger error_logger) {
 inline SSLClient::~SSLClient() {
 
   shutdown_ssl_impl(socket_, true);
-  if (ctx_) {
+  if (ctx_ != nullptr) {
     tls::free_context(ctx_);
     ctx_ = nullptr;
   }
 }
 
-inline bool SSLClient::is_valid() const { return ctx_ != nullptr; }
+inline auto SSLClient::is_valid() const -> bool { return ctx_ != nullptr; }
 
 inline void SSLClient::shutdown_ssl(Socket &socket, bool shutdown_gracefully) {
   shutdown_ssl_impl(socket, shutdown_gracefully);
@@ -10835,10 +11003,10 @@ inline void SSLClient::shutdown_ssl_impl(Socket &socket,
     assert(socket.ssl == nullptr);
     return;
   }
-  if (socket.ssl) {
+  if (socket.ssl != nullptr) {
     tls::shutdown(socket.ssl, shutdown_gracefully);
     {
-      std::lock_guard<std::mutex> guard(ctx_mutex_);
+      std::scoped_lock const guard(ctx_mutex_);
       tls::free_session(socket.ssl);
     }
     socket.ssl = nullptr;
@@ -10846,10 +11014,10 @@ inline void SSLClient::shutdown_ssl_impl(Socket &socket,
   assert(socket.ssl == nullptr);
 }
 
-inline bool SSLClient::process_socket(
+inline auto SSLClient::process_socket(
     const Socket &socket,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    std::function<bool(Stream &strm)> callback) {
+    std::function<bool(Stream &strm)> callback) -> bool {
   assert(socket.ssl);
   return detail::process_client_socket_ssl(
       socket.ssl, socket.sock, read_timeout_sec_, read_timeout_usec_,
@@ -10866,9 +11034,10 @@ inline bool SSLClient::process_socket(
       });
 }
 
-inline bool SSLClient::is_ssl() const { return true; }
+inline auto SSLClient::is_ssl() const -> bool { return true; }
 
-inline bool SSLClient::create_and_connect_socket(Socket &socket, Error &error) {
+inline auto SSLClient::create_and_connect_socket(Socket &socket, Error &error)
+    -> bool {
   if (!is_valid()) {
     error = Error::SSLConnection;
     return false;
@@ -10876,10 +11045,10 @@ inline bool SSLClient::create_and_connect_socket(Socket &socket, Error &error) {
   return ClientImpl::create_and_connect_socket(socket, error);
 }
 
-inline bool SSLClient::setup_proxy_connection(
+inline auto SSLClient::setup_proxy_connection(
     Socket &socket,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    Response &res, bool &success, Error &error) {
+    Response &res, bool &success, Error &error) -> bool {
   if (!is_proxy_enabled_for_host(host_)) {
     return true;
   }
@@ -10898,10 +11067,10 @@ inline bool SSLClient::setup_proxy_connection(
   return true;
 }
 
-inline bool SSLClient::connect_with_proxy(
+inline auto SSLClient::connect_with_proxy(
     Socket &socket,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
-    Response &res, bool &success, Error &error) {
+    Response &res, bool &success, Error &error) -> bool {
   success = true;
   auto connect_target =
       detail::make_connect_request_target(tunnel_addr_map_, host_, port_);
@@ -10996,7 +11165,8 @@ inline bool SSLClient::connect_with_proxy(
   return true;
 }
 
-inline bool SSLClient::ensure_socket_connection(Socket &socket, Error &error) {
+inline auto SSLClient::ensure_socket_connection(Socket &socket, Error &error)
+    -> bool {
   if (!ClientImpl::ensure_socket_connection(socket, error)) {
     return false;
   }
@@ -11022,7 +11192,7 @@ inline SSLClient::SSLClient(const std::string &host, int port)
 
 inline void SSLClient::init_ctx() {
   ctx_ = tls::create_client_context();
-  if (ctx_) {
+  if (ctx_ != nullptr) {
     tls::set_min_version(ctx_, tls::Version::TLS1_2);
   }
 }
@@ -11039,7 +11209,7 @@ inline SSLClient::SSLClient(const std::string &host, int port,
                             const std::string &private_key_password)
     : ClientImpl(host, port, client_cert_path, client_key_path) {
   init_ctx();
-  if (!ctx_) {
+  if (ctx_ == nullptr) {
     return;
   }
 
@@ -11057,12 +11227,13 @@ inline SSLClient::SSLClient(const std::string &host, int port,
                             const PemMemory &pem)
     : ClientImpl(host, port) {
   init_ctx();
-  if (!ctx_) {
+  if (ctx_ == nullptr) {
     return;
   }
 
-  if (pem.cert_pem && pem.key_pem) {
-    std::string cert_buf, key_buf;
+  if ((pem.cert_pem != nullptr) && (pem.key_pem != nullptr)) {
+    std::string cert_buf;
+    std::string key_buf;
     if (!tls::set_client_cert_pem(
             ctx_, detail::pem_c_str(pem.cert_pem, pem.cert_pem_len, cert_buf),
             detail::pem_c_str(pem.key_pem, pem.key_pem_len, key_buf),
@@ -11073,11 +11244,11 @@ inline SSLClient::SSLClient(const std::string &host, int port,
 }
 
 inline void SSLClient::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
-  if (ca_cert_store && ctx_) {
+  if ((ca_cert_store != nullptr) && (ctx_ != nullptr)) {
 
     tls::set_ca_store(ctx_, ca_cert_store);
     ca_cert_store_set_ = true;
-  } else if (ca_cert_store) {
+  } else if (ca_cert_store != nullptr) {
     tls::free_ca_store(ca_cert_store);
   }
   custom_ca_loaded_ = true;
@@ -11086,13 +11257,13 @@ inline void SSLClient::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
 
 inline void
 SSLClient::set_server_certificate_verifier(tls::VerifyCallback verifier) {
-  if (!ctx_) {
+  if (ctx_ == nullptr) {
     return;
   }
   server_certificate_verifier_ = verifier;
   {
 
-    std::lock_guard<std::mutex> guard(ctx_mutex_);
+    std::scoped_lock const guard(ctx_mutex_);
     tls::set_verify_callback(ctx_, std::move(verifier));
   }
   tls_settings_changed();
@@ -11106,7 +11277,7 @@ inline void SSLClient::set_session_verifier(
 
 inline void SSLClient::load_ca_cert_store(const char *ca_cert,
                                           std::size_t size) {
-  if (ctx_ && ca_cert && size > 0) {
+  if ((ctx_ != nullptr) && (ca_cert != nullptr) && size > 0) {
 
     if (!ca_cert_pem_.empty() && ca_cert_pem_.back() != '\n') {
       ca_cert_pem_ += '\n';
@@ -11118,11 +11289,11 @@ inline void SSLClient::load_ca_cert_store(const char *ca_cert,
   tls_settings_changed();
 }
 
-inline bool SSLClient::load_certs() {
+inline auto SSLClient::load_certs() -> bool {
   auto ret = true;
 
   std::call_once(initialize_cert_, [&]() {
-    std::lock_guard<std::mutex> guard(ctx_mutex_);
+    std::scoped_lock const guard(ctx_mutex_);
 
     ret = detail::load_client_ca_config(ctx_, ca_cert_file_path_,
                                         ca_cert_dir_path_, custom_ca_loaded_,
@@ -11132,7 +11303,7 @@ inline bool SSLClient::load_certs() {
   return ret;
 }
 
-inline bool SSLClient::initialize_ssl(Socket &socket, Error &error) {
+inline auto SSLClient::initialize_ssl(Socket &socket, Error &error) -> bool {
 
   if (server_certificate_verification_) {
     if (!load_certs()) {
@@ -11201,8 +11372,8 @@ inline void Client::set_ca_cert_path(const std::string &ca_cert_file_path,
 
 inline void Client::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
   if (is_ssl_) {
-    static_cast<SSLClient &>(*cli_).set_ca_cert_store(ca_cert_store);
-  } else if (ca_cert_store) {
+    dynamic_cast<SSLClient &>(*cli_).set_ca_cert_store(ca_cert_store);
+  } else if (ca_cert_store != nullptr) {
     tls::free_ca_store(ca_cert_store);
   }
 }
@@ -11210,14 +11381,14 @@ inline void Client::set_ca_cert_store(tls::ca_store_t ca_cert_store) {
 inline void Client::load_ca_cert_store(const char *ca_cert, std::size_t size) {
   if (is_ssl_) {
 
-    static_cast<SSLClient &>(*cli_).load_ca_cert_store(ca_cert, size);
+    dynamic_cast<SSLClient &>(*cli_).load_ca_cert_store(ca_cert, size);
   }
 }
 
 inline void
 Client::set_server_certificate_verifier(tls::VerifyCallback verifier) {
   if (is_ssl_) {
-    static_cast<SSLClient &>(*cli_).set_server_certificate_verifier(
+    dynamic_cast<SSLClient &>(*cli_).set_server_certificate_verifier(
         std::move(verifier));
   }
 }
@@ -11225,13 +11396,13 @@ Client::set_server_certificate_verifier(tls::VerifyCallback verifier) {
 inline void Client::set_session_verifier(
     std::function<SSLVerifierResponse(tls::session_t)> verifier) {
   if (is_ssl_) {
-    static_cast<SSLClient &>(*cli_).set_session_verifier(std::move(verifier));
+    dynamic_cast<SSLClient &>(*cli_).set_session_verifier(std::move(verifier));
   }
 }
 
-inline tls::ctx_t Client::tls_context() const {
+inline auto Client::tls_context() const -> tls::ctx_t {
   if (is_ssl_) {
-    return static_cast<SSLClient &>(*cli_).tls_context();
+    return dynamic_cast<SSLClient &>(*cli_).tls_context();
   }
   return nullptr;
 }
@@ -11242,24 +11413,24 @@ inline tls::ctx_t Client::tls_context() const {
 
 namespace tls {
 
-inline PeerCert get_peer_cert_from_session(const_session_t session) {
+inline auto get_peer_cert_from_session(const_session_t session) -> PeerCert {
   return PeerCert(get_peer_cert(session));
 }
 
-inline bool is_peer_closed(session_t session, socket_t sock) {
+inline auto is_peer_closed(session_t session, socket_t sock) -> bool {
   TlsError err;
   return is_peer_closed(session, sock, err);
 }
 
 namespace impl {
 
-inline std::mutex &verify_callback_mutex() {
+inline auto verify_callback_mutex() -> std::mutex & {
   static std::mutex mutex;
   return mutex;
 }
 
-inline bool run_verify_callback(const VerifyCallback &callback,
-                                const VerifyContext &ctx) {
+inline auto run_verify_callback(const VerifyCallback &callback,
+                                const VerifyContext &ctx) -> bool {
 #ifdef CPPHTTPLIB_NO_EXCEPTIONS
   return callback(ctx);
 #else
@@ -11271,9 +11442,9 @@ inline bool run_verify_callback(const VerifyCallback &callback,
 #endif
 }
 
-inline bool is_ipv4_address(const std::string &str) {
+inline auto is_ipv4_address(const std::string &str) -> bool {
   int dots = 0;
-  for (char c : str) {
+  for (char const c : str) {
     if (c == '.') {
       dots++;
     } else if (!detail::is_ascii_digit(c)) {
@@ -11283,7 +11454,7 @@ inline bool is_ipv4_address(const std::string &str) {
   return dots == 3;
 }
 
-inline bool parse_ipv4(const std::string &str, unsigned char *out) {
+inline auto parse_ipv4(const std::string &str, unsigned char *out) -> bool {
   const char *p = str.c_str();
   for (int i = 0; i < 4; i++) {
     if (i > 0) {
@@ -11295,7 +11466,7 @@ inline bool parse_ipv4(const std::string &str, unsigned char *out) {
     int val = 0;
     int digits = 0;
     while (detail::is_ascii_digit(*p)) {
-      val = val * 10 + (*p - '0');
+      val = (val * 10) + (*p - '0');
       if (val > 255) {
         return false;
       }
@@ -11314,7 +11485,8 @@ inline bool parse_ipv4(const std::string &str, unsigned char *out) {
   return *p == '\0';
 }
 
-inline size_t parse_ip_address(const std::string &str, unsigned char *out) {
+inline auto parse_ip_address(const std::string &str, unsigned char *out)
+    -> size_t {
   if (is_ipv4_address(str)) {
     return parse_ipv4(str, out) ? 4 : 0;
   }
@@ -11329,46 +11501,46 @@ inline size_t parse_ip_address(const std::string &str, unsigned char *out) {
 #if !defined(_WIN32) && !(defined(__APPLE__) &&                                \
                           defined(CPPHTTPLIB_USE_CERTS_FROM_MACOSX_KEYCHAIN))
 
-inline const char **system_ca_paths() {
-  static const char *paths[] = {"/etc/ssl/certs/ca-certificates.crt",
-                                "/etc/pki/tls/certs/ca-bundle.crt",
-                                "/etc/ssl/ca-bundle.pem",
-                                "/etc/pki/tls/cacert.pem",
-                                "/etc/ssl/cert.pem",
-                                nullptr};
+inline auto system_ca_paths() -> const char *const * {
+  static const char *const paths[] = {"/etc/ssl/certs/ca-certificates.crt",
+                                      "/etc/pki/tls/certs/ca-bundle.crt",
+                                      "/etc/ssl/ca-bundle.pem",
+                                      "/etc/pki/tls/cacert.pem",
+                                      "/etc/ssl/cert.pem",
+                                      nullptr};
   return paths;
 }
 
-inline const char **system_ca_dirs() {
-  static const char *dirs[] = {"/etc/ssl/certs", "/etc/pki/tls/certs",
-                               "/usr/share/ca-certificates", nullptr};
+inline auto system_ca_dirs() -> const char *const * {
+  static const char *const dirs[] = {"/etc/ssl/certs", "/etc/pki/tls/certs",
+                                     "/usr/share/ca-certificates", nullptr};
   return dirs;
 }
 #endif
 
 } // namespace impl
 
-inline bool set_client_ca_file(ctx_t ctx, const char *ca_file,
-                               const char *ca_dir) {
-  if (!ctx) {
+inline auto set_client_ca_file(ctx_t ctx, const char *ca_file,
+                               const char *ca_dir) -> bool {
+  if (ctx == nullptr) {
     return false;
   }
 
   bool success = true;
-  if (ca_file && *ca_file) {
+  if ((ca_file != nullptr) && (*ca_file != 0)) {
     if (!load_ca_file(ctx, ca_file)) {
       success = false;
     }
   }
-  if (ca_dir && *ca_dir) {
+  if ((ca_dir != nullptr) && (*ca_dir != 0)) {
     if (!load_ca_dir(ctx, ca_dir)) {
       success = false;
     }
   }
 
-  if (ca_file && *ca_file) {
-    auto list = SSL_load_client_CA_file(ca_file);
-    if (list) {
+  if ((ca_file != nullptr) && (*ca_file != 0)) {
+    auto *list = SSL_load_client_CA_file(ca_file);
+    if (list != nullptr) {
       SSL_CTX_set_client_CA_list(static_cast<SSL_CTX *>(ctx), list);
     }
   }
@@ -11376,13 +11548,14 @@ inline bool set_client_ca_file(ctx_t ctx, const char *ca_file,
   return success;
 }
 
-inline bool set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                                const char *password) {
+inline auto set_server_cert_pem(ctx_t ctx, const char *cert, const char *key,
+                                const char *password) -> bool {
   return set_client_cert_pem(ctx, cert, key, password);
 }
 
-inline bool set_server_cert_file(ctx_t ctx, const char *cert_path,
-                                 const char *key_path, const char *password) {
+inline auto set_server_cert_file(ctx_t ctx, const char *cert_path,
+                                 const char *key_path, const char *password)
+    -> bool {
   return set_client_cert_file(ctx, cert_path, key_path, password);
 }
 
@@ -11394,9 +11567,9 @@ inline PeerCert::PeerCert(PeerCert &&other) noexcept : cert_(other.cert_) {
   other.cert_ = nullptr;
 }
 
-inline PeerCert &PeerCert::operator=(PeerCert &&other) noexcept {
+inline auto PeerCert::operator=(PeerCert &&other) noexcept -> PeerCert & {
   if (this != &other) {
-    if (cert_) {
+    if (cert_ != nullptr) {
       free_cert(cert_);
     }
     cert_ = other.cert_;
@@ -11406,86 +11579,89 @@ inline PeerCert &PeerCert::operator=(PeerCert &&other) noexcept {
 }
 
 inline PeerCert::~PeerCert() {
-  if (cert_) {
+  if (cert_ != nullptr) {
     free_cert(cert_);
   }
 }
 
 inline PeerCert::operator bool() const { return cert_ != nullptr; }
 
-inline std::string PeerCert::subject_cn() const {
-  return cert_ ? get_cert_subject_cn(cert_) : std::string();
+inline auto PeerCert::subject_cn() const -> std::string {
+  return (cert_ != nullptr) ? get_cert_subject_cn(cert_) : std::string();
 }
 
-inline std::string PeerCert::issuer_name() const {
-  return cert_ ? get_cert_issuer_name(cert_) : std::string();
+inline auto PeerCert::issuer_name() const -> std::string {
+  return (cert_ != nullptr) ? get_cert_issuer_name(cert_) : std::string();
 }
 
-inline bool PeerCert::check_hostname(const char *hostname) const {
-  return cert_ ? verify_hostname(cert_, hostname) : false;
+inline auto PeerCert::check_hostname(const char *hostname) const -> bool {
+  return (cert_ != nullptr) ? verify_hostname(cert_, hostname) : false;
 }
 
-inline std::vector<SanEntry> PeerCert::sans() const {
+inline auto PeerCert::sans() const -> std::vector<SanEntry> {
   std::vector<SanEntry> result;
-  if (cert_) {
+  if (cert_ != nullptr) {
     get_cert_sans(cert_, result);
   }
   return result;
 }
 
-inline bool PeerCert::validity(time_t &not_before, time_t &not_after) const {
-  return cert_ ? get_cert_validity(cert_, not_before, not_after) : false;
+inline auto PeerCert::validity(time_t &not_before, time_t &not_after) const
+    -> bool {
+  return (cert_ != nullptr) ? get_cert_validity(cert_, not_before, not_after)
+                            : false;
 }
 
-inline std::string PeerCert::serial() const {
-  return cert_ ? get_cert_serial(cert_) : std::string();
+inline auto PeerCert::serial() const -> std::string {
+  return (cert_ != nullptr) ? get_cert_serial(cert_) : std::string();
 }
 
-inline std::string VerifyContext::subject_cn() const {
-  return cert ? get_cert_subject_cn(cert) : std::string();
+inline auto VerifyContext::subject_cn() const -> std::string {
+  return (cert != nullptr) ? get_cert_subject_cn(cert) : std::string();
 }
 
-inline std::string VerifyContext::issuer_name() const {
-  return cert ? get_cert_issuer_name(cert) : std::string();
+inline auto VerifyContext::issuer_name() const -> std::string {
+  return (cert != nullptr) ? get_cert_issuer_name(cert) : std::string();
 }
 
-inline bool VerifyContext::check_hostname(const char *hostname) const {
-  return cert ? verify_hostname(cert, hostname) : false;
+inline auto VerifyContext::check_hostname(const char *hostname) const -> bool {
+  return (cert != nullptr) ? verify_hostname(cert, hostname) : false;
 }
 
-inline std::vector<SanEntry> VerifyContext::sans() const {
+inline auto VerifyContext::sans() const -> std::vector<SanEntry> {
   std::vector<SanEntry> result;
-  if (cert) {
+  if (cert != nullptr) {
     get_cert_sans(cert, result);
   }
   return result;
 }
 
-inline bool VerifyContext::validity(time_t &not_before,
-                                    time_t &not_after) const {
-  return cert ? get_cert_validity(cert, not_before, not_after) : false;
+inline auto VerifyContext::validity(time_t &not_before, time_t &not_after) const
+    -> bool {
+  return (cert != nullptr) ? get_cert_validity(cert, not_before, not_after)
+                           : false;
 }
 
-inline std::string VerifyContext::serial() const {
-  return cert ? get_cert_serial(cert) : std::string();
+inline auto VerifyContext::serial() const -> std::string {
+  return (cert != nullptr) ? get_cert_serial(cert) : std::string();
 }
 
-inline std::string TlsError::verify_error_to_string(long error_code) {
+inline auto TlsError::verify_error_to_string(long error_code) -> std::string {
   return verify_error_string(error_code);
 }
 
 } // namespace tls
 
-inline tls::PeerCert Request::peer_cert() const {
+inline auto Request::peer_cert() const -> tls::PeerCert {
   return tls::get_peer_cert_from_session(ssl);
 }
 
-inline std::string Request::sni() const {
-  if (!ssl) {
-    return std::string();
+inline auto Request::sni() const -> std::string {
+  if (ssl == nullptr) {
+    return {};
   }
   const char *s = tls::get_sni(ssl);
-  return s ? std::string(s) : std::string();
+  return (s != nullptr) ? std::string(s) : std::string();
 }
 
 #endif
@@ -11494,7 +11670,7 @@ namespace tls {
 
 namespace impl {
 
-inline ErrorCode map_ssl_error(int ssl_error, int &out_errno) {
+inline auto map_ssl_error(int ssl_error, int &out_errno) -> ErrorCode {
   switch (ssl_error) {
   case SSL_ERROR_NONE:
     return ErrorCode::Success;
@@ -11533,19 +11709,19 @@ inline void fill_connect_error(SSL *ssl, int ret, TlsError &err) {
   err.backend_code = static_cast<uint64_t>(verify_result);
 }
 
-inline STACK_OF(X509_NAME) *
-    create_client_ca_list_from_pem(const char *ca_pem) {
-  if (!ca_pem) {
+inline auto create_client_ca_list_from_pem(const char *ca_pem)
+    -> STACK_OF(X509_NAME) * {
+  if (ca_pem == nullptr) {
     return nullptr;
   }
 
-  auto ca_list = sk_X509_NAME_new_null();
-  if (!ca_list) {
+  auto *ca_list = sk_X509_NAME_new_null();
+  if (ca_list == nullptr) {
     return nullptr;
   }
 
   BIO *bio = BIO_new_mem_buf(ca_pem, -1);
-  if (!bio) {
+  if (bio == nullptr) {
     sk_X509_NAME_pop_free(ca_list, X509_NAME_free);
     return nullptr;
   }
@@ -11554,7 +11730,7 @@ inline STACK_OF(X509_NAME) *
   while ((cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) !=
          nullptr) {
     const X509_NAME *name = X509_get_subject_name(cert);
-    if (name) {
+    if (name != nullptr) {
       sk_X509_NAME_push(ca_list, X509_NAME_dup(const_cast<X509_NAME *>(name)));
     }
     X509_free(cert);
@@ -11564,40 +11740,42 @@ inline STACK_OF(X509_NAME) *
   return ca_list;
 }
 
-inline std::string x509_name_to_string(const X509_NAME *name) {
-  auto str = X509_NAME_oneline(name, nullptr, 0);
-  if (!str) {
-    return std::string();
+inline auto x509_name_to_string(const X509_NAME *name) -> std::string {
+  auto *str = X509_NAME_oneline(name, nullptr, 0);
+  if (str == nullptr) {
+    return {};
   }
   auto se = detail::scope_exit([&] { OPENSSL_free(str); });
-  return std::string(str);
+  return {str};
 }
 
-inline void free_verify_callback(void *, void *ptr, CRYPTO_EX_DATA *, int, long,
-                                 void *) {
+inline void free_verify_callback(void * /*unused*/, void *ptr,
+                                 CRYPTO_EX_DATA * /*unused*/, int /*unused*/,
+                                 long /*unused*/, void * /*unused*/) {
   delete static_cast<std::shared_ptr<VerifyCallback> *>(ptr);
 }
 
-inline int verify_callback_index() {
+inline auto verify_callback_index() -> int {
   static const auto index = SSL_CTX_get_ex_new_index(
       0, nullptr, nullptr, nullptr, free_verify_callback);
   return index;
 }
 
-inline int openssl_verify_callback(int preverify_ok, X509_STORE_CTX *ctx) {
+inline auto openssl_verify_callback(int preverify_ok, X509_STORE_CTX *ctx)
+    -> int {
 
-  auto ssl = static_cast<SSL *>(
+  auto *ssl = static_cast<SSL *>(
       X509_STORE_CTX_get_ex_data(ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
-  if (!ssl) {
+  if (ssl == nullptr) {
     return preverify_ok;
   }
 
   std::shared_ptr<VerifyCallback> callback;
   {
-    std::lock_guard<std::mutex> guard(verify_callback_mutex());
-    auto stored = static_cast<std::shared_ptr<VerifyCallback> *>(
+    std::scoped_lock const guard(verify_callback_mutex());
+    auto *stored = static_cast<std::shared_ptr<VerifyCallback> *>(
         SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), verify_callback_index()));
-    if (stored) {
+    if (stored != nullptr) {
       callback = *stored;
     }
   }
@@ -11605,11 +11783,11 @@ inline int openssl_verify_callback(int preverify_ok, X509_STORE_CTX *ctx) {
     return preverify_ok;
   }
 
-  auto cert = X509_STORE_CTX_get_current_cert(ctx);
-  int depth = X509_STORE_CTX_get_error_depth(ctx);
-  int error = X509_STORE_CTX_get_error(ctx);
+  auto *cert = X509_STORE_CTX_get_current_cert(ctx);
+  int const depth = X509_STORE_CTX_get_error_depth(ctx);
+  int const error = X509_STORE_CTX_get_error(ctx);
 
-  VerifyContext verify_ctx;
+  VerifyContext verify_ctx{};
   verify_ctx.session = static_cast<session_t>(ssl);
   verify_ctx.cert = static_cast<cert_t>(cert);
   verify_ctx.depth = depth;
@@ -11620,9 +11798,9 @@ inline int openssl_verify_callback(int preverify_ok, X509_STORE_CTX *ctx) {
 
   auto accepted = run_verify_callback(*callback, verify_ctx);
 
-  if (!SSL_is_server(ssl) &&
-      (SSL_get_verify_mode(ssl) & SSL_VERIFY_FAIL_IF_NO_PEER_CERT)) {
-    accepted = accepted && preverify_ok;
+  if ((SSL_is_server(ssl) == 0) &&
+      ((SSL_get_verify_mode(ssl) & SSL_VERIFY_FAIL_IF_NO_PEER_CERT) != 0)) {
+    accepted = accepted && (preverify_ok != 0);
   }
   return accepted ? 1 : 0;
 }
@@ -11641,7 +11819,7 @@ inline void apply_verify_mode(SSL_CTX *ssl_ctx, bool require) {
 #define CPPHTTPLIB_HAS_X509_STORE_GET1_OBJECTS
 #endif
 
-inline STACK_OF(X509_OBJECT) * get_store_objects(X509_STORE *store) {
+inline auto get_store_objects(X509_STORE *store) -> STACK_OF(X509_OBJECT) * {
 #ifdef CPPHTTPLIB_HAS_X509_STORE_GET1_OBJECTS
   return X509_STORE_get1_objects(store);
 #else
@@ -11659,9 +11837,9 @@ inline void release_store_objects(STACK_OF(X509_OBJECT) * objs) {
 
 } // namespace impl
 
-inline ctx_t create_client_context() {
+inline auto create_client_context() -> ctx_t {
   SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
-  if (ctx) {
+  if (ctx != nullptr) {
 
     SSL_CTX_clear_mode(ctx, SSL_MODE_AUTO_RETRY);
 
@@ -11671,30 +11849,34 @@ inline ctx_t create_client_context() {
 }
 
 inline void free_context(ctx_t ctx) {
-  if (ctx) {
+  if (ctx != nullptr) {
     SSL_CTX_free(static_cast<SSL_CTX *>(ctx));
   }
 }
 
-inline bool set_min_version(ctx_t ctx, Version version) {
-  if (!ctx)
+inline auto set_min_version(ctx_t ctx, Version version) -> bool {
+  if (ctx == nullptr) {
     return false;
+  }
   return SSL_CTX_set_min_proto_version(static_cast<SSL_CTX *>(ctx),
                                        static_cast<uint16_t>(version)) == 1;
 }
 
-inline bool load_ca_pem(ctx_t ctx, const char *pem, size_t len) {
-  if (!ctx || !pem || len == 0)
+inline auto load_ca_pem(ctx_t ctx, const char *pem, size_t len) -> bool {
+  if ((ctx == nullptr) || (pem == nullptr) || len == 0) {
     return false;
+  }
 
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
-  auto store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (!store)
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
+  if (store == nullptr) {
     return false;
+  }
 
-  auto bio = BIO_new_mem_buf(pem, static_cast<int>(len));
-  if (!bio)
+  auto *bio = BIO_new_mem_buf(pem, static_cast<int>(len));
+  if (bio == nullptr) {
     return false;
+  }
 
   bool ok = true;
   X509 *cert = nullptr;
@@ -11708,8 +11890,9 @@ inline bool load_ca_pem(ctx_t ctx, const char *pem, size_t len) {
       }
     }
     X509_free(cert);
-    if (!ok)
+    if (!ok) {
       break;
+    }
   }
   BIO_free(bio);
 
@@ -11717,59 +11900,68 @@ inline bool load_ca_pem(ctx_t ctx, const char *pem, size_t len) {
   return ok;
 }
 
-inline bool load_ca_file(ctx_t ctx, const char *file_path) {
-  if (!ctx || !file_path)
+inline auto load_ca_file(ctx_t ctx, const char *file_path) -> bool {
+  if ((ctx == nullptr) || (file_path == nullptr)) {
     return false;
+  }
   return SSL_CTX_load_verify_locations(static_cast<SSL_CTX *>(ctx), file_path,
                                        nullptr) == 1;
 }
 
-inline bool load_ca_dir(ctx_t ctx, const char *dir_path) {
-  if (!ctx || !dir_path)
+inline auto load_ca_dir(ctx_t ctx, const char *dir_path) -> bool {
+  if ((ctx == nullptr) || (dir_path == nullptr)) {
     return false;
+  }
   return SSL_CTX_load_verify_locations(static_cast<SSL_CTX *>(ctx), nullptr,
                                        dir_path) == 1;
 }
 
-inline bool load_system_certs(ctx_t ctx) {
-  if (!ctx)
+inline auto load_system_certs(ctx_t ctx) -> bool {
+  if (ctx == nullptr) {
     return false;
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  }
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
   return SSL_CTX_set_default_verify_paths(ssl_ctx) == 1;
 }
 
-inline bool set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                                const char *password) {
-  if (!ctx || !cert || !key)
+inline auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
+                                const char *password) -> bool {
+  if ((ctx == nullptr) || (cert == nullptr) || (key == nullptr)) {
     return false;
+  }
 
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto cert_bio = BIO_new_mem_buf(cert, -1);
-  if (!cert_bio)
+  auto *cert_bio = BIO_new_mem_buf(cert, -1);
+  if (cert_bio == nullptr) {
     return false;
+  }
 
-  auto x509 = PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr);
+  auto *x509 = PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr);
   BIO_free(cert_bio);
-  if (!x509)
+  if (x509 == nullptr) {
     return false;
+  }
 
   auto cert_ok = SSL_CTX_use_certificate(ssl_ctx, x509) == 1;
   X509_free(x509);
-  if (!cert_ok)
+  if (!cert_ok) {
     return false;
+  }
 
-  auto key_bio = BIO_new_mem_buf(key, -1);
-  if (!key_bio)
+  auto *key_bio = BIO_new_mem_buf(key, -1);
+  if (key_bio == nullptr) {
     return false;
+  }
 
-  auto pkey = PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr,
-                                      password ? const_cast<char *>(password)
-                                               : nullptr);
+  auto *pkey = PEM_read_bio_PrivateKey(
+      key_bio, nullptr, nullptr,
+      (password != nullptr) ? const_cast<char *>(password) : nullptr);
   BIO_free(key_bio);
-  if (!pkey)
+  if (pkey == nullptr) {
     return false;
+  }
 
   auto key_ok = SSL_CTX_use_PrivateKey(ssl_ctx, pkey) == 1;
   EVP_PKEY_free(pkey);
@@ -11777,14 +11969,16 @@ inline bool set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
   return key_ok && SSL_CTX_check_private_key(ssl_ctx) == 1;
 }
 
-inline bool set_client_cert_file(ctx_t ctx, const char *cert_path,
-                                 const char *key_path, const char *password) {
-  if (!ctx || !cert_path || !key_path)
+inline auto set_client_cert_file(ctx_t ctx, const char *cert_path,
+                                 const char *key_path, const char *password)
+    -> bool {
+  if ((ctx == nullptr) || (cert_path == nullptr) || (key_path == nullptr)) {
     return false;
+  }
 
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  if (password && password[0] != '\0') {
+  if ((password != nullptr) && password[0] != '\0') {
     SSL_CTX_set_default_passwd_cb_userdata(
         ssl_ctx, reinterpret_cast<void *>(const_cast<char *>(password)));
   }
@@ -11793,9 +11987,9 @@ inline bool set_client_cert_file(ctx_t ctx, const char *cert_path,
          SSL_CTX_use_PrivateKey_file(ssl_ctx, key_path, SSL_FILETYPE_PEM) == 1;
 }
 
-inline ctx_t create_server_context() {
+inline auto create_server_context() -> ctx_t {
   SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
-  if (ctx) {
+  if (ctx != nullptr) {
 
     SSL_CTX_set_options(ctx, SSL_OP_NO_COMPRESSION |
                                  SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION |
@@ -11809,24 +12003,27 @@ inline ctx_t create_server_context() {
 }
 
 inline void set_verify_client(ctx_t ctx, bool require) {
-  if (!ctx)
+  if (ctx == nullptr) {
     return;
+  }
   impl::apply_verify_mode(static_cast<SSL_CTX *>(ctx), require);
 }
 
-inline session_t create_session(ctx_t ctx, socket_t sock) {
-  if (!ctx || sock == INVALID_SOCKET)
+inline auto create_session(ctx_t ctx, socket_t sock) -> session_t {
+  if ((ctx == nullptr) || sock == INVALID_SOCKET) {
     return nullptr;
+  }
 
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
   SSL *ssl = SSL_new(ssl_ctx);
-  if (!ssl)
+  if (ssl == nullptr) {
     return nullptr;
+  }
 
   SSL_clear_mode(ssl, SSL_MODE_AUTO_RETRY);
 
-  auto bio = BIO_new_socket(static_cast<int>(sock), BIO_NOCLOSE);
-  if (!bio) {
+  auto *bio = BIO_new_socket(static_cast<int>(sock), BIO_NOCLOSE);
+  if (bio == nullptr) {
     SSL_free(ssl);
     return nullptr;
   }
@@ -11836,27 +12033,28 @@ inline session_t create_session(ctx_t ctx, socket_t sock) {
 }
 
 inline void free_session(session_t session) {
-  if (session) {
+  if (session != nullptr) {
     SSL_free(static_cast<SSL *>(session));
   }
 }
 
-inline bool set_sni(session_t session, const char *hostname,
-                    bool verify_hostname) {
-  if (!session || !hostname)
+inline auto set_sni(session_t session, const char *hostname,
+                    bool verify_hostname) -> bool {
+  if ((session == nullptr) || (hostname == nullptr)) {
     return false;
+  }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
 
   if (verify_hostname) {
-    auto param = SSL_get0_param(ssl);
+    auto *param = SSL_get0_param(ssl);
     X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
     if (X509_VERIFY_PARAM_set1_host(param, hostname, strlen(hostname)) != 1) {
       return false;
     }
   }
 
-#if defined(OPENSSL_IS_BORINGSSL)
+#ifdef OPENSSL_IS_BORINGSSL
   return SSL_set_tlsext_host_name(ssl, hostname) == 1;
 #else
 
@@ -11865,12 +12063,12 @@ inline bool set_sni(session_t session, const char *hostname,
 #endif
 }
 
-inline TlsError connect(session_t session) {
-  if (!session) {
-    return TlsError();
+inline auto connect(session_t session) -> TlsError {
+  if (session == nullptr) {
+    return {};
   }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
   auto ret = SSL_connect(ssl);
 
   TlsError err;
@@ -11882,12 +12080,12 @@ inline TlsError connect(session_t session) {
   return err;
 }
 
-inline TlsError accept(session_t session) {
-  if (!session) {
-    return TlsError();
+inline auto accept(session_t session) -> TlsError {
+  if (session == nullptr) {
+    return {};
   }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
   auto ret = SSL_accept(ssl);
 
   TlsError err;
@@ -11901,22 +12099,23 @@ inline TlsError accept(session_t session) {
   return err;
 }
 
-inline bool connect_nonblocking(session_t session, socket_t sock,
+inline auto connect_nonblocking(session_t session, socket_t sock,
                                 time_t timeout_sec, time_t timeout_usec,
                                 TlsError *err,
-                                const std::function<bool()> &interrupted) {
-  if (!session) {
-    if (err) {
+                                const std::function<bool()> &interrupted)
+    -> bool {
+  if (session == nullptr) {
+    if (err != nullptr) {
       err->code = ErrorCode::Fatal;
     }
     return false;
   }
 
-  auto ssl = static_cast<SSL *>(session);
-  auto bio = SSL_get_rbio(ssl);
+  auto *ssl = static_cast<SSL *>(session);
+  auto *bio = SSL_get_rbio(ssl);
 
   detail::set_nonblocking(sock, true);
-  if (bio) {
+  if (bio != nullptr) {
     BIO_set_nbio(bio, 1);
   }
 
@@ -11945,33 +12144,34 @@ inline bool connect_nonblocking(session_t session, socket_t sock,
     default:
       break;
     }
-    if (err) {
+    if (err != nullptr) {
       impl::fill_connect_error(ssl, res, *err);
     }
     return false;
   }
-  if (err) {
+  if (err != nullptr) {
     err->code = ErrorCode::Success;
   }
   return true;
 }
 
-inline bool accept_nonblocking(session_t session, socket_t sock,
+inline auto accept_nonblocking(session_t session, socket_t sock,
                                time_t timeout_sec, time_t timeout_usec,
                                TlsError *err,
-                               const std::function<bool()> &interrupted) {
-  if (!session) {
-    if (err) {
+                               const std::function<bool()> &interrupted)
+    -> bool {
+  if (session == nullptr) {
+    if (err != nullptr) {
       err->code = ErrorCode::Fatal;
     }
     return false;
   }
 
-  auto ssl = static_cast<SSL *>(session);
-  auto bio = SSL_get_rbio(ssl);
+  auto *ssl = static_cast<SSL *>(session);
+  auto *bio = SSL_get_rbio(ssl);
 
   detail::set_nonblocking(sock, true);
-  if (bio) {
+  if (bio != nullptr) {
     BIO_set_nbio(bio, 1);
   }
 
@@ -12000,30 +12200,29 @@ inline bool accept_nonblocking(session_t session, socket_t sock,
     default:
       break;
     }
-    if (err) {
+    if (err != nullptr) {
       err->code = impl::map_ssl_error(ssl_err, err->sys_errno);
       err->backend_code = ERR_get_error();
     }
     return false;
   }
-  if (err) {
+  if (err != nullptr) {
     err->code = ErrorCode::Success;
   }
   return true;
 }
 
-inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
-  if (!session || !buf) {
+inline auto read(session_t session, void *buf, size_t len, TlsError &err)
+    -> ssize_t {
+  if ((session == nullptr) || (buf == nullptr)) {
     err.code = ErrorCode::Fatal;
     return -1;
   }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
   constexpr auto max_len =
       static_cast<size_t>((std::numeric_limits<int>::max)());
-  if (len > max_len) {
-    len = max_len;
-  }
+  len = std::min(len, max_len);
   auto ret = SSL_read(ssl, buf, static_cast<int>(len));
 
   if (ret > 0) {
@@ -12042,14 +12241,14 @@ inline ssize_t read(session_t session, void *buf, size_t len, TlsError &err) {
   return -1;
 }
 
-inline ssize_t write(session_t session, const void *buf, size_t len,
-                     TlsError &err) {
-  if (!session || !buf) {
+inline auto write(session_t session, const void *buf, size_t len, TlsError &err)
+    -> ssize_t {
+  if ((session == nullptr) || (buf == nullptr)) {
     err.code = ErrorCode::Fatal;
     return -1;
   }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
   auto ret = SSL_write(ssl, buf, static_cast<int>(len));
 
   if (ret > 0) {
@@ -12065,39 +12264,44 @@ inline ssize_t write(session_t session, const void *buf, size_t len,
   return -1;
 }
 
-inline int pending(const_session_t session) {
-  if (!session)
+inline auto pending(const_session_t session) -> int {
+  if (session == nullptr) {
     return 0;
+  }
   return SSL_pending(static_cast<SSL *>(const_cast<void *>(session)));
 }
 
 inline void shutdown(session_t session, bool graceful) {
-  if (!session)
+  if (session == nullptr) {
     return;
+  }
 
-  auto ssl = static_cast<SSL *>(session);
+  auto *ssl = static_cast<SSL *>(session);
   if (graceful) {
 
     SSL_shutdown(ssl);
   }
 }
 
-inline bool is_peer_closed(session_t session, socket_t sock, TlsError &err) {
+inline auto is_peer_closed(session_t session, socket_t sock, TlsError &err)
+    -> bool {
   err = TlsError();
   err.code = ErrorCode::Success;
-  if (!session)
+  if (session == nullptr) {
     return true;
+  }
 
   detail::set_nonblocking(sock, true);
   auto se = detail::scope_exit([&]() { detail::set_nonblocking(sock, false); });
 
-  auto ssl = static_cast<SSL *>(session);
-  char buf;
+  auto *ssl = static_cast<SSL *>(session);
+  char buf = 0;
 
   ERR_clear_error();
   auto ret = SSL_peek(ssl, &buf, 1);
-  if (ret > 0)
+  if (ret > 0) {
     return false;
+  }
 
   auto ssl_err = SSL_get_error(ssl, ret);
   if (ssl_err == SSL_ERROR_SSL) {
@@ -12108,30 +12312,31 @@ inline bool is_peer_closed(session_t session, socket_t sock, TlsError &err) {
   return ssl_err == SSL_ERROR_ZERO_RETURN;
 }
 
-inline cert_t get_peer_cert(const_session_t session) {
-  if (!session)
+inline auto get_peer_cert(const_session_t session) -> cert_t {
+  if (session == nullptr) {
     return nullptr;
+  }
   return static_cast<cert_t>(SSL_get1_peer_certificate(
       static_cast<SSL *>(const_cast<void *>(session))));
 }
 
-inline size_t get_peer_certs(const_session_t session,
-                             std::vector<cert_t> &certs) {
+inline auto get_peer_certs(const_session_t session, std::vector<cert_t> &certs)
+    -> size_t {
   certs.clear();
-  if (!session) {
+  if (session == nullptr) {
     return 0;
   }
-  auto ssl = static_cast<const SSL *>(session);
+  const auto *ssl = static_cast<const SSL *>(session);
 
-  if (SSL_is_server(ssl)) {
-    if (auto leaf = get_peer_cert(session)) {
+  if (SSL_is_server(ssl) != 0) {
+    if (auto *leaf = get_peer_cert(session)) {
       certs.push_back(leaf);
     }
   }
-  if (auto sk = SSL_get_peer_cert_chain(ssl)) {
+  if (auto *sk = SSL_get_peer_cert_chain(ssl)) {
     auto count = sk_X509_num(sk);
     for (decltype(count) i = 0; i < count; i++) {
-      auto x509 = sk_X509_value(sk, i);
+      auto *x509 = sk_X509_value(sk, i);
       X509_up_ref(x509);
       certs.push_back(static_cast<cert_t>(x509));
     }
@@ -12140,16 +12345,17 @@ inline size_t get_peer_certs(const_session_t session,
 }
 
 inline void free_cert(cert_t cert) {
-  if (cert) {
+  if (cert != nullptr) {
     X509_free(static_cast<X509 *>(cert));
   }
 }
 
-inline bool verify_hostname(cert_t cert, const char *hostname) {
-  if (!cert || !hostname)
+inline auto verify_hostname(cert_t cert, const char *hostname) -> bool {
+  if ((cert == nullptr) || (hostname == nullptr)) {
     return false;
+  }
 
-  auto x509 = static_cast<X509 *>(cert);
+  auto *x509 = static_cast<X509 *>(cert);
 
   if (detail::is_ip_address(hostname)) {
     return X509_check_ip_asc(x509, hostname, 0) == 1;
@@ -12158,74 +12364,84 @@ inline bool verify_hostname(cert_t cert, const char *hostname) {
                          X509_CHECK_FLAG_NEVER_CHECK_SUBJECT, nullptr) == 1;
 }
 
-inline uint64_t hostname_mismatch_code() {
+inline auto hostname_mismatch_code() -> uint64_t {
   return static_cast<uint64_t>(X509_V_ERR_HOSTNAME_MISMATCH);
 }
 
-inline long get_verify_result(const_session_t session) {
-  if (!session)
+inline auto get_verify_result(const_session_t session) -> long {
+  if (session == nullptr) {
     return X509_V_ERR_UNSPECIFIED;
+  }
   return SSL_get_verify_result(static_cast<SSL *>(const_cast<void *>(session)));
 }
 
-inline std::string get_cert_subject_cn(cert_t cert) {
-  if (!cert)
+inline auto get_cert_subject_cn(cert_t cert) -> std::string {
+  if (cert == nullptr) {
     return "";
-  auto x509 = static_cast<X509 *>(cert);
-  auto subject_name = X509_get_subject_name(x509);
-  if (!subject_name)
+  }
+  auto *x509 = static_cast<X509 *>(cert);
+  auto *subject_name = X509_get_subject_name(x509);
+  if (subject_name == nullptr) {
     return "";
+  }
 
   auto idx = X509_NAME_get_index_by_NID(subject_name, NID_commonName, -1);
-  if (idx < 0)
+  if (idx < 0) {
     return "";
+  }
 
-  auto entry = X509_NAME_get_entry(subject_name, idx);
-  if (!entry)
+  auto *entry = X509_NAME_get_entry(subject_name, idx);
+  if (entry == nullptr) {
     return "";
+  }
 
-  auto data = X509_NAME_ENTRY_get_data(entry);
-  if (!data)
+  auto *data = X509_NAME_ENTRY_get_data(entry);
+  if (data == nullptr) {
     return "";
+  }
 
-  return std::string(
-      reinterpret_cast<const char *>(ASN1_STRING_get0_data(data)),
-      static_cast<size_t>(ASN1_STRING_length(data)));
+  return {reinterpret_cast<const char *>(ASN1_STRING_get0_data(data)),
+          static_cast<size_t>(ASN1_STRING_length(data))};
 }
 
-inline std::string get_cert_issuer_name(cert_t cert) {
-  if (!cert)
+inline auto get_cert_issuer_name(cert_t cert) -> std::string {
+  if (cert == nullptr) {
     return "";
-  auto x509 = static_cast<X509 *>(cert);
-  auto issuer_name = X509_get_issuer_name(x509);
-  if (!issuer_name)
+  }
+  auto *x509 = static_cast<X509 *>(cert);
+  auto *issuer_name = X509_get_issuer_name(x509);
+  if (issuer_name == nullptr) {
     return "";
+  }
 
   return impl::x509_name_to_string(issuer_name);
 }
 
-inline bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) {
+inline auto get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) -> bool {
   sans.clear();
-  if (!cert)
+  if (cert == nullptr) {
     return false;
-  auto x509 = static_cast<X509 *>(cert);
+  }
+  auto *x509 = static_cast<X509 *>(cert);
 
-  auto names = static_cast<GENERAL_NAMES *>(
+  auto *names = static_cast<GENERAL_NAMES *>(
       X509_get_ext_d2i(x509, NID_subject_alt_name, nullptr, nullptr));
-  if (!names)
+  if (names == nullptr) {
     return true;
+  }
 
   auto count = sk_GENERAL_NAME_num(names);
   for (decltype(count) i = 0; i < count; i++) {
-    auto gen = sk_GENERAL_NAME_value(names, i);
-    if (!gen)
+    auto *gen = sk_GENERAL_NAME_value(names, i);
+    if (gen == nullptr) {
       continue;
+    }
 
     SanEntry entry;
     switch (gen->type) {
     case GEN_DNS:
       entry.type = SanType::DNS;
-      if (gen->d.dNSName) {
+      if (gen->d.dNSName != nullptr) {
         entry.value = std::string(
             reinterpret_cast<const char *>(
                 ASN1_STRING_get0_data(gen->d.dNSName)),
@@ -12234,8 +12450,8 @@ inline bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) {
       break;
     case GEN_IPADD:
       entry.type = SanType::IP;
-      if (gen->d.iPAddress) {
-        auto data = ASN1_STRING_get0_data(gen->d.iPAddress);
+      if (gen->d.iPAddress != nullptr) {
+        const auto *data = ASN1_STRING_get0_data(gen->d.iPAddress);
         auto len = ASN1_STRING_length(gen->d.iPAddress);
         if (len == 4) {
 
@@ -12252,7 +12468,7 @@ inline bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) {
       break;
     case GEN_EMAIL:
       entry.type = SanType::EMAIL;
-      if (gen->d.rfc822Name) {
+      if (gen->d.rfc822Name != nullptr) {
         entry.value = std::string(
             reinterpret_cast<const char *>(
                 ASN1_STRING_get0_data(gen->d.rfc822Name)),
@@ -12261,7 +12477,7 @@ inline bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) {
       break;
     case GEN_URI:
       entry.type = SanType::URI;
-      if (gen->d.uniformResourceIdentifier) {
+      if (gen->d.uniformResourceIdentifier != nullptr) {
         entry.value = std::string(
             reinterpret_cast<const char *>(
                 ASN1_STRING_get0_data(gen->d.uniformResourceIdentifier)),
@@ -12283,116 +12499,130 @@ inline bool get_cert_sans(cert_t cert, std::vector<SanEntry> &sans) {
   return true;
 }
 
-inline bool get_cert_validity(cert_t cert, time_t &not_before,
-                              time_t &not_after) {
-  if (!cert)
+inline auto get_cert_validity(cert_t cert, time_t &not_before,
+                              time_t &not_after) -> bool {
+  if (cert == nullptr) {
     return false;
-  auto x509 = static_cast<X509 *>(cert);
+  }
+  auto *x509 = static_cast<X509 *>(cert);
 
-  auto nb = X509_get0_notBefore(x509);
-  auto na = X509_get0_notAfter(x509);
-  if (!nb || !na)
+  const auto *nb = X509_get0_notBefore(x509);
+  const auto *na = X509_get0_notAfter(x509);
+  if ((nb == nullptr) || (na == nullptr)) {
     return false;
+  }
 
   ASN1_TIME *epoch = ASN1_TIME_new();
-  if (!epoch)
+  if (epoch == nullptr) {
     return false;
+  }
   auto se = detail::scope_exit([&] { ASN1_TIME_free(epoch); });
 
-  if (!ASN1_TIME_set(epoch, 0))
+  if (ASN1_TIME_set(epoch, 0) == nullptr) {
     return false;
+  }
 
-  int pday, psec;
+  int pday = 0;
+  int psec = 0;
 
-  if (!ASN1_TIME_diff(&pday, &psec, epoch, nb))
+  if (ASN1_TIME_diff(&pday, &psec, epoch, nb) == 0) {
     return false;
-  not_before = 86400 * (time_t)pday + psec;
+  }
+  not_before = (86400 * static_cast<time_t>(pday)) + psec;
 
-  if (!ASN1_TIME_diff(&pday, &psec, epoch, na))
+  if (ASN1_TIME_diff(&pday, &psec, epoch, na) == 0) {
     return false;
-  not_after = 86400 * (time_t)pday + psec;
+  }
+  not_after = (86400 * static_cast<time_t>(pday)) + psec;
 
   return true;
 }
 
-inline std::string get_cert_serial(cert_t cert) {
-  if (!cert)
+inline auto get_cert_serial(cert_t cert) -> std::string {
+  if (cert == nullptr) {
     return "";
-  auto x509 = static_cast<X509 *>(cert);
+  }
+  auto *x509 = static_cast<X509 *>(cert);
 
-  auto serial = X509_get_serialNumber(x509);
-  if (!serial)
+  auto *serial = X509_get_serialNumber(x509);
+  if (serial == nullptr) {
     return "";
+  }
 
-  auto bn = ASN1_INTEGER_to_BN(serial, nullptr);
-  if (!bn)
+  auto *bn = ASN1_INTEGER_to_BN(serial, nullptr);
+  if (bn == nullptr) {
     return "";
+  }
 
-  auto hex = BN_bn2hex(bn);
+  auto *hex = BN_bn2hex(bn);
   BN_free(bn);
-  if (!hex)
+  if (hex == nullptr) {
     return "";
+  }
 
   std::string result(hex);
   OPENSSL_free(hex);
   return result;
 }
 
-inline bool get_cert_der(cert_t cert, std::vector<unsigned char> &der) {
-  if (!cert)
+inline auto get_cert_der(cert_t cert, std::vector<unsigned char> &der) -> bool {
+  if (cert == nullptr) {
     return false;
-  auto x509 = static_cast<X509 *>(cert);
+  }
+  auto *x509 = static_cast<X509 *>(cert);
   auto len = i2d_X509(x509, nullptr);
-  if (len < 0)
+  if (len < 0) {
     return false;
+  }
   der.resize(static_cast<size_t>(len));
-  auto p = der.data();
+  auto *p = der.data();
   i2d_X509(x509, &p);
   return true;
 }
 
-inline const char *get_sni(const_session_t session) {
-  if (!session)
+inline auto get_sni(const_session_t session) -> const char * {
+  if (session == nullptr) {
     return nullptr;
-  auto ssl = static_cast<SSL *>(const_cast<void *>(session));
+  }
+  auto *ssl = static_cast<SSL *>(const_cast<void *>(session));
   return SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
 }
 
-inline uint64_t peek_error() { return ERR_peek_last_error(); }
+inline auto peek_error() -> uint64_t { return ERR_peek_last_error(); }
 
-inline uint64_t get_error() { return ERR_get_error(); }
+inline auto get_error() -> uint64_t { return ERR_get_error(); }
 
-inline std::string error_string(uint64_t code) {
+inline auto error_string(uint64_t code) -> std::string {
   char buf[256];
   ERR_error_string_n(static_cast<decltype(ERR_get_error())>(code), buf,
                      sizeof(buf));
-  return std::string(buf);
+  return {buf};
 }
 
-inline ca_store_t create_ca_store(const char *pem, size_t len) {
-  auto mem = BIO_new_mem_buf(pem, static_cast<int>(len));
-  if (!mem) {
+inline auto create_ca_store(const char *pem, size_t len) -> ca_store_t {
+  auto *mem = BIO_new_mem_buf(pem, static_cast<int>(len));
+  if (mem == nullptr) {
     return nullptr;
   }
   auto mem_guard = detail::scope_exit([&] { BIO_free_all(mem); });
 
-  auto inf = PEM_X509_INFO_read_bio(mem, nullptr, nullptr, nullptr);
-  if (!inf) {
+  auto *inf = PEM_X509_INFO_read_bio(mem, nullptr, nullptr, nullptr);
+  if (inf == nullptr) {
     return nullptr;
   }
 
-  auto store = X509_STORE_new();
-  if (store) {
+  auto *store = X509_STORE_new();
+  if (store != nullptr) {
     auto count = sk_X509_INFO_num(inf);
     for (decltype(count) i = 0; i < count; i++) {
-      auto itmp = sk_X509_INFO_value(inf, i);
-      if (!itmp) {
+      auto *itmp = sk_X509_INFO_value(inf, i);
+      if (itmp == nullptr) {
         continue;
       }
-      if (itmp->x509) {
+      if (itmp->x509 != nullptr) {
         X509_STORE_add_cert(store, itmp->x509);
       }
-      if (itmp->crl) {
+      if (itmp->crl != nullptr) {
         X509_STORE_add_crl(store, itmp->crl);
       }
     }
@@ -12403,17 +12633,17 @@ inline ca_store_t create_ca_store(const char *pem, size_t len) {
 }
 
 inline void free_ca_store(ca_store_t store) {
-  if (store) {
+  if (store != nullptr) {
     X509_STORE_free(static_cast<X509_STORE *>(store));
   }
 }
 
-inline bool set_ca_store(ctx_t ctx, ca_store_t store) {
-  if (!ctx || !store) {
+inline auto set_ca_store(ctx_t ctx, ca_store_t store) -> bool {
+  if ((ctx == nullptr) || (store == nullptr)) {
     return false;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
-  auto x509_store = static_cast<X509_STORE *>(store);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *x509_store = static_cast<X509_STORE *>(store);
 
   if (SSL_CTX_get_cert_store(ssl_ctx) == x509_store) {
     return true;
@@ -12423,33 +12653,33 @@ inline bool set_ca_store(ctx_t ctx, ca_store_t store) {
   return true;
 }
 
-inline size_t get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) {
+inline auto get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) -> size_t {
   certs.clear();
-  if (!ctx) {
+  if (ctx == nullptr) {
     return 0;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (!store) {
+  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
+  if (store == nullptr) {
     return 0;
   }
 
-  auto objs = impl::get_store_objects(store);
-  if (!objs) {
+  auto *objs = impl::get_store_objects(store);
+  if (objs == nullptr) {
     return 0;
   }
   auto se = detail::scope_exit([&] { impl::release_store_objects(objs); });
 
   auto count = sk_X509_OBJECT_num(objs);
   for (decltype(count) i = 0; i < count; i++) {
-    auto obj = sk_X509_OBJECT_value(objs, i);
-    if (!obj) {
+    auto *obj = sk_X509_OBJECT_value(objs, i);
+    if (obj == nullptr) {
       continue;
     }
     if (X509_OBJECT_get_type(obj) == X509_LU_X509) {
-      auto x509 = X509_OBJECT_get0_X509(obj);
-      if (x509) {
+      auto *x509 = X509_OBJECT_get0_X509(obj);
+      if (x509 != nullptr) {
 
         X509_up_ref(x509);
         certs.push_back(static_cast<cert_t>(x509));
@@ -12459,35 +12689,35 @@ inline size_t get_ca_certs(ctx_t ctx, std::vector<cert_t> &certs) {
   return certs.size();
 }
 
-inline std::vector<std::string> get_ca_names(ctx_t ctx) {
+inline auto get_ca_names(ctx_t ctx) -> std::vector<std::string> {
   std::vector<std::string> names;
-  if (!ctx) {
+  if (ctx == nullptr) {
     return names;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto store = SSL_CTX_get_cert_store(ssl_ctx);
-  if (!store) {
+  auto *store = SSL_CTX_get_cert_store(ssl_ctx);
+  if (store == nullptr) {
     return names;
   }
 
-  auto objs = impl::get_store_objects(store);
-  if (!objs) {
+  auto *objs = impl::get_store_objects(store);
+  if (objs == nullptr) {
     return names;
   }
   auto se = detail::scope_exit([&] { impl::release_store_objects(objs); });
 
   auto count = sk_X509_OBJECT_num(objs);
   for (decltype(count) i = 0; i < count; i++) {
-    auto obj = sk_X509_OBJECT_value(objs, i);
-    if (!obj) {
+    auto *obj = sk_X509_OBJECT_value(objs, i);
+    if (obj == nullptr) {
       continue;
     }
     if (X509_OBJECT_get_type(obj) == X509_LU_X509) {
-      auto x509 = X509_OBJECT_get0_X509(obj);
-      if (x509) {
-        auto subject = X509_get_subject_name(x509);
-        if (subject) {
+      auto *x509 = X509_OBJECT_get0_X509(obj);
+      if (x509 != nullptr) {
+        auto *subject = X509_get_subject_name(x509);
+        if (subject != nullptr) {
           names.push_back(impl::x509_name_to_string(subject));
         }
       }
@@ -12496,33 +12726,34 @@ inline std::vector<std::string> get_ca_names(ctx_t ctx) {
   return names;
 }
 
-inline bool update_server_cert(ctx_t ctx, const char *cert_pem,
-                               const char *key_pem, const char *password) {
-  if (!ctx || !cert_pem || !key_pem) {
+inline auto update_server_cert(ctx_t ctx, const char *cert_pem,
+                               const char *key_pem, const char *password)
+    -> bool {
+  if ((ctx == nullptr) || (cert_pem == nullptr) || (key_pem == nullptr)) {
     return false;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto cert_bio = BIO_new_mem_buf(cert_pem, -1);
-  if (!cert_bio) {
+  auto *cert_bio = BIO_new_mem_buf(cert_pem, -1);
+  if (cert_bio == nullptr) {
     return false;
   }
-  auto cert = PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr);
+  auto *cert = PEM_read_bio_X509(cert_bio, nullptr, nullptr, nullptr);
   BIO_free(cert_bio);
-  if (!cert) {
+  if (cert == nullptr) {
     return false;
   }
 
-  auto key_bio = BIO_new_mem_buf(key_pem, -1);
-  if (!key_bio) {
+  auto *key_bio = BIO_new_mem_buf(key_pem, -1);
+  if (key_bio == nullptr) {
     X509_free(cert);
     return false;
   }
-  auto key = PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr,
-                                     password ? const_cast<char *>(password)
-                                              : nullptr);
+  auto *key = PEM_read_bio_PrivateKey(
+      key_bio, nullptr, nullptr,
+      (password != nullptr) ? const_cast<char *>(password) : nullptr);
   BIO_free(key_bio);
-  if (!key) {
+  if (key == nullptr) {
     X509_free(cert);
     return false;
   }
@@ -12535,14 +12766,14 @@ inline bool update_server_cert(ctx_t ctx, const char *cert_pem,
   return ret;
 }
 
-inline bool update_server_client_ca(ctx_t ctx, const char *ca_pem) {
-  if (!ctx || !ca_pem) {
+inline auto update_server_client_ca(ctx_t ctx, const char *ca_pem) -> bool {
+  if ((ctx == nullptr) || (ca_pem == nullptr)) {
     return false;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto store = create_ca_store(ca_pem, strlen(ca_pem));
-  if (!store) {
+  auto *store = create_ca_store(ca_pem, strlen(ca_pem));
+  if (store == nullptr) {
     return false;
   }
 
@@ -12560,8 +12791,8 @@ inline bool update_server_client_ca(ctx_t ctx, const char *ca_pem) {
 
   SSL_CTX_set_cert_store(ssl_ctx, static_cast<X509_STORE *>(store));
 
-  auto ca_list = impl::create_client_ca_list_from_pem(ca_pem);
-  if (ca_list) {
+  auto *ca_list = impl::create_client_ca_list_from_pem(ca_pem);
+  if (ca_list != nullptr) {
 
     SSL_CTX_set_client_CA_list(ssl_ctx, ca_list);
   }
@@ -12575,11 +12806,11 @@ inline bool update_server_client_ca(ctx_t ctx, const char *ca_pem) {
   return true;
 }
 
-inline bool set_verify_callback(ctx_t ctx, VerifyCallback callback) {
-  if (!ctx) {
+inline auto set_verify_callback(ctx_t ctx, VerifyCallback callback) -> bool {
+  if (ctx == nullptr) {
     return false;
   }
-  auto ssl_ctx = static_cast<SSL_CTX *>(ctx);
+  auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
   auto index = impl::verify_callback_index();
   if (index < 0) {
@@ -12590,9 +12821,9 @@ inline bool set_verify_callback(ctx_t ctx, VerifyCallback callback) {
     stored = new std::shared_ptr<VerifyCallback>(
         std::make_shared<VerifyCallback>(std::move(callback)));
   }
-  std::shared_ptr<VerifyCallback> *previous = nullptr;
+  std::shared_ptr<VerifyCallback> const *previous = nullptr;
   {
-    std::lock_guard<std::mutex> guard(impl::verify_callback_mutex());
+    std::scoped_lock const guard(impl::verify_callback_mutex());
     previous = static_cast<std::shared_ptr<VerifyCallback> *>(
         SSL_CTX_get_ex_data(ssl_ctx, index));
     if (SSL_CTX_set_ex_data(ssl_ctx, index, stored) != 1) {
@@ -12603,7 +12834,7 @@ inline bool set_verify_callback(ctx_t ctx, VerifyCallback callback) {
 
   delete previous;
 
-  if (stored) {
+  if (stored != nullptr) {
     SSL_CTX_set_options(ssl_ctx, SSL_OP_NO_TICKET);
     SSL_CTX_set_session_cache_mode(ssl_ctx, SSL_SESS_CACHE_OFF);
 #if !defined(OPENSSL_IS_BORINGSSL) && !defined(LIBRESSL_VERSION_NUMBER)
@@ -12618,20 +12849,20 @@ inline bool set_verify_callback(ctx_t ctx, VerifyCallback callback) {
   return true;
 }
 
-inline long get_verify_error(const_session_t session) {
-  if (!session) {
+inline auto get_verify_error(const_session_t session) -> long {
+  if (session == nullptr) {
     return -1;
   }
-  auto ssl = static_cast<SSL *>(const_cast<void *>(session));
+  auto *ssl = static_cast<SSL *>(const_cast<void *>(session));
   return SSL_get_verify_result(ssl);
 }
 
-inline std::string verify_error_string(long error_code) {
+inline auto verify_error_string(long error_code) -> std::string {
   if (error_code == X509_V_OK) {
     return "";
   }
   const char *str = X509_verify_cert_error_string(static_cast<int>(error_code));
-  return str ? str : "unknown error";
+  return (str != nullptr) ? str : "unknown error";
 }
 
 } // namespace tls

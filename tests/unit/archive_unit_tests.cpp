@@ -26,6 +26,9 @@
 #include "../../src/common/params.h"
 #include "../../src/decompression/archive_record_reconstruction.h"
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
+#ifdef __linux__
+#include "../../vendor/scripts/httplib.h"
+#endif
 #include "../support/doctest.h"
 #include "io_utils.h"
 #include <algorithm>
@@ -35,6 +38,9 @@
 #include <cstdint>
 #include <cstring>
 #include <ios>
+#ifdef __linux__
+#include <memory>
+#endif
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
@@ -49,6 +55,79 @@
 using spring::archive_integrity_status;
 using spring::sha256_digest;
 using spring::tar_archive_source;
+
+#ifdef __linux__
+TEST_CASE("HTTP interface address contains only the formatted address") {
+  ifaddrs *interfaces = nullptr;
+  REQUIRE(getifaddrs(&interfaces) == 0);
+  const std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> guard(interfaces,
+                                                               freeifaddrs);
+  for (const auto *interface = interfaces; interface != nullptr;
+       interface = interface->ifa_next) {
+    if (interface->ifa_addr == nullptr ||
+        interface->ifa_addr->sa_family != AF_INET) {
+      continue;
+    }
+    const auto *address =
+        reinterpret_cast<const sockaddr_in *>(interface->ifa_addr);
+    std::array<char, INET_ADDRSTRLEN> formatted{};
+    REQUIRE(inet_ntop(AF_INET, &address->sin_addr, formatted.data(),
+                      formatted.size()) != nullptr);
+    CHECK(httplib::detail::if2ip(AF_INET, interface->ifa_name) ==
+          formatted.data());
+    return;
+  }
+  MESSAGE("No IPv4 interface is available for this test");
+}
+
+TEST_CASE("HTTP UTF-8 conversion rejects surrogate code points") {
+  std::array<char, 4> buffer{};
+  CHECK(httplib::detail::to_utf8(0xD7FF, buffer.data()) == 3);
+  CHECK(std::string(buffer.data(), 3) == "\xED\x9F\xBF");
+  CHECK(httplib::detail::to_utf8(0xD800, buffer.data()) == 0);
+  CHECK(httplib::detail::to_utf8(0xDFFF, buffer.data()) == 0);
+  CHECK(httplib::detail::to_utf8(0xE000, buffer.data()) == 3);
+  CHECK(std::string(buffer.data(), 3) == "\xEE\x80\x80");
+}
+
+TEST_CASE("HTTP URL encoders preserve allowed characters and escape bytes") {
+  const std::string input = "a !+$&'(),;=:@/?\x01\x80\xFF";
+  CHECK(httplib::encode_path_component(input) ==
+        "a%20!+$&'(),;=:@%2F%3F%01%80%FF");
+  CHECK(httplib::encode_query_component(input) ==
+        "a+!%2B$%26'(),;%3D:@/?%01%80%FF");
+  CHECK(httplib::encode_query_component(input, false) ==
+        "a%20!+$%26'(),;%3D:@/?%01%80%FF");
+  CHECK(httplib::detail::encode_path("a \x01\x80\xFF") == "a%20%01%80%FF");
+  CHECK(httplib::decode_path_component("%uD7FF%uD800%uE000") ==
+        "\xED\x9F\xBF%uD800\xEE\x80\x80");
+  CHECK(httplib::decode_path_component("%u12xz%u0041") == "%u12xzA");
+  CHECK(httplib::decode_path_component("%u1") == "%u1");
+  CHECK(httplib::detail::fields::is_token("Content-Type"));
+  CHECK_FALSE(httplib::detail::fields::is_token(""));
+  CHECK_FALSE(httplib::detail::fields::is_token("bad header"));
+}
+
+TEST_CASE("HTTP URL parser separates authority and request target") {
+  httplib::detail::UrlComponents components;
+  REQUIRE(httplib::detail::parse_url(
+      "https://example.org:8443/path?key=value#fragment", components));
+  CHECK(components.scheme == "https");
+  CHECK(components.host == "example.org");
+  CHECK(components.port == "8443");
+  CHECK(components.path == "/path");
+  CHECK(components.query == "?key=value");
+
+  REQUIRE(httplib::detail::parse_url("//example.org/path", components));
+  CHECK(components.scheme.empty());
+  CHECK(components.host == "example.org");
+  CHECK(components.path == "/path");
+
+  CHECK_FALSE(
+      httplib::detail::parse_url("https://user@example.org", components));
+  CHECK_FALSE(httplib::detail::parse_url("https://[::1", components));
+}
+#endif
 
 TEST_CASE("unsupported outer compression signature is rejected") {
   const std::string compressed("\x28\xb5\x2f\xfd", 4);

@@ -84,6 +84,10 @@ target_link_libraries(
 spring_link_project_libraries(unit-tests PRIVATE)
 spring_link_windows_system_libraries(unit-tests)
 spring_enable_sra_metadata(unit-tests)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Archive tests directly exercise the vendored OpenSSL HTTP client.
+    target_link_libraries(unit-tests PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+endif()
 
 target_compile_definitions(
     unit-tests
