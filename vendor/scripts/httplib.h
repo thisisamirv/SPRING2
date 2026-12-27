@@ -7,6 +7,8 @@
 
 #ifdef __linux__
 
+#include <sys/types.h>
+
 #include <asm-generic/socket.h>
 #include <bits/types/struct_timeval.h>
 #include <cstddef>
@@ -32,9 +34,6 @@
 #ifndef CPPHTTPLIB_HTTPLIB_H
 #define CPPHTTPLIB_HTTPLIB_H
 
-#define CPPHTTPLIB_VERSION "0.73.0"
-#define CPPHTTPLIB_VERSION_NUM "0x004900"
-
 #ifdef __SANITIZE_THREAD__
 #define CPPHTTPLIB_THREAD_SANITIZER
 #elif defined(__has_feature)
@@ -43,153 +42,8 @@
 #endif
 #endif
 
-#ifndef CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND
-#define CPPHTTPLIB_KEEPALIVE_TIMEOUT_SECOND 5
-#endif
-
-#ifndef CPPHTTPLIB_KEEPALIVE_PARKING
-#define CPPHTTPLIB_KEEPALIVE_PARKING true
-#endif
-
-#ifndef CPPHTTPLIB_KEEPALIVE_TIMEOUT_CHECK_INTERVAL_USECOND
-#define CPPHTTPLIB_KEEPALIVE_TIMEOUT_CHECK_INTERVAL_USECOND 10000
-#endif
-
-#ifndef CPPHTTPLIB_KEEPALIVE_MAX_COUNT
-#define CPPHTTPLIB_KEEPALIVE_MAX_COUNT 100
-#endif
-
-#ifndef CPPHTTPLIB_CONNECTION_TIMEOUT_SECOND
-#define CPPHTTPLIB_CONNECTION_TIMEOUT_SECOND 300
-#endif
-
-#ifndef CPPHTTPLIB_CONNECTION_TIMEOUT_USECOND
-#define CPPHTTPLIB_CONNECTION_TIMEOUT_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND
-#define CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND 250
-#endif
-
-#ifndef CPPHTTPLIB_SERVER_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_SERVER_READ_TIMEOUT_SECOND 5
-#endif
-
-#ifndef CPPHTTPLIB_SERVER_READ_TIMEOUT_USECOND
-#define CPPHTTPLIB_SERVER_READ_TIMEOUT_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_SERVER_WRITE_TIMEOUT_SECOND
-#define CPPHTTPLIB_SERVER_WRITE_TIMEOUT_SECOND 5
-#endif
-
-#ifndef CPPHTTPLIB_SERVER_WRITE_TIMEOUT_USECOND
-#define CPPHTTPLIB_SERVER_WRITE_TIMEOUT_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_CLIENT_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_CLIENT_READ_TIMEOUT_SECOND 300
-#endif
-
-#ifndef CPPHTTPLIB_CLIENT_READ_TIMEOUT_USECOND
-#define CPPHTTPLIB_CLIENT_READ_TIMEOUT_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_SECOND
-#define CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_SECOND 5
-#endif
-
-#ifndef CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_USECOND
-#define CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_CLIENT_MAX_TIMEOUT_MSECOND
-#define CPPHTTPLIB_CLIENT_MAX_TIMEOUT_MSECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_EXPECT_100_THRESHOLD
-#define CPPHTTPLIB_EXPECT_100_THRESHOLD 1024
-#endif
-
-#ifndef CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND
-#define CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND 1000
-#endif
-
-#ifndef CPPHTTPLIB_WAIT_EARLY_SERVER_RESPONSE_THRESHOLD
-#define CPPHTTPLIB_WAIT_EARLY_SERVER_RESPONSE_THRESHOLD (1024 * 1024)
-#endif
-
-#ifndef CPPHTTPLIB_WAIT_EARLY_SERVER_RESPONSE_TIMEOUT_MSECOND
-#define CPPHTTPLIB_WAIT_EARLY_SERVER_RESPONSE_TIMEOUT_MSECOND 50
-#endif
-
-#ifndef CPPHTTPLIB_IDLE_INTERVAL_SECOND
-#define CPPHTTPLIB_IDLE_INTERVAL_SECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_IDLE_INTERVAL_USECOND
-#define CPPHTTPLIB_IDLE_INTERVAL_USECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_REQUEST_URI_MAX_LENGTH
-#define CPPHTTPLIB_REQUEST_URI_MAX_LENGTH 8192
-#endif
-
-#ifndef CPPHTTPLIB_HEADER_MAX_LENGTH
-#define CPPHTTPLIB_HEADER_MAX_LENGTH 8192
-#endif
-
-#ifndef CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH
-#define CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH 32768
-#endif
-
-#ifndef CPPHTTPLIB_HEADER_MAX_COUNT
-#define CPPHTTPLIB_HEADER_MAX_COUNT 100
-#endif
-
-#ifndef CPPHTTPLIB_REDIRECT_MAX_COUNT
-#define CPPHTTPLIB_REDIRECT_MAX_COUNT 20
-#endif
-
-#ifndef CPPHTTPLIB_INTERIM_RESPONSE_MAX_COUNT
-#define CPPHTTPLIB_INTERIM_RESPONSE_MAX_COUNT 100
-#endif
-
-#ifndef CPPHTTPLIB_MULTIPART_FORM_DATA_FILE_MAX_COUNT
-#define CPPHTTPLIB_MULTIPART_FORM_DATA_FILE_MAX_COUNT 1024
-#endif
-
 #ifndef CPPHTTPLIB_PAYLOAD_MAX_LENGTH
 #define CPPHTTPLIB_PAYLOAD_MAX_LENGTH (size_t{100} * 1024 * 1024)
-#endif
-
-#ifndef CPPHTTPLIB_UNREAD_PAYLOAD_MAX_LENGTH
-#define CPPHTTPLIB_UNREAD_PAYLOAD_MAX_LENGTH (256 * 1024)
-#endif
-
-#ifndef CPPHTTPLIB_SSE_MAX_EVENT_LENGTH
-#define CPPHTTPLIB_SSE_MAX_EVENT_LENGTH (16 * 1024 * 1024)
-#endif
-
-#ifndef CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH
-#define CPPHTTPLIB_FORM_URL_ENCODED_PAYLOAD_MAX_LENGTH 8192
-#endif
-
-#ifndef CPPHTTPLIB_STATIC_FILE_COMPRESSION_MIN_LENGTH
-
-#define CPPHTTPLIB_STATIC_FILE_COMPRESSION_MIN_LENGTH 1400
-#endif
-
-#ifndef CPPHTTPLIB_STATIC_FILE_COMPRESSION_MAX_LENGTH
-#define CPPHTTPLIB_STATIC_FILE_COMPRESSION_MAX_LENGTH (4 * 1024 * 1024)
-#endif
-
-#ifndef CPPHTTPLIB_RANGE_MAX_COUNT
-#define CPPHTTPLIB_RANGE_MAX_COUNT 1024
-#endif
-
-#ifndef CPPHTTPLIB_REGEX_ROUTE_PATH_MAX_LENGTH
-#define CPPHTTPLIB_REGEX_ROUTE_PATH_MAX_LENGTH 256
 #endif
 
 #ifndef CPPHTTPLIB_TCP_NODELAY
@@ -212,91 +66,6 @@
 #define CPPHTTPLIB_COMPRESSION_BUFSIZ size_t(16384u)
 #endif
 
-#ifndef CPPHTTPLIB_THREAD_POOL_COUNT
-#define CPPHTTPLIB_THREAD_POOL_COUNT                                           \
-  ((std::max)(8u, std::thread::hardware_concurrency() > 0                      \
-                      ? std::thread::hardware_concurrency() - 1                \
-                      : 0))
-#endif
-
-#ifndef CPPHTTPLIB_THREAD_POOL_MAX_COUNT
-#define CPPHTTPLIB_THREAD_POOL_MAX_COUNT (CPPHTTPLIB_THREAD_POOL_COUNT * 4)
-#endif
-
-#ifndef CPPHTTPLIB_THREAD_POOL_IDLE_TIMEOUT
-#define CPPHTTPLIB_THREAD_POOL_IDLE_TIMEOUT 3
-#endif
-
-#ifndef CPPHTTPLIB_RECV_FLAGS
-#define CPPHTTPLIB_RECV_FLAGS 0
-#endif
-
-#ifndef CPPHTTPLIB_SEND_FLAGS
-#define CPPHTTPLIB_SEND_FLAGS 0
-#endif
-
-#ifndef CPPHTTPLIB_LISTEN_BACKLOG
-#define CPPHTTPLIB_LISTEN_BACKLOG 128
-#endif
-
-#ifndef CPPHTTPLIB_MAX_LINE_LENGTH
-#define CPPHTTPLIB_MAX_LINE_LENGTH 32768
-#endif
-
-static_assert(CPPHTTPLIB_REQUEST_URI_MAX_LENGTH > 0,
-              "CPPHTTPLIB_REQUEST_URI_MAX_LENGTH must be positive");
-static_assert(CPPHTTPLIB_HEADER_MAX_LENGTH > 0,
-              "CPPHTTPLIB_HEADER_MAX_LENGTH must be positive");
-static_assert(CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH > 0,
-              "CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH must be positive");
-static_assert(CPPHTTPLIB_HEADER_MAX_COUNT > 0,
-              "CPPHTTPLIB_HEADER_MAX_COUNT must be positive");
-static_assert(CPPHTTPLIB_MAX_LINE_LENGTH > 0,
-              "CPPHTTPLIB_MAX_LINE_LENGTH must be positive");
-
-#ifndef CPPHTTPLIB_WEBSOCKET_MAX_PAYLOAD_LENGTH
-#define CPPHTTPLIB_WEBSOCKET_MAX_PAYLOAD_LENGTH 16777216
-#endif
-
-#ifdef CPPHTTPLIB_WEBSOCKET_READ_TIMEOUT_SECOND
-#pragma message(                                                               \
-    "CPPHTTPLIB_WEBSOCKET_READ_TIMEOUT_SECOND is deprecated; define "          \
-    "CPPHTTPLIB_WEBSOCKET_CLIENT_READ_TIMEOUT_SECOND and/or "                  \
-    "CPPHTTPLIB_WEBSOCKET_SERVER_READ_TIMEOUT_SECOND instead")
-#ifndef CPPHTTPLIB_WEBSOCKET_CLIENT_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_WEBSOCKET_CLIENT_READ_TIMEOUT_SECOND                        \
-  CPPHTTPLIB_WEBSOCKET_READ_TIMEOUT_SECOND
-#endif
-#ifndef CPPHTTPLIB_WEBSOCKET_SERVER_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_WEBSOCKET_SERVER_READ_TIMEOUT_SECOND                        \
-  CPPHTTPLIB_WEBSOCKET_READ_TIMEOUT_SECOND
-#endif
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_CLIENT_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_WEBSOCKET_CLIENT_READ_TIMEOUT_SECOND 0
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_SERVER_READ_TIMEOUT_SECOND
-#define CPPHTTPLIB_WEBSOCKET_SERVER_READ_TIMEOUT_SECOND 300
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_CLOSE_TIMEOUT_SECOND
-#define CPPHTTPLIB_WEBSOCKET_CLOSE_TIMEOUT_SECOND 5
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_PING_INTERVAL_SECOND
-#define CPPHTTPLIB_WEBSOCKET_PING_INTERVAL_SECOND 30
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_MAX_MISSED_PONGS
-#define CPPHTTPLIB_WEBSOCKET_MAX_MISSED_PONGS 0
-#endif
-
-#ifndef CPPHTTPLIB_WEBSOCKET_TCP_NODELAY
-#define CPPHTTPLIB_WEBSOCKET_TCP_NODELAY true
-#endif
-
 #include <arpa/inet.h>
 #if !defined(_AIX) && !defined(__MVS__)
 #include <ifaddrs.h>
@@ -315,8 +84,11 @@ static_assert(CPPHTTPLIB_MAX_LINE_LENGTH > 0,
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
+
+#ifndef SOCK_CLOEXEC
+#include <fcntl.h>
+#endif
 
 using socket_t = int;
 #ifndef INVALID_SOCKET
@@ -340,7 +112,6 @@ using socket_t = int;
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <fcntl.h>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -358,7 +129,6 @@ using socket_t = int;
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <sys/stat.h>
 #include <system_error>
 #include <thread>
 #include <type_traits>
@@ -415,9 +185,143 @@ namespace httplib {
 
 namespace detail {
 
+inline constexpr auto version = "0.73.0";
+
+#ifdef CPPHTTPLIB_CONNECTION_TIMEOUT_SECOND
+inline constexpr auto config_connection_timeout_second =
+    CPPHTTPLIB_CONNECTION_TIMEOUT_SECOND;
+#else
+inline constexpr auto config_connection_timeout_second = 300;
+#endif
+#ifdef CPPHTTPLIB_CONNECTION_TIMEOUT_USECOND
+inline constexpr auto config_connection_timeout_usecond =
+    CPPHTTPLIB_CONNECTION_TIMEOUT_USECOND;
+#else
+inline constexpr auto config_connection_timeout_usecond = 0;
+#endif
+#ifdef CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND
+inline constexpr auto config_connection_attempt_delay_msecond =
+    CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND;
+#else
+inline constexpr auto config_connection_attempt_delay_msecond = 250;
+#endif
+#ifdef CPPHTTPLIB_CLIENT_READ_TIMEOUT_SECOND
+inline constexpr auto config_client_read_timeout_second =
+    CPPHTTPLIB_CLIENT_READ_TIMEOUT_SECOND;
+#else
+inline constexpr auto config_client_read_timeout_second = 300;
+#endif
+#ifdef CPPHTTPLIB_CLIENT_READ_TIMEOUT_USECOND
+inline constexpr auto config_client_read_timeout_usecond =
+    CPPHTTPLIB_CLIENT_READ_TIMEOUT_USECOND;
+#else
+inline constexpr auto config_client_read_timeout_usecond = 0;
+#endif
+#ifdef CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_SECOND
+inline constexpr auto config_client_write_timeout_second =
+    CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_SECOND;
+#else
+inline constexpr auto config_client_write_timeout_second = 5;
+#endif
+#ifdef CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_USECOND
+inline constexpr auto config_client_write_timeout_usecond =
+    CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_USECOND;
+#else
+inline constexpr auto config_client_write_timeout_usecond = 0;
+#endif
+#ifdef CPPHTTPLIB_CLIENT_MAX_TIMEOUT_MSECOND
+inline constexpr auto config_client_max_timeout_msecond =
+    CPPHTTPLIB_CLIENT_MAX_TIMEOUT_MSECOND;
+#else
+inline constexpr auto config_client_max_timeout_msecond = 0;
+#endif
+#ifdef CPPHTTPLIB_EXPECT_100_THRESHOLD
+inline constexpr auto config_expect_100_threshold =
+    CPPHTTPLIB_EXPECT_100_THRESHOLD;
+#else
+inline constexpr auto config_expect_100_threshold = 1024;
+#endif
+#ifdef CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND
+inline constexpr auto config_expect_100_timeout_msecond =
+    CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND;
+#else
+inline constexpr auto config_expect_100_timeout_msecond = 1000;
+#endif
+#ifdef CPPHTTPLIB_REQUEST_URI_MAX_LENGTH
+inline constexpr auto config_request_uri_max_length =
+    CPPHTTPLIB_REQUEST_URI_MAX_LENGTH;
+#else
+inline constexpr auto config_request_uri_max_length = 8192;
+#endif
+#ifdef CPPHTTPLIB_HEADER_MAX_LENGTH
+inline constexpr auto config_header_max_length = CPPHTTPLIB_HEADER_MAX_LENGTH;
+#else
+inline constexpr auto config_header_max_length = 8192;
+#endif
+#ifdef CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH
+inline constexpr auto config_response_header_max_length =
+    CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH;
+#else
+inline constexpr auto config_response_header_max_length = 32768;
+#endif
+#ifdef CPPHTTPLIB_HEADER_MAX_COUNT
+inline constexpr auto config_header_max_count = CPPHTTPLIB_HEADER_MAX_COUNT;
+#else
+inline constexpr auto config_header_max_count = 100;
+#endif
+#ifdef CPPHTTPLIB_REDIRECT_MAX_COUNT
+inline constexpr auto config_redirect_max_count = CPPHTTPLIB_REDIRECT_MAX_COUNT;
+#else
+inline constexpr auto config_redirect_max_count = 20;
+#endif
+#ifdef CPPHTTPLIB_INTERIM_RESPONSE_MAX_COUNT
+inline constexpr auto config_interim_response_max_count =
+    CPPHTTPLIB_INTERIM_RESPONSE_MAX_COUNT;
+#else
+inline constexpr auto config_interim_response_max_count = 100;
+#endif
+#ifdef CPPHTTPLIB_RECV_FLAGS
+inline constexpr auto config_recv_flags = CPPHTTPLIB_RECV_FLAGS;
+#else
+inline constexpr auto config_recv_flags = 0;
+#endif
+#ifdef CPPHTTPLIB_SEND_FLAGS
+inline constexpr auto config_send_flags = CPPHTTPLIB_SEND_FLAGS;
+#else
+inline constexpr auto config_send_flags = 0;
+#endif
+#ifdef CPPHTTPLIB_MAX_LINE_LENGTH
+inline constexpr auto config_max_line_length = CPPHTTPLIB_MAX_LINE_LENGTH;
+#else
+inline constexpr auto config_max_line_length = 32768;
+#endif
+
+static_assert(config_request_uri_max_length > 0,
+              "CPPHTTPLIB_REQUEST_URI_MAX_LENGTH must be positive");
+static_assert(config_header_max_length > 0,
+              "CPPHTTPLIB_HEADER_MAX_LENGTH must be positive");
+static_assert(config_response_header_max_length > 0,
+              "CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH must be positive");
+static_assert(config_header_max_count > 0,
+              "CPPHTTPLIB_HEADER_MAX_COUNT must be positive");
+static_assert(config_max_line_length > 0,
+              "CPPHTTPLIB_MAX_LINE_LENGTH must be positive");
+
 struct SocketTimeout {
   time_t seconds;
   time_t microseconds;
+};
+
+struct SocketEndpoint {
+  int port;
+  int address_family;
+  int socket_flags;
+};
+
+struct ClientSocketTimeouts {
+  SocketTimeout connection;
+  SocketTimeout read;
+  SocketTimeout write;
 };
 
 inline constexpr time_t milliseconds_per_second = 1000;
@@ -846,78 +750,26 @@ inline auto resolve_relative_location(const std::string &location,
 
 } // namespace detail
 
-enum class SystemCAMode { Auto, Enabled, Disabled };
+enum class SystemCAMode : std::uint8_t { Auto, Enabled, Disabled };
 
-enum StatusCode {
-
-  Continue_100 = 100,
-  SwitchingProtocol_101 = 101,
-  Processing_102 = 102,
-  EarlyHints_103 = 103,
-
-  OK_200 = 200,
-  Created_201 = 201,
-  Accepted_202 = 202,
-  NonAuthoritativeInformation_203 = 203,
-  NoContent_204 = 204,
-  ResetContent_205 = 205,
-  PartialContent_206 = 206,
-  MultiStatus_207 = 207,
-  AlreadyReported_208 = 208,
-  IMUsed_226 = 226,
-
-  MultipleChoices_300 = 300,
-  MovedPermanently_301 = 301,
-  Found_302 = 302,
-  SeeOther_303 = 303,
-  NotModified_304 = 304,
-  UseProxy_305 = 305,
-  unused_306 = 306,
-  TemporaryRedirect_307 = 307,
-  PermanentRedirect_308 = 308,
-
-  BadRequest_400 = 400,
-  Unauthorized_401 = 401,
-  PaymentRequired_402 = 402,
-  Forbidden_403 = 403,
-  NotFound_404 = 404,
-  MethodNotAllowed_405 = 405,
-  NotAcceptable_406 = 406,
-  ProxyAuthenticationRequired_407 = 407,
-  RequestTimeout_408 = 408,
-  Conflict_409 = 409,
-  Gone_410 = 410,
-  LengthRequired_411 = 411,
-  PreconditionFailed_412 = 412,
-  PayloadTooLarge_413 = 413,
-  UriTooLong_414 = 414,
-  UnsupportedMediaType_415 = 415,
-  RangeNotSatisfiable_416 = 416,
-  ExpectationFailed_417 = 417,
-  ImATeapot_418 = 418,
-  MisdirectedRequest_421 = 421,
-  UnprocessableContent_422 = 422,
-  Locked_423 = 423,
-  FailedDependency_424 = 424,
-  TooEarly_425 = 425,
-  UpgradeRequired_426 = 426,
-  PreconditionRequired_428 = 428,
-  TooManyRequests_429 = 429,
-  RequestHeaderFieldsTooLarge_431 = 431,
-  UnavailableForLegalReasons_451 = 451,
-
-  InternalServerError_500 = 500,
-  NotImplemented_501 = 501,
-  BadGateway_502 = 502,
-  ServiceUnavailable_503 = 503,
-  GatewayTimeout_504 = 504,
-  HttpVersionNotSupported_505 = 505,
-  VariantAlsoNegotiates_506 = 506,
-  InsufficientStorage_507 = 507,
-  LoopDetected_508 = 508,
-  NotExtended_510 = 510,
-  NetworkAuthenticationRequired_511 = 511,
-};
+namespace StatusCode {
+inline constexpr int Continue_100 = 100;
+inline constexpr int SwitchingProtocol_101 = 101;
+inline constexpr int OK_200 = 200;
+inline constexpr int NoContent_204 = 204;
+inline constexpr int MovedPermanently_301 = 301;
+inline constexpr int Found_302 = 302;
+inline constexpr int SeeOther_303 = 303;
+inline constexpr int NotModified_304 = 304;
+inline constexpr int TemporaryRedirect_307 = 307;
+inline constexpr int PermanentRedirect_308 = 308;
+inline constexpr int BadRequest_400 = 400;
+inline constexpr int Unauthorized_401 = 401;
+inline constexpr int ProxyAuthenticationRequired_407 = 407;
+inline constexpr int PayloadTooLarge_413 = 413;
+inline constexpr int UnsupportedMediaType_415 = 415;
+inline constexpr int InternalServerError_500 = 500;
+} // namespace StatusCode
 
 namespace detail {
 
@@ -933,6 +785,11 @@ public:
 
 private:
   static auto npos() -> size_type { return static_cast<size_type>(-1); }
+
+  struct IteratorPosition {
+    size_type index;
+    size_type key_index;
+  };
 
   static auto keys_equal(const std::string &left, const std::string &right)
       -> bool {
@@ -950,8 +807,7 @@ private:
     iterator_t() : data_(), idx_(0), size_(0), key_idx_(npos()) {}
 
     template <typename U>
-    // NOLINTNEXTLINE(google-explicit-constructor, hicpp-explicit-conversions): iterator conversion is intentional.
-    iterator_t(const iterator_t<U> &rhs)
+    explicit iterator_t(const iterator_t<U> &rhs)
       requires(std::is_convertible_v<U *, V *>)
         : data_(rhs.data_), idx_(rhs.idx_), size_(rhs.size_),
           key_idx_(rhs.key_idx_) {}
@@ -1012,8 +868,9 @@ private:
     friend class insertion_ordered_multimap;
     template <typename> friend class iterator_t;
 
-    iterator_t(V *data, size_type idx, size_type size, size_type key_idx)
-        : data_(data, size), idx_(idx), size_(size), key_idx_(key_idx) {}
+    iterator_t(std::span<V> data, IteratorPosition position)
+        : data_(data), idx_(position.index), size_(data.size()),
+          key_idx_(position.key_index) {}
 
     [[nodiscard]] auto matches(size_type index) const -> bool {
       return keys_equal(data_[index].first, data_[key_idx_].first);
@@ -1044,9 +901,6 @@ public:
   [[nodiscard]] auto end() const -> const_iterator {
     return make_citer(entries_.size(), npos());
   }
-  [[nodiscard]] auto cbegin() const -> const_iterator { return begin(); }
-  [[nodiscard]] auto cend() const -> const_iterator { return end(); }
-
   [[nodiscard]] auto empty() const -> bool { return entries_.empty(); }
   [[nodiscard]] auto size() const -> size_type { return entries_.size(); }
   void clear() { entries_.clear(); }
@@ -1177,12 +1031,13 @@ private:
   }
 
   auto make_iter(size_type idx, size_type key_idx) -> iterator {
-    return iterator(entries_.data(), idx, entries_.size(), key_idx);
+    return iterator(std::span(entries_), {.index = idx, .key_index = key_idx});
   }
 
   [[nodiscard]] auto make_citer(size_type idx, size_type key_idx) const
       -> const_iterator {
-    return const_iterator(entries_.data(), idx, entries_.size(), key_idx);
+    return const_iterator(std::span(entries_),
+                          {.index = idx, .key_index = key_idx});
   }
 
   std::vector<value_type> entries_;
@@ -1349,7 +1204,7 @@ using UploadFormDataItems = std::vector<UploadFormData>;
 
 class DataSink {
 public:
-  DataSink() : os(&sb_), sb_(*this) {}
+  DataSink() = default;
   ~DataSink() = default;
 
   DataSink(const DataSink &) = delete;
@@ -1357,45 +1212,15 @@ public:
   DataSink(DataSink &&) = delete;
   auto operator=(DataSink &&) -> DataSink & = delete;
 
-  std::function<bool(const char *data, size_t data_len)> write;
-
-  std::function<bool()> is_writable = []() { return true; };
-  std::function<void()> done = []() {};
-  std::function<void(const Headers &trailer)> done_with_trailer =
-      [this](const Headers &) { done(); };
-
-  std::ostream os;
+  auto write(const char *data, size_t data_len) const -> bool {
+    return write_(data, data_len);
+  }
+  void set_write(std::function<bool(const char *, size_t)> callback) {
+    write_ = std::move(callback);
+  }
 
 private:
-  class data_sink_streambuf final : public std::streambuf {
-  public:
-    explicit data_sink_streambuf(DataSink &sink) : sink_(sink) {}
-
-  protected:
-    auto xsputn(const char *source, std::streamsize count)
-        -> std::streamsize override {
-      if (sink_.write(source, static_cast<size_t>(count))) {
-        return count;
-      }
-      return 0;
-    }
-
-    auto overflow(int_type ch) -> int_type override {
-      if (traits_type::eq_int_type(ch, traits_type::eof())) {
-        return traits_type::not_eof(ch);
-      }
-      auto character = traits_type::to_char_type(ch);
-      if (sink_.write(&character, 1)) {
-        return ch;
-      }
-      return traits_type::eof();
-    }
-
-  private:
-    DataSink &sink_;
-  };
-
-  data_sink_streambuf sb_;
+  std::function<bool(const char *, size_t)> write_;
 };
 
 using ContentProvider =
@@ -1420,25 +1245,20 @@ using ContentReceiver =
 
 using FormDataHeader = std::function<bool(const FormData &file)>;
 
-// NOLINTNEXTLINE(misc-include-cleaner): POSIX defines ssize_t in platform headers.
-using Range = std::pair<ssize_t, ssize_t>;
-using Ranges = std::vector<Range>;
-
 #ifdef CPPHTTPLIB_SSL_ENABLED
 
 namespace tls {
 
 using ctx_t = void *;
 using session_t = void *;
-using const_session_t = const void *;
 using cert_t = void *;
 
-enum class Version {
+enum class Version : std::uint16_t {
   TLS1_2 = 0x0303,
   TLS1_3 = 0x0304,
 };
 
-enum class ErrorCode : int {
+enum class ErrorCode : std::uint8_t {
   Success = 0,
   WantRead,
   WantWrite,
@@ -1475,7 +1295,6 @@ struct Request {
   std::string version;
   std::string target;
   MultipartFormData form;
-  Ranges ranges;
   Match matches;
   std::unordered_map<std::string, std::string> path_params;
   std::function<bool()> is_connection_closed = []() { return true; };
@@ -1496,17 +1315,12 @@ struct Request {
   bool body_read_started_ = false;
   bool body_consumed_ = false;
   bool expect_100_continue_pending_ = false;
-  size_t redirect_count_ = CPPHTTPLIB_REDIRECT_MAX_COUNT;
+  size_t redirect_count_ = detail::config_redirect_max_count;
   size_t content_length_ = 0;
   ContentProvider content_provider_;
-  bool is_chunked_content_provider_ = false;
   size_t authorization_count_ = 0;
   std::chrono::time_point<std::chrono::steady_clock> start_time_ =
       (std::chrono::steady_clock::time_point::min)();
-
-#ifdef CPPHTTPLIB_SSL_ENABLED
-  tls::const_session_t ssl = nullptr;
-#endif
 };
 
 namespace detail {
@@ -1543,7 +1357,7 @@ struct Response {
   ~Response() = default;
 };
 
-enum class Error {
+enum class Error : std::uint8_t {
   Success = 0,
   Unknown,
   Connection,
@@ -1608,8 +1422,6 @@ public:
 
   virtual auto read(char *ptr, size_t size) -> ssize_t = 0;
   virtual auto write(const char *ptr, size_t size) -> ssize_t = 0;
-  virtual void get_remote_ip_and_port(std::string &ip, int &port) const = 0;
-  virtual void get_local_ip_and_port(std::string &ip, int &port) const = 0;
   [[nodiscard]] virtual auto socket() const -> socket_t = 0;
 
   [[nodiscard]] virtual auto duration() const -> time_t = 0;
@@ -1640,12 +1452,15 @@ public:
   [[nodiscard]] auto get_error() const -> Error { return error_; }
 
 protected:
+  void set_error(Error error) { error_ = error; }
+
+private:
   Error error_ = Error::Success;
 };
 
 using Logger = std::function<void(const Request &, const Response &)>;
 
-enum class Error;
+enum class Error : std::uint8_t;
 using ErrorLogger = std::function<void(const Error &, const Request *)>;
 
 using SocketOptions = std::function<void(socket_t sock)>;
@@ -1666,10 +1481,8 @@ auto set_socket_opt_time(socket_t sock, int level, int optname,
 class Result {
 public:
   Result() = default;
-  Result(std::unique_ptr<Response> &&res, Error err,
-         Headers &&request_headers = Headers{})
-      : res_(std::move(res)), err_(err),
-        request_headers_(std::move(request_headers)) {}
+  Result(std::unique_ptr<Response> &&res, Error err)
+      : res_(std::move(res)), err_(err) {}
 
   explicit operator bool() const { return res_ != nullptr; }
   auto operator==(std::nullptr_t) const -> bool { return res_ == nullptr; }
@@ -1686,24 +1499,6 @@ public:
 private:
   std::unique_ptr<Response> res_;
   Error err_ = Error::Unknown;
-  Headers request_headers_;
-
-#ifdef CPPHTTPLIB_SSL_ENABLED
-public:
-  Result(std::unique_ptr<Response> &&res, Error err, Headers &&request_headers,
-         int ssl_error)
-      : res_(std::move(res)), err_(err),
-        request_headers_(std::move(request_headers)), ssl_error_(ssl_error) {}
-  Result(std::unique_ptr<Response> &&res, Error err, Headers &&request_headers,
-         int ssl_error, uint64_t ssl_backend_error)
-      : res_(std::move(res)), err_(err),
-        request_headers_(std::move(request_headers)), ssl_error_(ssl_error),
-        ssl_backend_error_(ssl_backend_error) {}
-
-private:
-  int ssl_error_ = 0;
-  uint64_t ssl_backend_error_ = 0;
-#endif
 };
 
 namespace detail {
@@ -1729,8 +1524,6 @@ inline auto read_body_content(Stream *stream, BodyReader &br, char *buf,
   (void)stream;
   return br.read(buf, len);
 }
-
-class decompressor;
 
 enum class NoProxyKind : std::uint8_t {
   Wildcard,
@@ -1766,11 +1559,11 @@ public:
 
   explicit ClientImpl(const std::string &host);
 
-  explicit ClientImpl(const std::string &host, int port);
+  explicit ClientImpl(std::string host, int port);
 
   explicit ClientImpl(const std::string &host, int port,
-                      std::string client_cert_path,
-                      std::string client_key_path);
+                      const std::string &client_cert_path,
+                      const std::string &client_key_path);
 
   virtual ~ClientImpl();
 
@@ -1835,8 +1628,6 @@ public:
 
   void set_path_encode(bool on);
 
-  void set_compress(bool on);
-
   void set_decompress(bool on);
 
   void set_payload_max_length(size_t length);
@@ -1888,21 +1679,55 @@ protected:
 
   void tls_settings_changed() { tls_settings_version_++; }
 
+  [[nodiscard]] auto socket_timeouts() const -> detail::ClientSocketTimeouts {
+    return {.connection = {.seconds = connection_timeout_sec_,
+                           .microseconds = connection_timeout_usec_},
+            .read = {.seconds = read_timeout_sec_,
+                     .microseconds = read_timeout_usec_},
+            .write = {.seconds = write_timeout_sec_,
+                      .microseconds = write_timeout_usec_}};
+  }
+  [[nodiscard]] auto max_timeout_msec() const -> time_t {
+    return max_timeout_msec_;
+  }
+
   auto make_request_target(const Request &req) const -> std::string;
   auto process_request(Stream &strm, Request &req, Response &res,
                        bool close_connection, Error &error) -> bool;
 
-  auto write_content_with_provider(Stream &strm, const Request &req,
-                                   const detail::BodyProgress &progress,
-                                   Error &error) const -> bool;
+  static auto write_content_with_provider(Stream &strm, const Request &req,
+                                          const detail::BodyProgress &progress,
+                                          Error &error) -> bool;
 
   void output_log(const Request &req, const Response &res) const;
   void output_error_log(const Error &err, const Request *req) const;
 
+private:
+  friend class SSLClient;
+
   const std::string host_;
+  Socket socket_;
   const int port_;
 
-  Socket socket_;
+  int address_family_ = AF_UNSPEC;
+  int proxy_port_ = -1;
+  bool socket_should_be_closed_when_request_is_done_ = false;
+  bool keep_alive_ = false;
+  bool follow_location_ = false;
+  bool path_encode_ = true;
+  bool tcp_nodelay_ = CPPHTTPLIB_TCP_NODELAY;
+  bool ipv6_v6only_ = CPPHTTPLIB_IPV6_V6ONLY;
+  bool decompress_ = true;
+  bool has_payload_max_length_ = false;
+  mutable bool host_normalized_valid_ = false;
+
+#ifdef CPPHTTPLIB_SSL_ENABLED
+  int last_ssl_error_ = 0;
+  bool server_certificate_verification_ = true;
+  bool server_hostname_verification_ = true;
+  SystemCAMode system_ca_mode_ = SystemCAMode::Auto;
+#endif
+
   mutable std::mutex socket_mutex_;
   std::recursive_mutex request_mutex_;
 
@@ -1912,7 +1737,6 @@ protected:
 
   size_t socket_requests_in_flight_ = 0;
   std::thread::id socket_requests_are_from_thread_;
-  bool socket_should_be_closed_when_request_is_done_ = false;
 
   ClientImpl *redirect_client_ = nullptr;
 
@@ -1922,6 +1746,8 @@ protected:
   size_t request_lock_depth_ = 0;
 
   std::function<bool()> redirecting_call_stopped_;
+
+protected:
   auto stop_interrupt() const -> std::function<bool()> {
     auto at_start = stop_count_at_start_;
     return [this, at_start] {
@@ -1930,6 +1756,7 @@ protected:
     };
   }
 
+private:
   class RequestLock {
   public:
     RequestLock(const RequestLock &) = delete;
@@ -1955,48 +1782,32 @@ protected:
 
   std::map<std::string, std::string> addr_map_;
 
-  std::map<std::string, std::string> tunnel_addr_map_;
-
   Headers default_headers_;
 
   std::function<ssize_t(Stream &, Headers &)> header_writer_ =
       detail::write_headers;
 
-  std::string client_cert_path_;
-  std::string client_key_path_;
+  std::map<std::string, std::string> tunnel_addr_map_;
 
-  time_t connection_timeout_sec_ = CPPHTTPLIB_CONNECTION_TIMEOUT_SECOND;
-  time_t connection_timeout_usec_ = CPPHTTPLIB_CONNECTION_TIMEOUT_USECOND;
-  time_t read_timeout_sec_ = CPPHTTPLIB_CLIENT_READ_TIMEOUT_SECOND;
-  time_t read_timeout_usec_ = CPPHTTPLIB_CLIENT_READ_TIMEOUT_USECOND;
-  time_t write_timeout_sec_ = CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_SECOND;
-  time_t write_timeout_usec_ = CPPHTTPLIB_CLIENT_WRITE_TIMEOUT_USECOND;
-  time_t max_timeout_msec_ = CPPHTTPLIB_CLIENT_MAX_TIMEOUT_MSECOND;
+  time_t connection_timeout_sec_ = detail::config_connection_timeout_second;
+  time_t connection_timeout_usec_ = detail::config_connection_timeout_usecond;
+  time_t read_timeout_sec_ = detail::config_client_read_timeout_second;
+  time_t read_timeout_usec_ = detail::config_client_read_timeout_usecond;
+  time_t write_timeout_sec_ = detail::config_client_write_timeout_second;
+  time_t write_timeout_usec_ = detail::config_client_write_timeout_usecond;
+  time_t max_timeout_msec_ = detail::config_client_max_timeout_msecond;
 
   std::string basic_auth_username_;
   std::string basic_auth_password_;
   std::string bearer_token_auth_token_;
 
-  bool keep_alive_ = false;
-  bool follow_location_ = false;
-
-  bool path_encode_ = true;
-
-  int address_family_ = AF_UNSPEC;
-  bool tcp_nodelay_ = CPPHTTPLIB_TCP_NODELAY;
-  bool ipv6_v6only_ = CPPHTTPLIB_IPV6_V6ONLY;
   SocketOptions socket_options_ = nullptr;
 
-  bool compress_ = false;
-  bool decompress_ = true;
-
   size_t payload_max_length_ = CPPHTTPLIB_PAYLOAD_MAX_LENGTH;
-  bool has_payload_max_length_ = false;
 
   std::string interface_;
 
   std::string proxy_host_;
-  int proxy_port_ = -1;
 
   std::string proxy_basic_auth_username_;
   std::string proxy_basic_auth_password_;
@@ -2005,13 +1816,11 @@ protected:
   std::vector<detail::NoProxyEntry> no_proxy_entries_;
 
   mutable detail::NormalizedTarget host_normalized_;
-  mutable bool host_normalized_valid_ = false;
 
   mutable std::mutex logger_mutex_;
   Logger logger_;
   ErrorLogger error_logger_;
 
-private:
   auto send_(Request &req, Response &res, Error &error) -> bool;
   auto send_(Request req) -> Result;
 
@@ -2022,9 +1831,9 @@ private:
   auto write_request(Stream &strm, Request &req, bool close_connection,
                      const detail::BodyProgress &progress, Error &error,
                      bool skip_body, bool &rejected_locally) -> bool;
-  auto write_request_body(Stream &strm, Request &req,
-                          const detail::BodyProgress &progress, Error &error)
-      -> bool;
+  static auto write_request_body(Stream &strm, Request &req,
+                                 const detail::BodyProgress &progress,
+                                 Error &error) -> bool;
   void prepare_default_headers(Request &request, bool for_stream,
                                const std::string &ct);
   auto redirect(Request &req, Response &res, Error &error) -> bool;
@@ -2039,6 +1848,15 @@ private:
                      Error &error) -> bool;
   auto handle_request(Stream &strm, Request &req, Response &res,
                       bool close_connection, Error &error) -> bool;
+  auto read_expect_continue(Stream &strm, const Request &req,
+                            Response &res) const -> bool;
+  auto complete_expect_continue(Stream &strm, Request &req, Response &res,
+                                const detail::BodyProgress &upload_progress,
+                                Error &error) -> bool;
+  auto read_response_body(Stream &strm, const Request &req, Response &res,
+                          bool answered_by_client,
+                          const detail::BodyProgress &download_progress,
+                          Error &error) const -> bool;
   auto answers_auth_challenge(const Request &req, const Response &res,
                               std::map<std::string, std::string> &auth) const
       -> bool;
@@ -2063,17 +1881,14 @@ public:
   void enable_server_hostname_verification(bool enabled);
   void enable_system_ca(bool enabled);
 
-protected:
+private:
   std::string digest_auth_username_;
   std::string digest_auth_password_;
+
   std::string proxy_digest_auth_username_;
   std::string proxy_digest_auth_password_;
   std::string ca_cert_file_path_;
   std::string ca_cert_dir_path_;
-  bool server_certificate_verification_ = true;
-  bool server_hostname_verification_ = true;
-  SystemCAMode system_ca_mode_ = SystemCAMode::Auto;
-  int last_ssl_error_ = 0;
   uint64_t last_backend_error_ = 0;
 #endif
 };
@@ -2171,8 +1986,6 @@ public:
   void set_follow_location(bool on);
 
   void set_path_encode(bool on);
-
-  void set_compress(bool on);
 
   void set_decompress(bool on);
 
@@ -2387,12 +2200,6 @@ Client::set_max_timeout(const std::chrono::duration<Rep, Period> &duration) {
   cli_->set_max_timeout(duration);
 }
 
-auto hosted_at(const std::string &hostname) -> std::string;
-
-void hosted_at(const std::string &hostname, std::vector<std::string> &addrs);
-
-auto encode_path_component(const std::string &component) -> std::string;
-auto decode_path_component(const std::string &component) -> std::string;
 auto encode_query_component(const std::string &component,
                             bool space_as_plus = true) -> std::string;
 auto decode_query_component(const std::string &component,
@@ -2445,19 +2252,15 @@ auto has_header_token(const Headers &headers, const std::string &key,
                       std::string_view token) -> bool;
 
 auto process_client_socket(
-    socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
-    time_t write_timeout_sec, time_t write_timeout_usec,
+    socket_t sock, SocketTimeout read_timeout, SocketTimeout write_timeout,
     time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
     const std::function<bool(Stream &)> &callback) -> bool;
 
 auto create_client_socket(const std::string &host, const std::string &ip,
-                          int port, int address_family, bool tcp_nodelay,
+                          SocketEndpoint endpoint, bool tcp_nodelay,
                           bool ipv6_v6only, SocketOptions socket_options,
-                          time_t connection_timeout_sec,
-                          time_t connection_timeout_usec,
-                          time_t read_timeout_sec, time_t read_timeout_usec,
-                          time_t write_timeout_sec, time_t write_timeout_usec,
+                          ClientSocketTimeouts timeouts,
                           const std::string &intf, Error &error,
                           const std::function<bool()> &interrupted = nullptr)
     -> socket_t;
@@ -2500,8 +2303,6 @@ public:
   [[nodiscard]] auto wait_writable() const -> bool override;
   auto read(char *ptr, size_t size) -> ssize_t override;
   auto write(const char *ptr, size_t size) -> ssize_t override;
-  void get_remote_ip_and_port(std::string &ip, int &port) const override;
-  void get_local_ip_and_port(std::string &ip, int &port) const override;
   [[nodiscard]] auto socket() const -> socket_t override;
   [[nodiscard]] auto duration() const -> time_t override;
 
@@ -2512,57 +2313,15 @@ private:
   size_t position = 0;
 };
 
-class compressor {
-public:
-  compressor() = default;
-  compressor(const compressor &) = default;
-  auto operator=(const compressor &) -> compressor & = default;
-  compressor(compressor &&) = default;
-  auto operator=(compressor &&) -> compressor & = default;
-
-  virtual ~compressor() = default;
-
-  using Callback = std::function<bool(const char *data, size_t data_len)>;
-  virtual auto compress(const char *data, size_t data_length, bool last,
-                        Callback callback) -> bool = 0;
-};
-
-class decompressor {
-public:
-  decompressor() = default;
-  decompressor(const decompressor &) = default;
-  auto operator=(const decompressor &) -> decompressor & = default;
-  decompressor(decompressor &&) = default;
-  auto operator=(decompressor &&) -> decompressor & = default;
-
-  virtual ~decompressor() = default;
-
-  [[nodiscard]] virtual auto is_valid() const -> bool = 0;
-
-  using Callback = std::function<bool(const char *data, size_t data_len)>;
-  virtual auto decompress(const char *data, size_t data_length,
-                          Callback callback) -> bool = 0;
-  [[nodiscard]] virtual auto is_finished() const -> bool = 0;
-};
-
-class nocompressor final : public compressor {
-public:
-  nocompressor() = default;
-  nocompressor(const nocompressor &) = default;
-  auto operator=(const nocompressor &) -> nocompressor & = default;
-  nocompressor(nocompressor &&) = default;
-  auto operator=(nocompressor &&) -> nocompressor & = default;
-
-  ~nocompressor() override = default;
-
-  auto compress(const char *data, size_t data_length, bool /*last*/,
-                Callback callback) -> bool override;
-};
-
 class stream_line_reader {
 public:
   stream_line_reader(Stream &strm, char *fixed_buffer,
                      size_t fixed_buffer_size);
+  stream_line_reader(const stream_line_reader &) = default;
+  stream_line_reader(stream_line_reader &&) = default;
+  auto operator=(const stream_line_reader &) -> stream_line_reader & = delete;
+  auto operator=(stream_line_reader &&) -> stream_line_reader & = delete;
+  ~stream_line_reader() = default;
   [[nodiscard]] auto ptr() const -> const char *;
   [[nodiscard]] auto size() const -> size_t;
   [[nodiscard]] auto end_with_crlf() const -> bool;
@@ -2572,9 +2331,9 @@ private:
   void append(char character);
   void append(const char *data, size_t size);
 
-  Stream &strm_;
+  std::reference_wrapper<Stream> strm_;
   char *fixed_buffer_;
-  const size_t fixed_buffer_size_;
+  size_t fixed_buffer_size_;
   size_t fixed_buffer_used_size_ = 0;
   std::string growable_buffer_;
 };
@@ -2582,8 +2341,13 @@ private:
 auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
                     const Headers &src_headers) -> bool;
 
+struct ChunkedPayloadInfo {
+  size_t offset = 0;
+  size_t total = 0;
+};
+
 struct ChunkedDecoder {
-  Stream &strm;
+  std::reference_wrapper<Stream> strm;
   size_t chunk_remaining = 0;
   bool finished = false;
   std::array<char, 64> line_buf{};
@@ -2592,33 +2356,16 @@ struct ChunkedDecoder {
   size_t overhead = 0;
 
   explicit ChunkedDecoder(Stream &stream);
+  ChunkedDecoder(const ChunkedDecoder &) = default;
+  ChunkedDecoder(ChunkedDecoder &&) = default;
+  auto operator=(const ChunkedDecoder &) -> ChunkedDecoder & = delete;
+  auto operator=(ChunkedDecoder &&) -> ChunkedDecoder & = delete;
+  ~ChunkedDecoder() = default;
 
-  auto read_payload(char *buf, size_t len, size_t &out_chunk_offset,
-                    size_t &out_chunk_total) -> ssize_t;
+  auto read_payload(char *buf, size_t len, ChunkedPayloadInfo &chunk_info)
+      -> ssize_t;
 
   auto parse_trailers_into(Headers &dest, const Headers &src_headers) -> bool;
-};
-
-class mmap {
-public:
-  explicit mmap(const char *path);
-  ~mmap();
-  mmap(const mmap &) = delete;
-  auto operator=(const mmap &) -> mmap & = delete;
-  mmap(mmap &&) = delete;
-  auto operator=(mmap &&) -> mmap & = delete;
-
-  auto open(const char *path) -> bool;
-  void close();
-
-  [[nodiscard]] auto is_open() const -> bool;
-  [[nodiscard]] auto size() const -> size_t;
-
-  auto read(size_t offset, char *buf, size_t len) const -> size_t;
-
-private:
-  int fd_ = -1;
-  size_t size_ = 0;
 };
 
 namespace fields {
@@ -2651,10 +2398,13 @@ auto set_min_version(ctx_t ctx, Version version) -> bool;
 auto load_ca_file(ctx_t ctx, const char *file_path) -> bool;
 auto load_ca_dir(ctx_t ctx, const char *dir_path) -> bool;
 auto load_system_certs(ctx_t ctx) -> bool;
-auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                         const char *password) -> bool;
-auto set_client_cert_file(ctx_t ctx, const char *cert_path,
-                          const char *key_path, const char *password) -> bool;
+struct ClientCertificate {
+  const char *cert;
+  const char *key;
+  const char *password;
+};
+auto set_client_cert_pem(ctx_t ctx, ClientCertificate certificate) -> bool;
+auto set_client_cert_file(ctx_t ctx, ClientCertificate certificate) -> bool;
 void set_verify_client(ctx_t ctx, bool require);
 
 auto create_session(ctx_t ctx, socket_t sock) -> session_t;
@@ -2670,17 +2420,17 @@ auto connect_nonblocking(session_t session, socket_t sock,
 auto read(session_t session, void *buf, size_t len, TlsError &err) -> ssize_t;
 auto write(session_t session, const void *buf, size_t len, TlsError &err)
     -> ssize_t;
-auto pending(const_session_t session) -> int;
+auto pending(session_t session) -> int;
 void shutdown(session_t session, bool graceful);
 
 auto is_peer_closed(session_t session, socket_t sock) -> bool;
 auto is_peer_closed(session_t session, socket_t sock, TlsError &err) -> bool;
 
-auto get_peer_cert(const_session_t session) -> cert_t;
+auto get_peer_cert(session_t session) -> cert_t;
 void free_cert(cert_t cert);
 auto verify_hostname(cert_t cert, const char *hostname) -> bool;
 auto hostname_mismatch_code() -> uint64_t;
-auto get_verify_result(const_session_t session) -> std::int64_t;
+auto get_verify_result(session_t session) -> std::int64_t;
 auto get_error() -> uint64_t;
 
 } // namespace tls
@@ -2739,93 +2489,6 @@ inline auto from_hex_to_i(const std::string &input, size_t position,
     }
   }
   return true;
-}
-
-inline auto from_i_to_hex(size_t value) -> std::string {
-  constexpr size_t hex_digit_mask = 15;
-  constexpr size_t hex_shift_bits = 4;
-  constexpr std::string_view charset = "0123456789abcdef";
-  std::string ret;
-  while (true) {
-    ret.push_back(charset[value & hex_digit_mask]);
-    value >>= hex_shift_bits;
-    if (value == 0) {
-      break;
-    }
-  }
-  std::ranges::reverse(ret);
-  return ret;
-}
-
-inline auto fits_in_size_t(uint64_t value) -> bool {
-  return static_cast<uint64_t>(static_cast<size_t>(value)) == value;
-}
-
-inline auto to_utf8(int code, std::span<char, 4> buff) -> size_t {
-  constexpr uint32_t utf8_two_byte_lead = 0xC0;
-  constexpr uint32_t utf8_three_byte_lead = 0xE0;
-  constexpr uint32_t utf8_four_byte_lead = 0xF0;
-  constexpr uint32_t utf8_continuation_byte = 0x80;
-  constexpr uint32_t utf8_payload_mask = 0x3F;
-  constexpr uint32_t utf8_ascii_payload_mask = 0x7F;
-  constexpr uint32_t utf8_two_byte_payload_mask = 0x1F;
-  constexpr uint32_t utf8_three_byte_payload_mask = 0xF;
-  constexpr uint32_t utf8_four_byte_payload_mask = 0x7;
-  constexpr uint32_t utf8_two_byte_payload_shift = 6;
-  constexpr uint32_t utf8_three_byte_payload_shift = 12;
-  constexpr uint32_t utf8_four_byte_payload_shift = 18;
-  constexpr int unicode_surrogate_start = 0xD800;
-  constexpr int unicode_surrogate_end = 0xE000;
-  constexpr int unicode_max_code_point = 0x110000;
-  auto const unsigned_code = static_cast<uint32_t>(code);
-
-  if (code < 0x0080) {
-    buff[0] = static_cast<char>(unsigned_code & utf8_ascii_payload_mask);
-    return 1;
-  }
-  if (code < 0x0800) {
-    buff[0] = static_cast<char>(
-        utf8_two_byte_lead | ((unsigned_code >> utf8_two_byte_payload_shift) &
-                              utf8_two_byte_payload_mask));
-    buff[1] = static_cast<char>(utf8_continuation_byte |
-                                (unsigned_code & utf8_payload_mask));
-    return 2;
-  }
-  if (code >= unicode_surrogate_start && code < unicode_surrogate_end) {
-    return 0;
-  }
-  if (code < 0x10000) {
-    buff[0] =
-        static_cast<char>(utf8_three_byte_lead |
-                          ((unsigned_code >> utf8_three_byte_payload_shift) &
-                           utf8_three_byte_payload_mask));
-    buff[1] = static_cast<char>(
-        utf8_continuation_byte |
-        ((unsigned_code >> utf8_two_byte_payload_shift) & utf8_payload_mask));
-    buff[2] = static_cast<char>(utf8_continuation_byte |
-                                (unsigned_code & utf8_payload_mask));
-    return 3;
-  }
-  if (code < unicode_max_code_point) {
-    buff[0] = static_cast<char>(
-        utf8_four_byte_lead | ((unsigned_code >> utf8_four_byte_payload_shift) &
-                               utf8_four_byte_payload_mask));
-    buff[1] = static_cast<char>(
-        utf8_continuation_byte |
-        ((unsigned_code >> utf8_three_byte_payload_shift) & utf8_payload_mask));
-    buff[2] = static_cast<char>(
-        utf8_continuation_byte |
-        ((unsigned_code >> utf8_two_byte_payload_shift) & utf8_payload_mask));
-    buff[3] = static_cast<char>(utf8_continuation_byte |
-                                (unsigned_code & utf8_payload_mask));
-    return 4;
-  }
-
-  return 0;
-}
-
-inline auto to_utf8(int code, char *buff) -> size_t {
-  return to_utf8(code, std::span<char, 4>{buff, 4});
 }
 
 } // namespace detail
@@ -3012,7 +2675,7 @@ inline auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
   if (!trailer_header.empty()) {
 
     split(trailer_header, ',', [&](std::string_view field) {
-      if (declared_trailers.size() >= CPPHTTPLIB_HEADER_MAX_COUNT) {
+      if (declared_trailers.size() >= detail::config_header_max_count) {
         return;
       }
       std::string const key(field);
@@ -3024,11 +2687,11 @@ inline auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
 
   size_t trailer_header_count = 0;
   while (strcmp(line_reader.ptr(), "\r\n") != 0) {
-    if (line_reader.size() > CPPHTTPLIB_HEADER_MAX_LENGTH) {
+    if (line_reader.size() > detail::config_header_max_length) {
       return false;
     }
 
-    if (trailer_header_count >= CPPHTTPLIB_HEADER_MAX_COUNT) {
+    if (trailer_header_count >= detail::config_header_max_count) {
       return false;
     }
 
@@ -3269,7 +2932,7 @@ inline auto stream_line_reader::getline() -> bool {
   for (size_t i = 0;; i++) {
 
     size_t buffered_size = 0;
-    if (const auto *buffered = strm_.buffered_data(buffered_size)) {
+    if (const auto *buffered = strm_.get().buffered_data(buffered_size)) {
       auto const buffered_view = std::string_view(buffered, buffered_size);
       auto take = buffered_size;
       auto terminated = false;
@@ -3294,14 +2957,14 @@ inline auto stream_line_reader::getline() -> bool {
 #endif
       }
 
-      if (size() + take > CPPHTTPLIB_MAX_LINE_LENGTH) {
+      if (size() + take > detail::config_max_line_length) {
         return false;
       }
 #ifndef CPPHTTPLIB_ALLOW_LF_AS_LINE_TERMINATOR
       prev_byte = buffered_view[take - 1];
 #endif
       append(buffered, take);
-      strm_.consume_buffered(take);
+      strm_.get().consume_buffered(take);
       i += take;
       if (terminated) {
         return true;
@@ -3309,12 +2972,12 @@ inline auto stream_line_reader::getline() -> bool {
       continue;
     }
 
-    if (size() >= CPPHTTPLIB_MAX_LINE_LENGTH) {
+    if (size() >= detail::config_max_line_length) {
 
       return false;
     }
     char byte = 0;
-    auto bytes_read = strm_.read(&byte, 1);
+    auto bytes_read = strm_.get().read(&byte, 1);
 
     if (bytes_read < 0) {
       return false;
@@ -3365,41 +3028,6 @@ inline void stream_line_reader::append(const char *data, size_t size) {
   }
 }
 
-inline mmap::mmap(const char *path) { open(path); }
-
-inline mmap::~mmap() { close(); }
-
-inline auto mmap::open(const char *path) -> bool {
-  close();
-
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg): POSIX open is variadic.
-  fd_ = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-  if (fd_ == -1) {
-    return false;
-  }
-
-  struct stat sb{};
-  if (fstat(fd_, &sb) == -1 || !S_ISREG(sb.st_mode) ||
-      !fits_in_size_t(static_cast<uint64_t>(sb.st_size))) {
-    close();
-    return false;
-  }
-  size_ = static_cast<size_t>(sb.st_size);
-
-  return true;
-}
-
-inline auto mmap::is_open() const -> bool { return fd_ != -1; }
-
-inline auto mmap::size() const -> size_t { return size_; }
-
-inline void mmap::close() {
-  if (fd_ != -1) {
-    ::close(fd_);
-    fd_ = -1;
-  }
-  size_ = 0;
-}
 inline auto close_socket(socket_t sock) noexcept -> int { return close(sock); }
 
 template <typename T> inline auto handle_EINTR(T fn) -> ssize_t {
@@ -3413,18 +3041,6 @@ template <typename T> inline auto handle_EINTR(T fn) -> ssize_t {
     break;
   }
   return res;
-}
-
-inline auto mmap::read(size_t offset, char *buf, size_t len) const -> size_t {
-  if (offset >= size_) {
-    return 0;
-  }
-  len = (std::min)(len, size_ - offset);
-  auto bytes_read = handle_EINTR([&]() {
-    // NOLINTNEXTLINE(misc-include-cleaner): pread requires POSIX off_t.
-    return ::pread(fd_, buf, len, static_cast<off_t>(offset));
-  });
-  return bytes_read > 0 ? static_cast<size_t>(bytes_read) : 0;
 }
 
 inline auto read_socket(socket_t sock, void *ptr, size_t size, int flags)
@@ -3441,27 +3057,36 @@ inline auto poll_wrapper(struct pollfd *fds, nfds_t nfds, int timeout) -> int {
   return ::poll(fds, nfds, timeout);
 }
 
-inline auto select_impl(socket_t sock, std::int16_t events, time_t sec,
-                        time_t usec) -> ssize_t {
+enum class SocketPollEvent : std::uint8_t {
+  Read = POLLIN,
+  Write = POLLOUT,
+};
+
+inline auto select_impl(socket_t sock, SocketPollEvent events,
+                        SocketTimeout timeout) -> ssize_t {
   struct pollfd pfd{};
   pfd.fd = sock;
-  pfd.events = events;
+  pfd.events = static_cast<std::int16_t>(events);
   pfd.revents = 0;
 
-  auto timeout = sec < 0
-                     ? -1
-                     : static_cast<int>((sec * milliseconds_per_second) +
-                                        (usec / microseconds_per_millisecond));
+  auto timeout_msec =
+      timeout.seconds < 0
+          ? -1
+          : static_cast<int>(
+                (timeout.seconds * milliseconds_per_second) +
+                (timeout.microseconds / microseconds_per_millisecond));
 
-  return handle_EINTR([&]() { return poll_wrapper(&pfd, 1, timeout); });
+  return handle_EINTR([&]() { return poll_wrapper(&pfd, 1, timeout_msec); });
 }
 
 inline auto select_read(socket_t sock, time_t sec, time_t usec) -> ssize_t {
-  return select_impl(sock, POLLIN, sec, usec);
+  return select_impl(sock, SocketPollEvent::Read,
+                     {.seconds = sec, .microseconds = usec});
 }
 
 inline auto select_write(socket_t sock, time_t sec, time_t usec) -> ssize_t {
-  return select_impl(sock, POLLOUT, sec, usec);
+  return select_impl(sock, SocketPollEvent::Write,
+                     {.seconds = sec, .microseconds = usec});
 }
 
 inline auto deadline_after(time_t sec, time_t usec)
@@ -3510,23 +3135,23 @@ inline auto poll_until(struct pollfd *fds, nfds_t nfds,
   return 0;
 }
 
-inline auto select_until(socket_t sock, std::int16_t events,
+inline auto select_until(socket_t sock, SocketPollEvent events,
                          std::chrono::steady_clock::time_point deadline,
                          const std::function<bool()> &interrupted = nullptr)
     -> ssize_t {
   struct pollfd pfd{};
   pfd.fd = sock;
-  pfd.events = events;
+  pfd.events = static_cast<std::int16_t>(events);
   pfd.revents = 0;
   return poll_until(&pfd, 1, deadline, interrupted);
 }
 
-inline auto select_interruptible(socket_t sock, std::int16_t events, time_t sec,
-                                 time_t usec,
+inline auto select_interruptible(socket_t sock, SocketPollEvent events,
+                                 time_t sec, time_t usec,
                                  const std::function<bool()> &interrupted)
     -> ssize_t {
   if (!interrupted) {
-    return select_impl(sock, events, sec, usec);
+    return select_impl(sock, events, {.seconds = sec, .microseconds = usec});
   }
   return select_until(sock, events, deadline_after(sec, usec), interrupted);
 }
@@ -3534,7 +3159,8 @@ inline auto select_interruptible(socket_t sock, std::int16_t events, time_t sec,
 inline auto select_read_interruptible(socket_t sock, time_t sec, time_t usec,
                                       const std::function<bool()> &interrupted)
     -> ssize_t {
-  return select_interruptible(sock, POLLIN, sec, usec, interrupted);
+  return select_interruptible(sock, SocketPollEvent::Read, sec, usec,
+                              interrupted);
 }
 
 inline auto is_socket_alive(socket_t sock) -> bool {
@@ -3556,9 +3182,8 @@ public:
   SocketStream(SocketStream &&) = delete;
   auto operator=(SocketStream &&) -> SocketStream & = delete;
 
-  SocketStream(socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
-               time_t write_timeout_sec, time_t write_timeout_usec,
-               time_t max_timeout_msec = 0,
+  SocketStream(socket_t sock, SocketTimeout read_timeout,
+               SocketTimeout write_timeout, time_t max_timeout_msec = 0,
                std::chrono::time_point<std::chrono::steady_clock> start_time =
                    (std::chrono::steady_clock::time_point::min)());
   ~SocketStream() override;
@@ -3569,8 +3194,6 @@ public:
   [[nodiscard]] auto is_peer_alive() const -> bool override;
   auto read(char *ptr, size_t size) -> ssize_t override;
   auto write(const char *ptr, size_t size) -> ssize_t override;
-  void get_remote_ip_and_port(std::string &ip, int &port) const override;
-  void get_local_ip_and_port(std::string &ip, int &port) const override;
   [[nodiscard]] auto socket() const -> socket_t override;
   [[nodiscard]] auto duration() const -> time_t override;
   using Stream::set_read_timeout;
@@ -3600,39 +3223,17 @@ private:
 };
 
 inline auto process_client_socket(
-    socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
-    time_t write_timeout_sec, time_t write_timeout_usec,
+    socket_t sock, SocketTimeout read_timeout, SocketTimeout write_timeout,
     time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
     const std::function<bool(Stream &)> &callback) -> bool {
-  SocketStream strm(sock, read_timeout_sec, read_timeout_usec,
-                    write_timeout_sec, write_timeout_usec, max_timeout_msec,
+  SocketStream strm(sock, read_timeout, write_timeout, max_timeout_msec,
                     start_time);
   return callback(strm);
 }
 
 inline auto shutdown_socket(socket_t sock) noexcept -> int {
   return shutdown(sock, SHUT_RDWR);
-}
-
-inline auto escape_abstract_namespace_unix_domain(const std::string &input)
-    -> std::string {
-  if (input.size() > 1 && input[0] == '\0') {
-    auto ret = input;
-    ret[0] = '@';
-    return ret;
-  }
-  return input;
-}
-
-inline auto unescape_abstract_namespace_unix_domain(const std::string &input)
-    -> std::string {
-  if (input.size() > 1 && input[0] == '@') {
-    auto ret = input;
-    ret[0] = '\0';
-    return ret;
-  }
-  return input;
 }
 
 inline void freeaddrinfo_with_timeout(struct addrinfo *res) {
@@ -3922,31 +3523,6 @@ inline auto getaddrinfo_with_timeout(const char *node, const char *service,
 inline auto create_socket_for(const struct addrinfo &ai, bool tcp_nodelay,
                               bool ipv6_v6only,
                               const SocketOptions &socket_options) -> socket_t {
-  if (ai.ai_family == AF_UNIX) {
-#ifdef SOCK_CLOEXEC
-    auto sock =
-        socket(ai.ai_family,
-               static_cast<int>(static_cast<unsigned int>(ai.ai_socktype) |
-                                static_cast<unsigned int>(SOCK_CLOEXEC)),
-               ai.ai_protocol);
-#else
-    auto sock = socket(ai.ai_family, ai.ai_socktype, ai.ai_protocol);
-#endif
-    if (sock == INVALID_SOCKET) {
-      return INVALID_SOCKET;
-    }
-
-#ifndef SOCK_CLOEXEC
-    fcntl(sock, F_SETFD, FD_CLOEXEC);
-#endif
-
-    if (socket_options) {
-      socket_options(sock);
-    }
-
-    return sock;
-  }
-
 #ifdef SOCK_CLOEXEC
   auto sock =
       socket(ai.ai_family,
@@ -3983,24 +3559,10 @@ inline auto create_socket_for(const struct addrinfo &ai, bool tcp_nodelay,
   return sock;
 }
 
-template <typename Address>
-inline auto as_sockaddr(Address *address) -> sockaddr * {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): POSIX socket
-  // APIs use sockaddr as the common address-buffer type.
-  return reinterpret_cast<sockaddr *>(address);
-}
-
-template <typename Address>
-inline auto as_sockaddr(const Address *address) -> const sockaddr * {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): POSIX socket
-  // APIs use sockaddr as the common address-buffer type.
-  return reinterpret_cast<const sockaddr *>(address);
-}
-
 template <typename Open>
-auto open_socket(const std::string &host, const std::string &ip, int port,
-                 int address_family, int socket_flags, Open open,
-                 time_t timeout_sec = 0) -> socket_t {
+auto open_socket(const std::string &host, const std::string &ip,
+                 SocketEndpoint endpoint, Open open, time_t timeout_sec = 0)
+    -> socket_t {
 
   const char *node = nullptr;
   struct addrinfo hints{};
@@ -4019,30 +3581,11 @@ auto open_socket(const std::string &host, const std::string &ip, int port,
     if (!host.empty()) {
       node = host.c_str();
     }
-    hints.ai_family = address_family;
-    hints.ai_flags = socket_flags;
+    hints.ai_family = endpoint.address_family;
+    hints.ai_flags = endpoint.socket_flags;
   }
 
-  if (hints.ai_family == AF_UNIX) {
-    const auto addrlen = host.length();
-    if (addrlen > sizeof(sockaddr_un::sun_path)) {
-      return INVALID_SOCKET;
-    }
-
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-
-    auto unescaped_host = unescape_abstract_namespace_unix_domain(host);
-    std::ranges::copy(unescaped_host, std::begin(addr.sun_path));
-
-    hints.ai_addr = as_sockaddr(&addr);
-    hints.ai_addrlen =
-        static_cast<socklen_t>(sizeof(addr) - sizeof(addr.sun_path) + addrlen);
-
-    return open(&hints);
-  }
-
-  auto service = std::to_string(port);
+  auto service = std::to_string(endpoint.port);
 
   if (getaddrinfo_with_timeout(node, service.c_str(), &hints, &result,
                                timeout_sec)) {
@@ -4056,15 +3599,8 @@ auto open_socket(const std::string &host, const std::string &ip, int port,
   return open(result);
 }
 
-inline void set_nonblocking(socket_t sock, bool nonblocking) {
-  auto flags = fcntl(sock, F_GETFL, 0);
-  auto const unsigned_flags = static_cast<unsigned int>(flags);
-  auto const nonblocking_flag = static_cast<unsigned int>(O_NONBLOCK);
-  auto const updated_flags = nonblocking
-                                 ? (unsigned_flags | nonblocking_flag)
-                                 : (unsigned_flags & (~nonblocking_flag));
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg, hicpp-vararg): POSIX fcntl is variadic.
-  fcntl(sock, F_SETFL, static_cast<int>(updated_flags));
+inline auto set_nonblocking(socket_t sock, bool nonblocking) -> bool {
+  return BIO_socket_nbio(sock, nonblocking ? 1 : 0) == 1;
 }
 
 inline auto is_connection_error() -> bool { return errno != EINPROGRESS; }
@@ -4174,8 +3710,8 @@ inline auto connect_to_any(const std::vector<const struct addrinfo *> &addrs,
                            const std::function<bool()> &interrupted,
                            Error &error) -> socket_t {
   using clock = std::chrono::steady_clock;
-  const auto delay =
-      std::chrono::milliseconds(CPPHTTPLIB_CONNECTION_ATTEMPT_DELAY_MSECOND);
+  const auto delay = std::chrono::milliseconds(
+      detail::config_connection_attempt_delay_msecond);
   const auto deadline = deadline_after(timeout_sec, timeout_usec);
 
   auto next = size_t{0};
@@ -4199,7 +3735,11 @@ inline auto connect_to_any(const std::vector<const struct addrinfo *> &addrs,
       return INVALID_SOCKET;
     }
 
-    set_nonblocking(sock, true);
+    if (!set_nonblocking(sock, true)) {
+      error = Error::Connection;
+      close_socket(sock);
+      return INVALID_SOCKET;
+    }
     if (::connect(sock, ai.ai_addr, static_cast<socklen_t>(ai.ai_addrlen)) ==
         0) {
       return sock;
@@ -4273,18 +3813,21 @@ inline auto connect_to_any(const std::vector<const struct addrinfo *> &addrs,
   }
 }
 
-inline auto create_client_socket(
-    const std::string &host, const std::string &ip, int port,
-    int address_family, bool tcp_nodelay, bool ipv6_v6only,
-    SocketOptions socket_options, time_t connection_timeout_sec,
-    time_t connection_timeout_usec, time_t read_timeout_sec,
-    time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, const std::string &intf, Error &error,
-    const std::function<bool()> &interrupted) -> socket_t {
+inline auto create_client_socket(const std::string &host, const std::string &ip,
+                                 SocketEndpoint endpoint, bool tcp_nodelay,
+                                 bool ipv6_v6only, SocketOptions socket_options,
+                                 ClientSocketTimeouts timeouts,
+                                 const std::string &intf, Error &error,
+                                 const std::function<bool()> &interrupted)
+    -> socket_t {
+  if (endpoint.address_family == AF_UNIX) {
+    error = Error::UnsupportedAddressFamily;
+    return INVALID_SOCKET;
+  }
   std::string bind_ip;
   if (!intf.empty()) {
 #ifdef USE_IF2IP
-    bind_ip = if2ip(address_family, intf);
+    bind_ip = if2ip(endpoint.address_family, intf);
     if (bind_ip.empty()) {
       bind_ip = intf;
     }
@@ -4292,14 +3835,14 @@ inline auto create_client_socket(
   }
 
   auto sock = open_socket(
-      host, ip, port, address_family, 0,
+      host, ip, endpoint,
       [&](const struct addrinfo *list) {
-        return connect_to_any(interleave_address_families(list), tcp_nodelay,
-                              ipv6_v6only, socket_options, bind_ip,
-                              connection_timeout_sec, connection_timeout_usec,
-                              interrupted, error);
+        return connect_to_any(
+            interleave_address_families(list), tcp_nodelay, ipv6_v6only,
+            socket_options, bind_ip, timeouts.connection.seconds,
+            timeouts.connection.microseconds, interrupted, error);
       },
-      connection_timeout_sec);
+      timeouts.connection.seconds);
 
   if (sock == INVALID_SOCKET) {
     if (error == Error::Success) {
@@ -4308,64 +3851,15 @@ inline auto create_client_socket(
     return INVALID_SOCKET;
   }
 
-  set_nonblocking(sock, false);
-  set_socket_opt_time(sock, SOL_SOCKET, SO_RCVTIMEO,
-                      {read_timeout_sec, read_timeout_usec});
-  set_socket_opt_time(sock, SOL_SOCKET, SO_SNDTIMEO,
-                      {write_timeout_sec, write_timeout_usec});
+  if (!set_nonblocking(sock, false)) {
+    error = Error::Connection;
+    close_socket(sock);
+    return INVALID_SOCKET;
+  }
+  set_socket_opt_time(sock, SOL_SOCKET, SO_RCVTIMEO, timeouts.read);
+  set_socket_opt_time(sock, SOL_SOCKET, SO_SNDTIMEO, timeouts.write);
   error = Error::Success;
   return sock;
-}
-
-inline auto get_ip_and_port(const struct sockaddr_storage &addr,
-                            socklen_t addr_len, std::string &ip, int &port)
-    -> bool {
-  if (addr.ss_family == AF_INET) {
-    struct sockaddr_in address{};
-    std::memcpy(&address, &addr, sizeof(address));
-    port = ntohs(address.sin_port);
-  } else if (addr.ss_family == AF_INET6) {
-    struct sockaddr_in6 address{};
-    std::memcpy(&address, &addr, sizeof(address));
-    port = ntohs(address.sin6_port);
-  } else {
-    return false;
-  }
-
-  std::array<char, NI_MAXHOST> ipstr{};
-  if (getnameinfo(as_sockaddr(&addr), addr_len, ipstr.data(),
-                  static_cast<socklen_t>(ipstr.size()), nullptr, 0,
-                  NI_NUMERICHOST) != 0) {
-    return false;
-  }
-
-  ip = ipstr.data();
-  return true;
-}
-
-inline void get_local_ip_and_port(socket_t sock, std::string &ip, int &port) {
-  struct sockaddr_storage addr{};
-  socklen_t addr_len = sizeof(addr);
-  if (getsockname(sock, as_sockaddr(&addr), &addr_len) == 0) {
-    get_ip_and_port(addr, addr_len, ip, port);
-  }
-}
-
-inline void get_remote_ip_and_port(socket_t sock, std::string &ip, int &port) {
-  struct sockaddr_storage addr{};
-  socklen_t addr_len = sizeof(addr);
-
-  if (getpeername(sock, as_sockaddr(&addr), &addr_len) == 0) {
-    if (addr.ss_family == AF_UNIX) {
-      struct ucred ucred{};
-      socklen_t len = sizeof(ucred);
-      if (getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &ucred, &len) == 0) {
-        port = ucred.pid;
-      }
-      return;
-    }
-    get_ip_and_port(addr, addr_len, ip, port);
-  }
 }
 
 inline auto
@@ -4553,27 +4047,9 @@ inline auto encoding_type(const Request &req, const Response &res)
   return encoding_type(req, res, res.get_header_value("Content-Type"));
 }
 
-inline auto nocompressor::compress(const char *data, size_t data_length,
-                                   bool /*last*/, Callback callback) -> bool {
-  if (data_length == 0U) {
-    return true;
-  }
-  return callback(data, data_length);
-}
-
 inline auto is_known_content_encoding(const std::string &encoding) -> bool {
   return is_zlib_encoding(encoding) || is_brotli_encoding(encoding) ||
          is_zstd_encoding(encoding);
-}
-
-inline auto create_decompressor(const std::string & /*encoding*/)
-    -> std::unique_ptr<decompressor> {
-  return nullptr;
-}
-
-inline auto create_compressor()
-    -> std::pair<std::unique_ptr<compressor>, const char *> {
-  return {nullptr, nullptr};
 }
 
 inline auto is_prohibited_header_name(const std::string &name) -> bool {
@@ -4690,7 +4166,7 @@ inline auto read_headers(Stream &strm, Headers &headers,
       return false;
     }
 
-    if (header_count >= CPPHTTPLIB_HEADER_MAX_COUNT) {
+    if (header_count >= detail::config_header_max_count) {
       return false;
     }
 
@@ -4853,10 +4329,8 @@ inline auto read_content_chunked(Stream &strm, T &message,
   size_t total_len = 0;
 
   for (;;) {
-    size_t chunk_offset = 0;
-    size_t chunk_total = 0;
-    auto bytes_read =
-        dec.read_payload(buf.data(), buf.size(), chunk_offset, chunk_total);
+    detail::ChunkedPayloadInfo chunk_info;
+    auto bytes_read = dec.read_payload(buf.data(), buf.size(), chunk_info);
     if (bytes_read < 0) {
       return ReadContentResult::Error;
     }
@@ -4873,8 +4347,8 @@ inline auto read_content_chunked(Stream &strm, T &message,
       return ReadContentResult::PayloadTooLarge;
     }
 
-    if (!out(buf.data(), static_cast<size_t>(bytes_read), chunk_offset,
-             chunk_total)) {
+    if (!out(buf.data(), static_cast<size_t>(bytes_read), chunk_info.offset,
+             chunk_info.total)) {
       return ReadContentResult::Error;
     }
 
@@ -4925,68 +4399,17 @@ inline auto wait_readable_error(const std::function<bool()> &interrupted)
 template <typename T, typename U>
 auto prepare_content_receiver(T &message, int &status,
                               const ContentReceiverWithProgress &receiver,
-                              bool decompress, size_t payload_max_length,
-                              bool &exceed_payload_max_length, U callback)
-    -> bool {
+                              bool decompress, U callback) -> bool {
   if (decompress) {
     auto encoding =
         get_combined_header_value(message.headers, "Content-Encoding");
-    std::unique_ptr<decompressor> decompressor;
-
-    if (!encoding.empty()) {
-
-      decompressor = detail::create_decompressor(encoding);
-      if (!decompressor && detail::is_known_content_encoding(encoding)) {
-        status = StatusCode::UnsupportedMediaType_415;
-        return false;
-      }
-    }
-
-    if (decompressor) {
-      if (decompressor->is_valid()) {
-        size_t decompressed_size = 0;
-        auto received = false;
-        ContentReceiverWithProgress const out =
-            [&](const char *buffer, size_t buffer_size, size_t offset,
-                size_t total_length) {
-              if (buffer_size > 0) {
-                received = true;
-              }
-              return decompressor->decompress(
-                  buffer, buffer_size,
-                  [&](const char *decompressed_buffer,
-                      size_t decompressed_size_now) {
-                    if (exceeds_payload_max_length(decompressed_size,
-                                                   decompressed_size_now,
-                                                   payload_max_length)) {
-                      exceed_payload_max_length = true;
-                      return false;
-                    }
-                    decompressed_size += decompressed_size_now;
-                    return receiver(decompressed_buffer, decompressed_size_now,
-                                    offset, total_length);
-                  });
-            };
-        if (!callback(std::move(out))) {
-          return false;
-        }
-        if (received && !decompressor->is_finished()) {
-          status = StatusCode::BadRequest_400;
-          return false;
-        }
-        return true;
-      }
-      status = StatusCode::InternalServerError_500;
+    if (!encoding.empty() && detail::is_known_content_encoding(encoding)) {
+      status = StatusCode::UnsupportedMediaType_415;
       return false;
     }
   }
 
-  ContentReceiverWithProgress const out = [&](const char *buffer,
-                                              size_t buffer_size, size_t offset,
-                                              size_t total_length) {
-    return receiver(buffer, buffer_size, offset, total_length);
-  };
-  return callback(std::move(out));
+  return callback(receiver);
 }
 
 template <typename T>
@@ -4996,8 +4419,7 @@ auto read_content(Stream &strm, T &message, size_t payload_max_length,
     -> bool {
   bool exceed_payload_max_length = false;
   return prepare_content_receiver(
-      message, status, std::move(receiver), decompress, payload_max_length,
-      exceed_payload_max_length,
+      message, status, receiver, decompress,
       [&](const ContentReceiverWithProgress &receive) {
         auto total = size_t{0};
         auto current = size_t{0};
@@ -5140,10 +4562,9 @@ inline auto write_content_with_progress(Stream &strm,
   size_t const start_offset = offset;
   auto ok = true;
   auto canceled = false;
-  auto finished = false;
   DataSink data_sink;
 
-  data_sink.write = [&](const char *data, size_t data_length) -> bool {
+  data_sink.set_write([&](const char *data, size_t data_length) -> bool {
     if (ok) {
 
       if (data_length > end_offset - offset) {
@@ -5163,13 +4584,9 @@ inline auto write_content_with_progress(Stream &strm,
       }
     }
     return ok;
-  };
+  });
 
-  data_sink.is_writable = [&]() -> bool { return strm.is_peer_alive(); };
-
-  data_sink.done = [&]() { finished = true; };
-
-  while (offset < end_offset && !finished && !is_shutting_down()) {
+  while (offset < end_offset && !is_shutting_down()) {
     auto last_offset = offset;
 
     if (!strm.wait_writable() || !strm.is_peer_alive()) {
@@ -5181,7 +4598,7 @@ inline auto write_content_with_progress(Stream &strm,
       return false;
     }
 
-    if (!finished && offset == last_offset) {
+    if (offset == last_offset) {
       error = Error::Write;
       return false;
     }
@@ -5213,128 +4630,6 @@ inline auto write_content(Stream &strm, const ContentProvider &content_provider,
                        error);
 }
 
-template <typename T, typename U>
-inline auto write_content_chunked(Stream &strm,
-                                  const ContentProvider &content_provider,
-                                  const T &is_shutting_down, U &compressor,
-                                  const BodyProgress &progress, Error &error)
-    -> bool {
-  auto offset = size_t{0};
-  auto written = size_t{0};
-  auto data_available = true;
-  auto ok = true;
-  auto canceled = false;
-  DataSink data_sink;
-
-  auto write_chunk = [&](const char *data, size_t data_length, bool last) {
-    std::string payload;
-    if (!compressor.compress(data, data_length, last,
-                             [&](const char *data, size_t data_len) {
-                               payload.append(data, data_len);
-                               return true;
-                             })) {
-      return false;
-    }
-    if (payload.empty()) {
-      return true;
-    }
-
-    auto chunk = from_i_to_hex(payload.size()) + "\r\n" + payload + "\r\n";
-    if (!write_data(strm, chunk.data(), chunk.size())) {
-      return false;
-    }
-    written += payload.size();
-    if (progress && !progress(written, 0)) {
-      canceled = true;
-      return false;
-    }
-    return true;
-  };
-
-  data_sink.write = [&](const char *data, size_t data_length) -> bool {
-    if (ok && data_length > 0) {
-      offset += data_length;
-      if (!write_chunk(data, data_length, false)) {
-        ok = false;
-      }
-    }
-    return ok;
-  };
-
-  data_sink.is_writable = [&]() -> bool { return strm.is_peer_alive(); };
-
-  auto done_with_trailer = [&](const Headers *trailer) {
-    if (!ok) {
-      return;
-    }
-
-    data_available = false;
-
-    if (!write_chunk(nullptr, 0, true)) {
-      ok = false;
-      return;
-    }
-
-    constexpr std::string_view done_marker = "0\r\n";
-    if (!write_data(strm, done_marker.data(), done_marker.size())) {
-      ok = false;
-    }
-
-    if (trailer) {
-      for (const auto &kv : *trailer) {
-
-        if (!fields::is_field_valid(kv.first, kv.second)) {
-          continue;
-        }
-        std::string field_line = kv.first + ": " + kv.second + "\r\n";
-        if (!write_data(strm, field_line.data(), field_line.size())) {
-          ok = false;
-        }
-      }
-    }
-
-    constexpr std::string_view crlf = "\r\n";
-    if (!write_data(strm, crlf.data(), crlf.size())) {
-      ok = false;
-    }
-  };
-
-  data_sink.done = [&]() { done_with_trailer(nullptr); };
-
-  data_sink.done_with_trailer = [&](const Headers &trailer) {
-    done_with_trailer(&trailer);
-  };
-
-  while (data_available && !is_shutting_down()) {
-    if (!strm.wait_writable() || !strm.is_peer_alive()) {
-      error = Error::Write;
-      return false;
-    }
-    if (!content_provider(offset, 0, data_sink) || !ok) {
-      error = content_provider_error(ok, canceled);
-      return false;
-    }
-  }
-
-  if (data_available) {
-    error = Error::Write;
-    return false;
-  }
-
-  error = Error::Success;
-  return true;
-}
-
-template <typename T, typename U>
-inline auto write_content_chunked(Stream &strm,
-                                  const ContentProvider &content_provider,
-                                  const T &is_shutting_down, U &compressor)
-    -> bool {
-  auto error = Error::Success;
-  return write_content_chunked(strm, content_provider, is_shutting_down,
-                               compressor, nullptr, error);
-}
-
 template <typename T>
 inline auto redirect(T &cli, Request &req, Response &res,
                      const std::string &path, const std::string &location,
@@ -5350,7 +4645,6 @@ inline auto redirect(T &cli, Request &req, Response &res,
     new_req.body.clear();
     new_req.content_length_ = 0;
     new_req.content_provider_ = nullptr;
-    new_req.is_chunked_content_provider_ = false;
 
     for (const char *name :
          {"Content-Length", "Content-Type", "Content-Encoding",
@@ -5604,11 +4898,7 @@ inline void set_request_framing_headers(Request &req) {
   if (!req.body.empty()) {
     req.set_header("Content-Length", std::to_string(req.body.size()));
   } else if (req.content_provider_) {
-    if (req.is_chunked_content_provider_) {
-      req.set_header("Transfer-Encoding", "chunked");
-    } else {
-      req.set_header("Content-Length", std::to_string(req.content_length_));
-    }
+    req.set_header("Content-Length", std::to_string(req.content_length_));
   } else if (wants_length || req.method == "POST" || req.method == "PUT" ||
              req.method == "PATCH") {
     req.set_header("Content-Length", "0");
@@ -5654,9 +4944,8 @@ public:
   auto operator=(SSLSocketStream &&) -> SSLSocketStream & = delete;
 
   SSLSocketStream(
-      socket_t sock, tls::session_t session, time_t read_timeout_sec,
-      time_t read_timeout_usec, time_t write_timeout_sec,
-      time_t write_timeout_usec, time_t max_timeout_msec = 0,
+      socket_t sock, tls::session_t session, SocketTimeout read_timeout,
+      SocketTimeout write_timeout, time_t max_timeout_msec = 0,
       std::chrono::time_point<std::chrono::steady_clock> start_time =
           (std::chrono::steady_clock::time_point::min)());
   ~SSLSocketStream() override;
@@ -5667,8 +4956,6 @@ public:
   auto is_peer_alive() const -> bool override;
   auto read(char *ptr, size_t size) -> ssize_t override;
   auto write(const char *ptr, size_t size) -> ssize_t override;
-  void get_remote_ip_and_port(std::string &ip, int &port) const override;
-  void get_local_ip_and_port(std::string &ip, int &port) const override;
   auto socket() const -> socket_t override;
   auto duration() const -> time_t override;
   using Stream::set_read_timeout;
@@ -5730,14 +5017,12 @@ inline auto SHA_512(const std::string &input) -> std::string {
 
 template <typename T>
 inline auto process_client_socket_ssl(
-    tls::session_t session, socket_t sock, time_t read_timeout_sec,
-    time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, time_t max_timeout_msec,
+    tls::session_t session, socket_t sock, SocketTimeout read_timeout,
+    SocketTimeout write_timeout, time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time, T callback)
     -> bool {
-  SSLSocketStream strm(sock, session, read_timeout_sec, read_timeout_usec,
-                       write_timeout_sec, write_timeout_usec, max_timeout_msec,
-                       start_time);
+  SSLSocketStream strm(sock, session, read_timeout, write_timeout,
+                       max_timeout_msec, start_time);
   return callback(strm);
 }
 
@@ -5972,11 +5257,9 @@ inline auto setup_client_tls_session(
   using tls::TlsError;
   using tls::verify_hostname;
 
-  auto fail = [&](Error error, int ssl_error, uint64_t backend_error) {
+  auto fail = [&](ClientTlsSessionError error) {
     if (out_error) {
-      out_error->error = error;
-      out_error->ssl_error = ssl_error;
-      out_error->backend_error = backend_error;
+      *out_error = error;
     }
     return false;
   };
@@ -5988,12 +5271,14 @@ inline auto setup_client_tls_session(
     } else if (code == ErrorCode::HostnameMismatch) {
       error = Error::SSLServerHostnameVerification;
     }
-    return fail(error, static_cast<int>(code), backend_error);
+    return fail({.error = error,
+                 .ssl_error = static_cast<int>(code),
+                 .backend_error = backend_error});
   };
 
   if (ctx == nullptr) {
     session = nullptr;
-    return fail(Error::SSLConnection, 0, 0);
+    return fail({.error = Error::SSLConnection});
   }
 
   {
@@ -6006,14 +5291,15 @@ inline auto setup_client_tls_session(
     session = create_session(ctx, sock);
   }
   if (session == nullptr) {
-    return fail(Error::SSLConnection, 0, get_error());
+    return fail({.error = Error::SSLConnection, .backend_error = get_error()});
   }
 
   if (!is_ip_address(host)) {
     if (!set_sni(session, host.c_str(),
                  server_certificate_verification &&
                      options.server_hostname_verification)) {
-      return fail(Error::SSLConnection, 0, get_error());
+      return fail(
+          {.error = Error::SSLConnection, .backend_error = get_error()});
     }
   }
 
@@ -6141,112 +5427,8 @@ inline auto to_string(const Error error) -> std::string {
 
 inline auto operator<<(std::ostream &os, const Error &obj) -> std::ostream & {
   os << to_string(obj);
-  os << " (" << static_cast<std::underlying_type_t<Error>>(obj) << ')';
+  os << " (" << static_cast<unsigned int>(obj) << ')';
   return os;
-}
-
-inline auto hosted_at(const std::string &hostname) -> std::string {
-  std::vector<std::string> addrs;
-  hosted_at(hostname, addrs);
-  if (addrs.empty()) {
-    return {};
-  }
-  return addrs[0];
-}
-
-inline void hosted_at(const std::string &hostname,
-                      std::vector<std::string> &addrs) {
-  struct addrinfo hints{};
-  struct addrinfo *result = nullptr;
-
-  memset(&hints, 0, sizeof(struct addrinfo));
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  hints.ai_protocol = 0;
-
-  if (detail::getaddrinfo_with_timeout(hostname.c_str(), nullptr, &hints,
-                                       &result, 0) != 0) {
-#if defined __linux__ && !defined __ANDROID__
-    res_init();
-#endif
-    return;
-  }
-  auto se =
-      detail::scope_exit([&] { detail::freeaddrinfo_with_timeout(result); });
-
-  for (auto *rp = result; rp != nullptr; rp = rp->ai_next) {
-    struct sockaddr_storage addr{};
-    if (rp->ai_addrlen > sizeof(addr)) {
-      continue;
-    }
-    std::memcpy(&addr, rp->ai_addr, rp->ai_addrlen);
-    std::string ip;
-    auto dummy = -1;
-    if (detail::get_ip_and_port(addr, sizeof(struct sockaddr_storage), ip,
-                                dummy)) {
-      addrs.emplace_back(std::move(ip));
-    }
-  }
-}
-
-inline auto encode_path_component(const std::string &component) -> std::string {
-  std::string result;
-  result.reserve(component.size() * 3);
-
-  for (const char character : component) {
-    auto byte = static_cast<unsigned char>(character);
-
-    if (detail::is_ascii_alnum(static_cast<char>(byte)) || byte == '-' ||
-        byte == '.' || byte == '_' || byte == '~' || byte == '!' ||
-        byte == '$' || byte == '&' || byte == '\'' || byte == '(' ||
-        byte == ')' || byte == '*' || byte == '+' || byte == ',' ||
-        byte == ';' || byte == '=' || byte == ':' || byte == '@') {
-      result += static_cast<char>(byte);
-    } else {
-      detail::append_percent_encoded_byte(result, byte);
-    }
-  }
-  return result;
-}
-
-inline auto decode_path_component(const std::string &component) -> std::string {
-  std::string result;
-  result.reserve(component.size());
-
-  for (size_t index = 0; index < component.size(); index++) {
-    if (component[index] == '%' && index + 1 < component.size()) {
-      if (component[index + 1] == 'u') {
-
-        auto val = 0;
-
-        std::array<char, 4> buff{};
-        size_t len = 0;
-        if (detail::from_hex_to_i(component, index + 2, 4, val)) {
-          len = detail::to_utf8(val, std::span<char, 4>(buff));
-        }
-        if (len > 0) {
-          result.append(buff.data(), len);
-          index += 5;
-        } else {
-
-          result += component[index];
-        }
-      } else {
-
-        auto val = 0;
-        if (detail::from_hex_to_i(component, index + 1, 2, val)) {
-
-          result += static_cast<char>(val);
-          index += 2;
-        } else {
-          result += component[index];
-        }
-      }
-    } else {
-      result += component[index];
-    }
-  }
-  return result;
 }
 
 inline auto encode_query_component(const std::string &component,
@@ -6466,10 +5648,8 @@ inline auto detail::BodyReader::read(char *buf, size_t len) -> ssize_t {
     chunked_decoder = std::make_unique<ChunkedDecoder>(*stream);
   }
 
-  size_t chunk_offset = 0;
-  size_t chunk_total = 0;
-  auto payload_bytes_read =
-      chunked_decoder->read_payload(buf, len, chunk_offset, chunk_total);
+  detail::ChunkedPayloadInfo chunk_info;
+  auto payload_bytes_read = chunked_decoder->read_payload(buf, len, chunk_info);
   if (payload_bytes_read < 0) {
     last_error = stream->get_error();
     if (last_error == Error::Success) {
@@ -6496,32 +5676,31 @@ inline auto detail::BodyReader::read(char *buf, size_t len) -> ssize_t {
 
 namespace detail {
 
-inline void calc_actual_timeout(time_t max_timeout_msec, time_t duration_msec,
-                                time_t timeout_sec, time_t timeout_usec,
-                                time_t &actual_timeout_sec,
-                                time_t &actual_timeout_usec) {
-  auto timeout_msec = (timeout_sec * milliseconds_per_second) +
-                      (timeout_usec / microseconds_per_millisecond);
+inline auto calc_actual_timeout(time_t max_timeout_msec, time_t duration_msec,
+                                SocketTimeout timeout) -> SocketTimeout {
+  auto timeout_msec = (timeout.seconds * milliseconds_per_second) +
+                      (timeout.microseconds / microseconds_per_millisecond);
 
   auto actual_timeout_msec =
       (std::min)(max_timeout_msec - duration_msec, timeout_msec);
 
   actual_timeout_msec = std::max<time_t>(actual_timeout_msec, 0);
 
-  actual_timeout_sec = actual_timeout_msec / milliseconds_per_second;
-  actual_timeout_usec = (actual_timeout_msec % milliseconds_per_second) *
-                        microseconds_per_millisecond;
+  return {
+      .seconds = actual_timeout_msec / milliseconds_per_second,
+      .microseconds = (actual_timeout_msec % milliseconds_per_second) *
+                      microseconds_per_millisecond,
+  };
 }
 
 inline SocketStream::SocketStream(
-    socket_t sock, time_t read_timeout_sec, time_t read_timeout_usec,
-    time_t write_timeout_sec, time_t write_timeout_usec,
+    socket_t sock, SocketTimeout read_timeout, SocketTimeout write_timeout,
     time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time)
-    : sock_(sock), read_timeout_sec_(read_timeout_sec),
-      read_timeout_usec_(read_timeout_usec),
-      write_timeout_sec_(write_timeout_sec),
-      write_timeout_usec_(write_timeout_usec),
+    : sock_(sock), read_timeout_sec_(read_timeout.seconds),
+      read_timeout_usec_(read_timeout.microseconds),
+      write_timeout_sec_(write_timeout.seconds),
+      write_timeout_usec_(write_timeout.microseconds),
       max_timeout_msec_(max_timeout_msec), start_time_(start_time) {}
 
 inline SocketStream::~SocketStream() = default;
@@ -6536,12 +5715,11 @@ inline auto SocketStream::wait_readable() const -> bool {
                                      read_timeout_usec_, read_interrupted_) > 0;
   }
 
-  time_t read_timeout_sec = 0;
-  time_t read_timeout_usec = 0;
-  calc_actual_timeout(max_timeout_msec_, duration(), read_timeout_sec_,
-                      read_timeout_usec_, read_timeout_sec, read_timeout_usec);
+  const auto timeout = calc_actual_timeout(
+      max_timeout_msec_, duration(),
+      {.seconds = read_timeout_sec_, .microseconds = read_timeout_usec_});
 
-  return select_read_interruptible(sock_, read_timeout_sec, read_timeout_usec,
+  return select_read_interruptible(sock_, timeout.seconds, timeout.microseconds,
                                    read_interrupted_) > 0;
 }
 
@@ -6573,7 +5751,7 @@ inline auto SocketStream::is_peer_alive() const -> bool {
 
 inline auto SocketStream::read(char *ptr, size_t size) -> ssize_t {
 
-  error_ = Error::Success;
+  set_error(Error::Success);
   size = (std::min)(size,
                     static_cast<size_t>((std::numeric_limits<ssize_t>::max)()));
 
@@ -6593,7 +5771,7 @@ inline auto SocketStream::read(char *ptr, size_t size) -> ssize_t {
   }
 
   if (!ensure_readable()) {
-    error_ = wait_readable_error(read_interrupted_);
+    set_error(wait_readable_error(read_interrupted_));
     return -1;
   }
 
@@ -6606,12 +5784,12 @@ inline auto SocketStream::read(char *ptr, size_t size) -> ssize_t {
       read_buff_.resize(read_buff_size_);
     }
     auto bytes_read = read_socket(sock_, read_buff_.data(), read_buff_size_,
-                                  CPPHTTPLIB_RECV_FLAGS);
+                                  detail::config_recv_flags);
     if (bytes_read <= 0) {
       if (bytes_read == 0) {
-        error_ = Error::ConnectionClosed;
+        set_error(Error::ConnectionClosed);
       } else {
-        error_ = Error::Read;
+        set_error(Error::Read);
       }
       return bytes_read;
     }
@@ -6624,12 +5802,12 @@ inline auto SocketStream::read(char *ptr, size_t size) -> ssize_t {
     read_buff_content_size_ = static_cast<size_t>(bytes_read);
     return static_cast<ssize_t>(size);
   }
-  auto bytes_read = read_socket(sock_, ptr, size, CPPHTTPLIB_RECV_FLAGS);
+  auto bytes_read = read_socket(sock_, ptr, size, detail::config_recv_flags);
   if (bytes_read <= 0) {
     if (bytes_read == 0) {
-      error_ = Error::ConnectionClosed;
+      set_error(Error::ConnectionClosed);
     } else {
-      error_ = Error::Read;
+      set_error(Error::Read);
     }
   }
   return bytes_read;
@@ -6640,17 +5818,7 @@ inline auto SocketStream::write(const char *ptr, size_t size) -> ssize_t {
     return -1;
   }
 
-  return send_socket(sock_, ptr, size, CPPHTTPLIB_SEND_FLAGS);
-}
-
-inline void SocketStream::get_remote_ip_and_port(std::string &ip,
-                                                 int &port) const {
-  detail::get_remote_ip_and_port(sock_, ip, port);
-}
-
-inline void SocketStream::get_local_ip_and_port(std::string &ip,
-                                                int &port) const {
-  detail::get_local_ip_and_port(sock_, ip, port);
+  return send_socket(sock_, ptr, size, detail::config_send_flags);
 }
 
 inline auto SocketStream::socket() const -> socket_t { return sock_; }
@@ -6697,12 +5865,6 @@ inline auto BufferStream::write(const char *ptr, size_t size) -> ssize_t {
   buffer.append(ptr, size);
   return static_cast<ssize_t>(size);
 }
-
-inline void BufferStream::get_remote_ip_and_port(std::string & /*ip*/,
-                                                 int & /*port*/) const {}
-
-inline void BufferStream::get_local_ip_and_port(std::string & /*ip*/,
-                                                int & /*port*/) const {}
 
 inline auto BufferStream::socket() const -> socket_t { return 0; }
 
@@ -6754,20 +5916,10 @@ make_connect_request_target(const std::map<std::string, std::string> &addr_map,
                                                port);
 }
 
-inline auto make_default_host_header_value(const std::string &host, int port,
-                                           bool is_ssl, int address_family)
-    -> std::string {
-  if (address_family == AF_UNIX) {
-    return "localhost";
-  }
-  return make_host_and_port_string(host, port, is_ssl);
-}
-
 inline void add_default_user_agent_header(Request &req) {
 #ifndef CPPHTTPLIB_NO_DEFAULT_USER_AGENT
   if (!req.has_header("User-Agent")) {
-    req.set_header("User-Agent",
-                   std::string("cpp-httplib/") + CPPHTTPLIB_VERSION);
+    req.set_header("User-Agent", std::string("cpp-httplib/") + detail::version);
   }
 #else
   (void)req;
@@ -6819,7 +5971,7 @@ inline auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out)
   auto slash = token.find('/');
   std::string addr_part =
       (slash == std::string::npos) ? token : token.substr(0, slash);
-  std::string prefix_part =
+  const std::string prefix_part =
       (slash == std::string::npos) ? std::string() : token.substr(slash + 1);
 
   if (slash != std::string::npos && prefix_part.empty()) {
@@ -7003,14 +6155,13 @@ inline auto check_and_write_headers(Stream &strm, Request &req,
 namespace detail {
 
 inline SSLSocketStream::SSLSocketStream(
-    socket_t sock, tls::session_t session, time_t read_timeout_sec,
-    time_t read_timeout_usec, time_t write_timeout_sec,
-    time_t write_timeout_usec, time_t max_timeout_msec,
+    socket_t sock, tls::session_t session, SocketTimeout read_timeout,
+    SocketTimeout write_timeout, time_t max_timeout_msec,
     std::chrono::time_point<std::chrono::steady_clock> start_time)
-    : sock_(sock), session_(session), read_timeout_sec_(read_timeout_sec),
-      read_timeout_usec_(read_timeout_usec),
-      write_timeout_sec_(write_timeout_sec),
-      write_timeout_usec_(write_timeout_usec),
+    : sock_(sock), session_(session), read_timeout_sec_(read_timeout.seconds),
+      read_timeout_usec_(read_timeout.microseconds),
+      write_timeout_sec_(write_timeout.seconds),
+      write_timeout_usec_(write_timeout.microseconds),
       max_timeout_msec_(max_timeout_msec), start_time_(start_time) {
   tls_error_.code = tls::ErrorCode::Success;
 
@@ -7029,12 +6180,11 @@ inline auto SSLSocketStream::wait_readable() const -> bool {
                                      read_timeout_usec_, read_interrupted_) > 0;
   }
 
-  time_t read_timeout_sec = 0;
-  time_t read_timeout_usec = 0;
-  calc_actual_timeout(max_timeout_msec_, duration(), read_timeout_sec_,
-                      read_timeout_usec_, read_timeout_sec, read_timeout_usec);
+  const auto timeout = calc_actual_timeout(
+      max_timeout_msec_, duration(),
+      {.seconds = read_timeout_sec_, .microseconds = read_timeout_usec_});
 
-  return select_read_interruptible(sock_, read_timeout_sec, read_timeout_usec,
+  return select_read_interruptible(sock_, timeout.seconds, timeout.microseconds,
                                    read_interrupted_) > 0;
 }
 
@@ -7057,7 +6207,8 @@ inline auto SSLSocketStream::is_peer_closed() const -> bool {
   }
   tls::TlsError err;
   auto closed = tls::is_peer_closed(session_, sock_, err);
-  if (err.code == tls::ErrorCode::Fatal) {
+  if (err.code == tls::ErrorCode::Fatal ||
+      err.code == tls::ErrorCode::SyscallError) {
     set_tls_error(err);
   }
   return closed;
@@ -7071,19 +6222,19 @@ inline void SSLSocketStream::set_tls_error(const tls::TlsError &err) const {
 
 inline auto SSLSocketStream::read(char *ptr, size_t size) -> ssize_t {
 
-  error_ = Error::Success;
+  set_error(Error::Success);
   if (tls::pending(session_) > 0) {
     tls::TlsError err;
     auto ret = tls::read(session_, ptr, size, err);
     if (ret == 0 || err.code == tls::ErrorCode::PeerClosed) {
-      error_ = Error::ConnectionClosed;
+      set_error(Error::ConnectionClosed);
     } else if (ret < 0) {
       set_tls_error(err);
     }
     return ret;
   }
   if (!ensure_readable()) {
-    error_ = wait_readable_error(read_interrupted_);
+    set_error(wait_readable_error(read_interrupted_));
     return -1;
   }
 
@@ -7107,14 +6258,14 @@ inline auto SSLSocketStream::read(char *ptr, size_t size) -> ssize_t {
           return ret;
         }
       } else {
-        error_ = wait_readable_error(read_interrupted_);
+        set_error(wait_readable_error(read_interrupted_));
         break;
       }
     }
     assert(ret < 0);
     set_tls_error(err);
   } else if (ret == 0 || err.code == tls::ErrorCode::PeerClosed) {
-    error_ = Error::ConnectionClosed;
+    set_error(Error::ConnectionClosed);
   }
   return ret;
 }
@@ -7149,16 +6300,6 @@ inline auto SSLSocketStream::write(const char *ptr, size_t size) -> ssize_t {
   return -1;
 }
 
-inline void SSLSocketStream::get_remote_ip_and_port(std::string &ip,
-                                                    int &port) const {
-  detail::get_remote_ip_and_port(sock_, ip, port);
-}
-
-inline void SSLSocketStream::get_local_ip_and_port(std::string &ip,
-                                                   int &port) const {
-  detail::get_local_ip_and_port(sock_, ip, port);
-}
-
 inline auto SSLSocketStream::socket() const -> socket_t { return sock_; }
 
 inline auto SSLSocketStream::duration() const -> time_t {
@@ -7187,18 +6328,15 @@ SSLSocketStream::set_read_interrupt(const std::function<bool()> &interrupted) {
 #endif
 
 inline ClientImpl::ClientImpl(const std::string &host)
-    : ClientImpl(host, detail::http_default_port, std::string(),
-                 std::string()) {}
+    : ClientImpl(host, detail::http_default_port) {}
 
-inline ClientImpl::ClientImpl(const std::string &host, int port)
-    : ClientImpl(host, port, std::string(), std::string()) {}
+inline ClientImpl::ClientImpl(std::string host, int port)
+    : host_(std::move(host)), port_(port) {}
 
 inline ClientImpl::ClientImpl(const std::string &host, int port,
-                              std::string client_cert_path,
-                              std::string client_key_path)
-    : host_(detail::escape_abstract_namespace_unix_domain(host)), port_(port),
-      client_cert_path_(std::move(client_cert_path)),
-      client_key_path_(std::move(client_key_path)) {}
+                              const std::string & /*client_cert_path*/,
+                              const std::string & /*client_key_path*/)
+    : ClientImpl(host, port) {}
 
 inline ClientImpl::~ClientImpl() {
 
@@ -7242,21 +6380,22 @@ inline auto ClientImpl::is_proxy_enabled_for_host(const std::string &host) const
 
 inline auto ClientImpl::create_client_socket(Error &error) const -> socket_t {
   if (is_proxy_enabled_for_host(host_)) {
-    return detail::create_client_socket(
-        proxy_host_, std::string(), proxy_port_, address_family_, tcp_nodelay_,
-        ipv6_v6only_, socket_options_, connection_timeout_sec_,
-        connection_timeout_usec_, read_timeout_sec_, read_timeout_usec_,
-        write_timeout_sec_, write_timeout_usec_, interface_, error,
-        stop_interrupt());
+    return detail::create_client_socket(proxy_host_, std::string(),
+                                        {.port = proxy_port_,
+                                         .address_family = address_family_,
+                                         .socket_flags = 0},
+                                        tcp_nodelay_, ipv6_v6only_,
+                                        socket_options_, socket_timeouts(),
+                                        interface_, error, stop_interrupt());
   }
 
   auto [connect_host, ip] = detail::apply_addr_map(addr_map_, host_);
 
   return detail::create_client_socket(
-      connect_host, ip, port_, address_family_, tcp_nodelay_, ipv6_v6only_,
-      socket_options_, connection_timeout_sec_, connection_timeout_usec_,
-      read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
-      write_timeout_usec_, interface_, error, stop_interrupt());
+      connect_host, ip,
+      {.port = port_, .address_family = address_family_, .socket_flags = 0},
+      tcp_nodelay_, ipv6_v6only_, socket_options_, socket_timeouts(),
+      interface_, error, stop_interrupt());
 }
 
 inline auto ClientImpl::create_and_connect_socket(Socket &socket, Error &error)
@@ -7384,12 +6523,12 @@ inline auto ClientImpl::read_response_line(Stream &strm, const Request &req,
          res.status < StatusCode::OK_200 &&
          res.status != StatusCode::SwitchingProtocol_101 &&
          (skip_100_continue || res.status != StatusCode::Continue_100)) {
-    if (++interim_count > CPPHTTPLIB_INTERIM_RESPONSE_MAX_COUNT) {
+    if (++interim_count > detail::config_interim_response_max_count) {
       return false;
     }
     Headers interim_headers;
     if (!detail::read_headers(strm, interim_headers,
-                              CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH)) {
+                              detail::config_response_header_max_length)) {
       return false;
     }
     if (!line_reader.getline()) {
@@ -7509,17 +6648,8 @@ inline auto ClientImpl::send(const Request &req) -> Result {
 inline auto ClientImpl::send_(Request req) -> Result {
   auto res = detail::make_unique<Response>();
   auto error = Error::Success;
-#ifdef CPPHTTPLIB_SSL_ENABLED
-
-  RequestLock const request_lock(*this);
-#endif
   auto ret = send(req, *res, error);
-#ifdef CPPHTTPLIB_SSL_ENABLED
-  return Result{ret ? std::move(res) : nullptr, error, std::move(req.headers),
-                last_ssl_error_, last_backend_error_};
-#else
-  return Result{ret ? std::move(res) : nullptr, error, std::move(req.headers)};
-#endif
+  return Result{ret ? std::move(res) : nullptr, error};
 }
 
 inline void ClientImpl::prepare_default_headers(Request &request,
@@ -7537,8 +6667,7 @@ inline void ClientImpl::prepare_default_headers(Request &request,
 
   if (!request.has_header("Host")) {
     request.headers.emplace_front(
-        "Host", detail::make_default_host_header_value(host_, port_, is_ssl(),
-                                                       address_family_));
+        "Host", detail::make_host_and_port_string(host_, port_, is_ssl()));
   }
 
   if (!request.has_header("Accept")) {
@@ -7565,14 +6694,14 @@ namespace detail {
 inline ChunkedDecoder::ChunkedDecoder(Stream &stream) : strm(stream) {}
 
 inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
-                                         size_t &out_chunk_offset,
-                                         size_t &out_chunk_total) -> ssize_t {
+                                         ChunkedPayloadInfo &chunk_info)
+    -> ssize_t {
   if (finished) {
     return 0;
   }
 
   if (chunk_remaining == 0) {
-    stream_line_reader lr(strm, line_buf.data(), line_buf.size());
+    stream_line_reader lr(strm.get(), line_buf.data(), line_buf.size());
     if (!lr.getline()) {
       return -1;
     }
@@ -7620,15 +6749,15 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
     overhead += lr.size() + 2;
     overhead = overhead > 16 ? overhead - 16 : 0;
     overhead = chunk_len > overhead / 2 ? 0 : overhead - (2 * chunk_len);
-    if (overhead > CPPHTTPLIB_HEADER_MAX_LENGTH) {
+    if (overhead > detail::config_header_max_length) {
       return -1;
     }
 
     if (chunk_len == 0) {
       chunk_remaining = 0;
       finished = true;
-      out_chunk_offset = 0;
-      out_chunk_total = 0;
+      chunk_info.offset = 0;
+      chunk_info.total = 0;
       return 0;
     }
 
@@ -7638,7 +6767,7 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
   }
 
   auto to_read = (std::min)(chunk_remaining, len);
-  auto bytes_read = strm.read(buf, to_read);
+  auto bytes_read = strm.get().read(buf, to_read);
   if (bytes_read <= 0) {
     return -1;
   }
@@ -7647,11 +6776,11 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
   last_chunk_offset += static_cast<size_t>(bytes_read);
   chunk_remaining -= static_cast<size_t>(bytes_read);
 
-  out_chunk_offset = offset_before;
-  out_chunk_total = last_chunk_total;
+  chunk_info.offset = offset_before;
+  chunk_info.total = last_chunk_total;
 
   if (chunk_remaining == 0) {
-    stream_line_reader lr(strm, line_buf.data(), line_buf.size());
+    stream_line_reader lr(strm.get(), line_buf.data(), line_buf.size());
     if (!lr.getline()) {
       return -1;
     }
@@ -7666,7 +6795,7 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
 inline auto ChunkedDecoder::parse_trailers_into(Headers &dest,
                                                 const Headers &src_headers)
     -> bool {
-  stream_line_reader lr(strm, line_buf.data(), line_buf.size());
+  stream_line_reader lr(strm.get(), line_buf.data(), line_buf.size());
   if (!lr.getline()) {
     return false;
   }
@@ -7862,9 +6991,7 @@ inline auto ClientImpl::redirect(Request &req, Response &res, Error &error)
 
   auto path = std::move(next_path) + next_query;
 
-  auto is_same_host = detail::case_ignore::equal(next_host, host_) ||
-                      (address_family_ == AF_UNIX &&
-                       detail::case_ignore::equal(next_host, "localhost"));
+  auto is_same_host = detail::case_ignore::equal(next_host, host_);
 
   if (next_scheme == scheme && is_same_host && next_port == port_) {
     return detail::redirect(*this, req, res, path, location, error);
@@ -7887,7 +7014,7 @@ inline auto ClientImpl::create_redirect_client(
   for (const auto &header_name : headers_to_remove) {
     auto it = req.headers.find(header_name);
     while (it != req.headers.end()) {
-      it = req.headers.erase(it);
+      it = req.headers.erase(Headers::const_iterator{it});
       it = req.headers.find(header_name);
     }
   }
@@ -7953,7 +7080,6 @@ inline void ClientImpl::setup_redirect_client(ClientType &client) {
   client.set_keep_alive(keep_alive_);
   client.set_follow_location(true);
   client.set_path_encode(path_encode_);
-  client.set_compress(compress_);
   client.set_decompress(decompress_);
 
   client.no_proxy_entries_ = no_proxy_entries_;
@@ -7979,12 +7105,6 @@ inline void ClientImpl::setup_redirect_client(ClientType &client) {
   client.addr_map_ = addr_map_;
   client.tunnel_addr_map_ = tunnel_addr_map_;
 
-  if (address_family_ == AF_UNIX) {
-    auto &target = client.addr_map_[client.host()];
-    if (target.empty()) {
-      target = detail::addr_map_target(addr_map_, host_);
-    }
-  }
   client.set_address_family(address_family_);
   client.set_tcp_nodelay(tcp_nodelay_);
   client.set_ipv6_v6only(ipv6_v6only_);
@@ -8003,20 +7123,9 @@ inline void ClientImpl::setup_redirect_client(ClientType &client) {
 inline auto
 ClientImpl::write_content_with_provider(Stream &strm, const Request &req,
                                         const detail::BodyProgress &progress,
-                                        Error &error) const -> bool {
+                                        Error &error) -> bool {
   auto is_shutting_down = []() { return false; };
 
-  if (req.is_chunked_content_provider_) {
-    auto compressor = compress_ ? detail::create_compressor().first
-                                : std::unique_ptr<detail::compressor>();
-    if (!compressor) {
-      compressor = detail::make_unique<detail::nocompressor>();
-    }
-
-    return detail::write_content_chunked(strm, req.content_provider_,
-                                         is_shutting_down, *compressor,
-                                         progress, error);
-  }
   return detail::write_content_with_progress(strm, req.content_provider_, 0,
                                              req.content_length_,
                                              is_shutting_down, progress, error);
@@ -8159,9 +7268,9 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
                                         Response &res, bool close_connection,
                                         Error &error) -> bool {
 
-  if (CPPHTTPLIB_EXPECT_100_THRESHOLD > 0 && !req.has_header("Expect")) {
+  if (detail::config_expect_100_threshold > 0 && !req.has_header("Expect")) {
     auto body_size = req.body.empty() ? req.content_length_ : req.body.size();
-    if (body_size >= CPPHTTPLIB_EXPECT_100_THRESHOLD) {
+    if (body_size >= detail::config_expect_100_threshold) {
       req.set_header("Expect", "100-continue");
     }
   }
@@ -8199,31 +7308,16 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
   }
 
 #ifdef CPPHTTPLIB_SSL_ENABLED
-  if (is_ssl() && !expect_100_continue) {
-    auto is_proxy_enabled = is_proxy_enabled_for_host(host_);
-    if (!is_proxy_enabled) {
-      if (!strm.is_peer_alive()) {
-        error = Error::SSLPeerCouldBeClosed_;
-        return false;
-      }
-    }
+  if (is_ssl() && !expect_100_continue && !is_proxy_enabled_for_host(host_) &&
+      !strm.is_peer_alive()) {
+    error = Error::SSLPeerCouldBeClosed_;
+    return false;
   }
 #endif
 
   auto status_line_read = false;
   if (expect_100_continue && write_request_success) {
-    if (CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND > 0) {
-      time_t const sec = CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND /
-                         detail::milliseconds_per_second;
-      time_t const usec =
-          static_cast<time_t>(CPPHTTPLIB_EXPECT_100_TIMEOUT_MSECOND %
-                              detail::milliseconds_per_second) *
-          detail::microseconds_per_millisecond;
-      strm.set_read_timeout(sec, usec);
-      status_line_read = read_response_line(strm, req, res, false);
-      strm.set_read_timeout(read_timeout_sec_, read_timeout_usec_);
-    }
-
+    status_line_read = read_expect_continue(strm, req, res);
     if (!status_line_read) {
 
       if (!write_request_body(strm, req, upload_progress, error)) {
@@ -8236,7 +7330,7 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
   if ((!status_line_read &&
        !read_response_line(strm, req, res, !expect_100_continue)) ||
       !detail::read_headers(strm, res.headers,
-                            CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH)) {
+                            detail::config_response_header_max_length)) {
     if (write_request_success) {
       error = detail::response_read_error(strm);
     }
@@ -8247,41 +7341,21 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
     return false;
   }
 
-  if (expect_100_continue) {
-    if (res.status == StatusCode::Continue_100) {
-
-      if (!write_request_body(strm, req, upload_progress, error)) {
-        return false;
-      }
-
-      res.headers.clear();
-      res.body.clear();
-      if (!read_response_line(strm, req, res) ||
-          !detail::read_headers(strm, res.headers,
-                                CPPHTTPLIB_RESPONSE_HEADER_MAX_LENGTH)) {
-        error = detail::response_read_error(strm);
-        return false;
-      }
-    } else {
-
-      std::scoped_lock const guard(socket_mutex_);
-      socket_should_be_closed_when_request_is_done_ = true;
-    }
+  if (expect_100_continue &&
+      !complete_expect_continue(strm, req, res, upload_progress, error)) {
+    return false;
   }
 
   auto process_body = res.status != StatusCode::NoContent_204 &&
                       req.method != "HEAD" && req.method != "CONNECT";
-  if (process_body) {
-
-    if (res.status != StatusCode::NotModified_304) {
-      if (detail::has_conflicting_content_length(res.headers)) {
-        error = Error::Read;
-        return false;
-      }
-      if (detail::has_faulty_transfer_encoding(res)) {
-        std::scoped_lock const guard(socket_mutex_);
-        socket_should_be_closed_when_request_is_done_ = true;
-      }
+  if (process_body && res.status != StatusCode::NotModified_304) {
+    if (detail::has_conflicting_content_length(res.headers)) {
+      error = Error::Read;
+      return false;
+    }
+    if (detail::has_faulty_transfer_encoding(res)) {
+      std::scoped_lock const guard(socket_mutex_);
+      socket_should_be_closed_when_request_is_done_ = true;
     }
   }
 
@@ -8297,31 +7371,6 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
   }
 
   if (process_body) {
-    auto out =
-        req.content_receiver
-            ? static_cast<ContentReceiverWithProgress>(
-                  [&](const char *buf, size_t data_size, size_t off,
-                      size_t len) {
-                    if (answered_by_client) {
-                      return true;
-                    }
-                    auto ret = req.content_receiver(buf, data_size, off, len);
-                    if (!ret) {
-                      error = Error::Canceled;
-                    }
-                    return ret;
-                  })
-            : static_cast<ContentReceiverWithProgress>(
-                  [&](const char *buf, size_t data_size, size_t, size_t) {
-                    assert(res.body.size() + data_size <= res.body.max_size());
-                    if (detail::exceeds_payload_max_length(
-                            res.body.size(), data_size, payload_max_length_)) {
-                      return false;
-                    }
-                    res.body.append(buf, data_size);
-                    return true;
-                  });
-
     detail::BodyProgress download_progress;
     if (req.progress_handler && !answered_by_client) {
       download_progress = [&](size_t current, size_t total) {
@@ -8331,48 +7380,9 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
       };
     }
 
-    if (res.has_header("Content-Length")) {
-      if (!req.content_receiver) {
-        auto len = res.get_header_value_u64("Content-Length");
-        if (len > res.body.max_size()) {
-          error = Error::Read;
-          return false;
-        }
-
-        auto reserve_len = (std::min)(len, static_cast<size_t>(1024 * 1024));
-        if (payload_max_length_ > 0) {
-          reserve_len = (std::min)(reserve_len, payload_max_length_);
-        }
-        res.body.reserve(reserve_len);
-      }
-    }
-
-    if (res.status != StatusCode::NotModified_304) {
-      auto content_status = 0;
-      auto max_length = (!has_payload_max_length_ && req.content_receiver)
-                            ? (std::numeric_limits<size_t>::max)()
-                            : payload_max_length_;
-      if (!detail::read_content(strm, res, max_length, content_status,
-                                download_progress, out, decompress_)) {
-        if (error != Error::Canceled) {
-
-          switch (content_status) {
-          case StatusCode::PayloadTooLarge_413:
-            error = Error::ExceedMaxPayloadSize;
-            break;
-          case StatusCode::UnsupportedMediaType_415:
-            error = Error::UnsupportedContentEncoding;
-            break;
-          case StatusCode::InternalServerError_500:
-            error = Error::Compression;
-            break;
-          default:
-            error = detail::response_read_error(strm);
-            break;
-          }
-        }
-        return false;
-      }
+    if (!read_response_body(strm, req, res, answered_by_client,
+                            download_progress, error)) {
+      return false;
     }
   }
 
@@ -8381,13 +7391,128 @@ inline auto ClientImpl::process_request(Stream &strm, Request &req,
   return true;
 }
 
+inline auto ClientImpl::read_expect_continue(Stream &strm, const Request &req,
+                                             Response &res) const -> bool {
+  if (detail::config_expect_100_timeout_msecond <= 0) {
+    return false;
+  }
+  time_t const sec = detail::config_expect_100_timeout_msecond /
+                     detail::milliseconds_per_second;
+  time_t const usec =
+      static_cast<time_t>(detail::config_expect_100_timeout_msecond %
+                          detail::milliseconds_per_second) *
+      detail::microseconds_per_millisecond;
+  strm.set_read_timeout(sec, usec);
+  auto status_line_read = read_response_line(strm, req, res, false);
+  strm.set_read_timeout(read_timeout_sec_, read_timeout_usec_);
+  return status_line_read;
+}
+
+inline auto ClientImpl::complete_expect_continue(
+    Stream &strm, Request &req, Response &res,
+    const detail::BodyProgress &upload_progress, Error &error) -> bool {
+  if (res.status == StatusCode::Continue_100) {
+    if (!write_request_body(strm, req, upload_progress, error)) {
+      return false;
+    }
+
+    res.headers.clear();
+    res.body.clear();
+    if (!read_response_line(strm, req, res) ||
+        !detail::read_headers(strm, res.headers,
+                              detail::config_response_header_max_length)) {
+      error = detail::response_read_error(strm);
+      return false;
+    }
+  } else {
+    std::scoped_lock const guard(socket_mutex_);
+    socket_should_be_closed_when_request_is_done_ = true;
+  }
+  return true;
+}
+
+inline auto ClientImpl::read_response_body(
+    Stream &strm, const Request &req, Response &res, bool answered_by_client,
+    const detail::BodyProgress &download_progress, Error &error) const -> bool {
+  auto out =
+      req.content_receiver
+          ? static_cast<ContentReceiverWithProgress>(
+                [&](const char *buf, size_t data_size, size_t off, size_t len) {
+                  if (answered_by_client) {
+                    return true;
+                  }
+                  auto ret = req.content_receiver(buf, data_size, off, len);
+                  if (!ret) {
+                    error = Error::Canceled;
+                  }
+                  return ret;
+                })
+          : static_cast<ContentReceiverWithProgress>(
+                [&](const char *buf, size_t data_size, size_t, size_t) {
+                  assert(res.body.size() + data_size <= res.body.max_size());
+                  if (detail::exceeds_payload_max_length(
+                          res.body.size(), data_size, payload_max_length_)) {
+                    return false;
+                  }
+                  res.body.append(buf, data_size);
+                  return true;
+                });
+
+  if (res.has_header("Content-Length")) {
+    if (!req.content_receiver) {
+      auto len = res.get_header_value_u64("Content-Length");
+      if (len > res.body.max_size()) {
+        error = Error::Read;
+        return false;
+      }
+
+      auto reserve_len = (std::min)(len, static_cast<size_t>(1024 * 1024));
+      if (payload_max_length_ > 0) {
+        reserve_len = (std::min)(reserve_len, payload_max_length_);
+      }
+      res.body.reserve(reserve_len);
+    }
+  }
+
+  if (res.status != StatusCode::NotModified_304) {
+    auto content_status = 0;
+    auto max_length = (!has_payload_max_length_ && req.content_receiver)
+                          ? (std::numeric_limits<size_t>::max)()
+                          : payload_max_length_;
+    if (!detail::read_content(strm, res, max_length, content_status,
+                              download_progress, out, decompress_)) {
+      if (error != Error::Canceled) {
+
+        switch (content_status) {
+        case StatusCode::PayloadTooLarge_413:
+          error = Error::ExceedMaxPayloadSize;
+          break;
+        case StatusCode::UnsupportedMediaType_415:
+          error = Error::UnsupportedContentEncoding;
+          break;
+        case StatusCode::InternalServerError_500:
+          error = Error::Compression;
+          break;
+        default:
+          error = detail::response_read_error(strm);
+          break;
+        }
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
 inline auto ClientImpl::process_socket(
     const Socket &socket,
     std::chrono::time_point<std::chrono::steady_clock> start_time,
     const std::function<bool(Stream &strm)> &callback) -> bool {
   return detail::process_client_socket(
-      socket.sock, read_timeout_sec_, read_timeout_usec_, write_timeout_sec_,
-      write_timeout_usec_, max_timeout_msec_, start_time, callback);
+      socket.sock,
+      {.seconds = read_timeout_sec_, .microseconds = read_timeout_usec_},
+      {.seconds = write_timeout_sec_, .microseconds = write_timeout_usec_},
+      max_timeout_msec_, start_time, callback);
 }
 
 inline auto ClientImpl::is_ssl() const -> bool { return false; }
@@ -8420,21 +7545,25 @@ inline auto ClientImpl::Get(const std::string &path, const Headers &headers,
 }
 
 inline void ClientImpl::stop() {
-  std::scoped_lock const guard(socket_mutex_);
-
-  stop_count_++;
-  if (redirect_client_ != nullptr) {
-    redirect_client_->stop();
+  std::vector<std::pair<ClientImpl *, std::unique_lock<std::mutex>>> clients;
+  for (auto *client = this; client != nullptr;) {
+    std::unique_lock<std::mutex> guard(client->socket_mutex_);
+    client->stop_count_++;
+    auto *next = client->redirect_client_;
+    clients.emplace_back(client, std::move(guard));
+    client = next;
   }
 
-  if (socket_requests_in_flight_ > 0) {
-    shutdown_socket(socket_);
-
-    socket_should_be_closed_when_request_is_done_ = true;
-    return;
+  while (!clients.empty()) {
+    auto *client = clients.back().first;
+    if (client->socket_requests_in_flight_ > 0) {
+      shutdown_socket(client->socket_);
+      client->socket_should_be_closed_when_request_is_done_ = true;
+    } else {
+      client->disconnect(true);
+    }
+    clients.pop_back();
   }
-
-  disconnect(true);
 }
 
 inline auto ClientImpl::host() const -> std::string { return host_; }
@@ -8513,8 +7642,6 @@ inline void ClientImpl::set_ipv6_v6only(bool on) { ipv6_v6only_ = on; }
 inline void ClientImpl::set_socket_options(SocketOptions socket_options) {
   socket_options_ = std::move(socket_options);
 }
-
-inline void ClientImpl::set_compress(bool on) { compress_ = on; }
 
 inline void ClientImpl::set_decompress(bool on) { decompress_ = on; }
 
@@ -8750,8 +7877,6 @@ inline void Client::set_follow_location(bool on) {
 
 inline void Client::set_path_encode(bool on) { cli_->set_path_encode(on); }
 
-inline void Client::set_compress(bool on) { cli_->set_compress(on); }
-
 inline void Client::set_decompress(bool on) { cli_->set_decompress(on); }
 
 inline void Client::set_payload_max_length(size_t length) {
@@ -8823,10 +7948,10 @@ inline auto SSLClient::process_socket(
     std::chrono::time_point<std::chrono::steady_clock> start_time,
     const std::function<bool(Stream &strm)> &callback) -> bool {
   assert(socket.ssl);
+  const auto timeouts = socket_timeouts();
   return detail::process_client_socket_ssl(
-      socket.ssl, socket.sock, read_timeout_sec_, read_timeout_usec_,
-      write_timeout_sec_, write_timeout_usec_, max_timeout_msec_, start_time,
-      [&](detail::SSLSocketStream &strm) {
+      socket.ssl, socket.sock, timeouts.read, timeouts.write,
+      max_timeout_msec(), start_time, [&](detail::SSLSocketStream &strm) {
         auto ret = callback(strm);
 
         const auto &tls_error = strm.tls_error();
@@ -8881,9 +8006,9 @@ inline auto SSLClient::connect_with_proxy(
   auto retargeted = connect_target !=
                     detail::make_host_and_port_string_always_port(host_, port_);
   Response proxy_res;
+  const auto timeouts = socket_timeouts();
   if (!detail::process_client_socket(
-          socket.sock, read_timeout_sec_, read_timeout_usec_,
-          write_timeout_sec_, write_timeout_usec_, max_timeout_msec_,
+          socket.sock, timeouts.read, timeouts.write, max_timeout_msec(),
           start_time, [&](Stream &strm) {
             strm.set_read_interrupt(stop_interrupt());
             Request req2;
@@ -8892,7 +8017,7 @@ inline auto SSLClient::connect_with_proxy(
             if (retargeted) {
               req2.set_header("Host", connect_target);
             }
-            if (max_timeout_msec_ > 0) {
+            if (max_timeout_msec() > 0) {
               req2.start_time_ = std::chrono::steady_clock::now();
             }
             return process_request(strm, req2, proxy_res, false, error);
@@ -8921,10 +8046,10 @@ inline auto SSLClient::connect_with_proxy(
         }
 
         proxy_res = Response();
+        const auto retry_timeouts = socket_timeouts();
         if (!detail::process_client_socket(
-                socket.sock, read_timeout_sec_, read_timeout_usec_,
-                write_timeout_sec_, write_timeout_usec_, max_timeout_msec_,
-                start_time, [&](Stream &strm) {
+                socket.sock, retry_timeouts.read, retry_timeouts.write,
+                max_timeout_msec(), start_time, [&](Stream &strm) {
                   strm.set_read_interrupt(stop_interrupt());
                   Request req3;
                   req3.method = "CONNECT";
@@ -8936,7 +8061,7 @@ inline auto SSLClient::connect_with_proxy(
                       req3, make_request_target(req3), auth, 1,
                       detail::random_string(10), proxy_digest_auth_username_,
                       proxy_digest_auth_password_, true));
-                  if (max_timeout_msec_ > 0) {
+                  if (max_timeout_msec() > 0) {
                     req3.start_time_ = std::chrono::steady_clock::now();
                   }
                   return process_request(strm, req3, proxy_res, false, error);
@@ -9012,7 +8137,7 @@ inline SSLClient::SSLClient(const std::string &host, int port,
                             const std::string &client_cert_path,
                             const std::string &client_key_path,
                             const std::string &private_key_password)
-    : ClientImpl(host, port, client_cert_path, client_key_path) {
+    : ClientImpl(host, port) {
   init_ctx();
   if (ctx_ == nullptr) {
     return;
@@ -9021,8 +8146,9 @@ inline SSLClient::SSLClient(const std::string &host, int port,
   if (!client_cert_path.empty() && !client_key_path.empty()) {
     const char *password =
         private_key_password.empty() ? nullptr : private_key_password.c_str();
-    if (!tls::set_client_cert_file(ctx_, client_cert_path.c_str(),
-                                   client_key_path.c_str(), password)) {
+    if (!tls::set_client_cert_file(ctx_, {.cert = client_cert_path.c_str(),
+                                          .key = client_key_path.c_str(),
+                                          .password = password})) {
       reset_ctx_on_error();
     }
   }
@@ -9040,9 +8166,11 @@ inline SSLClient::SSLClient(const std::string &host, int port,
     std::string cert_buf;
     std::string key_buf;
     if (!tls::set_client_cert_pem(
-            ctx_, detail::pem_c_str(pem.cert_pem, pem.cert_pem_len, cert_buf),
-            detail::pem_c_str(pem.key_pem, pem.key_pem_len, key_buf),
-            pem.private_key_password)) {
+            ctx_,
+            {.cert =
+                 detail::pem_c_str(pem.cert_pem, pem.cert_pem_len, cert_buf),
+             .key = detail::pem_c_str(pem.key_pem, pem.key_pem_len, key_buf),
+             .password = pem.private_key_password})) {
       reset_ctx_on_error();
     }
   }
@@ -9086,10 +8214,10 @@ inline auto SSLClient::initialize_ssl(Socket &socket, Error &error) -> bool {
   });
 
   detail::ClientTlsSessionError tls_error;
+  const auto timeout = socket_timeouts().connection;
   if (!detail::setup_client_tls_session(
           host_, ctx_, session, socket.sock, server_certificate_verification_,
-          connection_timeout_sec_, connection_timeout_usec_, &tls_error,
-          options)) {
+          timeout.seconds, timeout.microseconds, &tls_error, options)) {
     error = tls_error.error;
     last_ssl_error_ = tls_error.ssl_error;
     last_backend_error_ = tls_error.backend_error;
@@ -9244,15 +8372,16 @@ inline auto load_system_certs(ctx_t ctx) -> bool {
   return SSL_CTX_set_default_verify_paths(ssl_ctx) == 1;
 }
 
-inline auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
-                                const char *password) -> bool {
-  if ((ctx == nullptr) || (cert == nullptr) || (key == nullptr)) {
+inline auto set_client_cert_pem(ctx_t ctx, ClientCertificate certificate)
+    -> bool {
+  if ((ctx == nullptr) || (certificate.cert == nullptr) ||
+      (certificate.key == nullptr)) {
     return false;
   }
 
   auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  auto *cert_bio = BIO_new_mem_buf(cert, -1);
+  auto *cert_bio = BIO_new_mem_buf(certificate.cert, -1);
   if (cert_bio == nullptr) {
     return false;
   }
@@ -9269,15 +8398,22 @@ inline auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
     return false;
   }
 
-  auto *key_bio = BIO_new_mem_buf(key, -1);
+  auto *key_bio = BIO_new_mem_buf(certificate.key, -1);
   if (key_bio == nullptr) {
     return false;
   }
 
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's password callback API is not const-correct.
-  auto *mutable_password = const_cast<char *>(password);
+  std::string password;
+  void *password_data = nullptr;
+  if (certificate.password != nullptr) {
+    password = certificate.password;
+    password_data = password.data();
+  }
   auto *pkey =
-      PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr, mutable_password);
+      PEM_read_bio_PrivateKey(key_bio, nullptr, nullptr, password_data);
+  if (!password.empty()) {
+    OPENSSL_cleanse(password.data(), password.size());
+  }
   BIO_free(key_bio);
   if (pkey == nullptr) {
     return false;
@@ -9289,24 +8425,33 @@ inline auto set_client_cert_pem(ctx_t ctx, const char *cert, const char *key,
   return key_ok && SSL_CTX_check_private_key(ssl_ctx) == 1;
 }
 
-inline auto set_client_cert_file(ctx_t ctx, const char *cert_path,
-                                 const char *key_path, const char *password)
+inline auto set_client_cert_file(ctx_t ctx, ClientCertificate certificate)
     -> bool {
-  if ((ctx == nullptr) || (cert_path == nullptr) || (key_path == nullptr)) {
+  if ((ctx == nullptr) || (certificate.cert == nullptr) ||
+      (certificate.key == nullptr)) {
     return false;
   }
 
   auto *ssl_ctx = static_cast<SSL_CTX *>(ctx);
 
-  if ((password != nullptr) && *password != '\0') {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's userdata API is not const-correct.
-    auto *mutable_password = const_cast<char *>(password);
-    SSL_CTX_set_default_passwd_cb_userdata(
-        ssl_ctx, static_cast<void *>(mutable_password));
+  std::string password;
+  auto *previous_userdata = SSL_CTX_get_default_passwd_cb_userdata(ssl_ctx);
+  auto has_password =
+      (certificate.password != nullptr) && *certificate.password != '\0';
+  if (has_password) {
+    password = certificate.password;
+    SSL_CTX_set_default_passwd_cb_userdata(ssl_ctx, password.data());
   }
+  auto restore_userdata = detail::scope_exit([&] {
+    if (has_password) {
+      SSL_CTX_set_default_passwd_cb_userdata(ssl_ctx, previous_userdata);
+      OPENSSL_cleanse(password.data(), password.size());
+    }
+  });
 
-  return SSL_CTX_use_certificate_chain_file(ssl_ctx, cert_path) == 1 &&
-         SSL_CTX_use_PrivateKey_file(ssl_ctx, key_path, SSL_FILETYPE_PEM) == 1;
+  return SSL_CTX_use_certificate_chain_file(ssl_ctx, certificate.cert) == 1 &&
+         SSL_CTX_use_PrivateKey_file(ssl_ctx, certificate.key,
+                                     SSL_FILETYPE_PEM) == 1;
 }
 
 inline void set_verify_client(ctx_t ctx, bool require) {
@@ -9365,10 +8510,9 @@ inline auto set_sni(session_t session, const char *hostname,
   return SSL_set_tlsext_host_name(ssl, hostname) == 1;
 #else
 
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's control API requires a mutable pointer.
-  auto *mutable_hostname = const_cast<char *>(hostname);
+  std::string mutable_hostname(hostname);
   return SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name,
-                  static_cast<void *>(mutable_hostname)) == 1;
+                  mutable_hostname.data()) == 1;
 #endif
 }
 
@@ -9403,45 +8547,66 @@ inline auto connect_nonblocking(session_t session, socket_t sock,
   auto *ssl = static_cast<SSL *>(session);
   auto *bio = SSL_get_rbio(ssl);
 
-  detail::set_nonblocking(sock, true);
+  if (!detail::set_nonblocking(sock, true)) {
+    if (err != nullptr) {
+      err->code = ErrorCode::SyscallError;
+      err->sys_errno = errno;
+    }
+    return false;
+  }
   if (bio != nullptr) {
     BIO_set_nbio(bio, 1);
   }
 
-  auto cleanup = detail::scope_exit([&]() {
-    if (bio) {
+  auto restore_socket = [&]() {
+    if (bio != nullptr) {
       BIO_set_nbio(bio, 0);
     }
-    detail::set_nonblocking(sock, false);
-  });
-
-  auto deadline = detail::deadline_after(timeout.seconds, timeout.microseconds);
-  auto res = 0;
-  while ((res = SSL_connect(ssl)) != 1) {
-    auto ssl_err = SSL_get_error(ssl, res);
-    switch (ssl_err) {
-    case SSL_ERROR_WANT_READ:
-      if (detail::select_until(sock, POLLIN, deadline, interrupted) > 0) {
-        continue;
+    if (!detail::set_nonblocking(sock, false)) {
+      if (err != nullptr) {
+        err->code = ErrorCode::SyscallError;
+        err->sys_errno = errno;
       }
-      break;
-    case SSL_ERROR_WANT_WRITE:
-      if (detail::select_until(sock, POLLOUT, deadline, interrupted) > 0) {
-        continue;
+      return false;
+    }
+    return true;
+  };
+  auto cleanup = detail::scope_exit([&] { (void)restore_socket(); });
+  auto handshake = [&]() {
+    auto deadline =
+        detail::deadline_after(timeout.seconds, timeout.microseconds);
+    auto res = 0;
+    while ((res = SSL_connect(ssl)) != 1) {
+      auto ssl_err = SSL_get_error(ssl, res);
+      switch (ssl_err) {
+      case SSL_ERROR_WANT_READ:
+        if (detail::select_until(sock, detail::SocketPollEvent::Read, deadline,
+                                 interrupted) > 0) {
+          continue;
+        }
+        break;
+      case SSL_ERROR_WANT_WRITE:
+        if (detail::select_until(sock, detail::SocketPollEvent::Write, deadline,
+                                 interrupted) > 0) {
+          continue;
+        }
+        break;
+      default:
+        break;
       }
-      break;
-    default:
-      break;
+      if (err != nullptr) {
+        impl::fill_connect_error(ssl, res, *err);
+      }
+      return false;
     }
     if (err != nullptr) {
-      impl::fill_connect_error(ssl, res, *err);
+      err->code = ErrorCode::Success;
     }
-    return false;
-  }
-  if (err != nullptr) {
-    err->code = ErrorCode::Success;
-  }
-  return true;
+    return true;
+  };
+  auto success = handshake();
+  cleanup.release();
+  return restore_socket() && success;
 }
 
 inline auto read(session_t session, void *buf, size_t len, TlsError &err)
@@ -9496,13 +8661,11 @@ inline auto write(session_t session, const void *buf, size_t len, TlsError &err)
   return -1;
 }
 
-inline auto pending(const_session_t session) -> int {
+inline auto pending(session_t session) -> int {
   if (session == nullptr) {
     return 0;
   }
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's read-only API lacks a const session type.
-  auto *mutable_session = const_cast<void *>(session);
-  return SSL_pending(static_cast<SSL *>(mutable_session));
+  return SSL_pending(static_cast<SSL *>(session));
 }
 
 inline void shutdown(session_t session, bool graceful) {
@@ -9525,35 +8688,42 @@ inline auto is_peer_closed(session_t session, socket_t sock, TlsError &err)
     return true;
   }
 
-  detail::set_nonblocking(sock, true);
-  auto se = detail::scope_exit([&]() { detail::set_nonblocking(sock, false); });
+  if (!detail::set_nonblocking(sock, true)) {
+    err.code = ErrorCode::SyscallError;
+    err.sys_errno = errno;
+    return true;
+  }
 
   auto *ssl = static_cast<SSL *>(session);
   char buf = 0;
 
   ERR_clear_error();
   auto ret = SSL_peek(ssl, &buf, 1);
+  auto ssl_err = ret > 0 ? SSL_ERROR_NONE : SSL_get_error(ssl, ret);
+  auto backend_error = ssl_err == SSL_ERROR_SSL ? ERR_get_error() : 0;
+  if (!detail::set_nonblocking(sock, false)) {
+    err.code = ErrorCode::SyscallError;
+    err.sys_errno = errno;
+    return true;
+  }
   if (ret > 0) {
     return false;
   }
 
-  auto ssl_err = SSL_get_error(ssl, ret);
   if (ssl_err == SSL_ERROR_SSL) {
     err.code = ErrorCode::Fatal;
-    err.backend_code = ERR_get_error();
+    err.backend_code = backend_error;
     return true;
   }
   return ssl_err == SSL_ERROR_ZERO_RETURN;
 }
 
-inline auto get_peer_cert(const_session_t session) -> cert_t {
+inline auto get_peer_cert(session_t session) -> cert_t {
   if (session == nullptr) {
     return nullptr;
   }
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's read-only API lacks a const session type.
-  auto *mutable_session = const_cast<void *>(session);
   return static_cast<cert_t>(
-      SSL_get1_peer_certificate(static_cast<SSL *>(mutable_session)));
+      SSL_get1_peer_certificate(static_cast<SSL *>(session)));
 }
 
 inline void free_cert(cert_t cert) {
@@ -9580,13 +8750,11 @@ inline auto hostname_mismatch_code() -> uint64_t {
   return static_cast<uint64_t>(X509_V_ERR_HOSTNAME_MISMATCH);
 }
 
-inline auto get_verify_result(const_session_t session) -> std::int64_t {
+inline auto get_verify_result(session_t session) -> std::int64_t {
   if (session == nullptr) {
     return X509_V_ERR_UNSPECIFIED;
   }
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): OpenSSL's read-only API lacks a const session type.
-  auto *mutable_session = const_cast<void *>(session);
-  return SSL_get_verify_result(static_cast<SSL *>(mutable_session));
+  return SSL_get_verify_result(static_cast<SSL *>(session));
 }
 
 inline auto get_error() -> uint64_t { return ERR_get_error(); }

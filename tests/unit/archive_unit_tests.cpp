@@ -28,12 +28,21 @@
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
 #ifdef __linux__
 #include "../../vendor/scripts/httplib.h"
+#include <fcntl.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/rsa.h>
+#include <openssl/x509.h>
 #endif
 #include "../support/doctest.h"
 #include "io_utils.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
+#ifdef __linux__
+#include <chrono>
+#include <cstdio>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -80,29 +89,13 @@ TEST_CASE("HTTP interface address contains only the formatted address") {
   MESSAGE("No IPv4 interface is available for this test");
 }
 
-TEST_CASE("HTTP UTF-8 conversion rejects surrogate code points") {
-  std::array<char, 4> buffer{};
-  CHECK(httplib::detail::to_utf8(0xD7FF, buffer.data()) == 3);
-  CHECK(std::string(buffer.data(), 3) == "\xED\x9F\xBF");
-  CHECK(httplib::detail::to_utf8(0xD800, buffer.data()) == 0);
-  CHECK(httplib::detail::to_utf8(0xDFFF, buffer.data()) == 0);
-  CHECK(httplib::detail::to_utf8(0xE000, buffer.data()) == 3);
-  CHECK(std::string(buffer.data(), 3) == "\xEE\x80\x80");
-}
-
 TEST_CASE("HTTP URL encoders preserve allowed characters and escape bytes") {
   const std::string input = "a !+$&'(),;=:@/?\x01\x80\xFF";
-  CHECK(httplib::encode_path_component(input) ==
-        "a%20!+$&'(),;=:@%2F%3F%01%80%FF");
   CHECK(httplib::encode_query_component(input) ==
         "a+!%2B$%26'(),;%3D:@/?%01%80%FF");
   CHECK(httplib::encode_query_component(input, false) ==
         "a%20!+$%26'(),;%3D:@/?%01%80%FF");
   CHECK(httplib::detail::encode_path("a \x01\x80\xFF") == "a%20%01%80%FF");
-  CHECK(httplib::decode_path_component("%uD7FF%uD800%uE000") ==
-        "\xED\x9F\xBF%uD800\xEE\x80\x80");
-  CHECK(httplib::decode_path_component("%u12xz%u0041") == "%u12xzA");
-  CHECK(httplib::decode_path_component("%u1") == "%u1");
   CHECK(httplib::detail::fields::is_token("Content-Type"));
   CHECK_FALSE(httplib::detail::fields::is_token(""));
   CHECK_FALSE(httplib::detail::fields::is_token("bad header"));
@@ -126,6 +119,198 @@ TEST_CASE("HTTP URL parser separates authority and request target") {
   CHECK_FALSE(
       httplib::detail::parse_url("https://user@example.org", components));
   CHECK_FALSE(httplib::detail::parse_url("https://[::1", components));
+}
+
+TEST_CASE("HTTP TLS loads encrypted client keys without retaining passwords") {
+  const std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> key_ctx(
+      EVP_PKEY_CTX_new_id(EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+  REQUIRE(key_ctx);
+  REQUIRE(EVP_PKEY_keygen_init(key_ctx.get()) == 1);
+  REQUIRE(EVP_PKEY_CTX_set_rsa_keygen_bits(key_ctx.get(), 2048) == 1);
+  EVP_PKEY *raw_key = nullptr;
+  REQUIRE(EVP_PKEY_keygen(key_ctx.get(), &raw_key) == 1);
+  const std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(raw_key,
+                                                                EVP_PKEY_free);
+
+  const std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
+  REQUIRE(cert);
+  REQUIRE(X509_set_version(cert.get(), 2) == 1);
+  REQUIRE(ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1) == 1);
+  REQUIRE(X509_gmtime_adj(X509_getm_notBefore(cert.get()), 0));
+  REQUIRE(X509_gmtime_adj(X509_getm_notAfter(cert.get()), 3600));
+  REQUIRE(X509_set_pubkey(cert.get(), key.get()) == 1);
+  auto *subject = X509_get_subject_name(cert.get());
+  const std::array<unsigned char, 4> name{'t', 'e', 's', 't'};
+  REQUIRE(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, name.data(),
+                                     static_cast<int>(name.size()), -1,
+                                     0) == 1);
+  REQUIRE(X509_set_issuer_name(cert.get(), subject) == 1);
+  REQUIRE(X509_sign(cert.get(), key.get(), EVP_sha256()) > 0);
+
+  const auto close_file = [](std::FILE *file) { std::fclose(file); };
+  const std::unique_ptr<std::FILE, decltype(close_file)> cert_file(
+      std::tmpfile(), close_file);
+  const std::unique_ptr<std::FILE, decltype(close_file)> key_file(
+      std::tmpfile(), close_file);
+  REQUIRE(cert_file);
+  REQUIRE(key_file);
+  std::string password = "test-password";
+  REQUIRE(PEM_write_X509(cert_file.get(), cert.get()) == 1);
+  REQUIRE(PEM_write_PKCS8PrivateKey(
+              key_file.get(), key.get(), EVP_aes_256_cbc(), password.data(),
+              static_cast<int>(password.size()), nullptr, nullptr) == 1);
+  REQUIRE(std::fflush(cert_file.get()) == 0);
+  REQUIRE(std::fflush(key_file.get()) == 0);
+
+  const auto cert_path =
+      "/proc/self/fd/" + std::to_string(fileno(cert_file.get()));
+  const auto key_path =
+      "/proc/self/fd/" + std::to_string(fileno(key_file.get()));
+  const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(
+      SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+  REQUIRE(ctx);
+  char previous_userdata[] = "previous";
+  SSL_CTX_set_default_passwd_cb_userdata(ctx.get(), previous_userdata);
+  CHECK(httplib::tls::set_client_cert_file(ctx.get(),
+                                           {.cert = cert_path.c_str(),
+                                            .key = key_path.c_str(),
+                                            .password = password.c_str()}));
+  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) == previous_userdata);
+  CHECK_FALSE(
+      httplib::tls::set_client_cert_file(ctx.get(), {.cert = cert_path.c_str(),
+                                                     .key = key_path.c_str(),
+                                                     .password = "incorrect"}));
+  CHECK(SSL_CTX_get_default_passwd_cb_userdata(ctx.get()) == previous_userdata);
+
+  const auto read_file = [](std::FILE *file) {
+    std::rewind(file);
+    std::string contents;
+    std::array<char, 4096> buffer{};
+    for (auto count = std::fread(buffer.data(), 1, buffer.size(), file);
+         count != 0;
+         count = std::fread(buffer.data(), 1, buffer.size(), file)) {
+      contents.append(buffer.data(), count);
+    }
+    return contents;
+  };
+  const auto cert_pem = read_file(cert_file.get());
+  const auto key_pem = read_file(key_file.get());
+  CHECK(httplib::tls::set_client_cert_pem(ctx.get(),
+                                          {.cert = cert_pem.c_str(),
+                                           .key = key_pem.c_str(),
+                                           .password = password.c_str()}));
+  CHECK_FALSE(
+      httplib::tls::set_client_cert_pem(ctx.get(), {.cert = cert_pem.c_str(),
+                                                    .key = key_pem.c_str(),
+                                                    .password = "incorrect"}));
+  ERR_clear_error();
+
+  const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> server_ctx(
+      SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+  REQUIRE(server_ctx);
+  REQUIRE(SSL_CTX_use_certificate(server_ctx.get(), cert.get()) == 1);
+  REQUIRE(SSL_CTX_use_PrivateKey(server_ctx.get(), key.get()) == 1);
+  std::array<int, 2> sockets{};
+  REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0);
+  auto close_sockets = httplib::detail::scope_exit([&] {
+    close(sockets[0]);
+    close(sockets[1]);
+  });
+  const timeval timeout{5, 0};
+  REQUIRE(setsockopt(sockets[1], SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                     sizeof(timeout)) == 0);
+  REQUIRE(setsockopt(sockets[1], SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                     sizeof(timeout)) == 0);
+  const std::unique_ptr<SSL, decltype(&SSL_free)> server(
+      SSL_new(server_ctx.get()), SSL_free);
+  const std::unique_ptr<SSL, decltype(&SSL_free)> client(
+      static_cast<SSL *>(httplib::tls::create_session(ctx.get(), sockets[0])),
+      SSL_free);
+  REQUIRE(server);
+  REQUIRE(client);
+  REQUIRE(SSL_set_fd(server.get(), sockets[1]) == 1);
+  const int initial_flags = fcntl(sockets[0], F_GETFL);
+  REQUIRE(initial_flags >= 0);
+  std::atomic<int> server_result{0};
+  std::jthread server_thread([&] {
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) == 0) {
+      server_result = SSL_accept(server.get());
+    }
+  });
+  httplib::tls::TlsError handshake_error;
+  const bool connected = httplib::tls::connect_nonblocking(
+      client.get(), sockets[0], {.seconds = 5, .microseconds = 0},
+      &handshake_error);
+  if (!connected) {
+    shutdown(sockets[0], SHUT_RDWR);
+  }
+  server_thread.join();
+  CHECK(connected);
+  CHECK(server_result == 1);
+  CHECK(fcntl(sockets[0], F_GETFL) == initial_flags);
+}
+
+TEST_CASE("HTTP TLS retains the SNI hostname") {
+  const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(
+      SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+  REQUIRE(ctx);
+  const std::unique_ptr<SSL, decltype(&SSL_free)> session(SSL_new(ctx.get()),
+                                                          SSL_free);
+  REQUIRE(session);
+  REQUIRE(httplib::tls::set_sni(session.get(), "example.org", true));
+  REQUIRE(SSL_get_servername(session.get(), TLSEXT_NAMETYPE_host_name));
+  CHECK(std::string(SSL_get_servername(
+            session.get(), TLSEXT_NAMETYPE_host_name)) == "example.org");
+}
+
+TEST_CASE("HTTP socket mode changes preserve flags and restore on TLS errors") {
+  std::array<int, 2> sockets{};
+  REQUIRE(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets.data()) == 0);
+  auto close_sockets = httplib::detail::scope_exit([&] {
+    close(sockets[0]);
+    close(sockets[1]);
+  });
+  const auto original_flags = fcntl(sockets[0], F_GETFL);
+  REQUIRE(original_flags >= 0);
+  REQUIRE(fcntl(sockets[0], F_SETFL, original_flags | O_APPEND) == 0);
+  const auto base_flags = fcntl(sockets[0], F_GETFL);
+  REQUIRE(base_flags >= 0);
+  REQUIRE(httplib::detail::set_nonblocking(sockets[0], true));
+  CHECK(fcntl(sockets[0], F_GETFL) == (base_flags | O_NONBLOCK));
+  REQUIRE(httplib::detail::set_nonblocking(sockets[0], false));
+  CHECK(fcntl(sockets[0], F_GETFL) == base_flags);
+  CHECK_FALSE(httplib::detail::set_nonblocking(-1, true));
+
+  const std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(
+      SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
+  REQUIRE(ctx);
+  const std::unique_ptr<SSL, decltype(&SSL_free)> session(
+      static_cast<SSL *>(httplib::tls::create_session(ctx.get(), sockets[0])),
+      SSL_free);
+  REQUIRE(session);
+  httplib::tls::TlsError error;
+  CHECK_FALSE(httplib::tls::connect_nonblocking(
+      session.get(), -1, {.seconds = 1, .microseconds = 0}, &error));
+  CHECK(error.code == httplib::tls::ErrorCode::SyscallError);
+  CHECK(httplib::tls::is_peer_closed(session.get(), -1, error));
+  CHECK(error.code == httplib::tls::ErrorCode::SyscallError);
+  const httplib::detail::SocketTimeout timeout{.seconds = 1, .microseconds = 0};
+  httplib::detail::SSLSocketStream broken_stream(-1, session.get(), timeout,
+                                                 timeout);
+  CHECK_FALSE(broken_stream.is_peer_alive());
+  CHECK(broken_stream.tls_error().code ==
+        httplib::tls::ErrorCode::SyscallError);
+  const auto interrupt = []() -> bool {
+    throw std::runtime_error("interrupted");
+  };
+  CHECK_THROWS_AS(httplib::tls::connect_nonblocking(
+                      session.get(), sockets[0],
+                      {.seconds = 1, .microseconds = 0}, &error, interrupt),
+                  std::runtime_error);
+  CHECK(fcntl(sockets[0], F_GETFL) == base_flags);
 }
 #endif
 
@@ -1106,6 +1291,7 @@ public:
   auto operator=(const metadata_server &) -> metadata_server & = delete;
   auto port() const -> unsigned short { return port_; }
   auto error() const -> const std::string & { return error_; }
+  auto waiting() const -> bool { return waiting_; }
   void stop() {
     stopping_ = true;
     if (thread_.joinable()) {
@@ -1167,17 +1353,61 @@ private:
     }
   }
 
-  static void respond(socket_type peer) {
+  void respond(socket_type peer) {
     std::string request;
     char buffer[1024];
     while (request.find("\r\n\r\n") == std::string::npos &&
            request.size() < 8192) {
       const auto count = recv(peer, buffer, sizeof(buffer), 0);
-      if (count <= 0 || (request.empty() && buffer[0] != 'G')) {
+      if (count <= 0 ||
+          (request.empty() && buffer[0] != 'G' && buffer[0] != 'P')) {
         return;
       }
       request.append(buffer, static_cast<std::size_t>(count));
     }
+#ifdef __linux__
+    if (request.starts_with("GET /cross-redirect ")) {
+      (void)send_all(peer, "HTTP/1.1 302 Found\r\nLocation: http://"
+                           "redirect.test:" +
+                               std::to_string(port_) +
+                               "/cross-redirect-next\r\nContent-Length: 0\r\n"
+                               "Connection: close\r\n\r\n");
+      return;
+    }
+    if (request.starts_with("GET /cross-redirect-next ")) {
+      (void)send_all(peer, "HTTP/1.1 302 Found\r\nLocation: http://"
+                           "127.0.0.1:" +
+                               std::to_string(port_) +
+                               "/wait\r\nContent-Length: 0\r\n"
+                               "Connection: close\r\n\r\n");
+      return;
+    }
+    if (request.starts_with("GET /wait ")) {
+      waiting_ = true;
+      (void)recv(peer, buffer, sizeof(buffer), 0);
+      return;
+    }
+    if (request.starts_with("POST /continue ")) {
+      if (!send_all(peer, "HTTP/1.1 100 Continue\r\n\r\n")) {
+        return;
+      }
+      const auto body_start = request.find("\r\n\r\n") + 4;
+      while (request.size() - body_start < 7) {
+        const auto count = recv(peer, buffer, sizeof(buffer), 0);
+        if (count <= 0) {
+          return;
+        }
+        request.append(buffer, static_cast<std::size_t>(count));
+      }
+      if (request.substr(body_start) != "payload") {
+        return;
+      }
+    } else if (request.starts_with("POST /reject ")) {
+      (void)send_all(peer, "HTTP/1.1 417 Expectation Failed\r\n"
+                           "Content-Length: 0\r\nConnection: close\r\n\r\n");
+      return;
+    }
+#endif
     const bool redirect = request.starts_with("GET /redirect ");
     const bool missing = request.starts_with("GET /missing ");
     std::string body;
@@ -1204,21 +1434,27 @@ private:
       response += "Content-Length: " + std::to_string(body.size()) +
                   "\r\nConnection: close\r\n\r\n" + body;
     }
+    (void)send_all(peer, response);
+  }
+
+  static auto send_all(socket_type peer, std::string_view response) -> bool {
     std::size_t sent = 0;
     while (sent < response.size()) {
       const auto count = send(peer, response.data() + sent,
                               static_cast<int>(response.size() - sent), 0);
       if (count <= 0) {
-        return;
+        return false;
       }
       sent += static_cast<std::size_t>(count);
     }
+    return true;
   }
 
   [[maybe_unused]] socket_runtime runtime_;
   socket_handle listener_;
   unsigned short port_ = 0;
   std::atomic<bool> stopping_{false};
+  std::atomic<bool> waiting_{false};
   std::thread thread_;
   std::string error_;
 };
@@ -1265,6 +1501,90 @@ TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
   server.stop();
   CHECK(server.error().empty());
 }
+
+#ifdef __linux__
+TEST_CASE("HTTP client reports unsupported Unix-domain sockets") {
+  httplib::Client client("127.0.0.1", 1);
+  client.set_address_family(AF_UNIX);
+  const auto response =
+      client.Get("/", {}, [](const char *, std::size_t) { return true; });
+  CHECK_FALSE(response);
+  CHECK(response.error() == httplib::Error::UnsupportedAddressFamily);
+}
+
+TEST_CASE("HTTP expect-continue handles acceptance and rejection") {
+  metadata_server server;
+  httplib::Client client("127.0.0.1", server.port());
+  for (const auto *path : {"/continue", "/reject"}) {
+    httplib::Request request;
+    request.method = "POST";
+    request.path = path;
+    request.body = "payload";
+    request.set_header("Expect", "100-continue");
+    std::size_t uploaded = 0;
+    request.progress_handler = [&](const httplib::Progress &progress) {
+      uploaded = progress.uploaded;
+      return true;
+    };
+    const auto response = client.send(request);
+    REQUIRE(response);
+    if (request.path == "/continue") {
+      CHECK(response->status == 200);
+      CHECK(response->body == "metadata");
+      CHECK(uploaded == request.body.size());
+    } else {
+      CHECK(response->status == 417);
+      CHECK(uploaded == 0);
+    }
+  }
+  server.stop();
+  CHECK(server.error().empty());
+}
+
+TEST_CASE("HTTP content providers send fixed bodies") {
+  metadata_server server;
+  httplib::Client client("127.0.0.1", server.port());
+  httplib::Request request;
+  request.method = "POST";
+  request.path = "/continue";
+  request.set_header("Expect", "100-continue");
+  request.content_length_ = 7;
+  request.content_provider_ = [](std::size_t offset, std::size_t length,
+                                 httplib::DataSink &sink) {
+    constexpr std::string_view body = "payload";
+    return sink.write(body.substr(offset).data(), length);
+  };
+  const auto response = client.send(request);
+  REQUIRE(response);
+  CHECK(response->status == 200);
+  CHECK(response->body == "metadata");
+  server.stop();
+  CHECK(server.error().empty());
+}
+
+TEST_CASE("HTTP stop interrupts a cross-host redirect") {
+  metadata_server server;
+  httplib::Client client("127.0.0.1", server.port());
+  client.set_follow_location(true);
+  client.set_read_timeout(5);
+  client.set_direct_hostname_addr_map({{"redirect.test", "127.0.0.1"}});
+  httplib::Result result;
+  std::thread request_thread([&] {
+    result = client.Get("/cross-redirect", {},
+                        [](const char *, std::size_t) { return true; });
+  });
+  for (int attempt = 0; attempt < 300 && !server.waiting(); ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  const bool reached_redirect = server.waiting();
+  client.stop();
+  request_thread.join();
+  CHECK(reached_redirect);
+  CHECK_FALSE(result);
+  server.stop();
+  CHECK(server.error().empty());
+}
+#endif
 
 TEST_CASE("ENA metadata parser validates fields and the requested run") {
   const std::string header =
