@@ -118,14 +118,6 @@ jobs:
             build_dir: out/build-windows-clangcl
             windows_toolchain: clangcl
 
-          - os: windows-latest
-            name: Windows x86 ClangCL
-            cc: clang-cl
-            cxx: clang-cl
-            build_dir: out/build-windows-x86-clangcl
-            windows_toolchain: clangcl
-            target_arch: x86
-
           - os: windows-11-arm
             name: Windows ARM64 MSVC
             cc: cl
@@ -160,12 +152,17 @@ jobs:
             ccache \
             clang-tidy \
             cppcheck \
+            libcurl4-openssl-dev \
+            libssl-dev \
             lld \
+            libzstd-dev \
             mold \
+            pkg-config \
             python3 \
             python3-pip \
             python3-venv \
             valgrind \
+            zlib1g-dev \
             ${{ matrix.extra_deps }}
 
       - name: Install macOS dependencies
@@ -467,8 +464,12 @@ jobs:
             (dnf config-manager --set-enabled powertools || \
               dnf config-manager --set-enabled crb) && \
             dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=noscripts gcc-toolset-12-gcc-c++ \
-              python39 python39-pip cppcheck && \
+              python39 python39-pip cppcheck libcurl-devel openssl3-devel && \
             source /opt/rh/gcc-toolset-12/enable && \
+            OPENSSL_HEADER=\$(rpm -ql openssl3-devel | grep '/openssl/ssl.h\$' | head -n 1) && \
+            OPENSSL_SSL=\$(rpm -ql openssl3-devel | grep '/libssl.so\$' | head -n 1) && \
+            OPENSSL_CRYPTO=\$(rpm -ql openssl3-devel | grep '/libcrypto.so\$' | head -n 1) && \
+            : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
             python3.9 -m venv .cmake-venv && \
             . .cmake-venv/bin/activate && \
             chmod +x /work/${{ matrix.ninja_path }} /work/tools/host/nasm/linux/nasm && \
@@ -477,6 +478,9 @@ jobs:
             cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
               -DCMAKE_MAKE_PROGRAM=/work/${{ matrix.ninja_path }} \
               -DSPRING_BUILD_TESTS=ON \
+              -DOPENSSL_INCLUDE_DIR=\$(dirname \$(dirname \$OPENSSL_HEADER)) \
+              -DOPENSSL_SSL_LIBRARY=\$OPENSSL_SSL \
+              -DOPENSSL_CRYPTO_LIBRARY=\$OPENSSL_CRYPTO \
               -DCMAKE_C_FLAGS='-march=armv8-a+crc' \
               -DCMAKE_CXX_FLAGS='-march=armv8-a+crc' \
               -DSPRING_ENABLE_IPO=OFF && \
@@ -593,15 +597,12 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $buildType = 'Release'
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
-          if ($arch -eq 'x86') {
-            $compilerArgs += ' -DCMAKE_C_COMPILER_TARGET=i686-pc-windows-msvc -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc'
-          }
           $nasmArgs = ''
           if ($env:SPRING_WINDOWS_NASM) {
             $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
@@ -618,14 +619,11 @@ jobs:
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
           $ninjaExe = $env:SPRING_WINDOWS_NINJA -replace '\\','/'
-          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
-          if ($arch -eq 'x86') {
-            $compilerArgs += ' -DCMAKE_C_COMPILER_TARGET=i686-pc-windows-msvc -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc'
-          }
           $configs = @(
             @{ Name = 'debug'; Generator = 'Ninja'; Extra = '-DCMAKE_BUILD_TYPE=Debug' },
             @{ Name = 'multi'; Generator = 'Ninja Multi-Config'; Extra = '' }
@@ -684,7 +682,7 @@ jobs:
             }
           }
           $vsDevCmd = $env:SPRING_VSDEVCMD
-          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $buildCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && cmake --build ${{ matrix.build_dir }} --parallel"
           cmd /c $buildCommand
@@ -722,14 +720,14 @@ jobs:
         # full job budget.
         run: |
           $vsDevCmd = $env:SPRING_VSDEVCMD
-          $arch = if ('${{ matrix.target_arch }}' -eq 'x86') { 'x86' } elseif ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
+          $arch = if ('${{ matrix.windows_toolchain }}' -eq 'msvc-arm64') { 'arm64' } else { 'amd64' }
           $hostArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
           $testCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose --timeout 3600"
           cmd /c $testCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify installed C API package on Windows
-        if: success() && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl') && matrix.target_arch != 'x86'
+        if: success() && (matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl')
         shell: powershell
         run: |
           $prefix = Join-Path $env:RUNNER_TEMP 'spring2-prefix'
@@ -784,7 +782,7 @@ jobs:
           python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
 
       - name: Run clang-tidy on Windows
-        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc' && matrix.target_arch != 'x86'
+        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc'
         shell: powershell
         run: |
           if ('${{ matrix.windows_toolchain }}' -eq 'msys2-clang') {
@@ -812,7 +810,7 @@ jobs:
           python3 tools/dev/lint/cppcheck.py
 
       - name: Run cppcheck on Windows
-        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.target_arch != 'x86'
+        if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64'
         shell: powershell
         run: |
           # Search the MSYS2 root detected during setup (saved to SPRING_MSYS2_ROOT),
@@ -999,7 +997,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libclang-rt-dev python3 python3-pip python3-venv
+          sudo apt-get install -y clang libclang-rt-dev libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
           python3 -m venv "$RUNNER_TEMP/cmake-venv"
           "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
           echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
@@ -1102,7 +1100,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 python3-pip python3-venv
+          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
           python3 -m venv "$RUNNER_TEMP/cmake-venv"
           "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
           echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
@@ -1165,7 +1163,7 @@ jobs:
         run: |
           sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure*
           sudo apt-get update
-          sudo apt-get install -y build-essential python3 python3-pip python3-venv
+          sudo apt-get install -y build-essential libcurl4-openssl-dev libssl-dev libzstd-dev pkg-config python3 python3-pip python3-venv zlib1g-dev
 
       - name: Install CMake (pip v4.2.0)
         run: |

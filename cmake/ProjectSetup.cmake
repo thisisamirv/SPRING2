@@ -1,5 +1,9 @@
 # Included from the top-level CMakeLists.txt.
 
+if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "SPRING2 no longer supports 32-bit Windows builds.")
+endif()
+
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX
         "${CMAKE_SOURCE_DIR}/out"

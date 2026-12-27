@@ -32,7 +32,11 @@ requirements:
     - if: unix
       then: make
       else: ninja
-  host: []
+  host:
+    - if: linux
+      then: libcurl
+    - if: linux
+      then: openssl >=3
 
 tests:
   - script:

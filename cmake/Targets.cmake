@@ -15,6 +15,86 @@ endif()
 
 add_executable(spring2 ${source_dir}/app/main.cpp ${win_resources})
 
+if(APPLE)
+    enable_language(OBJCXX)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_path(SPRING_CURL_INCLUDE_DIR curl/curl.h REQUIRED)
+    find_package(OpenSSL 3 REQUIRED)
+    add_library(
+        spring2_metadata_openssl
+        MODULE
+        "${source_dir}/archive/inspection/metadata_http.cpp"
+    )
+    set_target_properties(spring2_metadata_openssl PROPERTIES PREFIX "")
+    target_compile_features(spring2_metadata_openssl PRIVATE cxx_std_20)
+    target_compile_definitions(
+        spring2_metadata_openssl
+        PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT
+                SPRING_METADATA_OPENSSL_MODULE
+    )
+    target_include_directories(
+        spring2_metadata_openssl
+        SYSTEM
+        PRIVATE "${CMAKE_SOURCE_DIR}/vendor/scripts"
+    )
+    target_link_libraries(
+        spring2_metadata_openssl
+        PRIVATE OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+    )
+endif()
+
+function(spring_enable_sra_metadata target_name)
+    target_sources(
+        ${target_name}
+        PRIVATE ${source_dir}/archive/inspection/sra_metadata.cpp
+    )
+    if(WIN32)
+        target_sources(
+            ${target_name}
+            PRIVATE "${source_dir}/archive/inspection/metadata_http.cpp"
+        )
+        target_compile_definitions(${target_name} PRIVATE _WIN32_WINNT=0x0A00)
+        target_link_libraries(${target_name} PRIVATE winhttp)
+    elseif(APPLE)
+        target_sources(
+            ${target_name}
+            PRIVATE "${source_dir}/archive/inspection/metadata_http.cpp"
+        )
+        set_source_files_properties(
+            "${source_dir}/archive/inspection/metadata_http.cpp"
+            PROPERTIES
+                LANGUAGE OBJCXX
+                COMPILE_OPTIONS "-fobjc-arc"
+        )
+        set_target_properties(
+            ${target_name}
+            PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES
+        )
+        target_link_libraries(
+            ${target_name}
+            PRIVATE "-framework Foundation" objc
+        )
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_sources(
+            ${target_name}
+            PRIVATE "${source_dir}/archive/inspection/metadata_http.cpp"
+        )
+        target_include_directories(
+            ${target_name}
+            SYSTEM
+            PRIVATE "${SPRING_CURL_INCLUDE_DIR}"
+        )
+        target_compile_definitions(
+            ${target_name}
+            PRIVATE SPRING_METADATA_INSTALL_LIBDIR="${CMAKE_INSTALL_LIBDIR}"
+        )
+        target_link_libraries(${target_name} PRIVATE ${CMAKE_DL_LIBS})
+        add_dependencies(${target_name} spring2_metadata_openssl)
+    else()
+        message(FATAL_ERROR "No SRA metadata HTTP backend for this platform")
+    endif()
+endfunction()
+
 # Shared target configuration helpers.
 option(
     SPRING_ENABLE_PRECOMPILED_HEADERS
@@ -141,6 +221,7 @@ spring_apply_common_target_settings(spring2)
 target_link_libraries(spring2 PRIVATE spring_core spring_allocation_operators)
 spring_link_project_libraries(spring2 PUBLIC)
 spring_link_windows_system_libraries(spring2)
+spring_enable_sra_metadata(spring2)
 
 if(WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     execute_process(

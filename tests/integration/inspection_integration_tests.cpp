@@ -7,7 +7,6 @@
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <cstdio>
 #include <filesystem>
@@ -39,6 +38,61 @@ using spring::SpringReader;
 using spring::SpringReaderLane;
 
 namespace {
+
+TEST_CASE("Preview includes requested SRA metadata in text and JSON") {
+  const auto archive = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  spring::sra_metadata metadata(2);
+  metadata[0][0] = "SRR390728";
+  metadata[0][5] = "A \"quoted\" title";
+  metadata[1][0] = "SRR123";
+  std::ostringstream json;
+  spring::preview_json(archive, json, nullptr, &metadata);
+  CHECK(json.str().find("\"sra_metadata\": [") != std::string::npos);
+  CHECK(json.str().find("\"run_accession\": \"SRR390728\"") !=
+        std::string::npos);
+  CHECK(json.str().find("\"run_accession\": \"SRR123\"") != std::string::npos);
+  CHECK(json.str().find("A \\\"quoted\\\" title") != std::string::npos);
+
+  std::ostringstream output;
+  auto *original = std::cout.rdbuf(output.rdbuf());
+  try {
+    spring::preview(archive, nullptr, &metadata);
+  } catch (...) {
+    std::cout.rdbuf(original);
+    throw;
+  }
+  std::cout.rdbuf(original);
+  CHECK(output.str().find("--------------------------------\nrun_accession: "
+                          "SRR390728\n") != std::string::npos);
+  CHECK(output.str().find("experiment_title: A \"quoted\" title\n") !=
+        std::string::npos);
+  CHECK(output.str().find("run_accession: SRR123\n") != std::string::npos);
+
+  std::ostringstream ordinary;
+  spring::preview_json(archive, ordinary);
+  CHECK(ordinary.str().find("\"sra_metadata\"") == std::string::npos);
+}
+
+TEST_CASE("Metadata fetching requires preview and a recorded accession") {
+  const fs::path dir = "preview_fetch_metadata_tmp";
+  fs::create_directories(dir);
+  const ScopedDirectoryCleanup cleanup(dir);
+  const std::string log = (dir / "error.txt").string();
+  const auto archive = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  for (const std::string flag : {"--fetch-metadata", "-fm"}) {
+    CHECK(system_status(spring_exe() + " --preview " + flag + " " + q(archive) +
+                        " > " + q(log) + " 2>&1") != 0);
+    CHECK(read_file_binary(log).find("requires an SRA number") !=
+          std::string::npos);
+    CHECK(system_status(spring_exe() + " --decompress " + flag + " -i " +
+                        q(archive) + " > " + q(log) + " 2>&1") != 0);
+    CHECK(read_file_binary(log).find("requires preview mode") !=
+          std::string::npos);
+    CHECK(system_status(spring_exe() + " --preview --audit " + flag + " " +
+                        q(archive) + " > " + q(log) + " 2>&1") != 0);
+    CHECK(read_file_binary(log).find("without --audit") != std::string::npos);
+  }
+}
 
 TEST_CASE("Assay-like reads use generic compression without transforms") {
   const fs::path dir = "generic_assay_reads_tmp";

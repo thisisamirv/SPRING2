@@ -83,15 +83,16 @@ target_link_libraries(
 )
 spring_link_project_libraries(unit-tests PRIVATE)
 spring_link_windows_system_libraries(unit-tests)
+spring_enable_sra_metadata(unit-tests)
 
 target_compile_definitions(
     unit-tests
     PRIVATE
         DOCTEST_CONFIG_USE_STD_HEADERS
+        SPRING_METADATA_TESTING
         SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
         UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
 )
-
 set(unit_test_group_sources ${unit_test_sources})
 list(REMOVE_ITEM unit_test_group_sources tests/unit/unit_tests.cpp)
 spring_add_doctest_source_groups(
@@ -210,11 +211,10 @@ set_tests_properties(smoke_cli PROPERTIES TIMEOUT 360)
 add_test(
     NAME smoke_pipeline
     COMMAND
-        "${CMAKE_COMMAND}"
-        "-DSPRING_BINARY=$<TARGET_FILE:spring2>"
+        "${CMAKE_COMMAND}" "-DSPRING_BINARY=$<TARGET_FILE:spring2>"
         "-DASSET_DIR=${CMAKE_SOURCE_DIR}/tests/data"
-        "-DWORK_DIR=${SPRING_TEST_OUTPUT_DIR}/pipeline-smoke"
-        -P "${CMAKE_SOURCE_DIR}/tests/smoke/pipeline_smoke_tests.cmake"
+        "-DWORK_DIR=${SPRING_TEST_OUTPUT_DIR}/pipeline-smoke" -P
+        "${CMAKE_SOURCE_DIR}/tests/smoke/pipeline_smoke_tests.cmake"
 )
 set_tests_properties(smoke_pipeline PROPERTIES TIMEOUT 360)
 

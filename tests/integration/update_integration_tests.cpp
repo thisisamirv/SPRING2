@@ -2,6 +2,7 @@
 #include "archive/archive_integrity.h"
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
+#include "archive/inspection/archive_preview.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "compression/update/update_verification.h"
@@ -113,6 +114,7 @@ TEST_CASE("Update samples accession IDs only when requested") {
   const spring::sra_accession_set expected_merged{"SRR390728", "SRR42"};
   CHECK(spring::parse_sra_accessions(members.at(
             std::string(spring::kSraAccessionsMember))) == expected_merged);
+  CHECK(spring::read_preview_sra_accessions(merged) == expected_merged);
 
   run_spring(spring_exe() + " --update -i " + q(source) + " -o " + q(no_flag) +
              " --level 3 -t 1");
@@ -177,6 +179,9 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
     CHECK(spring::parse_sra_accessions(nested.at(
               std::string(spring::kSraAccessionsMember))) == expected);
   }
+  const spring::sra_accession_set expected_accessions{"SRR1", "SRR2", "SRR3",
+                                                      "SRR4"};
+  CHECK(spring::read_preview_sra_accessions(output) == expected_accessions);
   CHECK(system_status(spring_exe() + " --preview --audit -i " + q(output) +
                       " -t 1 > " + q(log) + " 2>&1") == 0);
   CHECK(read_file_binary(log).find("VERIFIED") != std::string::npos);

@@ -92,8 +92,12 @@ jobs:
               dnf config-manager --set-enabled crb) && \
             dnf install -y --setopt=install_weak_deps=False gcc-toolset-12-gcc-c++ \
               patchelf python39 python39-pip wget appstream \
-              fuse-libs file && \
+              fuse-libs file libcurl-devel openssl3-devel && \
             source /opt/rh/gcc-toolset-12/enable && \
+            OPENSSL_HEADER=\$(rpm -ql openssl3-devel | grep '/openssl/ssl.h\$' | head -n 1) && \
+            OPENSSL_SSL=\$(rpm -ql openssl3-devel | grep '/libssl.so\$' | head -n 1) && \
+            OPENSSL_CRYPTO=\$(rpm -ql openssl3-devel | grep '/libcrypto.so\$' | head -n 1) && \
+            : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
             python3.9 -m venv .cmake-venv && \
             . .cmake-venv/bin/activate && \
             NINJA_PATH=/work/tools/host/ninja/linux/ninja && \
@@ -105,6 +109,9 @@ jobs:
             python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B out/build -G Ninja \
               -DCMAKE_MAKE_PROGRAM=\$NINJA_PATH \
+              -DOPENSSL_INCLUDE_DIR=\$(dirname \$(dirname \$OPENSSL_HEADER)) \
+              -DOPENSSL_SSL_LIBRARY=\$OPENSSL_SSL \
+              -DOPENSSL_CRYPTO_LIBRARY=\$OPENSSL_CRYPTO \
               \$CMAKE_EXTRA_FLAGS && \
             cmake --build out/build --parallel && \
             cmake --install out/build --prefix out && \
@@ -123,6 +130,8 @@ jobs:
             chmod +x linuxdeploy && \
             export EXTRA_QT_PLUGINS= && \
             mkdir -p AppDir/usr/share/metainfo && \
+            mkdir -p AppDir/usr/bin && \
+            cp out/lib*/spring2_metadata_openssl.so AppDir/usr/bin/ && \
             mkdir -p AppDir/usr/share/icons/hicolor/512x512/apps && \
             printf '%s\n' \
               '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' \

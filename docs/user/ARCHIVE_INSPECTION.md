@@ -10,6 +10,21 @@ Preview shows the archive and creator versions, original input names, read count
 
 When compression finds SRR accessions in read headers, preview lists the distinct accessions. This is header-derived metadata, not a verified lookup or an assay classification. Archives without recorded accessions do not show the field.
 
+Add `--fetch-metadata` (or `-fm`) to retrieve metadata for each recorded
+accession from the European Nucleotide Archive (ENA):
+
+```bash
+spring2 --preview --fetch-metadata archive.sp
+```
+
+This requires a recorded accession and network access. The command fails if a
+lookup fails or ENA has no matching record. It does not modify the archive.
+Fetching is not available with `--audit`. Normal preview never contacts ENA.
+Windows uses WinHTTP and macOS uses NSURLSession. On Linux, SPRING2 loads
+libcurl at runtime when it supports HTTPS; otherwise it loads its installed
+OpenSSL metadata module, which requires OpenSSL 3 shared libraries. If neither
+backend is available, metadata fetching fails with an error.
+
 The archive format is shown as `legacy` for original SPRING archives, or as a number for SPRING2 archives. For grouped archives, the displayed format belongs to the primary read member; other members can use different formats. See the [Archive Format Specification](../spec/ARCHIVE_FORMAT.md) for details.
 
 ## Assay detection
@@ -56,7 +71,7 @@ spring2 --preview --audit --json archive.sp | jq --exit-status '.status == "veri
 spring2 --preview --assay --json archive.sp | jq '.assay'
 ```
 
-The audit status is `verified`, `skipped`, or `failed`. Check the status rather than relying only on the command's exit code. The optional `assay` object reports its type, confidence, and whether it was `recorded` or `detected`. Preview JSON includes a `sra_accessions` array only when accessions were recorded.
+The audit status is `verified`, `skipped`, or `failed`. Check the status rather than relying only on the command's exit code. The optional `assay` object reports its type, confidence, and whether it was `recorded` or `detected`. Preview JSON includes a `sra_accessions` array only when accessions were recorded. With `--fetch-metadata`, `sra_metadata` is an array of objects containing the fetched fields, one per accession.
 
 Successful JSON mode writes one document to standard output. Some command-line errors can still produce plain text. The document includes a `schema_version` and `command` (`preview` or `audit`). Fields may be added within a schema version; removing a field or changing its meaning changes the version. Values that do not apply are `null`, while `assay` is present only when requested. Inspection errors produce a JSON error document and a nonzero exit code; failed audits report `"status": "failed"`.
 

@@ -301,6 +301,7 @@ struct command_line_options {
   bool help_flag = false;
   bool version_flag = false;
   bool preview_flag = false;
+  bool fetch_metadata_flag = false;
   bool assay_flag = false;
   bool json_flag = false;
   bool compress_flag = false;
@@ -451,6 +452,8 @@ auto build_options_description() -> std::string {
       << "* Preview Options:\n"
       << "  -p [ --preview ]                inspect archive metadata without\n"
       << "                                  decompression\n"
+      << "  -fm [ --fetch-metadata ]        fetch recorded SRA metadata "
+         "online\n"
       << "  -i [ --input ] arg              input archive file (.sp)\n"
       << "                                  or pass <archive.sp> positionally\n"
       << "  -y [ --assay ]                  report recorded assay or detect "
@@ -555,6 +558,10 @@ auto parse_switch_flags(const std::string &arg, command_line_options &options)
   }
   if (matches_option(arg, "-p", "--preview")) {
     options.preview_flag = true;
+    return true;
+  }
+  if (matches_option(arg, "-fm", "--fetch-metadata")) {
+    options.fetch_metadata_flag = true;
     return true;
   }
   if (matches_option(arg, "-y", "--assay")) {
@@ -927,6 +934,11 @@ void reject_flag(const char *flag_name, const char *mode_name) {
 }
 
 void validate_mode_specific_flags(const command_line_options &options) {
+  if (options.fetch_metadata_flag &&
+      (!options.preview_flag || options.audit_flag)) {
+    throw std::runtime_error(
+        "--fetch-metadata/-fm requires preview mode without --audit.");
+  }
   if (options.format_flag && !options.upgrade_flag) {
     reject_flag("--format", "non-update");
   }
@@ -1439,6 +1451,11 @@ auto run_inspection_mode(const command_line_options &options) -> int {
   const std::string &archive_path = options.input_paths.front();
   try {
     int exit_code = 0;
+    std::optional<spring::sra_metadata> metadata;
+    if (options.fetch_metadata_flag) {
+      metadata = spring::fetch_sra_metadata(
+          spring::read_preview_sra_accessions(archive_path));
+    }
     std::optional<spring::archive_assay_result> assay;
     if (options.assay_flag) {
       assay = spring::inspect_archive_assay(archive_path, options.num_threads);
@@ -1450,9 +1467,11 @@ auto run_inspection_mode(const command_line_options &options) -> int {
           options.num_threads);
       exit_code = status == spring::ArchiveAuditStatus::failed ? 1 : 0;
     } else if (options.json_flag) {
-      spring::preview_json(archive_path, std::cout, assay_result);
+      spring::preview_json(archive_path, std::cout, assay_result,
+                           metadata ? &*metadata : nullptr);
     } else {
-      spring::preview(archive_path, assay_result);
+      spring::preview(archive_path, assay_result,
+                      metadata ? &*metadata : nullptr);
     }
     if (spring::interrupt_requested()) {
       return print_interrupt_and_exit();

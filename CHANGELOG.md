@@ -22,6 +22,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Add stdin and stdout pipeline support for compression and single-end decompression, with disk-staged streams and diagnostics on stderr.
 - Add `--update` (`-u`) to edit notes, recompress current archives, and convert supported older archives with `--format` (`-f`). Optional audits verify source and output; grouped recompression requires lane alignment.
 - Detect SRR accessions in input read headers during compression, store them in archive metadata, and display them in preview when present. Use `--update --accession-number` (or `-an`) to add accessions from up to 1,000 sampled records or pairs per archive member when read IDs were preserved.
+- Add `--preview --fetch-metadata` (`-fm`) to retrieve ENA metadata for recorded accessions, in text or JSON output.
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.
 - Write format 3 for order-preserving FASTA or when text-format exception metadata is needed; other archives continue to use format 2. Older builds without format 3 support reject format 3 archives.
@@ -33,6 +34,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 ### Changed
 
+- Drop support for 32-bit Windows builds.
 - Change the `--unzip` short option from `-u` to `-uz`; `-u` now selects update mode.
 - Remove compression-time `--assay`, `--cb-len`, and assay-specific transforms. Archives using pre-release post-1.4.0 assay-specific formats are no longer supported.
 - Enforce `--memory` as a compression budget for tracked heap allocations and estimated thread stacks; `0` uses detected available memory as headroom. It is not a hard limit on total process memory or temporary disk usage.
@@ -43,7 +45,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Replace OpenMP with a shared work queue and libarchive with an in-tree tar codec; remove unused dependencies.
 - Build the application core once for the executable and tests. Tests are disabled by default and can be enabled with `-DSPRING_BUILD_TESTS=ON`.
 - Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends retain their toolchain defaults, and an explicit SSE2 build remains available.
-- Restore Release optimization for ClangCL x86/x64 and MSVC ARM64 builds, retaining a reduced-optimization fallback for 32-bit ARM ClangCL.
+- Restore Release optimization for ClangCL x64 and MSVC ARM64 builds.
 
 ### Fixed
 

@@ -28,8 +28,8 @@ spring2 --update --input <archive.sp> [--output <new.sp>] [--format] [compressio
 Preview:
 
 ```bash
-spring2 --preview --input <archive.sp> [--assay] [--audit] [--json]
-# or: spring2 --preview <archive.sp> [--assay] [--audit] [--json]
+spring2 --preview --input <archive.sp> [--assay] [--fetch-metadata] [--audit] [--json]
+# or: spring2 --preview <archive.sp> [--assay] [--fetch-metadata] [--audit] [--json]
 ```
 
 ## General Options
@@ -86,6 +86,7 @@ Without `--format`, changed compression settings recompress current-version arch
 - `-p`, `--preview`: inspect archive metadata without writing outputs
 - `-i`, `--input <arg>`: input archive path (optional when the archive is given as a positional argument)
 - `-y`, `--assay`: report the recorded assay, or detect it from one decoded read block; can be combined with `--audit`
+- `-fm`, `--fetch-metadata`: fetch ENA metadata for every recorded SRA accession; requires network access and cannot be combined with `--audit`
 - `-a`, `--audit`: verify the archive instead of printing metadata: container integrity plus record digests, reported as `VERIFIED`, `SKIPPED` or `FAILED` (exit code 1 on `FAILED`)
 - `-j`, `--json`: print preview or audit results as one JSON document on stdout; `-v` logging is ignored. Some command-line errors can still produce plain text. See [Archive Inspection](ARCHIVE_INSPECTION.md#machine-readable-output)
 

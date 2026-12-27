@@ -15,11 +15,12 @@ cd SPRING2
 
 ## Linux
 
-For example, on Debian or Ubuntu, install the compiler, Python, and Ninja:
+For example, on Debian or Ubuntu, install the compiler, Python, Ninja, and the
+libcurl and OpenSSL 3 development headers:
 
 ```bash
 sudo apt-get update
-sudo apt-get install --assume-yes build-essential python3 ninja-build
+sudo apt-get install --assume-yes build-essential python3 ninja-build libcurl4-openssl-dev libssl-dev
 ```
 
 Install CMake separately if your distribution provides a version older than 3.31. Then build and install:
@@ -30,7 +31,9 @@ cmake --build out/build --parallel
 cmake --install out/build --prefix out
 ```
 
-The executable is `out/bin/spring2`.
+The executable is `out/bin/spring2`. Keep the installed
+`out/lib/spring2_metadata_openssl.so` module with it; some systems install it
+under `lib64` instead.
 
 ## macOS
 
@@ -53,7 +56,7 @@ The executable is `out/bin/spring2`.
 
 ## Windows: MinGW-w64
 
-Install a POSIX-threaded WinLibs UCRT toolchain, CMake, Python 3, and Ninja. In PowerShell, select the compilers and build:
+Use 64-bit Windows. Install a POSIX-threaded WinLibs UCRT toolchain, CMake, Python 3, and Ninja. In PowerShell, select the compilers and build:
 
 ```powershell
 $env:CC = "gcc"
@@ -69,7 +72,7 @@ MinGW executables always link the C++ runtime statically, even with `-DSPRING_ST
 
 ## Windows: Visual Studio
 
-Install Visual Studio with C++ development tools, CMake, and Python 3. Choose the generator for your installed Visual Studio version; for example:
+Use 64-bit Windows. Install Visual Studio with C++ development tools, CMake, and Python 3. Choose the generator for your installed Visual Studio version; for example:
 
 ```powershell
 cmake -S . -B out\build-msvc -G "Visual Studio 18 2026" -A x64

@@ -1,8 +1,8 @@
 # SPRING2 Vendored Libraries
 
-These are extensively modified, amalgamated, and pruned derivatives, not untouched upstream distributions. We have removed unused APIs, algorithms, configuration branches, utility code, and build/export machinery, and specialized the remaining implementations for SPRING2's actual callers. The goal is a lean, efficient dependency set optimized for SPRING2, while preserving required compression, hashing, archive compatibility, and supported-platform behavior.
+Most of these are extensively modified, amalgamated, and pruned derivatives, not untouched upstream distributions. We have removed unused APIs, algorithms, configuration branches, utility code, and build/export machinery, and specialized those implementations for SPRING2's actual callers. The goal is a lean, efficient dependency set optimized for SPRING2, while preserving required compression, hashing, archive compatibility, and supported-platform behavior.
 
-The local APIs intentionally differ from upstream and are not drop-in replacements for the original libraries. An upstream version below identifies the starting point, not a promise that its full feature set or API remains available.
+The modified libraries' APIs intentionally differ from upstream and are not drop-in replacements for the original libraries. An upstream version below identifies their starting point, not a promise that the full feature set or API remains available.
 
 ## Directory Structure
 
@@ -10,15 +10,15 @@ The local APIs intentionally differ from upstream and are not drop-in replacemen
 | --- | --- |
 | [scripts/](scripts/) | Compiled C/C++ sources and headers, including header-only dependencies. Despite the directory name, these are library implementations, not standalone command-line scripts. |
 | [cmake/](cmake/) | Per-library build modules, including retained compiler/platform workarounds. |
-| [tables/](tables/) | Large, library-prefixed `.inc` lookup tables used by libbsc, libdeflate, and zlib. |
+| [tables/](tables/) | Library-prefixed `.inc` tables and fixed data used by libbsc, libdeflate, and zlib. |
 | [CMakeLists.txt](CMakeLists.txt) | Dispatches to the requested library's CMake module. |
 | [LICENSE](LICENSE) | Consolidated third-party license terms, grouped by library. |
 | [README.md](README.md) | Structure, provenance, and maintenance notes for these modified copies. |
 | [bench/](bench/) | Reusable standalone per-library benchmarks and recorded baseline results. |
 
-Consolidated sources are continuous translation units rather than concatenations with embedded file boundaries. Includes and platform setup are grouped at the top, redundant private header guards are removed, and adjacent identical namespaces are combined. Large tables remain included at their definition sites through `../tables/`, rather than being embedded in the implementation files.
+Most consolidated sources are continuous translation units rather than concatenations with embedded file boundaries. Includes and platform setup are grouped at the top, redundant private header guards are removed, and adjacent identical namespaces are combined. Tables are included at their definition sites, rather than being embedded in the implementation files.
 
-Dependencies are built with the project. Internal libraries use `POSITION_INDEPENDENT_CODE ON` for enterprise Linux (PIE) compatibility.
+Integrated dependencies are built with the project. Internal libraries use `POSITION_INDEPENDENT_CODE ON` for enterprise Linux (PIE) compatibility.
 
 ## Original Versions and Upstream Repositories
 
@@ -31,8 +31,17 @@ Dependencies are built with the project. Internal libraries use `POSITION_INDEPE
 | [pthash][pthash-upstream] | Commit `1bbe0af` | In-memory and disk-backed perfect-hash construction. |
 | [bits][bits-upstream] | Commit `10bfac0` | Slimmed bit-vector, compact-vector, and helper code for pthash. |
 | [xxHash][xxhash-upstream] | 0.8.3 | Seeded hashing of 64-bit keys for pthash. |
+| [cpp-httplib][httplib-upstream] | 0.73.0 | HTTPS client for the Linux OpenSSL metadata fallback. |
 
 Library links point to the upstream GitHub repositories. The versions and revisions identify the original bases before SPRING2-specific modifications.
+
+The [cpp-httplib header](scripts/httplib.h) and OpenSSL 3 provide a fallback
+HTTPS client in a separately loaded Linux module. Its license is included in
+[LICENSE](LICENSE). The header is specialized for Linux and the metadata GET
+client; server, WebSocket, event-stream, and non-GET public APIs are removed,
+as are alternative TLS backends and optional response compression. Windows uses
+WinHTTP and macOS uses NSURLSession instead.
+The metadata client does not follow redirects or configure a proxy.
 
 ## Selective Upstream Backports
 
@@ -175,3 +184,4 @@ See the [development guide](../docs/dev/DEVELOPMENT.md) for general build and de
 [pthash-upstream]: https://github.com/jermp/pthash
 [bits-upstream]: https://github.com/jermp/bits
 [xxhash-upstream]: https://github.com/Cyan4973/xxHash
+[httplib-upstream]: https://github.com/yhirose/cpp-httplib

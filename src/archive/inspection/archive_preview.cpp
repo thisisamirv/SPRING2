@@ -180,6 +180,18 @@ void print_sra_accessions(const sra_accession_set &accessions) {
   std::cout << "\n";
 }
 
+auto grouped_sra_accessions(const compression_params &reads,
+                            const compression_params &r3,
+                            const compression_params &index)
+    -> sra_accession_set {
+  auto accessions = reads.read_info.sra_accessions;
+  accessions.insert(r3.read_info.sra_accessions.begin(),
+                    r3.read_info.sra_accessions.end());
+  accessions.insert(index.read_info.sra_accessions.begin(),
+                    index.read_info.sra_accessions.end());
+  return accessions;
+}
+
 void preview_single(const std::string &archive_path,
                     const archive_assay_result *assay) {
   const compression_params cp = read_single_archive_params(archive_path);
@@ -318,12 +330,7 @@ void print_grouped_input_summary(const std::string &archive_path,
             << "\n";
   std::cout << "Archive Format:    " << preview_archive_format(cp_reads)
             << "\n";
-  auto accessions = cp_reads.read_info.sra_accessions;
-  accessions.insert(cp_r3.read_info.sra_accessions.begin(),
-                    cp_r3.read_info.sra_accessions.end());
-  accessions.insert(cp_index.read_info.sra_accessions.begin(),
-                    cp_index.read_info.sra_accessions.end());
-  print_sra_accessions(accessions);
+  print_sra_accessions(grouped_sra_accessions(cp_reads, cp_r3, cp_index));
   if (!cp_reads.read_info.note.empty()) {
     std::cout << "Note:              " << cp_reads.read_info.note << "\n";
   }
@@ -607,6 +614,7 @@ struct preview_json_context {
   bool grouped = false;
   const compression_params *primary = nullptr;
   const archive_assay_result *assay = nullptr;
+  const sra_metadata *metadata = nullptr;
   // Parameters of the index archive of a grouped bundle (else the primary).
   const compression_params *index = nullptr;
   bool poly_at_stripped = false;
@@ -828,6 +836,19 @@ void write_preview_json(std::ostream &out,
     writer.end_array();
   }
 
+  if (context.metadata != nullptr) {
+    writer.key("sra_metadata");
+    writer.begin_array();
+    for (const auto &record : *context.metadata) {
+      writer.begin_object();
+      for (std::size_t i = 0; i < kSraMetadataFields.size(); ++i) {
+        writer.field(kSraMetadataFields[i], record[i]);
+      }
+      writer.end_object();
+    }
+    writer.end_array();
+  }
+
   if (context.assay != nullptr) {
     writer.key("assay");
     writer.begin_object();
@@ -943,11 +964,8 @@ auto build_grouped_context(const std::string &archive_path,
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.grouped = true;
   context.primary = &reads;
-  context.sra_accessions = reads.read_info.sra_accessions;
-  context.sra_accessions.insert(params.r3.read_info.sra_accessions.begin(),
-                                params.r3.read_info.sra_accessions.end());
-  context.sra_accessions.insert(params.index.read_info.sra_accessions.begin(),
-                                params.index.read_info.sra_accessions.end());
+  context.sra_accessions =
+      grouped_sra_accessions(reads, params.r3, params.index);
   context.index = manifest.has_index ? &params.index : &reads;
   context.poly_at_stripped =
       reads.encoding.poly_at_stripped ||
@@ -1012,6 +1030,19 @@ auto build_grouped_context(const std::string &archive_path,
 
 } // namespace
 
+auto read_preview_sra_accessions(const std::string &archive_path)
+    -> sra_accession_set {
+  const auto contents =
+      read_files_from_tar_memory(archive_path, {kBundleManifestName});
+  if (!contents.contains(kBundleManifestName)) {
+    return read_single_archive_params(archive_path).read_info.sra_accessions;
+  }
+  const auto manifest =
+      read_bundle_manifest_from_string(contents.at(kBundleManifestName));
+  const auto params = read_grouped_archive_params(archive_path, manifest);
+  return grouped_sra_accessions(params.reads, params.r3, params.index);
+}
+
 auto inspect_archive_assay(const std::string &archive_path, int num_threads)
     -> archive_assay_result {
   const auto contents =
@@ -1060,7 +1091,8 @@ auto inspect_archive_assay(const std::string &archive_path, int num_threads)
 }
 
 void preview_json(const std::string &archive_path, std::ostream &out,
-                  const archive_assay_result *assay) {
+                  const archive_assay_result *assay,
+                  const sra_metadata *metadata) {
   const auto contents =
       read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
@@ -1073,19 +1105,21 @@ void preview_json(const std::string &archive_path, std::ostream &out,
         read_grouped_archive_params(archive_path, manifest);
     auto context = build_grouped_context(archive_path, manifest, params);
     context.assay = assay;
+    context.metadata = metadata;
     write_preview_json(buffer, context);
   } else {
     const compression_params cp = read_single_archive_params(archive_path);
     auto context = build_single_context(archive_path, cp);
     context.assay = assay;
+    context.metadata = metadata;
     write_preview_json(buffer, context);
   }
   out << buffer.str();
   out.flush();
 }
 
-void preview(const std::string &archive_path,
-             const archive_assay_result *assay) {
+void preview(const std::string &archive_path, const archive_assay_result *assay,
+             const sra_metadata *metadata) {
   const auto contents =
       read_files_from_tar_memory(archive_path, {kBundleManifestName});
 
@@ -1094,10 +1128,18 @@ void preview(const std::string &archive_path,
         archive_path,
         read_bundle_manifest_from_string(contents.at(kBundleManifestName)),
         assay);
-    return;
+  } else {
+    preview_single(archive_path, assay);
   }
 
-  preview_single(archive_path, assay);
+  if (metadata != nullptr) {
+    for (const auto &record : *metadata) {
+      std::cout << "--------------------------------\n";
+      for (std::size_t i = 0; i < kSraMetadataFields.size(); ++i) {
+        std::cout << kSraMetadataFields[i] << ": " << record[i] << "\n";
+      }
+    }
+  }
 }
 
 } // namespace spring

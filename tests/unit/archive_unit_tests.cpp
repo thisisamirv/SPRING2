@@ -1,9 +1,26 @@
 // Merged unit tests. Sources: archive_integrity_unit_tests.cpp,
 // archive_metadata_version_unit_tests.cpp, bundle_manifest_unit_tests.cpp
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include "../../src/app/command_internal.h"
 #include "../../src/archive/archive_integrity.h"
 #include "../../src/archive/bundle_manifest.h"
 #include "../../src/archive/fs_utils.h"
+#include "../../src/archive/inspection/metadata_http.h"
+#include "../../src/archive/inspection/sra_metadata.h"
 #include "../../src/archive/sha256.h"
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/params.h"
@@ -13,6 +30,7 @@
 #include "io_utils.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -22,6 +40,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -930,4 +949,267 @@ TEST_CASE("bundle_manifest rejects file names that carry a path") {
         spring::read_bundle_manifest_from_string(manifest_with_name(unsafe)),
         std::runtime_error);
   }
+}
+
+namespace {
+
+#ifdef _WIN32
+using socket_type = SOCKET;
+constexpr socket_type invalid_socket = INVALID_SOCKET;
+void close_socket(socket_type socket) { closesocket(socket); }
+class socket_runtime {
+public:
+  socket_runtime() {
+    WSADATA data;
+    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+      throw std::runtime_error("WSAStartup failed");
+    }
+  }
+  ~socket_runtime() { WSACleanup(); }
+};
+#else
+using socket_type = int;
+constexpr socket_type invalid_socket = -1;
+void close_socket(socket_type socket) { close(socket); }
+class socket_runtime {};
+#endif
+
+class socket_handle {
+public:
+  explicit socket_handle(socket_type value) : value_(value) {}
+  ~socket_handle() {
+    if (value_ != invalid_socket) {
+      close_socket(value_);
+    }
+  }
+  socket_handle(const socket_handle &) = delete;
+  auto operator=(const socket_handle &) -> socket_handle & = delete;
+  auto get() const -> socket_type { return value_; }
+
+private:
+  socket_type value_;
+};
+
+class metadata_server {
+public:
+  metadata_server() : listener_(socket(AF_INET, SOCK_STREAM, 0)) {
+    if (listener_.get() == invalid_socket) {
+      throw std::runtime_error("Cannot create metadata test listener");
+    }
+#ifndef _WIN32
+    if (listener_.get() >= FD_SETSIZE) {
+      throw std::runtime_error("Test listener exceeds select descriptor limit");
+    }
+#endif
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(listener_.get(), reinterpret_cast<sockaddr *>(&address),
+             sizeof(address)) != 0 ||
+        listen(listener_.get(), 8) != 0) {
+      throw std::runtime_error("Cannot bind metadata test listener");
+    }
+#ifdef _WIN32
+    int size = sizeof(address);
+#else
+    socklen_t size = sizeof(address);
+#endif
+    if (getsockname(listener_.get(), reinterpret_cast<sockaddr *>(&address),
+                    &size) != 0) {
+      throw std::runtime_error("Cannot inspect metadata test listener");
+    }
+    port_ = ntohs(address.sin_port);
+    thread_ = std::thread([this] { serve(); });
+  }
+
+  ~metadata_server() { stop(); }
+  metadata_server(const metadata_server &) = delete;
+  auto operator=(const metadata_server &) -> metadata_server & = delete;
+  auto port() const -> unsigned short { return port_; }
+  auto error() const -> const std::string & { return error_; }
+  void stop() {
+    stopping_ = true;
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+  }
+
+private:
+  void serve() {
+#ifndef _WIN32
+    sigset_t blocked;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, nullptr) != 0) {
+      error_ = "Cannot block SIGPIPE";
+      return;
+    }
+#endif
+    while (!stopping_) {
+      fd_set readable;
+      FD_ZERO(&readable);
+      FD_SET(listener_.get(), &readable);
+      timeval timeout{0, 100000};
+#ifdef _WIN32
+      const auto ready = select(0, &readable, nullptr, nullptr, &timeout);
+#else
+      const auto ready =
+          select(listener_.get() + 1, &readable, nullptr, nullptr, &timeout);
+#endif
+      if (ready < 0) {
+        error_ = "Cannot wait for metadata test connection";
+        return;
+      }
+      if (ready == 0) {
+        continue;
+      }
+      socket_handle peer(accept(listener_.get(), nullptr, nullptr));
+      if (peer.get() == invalid_socket) {
+        error_ = "Cannot accept metadata test connection";
+        return;
+      }
+#ifdef _WIN32
+      const DWORD milliseconds = 5000;
+      const auto *timeout_value = reinterpret_cast<const char *>(&milliseconds);
+      const auto timeout_size = sizeof(milliseconds);
+#else
+      const timeval io_timeout{5, 0};
+      const auto *timeout_value = &io_timeout;
+      const auto timeout_size = sizeof(io_timeout);
+#endif
+      if (setsockopt(peer.get(), SOL_SOCKET, SO_RCVTIMEO, timeout_value,
+                     timeout_size) != 0 ||
+          setsockopt(peer.get(), SOL_SOCKET, SO_SNDTIMEO, timeout_value,
+                     timeout_size) != 0) {
+        error_ = "Cannot set metadata test timeouts";
+        return;
+      }
+      respond(peer.get());
+    }
+  }
+
+  static void respond(socket_type peer) {
+    std::string request;
+    char buffer[1024];
+    while (request.find("\r\n\r\n") == std::string::npos &&
+           request.size() < 8192) {
+      const auto count = recv(peer, buffer, sizeof(buffer), 0);
+      if (count <= 0 || (request.empty() && buffer[0] != 'G')) {
+        return;
+      }
+      request.append(buffer, static_cast<std::size_t>(count));
+    }
+    const bool redirect = request.starts_with("GET /redirect ");
+    const bool missing = request.starts_with("GET /missing ");
+    std::string body;
+    if (request.starts_with("GET /limit ")) {
+      body.assign(1024 * 1024, 'x');
+    } else if (request.starts_with("GET /oversized ")) {
+      body.assign(1024 * 1024 + 1, 'x');
+    } else {
+      body = "metadata";
+    }
+    std::string response = redirect
+                               ? "HTTP/1.1 302 Found\r\nLocation: /normal\r\n"
+                           : missing ? "HTTP/1.1 404 Not Found\r\n"
+                                     : "HTTP/1.1 200 OK\r\n";
+    if (request.starts_with("GET /compressed ")) {
+      response += "Content-Encoding: gzip\r\n";
+    } else if (request.starts_with("GET /identity ")) {
+      response += "Content-Encoding: identity\r\n";
+    }
+    if (request.starts_with("GET /chunked ")) {
+      response += "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                  "4\r\nmeta\r\n4\r\ndata\r\n0\r\n\r\n";
+    } else {
+      response += "Content-Length: " + std::to_string(body.size()) +
+                  "\r\nConnection: close\r\n\r\n" + body;
+    }
+    std::size_t sent = 0;
+    while (sent < response.size()) {
+      const auto count = send(peer, response.data() + sent,
+                              static_cast<int>(response.size() - sent), 0);
+      if (count <= 0) {
+        return;
+      }
+      sent += static_cast<std::size_t>(count);
+    }
+  }
+
+  [[maybe_unused]] socket_runtime runtime_;
+  socket_handle listener_;
+  unsigned short port_ = 0;
+  std::atomic<bool> stopping_{false};
+  std::thread thread_;
+  std::string error_;
+};
+
+} // namespace
+
+TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
+  metadata_server server;
+#if defined(__linux__)
+  constexpr bool backends[] = {false, true};
+#else
+  constexpr bool backends[] = {false};
+#endif
+  for (const bool openssl : backends) {
+    const auto normal = spring::metadata_http_get_for_test(
+        "/normal", server.port(), false, openssl);
+    CHECK(normal.status == 200);
+    CHECK(normal.body == "metadata");
+    CHECK(spring::metadata_http_get_for_test("/identity", server.port(), false,
+                                             openssl)
+              .body == "metadata");
+    CHECK(spring::metadata_http_get_for_test("/chunked", server.port(), false,
+                                             openssl)
+              .body == "metadata");
+    CHECK(spring::metadata_http_get_for_test("/redirect", server.port(), false,
+                                             openssl)
+              .status == 302);
+    CHECK(spring::metadata_http_get_for_test("/missing", server.port(), false,
+                                             openssl)
+              .status == 404);
+    CHECK(spring::metadata_http_get_for_test("/limit", server.port(), false,
+                                             openssl)
+              .body.size() == 1024 * 1024);
+    CHECK_THROWS_AS(spring::metadata_http_get_for_test(
+                        "/oversized", server.port(), false, openssl),
+                    std::runtime_error);
+    CHECK_THROWS_AS(spring::metadata_http_get_for_test(
+                        "/compressed", server.port(), false, openssl),
+                    std::runtime_error);
+    CHECK_THROWS_AS(spring::metadata_http_get_for_test("/normal", server.port(),
+                                                       true, openssl),
+                    std::runtime_error);
+  }
+  server.stop();
+  CHECK(server.error().empty());
+}
+
+TEST_CASE("ENA metadata parser validates fields and the requested run") {
+  const std::string header =
+      "run_accession\tlibrary_strategy\tlibrary_source\tlibrary_selection\t"
+      "library_layout\texperiment_title\tscientific_name\tinstrument_platform\t"
+      "instrument_model\tsample_alias\tsample_description\tsample_title\t"
+      "study_title\tsubmission_accession\r\n";
+  const std::string row =
+      "SRR390728\tRNA-Seq\tTRANSCRIPTOMIC\tcDNA\tPAIRED\tA \"title\"\t"
+      "Homo sapiens\tILLUMINA\tGA IIx\tHS0798\tDescription\t\tStudy\tSRA039051";
+  const auto record =
+      spring::parse_sra_metadata(header + row + "\r\n", "SRR390728");
+  CHECK(record[0] == "SRR390728");
+  CHECK(record[5] == "A \"title\"");
+  CHECK(record[11].empty());
+  CHECK(record[13] == "SRA039051");
+  CHECK_THROWS_AS(spring::parse_sra_metadata(header, "SRR390728"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_sra_metadata(header + row, "SRR1"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(
+      spring::parse_sra_metadata(header + row + "\n" + row, "SRR390728"),
+      std::runtime_error);
+  CHECK_THROWS_AS(spring::parse_sra_metadata("wrong\n" + row, "SRR390728"),
+                  std::runtime_error);
+  CHECK_THROWS_AS(spring::fetch_sra_metadata({}), std::runtime_error);
 }

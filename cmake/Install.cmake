@@ -52,6 +52,9 @@ option(
 )
 
 set(INSTALL_TARGETS spring2)
+if(TARGET spring2_metadata_openssl)
+    list(APPEND INSTALL_TARGETS spring2_metadata_openssl)
+endif()
 install(
     TARGETS ${INSTALL_TARGETS}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
