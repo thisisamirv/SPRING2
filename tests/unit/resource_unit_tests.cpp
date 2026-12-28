@@ -126,6 +126,21 @@ TEST_CASE("tracked operator new honors the default new alignment") {
   CHECK(all_aligned);
 }
 
+TEST_CASE("tracked aligned allocations preserve alignment and accounting") {
+  const uint64_t baseline = spring::memory_budget_used_bytes();
+  constexpr std::array<std::size_t, 3> alignments{16, 64, 4096};
+  for (const std::size_t alignment : alignments) {
+    void *const allocation = spring_memory_budget_aligned_malloc(37, alignment);
+    REQUIRE(allocation != nullptr);
+    CHECK(reinterpret_cast<uintptr_t>(allocation) % alignment == 0);
+    CHECK(spring::memory_budget_used_bytes() > baseline);
+    spring_memory_budget_free(allocation);
+    CHECK(spring::memory_budget_used_bytes() == baseline);
+  }
+  CHECK(spring_memory_budget_aligned_malloc(37, 24) == nullptr);
+  CHECK(spring::memory_budget_used_bytes() == baseline);
+}
+
 TEST_CASE("tracked C++ allocations balance after string reallocation") {
   const uint64_t baseline = spring::memory_budget_used_bytes();
   bool all_nonempty = true;

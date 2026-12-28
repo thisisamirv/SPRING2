@@ -30,13 +30,11 @@ auto read_depleted_base(std::string_view read) -> char {
   // Ignore common Illumina adapter read-through when scoring composition.
   constexpr std::string_view kAdapterPrefix = "AGATCGGAAGAGC";
   const auto adapter =
-      std::ranges::search(read, kAdapterPrefix, [](char base, char expected) {
-        return dna_ascii_upper(base) == expected;
-      });
-  read =
-      // The search result's iterator points into read.
-      // cppcheck-suppress mismatchingContainerExpression
-      read.substr(0, static_cast<std::size_t>(adapter.begin() - read.begin()));
+      std::search(read.begin(), read.end(), kAdapterPrefix.begin(),
+                  kAdapterPrefix.end(), [](char base, char expected) {
+                    return dna_ascii_upper(base) == expected;
+                  });
+  read.remove_suffix(static_cast<std::size_t>(read.end() - adapter));
 
   std::uint64_t cytosine = 0;
   std::uint64_t thymine = 0;

@@ -785,9 +785,7 @@ auto recover_grouped_lane_order(
     if (!input) {
       throw std::runtime_error("Failed to open grouped recovery replacement.");
     }
-    std::ofstream output_stream(
-        output,
-        std::ios::binary | std::ios::trunc); // NOLINT(bugprone-signed-bitwise)
+    std::ofstream output_stream(output, std::ios::binary);
     if (!output_stream) {
       throw std::runtime_error("Failed to create grouped recovery output.");
     }

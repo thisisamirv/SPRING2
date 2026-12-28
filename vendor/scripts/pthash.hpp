@@ -37,17 +37,18 @@
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #else
-#include <io.h> // IWYU pragma: keep
+#include <io.h>
 #endif
 #else
 #include <dirent.h>
-#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 #endif
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #if defined(__clang__) || defined(__GNUC__)
 [[nodiscard]] static inline auto pthash_likely(bool expression) -> bool {
@@ -75,8 +76,13 @@ static constexpr uint64_t bytes_per_gigabyte = 1'000'000'000;
 static constexpr uint64_t mix_multiplier = 0x517cc1b727220a95;
 
 static inline auto available_ram() -> uint64_t {
+#ifdef _WIN32
+  return static_cast<uint64_t>(pthash_win::sysconf(pthash_win::page_size)) *
+         static_cast<uint64_t>(pthash_win::sysconf(pthash_win::physical_pages));
+#else
   return static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) *
          static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES));
+#endif
 }
 static constexpr double load_factor = 0.94;
 static constexpr double average_bucket_size = 4.5;
@@ -585,11 +591,16 @@ protected:
 
 template <typename Pointer>
 auto mmap(int fd, size_t size, int prot) -> Pointer {
+#ifdef _WIN32
+  auto *const mapped_region = pthash_win::map_file(
+      {.descriptor = fd, .length = size, .protection = prot});
+  if (mapped_region == nullptr) {
+#else
   static const size_t offset = 0;
   auto *const mapped_region =
       ::mmap(nullptr, size, prot, MAP_SHARED, fd, offset);
-  // MAP_FAILED is the POSIX failure sentinel.
   if (mapped_region == MAP_FAILED) {
+#endif
     throw std::runtime_error("mmap failed");
   }
   return static_cast<Pointer>(mapped_region);
@@ -604,7 +615,7 @@ template <typename T> struct file_source : public file<T const> {
     open(path, adv);
   }
 
-  void open(std::string const &path, int adv = advice::normal) {
+  void open(std::string const &path, [[maybe_unused]] int adv = advice::normal) {
     int fd = 0;
 #ifdef O_CLOEXEC
     fd = open_read_only_file(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -620,9 +631,11 @@ template <typename T> struct file_source : public file<T const> {
     base::set_size(fs.st_size);
     void *const mapping = mmap<void *>(base::fd(), base::bytes(), PROT_READ);
     base::set_data(mapping);
+#ifndef _WIN32
     if (posix_madvise(mapping, base::bytes(), adv)) {
       throw std::runtime_error("madvise failed");
     }
+#endif
   }
 };
 

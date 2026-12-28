@@ -178,20 +178,11 @@
 #endif
 
 #ifdef _MSC_VER
-
 #pragma warning(disable : 4146)
-
 #pragma warning(disable : 4018)
 #pragma warning(disable : 4244)
 #pragma warning(disable : 4267)
 #pragma warning(disable : 4310)
-
-#pragma warning(disable : 4100)
-#pragma warning(disable : 4127)
-#pragma warning(disable : 4189)
-#pragma warning(disable : 4232)
-#pragma warning(disable : 4245)
-#pragma warning(disable : 4295)
 #endif
 
 typedef uint8_t u8;
@@ -1146,9 +1137,11 @@ static NORETURN void libdeflate_assertion_failed(const char *expr,
                                                  const char *file, int line) {
   /* The diagnostic is best-effort; abort even when stderr is unwritable. */
   (void)fprintf(stderr, "Assertion failed: %s at %s:%d\n", expr, file, line);
-  /* Trap instead of abort() so no libc header is needed in this build-only
-   * diagnostic path. */
+#if defined(__GNUC__) || __has_builtin(__builtin_trap)
   __builtin_trap();
+#else
+  abort();
+#endif
 }
 #endif
 

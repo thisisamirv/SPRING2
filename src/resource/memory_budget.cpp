@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 
 #ifdef _WIN32
@@ -113,10 +114,15 @@ auto try_allocate(const std::size_t requested_bytes,
     return nullptr;
   }
 
-  const uintptr_t first_payload =
-      reinterpret_cast<uintptr_t>(base) + sizeof(allocation_header);
-  const uintptr_t aligned_payload = (first_payload + alignment - 1) &
-                                    ~(static_cast<uintptr_t>(alignment) - 1);
+  void *aligned_payload =
+      static_cast<unsigned char *>(base) + sizeof(allocation_header);
+  std::size_t space = allocation_bytes - sizeof(allocation_header);
+  if (std::align(alignment, payload_bytes, aligned_payload, space) == nullptr) {
+    std::free(base);
+    memory_budget_state_instance().used_bytes.fetch_sub(
+        static_cast<uint64_t>(allocation_bytes), std::memory_order_release);
+    return nullptr;
+  }
   auto *const header =
       reinterpret_cast<allocation_header *>(aligned_payload) - 1;
   *header = {
@@ -124,9 +130,7 @@ auto try_allocate(const std::size_t requested_bytes,
       .allocation_bytes = allocation_bytes,
       .payload_bytes = payload_bytes,
   };
-  // The original allocation pointer is retained in the header for release.
-  // cppcheck-suppress memleak
-  return reinterpret_cast<void *>(aligned_payload);
+  return aligned_payload;
 }
 
 auto allocation_header_for(void *address) noexcept -> allocation_header * {

@@ -16,6 +16,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -28,6 +29,10 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GITHUB_API = "https://api.github.com"
+
+
+class InvalidGithubResponse(TypeError):
+    """A GitHub response does not match the expected schema."""
 
 
 @dataclass(frozen=True)
@@ -153,10 +158,16 @@ def version_is_newer(upstream: str, local: str) -> bool:
 
 def latest_release_tag(repo: str) -> tuple[str, str]:
     data = github_get(f"/repos/{repo}/releases/latest")
+    if not isinstance(data, dict):
+        raise InvalidGithubResponse(f"invalid latest release response for {repo}")
     tag = data.get("tag_name") or ""
     html = data.get("html_url") or f"https://github.com/{repo}/releases"
+    if not isinstance(tag, str):
+        raise InvalidGithubResponse(f"invalid latest release tag for {repo}")
     if not tag:
         raise RuntimeError(f"no latest release tag for {repo}")
+    if not isinstance(html, str):
+        raise InvalidGithubResponse(f"invalid latest release URL for {repo}")
     return tag, html
 
 
@@ -165,10 +176,16 @@ def latest_stable_tag(repo: str) -> tuple[str, str]:
     page = 1
     while page <= 10:
         tags = github_get(f"/repos/{repo}/tags?per_page=100&page={page}")
-        if not isinstance(tags, list) or not tags:
+        if not isinstance(tags, list):
+            raise InvalidGithubResponse(f"invalid tags response for {repo}")
+        if not tags:
             break
         for entry in tags:
+            if not isinstance(entry, dict):
+                raise InvalidGithubResponse(f"invalid tag entry for {repo}")
             name = entry.get("name") or ""
+            if not isinstance(name, str):
+                raise InvalidGithubResponse(f"invalid tag name for {repo}")
             if not name or is_prerelease_tag(name):
                 continue
             if not re.fullmatch(r"\d+(?:\.\d+)*", normalize_tag(name)):
@@ -189,7 +206,7 @@ def run_check(check: Check) -> Result:
     url = f"https://github.com/{check.github}"
     try:
         local = read_version(version_path)
-    except Exception as exc:  # noqa: BLE001 - report path errors in Result
+    except (OSError, ValueError) as exc:
         return Result(name, check.path, "", "", "error", str(exc), url)
 
     try:
@@ -223,7 +240,13 @@ def run_check(check: Check) -> Result:
         return Result(
             name, check.path, local, "", "error", f"unknown kind {check.kind}", url
         )
-    except Exception as exc:  # noqa: BLE001
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        http.client.HTTPException,
+        InvalidGithubResponse,
+    ) as exc:
         return Result(name, check.path, local, "", "error", str(exc), url)
 
 

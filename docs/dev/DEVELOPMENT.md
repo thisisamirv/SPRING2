@@ -42,7 +42,7 @@ python tools/dev/lint/clang_tidy.py
 python tools/dev/lint/cppcheck.py
 ```
 
-Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `clang_tidy.py --help` describes caching, parallelism, and other options. On Linux, run `python tools/dev/smoke/valgrind_smoke.py` for leak checks.
+Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `clang_tidy.py --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `python tools/dev/smoke/valgrind_smoke.py` for leak checks.
 
 ## Fuzzing and benchmarks
 

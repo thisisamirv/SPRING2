@@ -13,6 +13,7 @@
 #include "params.h"
 #include "progress.h"
 #include "resource/memory_budget.h"
+#include "sha256.h"
 #include "tar_utils.h"
 #include <algorithm>
 #include <array>
@@ -129,12 +130,6 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
                    std::to_string(retained_bytes) + " bytes");
   return members;
 }
-
-struct digest_words {
-  std::span<uint32_t, 2> sequence;
-  std::span<uint32_t, 2> quality;
-  std::span<uint32_t, 2> id;
-};
 
 void copy_crc_lane(std::span<const uint32_t, 2> source,
                    std::span<uint32_t, 2> dest) {
@@ -297,7 +292,7 @@ public:
                      ", max_queue_depth=" + std::to_string(max_queue_depth_));
   }
 
-  void copy_digests(const digest_words &out) const {
+  void copy_digests(const decompression_digest_buffers &out) const {
     get_digests(
         {.sequence = out.sequence, .quality = out.quality, .id = out.id});
   }
@@ -530,7 +525,7 @@ public:
     return params_.encoding.paired_end && !expose_as_single_end_;
   }
 
-  void get_digests(const digest_words &out) {
+  void get_digests(const decompression_digest_buffers &out) {
     std::scoped_lock<std::mutex> const lock(mutex_);
     const bool cache_drained = current_step_cache_.first.empty() ||
                                cache_pos_ >= current_step_cache_.first.size();
@@ -551,7 +546,7 @@ public:
     std::array<uint32_t, 2> seq_crc{};
     std::array<uint32_t, 2> qual_crc{};
     std::array<uint32_t, 2> id_crc{};
-    get_digests(digest_words{
+    get_digests(decompression_digest_buffers{
         .sequence = seq_crc,
         .quality = qual_crc,
         .id = id_crc,
@@ -615,7 +610,7 @@ private:
           artifact_, sink, params_, decompression_plan_, decode_num_thr_,
           scope_ == SpringReaderScope::FirstBlock);
       sink.log_summary();
-      sink.copy_digests(digest_words{
+      sink.copy_digests(decompression_digest_buffers{
           .sequence = sequence_crc_,
           .quality = quality_crc_,
           .id = id_crc_,
@@ -832,14 +827,8 @@ auto SpringReader::next(ReadRecord &mate1, ReadRecord &mate2) -> bool {
   return impl_->next(mate1, &mate2);
 }
 
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-void SpringReader::get_digests(uint32_t *seq_crc, uint32_t *qual_crc,
-                               uint32_t *id_crc) {
-  impl_->get_digests(digest_words{
-      .sequence = std::span<uint32_t, 2>(seq_crc, 2),
-      .quality = std::span<uint32_t, 2>(qual_crc, 2),
-      .id = std::span<uint32_t, 2>(id_crc, 2),
-  });
+void SpringReader::get_digests(const decompression_digest_buffers &output) {
+  impl_->get_digests(output);
 }
 
 auto SpringReader::verify_digests() -> lossless_digest_check {

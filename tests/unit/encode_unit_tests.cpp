@@ -5,8 +5,11 @@
 #include "encoder.h"
 #include "encoder_impl.h"
 #include "params.h"
+#include "preprocess/preprocess_artifacts.h"
 #include "read_reordering.h"
 #include <array>
+#include <bit>
+#include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -96,6 +99,12 @@ auto read_file_bytes(const std::filesystem::path &path) -> std::vector<char> {
           std::istreambuf_iterator<char>()};
 }
 
+template <typename T>
+void append_test_value(std::string &buffer, const T value) {
+  const auto bytes = std::bit_cast<std::array<char, sizeof(T)>>(value);
+  buffer.append(bytes.data(), bytes.size());
+}
+
 auto adjust_one_disk_shard_order(const std::filesystem::path &path) -> void {
   encoder_global eg;
   eg.numreads = 1;
@@ -109,6 +118,103 @@ auto adjust_one_disk_shard_order(const std::filesystem::path &path) -> void {
 }
 
 } // namespace
+
+TEST_CASE("singleton loading preserves memory and disk results and errors") {
+  constexpr std::size_t kBitsetSize = 64;
+  encoder_global state;
+  state.numreads_s = 1;
+  state.numreads_N = 1;
+  state.max_readlen = 8;
+  spring::encoder_global_b<kBitsetSize> global_bits(state.max_readlen);
+  spring::setglobalarrays(state, global_bits);
+
+  reorder_encoder_artifact original;
+  append_test_value(original.singleton_read_bytes, uint32_t{4});
+  original.singleton_read_bytes += "ACGT";
+  spring::append_encoded_dna_n_bits(original.n_read_bytes, "ANT");
+  append_test_value(original.singleton_order_bytes, uint32_t{7});
+  append_test_value(original.n_read_order_bytes, uint32_t{9});
+
+  const auto directory = make_temp_directory();
+  const auto prepare = [&](reorder_encoder_artifact artifact, bool disk) {
+    if (disk) {
+      const auto write_stream = [&](const std::string &bytes,
+                                    const char *name) {
+        const auto path = directory / name;
+        std::ofstream output(path, std::ios::binary);
+        REQUIRE(output.is_open());
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(output.good());
+        return path.string();
+      };
+      artifact.singleton_read_file =
+          write_stream(artifact.singleton_read_bytes, "singleton.bin");
+      artifact.n_read_file = write_stream(artifact.n_read_bytes, "n.bin");
+      artifact.singleton_order_file =
+          write_stream(artifact.singleton_order_bytes, "singleton-order.bin");
+      artifact.n_read_order_file =
+          write_stream(artifact.n_read_order_bytes, "n-order.bin");
+    }
+    return artifact;
+  };
+
+  for (const bool disk : {false, true}) {
+    std::array<std::bitset<kBitsetSize>, 2> reads{};
+    std::array<uint32_t, 2> orders{};
+    std::array<uint16_t, 2> lengths{};
+    const auto load = [&](const reorder_encoder_artifact &artifact) {
+      reads = {};
+      orders = {};
+      lengths = {};
+      spring::readsingletons(reads.data(), orders.data(), lengths.data(),
+                             artifact, state, global_bits);
+    };
+
+    load(prepare(original, disk));
+    CHECK(lengths == std::array<uint16_t, 2>{4, 3});
+    CHECK(orders == std::array<uint32_t, 2>{7, 9});
+    CHECK(spring::bitsettostring(reads.at(0), lengths.at(0), global_bits) ==
+          "ACGT");
+    CHECK(spring::bitsettostring(reads.at(1), lengths.at(1), global_bits) ==
+          "ANT");
+
+    auto truncated = original;
+    truncated.singleton_read_bytes.pop_back();
+    CHECK_THROWS_WITH_AS(
+        load(prepare(truncated, disk)),
+        disk ? "Failed reading singleton read from file stream."
+             : "Failed reading singleton read from in-memory reorder artifact.",
+        std::runtime_error);
+    truncated = original;
+    truncated.n_read_bytes.pop_back();
+    CHECK_THROWS_WITH_AS(
+        load(prepare(truncated, disk)),
+        disk ? "Failed reading encoded DNA+N payload from file."
+             : "Failed reading encoded DNA+N payload from stream.",
+        std::runtime_error);
+    truncated = original;
+    truncated.singleton_order_bytes.pop_back();
+    CHECK_THROWS_WITH_AS(
+        load(prepare(truncated, disk)),
+        disk
+            ? "Failed reading singleton order from file stream."
+            : "Failed reading singleton order from in-memory reorder artifact.",
+        std::runtime_error);
+    truncated = original;
+    truncated.n_read_order_bytes.pop_back();
+    CHECK_THROWS_WITH_AS(
+        load(prepare(truncated, disk)),
+        disk ? "Failed reading N-read order from file stream."
+             : "Failed reading N-read order from in-memory reorder artifact.",
+        std::runtime_error);
+  }
+
+  for (const auto *name :
+       {"singleton.bin", "n.bin", "singleton-order.bin", "n-order.bin"}) {
+    CHECK(std::filesystem::remove(directory / name));
+  }
+  CHECK(std::filesystem::remove(directory));
+}
 
 TEST_CASE(
     "buffer value reads reject overflowing offsets without modifying state") {
@@ -172,6 +278,29 @@ TEST_CASE("position merge rejects partial records and failed input") {
   CHECK_THROWS_AS(spring::detail::merge_position_entries(failed, failed_output,
                                                          output_path, 0),
                   std::runtime_error);
+}
+
+TEST_CASE("position merge preserves full and partial output buffers") {
+  constexpr std::size_t kPositionCount = 8193;
+  constexpr uint64_t kBase = 3;
+  std::vector<uint64_t> positions(kPositionCount);
+  std::vector<uint64_t> expected(kPositionCount);
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    positions.at(i) = i;
+    expected.at(i) = positions.at(i) + kBase;
+  }
+  std::string bytes(positions.size() * sizeof(uint64_t), '\0');
+  std::memcpy(bytes.data(), positions.data(), bytes.size());
+  std::istringstream input(bytes);
+  std::ostringstream output;
+  const auto output_path =
+      std::filesystem::temp_directory_path() / "spring-position-merge-test";
+  spring::detail::merge_position_entries(input, output, output_path, kBase);
+  const std::string actual_bytes = output.str();
+  REQUIRE(actual_bytes.size() == bytes.size());
+  std::vector<uint64_t> actual(kPositionCount);
+  std::memcpy(actual.data(), actual_bytes.data(), actual_bytes.size());
+  CHECK(actual == expected);
 }
 
 TEST_CASE("getDataParams rejects underflowing read-count metadata") {

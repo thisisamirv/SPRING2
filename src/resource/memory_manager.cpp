@@ -5,9 +5,7 @@
 #include <algorithm>
 #include <array>
 
-#include <cctype> // IWYU pragma: keep
 #include <charconv>
-#include <cmath> // IWYU pragma: keep
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -42,8 +40,10 @@
 #elif defined(__APPLE__)
 #include <mach/mach.h> // IWYU pragma: keep
 #elif defined(__linux__)
+#include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 #include <fcntl.h>

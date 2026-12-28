@@ -153,20 +153,13 @@ inline void merge_position_entries(std::istream &in, std::ostream &out,
     position += base;
     positions.at(buffered++) = position;
     if (buffered == positions.size()) {
-      const auto bytes = std::as_bytes(std::span(positions));
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-      write_disk_bytes(
-          out, output_path,
-          {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+      write_file_values(out, output_path, std::span<const uint64_t>(positions));
       buffered = 0;
     }
   }
   if (buffered > 0) {
-    const auto bytes = std::as_bytes(std::span(positions).first(buffered));
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    write_disk_bytes(
-        out, output_path,
-        {reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+    write_file_values(out, output_path,
+                      std::span<const uint64_t>(positions).first(buffered));
   }
   if (in.bad() || !in.eof() || in.gcount() != 0) {
     throw std::runtime_error("encoder_main: failed reading position entries");
@@ -1260,31 +1253,17 @@ void setglobalarrays(encoder_global &encoder_state,
       .at(static_cast<uint8_t>('T')) = '3';
 }
 
-// Keep memory and streaming validation paths paired for identical packed
-// records.
-// NOLINTBEGIN(readability-function-cognitive-complexity)
+namespace detail {
+
 template <size_t bitset_size>
-void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
-                    uint16_t *read_lengths_s,
-                    const reorder_encoder_artifact &reorder_artifact,
-                    const encoder_global &encoder_state,
-                    const encoder_global_b<bitset_size> &egb) {
-  const size_t pool_size =
-      static_cast<size_t>(encoder_state.numreads_s) + encoder_state.numreads_N;
-  const std::span<std::bitset<bitset_size>> read_view(read, pool_size);
-  const std::span<uint32_t> order_s_view(order_s, pool_size);
-  const std::span<uint16_t> read_lengths_s_view(read_lengths_s, pool_size);
-  std::string read_sequence;
-  read_sequence.reserve(static_cast<size_t>(encoder_state.max_readlen));
+void read_clean_singletons(const reorder_encoder_artifact &reorder_artifact,
+                           const encoder_global &encoder_state,
+                           const encoder_global_b<bitset_size> &egb,
+                           std::span<std::bitset<bitset_size>> read_view,
+                           std::span<uint16_t> read_lengths_s_view,
+                           std::string &read_sequence) {
   auto *const basemask_ptrs = egb.basemask_ptrs.data();
 
-  static constexpr std::array<char, 16> int_to_dna_n = {
-      'A', 'G', 'C', 'T', 'N', 'N', 'N', 'N',
-      'N', 'N', 'N', 'N', 'N', 'N', 'N', 'N',
-  };
-  std::array<char, (MAX_READ_LEN + 1) / 2> encoded_read_bytes{};
-
-  // --- Singleton (clean) reads ---
   if (!reorder_artifact.singleton_read_file.empty()) {
     // Disk-streaming path: read directly from the spilled file.
     SPRING_LOG_INFO("Streaming singleton reads from disk (" +
@@ -1335,8 +1314,22 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
                                   spring::at(read_view, i), basemask_ptrs);
     }
   }
+}
 
-  // --- N-reads ---
+template <size_t bitset_size>
+void read_n_singletons(const reorder_encoder_artifact &reorder_artifact,
+                       const encoder_global &encoder_state,
+                       const encoder_global_b<bitset_size> &egb,
+                       std::span<std::bitset<bitset_size>> read_view,
+                       std::span<uint16_t> read_lengths_s_view,
+                       std::string &read_sequence) {
+  auto *const basemask_ptrs = egb.basemask_ptrs.data();
+  static constexpr std::array<char, 16> int_to_dna_n = {
+      'A', 'G', 'C', 'T', 'N', 'N', 'N', 'N',
+      'N', 'N', 'N', 'N', 'N', 'N', 'N', 'N',
+  };
+  std::array<char, (MAX_READ_LEN + 1) / 2> encoded_read_bytes{};
+
   if (!reorder_artifact.n_read_file.empty()) {
     std::ifstream nin(reorder_artifact.n_read_file, std::ios::binary);
     if (!nin) {
@@ -1421,6 +1414,28 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
                                   spring::at(read_view, i), basemask_ptrs);
     }
   }
+}
+
+} // namespace detail
+
+template <size_t bitset_size>
+void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
+                    uint16_t *read_lengths_s,
+                    const reorder_encoder_artifact &reorder_artifact,
+                    const encoder_global &encoder_state,
+                    const encoder_global_b<bitset_size> &egb) {
+  const size_t pool_size =
+      static_cast<size_t>(encoder_state.numreads_s) + encoder_state.numreads_N;
+  const std::span<std::bitset<bitset_size>> read_view(read, pool_size);
+  const std::span<uint32_t> order_s_view(order_s, pool_size);
+  const std::span<uint16_t> read_lengths_s_view(read_lengths_s, pool_size);
+  std::string read_sequence;
+  read_sequence.reserve(static_cast<size_t>(encoder_state.max_readlen));
+
+  detail::read_clean_singletons(reorder_artifact, encoder_state, egb, read_view,
+                                read_lengths_s_view, read_sequence);
+  detail::read_n_singletons(reorder_artifact, encoder_state, egb, read_view,
+                            read_lengths_s_view, read_sequence);
 
   // --- Singleton order ---
   if (!reorder_artifact.singleton_order_file.empty()) {
@@ -1474,7 +1489,6 @@ void readsingletons(std::bitset<bitset_size> *read, uint32_t *order_s,
     }
   }
 }
-// NOLINTEND(readability-function-cognitive-complexity)
 
 // Keep route orchestration and merge-resource lifetimes in one stage.
 // NOLINTBEGIN(readability-function-cognitive-complexity)

@@ -7,6 +7,7 @@ import argparse
 import os
 import pathlib
 import shutil
+from typing import TypedDict
 
 from helpers import (
     ROOT_DIR,
@@ -125,7 +126,13 @@ def run_single_file_benchmark(input_path: pathlib.Path) -> bool:
     return bit_perfect
 
 
-def assay_samples() -> list[dict[str, str | list[str]]]:
+class AssaySample(TypedDict):
+    name: str
+    files: list[str]
+    expected: str
+
+
+def assay_samples() -> list[AssaySample]:
     """Return assay-oriented sample groups used by the benchmark suite."""
 
     return [
@@ -181,7 +188,7 @@ def run_assay_suite() -> bool:
     ensure_directory(TEMP_ROOT)
 
     for sample in assay_samples():
-        files = [INPUT_DIR / name for name in sample["files"]]  # type: ignore[index]
+        files = [INPUT_DIR / name for name in sample["files"]]
         if not files[0].exists():
             continue
         print(f"\n>>> Assay: {sample['name']}")

@@ -8,11 +8,9 @@ namespace {
 auto allocate_or_throw(const std::size_t size, const std::size_t alignment)
     -> void * {
   for (;;) {
-    // The pointee cannot be const: it is returned as mutable storage.
-    // NOLINTNEXTLINE(misc-const-correctness)
-    void *const allocation =
-        spring_memory_budget_aligned_malloc(size, alignment);
-    if (allocation != nullptr) {
+    if (void *const allocation =
+            spring_memory_budget_aligned_malloc(size, alignment);
+        allocation != nullptr) {
       return allocation;
     }
     std::new_handler handler = std::get_new_handler();

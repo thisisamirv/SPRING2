@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "tests" / "data"
@@ -35,8 +36,17 @@ MANIFEST_HEADER = (
 # Creator version directory names only: no path separators or '..'.
 VERSION_DIR_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
 
+
+class Spring2Case(TypedDict):
+    suffix: str
+    assay: str
+    lanes: dict[str, str]
+    gzip: bool
+    checks: str
+
+
 # Assay-oriented goldens. Explicit -y keeps the stored assay label stable.
-SPRING2_CASES = (
+SPRING2_CASES: tuple[Spring2Case, ...] = (
     {
         "suffix": "dna_se_fastq",
         "assay": "dna",
@@ -258,7 +268,7 @@ def mint(
     # Mint all archives first; only remove stale *.sp after success so a
     # mid-run failure does not wipe existing goldens.
     for case in SPRING2_CASES:
-        lanes: dict[str, str] = case["lanes"]  # type: ignore[assignment]
+        lanes = case["lanes"]
         for rel in lanes.values():
             if not (DATA_DIR / rel).exists():
                 raise FileNotFoundError(f"Missing mint input: {DATA_DIR / rel}")

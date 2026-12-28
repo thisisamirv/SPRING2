@@ -20,7 +20,9 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
+#include <ios>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -73,6 +75,27 @@ auto expected_secondary_matches(const std::vector<std::bitset<64>> &reads,
 }
 
 } // namespace
+
+TEST_CASE("PTHash file mappings preserve bytes and support reopening") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("spring2-pthash-map-" + std::to_string(tick));
+  const std::string expected = "mapped pthash data";
+  {
+    std::ofstream output(path, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(expected.data(),
+                 static_cast<std::streamsize>(expected.size()));
+    REQUIRE(output.good());
+  }
+  for (const int advice : {mm::advice::normal, mm::advice::sequential}) {
+    mm::file_source<char> input(path.string(), advice);
+    CHECK(input.bytes() == expected.size());
+    CHECK(std::string(input.data(), input.size()) == expected);
+    input.close();
+  }
+  CHECK(std::filesystem::remove(path));
+}
 
 TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
   constexpr std::size_t kReadCount = 257;
@@ -244,53 +267,57 @@ TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
                           [](uint32_t) { return true; }));
 }
 
-// The doctest assertions contribute to the reported complexity.
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
-TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
-  spring::bbhashdict dictionary;
-  dictionary.numkeys = 2;
-  dictionary.dict_numreads = 128;
-  dictionary.startpos = {0, 64, 128};
-  dictionary.empty_bin.assign(2, 0);
-  std::vector<std::bitset<64>> reads(128);
-  for (uint32_t i = 0; i < 128; ++i) {
-    dictionary.read_id.push_back(i);
-  }
+namespace {
+
+constexpr uint64_t kSecondaryMetadataBytes =
+    2 * sizeof(std::unique_ptr<spring::detail::ReorderSecondaryBucket>);
+constexpr uint64_t kSecondaryCandidatesBytes =
+    2 * sizeof(std::pair<uint32_t, uint32_t>);
+constexpr uint64_t kSecondaryBucketBytes =
+    sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
+    (64 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
+
+void check_secondary_small_budget(const spring::bbhashdict &dictionary,
+                                  const std::vector<std::bitset<64>> &reads) {
   spring::detail::ReorderSecondaryIndex small;
   uint64_t small_budget = 32;
   small.build(dictionary, reads, small_budget);
   CHECK(small.bucket_count() == 0);
+}
 
-  constexpr uint64_t kMetadataBytes =
-      2 * sizeof(std::unique_ptr<spring::detail::ReorderSecondaryBucket>);
-  constexpr uint64_t kCandidatesBytes =
-      2 * sizeof(std::pair<uint32_t, uint32_t>);
-  constexpr uint64_t kBucketBytes =
-      sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
-      (64 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
-  uint64_t tight_budget = kMetadataBytes + kCandidatesBytes + kBucketBytes;
+void check_secondary_tight_budget(const spring::bbhashdict &dictionary,
+                                  const std::vector<std::bitset<64>> &reads) {
+  uint64_t tight_budget = kSecondaryMetadataBytes + kSecondaryCandidatesBytes +
+                          kSecondaryBucketBytes;
   spring::detail::ReorderSecondaryIndex tight;
   tight.build(dictionary, reads, tight_budget);
   CHECK(tight.bucket_count() == 1);
-  CHECK(tight_budget == kCandidatesBytes);
+  CHECK(tight_budget == kSecondaryCandidatesBytes);
+}
 
+void check_secondary_sparse_budget(const spring::bbhashdict &dictionary,
+                                   const std::vector<std::bitset<64>> &reads) {
   constexpr uint64_t kSparseBits = 0x0000ffffULL;
   constexpr uint64_t kSparseBucketBytes =
       sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
       (16 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
-  uint64_t sparse_budget =
-      kMetadataBytes + kCandidatesBytes + (2 * kSparseBucketBytes);
+  uint64_t sparse_budget = kSecondaryMetadataBytes + kSecondaryCandidatesBytes +
+                           (2 * kSparseBucketBytes);
   spring::detail::ReorderSecondaryIndex sparse;
   sparse.build(dictionary, reads, sparse_budget, kSparseBits);
   CHECK(sparse.bucket_count() == 2);
-  CHECK(sparse_budget == kCandidatesBytes);
+  CHECK(sparse_budget == kSecondaryCandidatesBytes);
+}
 
+void check_secondary_full_budget(const spring::bbhashdict &dictionary,
+                                 const std::vector<std::bitset<64>> &reads) {
   spring::detail::ReorderSecondaryIndex index;
   constexpr uint64_t kBudget = 100000;
   uint64_t budget = kBudget;
   index.build(dictionary, reads, budget);
   CHECK(index.bucket_count() == 2);
-  CHECK(budget == kBudget - kMetadataBytes - (2 * kBucketBytes));
+  CHECK(budget ==
+        kBudget - kSecondaryMetadataBytes - (2 * kSecondaryBucketBytes));
   REQUIRE(index.bucket(1) != nullptr);
   index.erase(1, 127);
   uint32_t found = 0;
@@ -299,6 +326,24 @@ TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
     return true;
   }));
   CHECK(found == 126);
+}
+
+} // namespace
+
+TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
+  spring::bbhashdict dictionary;
+  dictionary.numkeys = 2;
+  dictionary.dict_numreads = 128;
+  dictionary.startpos = {0, 64, 128};
+  dictionary.empty_bin.assign(2, 0);
+  const std::vector<std::bitset<64>> reads(128);
+  for (uint32_t i = 0; i < 128; ++i) {
+    dictionary.read_id.push_back(i);
+  }
+  check_secondary_small_budget(dictionary, reads);
+  check_secondary_tight_budget(dictionary, reads);
+  check_secondary_sparse_budget(dictionary, reads);
+  check_secondary_full_budget(dictionary, reads);
 }
 
 TEST_CASE("pthash internal and external builds produce unique slots") {
@@ -434,7 +479,7 @@ TEST_CASE(
     if (std::cmp_less_equal(lengths.at(index), dictionary.end)) {
       continue;
     }
-    uint64_t key = reads.at(index).to_ullong() & UINT64_C(0xffffffff);
+    const uint64_t key = reads.at(index).to_ullong() & UINT64_C(0xffffffff);
     const auto slot = (*dictionary.bphf)(key);
     CHECK(dictionary.lookup(key) == slot);
     dictionary.mark_empty_bin(slot);

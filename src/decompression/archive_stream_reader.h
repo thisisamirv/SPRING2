@@ -131,7 +131,7 @@ public:
    * consumed via next(). Calling earlier or in FirstBlock scope throws. Prefer
    * verify_digests() when the goal is to compare against params().read_info.
    */
-  void get_digests(uint32_t *seq_crc, uint32_t *qual_crc, uint32_t *id_crc);
+  void get_digests(const decompression_digest_buffers &output);
 
   /**
    * @brief Compare reconstructed digests to params().read_info CRCs.

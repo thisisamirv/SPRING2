@@ -18,7 +18,11 @@
 #include <string.h>
 #ifdef _WIN32
 #include <fcntl.h>
-#include <io.h> // IWYU pragma: keep
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#else
+#include <io.h>
+#endif
 #include <sys/stat.h>
 #else
 #include <errno.h>
@@ -26,49 +30,46 @@
 #include <unistd.h>
 #endif
 
-/* The C test runner accumulates failures across its independent cases. */
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static int failures = 0;
-
-static void check_result(int passed, const char *description, const char *file,
-                         int line) {
+static void check_result(int *failures, int passed, const char *description,
+                         const char *file, int line) {
   if (!passed) {
     /* Annex K fprintf_s is not available on all supported platforms. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     if (fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, description) <
         0) {
-      ++failures;
+      ++*failures;
     }
-    ++failures;
+    ++*failures;
   }
 }
 
-static void check_status(int expected, int actual, const char *file, int line) {
+static void check_status(int *failures, int expected, int actual,
+                         const char *file, int line) {
   if (actual != expected) {
     /* Annex K fprintf_s is not available on all supported platforms. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
     if (fprintf(stderr, "%s:%d: expected %s, got %s (%s)\n", file, line,
                 spring2_status_string(expected), spring2_status_string(actual),
                 spring2_last_error()) < 0) {
-      ++failures;
+      ++*failures;
     }
-    ++failures;
+    ++*failures;
   }
 }
 
 #define CHECK(condition)                                                       \
   do {                                                                         \
-    check_result(!!(condition), #condition, __FILE__, __LINE__);               \
+    check_result(failures, !!(condition), #condition, __FILE__, __LINE__);     \
   } while (0)
 
 #define FAIL(message)                                                          \
   do {                                                                         \
-    check_result(0, message, __FILE__, __LINE__);                              \
+    check_result(failures, 0, message, __FILE__, __LINE__);                    \
   } while (0)
 
 #define CHECK_STATUS(expected, actual)                                         \
   do {                                                                         \
-    check_status((expected), (actual), __FILE__, __LINE__);                    \
+    check_status(failures, (expected), (actual), __FILE__, __LINE__);          \
   } while (0)
 
 /* ------------------------------------------------------------------------ */
@@ -77,15 +78,12 @@ static void check_status(int expected, int actual, const char *file, int line) {
 
 static FILE *open_binary_input_cloexec(const char *path) {
 #ifdef _WIN32
-  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>. */
   const int descriptor = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
   if (descriptor == -1) {
     return NULL;
   }
-  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>. */
   FILE *stream = _fdopen(descriptor, "rb");
   if (stream == NULL) {
-    /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>. */
     _close(descriptor);
   }
   return stream;
@@ -107,17 +105,14 @@ static FILE *open_binary_input_cloexec(const char *path) {
 
 static FILE *open_binary_output_cloexec(const char *path) {
 #ifdef _WIN32
-  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>. */
   const int descriptor =
       _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
             _S_IREAD | _S_IWRITE);
   if (descriptor == -1) {
     return NULL;
   }
-  /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _fdopen in <io.h>. */
   FILE *stream = _fdopen(descriptor, "wb");
   if (stream == NULL) {
-    /* NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>. */
     _close(descriptor);
   }
   return stream;
@@ -240,7 +235,7 @@ static int contains(const char *haystack, const char *needle) {
 /* Tests                                                                    */
 /* ------------------------------------------------------------------------ */
 
-static void test_versions_and_statuses(void) {
+static void test_versions_and_statuses(int *failures) {
   CHECK(spring2_api_version() == SPRING2_API_VERSION_NUMBER);
   CHECK(spring2_version() != NULL && spring2_version()[0] != '\0');
   CHECK(strcmp(spring2_status_string(SPRING2_OK), "SPRING2_OK") == 0);
@@ -252,7 +247,7 @@ static void test_versions_and_statuses(void) {
   CHECK(spring2_reader_is_paired(NULL) == 0);
 }
 
-static void test_argument_and_file_errors(const char *data_dir) {
+static void test_argument_and_file_errors(int *failures, const char *data_dir) {
   /* Sentinels: failures must reset the out parameters to NULL. */
   int sentinel = 0;
   spring2_reader *reader = (spring2_reader *)&sentinel;
@@ -303,7 +298,7 @@ static void test_argument_and_file_errors(const char *data_dir) {
   free(archive);
 }
 
-static void test_single_end_stream(const char *data_dir) {
+static void test_single_end_stream(int *failures, const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
   char *source_path = join_path(data_dir, "fixture_4.fastq");
   size_t source_size = 0;
@@ -358,7 +353,7 @@ cleanup:
   free(archive);
 }
 
-static void test_paired_stream(const char *data_dir) {
+static void test_paired_stream(int *failures, const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.4.0/dna_pe_fastq.sp");
   char *path1 = join_path(data_dir, "fixture_4.fastq");
   char *path2 = join_path(data_dir, "fixture_8.fastq");
@@ -417,28 +412,32 @@ cleanup:
   free(archive);
 }
 
+typedef struct lane_expectation {
+  int lane;
+  int paired;
+} lane_expectation;
+
 /* Reads one lane to its end and returns the number of records (or -1). */
-/* Lane IDs and the expected pairing flag follow the public C API. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static int drain_lane(const char *archive, int lane, int expect_paired) {
+static int drain_lane(int *failures, const char *archive,
+                      lane_expectation expected) {
   spring2_reader *reader = NULL;
   spring2_record mate1;
   spring2_record mate2;
   int count = 0;
   int status = SPRING2_OK;
 
-  if (spring2_reader_open(archive, lane, 1, &reader) != SPRING2_OK) {
+  if (spring2_reader_open(archive, expected.lane, 1, &reader) != SPRING2_OK) {
     /* Annex K fprintf_s is not available on all supported platforms. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "open lane %d failed: %s\n", lane,
+    if (fprintf(stderr, "open lane %d failed: %s\n", expected.lane,
                 spring2_last_error()) < 0) {
-      ++failures;
+      ++*failures;
     }
     return -1;
   }
-  CHECK(spring2_reader_is_paired(reader) == expect_paired);
+  CHECK(spring2_reader_is_paired(reader) == expected.paired);
   while ((status = spring2_reader_next(
-              reader, &mate1, expect_paired ? &mate2 : NULL)) == SPRING2_OK) {
+              reader, &mate1, expected.paired ? &mate2 : NULL)) == SPRING2_OK) {
     CHECK(mate1.id_length > 0 && mate1.sequence_length > 0);
     ++count;
   }
@@ -449,12 +448,15 @@ static int drain_lane(const char *archive, int lane, int expect_paired) {
   return count;
 }
 
-static void test_grouped_lanes(const char *data_dir) {
+static void test_grouped_lanes(int *failures, const char *data_dir) {
   /* fixture_11: R1/R2 plus R3 and I1 (sc-atac). */
   char *archive = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
-  const int reads = drain_lane(archive, SPRING2_LANE_READS, 1);
-  const int read3 = drain_lane(archive, SPRING2_LANE_READ3, 0);
-  const int index = drain_lane(archive, SPRING2_LANE_INDEX, 0);
+  const lane_expectation reads_lane = {SPRING2_LANE_READS, 1};
+  const lane_expectation read3_lane = {SPRING2_LANE_READ3, 0};
+  const lane_expectation index_lane = {SPRING2_LANE_INDEX, 0};
+  const int reads = drain_lane(failures, archive, reads_lane);
+  const int read3 = drain_lane(failures, archive, read3_lane);
+  const int index = drain_lane(failures, archive, index_lane);
 
   CHECK(reads > 0);
   CHECK(read3 == reads);
@@ -462,7 +464,7 @@ static void test_grouped_lanes(const char *data_dir) {
   free(archive);
 }
 
-static void test_json_documents(const char *data_dir) {
+static void test_json_documents(int *failures, const char *data_dir) {
   char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
   char *grouped = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
   char *json = NULL;
@@ -490,10 +492,13 @@ static void test_json_documents(const char *data_dir) {
   free(grouped);
 }
 
-/* Both arguments are paths with distinct roles in this test. */
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-static void test_corrupt_archive(const char *data_dir, const char *scratch) {
-  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
+typedef struct test_paths {
+  const char *data_dir;
+  const char *scratch;
+} test_paths;
+
+static void test_corrupt_archive(int *failures, test_paths paths) {
+  char *archive = join_path(paths.data_dir, "compat/1.4.0/dna_se_fastq.sp");
   size_t size = 0;
   char *bytes = read_file(archive, &size);
   FILE *out = NULL;
@@ -506,7 +511,7 @@ static void test_corrupt_archive(const char *data_dir, const char *scratch) {
   }
   /* Flip a byte inside the first member payload (cp.bin). */
   bytes[512 + 8] = (char)(bytes[512 + 8] == 'X' ? 'Y' : 'X');
-  out = open_binary_output_cloexec(scratch);
+  out = open_binary_output_cloexec(paths.scratch);
   CHECK(out != NULL);
   if (out == NULL) {
     goto cleanup;
@@ -515,12 +520,12 @@ static void test_corrupt_archive(const char *data_dir, const char *scratch) {
   CHECK(fclose(out) == 0);
 
   CHECK_STATUS(SPRING2_ERROR_INTEGRITY,
-               spring2_archive_verify_json(scratch, &json));
+               spring2_archive_verify_json(paths.scratch, &json));
   CHECK(contains(json, "\"status\": \"failed\""));
   spring2_string_free(json);
 
   /* Opening checks the container manifest and refuses the damaged archive. */
-  CHECK(spring2_reader_open(scratch, SPRING2_LANE_READS, 1, &reader) < 0);
+  CHECK(spring2_reader_open(paths.scratch, SPRING2_LANE_READS, 1, &reader) < 0);
   CHECK(reader == NULL);
   CHECK(spring2_last_error()[0] != '\0');
 
@@ -530,6 +535,8 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+  int failures = 0;
+  test_paths paths;
   if (argc != 3) {
     /* Annex K fprintf_s is not available on all supported platforms. */
     // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
@@ -538,13 +545,15 @@ int main(int argc, char **argv) {
     }
     return 2;
   }
-  test_versions_and_statuses();
-  test_argument_and_file_errors(argv[1]);
-  test_single_end_stream(argv[1]);
-  test_paired_stream(argv[1]);
-  test_grouped_lanes(argv[1]);
-  test_json_documents(argv[1]);
-  test_corrupt_archive(argv[1], argv[2]);
+  test_versions_and_statuses(&failures);
+  test_argument_and_file_errors(&failures, argv[1]);
+  test_single_end_stream(&failures, argv[1]);
+  test_paired_stream(&failures, argv[1]);
+  test_grouped_lanes(&failures, argv[1]);
+  test_json_documents(&failures, argv[1]);
+  paths.data_dir = argv[1];
+  paths.scratch = argv[2];
+  test_corrupt_archive(&failures, paths);
 
   if (failures != 0) {
     /* Annex K fprintf_s is not available on all supported platforms. */

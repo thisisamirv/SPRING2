@@ -3,7 +3,6 @@
 #ifndef SPRING_ENVIRONMENT_H_
 #define SPRING_ENVIRONMENT_H_
 
-#include <cstdlib> // IWYU pragma: keep
 #include <optional>
 #include <string>
 #include <string_view>
@@ -23,6 +22,8 @@
 #include <minwindef.h>
 #include <processenv.h>
 #include <winerror.h>
+#else
+#include <cstdlib>
 #endif
 
 namespace spring {

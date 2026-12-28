@@ -65,7 +65,8 @@ void expect_single_end_digests(SpringReader &reader,
   std::array<uint32_t, 2> seq_crc{};
   std::array<uint32_t, 2> qual_crc{};
   std::array<uint32_t, 2> id_crc{};
-  reader.get_digests(seq_crc.data(), qual_crc.data(), id_crc.data());
+  reader.get_digests(
+      {.sequence = seq_crc, .quality = qual_crc, .id = id_crc});
   CHECK(seq_crc.at(0) == cp.read_info.sequence_crc[0]);
   CHECK(qual_crc.at(0) == cp.read_info.quality_crc[0]);
   CHECK(id_crc.at(0) == cp.read_info.id_crc[0]);

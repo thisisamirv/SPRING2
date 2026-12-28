@@ -22,36 +22,20 @@
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #else
-#include <io.h> // IWYU pragma: keep
+#include <io.h>
 #endif
 #include <direct.h>
 #include <errhandlingapi.h>
-#include <fcntl.h>
 #include <handleapi.h>
 #include <limits>
 #include <memoryapi.h>
 #include <minwindef.h>
 #include <processthreadsapi.h>
 #include <psapi.h>
-#include <sys/stat.h>  // IWYU pragma: keep
-#include <sys/types.h> // IWYU pragma: keep
 #include <sysinfoapi.h>
 #include <winbase.h>
 #include <winerror.h>
 #include <winnt.h>
-
-#ifndef PSAPI_VERSION
-// Required as a macro before including psapi.h for the SDK declarations.
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define PSAPI_VERSION 1
-#endif
-
-#if !defined(_MODE_T_DECLARED) && !defined(_MODE_T_)
-using mode_t = int;
-// Match the CRT's declaration guard.
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-#define _MODE_T_DECLARED
-#endif
 
 // Resource usage
 // POSIX-compatible identifiers consumed by PTHash.
@@ -72,38 +56,29 @@ inline auto getrusage([[maybe_unused]] int who, struct rusage *usage) -> int {
 // Memory mapping
 inline constexpr int PROT_READ = 1;
 inline constexpr int PROT_WRITE = 2;
-inline constexpr int MAP_SHARED = 1;
-inline constexpr int MAP_PRIVATE = 2;
-inline constexpr int MAP_ANON = 0x20;
-inline constexpr int MAP_ANONYMOUS = MAP_ANON;
-// The POSIX failure sentinel is an integer converted to a pointer, which a
-// constant expression cannot express, so it remains a macro.
-// NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,performance-no-int-to-ptr)
-#define MAP_FAILED ((void *)-1)
 
-/* Provide a noop fallback for O_CLOEXEC on Windows so POSIX flags compile. */
-#ifndef O_CLOEXEC
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define O_CLOEXEC 0
-#endif
-// This signature is the POSIX mmap API expected by PTHash.
-// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-inline auto mmap([[maybe_unused]] const void *address, std::size_t length,
-                 int prot, [[maybe_unused]] int flags, int fd,
-                 std::int64_t offset) -> void * {
+namespace pthash_win {
+
+struct mapped_file_request {
+  int descriptor = -1;
+  std::size_t length = 0;
+  int protection = 0;
+};
+
+inline auto map_file(const mapped_file_request &request) -> void * {
   // _get_osfhandle returns an intptr_t by contract; converting it to HANDLE
   // is the required Windows CRT bridge.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
-  auto *hFile = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
+  auto *hFile = reinterpret_cast<HANDLE>(_get_osfhandle(request.descriptor));
   if (hFile == INVALID_HANDLE_VALUE) {
     errno = EBADF;
-    return MAP_FAILED;
+    return nullptr;
   }
 
   DWORD flProtect = PAGE_READONLY;
   DWORD dwAccess = FILE_MAP_READ;
 
-  if ((static_cast<unsigned int>(prot) &
+  if ((static_cast<unsigned int>(request.protection) &
        static_cast<unsigned int>(PROT_WRITE)) != 0U) {
     flProtect = PAGE_READWRITE;
     dwAccess = FILE_MAP_WRITE;
@@ -117,15 +92,10 @@ inline auto mmap([[maybe_unused]] const void *address, std::size_t length,
     } else {
       errno = ENOMEM;
     }
-    return MAP_FAILED;
+    return nullptr;
   }
 
-  const auto offset_bits = static_cast<std::uint64_t>(offset);
-  auto const offsetLow = static_cast<DWORD>(offset_bits & 0xFFFFFFFFULL);
-  auto const offsetHigh =
-      static_cast<DWORD>((offset_bits >> 32U) & 0xFFFFFFFFULL);
-
-  void *ptr = MapViewOfFile(hMap, dwAccess, offsetHigh, offsetLow, length);
+  void *ptr = MapViewOfFile(hMap, dwAccess, 0, 0, request.length);
   CloseHandle(hMap);
 
   if (ptr == nullptr) {
@@ -135,10 +105,12 @@ inline auto mmap([[maybe_unused]] const void *address, std::size_t length,
     } else {
       errno = ENOMEM;
     }
-    return MAP_FAILED;
+    return nullptr;
   }
   return ptr;
 }
+
+} // namespace pthash_win
 
 inline auto munmap(const void *address, [[maybe_unused]] std::size_t length)
     -> int {
@@ -149,25 +121,18 @@ inline auto ftruncate(int fd, std::int64_t length) -> int {
   return _chsize_s(fd, length);
 }
 
-#ifndef O_BINARY
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define O_BINARY 0x8000
-#endif
+namespace pthash_win {
 
-// System configuration
-// Retain the POSIX sysconf constants expected by PTHash.
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-inline constexpr int _SC_PAGESIZE = 0;
-// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
-inline constexpr int _SC_PHYS_PAGES = 1;
+inline constexpr int page_size = 0;
+inline constexpr int physical_pages = 1;
 
 inline auto sysconf(int name) -> LONG {
-  if (name == _SC_PAGESIZE) {
+  if (name == page_size) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     return static_cast<LONG>(si.dwPageSize);
   }
-  if (name == _SC_PHYS_PAGES) {
+  if (name == physical_pages) {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof(ms);
     if (GlobalMemoryStatusEx(&ms) != 0) {
@@ -181,18 +146,12 @@ inline auto sysconf(int name) -> LONG {
   return -1;
 }
 
-// madvise (no-op)
+} // namespace pthash_win
+
+// PTHash's Windows mapping does not use access-pattern advice.
 inline constexpr int POSIX_MADV_NORMAL = 0;
 inline constexpr int POSIX_MADV_RANDOM = 0;
 inline constexpr int POSIX_MADV_SEQUENTIAL = 0;
-// Retain the POSIX interface and ignore its pointer for the Windows no-op.
-// NOLINTBEGIN(bugprone-easily-swappable-parameters)
-inline auto posix_madvise([[maybe_unused]] const void *address,
-                          [[maybe_unused]] std::size_t length,
-                          [[maybe_unused]] int advice) -> int {
-  return 0;
-}
-// NOLINTEND(bugprone-easily-swappable-parameters)
 
 // Use namespaced mkdir to avoid macro clashes with STL .mkdir()
 namespace pthash_win {

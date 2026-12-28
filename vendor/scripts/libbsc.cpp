@@ -65,9 +65,6 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 
 #ifdef _WIN32
 #include <fcntl.h>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #ifdef _MSC_VER
 #include <corecrt_io.h>
 #include <corecrt_share.h>
@@ -76,7 +73,6 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #include <share.h>
 #endif
 #include <sys/stat.h>
-#include <windows.h> // IWYU pragma: keep
 
 #else
 #include <cerrno>

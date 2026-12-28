@@ -1,5 +1,6 @@
 #include "test_main.h"
 
+#define DOCTEST_CONFIG_IMPLEMENT
 #include "doctest.h"
 
 #include <filesystem>

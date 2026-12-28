@@ -4,6 +4,7 @@
 #include "parse_utils.h"
 #include "sra_accessions.h"
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -20,12 +21,36 @@ using spring::parse_int_or_throw;
 
 namespace {
 
+TEST_CASE("doctest substring matchers accept lvalues and temporaries") {
+  const doctest::Contains matcher("needle");
+  doctest::AssertData::StringContains copied(matcher);
+  doctest::AssertData::StringContains moved(doctest::Contains("needle"));
+  CHECK(copied.check("a needle here"));
+  CHECK(moved.check("a needle here"));
+  CHECK_FALSE(copied.check("absent"));
+  CHECK_FALSE(moved.check("absent"));
+}
+
+TEST_CASE("doctest formats long double NaN matchers") {
+  const doctest::IsNaN matcher(std::nanl(""));
+  const doctest::String formatted =
+      doctest::String("IsNaN( ") + doctest::toString(matcher.value) + " )";
+  CHECK(doctest::toString(matcher) == formatted);
+  CHECK(doctest::toString(!matcher) == doctest::String("! ") + formatted);
+}
+
 TEST_CASE("SRR accessions are extracted only from valid record headers") {
   CHECK(spring::srr_accession_from_header("@SRR390728.1 1/1") == "SRR390728");
   CHECK(spring::srr_accession_from_header(">SRR123.42/2") == "SRR123");
   CHECK(spring::srr_accession_from_header("@SRR123") == "SRR123");
-  for (const auto *header : {"@other_SRR123.1", "@SRR123abc", "@SRR123.foo",
-                             "@SRR123.1suffix", "@SRR.1", "SRR123.1"}) {
+  for (const auto *header : {
+           "@other_SRR123.1",
+           "@SRR123abc",
+           "@SRR123.foo",
+           "@SRR123.1suffix",
+           "@SRR.1",
+           "SRR123.1",
+       }) {
     CHECK(spring::srr_accession_from_header(header).empty());
   }
 }

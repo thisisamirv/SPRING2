@@ -1,7 +1,9 @@
 #ifndef SPRING_TEST_FAILURE_INJECTION_H_
 #define SPRING_TEST_FAILURE_INJECTION_H_
 
-#include <cstdlib> // IWYU pragma: keep
+#ifdef SPRING_ENABLE_TEST_FAILURE_INJECTION
+#include <cstdlib>
+#endif
 #include <string_view>
 
 namespace spring::test_hooks {

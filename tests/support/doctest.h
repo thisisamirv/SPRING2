@@ -1327,7 +1327,7 @@ extern template struct DOCTEST_INTERFACE_DECL IsNaN<long double>;
 
 DOCTEST_INTERFACE auto toString(IsNaN<float> in) -> String;
 DOCTEST_INTERFACE auto toString(IsNaN<double> in) -> String;
-DOCTEST_INTERFACE auto toString(IsNaN<double long> in) -> String;
+DOCTEST_INTERFACE auto toString(const IsNaN<double long> &in) -> String;
 
 } // namespace doctest
 
@@ -1533,9 +1533,9 @@ struct DOCTEST_INTERFACE AssertData {
   public:
     StringContains(const String &str) : content(str), isContains(false) {}
 
-    // Passed by value so temporary matchers can be moved into content.
-    // cppcheck-suppress passedByValue
-    StringContains(Contains cntn)
+    StringContains(const Contains &cntn) : content(cntn), isContains(true) {}
+
+    StringContains(Contains &&cntn)
         : content(static_cast<Contains &&>(cntn)), isContains(true) {}
 
     auto check(const String &str) -> bool {
@@ -6725,7 +6725,7 @@ template struct DOCTEST_INTERFACE_DEF IsNaN<float>;
 template struct DOCTEST_INTERFACE_DEF IsNaN<double>;
 template struct DOCTEST_INTERFACE_DEF IsNaN<long double>;
 
-template <typename F> String toString(IsNaN<F> in) {
+template <typename F> String toString(const IsNaN<F> &in) {
   return String(in.flipped ? "! " : "") + "IsNaN( " +
          doctest::toString(in.value) + " )";
 }
@@ -6734,10 +6734,9 @@ String toString(IsNaN<float> in) { return toString<float>(in); }
 
 String toString(IsNaN<double> in) { return toString<double>(in); }
 
-// The by-value signature matches the public declaration; long double is 16
-// bytes on AArch64, which makes cppcheck suggest a reference there.
-// cppcheck-suppress passedByValue
-String toString(IsNaN<double long> in) { return toString<double long>(in); }
+String toString(const IsNaN<double long> &in) {
+  return toString<double long>(in);
+}
 
 } // namespace doctest
 

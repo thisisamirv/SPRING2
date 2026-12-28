@@ -578,20 +578,33 @@ def _is_clangcl_compile_db() -> bool:
         return False
     try:
         entries = json.loads(BUILD_COMPILE_COMMANDS.read_text(encoding="utf-8"))
-        if not entries:
-            return False
-        # Check both "command" (string) and "arguments" (list) forms.
-        first = entries[0]
-        if isinstance(first.get("arguments"), list) and first["arguments"]:
-            compiler = pathlib.Path(first["arguments"][0]).name.lower()
-            return "clang-cl" in compiler
-        command = first.get("command", "")
-        if command:
-            first_token = pathlib.Path(split_command(command)[0]).name.lower()
-            return "clang-cl" in first_token
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"Cannot read compile database {BUILD_COMPILE_COMMANDS}"
+        ) from exc
+    if not isinstance(entries, list):
+        raise TypeError(f"Compile database {BUILD_COMPILE_COMMANDS} is not a list")
+    if not entries:
         return False
-    return False
+    first = entries[0]
+    if not isinstance(first, dict):
+        raise TypeError(f"Invalid compile database entry in {BUILD_COMPILE_COMMANDS}")
+    arguments = first.get("arguments")
+    if arguments is not None and arguments != []:
+        if (
+            not isinstance(arguments, list)
+            or not arguments
+            or not isinstance(arguments[0], str)
+        ):
+            raise ValueError(f"Invalid compiler arguments in {BUILD_COMPILE_COMMANDS}")
+        return "clang-cl" in pathlib.Path(arguments[0]).name.lower()
+    command = first.get("command")
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError(f"Missing compiler command in {BUILD_COMPILE_COMMANDS}")
+    tokens = split_command(command)
+    if not tokens:
+        raise ValueError(f"Missing compiler command in {BUILD_COMPILE_COMMANDS}")
+    return "clang-cl" in pathlib.Path(tokens[0]).name.lower()
 
 
 def _host_cpu_arch() -> str:
@@ -650,6 +663,7 @@ def build_clang_tidy_common_args() -> list[str]:
         )
         if "windows-msvc" in target:
             # Windows SDK headers require a target architecture macro.
+            arch_defines: tuple[str, ...]
             if host_arch == "aarch64":
                 arch_defines = ("_WIN64", "_ARM64_", "WIN32")
             else:
