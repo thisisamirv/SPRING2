@@ -73,7 +73,10 @@ set(unit_test_sources
 )
 
 add_executable(unit-tests ${unit_test_sources})
-target_sources(unit-tests PRIVATE tests/support/test_main.cpp)
+target_sources(
+    unit-tests
+    PRIVATE tests/support/test_main.cpp tests/support/test_environment.cpp
+)
 spring_enable_precompiled_headers_if_requested(unit-tests)
 target_include_directories(unit-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(unit-tests)
@@ -127,7 +130,10 @@ set(integration_test_sources
     tests/integration/update_integration_tests.cpp
 )
 add_executable(integration-tests ${integration_test_sources})
-target_sources(integration-tests PRIVATE tests/support/test_main.cpp)
+target_sources(
+    integration-tests
+    PRIVATE tests/support/test_main.cpp tests/support/test_environment.cpp
+)
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
 target_include_directories(
@@ -184,6 +190,7 @@ target_sources(smoke-tests PRIVATE tests/support/test_main.cpp)
 add_dependencies(smoke-tests spring2)
 target_include_directories(smoke-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(smoke-tests)
+target_link_libraries(smoke-tests PRIVATE spring_platform)
 spring_link_project_libraries(smoke-tests PRIVATE)
 spring_link_windows_system_libraries(smoke-tests)
 

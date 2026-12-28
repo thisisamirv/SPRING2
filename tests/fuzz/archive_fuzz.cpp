@@ -2,6 +2,7 @@
 #include "archive_record_reconstruction.h"
 #include "archive_stream_reader.h"
 #include "params.h"
+#include "platform.h"
 #include "tar_utils.h"
 
 #include <algorithm>
@@ -20,11 +21,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -37,23 +33,15 @@ constexpr int kMaxLongBlockReads = 10000;
 constexpr uint64_t kMaxFuzzSequenceBytes = 65536;
 constexpr unsigned kTempPathAttempts = 16;
 
-auto process_id() -> uint64_t {
-#ifdef _WIN32
-  return static_cast<uint64_t>(::_getpid());
-#else
-  return static_cast<uint64_t>(::getpid());
-#endif
-}
-
 class TemporaryArchive {
 public:
   TemporaryArchive() {
     static std::atomic<uint64_t> next_id{0};
     for (unsigned attempt = 0; attempt < kTempPathAttempts; ++attempt) {
-      const auto candidate =
-          std::filesystem::temp_directory_path() /
-          ("spring-fuzz-archive-" + std::to_string(process_id()) + "-" +
-           std::to_string(next_id.fetch_add(1)));
+      const auto candidate = std::filesystem::temp_directory_path() /
+                             ("spring-fuzz-archive-" +
+                              std::to_string(spring::platform::process_id()) +
+                              "-" + std::to_string(next_id.fetch_add(1)));
       std::error_code error;
       if (std::filesystem::create_directory(candidate, error)) {
         directory_ = candidate;

@@ -7,12 +7,12 @@
 #include "params.h"
 #include "preprocess/preprocess_artifacts.h"
 #include "read_reordering.h"
+#include "test_environment.h"
 #include <array>
 #include <bit>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -22,7 +22,6 @@
 #include <list>
 #include <sstream>
 #include <stdexcept>
-#include <stdlib.h> // NOLINT(modernize-deprecated-headers)
 #include <string>
 #include <system_error>
 #include <vector>
@@ -54,44 +53,6 @@ auto make_temp_directory() -> std::filesystem::path {
   }
   return path;
 }
-
-class scoped_failure_point {
-public:
-  explicit scoped_failure_point(const std::string &value) {
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): tests run sequentially in-process.
-    if (const char *previous = std::getenv(kFailurePointName)) {
-      previous_ = previous;
-      had_previous_ = true;
-    }
-    set(kFailurePointName, value.c_str());
-  }
-
-  scoped_failure_point(const scoped_failure_point &) = delete;
-  auto operator=(const scoped_failure_point &)
-      -> scoped_failure_point & = delete;
-  scoped_failure_point(scoped_failure_point &&) = delete;
-  auto operator=(scoped_failure_point &&) -> scoped_failure_point & = delete;
-
-  ~scoped_failure_point() {
-    set(kFailurePointName, had_previous_ ? previous_.c_str() : nullptr);
-  }
-
-private:
-  static auto set(const char *name, const char *value) noexcept -> void {
-#ifdef _WIN32
-    static_cast<void>(_putenv_s(name, value == nullptr ? "" : value));
-#else
-    if (value == nullptr) {
-      static_cast<void>(unsetenv(name));
-    } else {
-      static_cast<void>(setenv(name, value, 1));
-    }
-#endif
-  }
-
-  std::string previous_;
-  bool had_previous_ = false;
-};
 
 auto read_file_bytes(const std::filesystem::path &path) -> std::vector<char> {
   std::ifstream input(path, std::ios::binary);
@@ -393,7 +354,11 @@ TEST_CASE("correct_order preserves disk shard orders when staged write fails") {
   const auto original_file_bytes = read_file_bytes(order_file);
 
   {
-    const scoped_failure_point failure("order-file-write");
+    const test_support::ScopedEnvVar failure({
+        .name = kFailurePointName,
+        .value = "order-file-write",
+        .windows_sync = test_support::WindowsEnvironmentSync::crt_only,
+    });
     CHECK_THROWS_AS(adjust_one_disk_shard_order(order_file),
                     std::runtime_error);
   }

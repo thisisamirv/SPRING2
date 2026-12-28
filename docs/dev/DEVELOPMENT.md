@@ -22,6 +22,10 @@ ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$
 
 The `dev` and `tests` presets use separate Ninja build directories. Tests use doctest and are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives.
 
+Shared C++ process, environment, console, and filesystem helpers live in [`src/common/platform.h`](../../src/common/platform.h) and [`src/common/environment.h`](../../src/common/environment.h); standalone targets using them should link `spring_platform`. The process runner waits without a timeout. On Windows, setting an environment variable through the platform helper does not update the C runtime's `getenv` state; POSIX environment access must be synchronized with mutations.
+
+For tests that temporarily change the C runtime environment, use [`tests/support/test_environment.h`](../../tests/support/test_environment.h); it restores the prior value and can also synchronize the Windows process environment.
+
 For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available.
 
 ## Code layout

@@ -1,8 +1,11 @@
 // Parsing and diagnostics unit tests.
 #include "../../src/common/json_writer.h"
 #include "../support/doctest.h"
+#include "environment.h"
 #include "parse_utils.h"
+#include "platform.h"
 #include "sra_accessions.h"
+#include "test_environment.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -20,6 +23,50 @@ using spring::parse_double_or_throw;
 using spring::parse_int_or_throw;
 
 namespace {
+
+TEST_CASE("Shared test environment overrides restore nested values") {
+  const std::string name = "SPRING2_SCOPED_ENV_TEST_" +
+                           std::to_string(spring::platform::process_id());
+  const auto original = spring::read_environment_variable(name);
+  {
+    const test_support::ScopedEnvVar outer(
+        {.name = name.c_str(), .value = "outer"});
+    CHECK(spring::read_environment_variable(name).value_or("") == "outer");
+    {
+      const test_support::ScopedEnvVar inner(
+          {.name = name.c_str(), .value = nullptr});
+      CHECK_FALSE(spring::read_environment_variable(name).has_value());
+    }
+    CHECK(spring::read_environment_variable(name).value_or("") == "outer");
+    {
+      const test_support::ScopedEnvVar empty(
+          {.name = name.c_str(), .value = ""});
+      const auto value = spring::read_environment_variable(name);
+      REQUIRE(value.has_value());
+      CHECK(value.value_or("not empty").empty());
+    }
+    CHECK(spring::read_environment_variable(name).value_or("") == "outer");
+    {
+      const test_support::ScopedEnvVar crt_only({
+          .name = name.c_str(),
+          .value = "",
+          .windows_sync = test_support::WindowsEnvironmentSync::crt_only,
+      });
+#ifdef _WIN32
+      CHECK_FALSE(spring::read_environment_variable(name).has_value());
+#else
+      const auto value = spring::read_environment_variable(name);
+      REQUIRE(value.has_value());
+      CHECK(value.value_or("not empty").empty());
+#endif
+    }
+    CHECK(spring::read_environment_variable(name).value_or("") == "outer");
+  }
+  CHECK(spring::read_environment_variable(name) == original);
+  const test_support::EnvVar invalid{.name = "invalid=name", .value = "value"};
+  CHECK_THROWS_AS(static_cast<void>(test_support::ScopedEnvVar(invalid)),
+                  std::invalid_argument);
+}
 
 TEST_CASE("doctest substring matchers accept lvalues and temporaries") {
   const doctest::Contains matcher("needle");

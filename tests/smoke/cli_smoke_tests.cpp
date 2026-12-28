@@ -1,7 +1,10 @@
 // Merged smoke CLI / determinism tests.
+#include "environment.h"
+#include "platform.h"
 #include "smoke_test_support.h"
 
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
@@ -25,6 +28,103 @@ using smoke_test_support::smoke_decompress_threads;
 using smoke_test_support::SmokeWorkspace;
 
 namespace {
+
+TEST_CASE("Platform environment helper restores values") {
+  const std::string name = "SPRING2_SMOKE_PLATFORM_HELPER_TEST_" +
+                           std::to_string(spring::platform::process_id());
+  const auto original = spring::read_environment_variable(name);
+  {
+    const smoke_test_support::ScopedEnvVar outer(name.c_str(), "outer");
+    const auto outer_value = spring::read_environment_variable(name);
+    REQUIRE(outer_value.has_value());
+    CHECK(outer_value.value_or("") == "outer");
+    {
+      const smoke_test_support::ScopedEnvVar inner(name.c_str(), nullptr);
+      CHECK_FALSE(spring::read_environment_variable(name).has_value());
+      CHECK(spring::platform::set_environment(name.c_str(), nullptr));
+    }
+    CHECK(spring::read_environment_variable(name) == outer_value);
+    CHECK(spring::platform::set_environment(name.c_str(), ""));
+    const auto empty_value = spring::read_environment_variable(name);
+    REQUIRE(empty_value.has_value());
+    CHECK(empty_value.value_or("not empty").empty());
+  }
+  CHECK(spring::read_environment_variable(name) == original);
+  CHECK_FALSE(spring::platform::set_environment("", "value"));
+  CHECK_FALSE(spring::platform::set_environment(nullptr, "value"));
+}
+
+TEST_CASE("Platform process helper reports launch errors") {
+  const auto empty = spring::platform::run_process({}, nullptr);
+  CHECK(empty.status != 0);
+  CHECK_FALSE(empty.launch_error.empty());
+
+  const SmokeWorkspace workspace("missing_process");
+  const std::filesystem::path capture = workspace.path("capture.log");
+  const auto missing = spring::platform::run_process(
+      {workspace.path("missing-executable")}, &capture);
+  CHECK(missing.status != 0);
+  CHECK_FALSE(missing.launch_error.empty());
+}
+
+TEST_CASE("Platform volume keys match across directories on one filesystem") {
+  const SmokeWorkspace workspace("platform_volume_key");
+  const std::filesystem::path nested = workspace.path("nested");
+  REQUIRE(std::filesystem::create_directory(nested));
+  const auto key =
+      spring::platform::filesystem_volume_key(nested.parent_path());
+  CHECK_FALSE(key.empty());
+  CHECK(spring::platform::filesystem_volume_key(nested) == key);
+}
+
+TEST_CASE("Platform private directory creation preserves existing paths") {
+  const SmokeWorkspace workspace("private_directory");
+  const std::filesystem::path directory = workspace.path("private");
+  const auto created = spring::platform::create_private_directory(directory);
+  REQUIRE(created.created);
+  CHECK_FALSE(created.permission_failed);
+  CHECK_FALSE(created.error);
+  CHECK(std::filesystem::is_directory(directory));
+  const auto initial_permissions =
+      std::filesystem::status(directory).permissions();
+  const auto marker = directory / "marker";
+  {
+    std::ofstream output(marker);
+    output << "keep";
+    REQUIRE(output.good());
+  }
+#ifndef _WIN32
+  CHECK((initial_permissions & (std::filesystem::perms::group_all |
+                                std::filesystem::perms::others_all)) ==
+        std::filesystem::perms::none);
+#endif
+  const auto existing = spring::platform::create_private_directory(directory);
+  CHECK_FALSE(existing.created);
+  CHECK_FALSE(existing.permission_failed);
+  CHECK_FALSE((existing.error && existing.error != std::errc::file_exists));
+  CHECK(std::filesystem::exists(marker));
+  CHECK(std::filesystem::status(directory).permissions() ==
+        initial_permissions);
+  const auto missing = spring::platform::create_private_directory(
+      directory / "missing-parent" / "child");
+  CHECK_FALSE(missing.created);
+  CHECK(static_cast<bool>(missing.error));
+}
+
+TEST_CASE("Platform process status normalization preserves failures") {
+  constexpr int kExitCode = 7;
+  CHECK(spring::platform::normalize_process_status(-1) == -1);
+#ifdef _WIN32
+  CHECK(spring::platform::normalize_process_status(kExitCode) == kExitCode);
+#else
+  constexpr int kExitStatusShift = 8;
+  constexpr int kSignalStatus = 9;
+  CHECK(spring::platform::normalize_process_status(
+            kExitCode << kExitStatusShift) == kExitCode);
+  CHECK(spring::platform::normalize_process_status(kSignalStatus) ==
+        kSignalStatus);
+#endif
+}
 
 TEST_CASE("Smoke multi-threaded single-end round-trip") {
   const SmokeWorkspace workspace("threaded_single_roundtrip");

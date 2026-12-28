@@ -1,0 +1,56 @@
+#ifndef SPRING_PLATFORM_H_
+#define SPRING_PLATFORM_H_
+
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace spring::platform {
+
+struct ProcessResult {
+  int status;
+  std::string launch_error;
+};
+
+struct PrivateDirectoryResult {
+  bool created = false;
+  // If permissions fail, cleanup_error describes a failed cleanup attempt.
+  bool permission_failed = false;
+  std::error_code error;
+  std::error_code cleanup_error;
+};
+
+// Environment changes affect the process. On Windows this does not update the
+// C runtime's getenv state. POSIX callers must synchronize environment access.
+[[nodiscard]] auto set_environment(const char *name, const char *value) -> bool;
+[[nodiscard]] auto process_id() -> uint64_t;
+
+// On Windows, succeeds without changing anything when no console is attached.
+[[nodiscard]] auto configure_utf8_console() -> bool;
+[[nodiscard]] auto set_binary_stream(std::FILE *stream) -> bool;
+[[nodiscard]] auto is_terminal(std::FILE *stream) -> bool;
+
+// Returns the filesystem identity used to group disk reservations.
+[[nodiscard]] auto filesystem_volume_key(const std::filesystem::path &parent)
+    -> std::string;
+
+// Creates a new directory with owner-only permissions where supported.
+// Never changes an existing path.
+[[nodiscard]] auto create_private_directory(const std::filesystem::path &path)
+    -> PrivateDirectoryResult;
+
+// Normalizes a wait/system status without changing non-exit statuses.
+[[nodiscard]] auto normalize_process_status(int status) -> int;
+
+// Runs directly, without a shell. If provided, capture_path receives combined
+// standard output and error. The status is the normalized child exit status.
+[[nodiscard]] auto run_process(const std::vector<std::string> &command_args,
+                               const std::filesystem::path *capture_path)
+    -> ProcessResult;
+
+} // namespace spring::platform
+
+#endif // SPRING_PLATFORM_H_

@@ -146,6 +146,10 @@ function(spring_link_project_libraries target_name link_scope)
     target_link_libraries(${target_name} ${link_scope} ${spring_libs})
 endfunction()
 
+add_library(spring_platform STATIC ${source_dir}/common/platform.cpp)
+set_target_properties(spring_platform PROPERTIES POSITION_INDEPENDENT_CODE ON)
+spring_apply_common_target_settings(spring_platform)
+
 function(spring_add_core_object_library target_name)
     add_library(${target_name} OBJECT ${core_source_files})
     spring_enable_precompiled_headers_if_requested(${target_name})
@@ -154,6 +158,7 @@ function(spring_add_core_object_library target_name)
         PRIVATE ${spring_app_include_dirs}
     )
     spring_apply_common_target_settings(${target_name})
+    target_link_libraries(${target_name} PUBLIC spring_platform)
     spring_link_project_libraries(${target_name} PRIVATE)
 endfunction()
 

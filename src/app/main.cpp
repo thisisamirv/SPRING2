@@ -14,7 +14,9 @@
 #include "json_writer.h"
 #include "params.h"
 #include "parse_utils.h"
+#include "platform.h"
 #include "progress.h"
+#include "sra_metadata.h"
 #include "version.h"
 #include <algorithm>
 #include <array>
@@ -40,38 +42,11 @@
 #include <thread>
 #include <vector>
 #ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-// Leaf Win32 headers are not self-contained; windows.h supplies their types.
-// The APIs used below are declared in the headers included after it.
-#include <windows.h> // IWYU pragma: keep
-// Windows SDK declares SetConsoleCP here. MinGW puts it in wincon.h (pulled
-// in by windows.h) and does not ship this header.
-#if __has_include(<consoleapi2.h>)
-#include <consoleapi2.h>
-#endif
 // include-cleaner attributes SIGBREAK to <signal.h>; <csignal> works at runtime
 // but is not recognized as its provider.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <signal.h>
-#include <winnls.h>
-// Some Windows headers define min/max as macros; clear them so
-// std::min/std::max work normally.
-#ifdef min
-#undef min
 #endif
-#ifdef max
-#undef max
-#endif
-#endif
-#ifndef _WIN32
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 namespace {
 
 constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
@@ -116,36 +91,22 @@ public:
       const fs::path candidate =
           parent / (".spring2-pipe-" + std::to_string(random()) + "-" +
                     std::to_string(random()));
-      ec.clear();
-#ifdef _WIN32
-      const bool created = fs::create_directory(candidate, ec);
-#else
-      const bool created = ::mkdir(candidate.c_str(), S_IRWXU) == 0;
-      if (!created) {
-        ec = std::error_code(errno, std::generic_category());
-      }
-#endif
-      if (created) {
-#ifdef _WIN32
-        fs::permissions(candidate, fs::perms::owner_all,
-                        fs::perm_options::replace, ec);
-        if (ec) {
-          std::error_code cleanup_error;
-          fs::remove(candidate, cleanup_error);
-          if (cleanup_error) {
-            std::cerr << "Warning: cannot remove pipeline workspace: "
-                      << cleanup_error.message() << '\n';
-          }
-          throw std::runtime_error("Cannot restrict pipeline workspace: " +
-                                   ec.message());
+      const auto result = spring::platform::create_private_directory(candidate);
+      if (result.permission_failed) {
+        if (result.cleanup_error) {
+          std::cerr << "Warning: cannot remove pipeline workspace: "
+                    << result.cleanup_error.message() << '\n';
         }
-#endif
+        throw std::runtime_error("Cannot restrict pipeline workspace: " +
+                                 result.error.message());
+      }
+      if (result.created) {
         path_ = candidate;
         return;
       }
-      if (ec && ec != std::errc::file_exists) {
+      if (result.error && result.error != std::errc::file_exists) {
         throw std::runtime_error("Cannot create pipeline workspace: " +
-                                 ec.message());
+                                 result.error.message());
       }
     }
     throw std::runtime_error("Cannot reserve a unique pipeline workspace.");
@@ -193,21 +154,9 @@ auto has_stream_argument(int argc, char **argv) -> bool {
 }
 
 void set_binary_stream(FILE *stream) {
-#ifdef _WIN32
-  if (_setmode(_fileno(stream), _O_BINARY) == -1) {
+  if (!spring::platform::set_binary_stream(stream)) {
     throw std::runtime_error("Cannot set pipeline stream to binary mode.");
   }
-#else
-  static_cast<void>(stream);
-#endif
-}
-
-auto stdout_is_terminal() -> bool {
-#ifdef _WIN32
-  return _isatty(_fileno(stdout)) != 0;
-#else
-  return isatty(fileno(stdout)) != 0;
-#endif
 }
 
 auto spool_stdin(const std::filesystem::path &directory, bool detect_gzip)
@@ -1225,7 +1174,7 @@ void validate_pipeline_options(const command_line_options &options) {
     throw std::runtime_error(
         "Standard output cannot be combined with other output paths.");
   }
-  if (stdout_count != 0 && stdout_is_terminal()) {
+  if (stdout_count != 0 && spring::platform::is_terminal(stdout)) {
     throw std::runtime_error(
         "Refusing to write pipeline output to a terminal; redirect it to a "
         "file or pipe.");
@@ -1541,8 +1490,9 @@ auto run_command_line(int argc, char **argv) -> int {
   std::cerr << std::unitbuf;
   // Prefer UTF-8 console I/O; the embedded UTF-8 activeCodePage manifest
   // also makes narrow main() argv UTF-8 on Windows 10 1903+.
-  SetConsoleCP(CP_UTF8);
-  SetConsoleOutputCP(CP_UTF8);
+  if (!spring::platform::configure_utf8_console()) {
+    std::cerr << "Warning: cannot configure UTF-8 console I/O.\n";
+  }
 #endif
 
   command_line_options options;

@@ -5,6 +5,7 @@
 #include "common/io_utils.h"
 #include "common/params.h"
 #include "common/stream_modes.h"
+#include "platform.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -23,25 +24,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <zlib.h>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-// windows.h supplies architecture definitions required by SDK leaf headers.
-#include <windows.h> // IWYU pragma: keep
-
-#include <processenv.h>
-// clang-tidy attributes these Microsoft CRT extensions to stdlib.h, not
-// cstdlib.
-// NOLINTNEXTLINE(modernize-deprecated-headers)
-#include <stdlib.h>
-#else
-#include <sys/wait.h>
-#endif
 
 namespace integration_test_support {
 
@@ -568,74 +554,11 @@ auto system_status(const std::string &cmd) -> int {
   const std::string wrapped = "\"" + cmd + "\"";
   // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
   const int status = std::system(wrapped.c_str());
-  return status;
 #else
   // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe)
   const int status = std::system(cmd.c_str());
-  if (status == -1) {
-    return -1;
-  }
-  if (WIFEXITED(status)) {
-    return WEXITSTATUS(status);
-  }
-  return status == 0 ? 0 : status;
 #endif
-}
-
-#ifdef _WIN32
-namespace {
-void set_env_var(const char *name, const char *value) {
-  if (value == nullptr) {
-    // NAME= removes the variable so getenv returns nullptr.
-    const std::string cleared = std::string(name) + "=";
-    _putenv(cleared.c_str());
-    SetEnvironmentVariableA(name, nullptr);
-    return;
-  }
-  _putenv_s(name, value);
-  SetEnvironmentVariableA(name, value);
-}
-} // namespace
-#endif
-
-ScopedEnvVar::ScopedEnvVar(const EnvVar &env)
-    : name(env.name), had_prior(false) {
-  const char *value = env.value;
-  // NOLINTNEXTLINE(concurrency-mt-unsafe)
-  const char *existing = std::getenv(name);
-  if (existing != nullptr) {
-    had_prior = true;
-    prior = existing;
-  }
-#ifdef _WIN32
-  set_env_var(name, value);
-#else
-  if (value == nullptr) {
-    unsetenv(name);
-  } else {
-    setenv(name, value, 1);
-  }
-#endif
-}
-
-ScopedEnvVar::~ScopedEnvVar() noexcept {
-  try {
-#ifdef _WIN32
-    if (had_prior) {
-      set_env_var(name, prior.c_str());
-    } else {
-      set_env_var(name, nullptr);
-    }
-#else
-    if (had_prior) {
-      setenv(name, prior.c_str(), 1);
-    } else {
-      unsetenv(name);
-    }
-#endif
-  } catch (...) {
-    had_prior = false;
-  }
+  return spring::platform::normalize_process_status(status);
 }
 
 void run_spring(const std::string &cmd) {

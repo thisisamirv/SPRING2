@@ -51,6 +51,7 @@ spring_add_parser_fuzzer(
     ${source_dir}/resource/disk_budget.cpp
     ${source_dir}/resource/disk_manager.cpp
 )
+target_link_libraries(fuzz-tar PRIVATE spring_platform)
 
 # Keep the decompression path instrumented without recompiling the compression
 # pipeline for each fuzzer.
@@ -97,6 +98,7 @@ target_compile_options(
         -fdata-sections
 )
 spring_link_project_libraries(spring_fuzz_decode PRIVATE)
+target_link_libraries(spring_fuzz_decode PUBLIC spring_platform)
 
 foreach(name IN ITEMS metadata blocks archive)
     spring_add_parser_fuzzer(fuzz-${name} tests/fuzz/${name}_fuzz.cpp)

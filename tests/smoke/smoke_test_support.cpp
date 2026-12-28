@@ -2,14 +2,14 @@
 
 #include "bounded_access.h"
 #include "core_utils.h"
+#include "environment.h"
+#include "platform.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cctype>
 #include <climits>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -26,40 +26,6 @@
 #include <utility>
 #include <vector>
 #include <zlib.h>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-// Leaf Win32 headers are not self-contained; windows.h supplies their types.
-// The APIs used below are declared in the headers included after it.
-#include <windows.h> // IWYU pragma: keep
-
-#include <errhandlingapi.h>
-#include <fileapi.h>
-#include <handleapi.h>
-#include <minwinbase.h>
-#include <minwindef.h>
-#include <processenv.h>
-#include <processthreadsapi.h>
-#include <stringapiset.h>
-#include <synchapi.h>
-#include <winbase.h>
-#include <winnls.h>
-#include <winnt.h>
-#else
-#include <cerrno>
-#include <cstdlib>
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-extern "C" {
-extern char **environ;
-}
-#endif
 
 namespace smoke_test_support {
 
@@ -84,29 +50,13 @@ constexpr const char *kSmokeOutputRoot = "";
 #endif
 
 auto lookup_env(const char *name) -> std::optional<std::string> {
+  auto value = spring::read_environment_variable(name);
 #ifdef _WIN32
-  // GetEnvironmentVariableA is thread-safe; getenv is not.
-  const DWORD size_with_nul = GetEnvironmentVariableA(name, nullptr, 0);
-  if (size_with_nul == 0) {
+  if (value.has_value() && value->empty()) {
     return std::nullopt;
   }
-  std::string value(static_cast<std::size_t>(size_with_nul - 1), '\0');
-  if (size_with_nul > 1) {
-    const DWORD written =
-        GetEnvironmentVariableA(name, value.data(), size_with_nul);
-    if (written == 0 || written >= size_with_nul) {
-      return std::nullopt;
-    }
-    value.resize(static_cast<std::size_t>(written));
-  }
-  return value;
-#else
-  const char *value = std::getenv(name);
-  if (value == nullptr) {
-    return std::nullopt;
-  }
-  return std::string(value);
 #endif
+  return value;
 }
 
 auto get_env(const char *name) -> std::string {
@@ -115,14 +65,6 @@ auto get_env(const char *name) -> std::string {
     return {};
   }
   return *value;
-}
-
-auto smoke_process_id() -> uint64_t {
-#ifdef _WIN32
-  return static_cast<uint64_t>(GetCurrentProcessId());
-#else
-  return static_cast<uint64_t>(getpid());
-#endif
 }
 
 auto default_output_root() -> fs::path {
@@ -249,237 +191,6 @@ auto build_command_string(const std::vector<std::string> &command_args,
   return command.str();
 }
 
-#ifdef _WIN32
-auto utf8_to_wide(const std::string &value) -> std::wstring {
-  if (value.empty()) {
-    return {};
-  }
-  const int needed =
-      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
-                          static_cast<int>(value.size()), nullptr, 0);
-  if (needed <= 0) {
-    return {};
-  }
-  std::wstring wide(static_cast<std::size_t>(needed), L'\0');
-  if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
-                          static_cast<int>(value.size()), wide.data(),
-                          needed) <= 0) {
-    return {};
-  }
-  return wide;
-}
-
-auto quote_windows_command_arg_wide(const std::wstring &value) -> std::wstring {
-  if (!value.empty() && value.find_first_of(L" \t\"") == std::wstring::npos) {
-    return value;
-  }
-
-  std::wstring quoted = L"\"";
-  std::size_t backslash_count = 0;
-  for (const wchar_t ch : value) {
-    if (ch == L'\\') {
-      ++backslash_count;
-      continue;
-    }
-
-    if (ch == L'"') {
-      quoted.append((backslash_count * 2) + 1, L'\\');
-      quoted.push_back(L'"');
-      backslash_count = 0;
-      continue;
-    }
-
-    quoted.append(backslash_count, L'\\');
-    backslash_count = 0;
-    quoted.push_back(ch);
-  }
-
-  quoted.append(backslash_count * 2, L'\\');
-  quoted.push_back(L'"');
-  return quoted;
-}
-
-struct WindowsProcessLaunch {
-  std::wstring application;
-  std::wstring command_line;
-};
-
-auto launch_windows_process(const WindowsProcessLaunch &launch,
-                            const fs::path *capture_path) -> int {
-  if (launch.application.empty()) {
-    return -1;
-  }
-
-  std::vector<wchar_t> mutable_command(launch.command_line.begin(),
-                                       launch.command_line.end());
-  mutable_command.push_back(L'\0');
-
-  SECURITY_ATTRIBUTES security_attributes{
-      .nLength = sizeof(SECURITY_ATTRIBUTES),
-      .lpSecurityDescriptor = nullptr,
-      .bInheritHandle = TRUE,
-  };
-
-  HANDLE capture_handle = INVALID_HANDLE_VALUE;
-  if (capture_path != nullptr) {
-    const std::wstring capture_wide = utf8_to_wide(capture_path->string());
-    if (capture_wide.empty()) {
-      return -1;
-    }
-    capture_handle = CreateFileW(
-        capture_wide.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &security_attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (capture_handle == INVALID_HANDLE_VALUE) {
-      return -1;
-    }
-  }
-
-  STARTUPINFOW startup_info{};
-  startup_info.cb = sizeof(startup_info);
-  if (capture_handle != INVALID_HANDLE_VALUE) {
-    startup_info.dwFlags |= STARTF_USESTDHANDLES;
-    startup_info.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    startup_info.hStdOutput = capture_handle;
-    startup_info.hStdError = capture_handle;
-  }
-
-  PROCESS_INFORMATION process_info{};
-  const BOOL created = CreateProcessW(
-      launch.application.c_str(), mutable_command.data(), nullptr, nullptr,
-      static_cast<BOOL>(capture_handle != INVALID_HANDLE_VALUE), 0, nullptr,
-      nullptr, &startup_info, &process_info);
-
-  if (created == 0) {
-    if (capture_handle != INVALID_HANDLE_VALUE) {
-      CloseHandle(capture_handle);
-    }
-    return static_cast<int>(GetLastError());
-  }
-
-  WaitForSingleObject(process_info.hProcess, INFINITE);
-
-  DWORD exit_code = 1;
-  GetExitCodeProcess(process_info.hProcess, &exit_code);
-  CloseHandle(process_info.hThread);
-  CloseHandle(process_info.hProcess);
-  if (capture_handle != INVALID_HANDLE_VALUE) {
-    CloseHandle(capture_handle);
-  }
-  return static_cast<int>(exit_code);
-}
-
-auto run_process_windows(const std::vector<std::string> &command_args,
-                         const fs::path *capture_path) -> int {
-  if (command_args.empty()) {
-    return -1;
-  }
-
-  // spring2 embeds a UTF-8 activeCodePage manifest; launch with wide APIs so
-  // non-ASCII build/asset/temp paths survive into the child argv.
-  const std::wstring exe_wide = utf8_to_wide(command_args.front());
-  if (exe_wide.empty()) {
-    return -1;
-  }
-
-  std::wstring command_line = quote_windows_command_arg_wide(exe_wide);
-  for (std::size_t index = 1; index < command_args.size(); ++index) {
-    const auto &arg = command_args.at(index);
-    const std::wstring arg_wide = utf8_to_wide(arg);
-    if (arg_wide.empty() && !arg.empty()) {
-      return -1;
-    }
-    command_line.push_back(L' ');
-    command_line += quote_windows_command_arg_wide(arg_wide);
-  }
-
-  return launch_windows_process(
-      {.application = exe_wide, .command_line = std::move(command_line)},
-      capture_path);
-}
-
-void set_env_var(const char *name, const char *value) {
-  // Win32 environment block, matching GetEnvironmentVariableA in lookup_env.
-  SetEnvironmentVariableA(name, value);
-}
-#else
-auto run_process_posix(const std::vector<std::string> &command_args,
-                       const fs::path *capture_path, std::string &launch_error)
-    -> int {
-  if (command_args.empty()) {
-    launch_error = "Cannot launch an empty command.";
-    return -1;
-  }
-
-  std::vector<char *> argv;
-  argv.reserve(command_args.size() + 1);
-  for (const std::string &arg : command_args) {
-    argv.push_back(const_cast<char *>(arg.c_str()));
-  }
-  argv.push_back(nullptr);
-
-  posix_spawn_file_actions_t file_actions{};
-  posix_spawn_file_actions_t *file_actions_ptr = nullptr;
-  if (capture_path != nullptr) {
-    int action_error = posix_spawn_file_actions_init(&file_actions);
-    if (action_error != 0) {
-      launch_error =
-          std::string("Unable to initialize process file actions: ") +
-          std::strerror(action_error);
-      return 126 << 8;
-    }
-    action_error = posix_spawn_file_actions_addopen(
-        &file_actions, STDOUT_FILENO, capture_path->c_str(),
-        O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (action_error == 0) {
-      action_error = posix_spawn_file_actions_adddup2(
-          &file_actions, STDOUT_FILENO, STDERR_FILENO);
-    }
-    if (action_error != 0) {
-      posix_spawn_file_actions_destroy(&file_actions);
-      launch_error = std::string("Unable to configure process output: ") +
-                     std::strerror(action_error);
-      return 126 << 8;
-    }
-    file_actions_ptr = &file_actions;
-  }
-
-  pid_t process_id = 0;
-  const int spawn_error =
-      posix_spawnp(&process_id, argv.front(), file_actions_ptr, nullptr,
-                   argv.data(), environ);
-  if (file_actions_ptr != nullptr) {
-    posix_spawn_file_actions_destroy(&file_actions);
-  }
-  if (spawn_error != 0) {
-    launch_error =
-        std::string("Unable to start process: ") + std::strerror(spawn_error);
-    return (spawn_error == ENOENT ? 127 : 126) << 8;
-  }
-
-  int status = 0;
-  while (waitpid(process_id, &status, 0) < 0) {
-    if (errno == EINTR) {
-      continue;
-    }
-    launch_error =
-        std::string("Unable to wait for process: ") + std::strerror(errno);
-    return -1;
-  }
-  return status;
-}
-#endif
-
-auto normalize_process_exit_status(int status) -> int {
-#ifdef _WIN32
-  return status;
-#else
-  if (WIFEXITED(status)) {
-    return WEXITSTATUS(status);
-  }
-  return status == 0 ? 0 : status;
-#endif
-}
-
 struct CommandRunResult {
   int status = 1;
   std::string command;
@@ -501,8 +212,9 @@ auto run_command_result(const fs::path &executable,
     const fs::path output_root = default_output_root();
     fs::create_directories(output_root);
     own_capture_path =
-        output_root / ("spring2_smoke_" + std::to_string(smoke_process_id()) +
-                       "_" + std::to_string(tmp_counter.fetch_add(1)) + ".log");
+        output_root /
+        ("spring2_smoke_" + std::to_string(spring::platform::process_id()) +
+         "_" + std::to_string(tmp_counter.fetch_add(1)) + ".log");
     capture_path = &own_capture_path;
   }
 
@@ -513,18 +225,15 @@ auto run_command_result(const fs::path &executable,
 
   CommandRunResult result;
   result.command = build_command_string(command_args, capture_path);
-  int status = 0;
-#ifdef _WIN32
-  status = run_process_windows(command_args, capture_path);
-#else
-  status = run_process_posix(command_args, capture_path, result.captured);
-#endif
+  const auto process =
+      spring::platform::run_process(command_args, capture_path);
+  result.captured = process.launch_error;
 
   if (using_own_capture) {
     {
       std::ifstream log_file(own_capture_path);
       if (log_file.is_open()) {
-        result.captured.assign(std::istreambuf_iterator<char>(log_file),
+        result.captured.append(std::istreambuf_iterator<char>(log_file),
                                std::istreambuf_iterator<char>());
       }
     }
@@ -532,7 +241,7 @@ auto run_command_result(const fs::path &executable,
     fs::remove(own_capture_path, ec);
   }
 
-  result.status = normalize_process_exit_status(status);
+  result.status = process.status;
   return result;
 }
 
@@ -686,8 +395,9 @@ SmokeWorkspace::SmokeWorkspace(const std::string &name) {
 
   const fs::path root = default_output_root();
   fs::create_directories(root);
-  dir = root / (sanitize_name(name) + "." + std::to_string(smoke_process_id()) +
-                "." + std::to_string(counter.fetch_add(1)));
+  dir = root / (sanitize_name(name) + "." +
+                std::to_string(spring::platform::process_id()) + "." +
+                std::to_string(counter.fetch_add(1)));
 
   std::error_code ec;
   fs::remove_all(dir, ec);
@@ -787,31 +497,18 @@ ScopedEnvVar::ScopedEnvVar(const char *name, const char *value)
     had_prior = true;
     prior = *existing;
   }
-#ifdef _WIN32
-  set_env_var(name, value);
-#else
-  if (value == nullptr) {
-    unsetenv(name);
-  } else {
-    setenv(name, value, 1);
-  }
-#endif
+  CHECK_MESSAGE(spring::platform::set_environment(name, value),
+                "Unable to set environment variable: " << name);
 }
 
 ScopedEnvVar::~ScopedEnvVar() {
-#ifdef _WIN32
   if (had_prior) {
-    set_env_var(name, prior.c_str());
+    CHECK_MESSAGE(spring::platform::set_environment(name, prior.c_str()),
+                  "Unable to restore environment variable: " << name);
   } else {
-    set_env_var(name, nullptr);
+    CHECK_MESSAGE(spring::platform::set_environment(name, nullptr),
+                  "Unable to restore environment variable: " << name);
   }
-#else
-  if (had_prior) {
-    setenv(name, prior.c_str(), 1);
-  } else {
-    unsetenv(name);
-  }
-#endif
 }
 
 auto smoke_compress_threads() -> unsigned {

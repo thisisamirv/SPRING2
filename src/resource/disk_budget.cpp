@@ -1,9 +1,9 @@
 // Reserves live filesystem capacity for concurrent Spring-owned writes.
 
 #include "resource/disk_budget.h"
+#include "platform.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -16,23 +16,6 @@
 #include <system_error>
 #include <unordered_map>
 #include <utility>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h> // IWYU pragma: keep
-
-#include <errhandlingapi.h>
-#include <fileapi.h>
-#include <minwindef.h>
-#include <winbase.h>
-#else
-#include <sys/stat.h>
-#endif
 
 namespace spring {
 
@@ -60,53 +43,6 @@ struct disk_write_registry {
 auto disk_write_registry_instance() -> disk_write_registry & {
   static disk_write_registry registry;
   return registry;
-}
-
-auto disk_space_reservation_key(const std::filesystem::path &parent)
-    -> std::string {
-#ifdef _WIN32
-  constexpr std::size_t kWindowsVolumePathCapacity = 32768;
-  std::array<wchar_t, kWindowsVolumePathCapacity> volume_path{};
-  if (GetVolumePathNameW(parent.c_str(), volume_path.data(),
-                         static_cast<DWORD>(volume_path.size())) == 0) {
-    const DWORD error = GetLastError();
-    throw std::system_error(
-        static_cast<int>(error), std::system_category(),
-        "Unable to identify the filesystem for disk reservation '" +
-            parent.string() + "'.");
-  }
-
-  std::array<wchar_t, kWindowsVolumePathCapacity> volume_name{};
-  if (GetVolumeNameForVolumeMountPointW(
-          volume_path.data(), volume_name.data(),
-          static_cast<DWORD>(volume_name.size())) != 0) {
-    return std::filesystem::path(volume_name.data()).string();
-  }
-
-  const DWORD volume_name_error = GetLastError();
-  if (GetDriveTypeW(volume_path.data()) == DRIVE_REMOTE) {
-    std::wstring network_root(volume_path.data());
-    std::ranges::transform(
-        network_root, network_root.begin(), [](const wchar_t character) {
-          if (character >= L'a' && character <= L'z') {
-            return static_cast<wchar_t>(character - (L'a' - L'A'));
-          }
-          return character;
-        });
-    return std::filesystem::path(network_root).string();
-  }
-
-  throw std::system_error(
-      static_cast<int>(volume_name_error), std::system_category(),
-      "Unable to identify the volume for disk reservation '" + parent.string() +
-          "'.");
-#else
-  struct stat filesystem_status{};
-  if (::stat(parent.c_str(), &filesystem_status) == 0) {
-    return std::to_string(static_cast<uint64_t>(filesystem_status.st_dev));
-  }
-  return parent.root_path().string();
-#endif
 }
 
 } // namespace
@@ -172,7 +108,7 @@ auto reserve_disk_write(const std::filesystem::path &path,
   constexpr auto kVolumeKeyCacheDuration = std::chrono::seconds(1);
   if (!path_state.initialized ||
       now - path_state.last_resolved >= kVolumeKeyCacheDuration) {
-    path_state.volume_key = disk_space_reservation_key(absolute_parent);
+    path_state.volume_key = platform::filesystem_volume_key(absolute_parent);
     path_state.last_resolved = now;
     path_state.initialized = true;
   }

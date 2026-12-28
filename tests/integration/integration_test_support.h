@@ -2,6 +2,7 @@
 #define SPRING2_TESTS_INTEGRATION_INTEGRATION_TEST_SUPPORT_H
 
 #include "../support/doctest.h"
+#include "../support/test_environment.h"
 #include <filesystem>
 #include <fstream>
 #include <iosfwd>
@@ -160,25 +161,8 @@ auto system_status(const std::string &cmd) -> int;
 
 // Temporarily set or clear an environment variable; restores prior value on
 // destruction (including when the variable was previously unset).
-struct EnvVar {
-  const char *name;
-  const char *value;
-};
-
-struct ScopedEnvVar {
-  explicit ScopedEnvVar(const EnvVar &env);
-  ~ScopedEnvVar() noexcept;
-
-  ScopedEnvVar(const ScopedEnvVar &) = delete;
-  auto operator=(const ScopedEnvVar &) -> ScopedEnvVar & = delete;
-  ScopedEnvVar(ScopedEnvVar &&) = delete;
-  auto operator=(ScopedEnvVar &&) -> ScopedEnvVar & = delete;
-
-private:
-  const char *name;
-  bool had_prior;
-  std::string prior;
-};
+using test_support::EnvVar;
+using test_support::ScopedEnvVar;
 
 // Run a spring2 subprocess, suppressing its stdout/stderr unless the command
 // fails.  On failure the captured output is printed via INFO() and the test

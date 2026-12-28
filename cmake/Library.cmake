@@ -42,6 +42,7 @@ set(SPRING2_API_VERSION
 add_library(spring2_lib SHARED ${source_dir}/capi/spring2_capi.cpp)
 add_library(spring2::spring2 ALIAS spring2_lib)
 target_sources(spring2_lib PRIVATE $<TARGET_OBJECTS:spring_core>)
+target_link_libraries(spring2_lib PRIVATE spring_platform)
 
 # Hide everything that is not part of the C API. The linker scripts below are
 # what actually enforce this for the vendored C code and the C++ core.

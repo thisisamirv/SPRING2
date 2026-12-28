@@ -6,8 +6,8 @@ to annotation lines; a range lists both endpoints. Platform-conditional entries
 are included even when inactive on the current host. Build outputs, ignored
 files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 77 clang-tidy sites, no inline
-Cppcheck suppressions, 16 IWYU annotations, and no Python suppressions. The
+Counts are sites, not individual check names: 76 clang-tidy sites, no inline
+Cppcheck suppressions, 12 IWYU annotations, and no Python suppressions. The
 compiler-warning and configuration sections are listed separately. An entry
 here does not imply that it is necessary or active in every configuration.
 
@@ -20,12 +20,12 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 
 - [deprecated/tests/assay_integration_tests.cpp](../../deprecated/tests/assay_integration_tests.cpp): 1653 NEXTLINE `readability-function-cognitive-complexity`
 - [deprecated/tests/assay_unit_tests.cpp](../../deprecated/tests/assay_unit_tests.cpp): 57–2352 RANGE `cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers`; 294 NEXTLINE `readability-function-cognitive-complexity`
-- [src/app/main.cpp](../../src/app/main.cpp): 58 NEXTLINE `modernize-deprecated-headers`
+- [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 136–221 RANGE `portability-simd-intrinsics`
 - [src/capi/spring2_capi.cpp](../../src/capi/spring2_capi.cpp): 177, 281 NEXTLINE `cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays`; 331 NEXTLINE `bugprone-easily-swappable-parameters`
 - [src/common/bounded_access.h](../../src/common/bounded_access.h): 22 NEXTLINE `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
 - [src/common/core_utils.h](../../src/common/core_utils.h): 11, 16, 22, 28 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void`
-- [src/common/environment.h](../../src/common/environment.h): 85 NEXTLINE `concurrency-mt-unsafe`
+- [src/common/platform.cpp](../../src/common/platform.cpp): 36 NEXTLINE `modernize-deprecated-headers`; 520 NEXTLINE `concurrency-mt-unsafe`
 - [src/common/params.h](../../src/common/params.h): 75–203 RANGE `cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays`
 - [src/common/progress.h](../../src/common/progress.h): 65, 70 INLINE `cppcoreguidelines-macro-usage`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 71 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr`
@@ -34,14 +34,14 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 - [src/encode/encoder_impl.h](../../src/encode/encoder_impl.h): 141 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast`; 435–1191, 1494–1928 RANGE `readability-function-cognitive-complexity`
 - [src/reorder/read_reordering_impl.h](../../src/reorder/read_reordering_impl.h): 206–390, 644–907, 911–1603, 1789–2371 RANGE `readability-function-cognitive-complexity`; 2041 INLINE `cppcoreguidelines-owning-memory`
 - [src/resource/memory_budget.cpp](../../src/resource/memory_budget.cpp): 92–152 RANGE `cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic`; 169 NEXTLINE `misc-include-cleaner`
-- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 51 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 385 NEXTLINE `misc-const-correctness`; 601, 613, 1354 NEXTLINE and 1363–1384 RANGE `misc-include-cleaner`; 1372–1382 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
+- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 602, 614, 1355 NEXTLINE and 1364–1385 RANGE `misc-include-cleaner`; 1373–1383 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
 - [tests/capi/capi_tests.c](../../tests/capi/capi_tests.c): 37, 50, 146, 431, 542, 560 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`
 - [tests/capi/consumer/main.c](../../tests/capi/consumer/main.c): 14, 27 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`
 - [tests/integration/alignment_integration_tests.cpp](../../tests/integration/alignment_integration_tests.cpp): 375, 646 NEXTLINE `readability-function-cognitive-complexity`
-- [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 40 NEXTLINE `modernize-deprecated-headers`; 569, 573 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`; 604 NEXTLINE `concurrency-mt-unsafe`
+- [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 555, 558 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): 59 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tests/support/doctest.h](../../tests/support/doctest.h): 129 INLINE `bugprone-macro-parentheses`; 21–9234 RANGE `google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename`
-- [tests/unit/encode_unit_tests.cpp](../../tests/unit/encode_unit_tests.cpp): 25 INLINE `modernize-deprecated-headers`; 61 NEXTLINE `concurrency-mt-unsafe`
+- [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 12 NEXTLINE `modernize-deprecated-headers`; 57 NEXTLINE `concurrency-mt-unsafe`
 - [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 105, 172 INLINE all checks
 - [tools/dev/lint/system-stubs/TargetConditionals.h](../../tools/dev/lint/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
 - [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 98, 117, 134, 157 NEXTLINE `misc-include-cleaner`; 108, 148 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 244–340, 3255–3887 RANGE `portability-simd-intrinsics`
@@ -55,14 +55,10 @@ No inline suppressions. The remaining driver-level suppression is listed below.
 
 ## IWYU include annotations
 
-- [src/app/main.cpp](../../src/app/main.cpp): 50 KEEP `windows.h`
-- [src/common/environment.h](../../src/common/environment.h): 19 KEEP `windows.h`
+- [src/common/platform.cpp](../../src/common/platform.cpp): 25 KEEP `windows.h`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 16 KEEP `windows.h`
 - [src/pch.h](../../src/pch.h): 9–42 EXPORT RANGE
-- [src/resource/disk_budget.cpp](../../src/resource/disk_budget.cpp): 27 KEEP `windows.h`
-- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 30 KEEP `windows.h`; 41 KEEP `mach/mach.h`
-- [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 35 KEEP `windows.h`
-- [tests/smoke/smoke_test_support.cpp](../../tests/smoke/smoke_test_support.cpp): 36 KEEP `windows.h`
+- [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 29 KEEP `windows.h`; 40 KEEP `mach/mach.h`
 - [tests/support/doctest.h](../../tests/support/doctest.h): 4794 EXPORT `AfxWin.h`; 4796 EXPORT `windows.h`
 - [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
 - [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`

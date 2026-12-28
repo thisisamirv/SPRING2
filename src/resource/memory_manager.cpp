@@ -1,7 +1,6 @@
 // Implements platform, cgroup, and scheduler memory availability detection.
 
 #include "resource/memory_manager.h"
-#include "environment.h"
 #include <algorithm>
 #include <array>
 
@@ -40,6 +39,8 @@
 #elif defined(__APPLE__)
 #include <mach/mach.h> // IWYU pragma: keep
 #elif defined(__linux__)
+#include "environment.h"
+#include "platform.h"
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -1286,7 +1287,7 @@ auto process_tree_resident_memory_bytes() -> std::optional<uint64_t> {
   if (page_size <= 0) {
     return std::nullopt;
   }
-  const auto own_pid = static_cast<uint64_t>(getpid());
+  const auto own_pid = spring::platform::process_id();
   std::vector<uint64_t> pending{own_pid};
   std::unordered_set<uint64_t> visited;
   uint64_t total_rss = 0;
