@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Compact genome orbit - ice palette</title>
+  <desc id="desc">A ring of sequencing data surrounds a compact DNA helix.</desc>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#e4f4f9"/>
+  <g transform="translate(256 256) scale(1.28) translate(-256 -256)">
+    <circle cx="256" cy="256" r="157" fill="none" stroke="#c2dfe9" stroke-width="18"/>
+    <g fill="none" stroke-linecap="round" stroke-width="18">
+      <path d="M256 99a157 157 0 0 1 124 61" stroke="#147e85"/>
+      <path d="M402 199a157 157 0 0 1 5 103" stroke="#3270a8"/>
+      <path d="M385 345a157 157 0 0 1-112 67" stroke="#b86b36"/>
+      <path d="M225 410a157 157 0 0 1-106-78" stroke="#bf526b"/>
+      <path d="M101 283a157 157 0 0 1 25-113" stroke="#6d57a4"/>
+      <path d="M158 134a157 157 0 0 1 51-28" stroke="#147e85"/>
+    </g>
+    <circle cx="256" cy="256" r="105" fill="#cde9f0"/>
+    <g fill="none" stroke="#729eaa" stroke-linecap="round" stroke-width="6">
+      <path d="M225 188h62M227 226h58M227 286h58M225 324h62"/>
+    </g>
+    <g fill="none" stroke-linecap="round" stroke-width="11">
+      <path d="M225 186c0 34 62 35 62 70s-62 36-62 70" stroke="#147e85"/>
+      <path d="M287 186c0 34-62 35-62 70s62 36 62 70" stroke="#355b9e"/>
+    </g>
+  </g>
+</svg>
