@@ -41,7 +41,7 @@
 
 namespace essentials {
 
-constexpr uint64_t word_bits = sizeof(uint64_t) * 8;
+constexpr uint64_t word_bits = std::numeric_limits<uint64_t>::digits;
 
 static auto words_for(uint64_t bits) -> uint64_t {
   return (bits + word_bits - 1) / word_bits;
@@ -54,6 +54,16 @@ static auto words_for(uint64_t bits) -> uint64_t {
 namespace bits {
 
 namespace detail {
+
+#if defined(SPRING_BITS_RUNTIME_AVX2) || defined(SPRING_BITS_SSE2) ||          \
+    defined(SPRING_BITS_NEON)
+constexpr uint64_t kSimd128BatchValues = 8;
+constexpr uint64_t kSimdMinimumInputValues = 16;
+#endif
+#ifdef SPRING_BITS_RUNTIME_AVX2
+constexpr uint64_t kSimd256BatchValues = 16;
+#endif
+constexpr uint64_t kSimdMaximumFieldBits = 16;
 
 inline void write_packed_group(std::vector<uint64_t> &data, uint64_t value,
                                uint64_t &position, uint64_t width) {
@@ -75,12 +85,13 @@ inline auto pack_sse2(const uint64_t *values, uint64_t size,
   const auto shift3 = _mm_cvtsi32_si128(static_cast<int>(3 * width));
   uint64_t index = 0;
   uint64_t position = 0;
-  for (; size - index >= 8; index += 8) {
+  for (; size - index >= kSimd128BatchValues; index += kSimd128BatchValues) {
     __m128i chunk0;
     __m128i chunk1;
     __m128i chunk2;
     __m128i chunk3;
-    const auto chunk = input.subspan(static_cast<size_t>(index), 8);
+    const auto chunk =
+        input.subspan(static_cast<size_t>(index), kSimd128BatchValues);
     std::memcpy(&chunk0, chunk.data(), sizeof(chunk0));
     std::memcpy(&chunk1, chunk.subspan(2).data(), sizeof(chunk1));
     std::memcpy(&chunk2, chunk.subspan(4).data(), sizeof(chunk2));
@@ -111,8 +122,9 @@ inline auto pack_neon(const uint64_t *values, uint64_t size,
   const auto shift3 = vdupq_n_s64(static_cast<int64_t>(3 * width));
   uint64_t index = 0;
   uint64_t position = 0;
-  for (; size - index >= 8; index += 8) {
-    const auto chunk = input.subspan(static_cast<size_t>(index), 8);
+  for (; size - index >= kSimd128BatchValues; index += kSimd128BatchValues) {
+    const auto chunk =
+        input.subspan(static_cast<size_t>(index), kSimd128BatchValues);
     const auto chunk0 = vld1q_u64(chunk.data());
     const auto chunk1 = vld1q_u64(chunk.subspan(2).data());
     const auto chunk2 = vld1q_u64(chunk.subspan(4).data());
@@ -144,15 +156,17 @@ pack_avx2(const uint64_t *values, uint64_t size, std::vector<uint64_t> &data,
   const auto shift3 = _mm_cvtsi64_si128(static_cast<int64_t>(3 * width));
   uint64_t index = 0;
   uint64_t position = 0;
-  for (; size - index >= 16; index += 16) {
+  for (; size - index >= kSimd256BatchValues; index += kSimd256BatchValues) {
     __m256i chunk0;
     __m256i chunk1;
     __m256i chunk2;
     __m256i chunk3;
-    const auto chunk = input.subspan(static_cast<size_t>(index), 16);
+    const auto chunk =
+        input.subspan(static_cast<size_t>(index), kSimd256BatchValues);
     std::memcpy(&chunk0, chunk.data(), sizeof(chunk0));
     std::memcpy(&chunk1, chunk.subspan(4).data(), sizeof(chunk1));
-    std::memcpy(&chunk2, chunk.subspan(8).data(), sizeof(chunk2));
+    std::memcpy(&chunk2, chunk.subspan(kSimd128BatchValues).data(),
+                sizeof(chunk2));
     std::memcpy(&chunk3, chunk.subspan(12).data(), sizeof(chunk3));
     // Transpose 16 values into four independent groups of four.
     const auto ab0 = _mm256_unpacklo_epi64(chunk0, chunk1);
@@ -231,7 +245,7 @@ private:
       if (m_width == 0) {
         throw std::runtime_error("width must be > 0");
       }
-      if (m_width <= 16) {
+      if (m_width <= detail::kSimdMaximumFieldBits) {
         uint64_t index = 0;
 #if defined(SPRING_BITS_RUNTIME_AVX2) || defined(SPRING_BITS_SSE2) ||          \
     defined(SPRING_BITS_NEON)
@@ -240,19 +254,20 @@ private:
                           std::remove_cv_t<std::iter_value_t<Iterator>>,
                           uint64_t>) {
 #ifdef SPRING_BITS_RUNTIME_AVX2
-          if (m_size >= 16 && __builtin_cpu_supports("avx2")) {
+          if (m_size >= detail::kSimdMinimumInputValues &&
+              __builtin_cpu_supports("avx2")) {
             index = detail::pack_avx2(std::to_address(begin), m_size, m_data,
                                       m_width);
           }
 #endif
 #ifdef SPRING_BITS_SSE2
-          if (index == 0 && m_size >= 16) {
+          if (index == 0 && m_size >= detail::kSimdMinimumInputValues) {
             index = detail::pack_sse2(std::to_address(begin), m_size, m_data,
                                       m_width);
           }
 #endif
 #ifdef SPRING_BITS_NEON
-          if (m_size >= 16) {
+          if (m_size >= detail::kSimdMinimumInputValues) {
             index = detail::pack_neon(std::to_address(begin), m_size, m_data,
                                       m_width);
           }

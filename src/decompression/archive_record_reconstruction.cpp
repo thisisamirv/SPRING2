@@ -37,10 +37,12 @@ namespace spring {
 // uint16 deltas (matching encoder writecontig). Bounds-check absolute positions
 // so a corrupt archive cannot write past the end of the read.
 namespace {
+constexpr std::size_t kReadIdInitialCapacity = 32;
+
 void apply_noise_codes_to_read(
     std::string &read, const std::string &noise_codes,
     memory_cursor &noisepos_cursor,
-    const std::array<std::array<char, 256>, 256> &decoded_noise_table,
+    const decoded_noise_lookup &decoded_noise_table,
     const char *position_label) {
   uint32_t previous_noise_position = 0;
   for (const char noise_code : noise_codes) {
@@ -221,7 +223,7 @@ struct short_step_state {
   const decompression_archive_artifact *artifact = nullptr;
   const compression_params *cp = nullptr;
   const reference_sequence_store *seq = nullptr;
-  const std::array<std::array<char, 256>, 256> *decoded_noise_table = nullptr;
+  const decoded_noise_lookup *decoded_noise_table = nullptr;
   const std::string *file_flag = nullptr;
   const std::string *file_noise = nullptr;
   const std::string *file_noisepos = nullptr;
@@ -493,7 +495,7 @@ auto decode_short_records(const short_step_state &state,
       } else {
         const auto position_delta_16 =
             pos_cursor.read<uint16_t>("position delta");
-        if (position_delta_16 == 65535) {
+        if (position_delta_16 == ABSOLUTE_POSITION_SENTINEL) {
           read_1_position = pos_cursor.read<uint64_t>("absolute position");
         } else {
           read_1_position = previous_position + position_delta_16;
@@ -717,7 +719,7 @@ auto reconstruct_short_block(const short_step_state &state,
       for (auto i = static_cast<uint32_t>(buffer_offset);
            i < buffer_offset + thread_read_count; ++i) {
         std::string read_id;
-        read_id.reserve(32);
+        read_id.reserve(kReadIdInitialCapacity);
         read_id.push_back('@');
         read_id.append(std::to_string(num_reads_done + i + 1));
         read_id.push_back('/');
@@ -1165,7 +1167,7 @@ auto reconstruct_long_block(const long_step_state &state,
       for (auto i = static_cast<uint32_t>(buffer_offset);
            i < buffer_offset + thread_read_count; ++i) {
         std::string read_id;
-        read_id.reserve(32);
+        read_id.reserve(kReadIdInitialCapacity);
         read_id.push_back('@');
         read_id.append(std::to_string(num_reads_done + i + 1));
         read_id.push_back('/');
@@ -1372,7 +1374,7 @@ void decompress_short(const decompression_archive_artifact &artifact,
   if (paired_end) {
     read_lengths_buffer_2.resize(static_cast<size_t>(num_reads_per_step));
   }
-  std::array<std::array<char, 256>, 256> decoded_noise_table{};
+  decoded_noise_lookup decoded_noise_table{};
   set_dec_noise_array(decoded_noise_table);
 
   const reference_sequence_store seq(artifact, file_seq,

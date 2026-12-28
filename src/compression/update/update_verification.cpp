@@ -31,7 +31,12 @@ namespace fs = std::filesystem;
 constexpr std::size_t kRunMemoryLimit = std::size_t{8} * 1024U * 1024U;
 constexpr std::size_t kMergeFanIn = 16;
 constexpr std::uint64_t kInterruptCheckMask = 4095;
+constexpr std::size_t kReaderInterruptCheckMask = 255;
 constexpr std::size_t kIoBufferSize = 1U << 20U;
+constexpr std::size_t kUint64Bytes = sizeof(std::uint64_t);
+constexpr unsigned kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
+constexpr unsigned kUint64Bits = std::numeric_limits<std::uint64_t>::digits;
+constexpr unsigned kByteMask = std::numeric_limits<std::uint8_t>::max();
 
 struct text_line {
   std::string text;
@@ -65,8 +70,8 @@ void append_byte(std::string &out, const std::uint8_t value) {
 }
 
 void append_u64(std::string &out, const std::uint64_t value) {
-  for (unsigned shift = 0; shift < 64; shift += 8) {
-    append_byte(out, static_cast<std::uint8_t>((value >> shift) & 0xFFU));
+  for (unsigned shift = 0; shift < kUint64Bits; shift += kBitsPerByte) {
+    append_byte(out, static_cast<std::uint8_t>((value >> shift) & kByteMask));
   }
 }
 
@@ -78,7 +83,7 @@ void append_line_ending(std::string &format, const text_line &line) {
 class record_reader {
 public:
   record_reader(const std::string &path, const bool fasta,
-                const std::array<char, 256> *quality_mapping)
+                const quality_byte_mapping *quality_mapping)
       : path_(path), fasta_(fasta), input_(path, std::ios::binary),
         quality_mapping_(quality_mapping) {
     if (!input_) {
@@ -215,7 +220,7 @@ private:
   std::string path_;
   bool fasta_;
   std::ifstream input_;
-  const std::array<char, 256> *quality_mapping_;
+  const quality_byte_mapping *quality_mapping_;
   std::optional<text_line> pending_;
   bool trailing_blank_ = false;
   std::string trailing_blank_format_;
@@ -281,7 +286,7 @@ auto read_tuple(const std::vector<std::unique_ptr<record_reader>> &readers,
   records.resize(readers.size());
   std::size_t read_count = 0;
   for (std::size_t index = 0; index < readers.size(); ++index) {
-    if ((index & 0xFFU) == 0) {
+    if ((index & kReaderInterruptCheckMask) == 0) {
       throw_if_interrupted();
     }
     if (readers.at(index)->next(records.at(index))) {
@@ -324,7 +329,8 @@ public:
     static std::atomic<std::uint64_t> next_id{0};
     const auto clock = static_cast<std::uint64_t>(
         std::chrono::steady_clock::now().time_since_epoch().count());
-    for (unsigned attempt = 0; attempt < 1024; ++attempt) {
+    constexpr unsigned kMaxWorkspaceAttempts = 1024;
+    for (unsigned attempt = 0; attempt < kMaxWorkspaceAttempts; ++attempt) {
       const auto id = next_id.fetch_add(1, std::memory_order_relaxed);
       path_ = parent / ("upgrade-verification-" + std::to_string(clock) + "-" +
                         std::to_string(id));
@@ -388,9 +394,10 @@ private:
 
 void write_u64(std::ostream &output, const std::uint64_t value,
                const fs::path &path) {
-  std::array<char, 8> bytes{};
+  std::array<char, kUint64Bytes> bytes{};
   for (unsigned index = 0; index < bytes.size(); ++index) {
-    bytes.at(index) = static_cast<char>((value >> (index * 8U)) & 0xFFU);
+    bytes.at(index) =
+        static_cast<char>((value >> (index * kBitsPerByte)) & kByteMask);
   }
   output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   if (!output) {
@@ -401,7 +408,7 @@ void write_u64(std::ostream &output, const std::uint64_t value,
 
 auto read_u64(std::istream &input, const fs::path &path, bool &eof)
     -> std::uint64_t {
-  std::array<char, 8> bytes{};
+  std::array<char, kUint64Bytes> bytes{};
   input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   const std::streamsize count = input.gcount();
   if (input.bad()) {
@@ -421,7 +428,7 @@ auto read_u64(std::istream &input, const fs::path &path, bool &eof)
   for (unsigned index = 0; index < bytes.size(); ++index) {
     value |=
         static_cast<std::uint64_t>(static_cast<unsigned char>(bytes.at(index)))
-        << (index * 8U);
+        << (index * kBitsPerByte);
   }
   return value;
 }
@@ -474,11 +481,11 @@ public:
       value.clear();
       return false;
     }
-    if (remaining_bytes_ < 8 || length > remaining_bytes_ - 8 ||
-        length > value.max_size()) {
+    if (remaining_bytes_ < kUint64Bytes ||
+        length > remaining_bytes_ - kUint64Bytes || length > value.max_size()) {
       throw std::runtime_error("Oversized record in upgrade verification run.");
     }
-    remaining_bytes_ -= 8 + length;
+    remaining_bytes_ -= kUint64Bytes + length;
     value.resize(static_cast<std::size_t>(length));
     std::size_t offset = 0;
     while (offset < value.size()) {

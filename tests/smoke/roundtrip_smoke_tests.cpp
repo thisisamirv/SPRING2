@@ -606,12 +606,14 @@ TEST_CASE("Smoke FASTA layouts exceed the 16-bit segment limit") {
   const SmokeWorkspace workspace("large_fasta_layout");
   const auto input = workspace.path("input.fasta");
   std::string text = ">short\nAC\nGT\n>limit\n";
-  for (std::size_t i = 0; i < 65535; ++i) {
+  constexpr std::size_t kMaxSegmentCount = UINT16_MAX;
+  constexpr std::size_t kEmptyLineIndex = 42;
+  for (std::size_t i = 0; i < kMaxSegmentCount; ++i) {
     text += "ACGT\n";
   }
   text += ">over-limit\r\n";
-  for (std::size_t i = 0; i < 65536; ++i) {
-    text += i == 42 ? "\r\n" : "TGCA\n";
+  for (std::size_t i = 0; i <= kMaxSegmentCount; ++i) {
+    text += i == kEmptyLineIndex ? "\r\n" : "TGCA\n";
   }
   write_text({.path = input, .text = text});
 
@@ -671,6 +673,7 @@ TEST_CASE(
   // not mistake the block count for the encoder thread count.
   constexpr std::size_t kGenomeLength = 20000;
   constexpr int kReads = 270000;
+  constexpr unsigned kGenomeStartRandomShift = 8U;
   BaseGenerator generator(19);
   const std::string genome = generator.bases(kGenomeLength);
   const SmokeWorkspace workspace("strip_order_many_blocks");
@@ -681,7 +684,8 @@ TEST_CASE(
     std::ofstream out(input, std::ios::binary);
     for (int record = 0; record < kReads; ++record) {
       const std::size_t start =
-          (generator.next() >> 8U) % (genome.size() - kTinyFastqReadLength);
+          (generator.next() >> kGenomeStartRandomShift) %
+          (genome.size() - kTinyFastqReadLength);
       out << "@r" << record << "\n"
           << genome.substr(start, kTinyFastqReadLength) << "\n+\n"
           << std::string(kTinyFastqReadLength, 'I') << "\n";

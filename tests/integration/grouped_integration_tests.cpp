@@ -94,7 +94,8 @@ TEST_CASE(
   const fs::path cp_path = fs::path(nested_read_dir) / "cp.bin";
   REQUIRE(fs::exists(cp_path));
   const auto cp_size = fs::file_size(cp_path);
-  REQUIRE(cp_size > 16);
+  constexpr std::uintmax_t kMinimumMetadataBytesForTruncation = 16;
+  REQUIRE(cp_size > kMinimumMetadataBytesForTruncation);
   fs::resize_file(cp_path, cp_size / 2);
 
   fs::remove(fs::path(nested_read_dir) / "_repack_tmp.tar");

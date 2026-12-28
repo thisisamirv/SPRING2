@@ -44,11 +44,12 @@ TEST_CASE("memory_cursor rejects truncated reads without size_t wrap") {
 }
 
 TEST_CASE("memory_cursor ensure_available survives near-end large counts") {
-  const std::vector<char> bytes(8, 'x');
+  constexpr std::size_t kBufferBytes = 8;
+  const std::vector<char> bytes(kBufferBytes, 'x');
   memory_cursor cursor(bytes);
   // Exhaust with exact remaining, then any positive count must fail without
   // wrapping offset_ + count.
-  std::array<char, 8> sink{};
+  std::array<char, kBufferBytes> sink{};
   cursor.read_bytes(sink.data(), sink.size(), "all");
   CHECK(cursor.exhausted());
   CHECK_THROWS_AS(cursor.read_bytes(sink.data(), 1, "one past"),
@@ -64,11 +65,12 @@ TEST_CASE("resolve_num_reads_per_block validates metadata") {
   constexpr int kShortReadsPerBlock = 1000;
   constexpr int kLongReadsPerBlock = 2000;
   constexpr int kPairedReadsPerBlock = 500;
+  constexpr int kEvenReadCount = 10;
   compression_params cp;
   cp.encoding.num_reads_per_block = kShortReadsPerBlock;
   cp.encoding.num_reads_per_block_long = kLongReadsPerBlock;
   cp.encoding.paired_end = false;
-  cp.read_info.num_reads = 10;
+  cp.read_info.num_reads = kEvenReadCount;
 
   CHECK(resolve_num_reads_per_block(cp, /*long_mode=*/false) ==
         kShortReadsPerBlock);
@@ -85,11 +87,11 @@ TEST_CASE("resolve_num_reads_per_block validates metadata") {
 
   cp.encoding.num_reads_per_block = kPairedReadsPerBlock;
   cp.encoding.paired_end = true;
-  cp.read_info.num_reads = 11; // odd
+  cp.read_info.num_reads = kEvenReadCount + 1;
   CHECK_THROWS_AS((void)resolve_num_reads_per_block(cp, false),
                   std::runtime_error);
 
-  cp.read_info.num_reads = 10;
+  cp.read_info.num_reads = kEvenReadCount;
   CHECK(resolve_num_reads_per_block(cp, false) == kPairedReadsPerBlock);
 
   // Compression only writes small block sizes; a huge value is corrupt
@@ -130,19 +132,21 @@ TEST_CASE("memory_cursor rejects noise lines without a terminator") {
 }
 
 TEST_CASE("monolithic ID block counts do not wrap or exceed metadata") {
+  constexpr std::size_t kBlockCount = 256;
+  constexpr uint32_t kReadsPerBlock = 16'777'216;
   spring::decompression_archive_artifact artifact;
   artifact.files["ids.bsc"] = "";
-  const std::array<uint64_t, 256> lengths{};
+  const std::array<uint64_t, kBlockCount> lengths{};
   const auto blocks = spring::slice_monolithic_id_blocks(
       artifact, "ids.bsc", lengths, std::numeric_limits<uint32_t>::max(),
-      16'777'216);
-  CHECK(blocks.size() == 256);
+      kReadsPerBlock);
+  CHECK(blocks.size() == kBlockCount);
   CHECK_THROWS_AS(
       spring::slice_monolithic_id_blocks(artifact, "ids.bsc", lengths, 1, 0),
       std::runtime_error);
-  CHECK_THROWS_AS(
-      spring::slice_monolithic_id_blocks(artifact, "ids.bsc", lengths, 257, 1),
-      std::runtime_error);
+  CHECK_THROWS_AS(spring::slice_monolithic_id_blocks(
+                      artifact, "ids.bsc", lengths, kBlockCount + 1, 1),
+                  std::runtime_error);
   const auto compressed = spring::bsc_compress_bytes({'a', 'b', 'c'});
   artifact.files["ids.bsc"] = std::string(compressed.begin(), compressed.end());
   const std::array<uint64_t, 2> valid_lengths{1, 2};
@@ -199,11 +203,14 @@ TEST_CASE("legacy reference rejects excessive declared base counts") {
 }
 
 TEST_CASE("set_dec_noise_array zero-fills unset entries") {
-  std::array<std::array<char, 256>, 256> table{};
+  constexpr std::size_t kLastByteValue = std::numeric_limits<uint8_t>::max();
+  constexpr std::size_t kByteValueCount = kLastByteValue + 1;
+  constexpr std::size_t kUnsetHighByte = 200;
+  std::array<std::array<char, kByteValueCount>, kByteValueCount> table{};
   // Poison a slot that must be cleared.
   table.at(static_cast<uint8_t>('A')).at(static_cast<uint8_t>('9')) = 'Z';
   table.at(static_cast<uint8_t>('X')).at(static_cast<uint8_t>('0')) = 'Z';
-  table.at(255).at(255) = 'Z';
+  table.at(kLastByteValue).at(kLastByteValue) = 'Z';
 
   set_dec_noise_array(table);
 
@@ -220,8 +227,8 @@ TEST_CASE("set_dec_noise_array zero-fills unset entries") {
   CHECK(table.at(static_cast<uint8_t>('a')).at(static_cast<uint8_t>('0')) ==
         '\0');
   // High-bit indexes are in-bounds and stay unset (reject path).
-  CHECK(table.at(255).at(255) == '\0');
-  CHECK(table.at(200).at(static_cast<uint8_t>('0')) == '\0');
+  CHECK(table.at(kLastByteValue).at(kLastByteValue) == '\0');
+  CHECK(table.at(kUnsetHighByte).at(static_cast<uint8_t>('0')) == '\0');
 }
 
 TEST_CASE("decode_packed_sequence_chunk_bytes rejects trailing packed bytes") {

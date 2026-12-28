@@ -54,9 +54,14 @@ namespace spring {
 
 inline constexpr size_t kDnaBitsPerBase = 2;
 inline constexpr int kDnaWordBits = 64;
+inline constexpr int kDnaBasesPerWord =
+    kDnaWordBits / static_cast<int>(kDnaBitsPerBase);
+inline constexpr size_t kDnaByteValues =
+    static_cast<size_t>(std::numeric_limits<uint8_t>::max()) + 1;
 inline constexpr uint8_t kDnaCodeT = 3;
 inline constexpr uint32_t kSearchProgressWindow = 100000;
 inline constexpr int kReorderDictionaryReferenceLength = 100;
+inline constexpr int kReorderDictionaryHalfWindow = 32;
 inline constexpr int kSecondsPerMinute = 60;
 inline constexpr double kMillisecondsPerSecond = 1000.0;
 
@@ -76,9 +81,8 @@ template <size_t bitset_size> struct reorder_global {
   bool paired_end{false};
   uint64_t available_memory_bytes{0};
   std::bitset<bitset_size> mask64;
-  // 256 entries so any uint8_t DNA index is in-bounds; chartobitset uppercases
-  // and rejects non-ACGTN before indexing.
-  std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
+  // chartobitset uppercases and rejects non-ACGTN before indexing.
+  std::vector<std::array<std::bitset<bitset_size>, kDnaByteValues>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   explicit reorder_global(int max_readlen_param)
       : max_readlen(max_readlen_param) {
@@ -134,16 +138,16 @@ initialize_reorder_dict_ranges(std::array<bbhashdict, NUM_DICT_REORDER> &dict,
   }
   dict.at(0).start =
       max_readlen > kReorderDictionaryReferenceLength
-          ? (max_readlen / 2) - 32
-          : (max_readlen / 2) -
-                (max_readlen * 32 / kReorderDictionaryReferenceLength);
+          ? (max_readlen / 2) - kReorderDictionaryHalfWindow
+          : (max_readlen / 2) - (max_readlen * kReorderDictionaryHalfWindow /
+                                 kReorderDictionaryReferenceLength);
   dict.at(0).end = (max_readlen / 2) - 1;
   dict.at(1).start = max_readlen / 2;
-  dict.at(1).end =
-      max_readlen > kReorderDictionaryReferenceLength
-          ? (max_readlen / 2) - 1 + 32
-          : (max_readlen / 2) - 1 +
-                (max_readlen * 32 / kReorderDictionaryReferenceLength);
+  dict.at(1).end = max_readlen > kReorderDictionaryReferenceLength
+                       ? (max_readlen / 2) - 1 + kReorderDictionaryHalfWindow
+                       : (max_readlen / 2) - 1 +
+                             (max_readlen * kReorderDictionaryHalfWindow /
+                              kReorderDictionaryReferenceLength);
   // max_readlen 2–3 can still invert the short-read formula; clamp windows.
   if (dict.at(0).start > dict.at(0).end) {
     dict.at(0).start = 0;
@@ -168,12 +172,14 @@ void bitsettostring(std::bitset<bitset_size> encoded_bases, char *read_chars,
       'T',
   };
   std::uint64_t packed_bases = 0;
-  for (int block_index = 0; block_index < (2 * readlen / 64) + 1;
+  for (int block_index = 0;
+       block_index <
+       (static_cast<int>(kDnaBitsPerBase) * readlen / kDnaWordBits) + 1;
        block_index++) {
     packed_bases = (encoded_bases & reorder_state.mask64).to_ullong();
-    encoded_bases >>= 64;
-    for (int read_index = 32 * block_index;
-         read_index < (32 * block_index) + 32 &&
+    encoded_bases >>= kDnaWordBits;
+    for (int read_index = kDnaBasesPerWord * block_index;
+         read_index < (kDnaBasesPerWord * block_index) + kDnaBasesPerWord &&
          std::cmp_less(read_index, readlen);
          read_index++) {
       spring::at(read_chars_view, read_index) =
@@ -764,11 +770,12 @@ struct reorder_secondary_bucket {
 };
 
 template <typename Secondary>
-auto scan_reorder_secondary(const Secondary &secondary,
-                            const reorder_candidate_search<64> &search,
-                            const std::bitset<64> &index_mask,
-                            const reorder_secondary_bucket &bucket,
-                            SpringMutex &dictionary_lock) -> bool {
+auto scan_reorder_secondary(
+    const Secondary &secondary,
+    const reorder_candidate_search<kDnaWordBits> &search,
+    const std::bitset<kDnaWordBits> &index_mask,
+    const reorder_secondary_bucket &bucket, SpringMutex &dictionary_lock)
+    -> bool {
   const auto &length_mask =
       !search.use_reverse_match
           ? search.length_masks.get().at(0).at(
@@ -945,7 +952,7 @@ auto search_match(
                                                  std::max<int64_t>(1, num_thr);
     const int64_t to_copy =
         std::min(scan_limit, std::max<int64_t>(0, bucket_end - bucket_begin));
-    if constexpr (bitset_size == 64) {
+    if constexpr (bitset_size == kDnaWordBits) {
       const auto *secondary =
           locks.secondary.empty()
               ? nullptr
@@ -1223,7 +1230,7 @@ void build_reorder_secondary_indexes(
     const std::vector<std::vector<std::bitset<bitset_size>>> &length_masks,
     const std::vector<std::bitset<bitset_size>> &index_masks,
     std::array<ReorderSecondaryIndex, NUM_DICT_REORDER> &indexes) {
-  if constexpr (bitset_size == 64) {
+  if constexpr (bitset_size == kDnaWordBits) {
     constexpr uint64_t kMaxSecondaryIndexBytes = 512ULL << 20U;
     constexpr uint64_t kMemoryBudgetDivisor = 64;
     uint64_t budget =

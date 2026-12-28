@@ -18,9 +18,12 @@ extern "C" auto spring2_metadata_openssl_get_v1(
     const auto origin = std::string(secure ? "https://" : "http://") + host +
                         ":" + std::to_string(port);
     httplib::Client client(origin);
-    client.set_connection_timeout(10);
-    client.set_read_timeout(30);
-    client.set_payload_max_length(1024 * 1024);
+    constexpr int kConnectTimeoutSeconds = 10;
+    constexpr int kReadTimeoutSeconds = 30;
+    constexpr std::size_t kMaxResponseBytes = std::size_t{1024} * 1024U;
+    client.set_connection_timeout(kConnectTimeoutSeconds);
+    client.set_read_timeout(kReadTimeoutSeconds);
+    client.set_payload_max_length(kMaxResponseBytes);
     client.set_follow_location(false);
     client.enable_server_certificate_verification(true);
     client.enable_server_hostname_verification(true);
@@ -50,6 +53,7 @@ extern "C" auto spring2_metadata_openssl_get_v1(
 #include <winhttp.h>
 
 #include <array>
+#include <cstddef>
 #include <iterator>
 #include <memory>
 #include <stdexcept>
@@ -57,6 +61,12 @@ extern "C" auto spring2_metadata_openssl_get_v1(
 
 namespace spring {
 namespace {
+
+constexpr int kConnectTimeoutMs = 10000;
+constexpr int kTransferTimeoutMs = 30000;
+constexpr std::size_t kEncodingHeaderChars = 256;
+constexpr std::size_t kReadBufferBytes = 16384;
+constexpr std::size_t kMaxResponseBytes = std::size_t{1024} * 1024U;
 
 struct handle_closer {
   void operator()(void *handle) const { WinHttpCloseHandle(handle); }
@@ -78,7 +88,8 @@ auto perform_request(const std::string &path, const wchar_t *host,
   if (!session) {
     fail("WinHttpOpen failed");
   }
-  if (!WinHttpSetTimeouts(session.get(), 10000, 10000, 30000, 30000)) {
+  if (!WinHttpSetTimeouts(session.get(), kConnectTimeoutMs, kConnectTimeoutMs,
+                          kTransferTimeoutMs, kTransferTimeoutMs)) {
     fail("WinHttpSetTimeouts failed");
   }
   http_handle connection(WinHttpConnect(session.get(), host, port, 0));
@@ -104,7 +115,7 @@ auto perform_request(const std::string &path, const wchar_t *host,
       !WinHttpReceiveResponse(request.get(), nullptr)) {
     fail("WinHTTP request failed");
   }
-  std::array<wchar_t, 256> encoding{};
+  std::array<wchar_t, kEncodingHeaderChars> encoding{};
   DWORD encoding_index = 0;
   for (;;) {
     DWORD encoding_size = static_cast<DWORD>(sizeof(encoding));
@@ -129,7 +140,7 @@ auto perform_request(const std::string &path, const wchar_t *host,
     fail("WinHttpQueryHeaders failed");
   }
   metadata_http_response response{static_cast<int>(status), {}};
-  std::array<char, 16384> buffer{};
+  std::array<char, kReadBufferBytes> buffer{};
   for (;;) {
     DWORD count = 0;
     if (!WinHttpReadData(request.get(), buffer.data(),
@@ -139,7 +150,7 @@ auto perform_request(const std::string &path, const wchar_t *host,
     if (count == 0) {
       break;
     }
-    if (count > 1024 * 1024 - response.body.size()) {
+    if (count > kMaxResponseBytes - response.body.size()) {
       throw std::runtime_error("Metadata response exceeds 1 MiB.");
     }
     response.body.append(buffer.data(), count);
@@ -169,6 +180,7 @@ auto metadata_http_get_for_test(const std::string &path, unsigned short port,
 
 #import <Foundation/Foundation.h>
 
+#include <cstddef>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -242,7 +254,8 @@ dispatch_semaphore_t done;
           dataTask:(NSURLSessionDataTask *)task
     didReceiveData:(NSData *)data {
   (void)session;
-  if (data.length > 1024 * 1024 - body.size()) {
+  constexpr std::size_t kMaxResponseBytes = std::size_t{1024} * 1024U;
+  if (data.length > kMaxResponseBytes - body.size()) {
     oversized = YES;
     [task cancel];
     return;
@@ -302,7 +315,8 @@ auto perform_request(const std::string &path, const char *host,
     if (!configuration) {
       throw std::runtime_error("Cannot create NSURLSession configuration.");
     }
-    configuration.timeoutIntervalForRequest = 30;
+    constexpr int kRequestTimeoutSeconds = 30;
+    configuration.timeoutIntervalForRequest = kRequestTimeoutSeconds;
     configuration.connectionProxyDictionary =
         @{@"HTTPEnable" : @0,
           @"HTTPSEnable" : @0};
@@ -347,7 +361,8 @@ auto perform_request(const std::string &path, const char *host,
 } // namespace
 
 auto metadata_http_get(const std::string &path) -> metadata_http_response {
-  return perform_request(path, "www.ebi.ac.uk", 443, true);
+  constexpr unsigned short kHttpsPort = 443;
+  return perform_request(path, "www.ebi.ac.uk", kHttpsPort, true);
 }
 
 #ifdef SPRING_METADATA_TESTING
@@ -575,7 +590,8 @@ auto openssl_fallback(const std::string &path, const char *host,
   }
   response_buffer buffer;
   int status = 0;
-  std::array<char, 1024> message{};
+  constexpr std::size_t kErrorMessageBytes = 1024;
+  std::array<char, kErrorMessageBytes> message{};
   const auto result =
       module.get(path.c_str(), host, port, secure, &append_chunk, &buffer,
                  &status, message.data(), message.size());
@@ -620,9 +636,11 @@ auto perform_request(const std::string &path, const char *host,
   set(CURLOPT_SSL_VERIFYHOST, 2L);
   set(CURLOPT_ACCEPT_ENCODING, "identity");
   set(CURLOPT_HTTP_CONTENT_DECODING, 0L);
-  set(CURLOPT_CONNECTTIMEOUT, 10L);
+  constexpr long kConnectTimeoutSeconds = 10L;
+  constexpr long kLowSpeedTimeoutSeconds = 30L;
+  set(CURLOPT_CONNECTTIMEOUT, kConnectTimeoutSeconds);
   set(CURLOPT_LOW_SPEED_LIMIT, 1L);
-  set(CURLOPT_LOW_SPEED_TIME, 30L);
+  set(CURLOPT_LOW_SPEED_TIME, kLowSpeedTimeoutSeconds);
   set(CURLOPT_NOSIGNAL, 1L);
   set(CURLOPT_WRITEFUNCTION, &append_response);
   set(CURLOPT_WRITEDATA, &buffer);
@@ -655,7 +673,8 @@ auto perform_request(const std::string &path, const char *host,
 } // namespace
 
 auto metadata_http_get(const std::string &path) -> metadata_http_response {
-  return perform_request(path, "www.ebi.ac.uk", 443, true, false);
+  constexpr unsigned short kHttpsPort = 443;
+  return perform_request(path, "www.ebi.ac.uk", kHttpsPort, true, false);
 }
 
 #ifdef SPRING_METADATA_TESTING

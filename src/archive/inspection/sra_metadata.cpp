@@ -9,6 +9,8 @@
 namespace spring {
 namespace {
 
+constexpr int kHttpOk = 200;
+
 auto split_tsv_row(std::string_view row) -> sra_metadata_record {
   sra_metadata_record result;
   for (std::size_t i = 0; i < result.size(); ++i) {
@@ -89,7 +91,7 @@ auto fetch_sra_metadata(const sra_accession_set &accessions) -> sra_metadata {
       throw std::runtime_error("Failed to fetch metadata for " + accession +
                                ": " + error.what());
     }
-    if (response.status != 200) {
+    if (response.status != kHttpOk) {
       throw std::runtime_error("ENA returned HTTP " +
                                std::to_string(response.status) + " for " +
                                accession + ".");

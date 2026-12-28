@@ -123,7 +123,9 @@ auto has_usable_sample_bases(std::string_view seq) -> bool {
   if (seq.empty()) {
     return false;
   }
-  const std::size_t required = std::min<std::size_t>(20, (seq.size() + 1) / 2);
+  constexpr std::size_t kMaxRequiredUsableBases = 20;
+  const std::size_t required =
+      std::min<std::size_t>(kMaxRequiredUsableBases, (seq.size() + 1) / 2);
   std::size_t usable = 0;
   for (const char base : seq) {
     const char upper = dna_ascii_upper(base);
@@ -247,7 +249,9 @@ auto parse_junction_transcript(const std::string &header) -> std::uint64_t {
   const auto index_text = header.substr(prefix.size(), end - prefix.size());
   std::size_t parsed = 0;
   const auto transcript = std::stoul(index_text, &parsed);
-  if (parsed != index_text.size() || transcript >= 64) {
+  constexpr auto kTranscriptBits =
+      static_cast<unsigned long>(std::numeric_limits<std::uint64_t>::digits);
+  if (parsed != index_text.size() || transcript >= kTranscriptBits) {
     throw std::runtime_error("Invalid RNA junction transcript index.");
   }
   return std::uint64_t{1} << transcript;
@@ -609,7 +613,9 @@ auto detect_single_cell_layout(const AssayDetectionStats &stats,
     const int med_r2 = r2_copy.at(r2_copy.size() / 2);
 
     constexpr int kBarcodeLikeMaxLength = 45;
-    if (med_r1 <= kBarcodeLikeMaxLength && (med_r2 - med_r1) >= 30) {
+    constexpr int kMinBarcodeReadLengthDifference = 30;
+    if (med_r1 <= kBarcodeLikeMaxLength &&
+        (med_r2 - med_r1) >= kMinBarcodeReadLengthDifference) {
       result.is_single_cell = true;
       result.indicator_count++;
       result.evidence.emplace_back("read length asymmetry");
@@ -1245,8 +1251,10 @@ auto AssayDetector::evaluate_stages(const AssayDetectionStats &stats,
 
   const BisulfiteDetectionScore bisulfite = score_bisulfite_assay(stats);
   const AssayScoreBreakdown atac = score_atac_assay(stats, reference_loaded_);
-  const AssayScoreBreakdown rna =
-      score_rna_assay(stats, reference_loaded_, bisulfite.breakdown.score > 30);
+  constexpr int kBisulfiteScoreToSuppressPolyA = 30;
+  const AssayScoreBreakdown rna = score_rna_assay(
+      stats, reference_loaded_,
+      bisulfite.breakdown.score > kBisulfiteScoreToSuppressPolyA);
 
   res.c_ratio = bisulfite.c_ratio;
   res.g_ratio = bisulfite.g_ratio;

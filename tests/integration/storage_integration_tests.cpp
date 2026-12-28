@@ -95,7 +95,9 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
   options.temp_dir = test_dir;
   spring::compression_storage_plan plan =
       spring::build_compression_storage_plan(
-          options.input_paths, 1024.0, spring::CompressionStorageRoute::memory);
+          options.input_paths,
+          integration_test_support::kGenerousMemoryBudgetGiB,
+          spring::CompressionStorageRoute::memory);
   plan.stages = spring::make_uniform_compression_stage_storage_plan(
       spring::compression_storage_path::memory_path);
 
@@ -163,7 +165,8 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
   ordered_options.strip_order = false;
   ordered_options.output_paths = {test_dir + "/ordered_memory.sp"};
   const auto ordered_plan = spring::build_compression_storage_plan(
-      ordered_options.input_paths, 1024.0,
+      ordered_options.input_paths,
+      integration_test_support::kGenerousMemoryBudgetGiB,
       spring::CompressionStorageRoute::memory);
   spring::compress_standard_with_storage_plan(ordered_options, ordered_plan);
   const std::string ordered_baseline_path = test_dir + "/ordered_memory.fastq";

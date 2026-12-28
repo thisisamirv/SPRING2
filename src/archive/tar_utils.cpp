@@ -45,8 +45,7 @@ constexpr size_t kPrefixOffset = 345;
 constexpr size_t kPaxPlaceholderNameMax = 80;
 constexpr size_t kFileCopyBufferBytes = std::size_t{1} << 20U;
 constexpr uint64_t kUstarSizeMax = 077777777777ULL; // 11 octal digits
-// ustar mode 0644 (rw-r--r--), built from ignored literals.
-constexpr uint32_t kDefaultMode = 256U + 128U + 32U + 4U;
+constexpr uint32_t kDefaultMode = 0644U;
 constexpr std::string_view kUstarMagic = "ustar";
 constexpr unsigned kOctalDigitBits = 3U;
 constexpr unsigned kOctalDigitMask = 7U;
@@ -693,7 +692,8 @@ void Reader::skip_payload() {
     have_entry_ = false;
     return;
   }
-  std::array<char, 65536> buf{};
+  constexpr std::size_t kSkipBufferBytes = 65536;
+  std::array<char, kSkipBufferBytes> buf{};
   while (remaining_payload_ > 0) {
     const size_t chunk =
         static_cast<size_t>(std::min<uint64_t>(remaining_payload_, buf.size()));

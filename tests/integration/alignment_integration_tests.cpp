@@ -11,6 +11,7 @@
 #include "integration_test_support.h"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -45,6 +46,8 @@ using spring::SpringReader;
 using spring::SpringReaderLane;
 
 namespace {
+
+constexpr std::size_t kGroupedLaneCount = 5;
 
 TEST_CASE("Legacy unordered grouped archives warn about lane alignment") {
   const std::string dir = "legacy_grouped_order_test_tmp";
@@ -184,12 +187,13 @@ void check_recovered_lane(const std::array<std::string, 2> &paths, bool gzip,
   }
 }
 
-void check_recovered_lanes(const std::array<std::string, 2> &paths,
-                           const std::array<std::string, 5> &originals) {
+void check_recovered_lanes(
+    const std::array<std::string, 2> &paths,
+    const std::array<std::string, kGroupedLaneCount> &originals) {
   const auto &dir = paths.at(0);
   const auto &grouped = paths.at(1);
   for (const bool gzip : {false, true}) {
-    std::array<std::string, 5> outputs;
+    std::array<std::string, kGroupedLaneCount> outputs;
     for (size_t i = 0; i < outputs.size(); ++i) {
       outputs.at(i) =
           dir + "/out" + std::to_string(i) + (gzip ? ".fastq.gz" : ".fastq");
@@ -273,7 +277,9 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
         }));
   };
   create_bundle();
-  const std::array<std::string, 5> originals{r1, r2, r1, i1, i2};
+  const std::array<std::string, kGroupedLaneCount> originals{
+      r1, r2, r1, i1, i2,
+  };
   check_recovered_lanes({dir, grouped}, originals);
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " -o " + q(read3) + " -t 1");
   create_bundle();
@@ -292,7 +298,7 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   const auto check_fallback = [&](const std::string &reason) {
     create_bundle();
     const std::string log = dir + "/fallback.log";
-    const std::array<std::string, 5> outputs{
+    const std::array<std::string, kGroupedLaneCount> outputs{
         dir + "/fallback1.fastq",  dir + "/fallback2.fastq",
         dir + "/fallback3.fastq",  dir + "/fallbacki1.fastq",
         dir + "/fallbacki2.fastq",
@@ -372,12 +378,19 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
 }
 
 struct grouped_order_expectations {
-  std::array<std::unordered_map<std::string, std::string>, 5> sequences;
+  std::array<std::unordered_map<std::string, std::string>, kGroupedLaneCount>
+      sequences;
   std::unordered_map<std::string, int> original_indexes;
   std::vector<std::string> original_order;
 };
 
 constexpr int kGroupedOrderReadLength = 80;
+constexpr int kGroupedOrderReadCount = 1000;
+constexpr int kGroupedDuplicateIdStride = 5;
+constexpr int kGroupedQualityRange = 40;
+constexpr std::size_t kGroupedKeyLength = 8;
+constexpr int kGroupedFastaReadCount = 32;
+constexpr std::size_t kGroupedFastaLineSplit = 8;
 
 void check_grouped_order_record(const ReadRecord &record,
                                 const grouped_order_expectations &expected,
@@ -387,12 +400,15 @@ void check_grouped_order_record(const ReadRecord &record,
   CHECK(record.sequence == expected.sequences.at(lane).at(key));
   if (check_id_and_quality) {
     const int original = expected.original_indexes.at(key);
-    CHECK(record.id == "@read" +
-                           std::to_string(original % 5 == 0 ? 0 : original) +
-                           " " + std::to_string(lane + 1) + ":N:0:ACGT");
+    CHECK(record.id ==
+          "@read" +
+              std::to_string(
+                  original % kGroupedDuplicateIdStride == 0 ? 0 : original) +
+              " " + std::to_string(lane + 1) + ":N:0:ACGT");
     CHECK(record.quality ==
-          std::string(kGroupedOrderReadLength,
-                      static_cast<char>('!' + (original % 40))));
+          std::string(
+              kGroupedOrderReadLength,
+              static_cast<char>('!' + (original % kGroupedQualityRange))));
   }
 }
 
@@ -412,9 +428,11 @@ void check_grouped_order_archive(const std::string &archive,
     REQUIRE(reads.next(r1, r2));
     REQUIRE(read3.next(r3));
     REQUIRE(indexes.next(i1, i2));
-    const auto key = r1.sequence.substr(0, 8);
+    const auto key = r1.sequence.substr(0, kGroupedKeyLength);
     reordered = reordered || key != expected.original_order.at(i);
-    const std::array<const ReadRecord *, 5> records{&r1, &r2, &r3, &i1, &i2};
+    const std::array<const ReadRecord *, kGroupedLaneCount> records{
+        &r1, &r2, &r3, &i1, &i2,
+    };
     for (size_t lane = 0; lane < records.size(); ++lane) {
       check_grouped_order_record(*records.at(lane), expected, key, lane,
                                  strip_value.empty() || strip_value == "o");
@@ -435,7 +453,8 @@ struct grouped_audit_records {
 
 void check_grouped_audit_sequences(const grouped_audit_records &records) {
   CHECK(records.r3.sequence == records.r2.sequence);
-  CHECK(records.i1.sequence.substr(0, 8) == records.r1.sequence.substr(0, 8));
+  CHECK(records.i1.sequence.substr(0, kGroupedKeyLength) ==
+        records.r1.sequence.substr(0, kGroupedKeyLength));
 }
 
 void check_grouped_order_audit(const std::string &archive, int count) {
@@ -454,20 +473,25 @@ void check_grouped_order_audit(const std::string &archive, int count) {
   CHECK_FALSE(index.next(records.i1));
 }
 
-void write_grouped_order_inputs(const std::array<std::string, 5> &paths,
-                                grouped_order_expectations &expected) {
-  constexpr int count = 1000;
+void write_grouped_order_inputs(
+    const std::array<std::string, kGroupedLaneCount> &paths,
+    grouped_order_expectations &expected) {
   constexpr int key_stride = 73;
-  constexpr int sequence_suffix_length = 72;
-  std::array<std::ofstream, 5> outputs;
+  constexpr int sequence_suffix_length =
+      kGroupedOrderReadLength - static_cast<int>(kGroupedKeyLength);
+  constexpr int kKeyValueRange = 4096;
+  constexpr int kSequenceRunLength = 9;
+  constexpr int kAmbiguousBasePeriod = 7;
+  constexpr std::size_t kAmbiguousBaseOffset = 35;
+  std::array<std::ofstream, kGroupedLaneCount> outputs;
   for (size_t lane = 0; lane < paths.size(); ++lane) {
     outputs.at(lane).open(paths.at(lane), std::ios::binary);
     REQUIRE(outputs.at(lane).is_open());
   }
   constexpr std::array bases{'A', 'C', 'G', 'T'};
-  for (int i = 0; i < count; ++i) {
-    auto value = static_cast<unsigned>((i * key_stride) % 4096);
-    std::string key(8, 'A');
+  for (int i = 0; i < kGroupedOrderReadCount; ++i) {
+    auto value = static_cast<unsigned>((i * key_stride) % kKeyValueRange);
+    std::string key(kGroupedKeyLength, 'A');
     for (char &base : key) {
       base = bases.at(value % 4);
       value /= 4;
@@ -478,19 +502,21 @@ void write_grouped_order_inputs(const std::array<std::string, 5> &paths,
       std::string sequence = key;
       for (int j = 0; j < sequence_suffix_length; ++j) {
         sequence += bases.at((static_cast<unsigned>(i / 4) +
-                              static_cast<unsigned>(j / 9) +
+                              static_cast<unsigned>(j / kSequenceRunLength) +
                               static_cast<unsigned>(lane)) %
                              4);
       }
-      if (i % 7 == 0) {
-        sequence.at(35) = 'N';
+      if (i % kAmbiguousBasePeriod == 0) {
+        sequence.at(kAmbiguousBaseOffset) = 'N';
       }
       REQUIRE(expected.sequences.at(lane).emplace(key, sequence).second);
-      outputs.at(lane) << "@read" << (i % 5 == 0 ? 0 : i) << " " << (lane + 1)
-                       << ":N:0:ACGT\n"
+      outputs.at(lane) << "@read"
+                       << (i % kGroupedDuplicateIdStride == 0 ? 0 : i) << " "
+                       << (lane + 1) << ":N:0:ACGT\n"
                        << sequence << "\n+\n"
                        << std::string(kGroupedOrderReadLength,
-                                      static_cast<char>('!' + (i % 40)))
+                                      static_cast<char>(
+                                          '!' + (i % kGroupedQualityRange)))
                        << "\n";
     }
   }
@@ -523,9 +549,10 @@ void check_grouped_route_log(const std::string &dir, const char *route,
   }
 }
 
-void check_ordered_grouped_output(const std::string &dir,
-                                  const std::array<std::string, 5> &paths) {
-  const std::array<std::string, 5> ordered_outputs{
+void check_ordered_grouped_output(
+    const std::string &dir,
+    const std::array<std::string, kGroupedLaneCount> &paths) {
+  const std::array<std::string, kGroupedLaneCount> ordered_outputs{
       dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
       dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
       dir + "/orderedi2.fastq",
@@ -545,11 +572,10 @@ void check_ordered_grouped_output(const std::string &dir,
 TEST_CASE("New unordered grouped archives share one order without IDs") {
   const std::string dir = "grouped_shared_order_test_tmp";
   fs::create_directories(dir);
-  const std::array<std::string, 5> paths{
+  const std::array<std::string, kGroupedLaneCount> paths{
       dir + "/r1.fastq", dir + "/r2.fastq", dir + "/r3.fastq",
       dir + "/i1.fastq", dir + "/i2.fastq",
   };
-  constexpr int count = 1000;
   grouped_order_expectations expected;
   write_grouped_order_inputs(paths, expected);
   const std::string archive = dir + "/shared.sp";
@@ -603,7 +629,7 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(1)) + " --I1 " +
              q(paths.at(3)) + " -o " + q(archive) + " -t 2 --strip io --audit");
-  check_grouped_order_audit(archive, count);
+  check_grouped_order_audit(archive, kGroupedOrderReadCount);
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(0)) + " -o " + q(archive) +
              " -t 2 --strip o");
@@ -640,7 +666,9 @@ TEST_CASE("Shared ordering preserves FASTQ end-of-file formatting") {
   const std::string dir = "grouped_shared_format_test_tmp";
   fs::create_directories(dir);
   const auto order = fs::path(dir) / "order";
-  spring::write_grouped_shared_order({2, 3, 0, 4, 1, 5}, {}, 6, order);
+  constexpr uint32_t kSharedOrderEntries = 6;
+  spring::write_grouped_shared_order({2, 3, 0, 4, 1, kSharedOrderEntries - 1},
+                                     {}, kSharedOrderEntries, order);
   const std::string input = dir + "/input.fastq";
   const auto output = fs::path(dir) / "ordered.fastq";
   const std::string first = "@a\r\nA\r\n+\r\nI\r\n";
@@ -702,7 +730,7 @@ void check_grouped_fasta_sequences(const grouped_fasta_records &records) {
 void check_grouped_fasta_records(SpringReader &reads, SpringReader &read3,
                                  SpringReader &index) {
   grouped_fasta_records records;
-  for (int i = 0; i < 32; ++i) {
+  for (int i = 0; i < kGroupedFastaReadCount; ++i) {
     REQUIRE(reads.next(records.first_read, records.second_read));
     REQUIRE(read3.next(records.third_read));
     REQUIRE(index.next(records.index_read));
@@ -734,14 +762,14 @@ TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
   const std::string archive = dir + "/test.sp";
   std::string first;
   std::string second;
-  for (int i = 0; i < 32; ++i) {
+  for (int i = 0; i < kGroupedFastaReadCount; ++i) {
     const std::string header = ">read" + std::to_string(i) + "\r\n";
     const std::string sequence =
         std::string(static_cast<size_t>(i + 1), 'A') + "cGTACGTACGTACGT";
     first += header;
-    first += sequence.substr(0, 8);
+    first += sequence.substr(0, kGroupedFastaLineSplit);
     first += "\r\n";
-    first += sequence.substr(8);
+    first += sequence.substr(kGroupedFastaLineSplit);
     first += "\r\n";
     second += header + sequence + "\r\n";
   }
@@ -775,9 +803,10 @@ TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
   CHECK_FALSE(read_gzip_file_binary(out3).empty());
   CHECK_FALSE(read_gzip_file_binary(outi).empty());
   const std::string bgzf = read_file_binary(outi);
-  REQUIRE(bgzf.size() > 14);
-  CHECK(bgzf.at(12) == 'B');
-  CHECK(bgzf.at(13) == 'C');
+  constexpr std::size_t kBgzfExtraIdOffset = 12;
+  REQUIRE(bgzf.size() > kBgzfExtraIdOffset + 2);
+  CHECK(bgzf.at(kBgzfExtraIdOffset) == 'B');
+  CHECK(bgzf.at(kBgzfExtraIdOffset + 1) == 'C');
   fs::remove_all(dir);
 }
 

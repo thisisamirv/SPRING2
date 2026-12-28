@@ -42,6 +42,10 @@ constexpr int kChunkOrderRecords = 200;
 constexpr std::size_t kAlignedTagBases = 8;
 constexpr std::size_t kUnevenNIndex = 37;
 constexpr int kQualityBias = 53;
+constexpr int kFirstMateAmbiguousBasePeriod = 13;
+constexpr int kSecondMateAmbiguousBasePeriod = 7;
+constexpr int kQualityMateMultiplier = 5;
+constexpr int kQualityRange = 21;
 
 auto random_base(std::mt19937 &generator,
                  std::uniform_int_distribution<int> &base_distribution,
@@ -84,14 +88,16 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
       }
     }
     if (fixture == ChunkOrderFixture::UnevenN &&
-        record % (mate == 1 ? 13 : 7) == 0) {
+        record % (mate == 1 ? kFirstMateAmbiguousBasePeriod
+                            : kSecondMateAmbiguousBasePeriod) == 0) {
       sequence.at(kUnevenNIndex) = 'N';
     }
 
     std::string quality(kChunkOrderReadLength, '!');
     for (int base_index = 0; base_index < kChunkOrderReadLength; ++base_index) {
       const int quality_offset =
-          (((record * 3) + base_index + (mate * 5)) % 21);
+          (((record * 3) + base_index + (mate * kQualityMateMultiplier)) %
+           kQualityRange);
       quality.at(static_cast<std::size_t>(base_index)) =
           static_cast<char>(kQualityBias + quality_offset);
     }
@@ -387,7 +393,8 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   options.num_threads = 1;
   options.verbosity = spring::log_level::info;
   auto plan = spring::build_compression_storage_plan(
-      options.input_paths, 1024.0, spring::CompressionStorageRoute::memory);
+      options.input_paths, integration_test_support::kGenerousMemoryBudgetGiB,
+      spring::CompressionStorageRoute::memory);
   plan.stages.reordering = spring::compression_storage_path::disk_path;
   std::ostringstream captured_output;
   {

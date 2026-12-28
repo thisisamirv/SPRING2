@@ -48,8 +48,9 @@ namespace fs = std::filesystem;
 class UpgradeWorkspace {
 public:
   explicit UpgradeWorkspace(const fs::path &parent) {
+    constexpr unsigned int kMaxWorkspaceAttempts = 128;
     std::random_device random;
-    for (unsigned int attempt = 0; attempt < 128; ++attempt) {
+    for (unsigned int attempt = 0; attempt < kMaxWorkspaceAttempts; ++attempt) {
       const auto name = ".spring2-upgrade-" + std::to_string(random()) + "-" +
                         std::to_string(random());
       const fs::path candidate = parent / name;
@@ -153,7 +154,8 @@ auto stage_tar_members(const std::string &archive, const fs::path &directory)
   tar::Entry entry;
   std::vector<tar_archive_source> sources;
   std::unordered_set<std::string> names;
-  std::array<char, std::size_t{64} * 1024> buffer{};
+  constexpr std::size_t kCopyBufferBytes = std::size_t{64} * 1024;
+  std::array<char, kCopyBufferBytes> buffer{};
   while (reader.next(entry)) {
     throw_if_interrupted();
     if (entry.type == tar::EntryType::Directory) {
@@ -1104,7 +1106,7 @@ auto make_verification_lanes(const UpdateOptions &options,
       (!quality.ill_bin_flag && !quality.bin_thr_flag)) {
     return lanes;
   }
-  std::array<char, 256> mapping{};
+  quality_byte_mapping mapping{};
   if (quality.ill_bin_flag) {
     generate_illumina_binning_table(mapping.data());
   } else {

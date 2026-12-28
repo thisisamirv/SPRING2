@@ -17,10 +17,12 @@ namespace {
 constexpr uint32_t kInterruptMask = 0xfffU;
 constexpr uint64_t kPositionBinBits = 12;
 constexpr std::size_t kMaxPositionBins = 255;
+constexpr unsigned kBitsPerByte = 8;
+constexpr unsigned kPositionBytes = sizeof(uint64_t);
 
 void append_integer(std::vector<char> &out, uint64_t value, unsigned width) {
   for (unsigned i = 0; i < width; ++i) {
-    out.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+    out.push_back(static_cast<char>((value >> (kBitsPerByte * i)) & 0xffU));
   }
 }
 
@@ -33,7 +35,7 @@ auto read_integer(std::span<const char> bytes, std::size_t &offset,
   for (unsigned i = 0; i < width; ++i) {
     value |=
         static_cast<uint64_t>(static_cast<unsigned char>(bytes[offset + i]))
-        << (8U * i);
+        << (kBitsPerByte * i);
   }
   offset += width;
   return value;
@@ -89,11 +91,15 @@ auto encode_rna_lengths(std::span<const char> lengths, bool paired)
     append_integer(out, defaults.at(1), 2);
   }
   const auto bitmap_offset = out.size();
-  out.resize(bitmap_offset + (static_cast<std::size_t>(count) + 7) / 8, 0);
+  out.resize(bitmap_offset +
+                 (static_cast<std::size_t>(count) + kBitsPerByte - 1) /
+                     kBitsPerByte,
+             0);
   for (uint32_t i = 0; i < count; ++i) {
     const auto value = native_value<uint16_t>(lengths, i * sizeof(uint16_t));
     if (value != defaults.at(paired ? i % 2 : 0)) {
-      out.at(bitmap_offset + i / 8) |= static_cast<char>(1U << (i % 8));
+      out.at(bitmap_offset + i / kBitsPerByte) |=
+          static_cast<char>(1U << (i % kBitsPerByte));
       append_integer(out, value, 2);
     }
   }
@@ -116,14 +122,16 @@ auto decode_rna_lengths(std::span<const char> encoded, uint32_t expected_count,
       (paired && defaults.at(1) > MAX_READ_LEN)) {
     throw std::runtime_error("Corrupt RNA default read length");
   }
-  const auto bitmap_size = (static_cast<std::size_t>(count) + 7) / 8;
+  const auto bitmap_size =
+      (static_cast<std::size_t>(count) + kBitsPerByte - 1) / kBitsPerByte;
   if (bitmap_size > encoded.size() - offset) {
     throw std::runtime_error("Corrupt RNA read length bitmap");
   }
   const auto bitmap = encoded.subspan(offset, bitmap_size);
   offset += bitmap_size;
-  if (count % 8 != 0 && !bitmap.empty() &&
-      (static_cast<unsigned char>(bitmap.back()) >> (count % 8)) != 0) {
+  if (count % kBitsPerByte != 0 && !bitmap.empty() &&
+      (static_cast<unsigned char>(bitmap.back()) >> (count % kBitsPerByte)) !=
+          0) {
     throw std::runtime_error("Corrupt RNA read length bitmap padding");
   }
   std::vector<char> out;
@@ -133,7 +141,8 @@ auto decode_rna_lengths(std::span<const char> encoded, uint32_t expected_count,
       throw_if_interrupted();
     }
     uint16_t value = defaults.at(paired ? i % 2 : 0);
-    if ((static_cast<unsigned char>(bitmap[i / 8]) & (1U << (i % 8))) != 0) {
+    if ((static_cast<unsigned char>(bitmap[i / kBitsPerByte]) &
+         (1U << (i % kBitsPerByte))) != 0) {
       value = static_cast<uint16_t>(read_integer(encoded, offset, 2));
       if (value > MAX_READ_LEN || value == defaults.at(paired ? i % 2 : 0)) {
         throw std::runtime_error("Corrupt RNA exceptional read length");
@@ -177,7 +186,7 @@ auto encode_rna_positions(std::span<const char> positions)
   append_integer(out, bins.size(), 1);
   for (std::size_t i = 0; i < bins.size(); ++i) {
     ranks.emplace(bins.at(i).first, static_cast<uint8_t>(i));
-    append_integer(out, bins.at(i).first, 8);
+    append_integer(out, bins.at(i).first, kPositionBytes);
   }
   const auto codes_offset = out.size();
   out.resize(codes_offset + count);
@@ -187,7 +196,7 @@ auto encode_rna_positions(std::span<const char> positions)
     const auto match = ranks.find(position >> kPositionBinBits);
     if (match == ranks.end()) {
       out.at(codes_offset + i) = static_cast<char>(0xff);
-      append_integer(out, position, 8);
+      append_integer(out, position, kPositionBytes);
     } else {
       out.at(codes_offset + i) = static_cast<char>(match->second);
       append_integer(out, position & ((1U << kPositionBinBits) - 1U), 2);
@@ -208,7 +217,7 @@ auto decode_rna_positions(std::span<const char> encoded, uint64_t max_count)
   std::vector<uint64_t> bins;
   bins.reserve(static_cast<std::size_t>(bin_count));
   for (uint64_t i = 0; i < bin_count; ++i) {
-    const auto bin = read_integer(encoded, offset, 8);
+    const auto bin = read_integer(encoded, offset, kPositionBytes);
     if (bin > (std::numeric_limits<uint64_t>::max() >> kPositionBinBits) ||
         std::ranges::find(bins, bin) != bins.end()) {
       throw std::runtime_error("Corrupt RNA position bins");
@@ -229,7 +238,7 @@ auto decode_rna_positions(std::span<const char> encoded, uint64_t max_count)
     const auto code = static_cast<unsigned char>(codes[static_cast<size_t>(i)]);
     uint64_t position = 0;
     if (code == 0xff) {
-      position = read_integer(encoded, offset, 8);
+      position = read_integer(encoded, offset, kPositionBytes);
     } else {
       if (code >= bins.size()) {
         throw std::runtime_error("Corrupt RNA position bin index");

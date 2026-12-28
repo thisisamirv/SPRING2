@@ -39,7 +39,14 @@ constexpr std::uint8_t kOutputSentinel = 0xa5;
 constexpr unsigned kThreadCount = 12;
 constexpr unsigned kCrcIterations = 200;
 constexpr std::uint32_t kCrcThreadSeedMultiplier = 101;
+constexpr std::size_t kMax16BitInput = UINT16_MAX;
 constexpr std::size_t kBoundAt65535Input = 65623;
+constexpr unsigned kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
+constexpr std::size_t kSmallOutputBytes = 32;
+constexpr std::size_t kEmptyGzipBytes = 23;
+constexpr std::size_t kCrcAlignmentOffsets = 8;
+constexpr std::size_t kOutputExtraBytes = 1024;
+constexpr int kHighestTestedCompressionLevel = 9;
 
 auto make_libdeflate_test_input(std::size_t size = kInputSize)
     -> std::vector<std::uint8_t> {
@@ -49,7 +56,7 @@ auto make_libdeflate_test_input(std::size_t size = kInputSize)
         ((i * kInputFirstMultiplier) +
          ((i >> kInputShift) * kInputSecondMultiplier) +
          (((i / kInputGroupSize) % kInputGroupCount) * kInputThirdMultiplier)) &
-        0xffU);
+        static_cast<unsigned>(std::numeric_limits<std::uint8_t>::max()));
   }
   return input;
 }
@@ -59,7 +66,7 @@ auto reference_crc32(std::uint32_t crc, std::span<const std::uint8_t> data)
   crc = ~crc;
   for (const std::uint8_t byte : data) {
     crc ^= byte;
-    for (unsigned bit = 0; bit < 8; ++bit) {
+    for (unsigned bit = 0; bit < kBitsPerByte; ++bit) {
       crc = (crc >> 1U) ^ (kCrcPolynomial & (0U - (crc & 1U)));
     }
   }
@@ -90,8 +97,8 @@ auto output_hash(std::span<const std::uint8_t> data) -> std::uint64_t {
 } // namespace
 
 TEST_CASE("libdeflate gzip compression bounds saturate without overflow") {
-  CHECK(libdeflate_gzip_compress_bound(0) == 23);
-  CHECK(libdeflate_gzip_compress_bound(65535) == kBoundAt65535Input);
+  CHECK(libdeflate_gzip_compress_bound(0) == kEmptyGzipBytes);
+  CHECK(libdeflate_gzip_compress_bound(kMax16BitInput) == kBoundAt65535Input);
   CHECK(
       libdeflate_gzip_compress_bound(std::numeric_limits<std::size_t>::max()) ==
       std::numeric_limits<std::size_t>::max());
@@ -104,7 +111,7 @@ TEST_CASE("libdeflate zero-length compression avoids null pointer arithmetic") {
   auto *compressor = libdeflate_alloc_compressor(1);
   REQUIRE(compressor != nullptr);
 
-  std::array<std::uint8_t, 32> output{};
+  std::array<std::uint8_t, kSmallOutputBytes> output{};
   const std::size_t raw_size = libdeflate_deflate_compress(
       compressor, nullptr, 0, output.data(), output.size());
   REQUIRE(raw_size == 5);
@@ -120,7 +127,7 @@ TEST_CASE("libdeflate zero-length compression avoids null pointer arithmetic") {
 
   const std::size_t gzip_size = libdeflate_gzip_compress(
       compressor, nullptr, 0, output.data(), output.size());
-  CHECK(gzip_size == 23);
+  CHECK(gzip_size == kEmptyGzipBytes);
   libdeflate_free_compressor(compressor);
 }
 
@@ -129,7 +136,7 @@ TEST_CASE("libdeflate rejects oversized compression input before reading it") {
   REQUIRE(compressor != nullptr);
 
   const std::uint8_t input = 0;
-  std::array<std::uint8_t, 32> output{};
+  std::array<std::uint8_t, kSmallOutputBytes> output{};
   output.fill(kOutputSentinel);
   const std::size_t too_large =
       static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) +
@@ -170,12 +177,12 @@ TEST_CASE("libdeflate CRC32 covers seed, alignment, and boundary lengths") {
       kCrcLength32767,
       kCrcLength32768,
       kCrcLength32769,
-      65535,
-      65536,
+      kMax16BitInput,
+      kMax16BitInput + 1,
       kCrcLength65537,
   };
 
-  for (std::size_t offset = 0; offset < 8; ++offset) {
+  for (std::size_t offset = 0; offset < kCrcAlignmentOffsets; ++offset) {
     for (const std::size_t length : lengths) {
       const auto *data = std::addressof(storage.at(offset));
       const auto seed = static_cast<std::uint32_t>(
@@ -248,9 +255,9 @@ TEST_CASE(
       0x37222fb1aae0d277ULL, 0x1edeb536a0af16faULL, 0x1edeb536a0af16faULL,
   };
   const auto input = make_libdeflate_test_input();
-  std::vector<std::uint8_t> output((input.size() * 2) + 1024);
+  std::vector<std::uint8_t> output((input.size() * 2) + kOutputExtraBytes);
 
-  for (int level = 1; level <= 9; ++level) {
+  for (int level = 1; level <= kHighestTestedCompressionLevel; ++level) {
     auto *compressor = libdeflate_alloc_compressor(level);
     REQUIRE(compressor != nullptr);
     const std::size_t raw_size = libdeflate_deflate_compress(
@@ -281,7 +288,7 @@ TEST_CASE("libdeflate preserves matchfinder output across sliding windows") {
       0x7d3f0b3597eb2a5aULL,
   };
   const auto input = make_libdeflate_test_input(kMultiWindowInputSize);
-  std::vector<std::uint8_t> output((input.size() * 2) + 1024);
+  std::vector<std::uint8_t> output((input.size() * 2) + kOutputExtraBytes);
 
   for (std::size_t i = 0; i < levels.size(); ++i) {
     auto *compressor = libdeflate_alloc_compressor(levels.at(i));

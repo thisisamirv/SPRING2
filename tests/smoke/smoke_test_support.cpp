@@ -33,6 +33,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+constexpr int kGzipWindowBits = 16 + MAX_WBITS;
+constexpr unsigned kDefaultCompressThreadCap = 8U;
+constexpr unsigned kDefaultDecompressThreadCap = 5U;
+
 #ifdef SPRING2_EXECUTABLE
 constexpr const char *kSpringExecutable = SPRING2_EXECUTABLE;
 #else
@@ -305,7 +309,7 @@ auto read_gzip_binary(const fs::path &path) -> std::string {
   stream.next_in = input.data();
   stream.avail_in = static_cast<uInt>(input.size());
 
-  if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) {
+  if (inflateInit2(&stream, kGzipWindowBits) != Z_OK) {
     throw std::runtime_error("Failed to initialize gzip inflater.");
   }
 
@@ -336,7 +340,7 @@ auto read_gzip_binary(const fs::path &path) -> std::string {
       stream = {};
       stream.next_in = spring::offset_data(input, offset);
       stream.avail_in = static_cast<uInt>(input.size() - offset);
-      if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) {
+      if (inflateInit2(&stream, kGzipWindowBits) != Z_OK) {
         throw std::runtime_error("Failed to initialize gzip inflater.");
       }
       continue;
@@ -512,11 +516,12 @@ ScopedEnvVar::~ScopedEnvVar() {
 }
 
 auto smoke_compress_threads() -> unsigned {
-  return capped_threads("SMOKE_THREADS_COMPRESS", 8U);
+  return capped_threads("SMOKE_THREADS_COMPRESS", kDefaultCompressThreadCap);
 }
 
 auto smoke_decompress_threads() -> unsigned {
-  return capped_threads("SMOKE_THREADS_DECOMPRESS", 5U);
+  return capped_threads("SMOKE_THREADS_DECOMPRESS",
+                        kDefaultDecompressThreadCap);
 }
 
 } // namespace smoke_test_support

@@ -19,12 +19,17 @@ constexpr std::size_t kSizeDigits = 11;
 constexpr std::size_t kChecksumOffset = 148;
 constexpr std::size_t kChecksumWidth = 8;
 constexpr std::size_t kChecksumDigits = 6;
+constexpr unsigned kMaxEntries = 128;
+constexpr std::size_t kPayloadChunkSize = 127;
+constexpr unsigned kOctalDigitMask = 7U;
+constexpr std::size_t kOctalBase = 8;
 
 void parse(std::string_view bytes) {
   try {
     spring::tar::Reader reader{spring::tar::FromMemory{bytes}};
     spring::tar::Entry entry;
-    for (unsigned index = 0; index < 128 && reader.next(entry); ++index) {
+    for (unsigned index = 0; index < kMaxEntries && reader.next(entry);
+         ++index) {
       switch (index % 3) {
       case 0:
         if (entry.size <= bytes.size()) {
@@ -34,7 +39,7 @@ void parse(std::string_view bytes) {
         reader.skip_payload();
         break;
       case 1: {
-        std::array<char, 127> buffer{};
+        std::array<char, kPayloadChunkSize> buffer{};
         while (reader.read_payload_chunk(buffer.data(), buffer.size()) != 0) {
         }
         break;
@@ -58,7 +63,8 @@ void parse(std::string_view bytes) {
 
 void write_octal(std::span<char> field, std::size_t value) {
   for (std::size_t i = field.size(); i > 0; --i) {
-    spring::at(field, i - 1) = static_cast<char>('0' + (value & 7U));
+    spring::at(field, i - 1) =
+        static_cast<char>('0' + (value & kOctalDigitMask));
     value >>= 3U;
   }
 }
@@ -82,9 +88,9 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
       if (repaired.at(i) < '0' || repaired.at(i) > '7') {
         break;
       }
-      declared_size =
-          std::min(size, (declared_size * 8) +
-                             static_cast<std::size_t>(repaired.at(i) - '0'));
+      declared_size = std::min(
+          size, (declared_size * kOctalBase) +
+                    static_cast<std::size_t>(repaired.at(i) - '0'));
     }
     write_octal(std::span<char>(repaired).subspan(kSizeOffset, kSizeDigits),
                 std::min(size - kTarBlockSize, declared_size));

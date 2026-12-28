@@ -15,6 +15,7 @@
 #include "read_reordering_impl.h"
 #include "resource/disk_manager.h"
 #include "thread_pool.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -41,7 +42,16 @@
 
 namespace {
 
-auto settings(int max_readlen, int compression_level = 6,
+constexpr std::size_t kReadBitsetBits = 64;
+constexpr int kDefaultCompressionLevel = 6;
+constexpr int kHighestLowCompressionLevel = 5;
+constexpr int kTypicalIlluminaReadLength = 151;
+constexpr int kHalfTypicalReadLength = 75;
+constexpr int kExpectedCoarseMaxShift = 50;
+constexpr uint64_t kExpectedBitsetBytesPerRead = 40;
+constexpr std::chrono::seconds kExpectedProgressInterval{60};
+
+auto settings(int max_readlen, int compression_level = kDefaultCompressionLevel,
               const char *max_shift_env = nullptr,
               const char *shift_step_env = nullptr)
     -> spring::ReorderShiftSettings {
@@ -60,11 +70,10 @@ auto check_unique_slots(const spring::boophf_t &index,
   }
 }
 
-auto expected_secondary_matches(const std::vector<std::bitset<64>> &reads,
-                                const std::vector<bool> &active,
-                                uint64_t reference, uint64_t mask,
-                                uint32_t first, uint32_t last)
-    -> std::vector<uint32_t> {
+auto expected_secondary_matches(
+    const std::vector<std::bitset<kReadBitsetBits>> &reads,
+    const std::vector<bool> &active, uint64_t reference, uint64_t mask,
+    uint32_t first, uint32_t last) -> std::vector<uint32_t> {
   std::vector<uint32_t> expected;
   for (uint32_t id = last;; --id) {
     if (active.at(id) && std::popcount((reference ^ reads.at(id).to_ullong()) &
@@ -106,17 +115,19 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
   constexpr uint64_t kSeed = 741;
   constexpr int kTrials = 200;
   constexpr std::size_t kDeletedRead = 200;
+  constexpr std::size_t kDeletedRangeBegin = 64;
+  constexpr std::size_t kDeletedRangeEnd = 128;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
   std::mt19937_64 random(kSeed);
-  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
   for (std::size_t i = 0; i < kReadCount; ++i) {
     ids.at(i) = static_cast<uint32_t>(i);
-    reads.at(i) = std::bitset<64>(random());
+    reads.at(i) = std::bitset<kReadBitsetBits>(random());
   }
   spring::detail::ReorderSecondaryBucket bucket(ids, reads);
-  for (std::size_t i = 64; i < 128; ++i) {
+  for (std::size_t i = kDeletedRangeBegin; i < kDeletedRangeEnd; ++i) {
     bucket.erase(static_cast<uint32_t>(i));
     active.at(i) = false;
   }
@@ -151,7 +162,7 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
 
 TEST_CASE("Secondary index preserves the candidate snapshot limit") {
   constexpr uint32_t kReadCount = spring::MAX_SEARCH_REORDER + 128;
-  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   for (uint32_t id = 0; id < kReadCount; ++id) {
     ids.at(id) = id;
@@ -174,18 +185,19 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
   constexpr uint64_t kIndexedBits = 0x00ff00ff00ff00ffULL;
   constexpr uint64_t kSeed = 1234;
   constexpr int kTrials = 100;
+  constexpr uint32_t kDeletedRead = 64;
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
   std::mt19937_64 random(kSeed);
-  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
   for (std::size_t i = 0; i < kReadCount; ++i) {
     ids.at(i) = static_cast<uint32_t>(i);
-    reads.at(i) = std::bitset<64>(random());
+    reads.at(i) = std::bitset<kReadBitsetBits>(random());
   }
   spring::detail::ReorderSecondaryBucket bucket(ids, reads, kIndexedBits);
-  bucket.erase(64);
-  active.at(64) = false;
+  bucket.erase(kDeletedRead);
+  active.at(kDeletedRead) = false;
   for (int trial = 0; trial < kTrials; ++trial) {
     const uint64_t reference = random();
     const uint64_t mask = random() & kIndexedBits;
@@ -202,10 +214,10 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
 
 TEST_CASE("Secondary index applies the exact mismatch threshold") {
   const std::array<uint32_t, 3> ids = {0, 1, 2};
-  const std::array<std::bitset<64>, 3> reads = {
-      std::bitset<64>{0xf},
-      std::bitset<64>{0x1f},
-      std::bitset<64>{0xffff000f},
+  const std::array<std::bitset<kReadBitsetBits>, 3> reads = {
+      std::bitset<kReadBitsetBits>{0xf},
+      std::bitset<kReadBitsetBits>{0x1f},
+      std::bitset<kReadBitsetBits>{0xffff000f},
   };
   constexpr uint64_t kMask = 0xff;
   const spring::detail::ReorderSecondaryBucket bucket(ids, reads, kMask);
@@ -220,7 +232,7 @@ TEST_CASE("Secondary index applies the exact mismatch threshold") {
 
 TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
   constexpr std::size_t kReadCount = 4200;
-  std::vector<std::bitset<64>> reads(kReadCount);
+  std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   for (std::size_t i = 0; i < kReadCount; ++i) {
     ids.at(i) = static_cast<uint32_t>(i);
@@ -279,20 +291,26 @@ constexpr uint64_t kSecondaryMetadataBytes =
     2 * sizeof(std::unique_ptr<spring::detail::ReorderSecondaryBucket>);
 constexpr uint64_t kSecondaryCandidatesBytes =
     2 * sizeof(std::pair<uint32_t, uint32_t>);
+constexpr uint32_t kSecondaryReadsPerBucket = 64;
+constexpr uint32_t kSecondaryTestReadCount = 2 * kSecondaryReadsPerBucket;
 constexpr uint64_t kSecondaryBucketBytes =
-    sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
-    (64 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
+    sizeof(spring::detail::ReorderSecondaryBucket) +
+    (kSecondaryReadsPerBucket * sizeof(uint32_t)) +
+    (kReadBitsetBits * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
 
-void check_secondary_small_budget(const spring::bbhashdict &dictionary,
-                                  const std::vector<std::bitset<64>> &reads) {
+void check_secondary_small_budget(
+    const spring::bbhashdict &dictionary,
+    const std::vector<std::bitset<kReadBitsetBits>> &reads) {
+  constexpr uint64_t kSmallBudgetBytes = 32;
   spring::detail::ReorderSecondaryIndex small;
-  uint64_t small_budget = 32;
+  uint64_t small_budget = kSmallBudgetBytes;
   small.build(dictionary, reads, small_budget);
   CHECK(small.bucket_count() == 0);
 }
 
-void check_secondary_tight_budget(const spring::bbhashdict &dictionary,
-                                  const std::vector<std::bitset<64>> &reads) {
+void check_secondary_tight_budget(
+    const spring::bbhashdict &dictionary,
+    const std::vector<std::bitset<kReadBitsetBits>> &reads) {
   uint64_t tight_budget = kSecondaryMetadataBytes + kSecondaryCandidatesBytes +
                           kSecondaryBucketBytes;
   spring::detail::ReorderSecondaryIndex tight;
@@ -301,12 +319,15 @@ void check_secondary_tight_budget(const spring::bbhashdict &dictionary,
   CHECK(tight_budget == kSecondaryCandidatesBytes);
 }
 
-void check_secondary_sparse_budget(const spring::bbhashdict &dictionary,
-                                   const std::vector<std::bitset<64>> &reads) {
+void check_secondary_sparse_budget(
+    const spring::bbhashdict &dictionary,
+    const std::vector<std::bitset<kReadBitsetBits>> &reads) {
   constexpr uint64_t kSparseBits = 0x0000ffffULL;
   constexpr uint64_t kSparseBucketBytes =
-      sizeof(spring::detail::ReorderSecondaryBucket) + (64 * sizeof(uint32_t)) +
-      (16 * sizeof(uint64_t)) + (2 * sizeof(uint64_t));
+      sizeof(spring::detail::ReorderSecondaryBucket) +
+      (kSecondaryReadsPerBucket * sizeof(uint32_t)) +
+      (static_cast<uint64_t>(std::popcount(kSparseBits)) * sizeof(uint64_t)) +
+      (2 * sizeof(uint64_t));
   uint64_t sparse_budget = kSecondaryMetadataBytes + kSecondaryCandidatesBytes +
                            (2 * kSparseBucketBytes);
   spring::detail::ReorderSecondaryIndex sparse;
@@ -315,8 +336,9 @@ void check_secondary_sparse_budget(const spring::bbhashdict &dictionary,
   CHECK(sparse_budget == kSecondaryCandidatesBytes);
 }
 
-void check_secondary_full_budget(const spring::bbhashdict &dictionary,
-                                 const std::vector<std::bitset<64>> &reads) {
+void check_secondary_full_budget(
+    const spring::bbhashdict &dictionary,
+    const std::vector<std::bitset<kReadBitsetBits>> &reads) {
   spring::detail::ReorderSecondaryIndex index;
   constexpr uint64_t kBudget = 100000;
   uint64_t budget = kBudget;
@@ -325,13 +347,14 @@ void check_secondary_full_budget(const spring::bbhashdict &dictionary,
   CHECK(budget ==
         kBudget - kSecondaryMetadataBytes - (2 * kSecondaryBucketBytes));
   REQUIRE(index.bucket(1) != nullptr);
-  index.erase(1, 127);
+  index.erase(1, kSecondaryTestReadCount - 1);
   uint32_t found = 0;
-  CHECK(index.bucket(1)->find(0, ~uint64_t{0}, 64, 127, [&](uint32_t id) {
-    found = id;
-    return true;
-  }));
-  CHECK(found == 126);
+  CHECK(index.bucket(1)->find(0, ~uint64_t{0}, kSecondaryReadsPerBucket,
+                              kSecondaryTestReadCount - 1, [&](uint32_t id) {
+                                found = id;
+                                return true;
+                              }));
+  CHECK(found == kSecondaryTestReadCount - 2);
 }
 
 } // namespace
@@ -339,11 +362,12 @@ void check_secondary_full_budget(const spring::bbhashdict &dictionary,
 TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
   spring::bbhashdict dictionary;
   dictionary.numkeys = 2;
-  dictionary.dict_numreads = 128;
-  dictionary.startpos = {0, 64, 128};
+  dictionary.dict_numreads = kSecondaryTestReadCount;
+  dictionary.startpos = {0, kSecondaryReadsPerBucket, kSecondaryTestReadCount};
   dictionary.empty_bin.assign(2, 0);
-  const std::vector<std::bitset<64>> reads(128);
-  for (uint32_t i = 0; i < 128; ++i) {
+  const std::vector<std::bitset<kReadBitsetBits>> reads(
+      kSecondaryTestReadCount);
+  for (uint32_t i = 0; i < kSecondaryTestReadCount; ++i) {
     dictionary.read_id.push_back(i);
   }
   check_secondary_small_budget(dictionary, reads);
@@ -353,7 +377,8 @@ TEST_CASE("Secondary index respects its budget and crowded-bucket threshold") {
 }
 
 TEST_CASE("pthash internal and external builds produce unique slots") {
-  std::vector<uint64_t> keys(4096);
+  constexpr std::size_t kKeyCount = 4096;
+  std::vector<uint64_t> keys(kKeyCount);
   for (uint64_t i = 0; i < keys.size(); ++i) {
     keys.at(static_cast<std::size_t>(i)) = i;
   }
@@ -370,7 +395,9 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
   internal.build_in_internal_memory(keys.data(), keys.size());
   check_unique_slots(internal, keys);
 
-  for (const uint64_t ram : {16384ULL, 65536ULL}) {
+  constexpr uint64_t kSmallRamBytes = 16384;
+  constexpr uint64_t kLargeRamBytes = 65536;
+  for (const uint64_t ram : {kSmallRamBytes, kLargeRamBytes}) {
     CAPTURE(ram);
     config.ram = ram;
     spring::boophf_t external;
@@ -389,7 +416,9 @@ TEST_CASE("pthash internal and external builds produce unique slots") {
 }
 
 TEST_CASE("concurrent external pthash builds use independent temporary files") {
-  std::vector<uint64_t> keys(2048);
+  constexpr uint64_t kRamBytes = 65536;
+  constexpr std::size_t kKeyCount = 2048;
+  std::vector<uint64_t> keys(kKeyCount);
   for (uint64_t i = 0; i < keys.size(); ++i) {
     keys.at(static_cast<std::size_t>(i)) = i;
   }
@@ -400,7 +429,7 @@ TEST_CASE("concurrent external pthash builds use independent temporary files") {
   const auto build = [&] {
     pthash::build_configuration config;
     config.tmp_dir = dir.string();
-    config.ram = 65536;
+    config.ram = kRamBytes;
     spring::boophf_t index;
     index.build_in_external_memory(keys.data(), keys.size(), config);
     std::vector<uint8_t> slots(index.table_size());
@@ -438,11 +467,13 @@ TEST_CASE("external pthash memory budget is divided across dictionaries") {
 
 TEST_CASE("dictionary without eligible reads rejects lookups") {
   constexpr uint32_t kReadCount = 2;
-  std::array<std::bitset<64>, kReadCount> reads{};
-  std::array<uint16_t, kReadCount> lengths{8, 15};
+  constexpr uint16_t kDictionaryEnd = 15;
+  constexpr uint16_t kShortReadLength = 8;
+  std::array<std::bitset<kReadBitsetBits>, kReadCount> reads{};
+  std::array<uint16_t, kReadCount> lengths{kShortReadLength, kDictionaryEnd};
   spring::bbhashdict dictionary;
   dictionary.start = 0;
-  dictionary.end = 15;
+  dictionary.end = kDictionaryEnd;
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(),
                               {
                                   .numdict = 1,
@@ -462,18 +493,24 @@ TEST_CASE(
     "dictionary fingerprints retain eligible keys and reject absent probes") {
   const spring::ScopedParallelThreadBudget budget(2);
   constexpr uint32_t kReadCount = 4096;
-  std::vector<std::bitset<64>> reads(kReadCount);
-  std::vector<uint16_t> lengths(kReadCount, 32);
+  constexpr uint16_t kDictionaryEnd = 15;
+  constexpr uint16_t kEligibleReadLength = 32;
+  constexpr uint16_t kShortReadLength = 8;
+  constexpr uint32_t kShortReadPeriod = 7;
+  constexpr uint64_t kDictionaryKeyMask = UINT64_C(0xffffffff);
+  constexpr uint64_t kFirstAbsentKey = kDictionaryKeyMask + 1;
+  std::vector<std::bitset<kReadBitsetBits>> reads(kReadCount);
+  std::vector<uint16_t> lengths(kReadCount, kEligibleReadLength);
   for (uint32_t index = 0; index < kReadCount; ++index) {
-    reads.at(index) = std::bitset<64>(
+    reads.at(index) = std::bitset<kReadBitsetBits>(
         (static_cast<uint64_t>(index / 2) * UINT64_C(0x9e3779b97f4a7c15)));
-    if (index % 7 == 0) {
-      lengths.at(index) = 8;
+    if (index % kShortReadPeriod == 0) {
+      lengths.at(index) = kShortReadLength;
     }
   }
   spring::bbhashdict dictionary;
   dictionary.start = 0;
-  dictionary.end = 15;
+  dictionary.end = kDictionaryEnd;
   spring::constructdictionary(reads.data(), &dictionary, lengths.data(),
                               {
                                   .numdict = 1,
@@ -485,14 +522,14 @@ TEST_CASE(
     if (std::cmp_less_equal(lengths.at(index), dictionary.end)) {
       continue;
     }
-    const uint64_t key = reads.at(index).to_ullong() & UINT64_C(0xffffffff);
+    const uint64_t key = reads.at(index).to_ullong() & kDictionaryKeyMask;
     const auto slot = (*dictionary.bphf)(key);
     CHECK(dictionary.lookup(key) == slot);
     dictionary.mark_empty_bin(slot);
     CHECK(dictionary.lookup(key) == slot);
   }
   size_t rejected = 0;
-  for (uint64_t key = UINT64_C(1) << 32U; key < (UINT64_C(1) << 32U) + 4096;
+  for (uint64_t key = kFirstAbsentKey; key < kFirstAbsentKey + kReadCount;
        ++key) {
     const auto slot = dictionary.lookup(key);
     if (slot == dictionary.numkeys) {
@@ -510,9 +547,9 @@ TEST_CASE(
 // ---------------------------------------------------------------------------
 
 TEST_CASE("default level uses dense search for Illumina-scale reads") {
-  for (int readlen : {50, 100, 151, 250, 300}) {
+  for (int readlen : {50, 100, kTypicalIlluminaReadLength, 250, 300}) {
     CAPTURE(readlen);
-    const auto shift = settings(readlen, 6);
+    const auto shift = settings(readlen, kDefaultCompressionLevel);
     CHECK(shift.dense);
     CHECK(shift.shift_step == 1);
     CHECK(shift.maxshift == readlen / 2);
@@ -520,7 +557,7 @@ TEST_CASE("default level uses dense search for Illumina-scale reads") {
 }
 
 TEST_CASE("default level keeps coarse search for ultra-long reads") {
-  const auto shift = settings(1000, 6);
+  const auto shift = settings(1000, kDefaultCompressionLevel);
   CHECK_FALSE(shift.dense);
   CHECK(shift.shift_step == 2);
   CHECK(shift.maxshift == spring::kCoarseMaxReorderShift);
@@ -531,7 +568,7 @@ TEST_CASE("default level keeps coarse search for ultra-long reads") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("level 9 always uses dense search") {
-  for (int readlen : {80, 151, 300, 1000, 10000}) {
+  for (int readlen : {80, kTypicalIlluminaReadLength, 300, 1000, 10000}) {
     CAPTURE(readlen);
     const auto shift = settings(readlen, 9);
     CHECK(shift.dense);
@@ -545,22 +582,23 @@ TEST_CASE("level 9 always uses dense search") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("low levels keep dense search for classic short reads") {
-  for (int level : {1, 3, 5}) {
+  constexpr int kClassicReadLength = 100;
+  for (int level : {1, 3, kHighestLowCompressionLevel}) {
     CAPTURE(level);
-    const auto shift = settings(100, level);
+    const auto shift = settings(kClassicReadLength, level);
     CHECK(shift.dense);
     CHECK(shift.shift_step == 1);
-    CHECK(shift.maxshift == 50);
+    CHECK(shift.maxshift == kClassicReadLength / 2);
   }
 }
 
 TEST_CASE("low levels use coarse search for 151 bp Illumina") {
-  for (int level : {1, 3, 5}) {
+  for (int level : {1, 3, kHighestLowCompressionLevel}) {
     CAPTURE(level);
-    const auto shift = settings(151, level);
+    const auto shift = settings(kTypicalIlluminaReadLength, level);
     CHECK_FALSE(shift.dense);
     CHECK(shift.shift_step == 2);
-    CHECK(shift.maxshift == 50);
+    CHECK(shift.maxshift == kExpectedCoarseMaxShift);
   }
 }
 
@@ -568,7 +606,7 @@ TEST_CASE("low levels use coarse search for ultra-long reads") {
   const auto shift = settings(5000, 1);
   CHECK_FALSE(shift.dense);
   CHECK(shift.shift_step == 2);
-  CHECK(shift.maxshift == 50);
+  CHECK(shift.maxshift == kExpectedCoarseMaxShift);
 }
 
 // ---------------------------------------------------------------------------
@@ -576,17 +614,19 @@ TEST_CASE("low levels use coarse search for ultra-long reads") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("Illumina short threshold is 300 bp") {
-  CHECK(settings(300, 6).dense);
-  CHECK_FALSE(settings(301, 6).dense);
+  CHECK(settings(300, kDefaultCompressionLevel).dense);
+  CHECK_FALSE(settings(301, kDefaultCompressionLevel).dense);
 }
 
 TEST_CASE("dense reorder min level is 6") {
-  CHECK(settings(151, 6).dense);
-  CHECK_FALSE(settings(151, 5).dense);
+  CHECK(settings(kTypicalIlluminaReadLength, kDefaultCompressionLevel).dense);
+  CHECK_FALSE(
+      settings(kTypicalIlluminaReadLength, kHighestLowCompressionLevel).dense);
 }
 
 TEST_CASE("unset env vars do not mark overrides") {
-  const auto shift = settings(151, 6);
+  const auto shift =
+      settings(kTypicalIlluminaReadLength, kDefaultCompressionLevel);
   CHECK_FALSE(shift.max_shift_overridden);
   CHECK_FALSE(shift.shift_step_overridden);
   CHECK_FALSE(shift.invalid_max_shift_override);
@@ -600,41 +640,43 @@ TEST_CASE("unset env vars do not mark overrides") {
 
 TEST_CASE("valid MAX_REORDER_SHIFT raises the cap up to readlen/2") {
   // Level 1 would otherwise cap at 50 for 151 bp.
-  const auto shift = settings(151, 1, "75");
-  CHECK(shift.maxshift == 75);
+  const auto shift = settings(kTypicalIlluminaReadLength, 1, "75");
+  CHECK(shift.maxshift == kHalfTypicalReadLength);
   CHECK(shift.max_shift_overridden);
   CHECK_FALSE(shift.max_shift_uncapped);
   CHECK_FALSE(shift.invalid_max_shift_override);
 }
 
 TEST_CASE("MAX_REORDER_SHIFT 0 removes the cap") {
-  const auto shift = settings(151, 1, "0");
-  CHECK(shift.maxshift == 151 / 2);
+  const auto shift = settings(kTypicalIlluminaReadLength, 1, "0");
+  CHECK(shift.maxshift == kTypicalIlluminaReadLength / 2);
   CHECK(shift.max_shift_overridden);
   CHECK(shift.max_shift_uncapped);
 }
 
 TEST_CASE("MAX_REORDER_SHIFT above readlen/2 still clamps to readlen/2") {
-  CHECK(settings(151, 6, "200").maxshift == 75);
+  CHECK(settings(kTypicalIlluminaReadLength, kDefaultCompressionLevel, "200")
+            .maxshift == kHalfTypicalReadLength);
 }
 
 TEST_CASE("invalid MAX_REORDER_SHIFT falls back to auto without override") {
   for (const char *invalid : {"", "abc", "20bp", "-1", "1.5", "50x"}) {
-    const auto dense = settings(151, 6, invalid);
-    CHECK(dense.maxshift == 75);
+    const auto dense =
+        settings(kTypicalIlluminaReadLength, kDefaultCompressionLevel, invalid);
+    CHECK(dense.maxshift == kHalfTypicalReadLength);
     CHECK_FALSE(dense.max_shift_overridden);
     CHECK(dense.invalid_max_shift_override);
 
-    const auto coarse = settings(151, 1, invalid);
-    CHECK(coarse.maxshift == 50);
+    const auto coarse = settings(kTypicalIlluminaReadLength, 1, invalid);
+    CHECK(coarse.maxshift == kExpectedCoarseMaxShift);
     CHECK_FALSE(coarse.max_shift_overridden);
     CHECK(coarse.invalid_max_shift_override);
   }
 }
 
 TEST_CASE("out-of-range MAX_REORDER_SHIFT is invalid and keeps auto") {
-  const auto shift = settings(151, 1, "999999999999");
-  CHECK(shift.maxshift == 50);
+  const auto shift = settings(kTypicalIlluminaReadLength, 1, "999999999999");
+  CHECK(shift.maxshift == kExpectedCoarseMaxShift);
   CHECK_FALSE(shift.max_shift_overridden);
   CHECK(shift.invalid_max_shift_override);
 }
@@ -644,27 +686,30 @@ TEST_CASE("out-of-range MAX_REORDER_SHIFT is invalid and keeps auto") {
 // ---------------------------------------------------------------------------
 
 TEST_CASE("valid REORDER_SHIFT_STEP=1 uses full 1 bp sensitivity") {
-  const auto shift = settings(151, 1, nullptr, "1");
+  const auto shift = settings(kTypicalIlluminaReadLength, 1, nullptr, "1");
   CHECK(shift.shift_step == 1);
   CHECK(shift.shift_step_overridden);
   CHECK_FALSE(shift.invalid_shift_step_override);
 }
 
 TEST_CASE("REORDER_SHIFT_STEP is clamped to maxshift") {
-  const auto shift = settings(151, 1, nullptr, "1073741824");
-  CHECK(shift.shift_step == 50);
+  const auto shift =
+      settings(kTypicalIlluminaReadLength, 1, nullptr, "1073741824");
+  CHECK(shift.shift_step == kExpectedCoarseMaxShift);
   CHECK(shift.shift_step_overridden);
 }
 
 TEST_CASE("invalid REORDER_SHIFT_STEP falls back to auto without override") {
   for (const char *invalid : {"", "abc", "0", "-3", "2bp", "1.0"}) {
     CAPTURE(invalid);
-    const auto dense = settings(151, 6, nullptr, invalid);
+    const auto dense = settings(kTypicalIlluminaReadLength,
+                                kDefaultCompressionLevel, nullptr, invalid);
     CHECK(dense.shift_step == 1);
     CHECK_FALSE(dense.shift_step_overridden);
     CHECK(dense.invalid_shift_step_override);
 
-    const auto coarse = settings(151, 1, nullptr, invalid);
+    const auto coarse =
+        settings(kTypicalIlluminaReadLength, 1, nullptr, invalid);
     CHECK(coarse.shift_step == 2);
     CHECK_FALSE(coarse.shift_step_overridden);
     CHECK(coarse.invalid_shift_step_override);
@@ -678,8 +723,8 @@ TEST_CASE("short reads keep auto step 1 when shift override is invalid") {
 }
 
 TEST_CASE("combined overrides match the PR tuning example") {
-  const auto shift = settings(151, 1, "75", "1");
-  CHECK(shift.maxshift == 75);
+  const auto shift = settings(kTypicalIlluminaReadLength, 1, "75", "1");
+  CHECK(shift.maxshift == kHalfTypicalReadLength);
   CHECK(shift.shift_step == 1);
   CHECK(shift.max_shift_overridden);
   CHECK(shift.shift_step_overridden);
@@ -721,7 +766,8 @@ TEST_CASE("larger memory budgets raise the chunk cap") {
   const uint64_t eight_gib = 8ULL << 30U;
   const uint32_t chunk = spring::compute_reorder_chunk_reads(eight_gib);
   CHECK(chunk > spring::kDefaultReorderChunkReads);
-  CHECK(chunk == static_cast<uint32_t>((eight_gib / 2) / 40));
+  CHECK(chunk ==
+        static_cast<uint32_t>((eight_gib / 2) / kExpectedBitsetBytesPerRead));
 }
 
 TEST_CASE("chunk cap is clamped at 250M") {
@@ -737,14 +783,18 @@ TEST_CASE("disk-backed reorder caps chunks below the large memory-path floor") {
   constexpr uint64_t kGiB = 1ULL << 30U;
 
   CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
-            .available_memory_bytes = 0, .bytes_per_read = 40}) ==
+            .available_memory_bytes = 0,
+            .bytes_per_read = kExpectedBitsetBytesPerRead}) ==
         spring::kMaxDiskReorderChunkReads);
   CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
-            .available_memory_bytes = 16 * kGiB, .bytes_per_read = 40}) ==
+            .available_memory_bytes = 16 * kGiB,
+            .bytes_per_read = kExpectedBitsetBytesPerRead}) ==
         spring::kMaxDiskReorderChunkReads);
   CHECK(compute_disk_reorder_chunk_reads(reorder_chunk_sizing{
-            .available_memory_bytes = 2 * kGiB, .bytes_per_read = 40}) ==
-        (2 * kGiB / spring::kDiskReorderBitsetBudgetDivisor / 40));
+            .available_memory_bytes = 2 * kGiB,
+            .bytes_per_read = kExpectedBitsetBytesPerRead}) ==
+        (2 * kGiB / spring::kDiskReorderBitsetBudgetDivisor /
+         kExpectedBitsetBytesPerRead));
 }
 
 TEST_CASE("145M-read WGS fits in one chunk at 32 GiB budget") {
@@ -764,10 +814,10 @@ TEST_CASE("Reorder progress log 60-second interval fires correctly") {
 
   const auto ref = steady_clock::now();
 
-  CHECK((ref - (ref - seconds(60))) >= seconds(60));
-  CHECK((ref - (ref - seconds(61))) >= seconds(60));
-  CHECK_FALSE((ref - (ref - seconds(59))) >= seconds(60));
-  CHECK_FALSE((ref - (ref - seconds(1))) >= seconds(60));
+  CHECK((ref - (ref - kExpectedProgressInterval)) >= kExpectedProgressInterval);
+  CHECK((ref - (ref - seconds(61))) >= kExpectedProgressInterval);
+  CHECK_FALSE((ref - (ref - seconds(59))) >= kExpectedProgressInterval);
+  CHECK_FALSE((ref - (ref - seconds(1))) >= kExpectedProgressInterval);
 }
 
 TEST_CASE("Progress log interval resets after each log emission") {
@@ -778,15 +828,15 @@ TEST_CASE("Progress log interval resets after each log emission") {
   auto last_log_ts = fire_time;
 
   const auto check_30s = fire_time + seconds(30);
-  CHECK_FALSE((check_30s - last_log_ts) >= seconds(60));
+  CHECK_FALSE((check_30s - last_log_ts) >= kExpectedProgressInterval);
 
-  const auto check_60s = fire_time + seconds(60);
-  CHECK((check_60s - last_log_ts) >= seconds(60));
+  const auto check_60s = fire_time + kExpectedProgressInterval;
+  CHECK((check_60s - last_log_ts) >= kExpectedProgressInterval);
 
   last_log_ts = check_60s;
 
   const auto check_90s = fire_time + seconds(90);
-  CHECK_FALSE((check_90s - last_log_ts) >= seconds(60));
+  CHECK_FALSE((check_90s - last_log_ts) >= kExpectedProgressInterval);
 }
 
 // --- from reorder_quality_id_unit_tests.cpp ---
@@ -804,28 +854,30 @@ using spring::quality_id_detail::load_partitioned_batch_from_bytes;
 
 namespace {
 
+constexpr std::size_t kReferenceCapacity = 8;
+
 struct reference_update_case {
   std::string initial;
   std::string read;
   std::string expected;
-  std::array<int, 8> expected_counts;
+  std::array<int, kReferenceCapacity> expected_counts;
   int shift;
   bool reverse;
 };
 
 void check_reference_update(const reference_update_case &test) {
-  reorder_global<64> state(8);
+  reorder_global<kReadBitsetBits> state(static_cast<int>(kReferenceCapacity));
   setglobalarrays(state);
-  std::array<std::array<int, 8>, 4> count_storage{};
+  std::array<std::array<int, kReferenceCapacity>, 4> count_storage{};
   std::array<std::span<int>, 4> counts{
       count_storage.at(0),
       count_storage.at(1),
       count_storage.at(2),
       count_storage.at(3),
   };
-  std::bitset<64> read;
-  std::bitset<64> reference;
-  std::bitset<64> reverse_reference;
+  std::bitset<kReadBitsetBits> read;
+  std::bitset<kReadBitsetBits> reference;
+  std::bitset<kReadBitsetBits> reverse_reference;
   int reference_length = 0;
   const auto initial_length = static_cast<uint16_t>(test.initial.size());
   chartobitset(test.initial.c_str(), initial_length, read,
@@ -842,11 +894,11 @@ void check_reference_update(const reference_update_case &test) {
       test.reverse, test.shift, read_length, reference_length, state);
   const auto expected_length = test.expected.size();
   REQUIRE(reference_length == static_cast<int>(expected_length));
-  std::array<char, 9> actual{};
+  std::array<char, kReferenceCapacity + 1> actual{};
   spring::bitsettostring(reference, actual.data(),
                          static_cast<uint16_t>(reference_length), state);
   CHECK(std::string(actual.data()) == test.expected);
-  std::array<char, 9> expected_reverse{};
+  std::array<char, kReferenceCapacity + 1> expected_reverse{};
   spring::reverse_complement(test.expected.c_str(), expected_reverse.data(),
                              reference_length);
   spring::bitsettostring(reverse_reference, actual.data(),
@@ -909,15 +961,16 @@ TEST_CASE("reference counts preserve forward and reverse sliding updates") {
 }
 
 TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
-  std::bitset<64> reference;
-  std::vector<std::vector<std::bitset<64>>> length_masks(
-      4, std::vector<std::bitset<64>>(4, std::bitset<64>().set()));
+  std::bitset<kReadBitsetBits> reference;
+  std::vector<std::vector<std::bitset<kReadBitsetBits>>> length_masks(
+      4, std::vector<std::bitset<kReadBitsetBits>>(
+             4, std::bitset<kReadBitsetBits>().set()));
   std::array<uint16_t, 3> lengths{4, 4, 4};
   std::array<uint8_t, 3> remaining{0, 1, 1};
-  std::array<std::bitset<64>, 3> reads{};
+  std::array<std::bitset<kReadBitsetBits>, 3> reads{};
   std::array<spring::SpringMutex, 3> locks;
   uint32_t matched = 0;
-  spring::detail::reorder_candidate_search<64> search{
+  spring::detail::reorder_candidate_search<kReadBitsetBits> search{
       .ref = reference,
       .length_masks = length_masks,
       .read_lengths = lengths,
@@ -936,24 +989,28 @@ TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
   const std::array<uint32_t, 3> candidates{0, 1, 2};
 
   SUBCASE("probe leaves the first live candidate available") {
-    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    REQUIRE(spring::detail::scan_reorder_candidates<kReadBitsetBits>(candidates,
+                                                                     search));
     CHECK(matched == 1);
     CHECK(remaining.at(1) == 1);
     search.claim = true;
-    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    REQUIRE(spring::detail::scan_reorder_candidates<kReadBitsetBits>(candidates,
+                                                                     search));
     CHECK(matched == 1);
     CHECK(remaining.at(1) == 0);
-    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    REQUIRE(spring::detail::scan_reorder_candidates<kReadBitsetBits>(candidates,
+                                                                     search));
     CHECK(matched == 2);
     CHECK(remaining.at(2) == 0);
-    CHECK_FALSE(
-        spring::detail::scan_reorder_candidates<64>(candidates, search));
+    CHECK_FALSE(spring::detail::scan_reorder_candidates<kReadBitsetBits>(
+        candidates, search));
   }
   SUBCASE("immutable dictionary claims only owned reads") {
     search.worker = {.id = 0, .count = 2};
     search.mutate_dict = false;
     search.claim = true;
-    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    REQUIRE(spring::detail::scan_reorder_candidates<kReadBitsetBits>(candidates,
+                                                                     search));
     CHECK(matched == 2);
     CHECK(remaining.at(1) == 1);
     CHECK(remaining.at(2) == 0);
@@ -961,9 +1018,10 @@ TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
 }
 
 TEST_CASE("seed scans claim available reads in traversal order") {
-  std::array<uint8_t, 5> remaining{1, 0, 1, 0, 1};
-  std::array<spring::SpringMutex, 5> remaining_locks;
-  std::array<spring::SpringMutex, 5> read_locks;
+  constexpr std::size_t kReadCount = 5;
+  std::array<uint8_t, kReadCount> remaining{1, 0, 1, 0, 1};
+  std::array<spring::SpringMutex, kReadCount> remaining_locks;
+  std::array<spring::SpringMutex, kReadCount> read_locks;
   for (const bool mutate : {false, true}) {
     remaining = {1, 0, 1, 0, 1};
     CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
@@ -1157,11 +1215,11 @@ TEST_CASE("packed clean reads reject lengths exceeding bitset capacity") {
 
 TEST_CASE("reorder writer rejects partial singleton order records") {
   constexpr uint16_t kReadLength = 4;
-  reorder_global<64> state(kReadLength);
+  reorder_global<kReadBitsetBits> state(kReadLength);
   state.numreads = 1;
   state.num_thr = 1;
   setglobalarrays(state);
-  std::array<std::bitset<64>, 1> reads{};
+  std::array<std::bitset<kReadBitsetBits>, 1> reads{};
   std::array<uint16_t, 1> lengths{kReadLength};
   spring::reorder_encoder_artifact artifact;
   artifact.aligned_shards.resize(1);
@@ -1252,21 +1310,22 @@ TEST_CASE("initialize_reorder_dict_ranges clamps ultra-short reads") {
 }
 
 TEST_CASE("chartobitset uppercases and rejects invalid bases") {
-  reorder_global<64> rg(4);
+  reorder_global<kReadBitsetBits> rg(4);
   setglobalarrays(rg);
-  const std::bitset<64> *const *const basemask_ptrs = rg.basemask_ptrs.data();
+  const std::bitset<kReadBitsetBits> *const *const basemask_ptrs =
+      rg.basemask_ptrs.data();
 
   std::array<char, 5> lower{'a', 'c', 'g', 't', '\0'};
-  std::bitset<64> lower_bits;
+  std::bitset<kReadBitsetBits> lower_bits;
   chartobitset(lower.data(), 4, lower_bits, basemask_ptrs);
 
   std::array<char, 5> upper{'A', 'C', 'G', 'T', '\0'};
-  std::bitset<64> upper_bits;
+  std::bitset<kReadBitsetBits> upper_bits;
   chartobitset(upper.data(), 4, upper_bits, basemask_ptrs);
   CHECK(lower_bits == upper_bits);
 
   std::array<char, 5> invalid{'A', 'C', 'G', 'X', '\0'};
-  std::bitset<64> invalid_bits;
+  std::bitset<kReadBitsetBits> invalid_bits;
   CHECK_THROWS_AS(chartobitset(invalid.data(), 4, invalid_bits, basemask_ptrs),
                   std::runtime_error);
 
@@ -1359,15 +1418,16 @@ TEST_CASE("finalize_bucket_offsets includes the last bucket end") {
 }
 
 TEST_CASE("finalize_bucket_offsets handles a single key") {
+  constexpr uint32_t kBucketCount = 7;
   spring::bbhashdict dictionary;
   dictionary.numkeys = 1;
   constexpr size_t kBucketSlots = 2;
   dictionary.startpos.resize(kBucketSlots);
   dictionary.startpos.at(0) = 0;
-  dictionary.startpos.at(1) = 7;
+  dictionary.startpos.at(1) = kBucketCount;
 
   spring::detail::finalize_bucket_offsets(dictionary);
-  CHECK(dictionary.startpos.at(1) == 7);
+  CHECK(dictionary.startpos.at(1) == kBucketCount);
 }
 
 TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
@@ -1377,35 +1437,31 @@ TEST_CASE("bbhashdict::remove does not shrink bin on miss") {
   constexpr size_t kBucketSlots = 2;
   constexpr size_t kReadSlots = 4;
   constexpr uint32_t kMissingReadId = 999;
+  constexpr std::array<uint32_t, kReadSlots> kReadIds{10, 20, 30, 40};
   dictionary.startpos.resize(kBucketSlots);
   dictionary.startpos.at(0) = 0;
   dictionary.startpos.at(1) = 4;
   dictionary.read_id.resize(kReadSlots);
-  dictionary.read_id.at(0) = 10;
-  dictionary.read_id.at(1) = 20;
-  dictionary.read_id.at(2) = 30;
-  dictionary.read_id.at(3) = 40;
+  std::ranges::copy(kReadIds, dictionary.read_id.begin());
   dictionary.empty_bin.assign(1, uint8_t{0});
 
   const std::array<int64_t, 2> dictidx{0, 3};
   dictionary.remove(dictidx.data(), /*startposidx=*/0,
                     /*read_id_to_remove=*/kMissingReadId);
 
-  CHECK(dictionary.read_id.at(0) == 10);
-  CHECK(dictionary.read_id.at(1) == 20);
-  CHECK(dictionary.read_id.at(2) == 30);
-  CHECK(dictionary.read_id.at(3) == 40);
+  CHECK(std::ranges::equal(dictionary.read_id, kReadIds));
   CHECK_FALSE(dictionary.empty_bin.at(0));
 }
 
 TEST_CASE("bbhashdict::remove keeps a single-entry bin on miss") {
+  constexpr uint32_t kReadId = 10;
   spring::bbhashdict dictionary;
   dictionary.numkeys = 1;
   dictionary.dict_numreads = 1;
   dictionary.startpos.resize(2);
   dictionary.startpos.at(0) = 0;
   dictionary.startpos.at(1) = 1;
-  dictionary.read_id.assign(1, 10);
+  dictionary.read_id.assign(1, kReadId);
   dictionary.empty_bin.assign(1, uint8_t{0});
   const std::array<int64_t, 2> dictidx{0, 1};
 
@@ -1413,7 +1469,7 @@ TEST_CASE("bbhashdict::remove keeps a single-entry bin on miss") {
   dictionary.remove(dictidx.data(), 0, kMissingReadId);
   CHECK_FALSE(dictionary.empty_bin.at(0));
 
-  dictionary.remove(dictidx.data(), 0, /*read_id_to_remove=*/10);
+  dictionary.remove(dictidx.data(), 0, kReadId);
   CHECK(dictionary.empty_bin.at(0));
 }
 
@@ -1431,7 +1487,8 @@ TEST_CASE("reorder chunk size scales with the bitset width") {
   // A 128-byte bitset (long reads) keeps the same ~2 GB working set.
   CHECK(compute_reorder_chunk_reads(reorder_chunk_sizing{
             .available_memory_bytes = 0, .bytes_per_read = kWideBytes}) ==
-        uint64_t{spring::kDefaultReorderChunkReads} * 40 / kWideBytes);
+        uint64_t{spring::kDefaultReorderChunkReads} *
+            kExpectedBitsetBytesPerRead / kWideBytes);
   CHECK(
       compute_reorder_chunk_reads(reorder_chunk_sizing{
           .available_memory_bytes = 4 * kGiB, .bytes_per_read = kWideBytes}) <=

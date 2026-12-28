@@ -6,6 +6,7 @@
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -43,6 +44,9 @@ using spring::report_archive_audit;
 using spring::SpringReader;
 
 namespace {
+
+constexpr std::uintmax_t kMinimumMetadataBytesForTruncation = 16;
+constexpr int kLongReadFixtureRecords = 128;
 
 TEST_CASE("Malformed text-format metadata fails audit and decompression") {
   const std::string dir = "malformed_text_format_test_tmp";
@@ -214,7 +218,7 @@ TEST_CASE("Archive Integrity Verification Test") {
   const fs::path cp_path = fs::path(corrupt_dir) / "cp.bin";
   REQUIRE(fs::exists(cp_path));
   const auto cp_size = fs::file_size(cp_path);
-  REQUIRE(cp_size > 16);
+  REQUIRE(cp_size > kMinimumMetadataBytesForTruncation);
   fs::resize_file(cp_path, cp_size / 2);
 
   const std::string corrupted_sp = test_dir + "/corrupted.sp";
@@ -393,7 +397,8 @@ TEST_CASE(
   run_spring(spring_exe() + " -c --R1 " + q(input_fastq) + " -o " +
              q(archive_path) + " -t 4 -q lossless");
   constexpr int kLongReadLength = 700;
-  create_custom_fastq(long_input_fastq, 128, false, false, kLongReadLength);
+  create_custom_fastq(long_input_fastq, kLongReadFixtureRecords, false, false,
+                      kLongReadLength);
   run_spring(spring_exe() + " -c --R1 " + q(long_input_fastq) + " -o " +
              long_archive_path + " -t 4 -q lossless");
 
@@ -449,7 +454,8 @@ TEST_CASE("Corrupt long-read archive reports a normal decompression error") {
   const std::string decompress_log = test_dir + "/decompress.log";
 
   constexpr int kCorruptLongReadLength = 700;
-  create_custom_fastq(input_fastq, 128, false, false, kCorruptLongReadLength);
+  create_custom_fastq(input_fastq, kLongReadFixtureRecords, false, false,
+                      kCorruptLongReadLength);
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input_fastq) +
                                    " -o " + q(archive_path) + " -t 1";
@@ -507,7 +513,7 @@ TEST_CASE("Preview and SpringReader reject truncated metadata") {
   const fs::path cp_path = fs::path(corrupt_dir) / "cp.bin";
   REQUIRE(fs::exists(cp_path));
   const auto cp_size = fs::file_size(cp_path);
-  REQUIRE(cp_size > 16);
+  REQUIRE(cp_size > kMinimumMetadataBytesForTruncation);
   fs::resize_file(cp_path, cp_size / 2);
 
   fs::remove(fs::path(corrupt_dir) / "_repack_tmp.tar");

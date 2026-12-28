@@ -61,9 +61,10 @@ TEST_CASE("parallel_for propagates worker exceptions") {
 }
 
 TEST_CASE("parallel_for observes interruption between work items") {
+  constexpr int64_t kWorkItemCount = 100;
   std::atomic<int> completed{0};
   spring::clear_interrupt();
-  CHECK_THROWS_AS(parallel_for(0, 100, 1,
+  CHECK_THROWS_AS(parallel_for(0, kWorkItemCount, 1,
                                [&](int64_t) {
                                  ++completed;
                                  spring::request_interrupt();
@@ -72,8 +73,9 @@ TEST_CASE("parallel_for observes interruption between work items") {
   CHECK(completed.load() == 1);
 
   spring::request_interrupt();
-  CHECK_THROWS_AS(parallel_for(0, 100, 4, [&](int64_t) { ++completed; }),
-                  std::runtime_error);
+  CHECK_THROWS_AS(
+      parallel_for(0, kWorkItemCount, 4, [&](int64_t) { ++completed; }),
+      std::runtime_error);
   spring::clear_interrupt();
   CHECK(completed.load() == 1);
 
@@ -164,24 +166,26 @@ TEST_CASE("parallel_for grain size falls back to serial for tiny ranges") {
   constexpr int64_t kTinyRange = 100;
   parallel_for(0, kTinyRange,
                [&](int64_t index) { sum += static_cast<int>(index); });
-  CHECK(sum == 4950);
+  CHECK(sum == kTinyRange * (kTinyRange - 1) / 2);
 }
 
 TEST_CASE("parallel_for nested three levels deep completes") {
+  constexpr int kInnerWorkItems = 4;
   std::atomic<int> leaves{0};
   const int outer = spring::default_parallel_thread_count() * 2;
   spring::parallel_for(
       0, outer, outer,
       [&](int64_t) {
         spring::parallel_for(
-            0, 4, 4,
+            0, kInnerWorkItems, kInnerWorkItems,
             [&](int64_t) {
-              spring::parallel_for(0, 4, 4, [&](int64_t) { ++leaves; }, 1);
+              spring::parallel_for(0, kInnerWorkItems, kInnerWorkItems,
+                                   [&](int64_t) { ++leaves; }, 1);
             },
             1);
       },
       1);
-  CHECK(leaves.load() == outer * 16);
+  CHECK(leaves.load() == outer * kInnerWorkItems * kInnerWorkItems);
 }
 
 TEST_CASE("interrupt watchdog invokes its timeout handler") {

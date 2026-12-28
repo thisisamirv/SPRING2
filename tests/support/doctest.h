@@ -10,15 +10,9 @@
 #ifndef DOCTEST_LIBRARY_INCLUDED
 #define DOCTEST_LIBRARY_INCLUDED
 
-// Use upstream's standard-header mode instead of forward declarations in std.
 #ifndef DOCTEST_CONFIG_USE_STD_HEADERS
 #define DOCTEST_CONFIG_USE_STD_HEADERS
 #endif
-
-// Preserve doctest's implicit assertion conversions and native-type overloads.
-// The remaining exceptions are limited to the bundled framework's
-// implementation idioms.
-// NOLINTBEGIN(google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename)
 
 #if defined(__clang__) && __INCLUDE_LEVEL__ > 0
 #pragma clang system_header
@@ -124,9 +118,8 @@
 
 #if DOCTEST_MSVC
 #define DOCTEST_MSVC_SUPPRESS_WARNING_PUSH __pragma(warning(push))
-// MSVC rejects a parenthesized warning number in the disable pragma.
-#define DOCTEST_MSVC_SUPPRESS_WARNING(w)                                       \
-  __pragma(warning(disable : w)) // NOLINT(bugprone-macro-parentheses)
+
+#define DOCTEST_MSVC_SUPPRESS_WARNING(w) __pragma(warning(disable : w))
 #define DOCTEST_MSVC_SUPPRESS_WARNING_POP __pragma(warning(pop))
 #define DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(w)                             \
   DOCTEST_MSVC_SUPPRESS_WARNING_PUSH DOCTEST_MSVC_SUPPRESS_WARNING(w)
@@ -252,7 +245,7 @@
 #define DOCTEST_SUPPRESS_PRIVATE_WARNINGS_POP                                  \
   DOCTEST_SUPPRESS_COMMON_WARNINGS_POP
 
-#endif // DOCTEST_PARTS_PUBLIC_WARNINGS
+#endif
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
@@ -292,15 +285,14 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #ifndef DOCTEST_CONFIG_NO_MULTI_LANE_ATOMICS
 #define DOCTEST_CONFIG_NO_MULTI_LANE_ATOMICS
 #endif
-#endif // defined(WINAPI_FAMILY) && (WINAPI_FAMILY == WINAPI_FAMILY_APP)
+#endif
 #if DOCTEST_MSVC && !defined(DOCTEST_CONFIG_WINDOWS_SEH)
 #define DOCTEST_CONFIG_WINDOWS_SEH
-#endif // DOCTEST_MSVC && !defined(DOCTEST_CONFIG_WINDOWS_SEH)
+#endif
 #if defined(DOCTEST_CONFIG_NO_WINDOWS_SEH) &&                                  \
     defined(DOCTEST_CONFIG_WINDOWS_SEH)
 #undef DOCTEST_CONFIG_WINDOWS_SEH
-#endif // defined(DOCTEST_CONFIG_NO_WINDOWS_SEH) &&
-       // defined(DOCTEST_CONFIG_WINDOWS_SEH)
+#endif
 
 #if !defined(_WIN32) && !defined(__QNX__) &&                                   \
     !defined(DOCTEST_CONFIG_POSIX_SIGNALS) && !defined(__EMSCRIPTEN__) &&      \
@@ -439,7 +431,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #else
 #include <ciso646>
 #endif
-#endif // clang
+#endif
 
 #ifdef _LIBCPP_VERSION
 #ifndef DOCTEST_CONFIG_USE_STD_HEADERS
@@ -498,8 +490,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 namespace doctest::detail {
 DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wunused-function")
-static DOCTEST_CONSTEXPR auto consume(const int * /*unused*/,
-                                      int /*unused*/) noexcept -> int {
+static DOCTEST_CONSTEXPR auto consume(const int *, int) noexcept -> int {
   return 0;
 }
 DOCTEST_CLANG_SUPPRESS_WARNING_POP
@@ -560,7 +551,7 @@ DOCTEST_GCC_SUPPRESS_WARNING_POP
 
 namespace doctest::detail {
 DOCTEST_INTERFACE auto isDebuggerActive() -> bool;
-} // namespace doctest::detail
+}
 
 #endif
 
@@ -574,13 +565,12 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #include <cstddef>
 #include <istream>
 #include <ostream>
-#else // DOCTEST_CONFIG_USE_STD_HEADERS
+#else
 
 DOCTEST_MSVC_SUPPRESS_WARNING_PUSH
-DOCTEST_MSVC_SUPPRESS_WARNING(4643) // Forward declaring 'X' in namespace std is
-                                    // not permitted by the C++ Standard.
-DOCTEST_MSVC_SUPPRESS_WARNING(5285) // Cannot declare a specialization for
-                                    // 'template name': template argument.
+DOCTEST_MSVC_SUPPRESS_WARNING(4643)
+
+DOCTEST_MSVC_SUPPRESS_WARNING(5285)
 
 namespace std {
 typedef decltype(nullptr) nullptr_t;
@@ -596,8 +586,7 @@ basic_ostream<char, traits> &operator<<(basic_ostream<char, traits> &,
 template <class charT, class traits> class basic_istream;
 using istream = basic_istream<char, char_traits<char>>;
 template <class... Types>
-DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(
-    5285) // Specializing template std::tuple is forbidden
+DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(5285)
 class tuple;
 DOCTEST_MSVC_SUPPRESS_WARNING_POP
 #if DOCTEST_MSVC >= DOCTEST_COMPILER(19, 20, 0)
@@ -614,7 +603,7 @@ DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
 namespace doctest {
 using std::size_t;
-} // namespace doctest
+}
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -626,7 +615,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 
 #ifdef DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
 #include <type_traits>
-#endif // DOCTEST_CONFIG_INCLUDE_TYPE_TRAITS
+#endif
 
 namespace doctest::detail::types {
 
@@ -800,7 +789,6 @@ public:
 
   String(std::istream &in, size_type in_size);
 
-  // GCC needs parentheses to distinguish the constraint from the initializer.
   template <typename T>
   String(const T &in)
     requires(detail::is_std_string<T>::value)
@@ -898,7 +886,7 @@ template <typename T> struct should_stringify_as_underlying_type {
   static DOCTEST_CONSTEXPR bool value =
       detail::types::is_enum_v<T> &&
       !doctest::detail::has_insertion_operator<T>::value;
-  // cppcheck cannot parse the negation directly in a requires clause.
+
   static DOCTEST_CONSTEXPR bool use_string_maker = !value;
 };
 
@@ -925,7 +913,7 @@ DOCTEST_INTERFACE auto tlssPop() -> String;
 
 template <bool C> struct StringMakerBase {
   template <typename T>
-  static auto convert(const DOCTEST_REF_WRAP(T) /*unused*/) -> String {
+  static auto convert(const DOCTEST_REF_WRAP(T)) -> String {
 #ifdef DOCTEST_CONFIG_REQUIRE_STRINGIFICATION_FOR_ALL_USED_TYPES
     static_assert(
         deferred_false<T>::value,
@@ -1192,7 +1180,7 @@ struct DOCTEST_INTERFACE Approx {
   template <typename T>
   explicit Approx(const T &value,
                   detail::types::enable_if_t<std::is_constructible_v<double, T>>
-                      * /*unused*/ = static_cast<T *>(nullptr)) {
+                      * = static_cast<T *>(nullptr)) {
     *this = static_cast<double>(value);
   }
 #endif
@@ -1342,7 +1330,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 namespace doctest {
 namespace detail {
 struct DOCTEST_INTERFACE TestCase;
-} // namespace detail
+}
 
 struct ContextOptions {
   std::ostream *cout = nullptr;
@@ -1489,7 +1477,7 @@ enum Enum {
   DT_CHECK_UNARY_FALSE = is_normal | is_false | is_unary | is_check,
   DT_REQUIRE_UNARY_FALSE = is_normal | is_false | is_unary | is_require,
 };
-} // namespace assertType
+}
 
 DOCTEST_INTERFACE auto assertString(assertType::Enum at) -> const char *;
 DOCTEST_INTERFACE auto failureString(assertType::Enum at) -> const char *;
@@ -1577,13 +1565,12 @@ DOCTEST_GCC_SUPPRESS_WARNING("-Wsign-conversion")
 DOCTEST_GCC_SUPPRESS_WARNING("-Wsign-compare")
 
 DOCTEST_MSVC_SUPPRESS_WARNING_PUSH
-// https://stackoverflow.com/questions/39479163 what's the difference between
-// 4018 and 4389
-DOCTEST_MSVC_SUPPRESS_WARNING(4388) // signed/unsigned mismatch
-DOCTEST_MSVC_SUPPRESS_WARNING(4389) // 'operator' : signed/unsigned mismatch
-DOCTEST_MSVC_SUPPRESS_WARNING(4018) // 'expression' : signed/unsigned mismatch
 
-#endif // DOCTEST_CONFIG_NO_COMPARISON_WARNING_SUPPRESSION
+DOCTEST_MSVC_SUPPRESS_WARNING(4388)
+DOCTEST_MSVC_SUPPRESS_WARNING(4389)
+DOCTEST_MSVC_SUPPRESS_WARNING(4018)
+
+#endif
 
 namespace doctest::detail {
 
@@ -1674,11 +1661,11 @@ DOCTEST_RELATIONAL_OP(ge, >=)
 
 namespace binaryAssertComparison {
 enum Enum { eq = 0, ne, gt, lt, ge, le };
-} // namespace binaryAssertComparison
+}
 
 template <int, class L, class R> struct RelationalComparator {
-  auto operator()(const DOCTEST_REF_WRAP(L) /*unused*/,
-                  const DOCTEST_REF_WRAP(R) /*unused*/) const -> bool {
+  auto operator()(const DOCTEST_REF_WRAP(L), const DOCTEST_REF_WRAP(R)) const
+      -> bool {
     return false;
   }
 };
@@ -1704,7 +1691,7 @@ DOCTEST_CLANG_SUPPRESS_WARNING_POP
 DOCTEST_GCC_SUPPRESS_WARNING_POP
 DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-#endif // DOCTEST_CONFIG_NO_COMPARISON_WARNING_SUPPRESSION
+#endif
 
 } // namespace doctest::detail
 
@@ -2382,7 +2369,7 @@ namespace doctest {
 
 DOCTEST_INTERFACE auto skipPathFromFilename(const char *file) -> const char *;
 
-} // namespace doctest
+}
 
 DOCTEST_SUPPRESS_PUBLIC_WARNINGS_POP
 
@@ -2562,7 +2549,7 @@ enum Enum {
   FailedExactlyNumTimes = 256,
   CouldHaveFailedAndDid = 512,
 };
-} // namespace TestCaseFailureReason
+}
 
 struct DOCTEST_INTERFACE CurrentTestCaseStats {
   int numAssertsCurrentTest = 0;
@@ -2685,8 +2672,7 @@ DOCTEST_SUPPRESS_PUBLIC_WARNINGS_PUSH
 #ifndef DOCTEST_CONFIG_DISABLE
 
 namespace doctest::detail {
-template <typename T>
-auto instantiationHelper(const T & /*unused*/) noexcept -> int {
+template <typename T> auto instantiationHelper(const T &) noexcept -> int {
   return 0;
 }
 
@@ -4055,7 +4041,6 @@ DOCTEST_CLANG_SUPPRESS_WARNING_POP
 
 DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 
-// required includes - will go only in one translation unit!
 #include <climits>
 #include <cmath>
 #include <ctime>
@@ -4088,7 +4073,7 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 #define DOCTEST_DECLARE_MUTEX(name)
 #define DOCTEST_DECLARE_STATIC_MUTEX(name)
 #define DOCTEST_LOCK_MUTEX(name)
-#endif // DOCTEST_CONFIG_NO_MULTITHREADING
+#endif
 #include <cctype>
 #include <cfloat>
 #include <cstdint>
@@ -4108,9 +4093,8 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 #ifndef DOCTEST_PLATFORM_WINDOWS
 #include <sys/time.h>
 #include <unistd.h>
-#endif // DOCTEST_PLATFORM_WINDOWS
+#endif
 
-// counts the number of elements in a C array
 #define DOCTEST_COUNTOF(x) (sizeof(x) / sizeof(x[0]))
 
 #ifdef DOCTEST_CONFIG_DISABLE
@@ -4637,12 +4621,6 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 namespace doctest {
 namespace detail {
 
-/**
- * Compatibility wrapper around:
- *   - std::uncaught_exception
- *   - std::uncaught_exceptions
- * ...depending on the availability of each function
- */
 bool has_uncaught_exceptions();
 
 template <typename Ex> DOCTEST_NORETURN void throw_exception(const Ex &e) {
@@ -4743,43 +4721,28 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_POP
 #ifndef DOCTEST_PARTS_PRIVATE_EXT_WINDOWS
 #define DOCTEST_PARTS_PRIVATE_EXT_WINDOWS
 
-// TODO: This wrapper should really be applied at the call site, but there's a
-// bug in our Codecov
-//  setup causing conditional guards around includes to conflict with `--remap`.
 #ifdef DOCTEST_PLATFORM_WINDOWS
 
-// Internal windows headers require explicit supressions to handle
-// `-weverything`.
 DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wnonportable-system-include-path")
 DOCTEST_MSVC_SUPPRESS_WARNING_PUSH
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4265) // virtual functions, but destructor is not virtual
-DOCTEST_MSVC_SUPPRESS_WARNING(4350) // 'member1' called instead of 'member2'
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4548) // before comma no effect; expected side - effect
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4623) // default constructor was implicitly deleted
-DOCTEST_MSVC_SUPPRESS_WARNING(4625) // copy constructor was implicitly deleted
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4626) // assignment operator was implicitly deleted
-DOCTEST_MSVC_SUPPRESS_WARNING(4668) // not defined as a preprocessor macro
-DOCTEST_MSVC_SUPPRESS_WARNING(4774) // format string not a string literal
-DOCTEST_MSVC_SUPPRESS_WARNING(4820) // padding
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4865) // the underlying type will change if '/Zc:enumTypes' is passed
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    4986) // exception specification does not match previous
-DOCTEST_MSVC_SUPPRESS_WARNING(5026) // move constructor was implicitly deleted
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    5027) // move assignment operator implicitly deleted
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    5039) // pointer to pot. throwing function passed to extern C
-DOCTEST_MSVC_SUPPRESS_WARNING(5045) // Spectre mitigation for memory load
-DOCTEST_MSVC_SUPPRESS_WARNING(
-    5105) // macro producing 'defined' has undefined behavior
-DOCTEST_MSVC_SUPPRESS_WARNING(5262) // implicit fall-through
+DOCTEST_MSVC_SUPPRESS_WARNING(4265)
+DOCTEST_MSVC_SUPPRESS_WARNING(4350)
+DOCTEST_MSVC_SUPPRESS_WARNING(4548)
+DOCTEST_MSVC_SUPPRESS_WARNING(4623)
+DOCTEST_MSVC_SUPPRESS_WARNING(4625)
+DOCTEST_MSVC_SUPPRESS_WARNING(4626)
+DOCTEST_MSVC_SUPPRESS_WARNING(4668)
+DOCTEST_MSVC_SUPPRESS_WARNING(4774)
+DOCTEST_MSVC_SUPPRESS_WARNING(4820)
+DOCTEST_MSVC_SUPPRESS_WARNING(4865)
+DOCTEST_MSVC_SUPPRESS_WARNING(4986)
+DOCTEST_MSVC_SUPPRESS_WARNING(5026)
+DOCTEST_MSVC_SUPPRESS_WARNING(5027)
+DOCTEST_MSVC_SUPPRESS_WARNING(5039)
+DOCTEST_MSVC_SUPPRESS_WARNING(5045)
+DOCTEST_MSVC_SUPPRESS_WARNING(5105)
+DOCTEST_MSVC_SUPPRESS_WARNING(5262)
 
-// defines for a leaner windows.h
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #define DOCTEST_UNDEF_WIN32_LEAN_AND_MEAN
@@ -4789,11 +4752,10 @@ DOCTEST_MSVC_SUPPRESS_WARNING(5262) // implicit fall-through
 #define DOCTEST_UNDEF_NOMINMAX
 #endif
 
-// not sure what AfxWin.h is for - here I do what Catch does
 #ifdef __AFXDLL
-#include <AfxWin.h> // IWYU pragma: export
+#include <AfxWin.h>
 #else
-#include <windows.h> // IWYU pragma: export
+#include <windows.h>
 #endif
 
 #ifdef DOCTEST_UNDEF_WIN32_LEAN_AND_MEAN
@@ -4808,9 +4770,9 @@ DOCTEST_MSVC_SUPPRESS_WARNING(5262) // implicit fall-through
 DOCTEST_CLANG_SUPPRESS_WARNING_POP
 DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-#endif // DOCTEST_PLATFORM_WINDOWS
+#endif
 
-#endif // DOCTEST_PARTS_PRIVATE_EXT_WINDOWS
+#endif
 
 #ifdef DOCTEST_PLATFORM_WINDOWS
 #include <io.h>
@@ -4829,11 +4791,9 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 #endif
 #endif
 
-// this is a fix for https://github.com/doctest/doctest/issues/348
-// https://mail.gnome.org/archives/xml/2012-January/msg00000.html
 #if !defined(HAVE_UNISTD_H) && !defined(STDOUT_FILENO)
 #define STDOUT_FILENO fileno(stdout)
-#endif // HAVE_UNISTD_H
+#endif
 
 namespace doctest {
 
@@ -6263,10 +6223,6 @@ ContextScopeBase::ContextScopeBase(ContextScopeBase &&other) noexcept {
   g_infoContexts.push_back(this);
 }
 
-// destroy cannot be inlined into the destructor because that would mean calling
-// stringify after ContextScope has been destroyed (base class destructors run
-// after derived class destructors). Instead, ContextScope calls this method
-// directly from its destructor.
 void ContextScopeBase::destroy() {
   if (detail::has_uncaught_exceptions()) {
     std::ostringstream s;
@@ -6446,24 +6402,24 @@ String translateActiveException() noexcept {
   for (auto &curr : translators)
     if (curr->translate(res))
       return res;
-  // clang-format off
-    DOCTEST_GCC_SUPPRESS_WARNING_WITH_PUSH("-Wcatch-value")
-    try {
-        throw;
-    } catch (std::exception &ex) {
-        return ex.what();
-    } catch (std::string &msg) {
-        return msg.c_str();
-    } catch (const char *msg) {
-        return msg? msg : "(nullptr)";
-    } catch (std::nullptr_t) {
-        return "(nullptr)";
-    } catch (...) {
-        return "unknown exception";
-    }
-    DOCTEST_GCC_SUPPRESS_WARNING_POP
-  // clang-format on
-#else // DOCTEST_CONFIG_NO_EXCEPTIONS
+
+  DOCTEST_GCC_SUPPRESS_WARNING_WITH_PUSH("-Wcatch-value")
+  try {
+    throw;
+  } catch (std::exception &ex) {
+    return ex.what();
+  } catch (std::string &msg) {
+    return msg.c_str();
+  } catch (const char *msg) {
+    return msg ? msg : "(nullptr)";
+  } catch (std::nullptr_t) {
+    return "(nullptr)";
+  } catch (...) {
+    return "unknown exception";
+  }
+  DOCTEST_GCC_SUPPRESS_WARNING_POP
+
+#else
   return "";
 #endif
 }
@@ -6494,14 +6450,12 @@ bool checkIfShouldThrow(assertType::Enum at) {
   return false;
 }
 
-DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(
-    4996) // std::uncaught_exception is deprecated in C++17
+DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4996)
 DOCTEST_GCC_SUPPRESS_WARNING_WITH_PUSH("-Wdeprecated-declarations")
 DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wdeprecated-declarations")
 
 bool has_uncaught_exceptions() {
-// Derived from
-// https://github.com/uxlfoundation/oneTBB/blob/v2023.0.0/include/oneapi/tbb/detail/_config.h#L342
+
 #if (defined(_MSC_VER) && _MSC_VER >= 1900) ||                                 \
     (defined(__cpp_lib_uncaught_exceptions) &&                                 \
      __cpp_lib_uncaught_exceptions >= 201411L &&                               \
@@ -8422,9 +8376,6 @@ String &String::operator+=(const String &other) {
 
       memcpy(temp, data.ptr, my_old_size);
 
-      /* Assign the new buffer into `data.ptr` before freeing the old buffer
-       * to avoid any analyzer false positives about use-after-free. The old
-       * buffer is kept in `old_ptr` and freed after the swap. */
       char *old_ptr = data.ptr;
       data.size = total_size;
       data.ptr = temp;
@@ -8839,7 +8790,7 @@ uint64_t getCurrentTicks() {
   QueryPerformanceCounter(&t);
   return ((t.QuadPart - hzo.QuadPart) * LONGLONG(1000000)) / hz.QuadPart;
 }
-#else // DOCTEST_PLATFORM_WINDOWS
+#else
 uint64_t getCurrentTicks() {
   timeval t;
   gettimeofday(&t, nullptr);
@@ -9230,5 +9181,3 @@ void XmlWriter::newlineIfNecessary() {
 DOCTEST_SUPPRESS_PRIVATE_WARNINGS_POP
 
 #endif
-
-// NOLINTEND(google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename)

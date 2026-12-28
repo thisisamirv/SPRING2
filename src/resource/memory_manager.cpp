@@ -1093,12 +1093,13 @@ auto parse_pbs_exec_vnode_memory(const std::string_view exec_vnode)
   uint64_t total_memory = 0;
   size_t search_start = 0;
   bool found_memory = false;
+  constexpr std::string_view kMemoryValuePrefix = ":MEM=";
   while (true) {
-    const size_t memory_key = upper.find(":MEM=", search_start);
+    const size_t memory_key = upper.find(kMemoryValuePrefix, search_start);
     if (memory_key == std::string::npos) {
       break;
     }
-    const size_t value_start = memory_key + 5;
+    const size_t value_start = memory_key + kMemoryValuePrefix.size();
     const size_t value_end = upper.find_first_of(":)+, \t\r\n", value_start);
     const auto memory = parse_memory_amount_bytes(
         exec_vnode.substr(
@@ -1142,7 +1143,8 @@ auto pbs_memory_limit_bytes() -> std::optional<uint64_t> {
 auto grid_engine_slots_on_node() -> uint64_t {
   const std::string hostfile_path = environment_value("PE_HOSTFILE");
   if (!hostfile_path.empty()) {
-    std::array<char, 256> hostname{};
+    constexpr std::size_t kHostnameCapacity = 256;
+    std::array<char, kHostnameCapacity> hostname{};
     if (gethostname(hostname.data(), hostname.size()) != 0) {
       return 1;
     }

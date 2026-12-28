@@ -248,6 +248,10 @@ auto run_process_impl(const std::vector<std::string> &command_args,
       capture_path);
 }
 #else
+constexpr int kPosixCommandCannotExecuteStatus = 126;
+constexpr int kPosixCommandNotFoundStatus = 127;
+constexpr mode_t kCapturedOutputFileMode = 0666;
+
 auto run_process_impl(const std::vector<std::string> &command_args,
                       const std::filesystem::path *capture_path)
     -> ProcessResult {
@@ -268,7 +272,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     int action_error = posix_spawn_file_actions_init(&file_actions);
     if (action_error != 0) {
       return {
-          .status = 126,
+          .status = kPosixCommandCannotExecuteStatus,
           .launch_error =
               std::string("Unable to initialize process file actions: ") +
               std::strerror(action_error),
@@ -276,7 +280,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     }
     action_error = posix_spawn_file_actions_addopen(
         &file_actions, STDOUT_FILENO, capture_path->c_str(),
-        O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
     if (action_error == 0) {
       action_error = posix_spawn_file_actions_adddup2(
           &file_actions, STDOUT_FILENO, STDERR_FILENO);
@@ -284,7 +288,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
     if (action_error != 0) {
       posix_spawn_file_actions_destroy(&file_actions);
       return {
-          .status = 126,
+          .status = kPosixCommandCannotExecuteStatus,
           .launch_error = std::string("Unable to configure process output: ") +
                           std::strerror(action_error),
       };
@@ -300,7 +304,8 @@ auto run_process_impl(const std::vector<std::string> &command_args,
   }
   if (spawn_error != 0) {
     return {
-        .status = spawn_error == ENOENT ? 127 : 126,
+        .status = spawn_error == ENOENT ? kPosixCommandNotFoundStatus
+                                        : kPosixCommandCannotExecuteStatus,
         .launch_error = std::string("Unable to start process: ") +
                         std::strerror(spawn_error),
     };

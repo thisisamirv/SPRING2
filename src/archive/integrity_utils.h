@@ -30,14 +30,15 @@ namespace spring {
 inline void update_record_crc(uint32_t &crc, const std::string &data,
                               const bool length_framed = true) {
   if (length_framed) {
+    constexpr unsigned kBitsPerByte = std::numeric_limits<uint8_t>::digits;
     const uint32_t len = static_cast<uint32_t>(
         std::min(data.size(),
                  static_cast<size_t>(std::numeric_limits<uint32_t>::max())));
     const std::array<uint8_t, 4> len_bytes{
         static_cast<uint8_t>(len),
-        static_cast<uint8_t>(len >> 8U),
-        static_cast<uint8_t>(len >> 16U),
-        static_cast<uint8_t>(len >> 24U),
+        static_cast<uint8_t>(len >> kBitsPerByte),
+        static_cast<uint8_t>(len >> (2U * kBitsPerByte)),
+        static_cast<uint8_t>(len >> (3U * kBitsPerByte)),
     };
     crc = libdeflate_crc32(crc, len_bytes.data(), sizeof(len_bytes));
   }

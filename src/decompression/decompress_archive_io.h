@@ -7,8 +7,10 @@
 #include "archive_record_reconstruction.h"
 #include "params.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -204,9 +206,14 @@ auto resolve_archive_encoding_thread_count(const compression_params &cp) -> int;
 [[nodiscard]] auto resolve_num_reads_per_block(const compression_params &cp,
                                                bool long_mode) -> uint32_t;
 
+inline constexpr std::size_t kNoiseTableByteValues =
+    static_cast<std::size_t>(std::numeric_limits<uint8_t>::max()) + 1;
+using decoded_noise_lookup =
+    std::array<std::array<char, kNoiseTableByteValues>, kNoiseTableByteValues>;
+
 // 256×256 so apply_noise_codes_to_read can index any uint8_t safely; unset
 // entries stay '\0' and are rejected as invalid noise codes.
-void set_dec_noise_array(std::array<std::array<char, 256>, 256> &dec_noise);
+void set_dec_noise_array(decoded_noise_lookup &dec_noise);
 
 } // namespace spring
 

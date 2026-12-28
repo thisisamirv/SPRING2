@@ -6,12 +6,14 @@
 #include "decompression/archive_record_reconstruction.h"
 #include "integration_test_support.h"
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -197,22 +199,34 @@ TEST_CASE("Irregular text formatting is restored byte for byte") {
     int line = 0;
     constexpr int record_count = 200;
     constexpr int read_length = 60;
+    constexpr int kBarePlusPeriod = 9;
+    constexpr int kBarePlusPhase = 4;
+    constexpr int kCommentPeriod = 17;
+    constexpr int kCommentPhase = 5;
+    constexpr int kRecordBaseMultiplier = 7;
+    constexpr int kPositionBaseMultiplier = 3;
+    constexpr int kPositionBaseDivisor = 5;
+    constexpr int kNewlineExceptionPeriod = 11;
+    constexpr std::string_view kBases = "ACGT";
     for (int record = 0; record < record_count; ++record) {
       const std::string name = "pair" + std::to_string(record);
       std::string plus = crlf_majority ? "+" + name : "+";
-      if (record % 9 == 4) {
+      if (record % kBarePlusPeriod == kBarePlusPhase) {
         plus = crlf_majority ? "+" : "+" + name;
-      } else if (record % 17 == 5) {
+      } else if (record % kCommentPeriod == kCommentPhase) {
         plus = "+comment " + std::to_string(record);
       }
       std::string sequence;
       for (int base = 0; base < read_length; ++base) {
-        sequence.push_back(
-            "ACGT"[((record * 7) + (base * 3) + (base / 5)) % 4]);
+        const auto base_index = static_cast<std::size_t>(
+            ((record * kRecordBaseMultiplier) +
+             (base * kPositionBaseMultiplier) + (base / kPositionBaseDivisor)) %
+            static_cast<int>(kBases.size()));
+        sequence.push_back(kBases.at(base_index));
       }
       for (const std::string &content :
            {"@" + name, sequence, plus, std::string(read_length, 'I')}) {
-        const bool minority = ++line % 11 == 0;
+        const bool minority = ++line % kNewlineExceptionPeriod == 0;
         text += content + (crlf_majority != minority ? "\r\n" : "\n");
       }
     }
@@ -273,7 +287,8 @@ TEST_CASE("Stripping IDs keeps wrapped FASTA line structure") {
 
   std::string input_text;
   std::string expected_text;
-  for (int record = 0; record < 20; ++record) {
+  constexpr int kRecordCount = 20;
+  for (int record = 0; record < kRecordCount; ++record) {
     const std::string body = "ACGTACGTAC\r\nGGTTAACC\nTTGG\n";
     input_text += ">r" + std::to_string(record) + "\n" + body;
     expected_text += body;

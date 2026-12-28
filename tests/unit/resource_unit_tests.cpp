@@ -82,22 +82,26 @@ TEST_CASE("disk budget rejects writes that would consume the safety reserve") {
 }
 
 TEST_CASE("strict memory budget accounts C heap allocations") {
+  constexpr uint64_t kBudgetHeadroom = 512;
+  constexpr std::size_t kAllocationBytes = 8;
+  constexpr std::size_t kResizedBytes = 32;
   const uint64_t baseline = spring::memory_budget_used_bytes() +
                             spring::memory_budget_thread_stack_bytes();
-  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
+  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - kBudgetHeadroom);
   {
-    const spring::ScopedMemoryBudget budget(baseline + 512, 0);
-    auto *allocation =
-        static_cast<unsigned char *>(spring_memory_budget_calloc(8, 1));
+    const spring::ScopedMemoryBudget budget(baseline + kBudgetHeadroom, 0);
+    auto *allocation = static_cast<unsigned char *>(
+        spring_memory_budget_calloc(kAllocationBytes, 1));
     REQUIRE(allocation != nullptr);
-    const std::span<unsigned char> allocated_bytes(allocation, 8);
+    const std::span<unsigned char> allocated_bytes(allocation,
+                                                   kAllocationBytes);
     CHECK(std::ranges::all_of(
         allocated_bytes, [](const unsigned char byte) { return byte == 0; }));
     constexpr unsigned char kPatternByte = 0x5a;
     std::memcpy(allocation, &kPatternByte, sizeof(kPatternByte));
 
     auto *resized = static_cast<unsigned char *>(
-        spring_memory_budget_realloc(allocation, 32));
+        spring_memory_budget_realloc(allocation, kResizedBytes));
     REQUIRE(resized != nullptr);
     unsigned char resized_byte = 0;
     std::memcpy(&resized_byte, resized, sizeof(resized_byte));
@@ -110,9 +114,11 @@ TEST_CASE("strict memory budget accounts C heap allocations") {
 }
 
 TEST_CASE("tracked operator new honors the default new alignment") {
-  std::array<void *, 16> blocks{};
+  constexpr std::size_t kBlockCount = 16;
+  constexpr std::size_t kAllocationStep = 8;
+  std::array<void *, kBlockCount> blocks{};
   for (std::size_t i = 0; i < blocks.size(); ++i) {
-    blocks[i] = ::operator new(i * 8 + 1);
+    blocks[i] = ::operator new(i * kAllocationStep + 1);
   }
   const bool all_aligned =
       std::ranges::all_of(blocks, [](const void *const block) {
@@ -128,23 +134,26 @@ TEST_CASE("tracked operator new honors the default new alignment") {
 
 TEST_CASE("tracked aligned allocations preserve alignment and accounting") {
   const uint64_t baseline = spring::memory_budget_used_bytes();
+  constexpr std::size_t kOddAllocationBytes = 37;
   constexpr std::array<std::size_t, 3> alignments{16, 64, 4096};
   for (const std::size_t alignment : alignments) {
-    void *const allocation = spring_memory_budget_aligned_malloc(37, alignment);
+    void *const allocation =
+        spring_memory_budget_aligned_malloc(kOddAllocationBytes, alignment);
     REQUIRE(allocation != nullptr);
     CHECK(reinterpret_cast<uintptr_t>(allocation) % alignment == 0);
     CHECK(spring::memory_budget_used_bytes() > baseline);
     spring_memory_budget_free(allocation);
     CHECK(spring::memory_budget_used_bytes() == baseline);
   }
-  CHECK(spring_memory_budget_aligned_malloc(37, 24) == nullptr);
+  CHECK(spring_memory_budget_aligned_malloc(kOddAllocationBytes, 24) == nullptr);
   CHECK(spring::memory_budget_used_bytes() == baseline);
 }
 
 TEST_CASE("tracked C++ allocations balance after string reallocation") {
+  constexpr int kIterations = 100;
   const uint64_t baseline = spring::memory_budget_used_bytes();
   bool all_nonempty = true;
-  for (int i = 0; i < 100; ++i) {
+  for (int i = 0; i < kIterations; ++i) {
     const std::string value =
         std::string("Effective encoding options: paired_end=") +
         (i % 2 == 0 ? "true" : "false") +
@@ -159,14 +168,18 @@ TEST_CASE("tracked C++ allocations balance after string reallocation") {
 }
 
 TEST_CASE("strict memory budget rejects over-budget heap allocations") {
+  constexpr uint64_t kBudgetHeadroom = 512;
+  constexpr std::size_t kOverBudgetBytes = 1024;
+  constexpr std::size_t kBwtInputBytes = 256;
+  constexpr std::size_t kBwtOutputBytes = 512;
   const uint64_t baseline = spring::memory_budget_used_bytes() +
                             spring::memory_budget_thread_stack_bytes();
-  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - 512);
+  REQUIRE(baseline < std::numeric_limits<uint64_t>::max() - kBudgetHeadroom);
   {
-    const spring::ScopedMemoryBudget budget(baseline + 512, 0);
-    CHECK(spring_memory_budget_malloc(1024) == nullptr);
+    const spring::ScopedMemoryBudget budget(baseline + kBudgetHeadroom, 0);
+    CHECK(spring_memory_budget_malloc(kOverBudgetBytes) == nullptr);
     const auto allocate_large = [] {
-      void *const large = ::operator new(1024);
+      void *const large = ::operator new(kOverBudgetBytes);
       ::operator delete(large);
     };
     CHECK_THROWS_AS(allocate_large(), std::bad_alloc);
@@ -175,8 +188,8 @@ TEST_CASE("strict memory budget rejects over-budget heap allocations") {
     z_stream stream{};
     CHECK(inflateInit2_(&stream, MAX_WBITS, ZLIB_VERSION,
                         static_cast<int>(sizeof(z_stream))) == Z_MEM_ERROR);
-    std::array<unsigned char, 256> bwt_data{};
-    std::array<unsigned char, 512> bwt_output{};
+    std::array<unsigned char, kBwtInputBytes> bwt_data{};
+    std::array<unsigned char, kBwtOutputBytes> bwt_output{};
     CHECK(bsc_compress(bwt_data.data(), bwt_output.data(),
                        static_cast<int>(bwt_data.size()), 0,
                        0) == LIBBSC_NOT_ENOUGH_MEMORY);
@@ -189,8 +202,11 @@ TEST_CASE("strict memory budget rejects over-budget heap allocations") {
 
 TEST_CASE("shrinking a tracked allocation needs no additional budget") {
   constexpr unsigned char kPatternByte = 0x5a;
-  auto *allocation =
-      static_cast<unsigned char *>(spring_memory_budget_malloc(256));
+  constexpr std::size_t kInitialBytes = 256;
+  constexpr std::size_t kShrunkBytes = 16;
+  constexpr std::size_t kRegrownBytes = 128;
+  auto *allocation = static_cast<unsigned char *>(
+      spring_memory_budget_malloc(kInitialBytes));
   REQUIRE(allocation != nullptr);
   std::memcpy(allocation, &kPatternByte, sizeof(kPatternByte));
   const uint64_t limit = spring::memory_budget_used_bytes() +
@@ -201,14 +217,14 @@ TEST_CASE("shrinking a tracked allocation needs no additional budget") {
   {
     const spring::ScopedMemoryBudget budget(limit, 0);
     resized = static_cast<unsigned char *>(
-        spring_memory_budget_realloc(allocation, 16));
+        spring_memory_budget_realloc(allocation, kShrunkBytes));
     if (resized == nullptr) {
       CHECK(resized != nullptr);
       spring_memory_budget_free(allocation);
       return;
     }
     regrown = static_cast<unsigned char *>(
-        spring_memory_budget_realloc(resized, 128));
+        spring_memory_budget_realloc(resized, kRegrownBytes));
     used_after = spring::memory_budget_used_bytes();
   }
   CHECK(regrown != nullptr);
@@ -228,6 +244,7 @@ TEST_CASE("shrinking a tracked allocation needs no additional budget") {
 }
 
 TEST_CASE("tracked allocation denials are observable") {
+  constexpr std::size_t kAllocationBytes = 64;
   const uint64_t denied_before =
       spring::memory_budget_denied_allocation_count();
   const uint64_t limit = spring::memory_budget_used_bytes() +
@@ -235,7 +252,7 @@ TEST_CASE("tracked allocation denials are observable") {
   void *allocation = nullptr;
   {
     const spring::ScopedMemoryBudget budget(limit, 0);
-    allocation = spring_memory_budget_malloc(64);
+    allocation = spring_memory_budget_malloc(kAllocationBytes);
   }
   CHECK(allocation == nullptr);
   CHECK(spring::memory_budget_denied_allocation_count() == denied_before + 1);
@@ -304,9 +321,10 @@ TEST_CASE("concurrent allocations respect successive memory budgets") {
   started.store(true, std::memory_order_release);
   unsigned completed = 0;
   constexpr unsigned kBudgetEpochCount = 1000;
+  constexpr uint64_t kHighHeadroom = 65536;
   for (unsigned epoch = 1; epoch <= kBudgetEpochCount; ++epoch) {
     {
-      const spring::ScopedMemoryBudget high(baseline + 65536, 0);
+      const spring::ScopedMemoryBudget high(baseline + kHighHeadroom, 0);
     }
     try {
       const spring::ScopedMemoryBudget low(baseline + kLowHeadroom, 0);
@@ -440,19 +458,25 @@ TEST_CASE("cgroup v2 memory detection observes the tightest ancestor limit") {
                  " rw,nosuid,nodev - cgroup2 cgroup rw\n");
 
   constexpr uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
-  write_file(cgroup_mount / "memory.max", std::to_string(16 * gib));
-  write_file(cgroup_mount / "memory.current", std::to_string(10 * gib));
-  write_file(job / "memory.max", std::to_string(6 * gib));
-  write_file(job / "memory.current", std::to_string(4 * gib));
-  write_file(step / "memory.max", std::to_string(8 * gib));
-  write_file(step / "memory.current", std::to_string(5 * gib));
+  constexpr uint64_t kRootLimit = 16 * gib;
+  constexpr uint64_t kRootUsage = 10 * gib;
+  constexpr uint64_t kJobLimit = 6 * gib;
+  constexpr uint64_t kJobUsage = 4 * gib;
+  constexpr uint64_t kStepLimit = 8 * gib;
+  constexpr uint64_t kStepUsage = 5 * gib;
+  write_file(cgroup_mount / "memory.max", std::to_string(kRootLimit));
+  write_file(cgroup_mount / "memory.current", std::to_string(kRootUsage));
+  write_file(job / "memory.max", std::to_string(kJobLimit));
+  write_file(job / "memory.current", std::to_string(kJobUsage));
+  write_file(step / "memory.max", std::to_string(kStepLimit));
+  write_file(step / "memory.current", std::to_string(kStepUsage));
 
   const auto available = spring::detect_cgroup_available_memory_bytes(proc);
   REQUIRE(available.has_value());
   CHECK(available.value_or(0) == 2 * gib);
   const auto current = spring::detect_cgroup_current_memory_bytes(proc);
   REQUIRE(current.has_value());
-  CHECK(current.value_or(0) == 5 * gib);
+  CHECK(current.value_or(0) == kStepUsage);
 
   write_file(job / "memory.max", "max");
   write_file(step / "memory.current", "invalid");
@@ -492,15 +516,19 @@ TEST_CASE("cgroup v1 memory detection resolves mount roots and ignores "
                  " rw,nosuid,nodev - cgroup cgroup rw,memory\n");
 
   constexpr uint64_t gib = 1024ULL * 1024ULL * 1024ULL;
+  constexpr uint64_t kParentLimit = 7 * gib;
+  constexpr uint64_t kParentUsage = 5 * gib;
+  constexpr uint64_t kJobLimit = 5 * gib;
+  constexpr uint64_t kJobUsage = 4 * gib;
   write_file(cgroup_mount / "memory.limit_in_bytes",
              std::string(kCgroupV1UnlimitedMemory));
   write_file(cgroup_mount / "memory.usage_in_bytes", "0");
   write_file(cgroup_mount / "uid_1000" / "memory.limit_in_bytes",
-             std::to_string(7 * gib));
+             std::to_string(kParentLimit));
   write_file(cgroup_mount / "uid_1000" / "memory.usage_in_bytes",
-             std::to_string(5 * gib));
-  write_file(job / "memory.limit_in_bytes", std::to_string(5 * gib));
-  write_file(job / "memory.usage_in_bytes", std::to_string(4 * gib));
+             std::to_string(kParentUsage));
+  write_file(job / "memory.limit_in_bytes", std::to_string(kJobLimit));
+  write_file(job / "memory.usage_in_bytes", std::to_string(kJobUsage));
 
   const auto available = spring::detect_cgroup_available_memory_bytes(proc);
   REQUIRE(available.has_value());
@@ -711,6 +739,7 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
   const environment_override nodes("NHOSTS", "1");
   const environment_override slots("NSLOTS", "1");
   const auto check_scheduler_limit = [](const uint64_t expected_limit) {
+    constexpr uint64_t kSchedulerReserveDivisor = 10;
     const auto report = spring::detect_memory_report();
     const auto source =
         std::ranges::find_if(report.sources, [](const auto &item) {
@@ -719,7 +748,8 @@ TEST_CASE("Grid Engine hard memory resource is used as a scheduler limit") {
     REQUIRE(source != report.sources.end());
     CHECK(source->limit_bytes == expected_limit);
     // Shared cgroup usage can exhaust the budget even for a large hard limit.
-    CHECK(source->available_bytes <= expected_limit - expected_limit / 10);
+    CHECK(source->available_bytes <=
+          expected_limit - expected_limit / kSchedulerReserveDivisor);
     CHECK(report.available_bytes <= source->available_bytes);
     return source->available_bytes;
   };
@@ -831,6 +861,9 @@ TEST_CASE("HTCondor request and slot memory are read from ClassAds") {
 #ifdef _WIN32
 namespace {
 
+constexpr uint64_t kJobMemoryLimitBytes = 512ULL << 20U;
+constexpr DWORD kChildWaitTimeoutMilliseconds = 30000;
+
 struct windows_handle_closer {
   void operator()(void *handle) const noexcept {
     if (handle != nullptr) {
@@ -854,7 +887,7 @@ auto run_job_memory_child() -> job_memory_child_result {
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
   limits.BasicLimitInformation.LimitFlags =
       JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-  limits.JobMemoryLimit = 512ULL << 20U;
+  limits.JobMemoryLimit = kJobMemoryLimitBytes;
   const BOOL configured = SetInformationJobObject(
       job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits));
   REQUIRE(configured != 0);
@@ -884,7 +917,8 @@ auto run_job_memory_child() -> job_memory_child_result {
   const BOOL assigned =
       AssignProcessToJobObject(job.get(), process_handle.get());
   const DWORD resume_result = ResumeThread(thread_handle.get());
-  const DWORD waited = WaitForSingleObject(process_handle.get(), 30000);
+  const DWORD waited = WaitForSingleObject(process_handle.get(),
+                                           kChildWaitTimeoutMilliseconds);
   DWORD exit_code = 1;
   const BOOL got_exit_code =
       GetExitCodeProcess(process_handle.get(), &exit_code);
@@ -909,7 +943,7 @@ TEST_CASE("Windows Job Object child detection") {
                                 nullptr) == 0 ||
       (job_limits.BasicLimitInformation.LimitFlags &
        JOB_OBJECT_LIMIT_JOB_MEMORY) == 0 ||
-      job_limits.JobMemoryLimit != (512ULL << 20U)) {
+      job_limits.JobMemoryLimit != kJobMemoryLimitBytes) {
     return;
   }
   const auto report = spring::detect_memory_report();
@@ -918,7 +952,7 @@ TEST_CASE("Windows Job Object child detection") {
         return item.name == "Windows Job Object commit limit";
       });
   REQUIRE(source != report.sources.end());
-  CHECK(source->limit_bytes == (512ULL << 20U));
+  CHECK(source->limit_bytes == kJobMemoryLimitBytes);
   CHECK(source->enforced);
   CHECK(report.available_bytes <= source->available_bytes);
 }

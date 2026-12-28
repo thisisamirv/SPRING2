@@ -49,6 +49,15 @@
 #endif
 namespace {
 
+constexpr unsigned int kWorkspaceCreationAttempts = 128;
+constexpr std::size_t kStreamBufferBytes = 65536;
+constexpr unsigned char kGzipId1 = 0x1f;
+constexpr unsigned char kGzipId2 = 0x8b;
+constexpr int kFallbackThreadCount = 8;
+constexpr int kMaxDefaultThreadCount = 16;
+constexpr int kMaxCompressionLevel = 9;
+constexpr std::size_t kMaxReadPaths = 5;
+
 constexpr double kApproxMemoryCapPerThreadGiB = 1.0;
 // Hard ceiling for --threads; prevents accidental worker blowups.
 constexpr int kMaxNumThreads = 512;
@@ -87,7 +96,8 @@ public:
                                ec.message());
     }
     std::random_device random;
-    for (unsigned int attempt = 0; attempt < 128; ++attempt) {
+    for (unsigned int attempt = 0; attempt < kWorkspaceCreationAttempts;
+         ++attempt) {
       const fs::path candidate =
           parent / (".spring2-pipe-" + std::to_string(random()) + "-" +
                     std::to_string(random()));
@@ -167,7 +177,7 @@ auto spool_stdin(const std::filesystem::path &directory, bool detect_gzip)
   if (!output) {
     throw std::runtime_error("Cannot create pipeline input file.");
   }
-  std::array<char, 65536> buffer{};
+  std::array<char, kStreamBufferBytes> buffer{};
   std::array<unsigned char, 2> signature{};
   std::size_t signature_size = 0;
   while (true) {
@@ -195,8 +205,8 @@ auto spool_stdin(const std::filesystem::path &directory, bool detect_gzip)
   if (!output) {
     throw std::runtime_error("Cannot finish pipeline input file.");
   }
-  if (detect_gzip && signature_size == 2 && signature.at(0) == 0x1f &&
-      signature.at(1) == 0x8b) {
+  if (detect_gzip && signature_size == signature.size() &&
+      signature.at(0) == kGzipId1 && signature.at(1) == kGzipId2) {
     const std::filesystem::path gzip_path = directory / "stdin.gz";
     std::filesystem::rename(input_path, gzip_path);
     return gzip_path.string();
@@ -215,7 +225,7 @@ void write_stdout(const std::filesystem::path &path) {
   if (!input) {
     throw std::runtime_error("Cannot open pipeline output file.");
   }
-  std::array<char, 65536> buffer{};
+  std::array<char, kStreamBufferBytes> buffer{};
   while (
       input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) ||
       input.gcount() != 0) {
@@ -239,11 +249,11 @@ void force_interrupt_exit() noexcept { std::_Exit(kInterruptExitCode); }
 auto default_num_threads() -> int {
   const unsigned int hardware_threads = std::thread::hardware_concurrency();
   if (hardware_threads == 0) {
-    return 8;
+    return kFallbackThreadCount;
   }
 
   const int preferred_threads = static_cast<int>(hardware_threads) - 1;
-  return std::min(std::max(1, preferred_threads), 16);
+  return std::min(std::max(1, preferred_threads), kMaxDefaultThreadCount);
 }
 
 struct command_line_options {
@@ -671,7 +681,8 @@ auto parse_level_option(const std::string &arg,
   }
   options.compression_level = spring::parse_int_or_throw(
       args.at(index++), "Invalid compression level.");
-  if (options.compression_level < 1 || options.compression_level > 9) {
+  if (options.compression_level < 1 ||
+      options.compression_level > kMaxCompressionLevel) {
     throw std::runtime_error("Compression level must be between 1 and 9.");
   }
   options.compression_level_was_explicit = true;
@@ -856,7 +867,7 @@ void parse_command_line(int argc, char **argv, command_line_options &options) {
   }
 
   if (options.decompress_flag && !options.compress_flag &&
-      options.output_paths.size() > 5) {
+      options.output_paths.size() > kMaxReadPaths) {
     throw std::runtime_error("Decompression accepts at most 5 output files.");
   }
 }
@@ -1121,8 +1132,8 @@ void validate_io_parameters(const command_line_options &options) {
 
   // Validate compression input count: supports 1 to 5 files depending
   // on whether index reads are provided.
-  if (options.compress_flag &&
-      (options.input_paths.empty() || options.input_paths.size() > 5)) {
+  if (options.compress_flag && (options.input_paths.empty() ||
+                                options.input_paths.size() > kMaxReadPaths)) {
     throw std::runtime_error(
         "Compression accepts between 1 and 5 input files, but " +
         std::to_string(options.input_paths.size()) + " provided.");
@@ -1142,7 +1153,7 @@ void validate_io_parameters(const command_line_options &options) {
 
   // Validate decompression output count: grouped archives may require up to 5
   // outputs (R1, R2, R3, I1, I2).
-  if (options.decompress_flag && options.output_paths.size() > 5) {
+  if (options.decompress_flag && options.output_paths.size() > kMaxReadPaths) {
     throw std::runtime_error(
         "Decompression accepts at most 5 output files, but " +
         std::to_string(options.output_paths.size()) + " specified.");

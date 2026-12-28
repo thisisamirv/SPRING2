@@ -21,17 +21,18 @@ namespace spring {
 
 namespace {
 
-constexpr std::uint8_t kInvalidBase = 255;
+constexpr std::uint8_t kInvalidBase = std::numeric_limits<std::uint8_t>::max();
+constexpr std::size_t kDnaLookupValues =
+    static_cast<std::size_t>(std::numeric_limits<std::uint8_t>::max()) + 1;
 constexpr std::uint32_t kBasesPerCleanByte = 4U;
 constexpr std::uint32_t kBasesPerNByte = 2U;
 constexpr unsigned kCleanBaseMask = 0x03U;
 constexpr unsigned kNBaseMask = 0x0FU;
 
-// 256-wide so high-bit bytes never index OOB; 255 = invalid.
-auto dna_acgt_table() -> const std::array<std::uint8_t, 256> & {
-  static const std::array<std::uint8_t, 256> table =
-      []() -> std::array<std::uint8_t, 256> {
-    std::array<std::uint8_t, 256> bases{};
+auto dna_acgt_table() -> const std::array<std::uint8_t, kDnaLookupValues> & {
+  static const std::array<std::uint8_t, kDnaLookupValues> table =
+      []() -> std::array<std::uint8_t, kDnaLookupValues> {
+    std::array<std::uint8_t, kDnaLookupValues> bases{};
     bases.fill(kInvalidBase);
     bases.at(static_cast<std::uint8_t>('A')) = 0;
     bases.at(static_cast<std::uint8_t>('C')) = 2;
@@ -46,10 +47,10 @@ auto dna_acgt_table() -> const std::array<std::uint8_t, 256> & {
   return table;
 }
 
-auto dna_acgtn_table() -> const std::array<std::uint8_t, 256> & {
-  static const std::array<std::uint8_t, 256> table =
-      []() -> std::array<std::uint8_t, 256> {
-    std::array<std::uint8_t, 256> bases = dna_acgt_table();
+auto dna_acgtn_table() -> const std::array<std::uint8_t, kDnaLookupValues> & {
+  static const std::array<std::uint8_t, kDnaLookupValues> table =
+      []() -> std::array<std::uint8_t, kDnaLookupValues> {
+    std::array<std::uint8_t, kDnaLookupValues> bases = dna_acgt_table();
     bases.at(static_cast<std::uint8_t>('N')) = 4;
     bases.at(static_cast<std::uint8_t>('n')) = 4;
     return bases;
@@ -57,7 +58,8 @@ auto dna_acgtn_table() -> const std::array<std::uint8_t, 256> & {
   return table;
 }
 
-auto encode_dna_base(char base, const std::array<std::uint8_t, 256> &table,
+auto encode_dna_base(char base,
+                     const std::array<std::uint8_t, kDnaLookupValues> &table,
                      const char *context) -> std::uint8_t {
   const std::uint8_t encoded = table.at(static_cast<std::uint8_t>(base));
   if (encoded == kInvalidBase) {

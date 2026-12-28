@@ -184,6 +184,7 @@ auto validated_archive_entry_destination(
   return destination;
 }
 
+constexpr unsigned char kGzipId1 = 0x1F;
 constexpr unsigned char kGzipId2 = 0x8B;
 constexpr std::string_view kUnsupportedFrameMagic = "\x28\xb5\x2f\xfd";
 constexpr unsigned char kXzMagic0 = 0xFD;
@@ -196,7 +197,7 @@ constexpr std::size_t kXzMagicBytes = 6;
 
 void reject_compressed_outer_tar(std::string_view probe) {
   if (probe.size() >= kGzipMagicBytes &&
-      static_cast<unsigned char>(spring::at(probe, 0)) == 0x1F &&
+      static_cast<unsigned char>(spring::at(probe, 0)) == kGzipId1 &&
       static_cast<unsigned char>(spring::at(probe, 1)) == kGzipId2) {
     throw std::runtime_error(
         "Gzip-wrapped tar archives are not supported; expected plain ustar.");
@@ -212,7 +213,8 @@ void reject_compressed_outer_tar(std::string_view probe) {
       static_cast<unsigned char>(spring::at(probe, 2)) == kXzMagic2 &&
       static_cast<unsigned char>(spring::at(probe, 3)) == kXzMagic3 &&
       static_cast<unsigned char>(spring::at(probe, 4)) == kXzMagic4 &&
-      static_cast<unsigned char>(spring::at(probe, 5)) == 0x00) {
+      static_cast<unsigned char>(spring::at(probe, kXzMagicBytes - 1)) ==
+          0x00) {
     throw std::runtime_error(
         "XZ-wrapped tar archives are not supported; expected plain ustar.");
   }
@@ -396,7 +398,7 @@ void extract_tar_archive(const std::string &archive_path,
 
   {
     std::ifstream probe_in(archive_path, std::ios::binary);
-    std::array<char, 6> magic{};
+    std::array<char, kXzMagicBytes> magic{};
     probe_in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
     reject_compressed_outer_tar(std::string_view(
         magic.data(),
@@ -513,7 +515,7 @@ auto read_files_from_nested_tars(
         &nested_targets) -> std::unordered_map<std::string, std::string> {
   {
     std::ifstream probe_in(archive_path, std::ios::binary);
-    std::array<char, 6> magic{};
+    std::array<char, kXzMagicBytes> magic{};
     probe_in.read(magic.data(), static_cast<std::streamsize>(magic.size()));
     reject_compressed_outer_tar(std::string_view(
         magic.data(),

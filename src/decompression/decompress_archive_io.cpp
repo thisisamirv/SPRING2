@@ -533,9 +533,9 @@ auto decode_packed_sequence_chunk_bytes(
   std::string decoded;
   // The claimed base count is archive-controlled; reserve only what the packed
   // bytes can actually encode so a corrupt count fails validation below.
-  constexpr uint64_t k_max_bases_per_packed_byte = 5;
+  constexpr uint64_t k_ternary_bases_per_group = 5;
   decoded.reserve(static_cast<size_t>(std::min<uint64_t>(
-      num_bases, packed_bytes.size() * k_max_bases_per_packed_byte)));
+      num_bases, packed_bytes.size() * k_ternary_bases_per_group)));
   uint64_t bases_decoded = 0;
   size_t packed_offset = 0;
 
@@ -559,8 +559,9 @@ auto decode_packed_sequence_chunk_bytes(
       packed_offset += 1;
 
       if (byte < k_ternary_escape_sentinel) {
-        for (unsigned base_index = 0;
-             base_index < 5U && bases_decoded < num_bases; ++base_index) {
+        for (unsigned base_index = 0; base_index < k_ternary_bases_per_group &&
+                                      bases_decoded < num_bases;
+             ++base_index) {
           const unsigned val = byte % 3U;
           byte /= 3U;
           decoded.push_back(ternary_bases.at(val));
@@ -577,8 +578,9 @@ auto decode_packed_sequence_chunk_bytes(
         std::memcpy(&escape, escape_bytes.data(), escape_bytes.size());
         packed_offset += sizeof(uint16_t);
         const unsigned escape_bits = escape;
-        for (unsigned base_index = 0;
-             base_index < 5U && bases_decoded < num_bases; ++base_index) {
+        for (unsigned base_index = 0; base_index < k_ternary_bases_per_group &&
+                                      bases_decoded < num_bases;
+             ++base_index) {
           const unsigned val = (escape_bits >> (2U * base_index)) & 3U;
           decoded.push_back(base_lookup.at(val));
           bases_decoded++;
@@ -768,7 +770,7 @@ auto decompress_unpack_seq_chunks(
   return decoded_chunks;
 }
 
-void set_dec_noise_array(std::array<std::array<char, 256>, 256> &dec_noise) {
+void set_dec_noise_array(decoded_noise_lookup &dec_noise) {
   // Zero-fill so corrupt codes / non-ACGTN bases never read indeterminate
   // memory; apply_noise_codes_to_read rejects '\0' lookup results. Table is
   // 256-wide so any uint8_t index is in-bounds.

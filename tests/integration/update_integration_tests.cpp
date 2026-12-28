@@ -54,6 +54,7 @@ auto without_accessions(const std::string &bytes) -> std::string {
 }
 
 TEST_CASE("Update samples accession IDs only when requested") {
+  constexpr int kUpdateAccessionSampleReads = 1000;
   const fs::path dir = "update_accession_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -69,7 +70,7 @@ TEST_CASE("Update samples accession IDs only when requested") {
   {
     std::ofstream out(input, std::ios::binary);
     out << "@SRR390728.1\nACGTACGT\n+\nIIIIIIII\n";
-    for (int i = 1; i < 1000; ++i) {
+    for (int i = 1; i < kUpdateAccessionSampleReads; ++i) {
       out << "@read" << i << "\nACGTACGT\n+\nIIIIIIII\n";
     }
     out << "@SRR42.1001\nACGTACGT\n+\nIIIIIIII\n";
@@ -288,6 +289,9 @@ TEST_CASE("Update restores in-place source if publication fails") {
 }
 
 TEST_CASE("Update recompresses changed settings without converting format") {
+  constexpr int kQualityThreshold = 20;
+  constexpr int kHighQuality = 30;
+  constexpr int kLowQuality = 5;
   const fs::path dir = "update_recompress_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -314,9 +318,9 @@ TEST_CASE("Update recompresses changed settings without converting format") {
         before.params().read_info.archive_format_version);
   CHECK_FALSE(after.params().encoding.preserve_order);
   CHECK(after.params().quality.bin_thr_flag);
-  CHECK(after.params().quality.bin_thr_thr == 20);
-  CHECK(after.params().quality.bin_thr_high == 30);
-  CHECK(after.params().quality.bin_thr_low == 5);
+  CHECK(after.params().quality.bin_thr_thr == kQualityThreshold);
+  CHECK(after.params().quality.bin_thr_high == kHighQuality);
+  CHECK(after.params().quality.bin_thr_low == kLowQuality);
   const std::string decoded = (dir / "decoded.fastq").string();
   decompress({output}, {decoded}, 1, log_level::quiet, true);
   const auto records = read_file_binary(decoded);
@@ -325,6 +329,12 @@ TEST_CASE("Update recompresses changed settings without converting format") {
 }
 
 TEST_CASE("Update changes grouped notes and quality values") {
+  constexpr int kQualityThreshold = 20;
+  constexpr int kHighQuality = 30;
+  constexpr int kLowQuality = 5;
+  constexpr int kFastqQualityOffset = 33;
+  constexpr std::size_t kFastqLinesPerRecord = 4;
+  constexpr std::size_t kFastqQualityLine = 3;
   const fs::path dir = "update_grouped_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -374,10 +384,14 @@ TEST_CASE("Update changes grouped notes and quality values") {
     std::size_t line = 0;
     while (std::getline(original, left)) {
       REQUIRE(static_cast<bool>(std::getline(updated, right)));
-      if (line % 4 == 3) {
+      if (line % kFastqLinesPerRecord == kFastqQualityLine) {
         std::transform(left.begin(), left.end(), left.begin(), [](char value) {
           return static_cast<char>(
-              (static_cast<unsigned char>(value) - 33 >= 20 ? 30 : 5) + 33);
+              (static_cast<unsigned char>(value) - kFastqQualityOffset >=
+                       kQualityThreshold
+                   ? kHighQuality
+                   : kLowQuality) +
+              kFastqQualityOffset);
         });
       }
       CHECK(left == right);
@@ -392,7 +406,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
     std::string line;
     std::size_t line_index = 0;
     while (std::getline(input, line)) {
-      if (line_index % 4 == 3) {
+      if (line_index % kFastqLinesPerRecord == kFastqQualityLine) {
         line.assign(line.size(), '+');
       }
       rewritten << line << '\n';
@@ -401,11 +415,14 @@ TEST_CASE("Update changes grouped notes and quality values") {
     input.close();
     std::ofstream(path, std::ios::binary | std::ios::trunc) << rewritten.str();
   }
+  constexpr int kSourceQualityThreshold = 10;
+  constexpr int kSourceHighQuality = 20;
+  constexpr int kSourceLowQuality = 10;
   spring::CompressionSourceMetadata primary_metadata;
   primary_metadata.quality.bin_thr_flag = true;
-  primary_metadata.quality.bin_thr_thr = 10;
-  primary_metadata.quality.bin_thr_high = 20;
-  primary_metadata.quality.bin_thr_low = 10;
+  primary_metadata.quality.bin_thr_thr = kSourceQualityThreshold;
+  primary_metadata.quality.bin_thr_high = kSourceHighQuality;
+  primary_metadata.quality.bin_thr_low = kSourceLowQuality;
   primary_metadata.input_filename_1 = "r1.fastq";
   primary_metadata.input_filename_2 = "r2.fastq";
   spring::CompressOptions mixed;
@@ -419,7 +436,9 @@ TEST_CASE("Update changes grouped notes and quality values") {
   spring::compress(mixed);
   options.input_path = mixed.output_paths.front();
   options.output_path = (dir / "mixed-updated.sp").string();
-  options.quality_options = {"binary", "10", "20", "10"};
+  options.quality_options = {
+      "binary", std::to_string(kSourceQualityThreshold),
+      std::to_string(kSourceHighQuality), std::to_string(kSourceLowQuality)};
   spring::update(options);
   const std::vector<std::string> mixed_after{
       (dir / "m1").string(), (dir / "m2").string(), (dir / "m3").string(),
@@ -509,6 +528,9 @@ TEST_CASE(
 
 TEST_CASE(
     "Upgrade retains binned quality and uses compression resource options") {
+  constexpr int kQualityThreshold = 10;
+  constexpr int kHighQuality = 20;
+  constexpr int kLowQuality = 10;
   const fs::path dir = "upgrade_binned_test_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -523,7 +545,8 @@ TEST_CASE(
     file << "@a\r\nACGT\r\n+description\r\n!!!!\r\n@b\nTGCA\n+\n5555";
   }
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(source) +
-             " -t 1 -q binary 10 20 10");
+             " -t 1 -q binary " + std::to_string(kQualityThreshold) + " " +
+             std::to_string(kHighQuality) + " " + std::to_string(kLowQuality));
   REQUIRE(system_status(spring_exe() + " --update --format -i " + q(source) +
                         " -o " + q(output) + " --level 3 -t 2 -m 1 > " +
                         q(log) + " 2>&1") == 0);
@@ -535,9 +558,9 @@ TEST_CASE(
   CHECK(read_file_binary(before) == read_file_binary(after));
   SpringReader reader(output, 1);
   CHECK(reader.params().quality.bin_thr_flag);
-  CHECK(reader.params().quality.bin_thr_thr == 10);
-  CHECK(reader.params().quality.bin_thr_low == 10);
-  CHECK(reader.params().quality.bin_thr_high == 20);
+  CHECK(reader.params().quality.bin_thr_thr == kQualityThreshold);
+  CHECK(reader.params().quality.bin_thr_low == kLowQuality);
+  CHECK(reader.params().quality.bin_thr_high == kHighQuality);
   const std::string too_small = (dir / "insufficient-memory.sp").string();
   const std::string source_bytes = read_file_binary(source);
   CHECK(system_status(spring_exe() + " --update --format -i " + q(source) +
@@ -679,6 +702,9 @@ TEST_CASE("Upgrade reports unavailable historical alias binding") {
 }
 
 TEST_CASE("Previously binned quality is recorded without rebinning") {
+  constexpr int kQualityThreshold = 10;
+  constexpr int kHighQuality = 20;
+  constexpr int kLowQuality = 10;
   const fs::path dir = "upgrade_quality_provenance_test_tmp";
   fs::create_directories(dir);
   const std::string input = (dir / "input.fastq").string();
@@ -688,9 +714,9 @@ TEST_CASE("Previously binned quality is recorded without rebinning") {
   std::ofstream(input, std::ios::binary) << records;
   spring::CompressionSourceMetadata source;
   source.quality.bin_thr_flag = true;
-  source.quality.bin_thr_thr = 10;
-  source.quality.bin_thr_low = 10;
-  source.quality.bin_thr_high = 20;
+  source.quality.bin_thr_thr = kQualityThreshold;
+  source.quality.bin_thr_low = kLowQuality;
+  source.quality.bin_thr_high = kHighQuality;
   source.input_filename_1 = "original.fastq";
   spring::CompressOptions options;
   options.input_paths = {input};
@@ -706,10 +732,12 @@ TEST_CASE("Previously binned quality is recorded without rebinning") {
   spring::compression_params cp{};
   spring::read_compression_params(input_params, cp);
   CHECK(cp.quality.bin_thr_flag);
-  CHECK(cp.quality.bin_thr_thr == 10);
+  CHECK(cp.quality.bin_thr_thr == kQualityThreshold);
   CHECK(cp.read_info.input_filename_1 == "original.fastq");
   options.output_paths = {(dir / "same-mode.sp").string()};
-  options.quality_options = {"binary", "10", "20", "10"};
+  options.quality_options = {
+      "binary", std::to_string(kQualityThreshold), std::to_string(kHighQuality),
+      std::to_string(kLowQuality)};
   spring::compress(options);
   const std::string same_mode_restored = (dir / "same-mode.fastq").string();
   spring::decompress(options.output_paths, {same_mode_restored}, 1,
@@ -775,6 +803,7 @@ TEST_CASE("Upgrade verification compares complete grouped tuples") {
 }
 
 TEST_CASE("Upgrade verification merges unordered runs") {
+  constexpr std::size_t kReadLength = 200;
   const fs::path dir = "upgrade_verify_runs_test_tmp";
   fs::create_directories(dir);
   const std::string source = (dir / "source.fastq").string();
@@ -784,8 +813,8 @@ TEST_CASE("Upgrade verification merges unordered runs") {
     std::ofstream reversed(candidate, std::ios::binary);
     REQUIRE(original.is_open());
     REQUIRE(reversed.is_open());
-    const std::string body =
-        "\n" + std::string(200, 'A') + "\n+\n" + std::string(200, 'I') + "\n";
+    const std::string body = "\n" + std::string(kReadLength, 'A') + "\n+\n" +
+                             std::string(kReadLength, 'I') + "\n";
     constexpr int records = 23000;
     for (int i = 0; i < records; ++i) {
       original << '@' << i << body;

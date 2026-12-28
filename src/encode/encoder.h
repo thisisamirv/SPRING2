@@ -19,6 +19,8 @@
 
 namespace spring {
 
+inline constexpr std::size_t kEncoderByteValues = 256;
+
 // Forward declarations for types defined in bitset_dictionary.h or
 // encoder_impl.h
 class bbhashdict;
@@ -36,7 +38,8 @@ struct encoder_global {
 
   // 256×256 so writecontig can index any uint8_t after uppercasing; unset
   // entries stay '\0' and must be rejected rather than emitted.
-  std::array<std::array<char, 256>, 256> enc_noise{};
+  std::array<std::array<char, kEncoderByteValues>, kEncoderByteValues>
+      enc_noise{};
   // When non-empty, the encoder flushes per-thread metadata to this directory
   // instead of accumulating all entries in RAM.  Set from
   // compression_params::encoding::encoder_metadata_spill_dir.

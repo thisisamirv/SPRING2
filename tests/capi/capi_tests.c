@@ -30,16 +30,19 @@
 #include <unistd.h>
 #endif
 
+enum { DECIMAL_BASE = 10 };
+
 static int write_unsigned(unsigned int value) {
   unsigned int divisor = 1;
-  while (value / divisor >= 10) {
-    divisor *= 10;
+  while (value / divisor >= DECIMAL_BASE) {
+    divisor *= DECIMAL_BASE;
   }
   do {
-    if (fputc((int)('0' + ((value / divisor) % 10)), stderr) == EOF) {
+    if (fputc((int)('0' + ((value / divisor) % DECIMAL_BASE)), stderr) ==
+        EOF) {
       return EOF;
     }
-    divisor /= 10;
+    divisor /= DECIMAL_BASE;
   } while (divisor != 0);
   return 0;
 }
@@ -524,6 +527,11 @@ typedef struct test_paths {
 } test_paths;
 
 static void test_corrupt_archive(int *failures, test_paths paths) {
+  enum {
+    TAR_HEADER_BYTES = 512,
+    CORRUPT_PAYLOAD_OFFSET = 8,
+    MIN_ARCHIVE_BYTES = 2 * TAR_HEADER_BYTES
+  };
   char *archive = join_path(paths.data_dir, "compat/1.4.0/dna_se_fastq.sp");
   size_t size = 0;
   char *bytes = read_file(archive, &size);
@@ -531,12 +539,13 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
   char *json = NULL;
   spring2_reader *reader = NULL;
 
-  CHECK(bytes != NULL && size > 1024);
-  if (bytes == NULL || size <= 1024) {
+  CHECK(bytes != NULL && size > MIN_ARCHIVE_BYTES);
+  if (bytes == NULL || size <= MIN_ARCHIVE_BYTES) {
     goto cleanup;
   }
   /* Flip a byte inside the first member payload (cp.bin). */
-  bytes[512 + 8] = (char)(bytes[512 + 8] == 'X' ? 'Y' : 'X');
+  bytes[TAR_HEADER_BYTES + CORRUPT_PAYLOAD_OFFSET] =
+      (char)(bytes[TAR_HEADER_BYTES + CORRUPT_PAYLOAD_OFFSET] == 'X' ? 'Y' : 'X');
   out = open_binary_output_cloexec(paths.scratch);
   CHECK(out != NULL);
   if (out == NULL) {

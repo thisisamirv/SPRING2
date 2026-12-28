@@ -14,6 +14,9 @@ constexpr uint32_t kReadSampleMask = 15;
 constexpr uint32_t kInterruptMask = 0xfffU;
 constexpr uint16_t kReferenceFlag = 0x8000U;
 constexpr uint16_t kMaxLiteral = 0x7fffU;
+constexpr unsigned kBitsPerByte = 8;
+constexpr unsigned kDictionaryWordBytes = sizeof(uint64_t);
+constexpr std::size_t kSegmentHeaderBytes = 2 * sizeof(uint32_t);
 
 auto base_code(char base) -> int {
   switch (base) {
@@ -45,7 +48,7 @@ auto bucket_for(uint64_t word) -> std::size_t {
 
 void append_integer(std::vector<char> &bytes, uint64_t value, unsigned width) {
   for (unsigned i = 0; i < width; ++i) {
-    bytes.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+    bytes.push_back(static_cast<char>((value >> (kBitsPerByte * i)) & 0xffU));
   }
 }
 
@@ -58,7 +61,7 @@ auto read_integer(std::span<const char> bytes, std::size_t &offset,
   for (unsigned i = 0; i < width; ++i) {
     value |=
         static_cast<uint64_t>(static_cast<unsigned char>(bytes[offset + i]))
-        << (8U * i);
+        << (kBitsPerByte * i);
   }
   offset += width;
   return value;
@@ -157,7 +160,7 @@ auto RnaSegmentDictionary::serialize() const -> std::vector<char> {
   bytes.reserve(4 + words_.size() * sizeof(uint64_t));
   append_integer(bytes, words_.size(), 4);
   for (const auto word : words_) {
-    append_integer(bytes, word, 8);
+    append_integer(bytes, word, kDictionaryWordBytes);
   }
   return bytes;
 }
@@ -174,7 +177,7 @@ auto RnaSegmentDictionary::parse(std::string_view bytes)
   std::vector<uint64_t> words;
   words.reserve(static_cast<std::size_t>(count));
   for (uint64_t i = 0; i < count; ++i) {
-    words.push_back(read_integer(input, offset, 8));
+    words.push_back(read_integer(input, offset, kDictionaryWordBytes));
   }
   return RnaSegmentDictionary(words);
 }
@@ -246,7 +249,7 @@ auto RnaSegmentDictionary::encode(std::span<const char> bytes) const
     throw std::runtime_error("RNA segment command stream is too large");
   }
   std::vector<char> result;
-  result.reserve(8 + commands.size() + literals.size());
+  result.reserve(kSegmentHeaderBytes + commands.size() + literals.size());
   append_integer(result, bytes.size(), 4);
   append_integer(result, commands.size(), 4);
   result.insert(result.end(), commands.begin(), commands.end());

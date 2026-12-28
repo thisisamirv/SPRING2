@@ -16,6 +16,9 @@ namespace {
 constexpr std::size_t kSeedLength = 16;
 constexpr std::size_t kSeedSlots = 1U << 20U;
 constexpr uint32_t kInterruptMask = 0xfffU;
+constexpr unsigned kBitsPerByte = 8;
+constexpr unsigned kReferencePositionBytes = sizeof(uint64_t);
+constexpr std::size_t kSplitSeedOverlap = 8;
 
 auto base_code(char base) -> int {
   switch (base) {
@@ -43,7 +46,7 @@ auto seed_bucket(uint32_t word) -> std::size_t {
 
 void append_integer(std::vector<char> &out, uint64_t value, unsigned width) {
   for (unsigned i = 0; i < width; ++i) {
-    out.push_back(static_cast<char>((value >> (8U * i)) & 0xffU));
+    out.push_back(static_cast<char>((value >> (kBitsPerByte * i)) & 0xffU));
   }
 }
 
@@ -56,7 +59,7 @@ auto read_integer(std::span<const char> bytes, std::size_t &offset,
   for (unsigned i = 0; i < width; ++i) {
     value |=
         static_cast<uint64_t>(static_cast<unsigned char>(bytes[offset + i]))
-        << (8U * i);
+        << (kBitsPerByte * i);
   }
   offset += width;
   return value;
@@ -159,7 +162,8 @@ auto RnaSplitReference::encode(std::span<const char> unaligned,
   if (lengths.size() > std::numeric_limits<uint32_t>::max()) {
     throw std::runtime_error("RNA split reference block is too large");
   }
-  std::vector<char> bitmap((lengths.size() + 7) / 8, 0);
+  std::vector<char> bitmap((lengths.size() + kBitsPerByte - 1) / kBitsPerByte,
+                           0);
   std::vector<char> references;
   std::vector<char> literals;
   std::size_t cursor = 0;
@@ -184,13 +188,16 @@ auto RnaSplitReference::encode(std::span<const char> unaligned,
     if (first.length >= kSeedLength &&
         first.length + kSeedLength <= read.size()) {
       const auto minimum_split =
-          std::max(kSeedLength, first.length > 8 ? first.length - 8 : 0);
+          std::max(kSeedLength, first.length > kSplitSeedOverlap
+                                    ? first.length - kSplitSeedOverlap
+                                    : 0);
       for (std::size_t split = first.length; split >= minimum_split; --split) {
         const auto second = longest_prefix(read.substr(split));
         if (second.length == read.size() - split) {
-          bitmap.at(i / 8) |= static_cast<char>(1U << (i % 8));
-          append_integer(references, first.position, 8);
-          append_integer(references, second.position, 8);
+          bitmap.at(i / kBitsPerByte) |=
+              static_cast<char>(1U << (i % kBitsPerByte));
+          append_integer(references, first.position, kReferencePositionBytes);
+          append_integer(references, second.position, kReferencePositionBytes);
           append_integer(references, split, 2);
           matched = true;
           break;
@@ -257,15 +264,16 @@ auto decode_rna_split_reference(std::span<const char> encoded,
   if (count != lengths.size()) {
     throw std::runtime_error("Corrupt RNA split reference count");
   }
-  const auto bitmap_size = (lengths.size() + 7) / 8;
+  const auto bitmap_size = (lengths.size() + kBitsPerByte - 1) / kBitsPerByte;
   if (bitmap_size > encoded.size() - offset ||
       reference_size > encoded.size() - offset - bitmap_size) {
     throw std::runtime_error("Corrupt RNA split reference streams");
   }
   const auto bitmap = encoded.subspan(offset, bitmap_size);
   offset += bitmap_size;
-  if (count % 8 != 0 && !bitmap.empty() &&
-      (static_cast<unsigned char>(bitmap.back()) >> (count % 8)) != 0) {
+  if (count % kBitsPerByte != 0 && !bitmap.empty() &&
+      (static_cast<unsigned char>(bitmap.back()) >> (count % kBitsPerByte)) !=
+          0) {
     throw std::runtime_error("Corrupt RNA split reference bitmap padding");
   }
   const auto refs =
@@ -280,7 +288,8 @@ auto decode_rna_split_reference(std::span<const char> encoded,
       throw_if_interrupted();
     }
     const auto length = lengths[i];
-    if ((static_cast<unsigned char>(bitmap[i / 8]) & (1U << (i % 8))) == 0) {
+    if ((static_cast<unsigned char>(bitmap[i / kBitsPerByte]) &
+         (1U << (i % kBitsPerByte))) == 0) {
       if (length > literals.size() - literal_offset) {
         throw std::runtime_error("Corrupt RNA split reference literals");
       }
@@ -289,8 +298,10 @@ auto decode_rna_split_reference(std::span<const char> encoded,
       literal_offset += length;
       continue;
     }
-    const auto first_position = read_integer(refs, ref_offset, 8);
-    const auto second_position = read_integer(refs, ref_offset, 8);
+    const auto first_position =
+        read_integer(refs, ref_offset, kReferencePositionBytes);
+    const auto second_position =
+        read_integer(refs, ref_offset, kReferencePositionBytes);
     const auto split = read_integer(refs, ref_offset, 2);
     if (split < kSeedLength || split + kSeedLength > length) {
       throw std::runtime_error("Corrupt RNA split reference lengths");

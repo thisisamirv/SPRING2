@@ -27,13 +27,20 @@ namespace {
 using Bytes = std::vector<unsigned char>;
 constexpr std::uint32_t kAdlerModulus = 65521U;
 constexpr std::size_t kAdlerBlockSize = 5552;
+constexpr unsigned kAdlerSumBits = std::numeric_limits<std::uint16_t>::digits;
+constexpr unsigned kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
+constexpr unsigned kZlibHeaderCheckDivisor = 31U;
+constexpr std::size_t kZlibHeaderBytes = 2;
+constexpr std::size_t kZlibTrailerBytes = sizeof(std::uint32_t);
+constexpr int kGzipWindowBits = MAX_WBITS + 16;
+constexpr int kFixtureCompressionLevel = 6;
 constexpr std::size_t kChecksumChunkSize = 4093;
 constexpr double kBytesPerMebibyte = 1024.0 * 1024.0;
 
 auto adler32_reference(std::uint32_t adler, std::span<const unsigned char> data)
     -> std::uint32_t {
-  std::uint32_t low_sum = adler & 0xffffU;
-  std::uint32_t high_sum = adler >> 16U;
+  std::uint32_t low_sum = adler & UINT16_MAX;
+  std::uint32_t high_sum = adler >> kAdlerSumBits;
   while (!data.empty()) {
     const auto block = std::min<std::size_t>(data.size(), kAdlerBlockSize);
     for (const auto byte : data.first(block)) {
@@ -44,7 +51,7 @@ auto adler32_reference(std::uint32_t adler, std::span<const unsigned char> data)
     high_sum %= kAdlerModulus;
     data = data.subspan(block);
   }
-  return (high_sum << 16U) | low_sum;
+  return (high_sum << kAdlerSumBits) | low_sum;
 }
 
 auto adler32_chunks(std::uint32_t seed, const Bytes &input) -> std::uint32_t {
@@ -84,19 +91,22 @@ auto zlib_wrap(const Bytes &input, libdeflate_compressor *compressor) -> Bytes {
   auto deflate = raw_deflate(input, compressor);
   constexpr unsigned char cmf = 0x78; // DEFLATE, 32 KiB window.
   unsigned char flg = 0x01; // Fastest check bits; no preset dictionary.
-  while (((static_cast<unsigned>(cmf) << 8U) | flg) % 31U != 0) {
+  while (((static_cast<unsigned>(cmf) << kBitsPerByte) | flg) %
+             kZlibHeaderCheckDivisor !=
+         0) {
     ++flg;
   }
-  Bytes output(deflate.size() + 6);
+  Bytes output(deflate.size() + kZlibHeaderBytes + kZlibTrailerBytes);
   output.at(0) = cmf;
   output.at(1) = flg;
-  std::ranges::copy(deflate, output.begin() + 2);
+  std::ranges::copy(deflate, output.begin() + kZlibHeaderBytes);
   const auto adler =
       adler32_reference(1, std::span<const unsigned char>(input));
-  const auto trailer = output.size() - 4;
-  output.at(trailer) = static_cast<unsigned char>(adler >> 24U);
-  output.at(trailer + 1) = static_cast<unsigned char>(adler >> 16U);
-  output.at(trailer + 2) = static_cast<unsigned char>(adler >> 8U);
+  const auto trailer = output.size() - kZlibTrailerBytes;
+  output.at(trailer) = static_cast<unsigned char>(adler >> (3U * kBitsPerByte));
+  output.at(trailer + 1) =
+      static_cast<unsigned char>(adler >> (2U * kBitsPerByte));
+  output.at(trailer + 2) = static_cast<unsigned char>(adler >> kBitsPerByte);
   output.at(trailer + 3) = static_cast<unsigned char>(adler);
   return output;
 }
@@ -113,7 +123,7 @@ auto gzip_compress(const Bytes &input, libdeflate_compressor *compressor)
 
 class Compressor {
 public:
-  Compressor() : value_(libdeflate_alloc_compressor(6)) {
+  Compressor() : value_(libdeflate_alloc_compressor(kFixtureCompressionLevel)) {
     benchmark::require(value_ != nullptr,
                        "could not allocate fixture compressor");
   }
@@ -177,7 +187,8 @@ public:
         std::chrono::high_resolution_clock::now().time_since_epoch().count());
     state ^=
         static_cast<std::uint64_t>(std::hash<const TemporaryFile *>{}(this));
-    for (unsigned attempt = 0; attempt < 64; ++attempt) {
+    constexpr unsigned kFileAttempts = 64;
+    for (unsigned attempt = 0; attempt < kFileAttempts; ++attempt) {
       const auto nonce = benchmark::random_u64(state);
       const auto stem = "spring-zlib-bench-" + std::to_string(nonce) + "-" +
                         std::to_string(attempt);
@@ -317,7 +328,7 @@ auto run_pattern(const benchmark::Options &options, const char *pattern,
 
   validate_decode(raw, input, -MAX_WBITS, "raw DEFLATE");
   validate_decode(wrapped, input, MAX_WBITS, "zlib-wrapped DEFLATE");
-  validate_decode(gzip, input, MAX_WBITS + 16, "gzip");
+  validate_decode(gzip, input, kGzipWindowBits, "gzip");
   Bytes decoded(input.size());
   uncompress_once(wrapped, decoded);
   benchmark::require(decoded == input,
@@ -332,7 +343,7 @@ auto run_pattern(const benchmark::Options &options, const char *pattern,
                  [&] { inflate_once(wrapped, decoded, MAX_WBITS); });
   benchmark::run("zlib", "gzip inflate: init/end + allocation timed" + suffix,
                  "MiB/s", mib_per_iteration, options,
-                 [&] { inflate_once(gzip, decoded, MAX_WBITS + 16); });
+                 [&] { inflate_once(gzip, decoded, kGzipWindowBits); });
   benchmark::run("zlib", "uncompress: allocation/init/end timed" + suffix,
                  "MiB/s", mib_per_iteration, options,
                  [&] { uncompress_once(wrapped, decoded); });

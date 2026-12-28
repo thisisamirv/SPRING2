@@ -28,6 +28,10 @@ constexpr uint8_t kTerminatorNormal = 0;
 constexpr uint8_t kTerminatorNone = 1;
 constexpr uint8_t kTerminatorBareCr = 2;
 constexpr uint8_t kFinalVarintPayloadBits = 1;
+constexpr unsigned kBitsPerByte = std::numeric_limits<uint8_t>::digits;
+constexpr unsigned kVarintPayloadBits = kBitsPerByte - 1U;
+constexpr unsigned kVarintContinuationBit = 0x80U;
+constexpr unsigned kVarintPayloadMask = 0x7FU;
 constexpr unsigned kVarintBitCount = std::numeric_limits<uint64_t>::digits;
 constexpr unsigned kFinalVarintByteShift = kVarintBitCount - 1U;
 constexpr unsigned kLineCountWidth = 8;
@@ -36,9 +40,10 @@ constexpr unsigned kChecksumWidth = 4;
 enum class fixed_field_width : uint8_t { checksum = 4, line_count = 8 };
 
 void append_varint(std::string &out, uint64_t value) {
-  while (value >= 0x80U) {
-    out.push_back(static_cast<char>((value & 0x7FU) | 0x80U));
-    value >>= 7U;
+  while (value >= kVarintContinuationBit) {
+    out.push_back(static_cast<char>((value & kVarintPayloadMask) |
+                                    kVarintContinuationBit));
+    value >>= kVarintPayloadBits;
   }
   out.push_back(static_cast<char>(value));
 }
@@ -46,7 +51,8 @@ void append_varint(std::string &out, uint64_t value) {
 void append_fixed(std::string &out, const uint64_t value,
                   const fixed_field_width width) {
   for (unsigned index = 0; index < static_cast<unsigned>(width); ++index) {
-    out.push_back(static_cast<char>((value >> (8U * index)) & uint64_t{0xFF}));
+    out.push_back(static_cast<char>((value >> (kBitsPerByte * index)) &
+                                    std::numeric_limits<uint8_t>::max()));
   }
 }
 
@@ -247,14 +253,15 @@ auto text_format_restorer::read_byte(std::size_t &cursor) const -> uint8_t {
 
 auto text_format_restorer::read_varint(std::size_t &cursor) const -> uint64_t {
   uint64_t value = 0;
-  for (unsigned shift = 0; shift < kVarintBitCount; shift += 7U) {
+  for (unsigned shift = 0; shift < kVarintBitCount;
+       shift += kVarintPayloadBits) {
     const uint8_t byte = read_byte(cursor);
     if (shift == kFinalVarintByteShift &&
-        (byte & uint8_t{0x7F}) > kFinalVarintPayloadBits) {
+        (byte & kVarintPayloadMask) > kFinalVarintPayloadBits) {
       throw_corrupt();
     }
-    value |= static_cast<uint64_t>(byte & uint8_t{0x7F}) << shift;
-    if ((byte & uint8_t{0x80}) == 0) {
+    value |= static_cast<uint64_t>(byte & kVarintPayloadMask) << shift;
+    if ((byte & kVarintContinuationBit) == 0) {
       return value;
     }
   }
@@ -265,7 +272,7 @@ auto text_format_restorer::read_fixed(std::size_t &cursor,
                                       const unsigned width) const -> uint64_t {
   uint64_t value = 0;
   for (unsigned index = 0; index < width; ++index) {
-    value |= static_cast<uint64_t>(read_byte(cursor)) << (8U * index);
+    value |= static_cast<uint64_t>(read_byte(cursor)) << (kBitsPerByte * index);
   }
   return value;
 }

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -22,7 +23,8 @@ public:
   TemporaryDirectory() {
     const auto parent = std::filesystem::temp_directory_path();
     std::random_device random;
-    for (unsigned attempt = 0; attempt != 128; ++attempt) {
+    constexpr unsigned kDirectoryAttempts = 128;
+    for (unsigned attempt = 0; attempt != kDirectoryAttempts; ++attempt) {
       const auto name =
           std::string("spring-pthash-bench-") +
           std::to_string(
@@ -107,8 +109,13 @@ auto validate(const pthash::single_phf &phf,
 }
 
 auto run_benchmarks(const benchmark::Options &options) -> void {
+  constexpr std::size_t kMinKeyCount = 1024;
+  constexpr std::uint64_t kBitmapWordBits =
+      std::numeric_limits<std::uint64_t>::digits;
+  constexpr std::uint64_t kMinScratchBytes = 4096;
+  constexpr std::uint64_t kMinMappingRamBytes = std::uint64_t{256} * 1024U;
   const std::size_t count =
-      std::max<std::size_t>(1024, options.size / sizeof(std::uint64_t));
+      std::max<std::size_t>(kMinKeyCount, options.size / sizeof(std::uint64_t));
   std::vector<std::uint64_t> keys(count);
   std::uint64_t state = UINT64_C(0x535052494e473200);
   for (auto &key : keys) {
@@ -124,14 +131,17 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
 
   const auto table_size = static_cast<std::uint64_t>(
       static_cast<double>(count) / pthash::constants::load_factor);
-  const auto bitmap_bytes = 8 * ((table_size + 63) / 64);
-  const auto minimum_ram =
-      bitmap_bytes + (pthash::search_cache_size * sizeof(std::uint64_t)) + 4096;
+  const auto bitmap_bytes =
+      sizeof(std::uint64_t) *
+      ((table_size + kBitmapWordBits - 1) / kBitmapWordBits);
+  const auto minimum_ram = bitmap_bytes +
+                           (pthash::search_cache_size * sizeof(std::uint64_t)) +
+                           kMinScratchBytes;
   pthash::build_configuration config;
   // Four mapping runs at the default size, while keeping small inputs
   // practical.
   config.ram = std::max<std::uint64_t>({
-      std::uint64_t{256} * 1024U,
+      kMinMappingRamBytes,
       count * sizeof(pthash::bucket_payload_pair) / 4U,
       minimum_ram,
   });

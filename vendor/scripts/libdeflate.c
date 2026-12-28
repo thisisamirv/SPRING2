@@ -103,6 +103,7 @@
 #include "libdeflate.h"
 #include "resource/memory_budget.h"
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -302,6 +303,10 @@ typedef size_t machine_word_t;
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
 #define LIBDEFLATE_ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
 
+static const unsigned LIBDEFLATE_BITS_PER_BYTE = 8U;
+static const unsigned LIBDEFLATE_BYTE_BIT_MASK = 7U;
+static const unsigned LIBDEFLATE_BYTE_BIT_SHIFT = 3U;
+
 #ifdef __BYTE_ORDER__
 #define CPU_IS_LITTLE_ENDIAN() (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
 #elif defined(_MSC_VER)
@@ -324,7 +329,8 @@ static forceinline u16 bswap16(u16 value) {
 #elif defined(_MSC_VER)
   return _byteswap_ushort(value);
 #else
-  return (value << 8) | (value >> 8);
+  return (value << LIBDEFLATE_BITS_PER_BYTE) |
+         (value >> LIBDEFLATE_BITS_PER_BYTE);
 #endif
 }
 
@@ -334,8 +340,10 @@ static forceinline u32 bswap32(u32 value) {
 #elif defined(_MSC_VER)
   return _byteswap_ulong(value);
 #else
-  return ((value & 0x000000FF) << 24) | ((value & 0x0000FF00) << 8) |
-         ((value & 0x00FF0000) >> 8) | ((value & 0xFF000000) >> 24);
+  return ((value & 0x000000FF) << 24) |
+         ((value & 0x0000FF00) << LIBDEFLATE_BITS_PER_BYTE) |
+         ((value & 0x00FF0000) >> LIBDEFLATE_BITS_PER_BYTE) |
+         ((value & 0xFF000000) >> 24);
 #endif
 }
 
@@ -348,8 +356,8 @@ static forceinline u64 bswap64(u64 value) {
   return ((value & 0x00000000000000FF) << 56) |
          ((value & 0x000000000000FF00) << 40) |
          ((value & 0x0000000000FF0000) << 24) |
-         ((value & 0x00000000FF000000) << 8) |
-         ((value & 0x000000FF00000000) >> 8) |
+         ((value & 0x00000000FF000000) << LIBDEFLATE_BITS_PER_BYTE) |
+         ((value & 0x000000FF00000000) >> LIBDEFLATE_BITS_PER_BYTE) |
          ((value & 0x0000FF0000000000) >> 24) |
          ((value & 0x00FF000000000000) >> 40) |
          ((value & 0xFF00000000000000) >> 56);
@@ -406,25 +414,25 @@ static forceinline u16 get_unaligned_le16(const u8 *bytes) {
   if (UNALIGNED_ACCESS_IS_FAST) {
     return le16_bswap(load_u16_unaligned(bytes));
   }
-  return (u16)(((u32)bytes[1] << 8U) | (u32)bytes[0]);
+  return (u16)(((u32)bytes[1] << LIBDEFLATE_BITS_PER_BYTE) | (u32)bytes[0]);
 }
 
 static forceinline u32 get_unaligned_le32(const u8 *bytes) {
   if (UNALIGNED_ACCESS_IS_FAST) {
     return le32_bswap(load_u32_unaligned(bytes));
   }
-  return ((u32)bytes[3] << 24U) | ((u32)bytes[2] << 16U) |
-         ((u32)bytes[1] << 8U) | (u32)bytes[0];
+  return ((u32)bytes[3] << (3U * LIBDEFLATE_BITS_PER_BYTE)) |
+         ((u32)bytes[2] << (2U * LIBDEFLATE_BITS_PER_BYTE)) |
+         ((u32)bytes[1] << LIBDEFLATE_BITS_PER_BYTE) | (u32)bytes[0];
 }
 
 static forceinline u64 get_unaligned_le64(const u8 *bytes) {
   if (UNALIGNED_ACCESS_IS_FAST) {
     return le64_bswap(load_u64_unaligned(bytes));
   }
-  return ((u64)bytes[7] << 56U) | ((u64)bytes[6] << 48U) |
-         ((u64)bytes[5] << 40U) | ((u64)bytes[4] << 32U) |
-         ((u64)bytes[3] << 24U) | ((u64)bytes[2] << 16U) |
-         ((u64)bytes[1] << 8U) | (u64)bytes[0];
+  return (u64)get_unaligned_le32(bytes) |
+         ((u64)get_unaligned_le32(bytes + sizeof(u32))
+          << (sizeof(u32) * LIBDEFLATE_BITS_PER_BYTE));
 }
 
 static forceinline void put_unaligned_le16(u16 value, u8 *bytes) {
@@ -432,7 +440,7 @@ static forceinline void put_unaligned_le16(u16 value, u8 *bytes) {
     store_u16_unaligned(le16_bswap(value), bytes);
   } else {
     bytes[0] = (u8)((u32)value >> 0U);
-    bytes[1] = (u8)((u32)value >> 8U);
+    bytes[1] = (u8)((u32)value >> LIBDEFLATE_BITS_PER_BYTE);
   }
 }
 
@@ -441,9 +449,9 @@ static forceinline void put_unaligned_le32(u32 value, u8 *bytes) {
     store_u32_unaligned(le32_bswap(value), bytes);
   } else {
     bytes[0] = (u8)(value >> 0U);
-    bytes[1] = (u8)(value >> 8U);
-    bytes[2] = (u8)(value >> 16U);
-    bytes[3] = (u8)(value >> 24U);
+    bytes[1] = (u8)(value >> LIBDEFLATE_BITS_PER_BYTE);
+    bytes[2] = (u8)(value >> (2U * LIBDEFLATE_BITS_PER_BYTE));
+    bytes[3] = (u8)(value >> (3U * LIBDEFLATE_BITS_PER_BYTE));
   }
 }
 
@@ -451,20 +459,17 @@ static forceinline void put_unaligned_le64(u64 value, u8 *bytes) {
   if (UNALIGNED_ACCESS_IS_FAST) {
     store_u64_unaligned(le64_bswap(value), bytes);
   } else {
-    bytes[0] = (u8)(value >> 0U);
-    bytes[1] = (u8)(value >> 8U);
-    bytes[2] = (u8)(value >> 16U);
-    bytes[3] = (u8)(value >> 24U);
-    bytes[4] = (u8)(value >> 32U);
-    bytes[5] = (u8)(value >> 40U);
-    bytes[6] = (u8)(value >> 48U);
-    bytes[7] = (u8)(value >> 56U);
+    put_unaligned_le32((u32)value, bytes);
+    put_unaligned_le32((u32)(value >> (sizeof(u32) * LIBDEFLATE_BITS_PER_BYTE)),
+                       bytes + sizeof(u32));
   }
 }
 
+enum { U32BITS = 32, U64BITS = 64 };
+
 static forceinline void put_unaligned_leword(machine_word_t value, u8 *bytes) {
-  STATIC_ASSERT(WORDBITS == 32 || WORDBITS == 64);
-  if (WORDBITS == 32) {
+  STATIC_ASSERT(WORDBITS == U32BITS || WORDBITS == U64BITS);
+  if (WORDBITS == U32BITS) {
     put_unaligned_le32(value, bytes);
   } else {
     put_unaligned_le64(value, bytes);
@@ -473,7 +478,7 @@ static forceinline void put_unaligned_leword(machine_word_t value, u8 *bytes) {
 
 static forceinline unsigned bsr32(u32 value) {
 #if defined(__GNUC__) || __has_builtin(__builtin_clz)
-  return 31 - __builtin_clz(value);
+  return U32BITS - 1 - __builtin_clz(value);
 #elif defined(_MSC_VER)
   unsigned long i;
 
@@ -488,8 +493,6 @@ static forceinline unsigned bsr32(u32 value) {
   return i;
 #endif
 }
-
-enum { U64BITS = 64 };
 
 static forceinline unsigned bsr64(u64 value) {
 #if defined(__GNUC__) || __has_builtin(__builtin_clzll)
@@ -510,8 +513,8 @@ static forceinline unsigned bsr64(u64 value) {
 }
 
 static forceinline unsigned bsrw(machine_word_t value) {
-  STATIC_ASSERT(WORDBITS == 32 || WORDBITS == 64);
-  if (WORDBITS == 32) {
+  STATIC_ASSERT(WORDBITS == U32BITS || WORDBITS == U64BITS);
+  if (WORDBITS == U32BITS) {
     return bsr32(value);
   }
   return bsr64(value);
@@ -554,8 +557,8 @@ static forceinline unsigned bsf64(u64 value) {
 }
 
 static forceinline unsigned bsfw(machine_word_t value) {
-  STATIC_ASSERT(WORDBITS == 32 || WORDBITS == 64);
-  if (WORDBITS == 32) {
+  STATIC_ASSERT(WORDBITS == U32BITS || WORDBITS == U64BITS);
+  if (WORDBITS == U32BITS) {
     return bsf32(value);
   }
   return bsf64(value);
@@ -798,6 +801,10 @@ out:
 }
 
 static u32 query_arm_cpu_features(void) {
+  enum {
+    ARM64_HWCAP_CRC32 = 1 << 7,
+    ARM64_HWCAP_SHA3 = 1 << 17,
+  };
   u32 features = 0;
   unsigned long hwcap = 0;
 
@@ -806,9 +813,9 @@ static u32 query_arm_cpu_features(void) {
   STATIC_ASSERT(sizeof(long) == 8);
   if (hwcap & (1 << 4))
     features |= ARM_CPU_FEATURE_PMULL;
-  if (hwcap & (1 << 7))
+  if (hwcap & ARM64_HWCAP_CRC32)
     features |= ARM_CPU_FEATURE_CRC32;
-  if (hwcap & (1 << 17))
+  if (hwcap & ARM64_HWCAP_SHA3)
     features |= ARM_CPU_FEATURE_SHA3;
   return features;
 }
@@ -1019,6 +1026,8 @@ struct cpu_signature {
 static inline bool allow_512bit_vectors(const u32 manufacturer[3],
                                         struct cpu_signature signature) {
   enum {
+    INTEL_VENDOR_ID_BYTES = 12,
+    INTEL_FAMILY_6 = 6,
     INTEL_MODEL_55H = 0x55,
     INTEL_MODEL_6AH = 0x6a,
     INTEL_MODEL_6CH = 0x6c,
@@ -1026,10 +1035,10 @@ static inline bool allow_512bit_vectors(const u32 manufacturer[3],
     INTEL_MODEL_8CH = 0x8c,
     INTEL_MODEL_8DH = 0x8d,
   };
-  if (memcmp(manufacturer, "GenuineIntel", 12) != 0) {
+  if (memcmp(manufacturer, "GenuineIntel", INTEL_VENDOR_ID_BYTES) != 0) {
     return true;
   }
-  if (signature.family != 6) {
+  if (signature.family != INTEL_FAMILY_6) {
     return true;
   }
   switch (signature.model) {
@@ -1046,6 +1055,27 @@ static inline bool allow_512bit_vectors(const u32 manufacturer[3],
 }
 
 static void libdeflate_init_x86_cpu_features(void) {
+  enum {
+    CPUID_BASIC_FEATURES_LEAF = 1,
+    CPUID_EXTENDED_FEATURES_LEAF = 7,
+    CPUID_FAMILY_6 = 6,
+    CPUID_EXTENDED_FAMILY = 0xf,
+  };
+  static const unsigned CPUID_MODEL_SHIFT = 4U;
+  static const unsigned CPUID_FAMILY_SHIFT = 8U;
+  static const unsigned CPUID_EXTENDED_MODEL_SHIFT = 12U;
+  static const unsigned CPUID_EXTENDED_FAMILY_SHIFT = 20U;
+  static const u32 CPUID_BASE_FIELD_MASK = 0xfU;
+  static const u32 CPUID_EXTENDED_FAMILY_MASK = 0xffU;
+  static const u64 XCR0_AVX_STATE_MASK = 0x6U;
+  static const u32 cpuid_pclmulqdq = 1U << 1U;
+  static const u32 cpuid_sse41 = 1U << 19U;
+  static const u32 cpuid_osxsave = 1U << 27U;
+  static const u32 cpuid_avx = 1U << 28U;
+  static const u32 cpuid_avx2 = 1U << 5U;
+  static const u32 cpuid_vpclmulqdq = 1U << 10U;
+  static const u32 cpuid_avx512bw = 1U << 30U;
+  static const u32 cpuid_avx512vl = 1U << 31U;
   u32 max_leaf = 0;
   u32 manufacturer[3];
   u32 family = 0;
@@ -1059,39 +1089,42 @@ static void libdeflate_init_x86_cpu_features(void) {
   manufacturer[0] = regs.ebx;
   manufacturer[1] = regs.edx;
   manufacturer[2] = regs.ecx;
-  if (max_leaf < 1) {
+  if (max_leaf < CPUID_BASIC_FEATURES_LEAF) {
     goto out;
   }
 
-  cpuid((struct cpuid_query){1, 0}, &regs);
-  family = (regs.eax >> 8U) & 0xfU;
-  model = (regs.eax >> 4U) & 0xfU;
-  if (family == 6 || family == 0xf) {
-    model += (regs.eax >> 12U) & (0xfU << 4U);
+  cpuid((struct cpuid_query){CPUID_BASIC_FEATURES_LEAF, 0}, &regs);
+  family = (regs.eax >> CPUID_FAMILY_SHIFT) & CPUID_BASE_FIELD_MASK;
+  model = (regs.eax >> CPUID_MODEL_SHIFT) & CPUID_BASE_FIELD_MASK;
+  if (family == CPUID_FAMILY_6 || family == CPUID_EXTENDED_FAMILY) {
+    model += (regs.eax >> CPUID_EXTENDED_MODEL_SHIFT) &
+             (CPUID_BASE_FIELD_MASK << CPUID_MODEL_SHIFT);
   }
-  if (family == 0xf) {
-    family += (regs.eax >> 20U) & 0xffU;
+  if (family == CPUID_EXTENDED_FAMILY) {
+    family +=
+        (regs.eax >> CPUID_EXTENDED_FAMILY_SHIFT) & CPUID_EXTENDED_FAMILY_MASK;
   }
-  if ((regs.ecx & (1U << 1U)) && (regs.ecx & (1U << 19U))) {
+  if ((regs.ecx & cpuid_pclmulqdq) && (regs.ecx & cpuid_sse41)) {
     features |= X86_CPU_FEATURE_PCLMULQDQ;
   }
-  if (regs.ecx & (1U << 27U)) {
+  if (regs.ecx & cpuid_osxsave) {
     xcr0 = read_xcr(0);
   }
-  if ((regs.ecx & (1U << 28U)) && ((xcr0 & 0x6U) == 0x6U)) {
+  if ((regs.ecx & cpuid_avx) &&
+      ((xcr0 & XCR0_AVX_STATE_MASK) == XCR0_AVX_STATE_MASK)) {
     features |= X86_CPU_FEATURE_AVX;
   }
 
-  if (max_leaf < 7) {
+  if (max_leaf < CPUID_EXTENDED_FEATURES_LEAF) {
     goto out;
   }
 
-  cpuid((struct cpuid_query){7, 0}, &regs);
-  if ((xcr0 & 0x6U) == 0x6U) {
-    if (regs.ebx & (1U << 5U)) {
+  cpuid((struct cpuid_query){CPUID_EXTENDED_FEATURES_LEAF, 0}, &regs);
+  if ((xcr0 & XCR0_AVX_STATE_MASK) == XCR0_AVX_STATE_MASK) {
+    if (regs.ebx & cpuid_avx2) {
       features |= X86_CPU_FEATURE_AVX2;
     }
-    if (regs.ecx & (1U << 10U)) {
+    if (regs.ecx & cpuid_vpclmulqdq) {
       features |= X86_CPU_FEATURE_VPCLMULQDQ;
     }
   }
@@ -1102,10 +1135,10 @@ static void libdeflate_init_x86_cpu_features(void) {
                                            })) {
       features |= X86_CPU_FEATURE_ZMM;
     }
-    if (regs.ebx & (1U << 30U)) {
+    if (regs.ebx & cpuid_avx512bw) {
       features |= X86_CPU_FEATURE_AVX512BW;
     }
-    if (regs.ebx & (1U << 31U)) {
+    if (regs.ebx & cpuid_avx512vl) {
       features |= X86_CPU_FEATURE_AVX512VL;
     }
   }
@@ -1178,6 +1211,21 @@ enum {
   DEFLATE_MAX_EXTRA_LENGTH_BITS = 5,
   DEFLATE_MAX_EXTRA_OFFSET_BITS = 13,
   MAX_LITLEN_CODEWORD_LEN = 14,
+  DEFLATE_BLOCK_HEADER_BITS = 3,
+  DEFLATE_LITLEN_COUNT_BITS = 5,
+  DEFLATE_OFFSET_COUNT_BITS = 5,
+  DEFLATE_PRECODE_COUNT_BITS = 4,
+  DEFLATE_PRECODE_LENGTH_BITS = 3,
+  DEFLATE_MIN_PRECODE_LENGTHS = 4,
+  DEFLATE_FIXED_LITERAL_SHORT_BITS = 8,
+  DEFLATE_FIXED_LITERAL_LONG_BITS = 9,
+  DEFLATE_FIXED_END_OF_BLOCK_BITS = 7,
+  DEFLATE_FIXED_OFFSET_BITS = 5,
+  DEFLATE_STORED_LENGTH_PAIR_BITS = 32,
+  DEFLATE_STORED_EXTRA_BLOCK_BITS = 40,
+  DEFLATE_STORED_BLOCK_OVERHEAD_BYTES = 5,
+  DEFLATE_STORED_LENGTH_PAIR_BYTES = 4,
+  DEFLATE_STORED_FIRST_BYTE_MAX_BITS = 5,
 };
 
 enum {
@@ -1292,7 +1340,7 @@ static forceinline u32 loaded_u32_to_u24(u32 value) {
   if (CPU_IS_LITTLE_ENDIAN()) {
     return value & U24_MASK;
   }
-  return value >> 8U;
+  return value >> LIBDEFLATE_BITS_PER_BYTE;
 }
 
 static forceinline u32 load_u24_unaligned(const u8 *bytes) {
@@ -1300,9 +1348,11 @@ static forceinline u32 load_u24_unaligned(const u8 *bytes) {
   return loaded_u32_to_u24(load_u32_unaligned(bytes));
 #else
   if (CPU_IS_LITTLE_ENDIAN()) {
-    return ((u32)bytes[0] << 0) | ((u32)bytes[1] << 8) | ((u32)bytes[2] << 16);
+    return ((u32)bytes[0] << 0) | ((u32)bytes[1] << LIBDEFLATE_BITS_PER_BYTE) |
+           ((u32)bytes[2] << (2U * LIBDEFLATE_BITS_PER_BYTE));
   }
-  return ((u32)bytes[2] << 0) | ((u32)bytes[1] << 8) | ((u32)bytes[0] << 16);
+  return ((u32)bytes[2] << 0) | ((u32)bytes[1] << LIBDEFLATE_BITS_PER_BYTE) |
+         ((u32)bytes[0] << (2U * LIBDEFLATE_BITS_PER_BYTE));
 #endif
 }
 
@@ -1489,7 +1539,7 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
 #endif
 
 static forceinline u32 lz_hash(u32 seq, unsigned num_bits) {
-  return seq * LZ_HASH_MULTIPLIER >> (32 - num_bits);
+  return seq * LZ_HASH_MULTIPLIER >> (U32BITS - num_bits);
 }
 
 // These private hot-path lengths share a fixed-width representation.
@@ -1533,9 +1583,9 @@ static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
 
 word_differs:
   if (CPU_IS_LITTLE_ENDIAN()) {
-    len += (bsfw(v_word) >> 3U);
+    len += (bsfw(v_word) >> LIBDEFLATE_BYTE_BIT_SHIFT);
   } else {
-    len += (WORDBITS - 1 - bsrw(v_word)) >> 3U;
+    len += (WORDBITS - 1 - bsrw(v_word)) >> LIBDEFLATE_BYTE_BIT_SHIFT;
   }
   return len;
 }
@@ -1543,6 +1593,7 @@ word_differs:
 enum {
   HC_MATCHFINDER_HASH3_ORDER = 15,
   HC_MATCHFINDER_HASH4_ORDER = 16,
+  HC_MATCHFINDER_REQUIRED_NBYTES = 5,
 };
 
 struct MATCHFINDER_ALIGNED hc_matchfinder {
@@ -1613,7 +1664,7 @@ static forceinline u32 hc_matchfinder_longest_match(
   in_base = *in_base_p;
   cutoff = (mf_pos_t)((s32)cur_pos - (s32)MATCHFINDER_WINDOW_SIZE);
 
-  if (unlikely(max_len < 5)) {
+  if (unlikely(max_len < HC_MATCHFINDER_REQUIRED_NBYTES)) {
     goto out;
   }
 
@@ -1728,7 +1779,7 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
   u32 next_hashseq = 0;
   u32 remaining = count;
 
-  if (unlikely(count + 5 > in_end - in_next)) {
+  if (unlikely(count + HC_MATCHFINDER_REQUIRED_NBYTES > in_end - in_next)) {
     return;
   }
 
@@ -2288,17 +2339,19 @@ static void compute_length_counts(u32 nodes[], unsigned root_idx,
 
 #ifdef rbit32
 static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
-  return rbit32(codeword) >> ((32U - len) & 31U);
+  return rbit32(codeword) >>
+         (((unsigned)U32BITS - len) & ((unsigned)U32BITS - 1U));
 }
 #else
 
 #include "../tables/libdeflate_bitreverse_table.inc"
 
 static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
-  STATIC_ASSERT(DEFLATE_MAX_CODEWORD_LEN <= 16);
-  codeword = ((u32)bitreverse_tab[codeword & 0xffU] << 8U) |
-             (u32)bitreverse_tab[codeword >> 8U];
-  return codeword >> (16U - len);
+  STATIC_ASSERT(DEFLATE_MAX_CODEWORD_LEN <= (int)(sizeof(u16) * CHAR_BIT));
+  codeword = ((u32)bitreverse_tab[codeword & UINT8_MAX]
+              << LIBDEFLATE_BITS_PER_BYTE) |
+             (u32)bitreverse_tab[codeword >> LIBDEFLATE_BITS_PER_BYTE];
+  return codeword >> ((sizeof(u16) * CHAR_BIT) - len);
 }
 #endif
 
@@ -2398,7 +2451,7 @@ deflate_init_static_codes(struct libdeflate_compressor *compressor) {
   for (index = 0; index < FIXED_LITLEN_8BIT_END; index++) {
     compressor->freqs.litlen[index] = 2;
   }
-  for (; index < 256; index++) {
+  for (; index < DEFLATE_NUM_LITERALS; index++) {
     compressor->freqs.litlen[index] = 1;
   }
   for (; index < FIXED_LITLEN_7BIT_END; index++) {
@@ -2408,7 +2461,7 @@ deflate_init_static_codes(struct libdeflate_compressor *compressor) {
     compressor->freqs.litlen[index] = 2;
   }
 
-  for (index = 0; index < 32; index++) {
+  for (index = 0; index < DEFLATE_NUM_OFFSET_SYMS; index++) {
     compressor->freqs.offset[index] = 1;
   }
 
@@ -2419,7 +2472,7 @@ static forceinline unsigned deflate_get_offset_slot(u32 offset) {
 
   unsigned shift = (256 - offset) >> 29U;
 
-  ASSERT(offset >= 1 && offset <= 32768);
+  ASSERT(offset >= 1 && offset <= MATCHFINDER_WINDOW_SIZE);
 
   return deflate_offset_slot[(offset - 1) >> shift] + (shift << 1U);
 }
@@ -2427,6 +2480,19 @@ static forceinline unsigned deflate_get_offset_slot(u32 offset) {
 struct precode_buffers {
   u32 *freqs;
   unsigned *items;
+};
+
+enum {
+  PRECODE_REPEAT_PREVIOUS = 16,
+  PRECODE_REPEAT_ZERO_SHORT = 17,
+  PRECODE_REPEAT_ZERO_LONG = 18,
+  PRECODE_ITEM_SYMBOL_BITS = 5,
+  PRECODE_REPEAT_MIN = 3,
+  PRECODE_REPEAT_ZERO_LONG_MIN = 11,
+  PRECODE_REPEAT_ZERO_LONG_EXTRA_BITS = 7,
+  PRECODE_REPEAT_PREVIOUS_EXTRA_MAX = 3,
+  PRECODE_REPEAT_ZERO_SHORT_EXTRA_MAX = 7,
+  PRECODE_REPEAT_ZERO_LONG_EXTRA_MAX = 127,
 };
 
 static unsigned deflate_compute_precode_items(const u8 lens[],
@@ -2454,31 +2520,41 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
 
     if (len == 0) {
 
-      while ((run_end - run_start) >= 11) {
-        extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 11, 0x7F);
-        precode_freqs[18]++;
-        *itemptr++ = 18U | (extra_bits << 5U);
-        run_start += 11 + extra_bits;
+      while ((run_end - run_start) >= PRECODE_REPEAT_ZERO_LONG_MIN) {
+        extra_bits = LIBDEFLATE_MIN(
+            (run_end - run_start) - PRECODE_REPEAT_ZERO_LONG_MIN,
+            (unsigned)PRECODE_REPEAT_ZERO_LONG_EXTRA_MAX);
+        precode_freqs[PRECODE_REPEAT_ZERO_LONG]++;
+        *itemptr++ =
+            (unsigned)PRECODE_REPEAT_ZERO_LONG |
+            (extra_bits << (unsigned)PRECODE_ITEM_SYMBOL_BITS);
+        run_start += PRECODE_REPEAT_ZERO_LONG_MIN + extra_bits;
       }
 
-      if ((run_end - run_start) >= 3) {
-        extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 3, 0x7);
-        precode_freqs[17]++;
-        *itemptr++ = 17U | (extra_bits << 5U);
-        run_start += 3 + extra_bits;
+      if ((run_end - run_start) >= PRECODE_REPEAT_MIN) {
+        extra_bits =
+            LIBDEFLATE_MIN((run_end - run_start) - PRECODE_REPEAT_MIN,
+                           (unsigned)PRECODE_REPEAT_ZERO_SHORT_EXTRA_MAX);
+        precode_freqs[PRECODE_REPEAT_ZERO_SHORT]++;
+        *itemptr++ = (unsigned)PRECODE_REPEAT_ZERO_SHORT |
+                     (extra_bits << (unsigned)PRECODE_ITEM_SYMBOL_BITS);
+        run_start += PRECODE_REPEAT_MIN + extra_bits;
       }
     } else {
 
-      if ((run_end - run_start) >= 4) {
+      if ((run_end - run_start) >= PRECODE_REPEAT_MIN + 1) {
         precode_freqs[len]++;
         *itemptr++ = len;
         run_start++;
         do {
-          extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 3, 0x3);
-          precode_freqs[16]++;
-          *itemptr++ = 16U | (extra_bits << 5U);
-          run_start += 3 + extra_bits;
-        } while ((run_end - run_start) >= 3);
+          extra_bits =
+              LIBDEFLATE_MIN((run_end - run_start) - PRECODE_REPEAT_MIN,
+                             (unsigned)PRECODE_REPEAT_PREVIOUS_EXTRA_MAX);
+          precode_freqs[PRECODE_REPEAT_PREVIOUS]++;
+          *itemptr++ = (unsigned)PRECODE_REPEAT_PREVIOUS |
+                       (extra_bits << (unsigned)PRECODE_ITEM_SYMBOL_BITS);
+          run_start += PRECODE_REPEAT_MIN + extra_bits;
+        } while ((run_end - run_start) >= PRECODE_REPEAT_MIN);
       }
     }
 
@@ -2537,7 +2613,7 @@ deflate_precompute_huffman_header(struct libdeflate_compressor *compressor) {
                             compressor->o.precode.codewords);
 
   for (compressor->o.precode.num_explicit_lens = DEFLATE_NUM_PRECODE_SYMS;
-       compressor->o.precode.num_explicit_lens > 4;
+       compressor->o.precode.num_explicit_lens > DEFLATE_MIN_PRECODE_LENGTHS;
        compressor->o.precode.num_explicit_lens--) {
     if (compressor->o.precode
             .lens[deflate_precode_lens_permutation
@@ -2559,7 +2635,8 @@ deflate_compute_full_len_codewords(struct libdeflate_compressor *compressor,
                                    const struct deflate_codes *codes) {
   u32 len = 0;
 
-  STATIC_ASSERT(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS <= 32);
+  STATIC_ASSERT(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS <=
+                U32BITS);
 
   for (len = DEFLATE_MIN_MATCH_LEN; len <= DEFLATE_MAX_MATCH_LEN; len++) {
     unsigned slot = deflate_length_slot[len];
@@ -2601,13 +2678,16 @@ static forceinline struct deflate_block_costs
 deflate_calculate_block_costs(const struct libdeflate_compressor *compressor,
                               struct deflate_block_cost_input input) {
   struct deflate_block_costs costs = {
-      .dynamic = 3,
-      .static_cost = 3,
-      .uncompressed = 3,
+      .dynamic = DEFLATE_BLOCK_HEADER_BITS,
+      .static_cost = DEFLATE_BLOCK_HEADER_BITS,
+      .uncompressed = DEFLATE_BLOCK_HEADER_BITS,
   };
   unsigned sym = 0;
 
-  costs.dynamic += 5 + 5 + 4 + (3 * compressor->o.precode.num_explicit_lens);
+  costs.dynamic += DEFLATE_LITLEN_COUNT_BITS + DEFLATE_OFFSET_COUNT_BITS +
+                   DEFLATE_PRECODE_COUNT_BITS +
+                   (DEFLATE_PRECODE_LENGTH_BITS *
+                    compressor->o.precode.num_explicit_lens);
   for (sym = 0; sym < DEFLATE_NUM_PRECODE_SYMS; sym++) {
     u32 extra = deflate_extra_precode_bits[sym];
 
@@ -2618,16 +2698,18 @@ deflate_calculate_block_costs(const struct libdeflate_compressor *compressor,
   for (sym = 0; sym < FIXED_LITLEN_8BIT_END; sym++) {
     costs.dynamic +=
         compressor->freqs.litlen[sym] * compressor->codes.lens.litlen[sym];
-    costs.static_cost += compressor->freqs.litlen[sym] * 8;
+    costs.static_cost +=
+        compressor->freqs.litlen[sym] * DEFLATE_FIXED_LITERAL_SHORT_BITS;
   }
-  for (; sym < 256; sym++) {
+  for (; sym < DEFLATE_NUM_LITERALS; sym++) {
     costs.dynamic +=
         compressor->freqs.litlen[sym] * compressor->codes.lens.litlen[sym];
-    costs.static_cost += compressor->freqs.litlen[sym] * 9;
+    costs.static_cost +=
+        compressor->freqs.litlen[sym] * DEFLATE_FIXED_LITERAL_LONG_BITS;
   }
 
   costs.dynamic += compressor->codes.lens.litlen[DEFLATE_END_OF_BLOCK];
-  costs.static_cost += 7;
+  costs.static_cost += DEFLATE_FIXED_END_OF_BLOCK_BITS;
 
   for (sym = DEFLATE_FIRST_LEN_SYM;
        sym < DEFLATE_FIRST_LEN_SYM + ARRAY_LEN(deflate_extra_length_bits);
@@ -2645,13 +2727,17 @@ deflate_calculate_block_costs(const struct libdeflate_compressor *compressor,
 
     costs.dynamic += compressor->freqs.offset[sym] *
                      (extra + compressor->codes.lens.offset[sym]);
-    costs.static_cost += compressor->freqs.offset[sym] * (extra + 5);
+    costs.static_cost +=
+        compressor->freqs.offset[sym] * (extra + DEFLATE_FIXED_OFFSET_BITS);
   }
 
   costs.uncompressed +=
-      (-(input.bitcount + 3) & 7U) + 32 +
-      (40 * (DIV_ROUND_UP(input.block_length, UINT16_MAX) - 1)) +
-      (8 * input.block_length);
+      (-(input.bitcount + DEFLATE_BLOCK_HEADER_BITS) &
+       LIBDEFLATE_BYTE_BIT_MASK) +
+      DEFLATE_STORED_LENGTH_PAIR_BITS +
+      (DEFLATE_STORED_EXTRA_BLOCK_BITS *
+       (DIV_ROUND_UP(input.block_length, UINT16_MAX) - 1)) +
+      (LIBDEFLATE_BITS_PER_BYTE * input.block_length);
   return costs;
 }
 
@@ -2673,20 +2759,22 @@ static forceinline const u8 *deflate_write_uncompressed_block(
     }
 
     ASSERT((size_t)(os->end - out_next) >=
-           DIV_ROUND_UP(bitcount + 3, 8) + 4 + len);
+           DIV_ROUND_UP(bitcount + DEFLATE_BLOCK_HEADER_BITS,
+                        LIBDEFLATE_BITS_PER_BYTE) +
+               DEFLATE_STORED_LENGTH_PAIR_BYTES + len);
 
     STATIC_ASSERT(DEFLATE_BLOCKTYPE_UNCOMPRESSED == 0);
     *out_next++ = ((unsigned)bfinal << bitcount) | bitbuf;
-    if (bitcount > 5) {
+    if (bitcount > DEFLATE_STORED_FIRST_BYTE_MAX_BITS) {
       *out_next++ = 0;
     }
     bitbuf = 0;
     bitcount = 0;
 
     put_unaligned_le16(len, out_next);
-    out_next += 2;
+    out_next += sizeof(u16);
     put_unaligned_le16(~len, out_next);
-    out_next += 2;
+    out_next += sizeof(u16);
     memcpy(out_next, in_next, len);
     out_next += len;
     in_next += len;
@@ -2709,15 +2797,15 @@ static forceinline void deflate_flush_bits(struct deflate_output_bitstream *os,
                                            const u8 *out_fast_end) {
   if (UNALIGNED_ACCESS_IS_FAST && likely(*out_next < out_fast_end)) {
     put_unaligned_leword(*bitbuf, *out_next);
-    *bitbuf >>= *bitcount & ~7U;
-    *out_next += *bitcount >> 3U;
-    *bitcount &= 7U;
+    *bitbuf >>= *bitcount & ~LIBDEFLATE_BYTE_BIT_MASK;
+    *out_next += *bitcount >> LIBDEFLATE_BYTE_BIT_SHIFT;
+    *bitcount &= LIBDEFLATE_BYTE_BIT_MASK;
   } else {
-    while (*bitcount >= 8) {
+    while (*bitcount >= LIBDEFLATE_BITS_PER_BYTE) {
       ASSERT(*out_next < os->end);
       *(*out_next)++ = *bitbuf;
-      *bitcount -= 8;
-      *bitbuf >>= 8U;
+      *bitcount -= LIBDEFLATE_BITS_PER_BYTE;
+      *bitbuf >>= LIBDEFLATE_BITS_PER_BYTE;
     }
   }
 }
@@ -2746,12 +2834,13 @@ deflate_write_precode_lens(struct libdeflate_compressor *compressor,
   unsigned precode_sym = 0;
   unsigned index = 0;
 
-  if (CAN_BUFFER(3 * (DEFLATE_NUM_PRECODE_SYMS - 1))) {
+  if (CAN_BUFFER(DEFLATE_PRECODE_LENGTH_BITS *
+                 (DEFLATE_NUM_PRECODE_SYMS - 1))) {
     precode_sym = deflate_precode_lens_permutation[0];
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
                          .value = compressor->o.precode.lens[precode_sym],
-                         .count = 3,
+                         .count = DEFLATE_PRECODE_LENGTH_BITS,
                      });
     deflate_flush_bits(os, &bitbuf, &bitcount, &out_next, out_fast_end);
     index = 1;
@@ -2760,7 +2849,7 @@ deflate_write_precode_lens(struct libdeflate_compressor *compressor,
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = compressor->o.precode.lens[precode_sym],
-                           .count = 3,
+                           .count = DEFLATE_PRECODE_LENGTH_BITS,
                        });
     } while (++index < num_explicit_lens);
     deflate_flush_bits(os, &bitbuf, &bitcount, &out_next, out_fast_end);
@@ -2772,7 +2861,7 @@ deflate_write_precode_lens(struct libdeflate_compressor *compressor,
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = compressor->o.precode.lens[precode_sym],
-                           .count = 3,
+                           .count = DEFLATE_PRECODE_LENGTH_BITS,
                        });
       deflate_flush_bits(os, &bitbuf, &bitcount, &out_next, out_fast_end);
     } while (++index < num_explicit_lens);
@@ -2798,8 +2887,10 @@ deflate_write_precode_items(struct libdeflate_compressor *compressor,
 
   do {
     precode_item = compressor->o.precode.items[index];
-    precode_sym = precode_item & 0x1FU;
-    STATIC_ASSERT(CAN_BUFFER(MAX_PRE_CODEWORD_LEN + 7));
+    precode_sym =
+        precode_item & ((1U << (unsigned)PRECODE_ITEM_SYMBOL_BITS) - 1U);
+    STATIC_ASSERT(
+        CAN_BUFFER(MAX_PRE_CODEWORD_LEN + PRECODE_REPEAT_ZERO_LONG_EXTRA_BITS));
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
                          .value = compressor->o.precode.codewords[precode_sym],
@@ -2807,7 +2898,8 @@ deflate_write_precode_items(struct libdeflate_compressor *compressor,
                      });
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
-                         .value = precode_item >> 5U,
+                         .value =
+                             precode_item >> (unsigned)PRECODE_ITEM_SYMBOL_BITS,
                          .count = deflate_extra_precode_bits[precode_sym],
                      });
     deflate_flush_bits(os, &bitbuf, &bitcount, &out_next, out_fast_end);
@@ -2850,7 +2942,11 @@ deflate_write_block_header(struct libdeflate_compressor *compressor,
     const unsigned num_precode_items = compressor->o.precode.num_items;
 
     codes = &compressor->codes;
-    STATIC_ASSERT(CAN_BUFFER(1 + 2 + 5 + 5 + 4 + 3));
+    STATIC_ASSERT(CAN_BUFFER(DEFLATE_BLOCK_HEADER_BITS +
+                             DEFLATE_LITLEN_COUNT_BITS +
+                             DEFLATE_OFFSET_COUNT_BITS +
+                             DEFLATE_PRECODE_COUNT_BITS +
+                             DEFLATE_PRECODE_LENGTH_BITS));
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
                          .value = (bitbuf_t)options.is_final_block,
@@ -2865,17 +2961,18 @@ deflate_write_block_header(struct libdeflate_compressor *compressor,
                      (struct deflate_bits){
                          .value = compressor->o.precode.num_litlen_syms -
                                   DEFLATE_FIRST_LEN_SYM,
-                         .count = 5,
+                         .count = DEFLATE_LITLEN_COUNT_BITS,
                      });
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
                          .value = compressor->o.precode.num_offset_syms - 1,
-                         .count = 5,
+                         .count = DEFLATE_OFFSET_COUNT_BITS,
                      });
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
-                         .value = num_explicit_lens - 4,
-                         .count = 4,
+                         .value =
+                             num_explicit_lens - DEFLATE_MIN_PRECODE_LENGTHS,
+                         .count = DEFLATE_PRECODE_COUNT_BITS,
                      });
     deflate_flush_bits(os, &bitbuf, &bitcount, &out_next, out_fast_end);
     state->bitbuf = bitbuf;
@@ -3093,7 +3190,7 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
   ASSERT(block_length >= MIN_BLOCK_LENGTH ||
          (is_final_block && block_length > 0));
   ASSERT(block_length <= MAX_BLOCK_LENGTH);
-  ASSERT(state.bitcount <= 7);
+  ASSERT(state.bitcount <= LIBDEFLATE_BYTE_BIT_MASK);
   ASSERT((state.bitbuf & ~(((bitbuf_t)1 << state.bitcount) - 1)) == 0);
   ASSERT(state.out_next <= os->end);
   ASSERT(!os->overflow);
@@ -3103,7 +3200,8 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
   best_cost = LIBDEFLATE_MIN(
       costs.dynamic, LIBDEFLATE_MIN(costs.static_cost, costs.uncompressed));
 
-  if (DIV_ROUND_UP(state.bitcount + best_cost, 8) > os->end - state.out_next) {
+  if (DIV_ROUND_UP(state.bitcount + best_cost, LIBDEFLATE_BITS_PER_BYTE) >
+      os->end - state.out_next) {
     os->overflow = true;
     return;
   }
@@ -3117,13 +3215,14 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
             .is_final_block = is_final_block,
             .use_static_codes = best_cost == costs.static_cost,
         });
-    ASSERT(state.bitcount <= 7);
+    ASSERT(state.bitcount <= LIBDEFLATE_BYTE_BIT_MASK);
     deflate_compute_full_len_codewords(compressor, codes);
     deflate_write_sequences(compressor, os, &state, input, sequences, codes);
   }
 
-  ASSERT(state.bitcount <= 7);
-  ASSERT((8 * (state.out_next - os->next)) + state.bitcount - os->bitcount ==
+  ASSERT(state.bitcount <= LIBDEFLATE_BYTE_BIT_MASK);
+  ASSERT(((int)LIBDEFLATE_BITS_PER_BYTE * (state.out_next - os->next)) +
+             state.bitcount - os->bitcount ==
          best_cost);
   os->bitbuf = state.bitbuf;
   os->bitcount = state.bitcount;
@@ -3161,7 +3260,9 @@ static forceinline void observe_literal(struct block_split_stats *stats,
 
 static forceinline void observe_match(struct block_split_stats *stats,
                                       u32 length) {
-  stats->new_observations[NUM_LITERAL_OBSERVATION_TYPES + (length >= 9)]++;
+  enum { LONG_MATCH_OBSERVATION_MIN_LENGTH = 9 };
+  stats->new_observations[NUM_LITERAL_OBSERVATION_TYPES +
+                          (length >= LONG_MATCH_OBSERVATION_MIN_LENGTH)]++;
   stats->num_new_observations++;
 }
 
@@ -3182,6 +3283,8 @@ static bool do_end_block_check(struct block_split_stats *stats,
     SPLIT_DELTA_MULTIPLIER = 200,
     SPLIT_SMALL_BLOCK_LENGTH = 10000,
     SPLIT_SMALL_BLOCK_ITEMS = 8192,
+    SPLIT_DELTA_SCALE = 512,
+    SPLIT_LENGTH_SCALE = 4096,
   };
   if (stats->num_observations > 0) {
 
@@ -3200,7 +3303,8 @@ static bool do_end_block_check(struct block_split_stats *stats,
 
     num_items = stats->num_observations + stats->num_new_observations;
 
-    cutoff = stats->num_new_observations * SPLIT_DELTA_MULTIPLIER / 512 *
+    cutoff = stats->num_new_observations * SPLIT_DELTA_MULTIPLIER /
+             SPLIT_DELTA_SCALE *
              stats->num_observations;
 
     if (block_length < SPLIT_SMALL_BLOCK_LENGTH &&
@@ -3209,7 +3313,8 @@ static bool do_end_block_check(struct block_split_stats *stats,
                 SPLIT_SMALL_BLOCK_ITEMS;
     }
 
-    if (total_delta + ((block_length / 4096) * stats->num_observations) >=
+    if (total_delta +
+            ((block_length / SPLIT_LENGTH_SCALE) * stats->num_observations) >=
         cutoff) {
       return true;
     }
@@ -3300,6 +3405,12 @@ struct match_len_stats {
 };
 
 static u32 choose_min_match_len(struct match_len_stats stats) {
+  enum {
+    SHALLOW_SEARCH_DEPTH = 16,
+    VERY_SHALLOW_SEARCH_DEPTH = 10,
+    SHALLOW_MAX_MIN_MATCH_LEN = 7,
+    VERY_SHALLOW_MAX_MIN_MATCH_LEN = 5,
+  };
   u32 num_used_literals = stats.num_used_literals;
   u32 max_search_depth = stats.max_search_depth;
 
@@ -3320,11 +3431,11 @@ static u32 choose_min_match_len(struct match_len_stats stats) {
   }
   min_len = min_lens[num_used_literals];
 
-  if (max_search_depth < 16) {
-    if (max_search_depth < 10) {
-      min_len = LIBDEFLATE_MIN(min_len, 5);
+  if (max_search_depth < SHALLOW_SEARCH_DEPTH) {
+    if (max_search_depth < VERY_SHALLOW_SEARCH_DEPTH) {
+      min_len = LIBDEFLATE_MIN(min_len, VERY_SHALLOW_MAX_MIN_MATCH_LEN);
     } else {
-      min_len = LIBDEFLATE_MIN(min_len, 7);
+      min_len = LIBDEFLATE_MIN(min_len, SHALLOW_MAX_MIN_MATCH_LEN);
     }
   }
   return min_len;
@@ -3337,21 +3448,22 @@ struct match_len_input {
 
 static u32 calculate_min_match_len(const u8 *data,
                                    struct match_len_input input) {
+  enum { MATCH_SAMPLE_MIN_BYTES = 512, MATCH_SAMPLE_MAX_BYTES = 4096 };
   size_t data_len = input.data_len;
   u32 max_search_depth = input.max_search_depth;
-  u8 used[256] = {0};
+  u8 used[DEFLATE_NUM_LITERALS] = {0};
   u32 num_used_literals = 0;
   size_t index = 0;
 
-  if (data_len < 512) {
+  if (data_len < MATCH_SAMPLE_MIN_BYTES) {
     return DEFLATE_MIN_MATCH_LEN;
   }
 
-  data_len = LIBDEFLATE_MIN(data_len, 4096);
+  data_len = LIBDEFLATE_MIN(data_len, (size_t)MATCH_SAMPLE_MAX_BYTES);
   for (index = 0; index < data_len; index++) {
     used[data[index]] = 1;
   }
-  for (index = 0; index < 256; index++) {
+  for (index = 0; index < DEFLATE_NUM_LITERALS; index++) {
     num_used_literals += used[index];
   }
   return choose_min_match_len((struct match_len_stats){
@@ -3362,6 +3474,7 @@ static u32 calculate_min_match_len(const u8 *data,
 
 static u32 recalculate_min_match_len(const struct deflate_freqs *freqs,
                                      u32 max_search_depth) {
+  enum { LITERAL_FREQUENCY_CUTOFF_SHIFT = 10 };
   u32 literal_freq = 0;
   u32 cutoff = 0;
   u32 num_used_literals = 0;
@@ -3371,7 +3484,7 @@ static u32 recalculate_min_match_len(const struct deflate_freqs *freqs,
     literal_freq += freqs->litlen[index];
   }
 
-  cutoff = literal_freq >> 10U;
+  cutoff = literal_freq >> LITERAL_FREQUENCY_CUTOFF_SHIFT;
 
   for (index = 0; index < DEFLATE_NUM_LITERALS; index++) {
     if (freqs->litlen[index] > cutoff) {
@@ -3401,14 +3514,14 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
   u8 *out_end = 0;
 
   if (unlikely(in_nbytes == 0)) {
-    if (out_nbytes_avail < 5) {
+    if (out_nbytes_avail < DEFLATE_STORED_BLOCK_OVERHEAD_BYTES) {
       return 0;
     }
 
     *out_next++ = 1U | ((unsigned)DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1U);
 
     put_unaligned_le32((u32)UINT16_MAX << 16U, out_next);
-    return 5;
+    return DEFLATE_STORED_BLOCK_OVERHEAD_BYTES;
   }
 
   in_end = in + in_nbytes;
@@ -3422,7 +3535,8 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
       bfinal = 1;
       len = in_end - in_next;
     }
-    if ((size_t)(out_end - out_next) < 5 + len) {
+    if ((size_t)(out_end - out_next) <
+        DEFLATE_STORED_BLOCK_OVERHEAD_BYTES + len) {
       return 0;
     }
 
@@ -3430,9 +3544,9 @@ static size_t deflate_compress_none(const u8 *in, size_t in_nbytes, u8 *out,
         (unsigned)bfinal | ((unsigned)DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1U);
 
     put_unaligned_le16(len, out_next);
-    out_next += 2;
+    out_next += sizeof(u16);
     put_unaligned_le16(~len, out_next);
-    out_next += 2;
+    out_next += sizeof(u16);
     memcpy(out_next, in_next, len);
     out_next += len;
     in_next += len;
@@ -3510,6 +3624,7 @@ static void
 deflate_compress_greedy(struct libdeflate_compressor *restrict compressor,
                         const u8 *in, size_t in_nbytes,
                         struct deflate_output_bitstream *os) {
+  enum { MAX_SHORT_MATCH_OFFSET = 4096 };
   const u8 *in_next = in;
   const u8 *in_end = in_next + in_nbytes;
   const u8 *in_cur_base = in_next;
@@ -3544,7 +3659,7 @@ deflate_compress_greedy(struct libdeflate_compressor *restrict compressor,
           next_hashes, nice_len, &offset, compressor->max_search_depth);
 
       if (length >= min_len &&
-          (length > DEFLATE_MIN_MATCH_LEN || offset <= 4096)) {
+          (length > DEFLATE_MIN_MATCH_LEN || offset <= MAX_SHORT_MATCH_OFFSET)) {
 
         deflate_choose_match(compressor,
                              (struct deflate_match){
@@ -3575,7 +3690,11 @@ static forceinline void
 deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
                               const u8 *in, size_t in_nbytes,
                               struct deflate_output_bitstream *os, bool lazy2) {
-  enum { LAZY_MIN_MATCH_MAX_OFFSET = 8192 };
+  enum {
+    LAZY_MIN_MATCH_MAX_OFFSET = 8192,
+    LAZY_INITIAL_MIN_MATCH_RECALC_BYTES = 10000,
+    LAZY_SECOND_MATCH_SCORE_THRESHOLD = 6,
+  };
   const u8 *in_next = in;
   const u8 *in_end = in_next + in_nbytes;
   const u8 *in_cur_base = in_next;
@@ -3591,7 +3710,8 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
     const u8 *const in_max_block_end =
         choose_max_block_end(in_next, in_end, SOFT_MAX_BLOCK_LENGTH);
     const u8 *next_recalc_min_len =
-        in_next + LIBDEFLATE_MIN(in_end - in_next, 10000);
+        in_next +
+        LIBDEFLATE_MIN(in_end - in_next, LAZY_INITIAL_MIN_MATCH_RECALC_BYTES);
     struct deflate_sequence *seq = compressor->p.g.sequences;
     u32 min_len = 0;
 
@@ -3668,7 +3788,7 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
         if (next_len >= cur_len &&
             (4 * (int)(next_len - cur_len)) +
                     ((int)bsr32(cur_offset) - (int)bsr32(next_offset)) >
-                6) {
+                LAZY_SECOND_MATCH_SCORE_THRESHOLD) {
 
           deflate_choose_literal(compressor, *(in_next - 3), true, seq);
           deflate_choose_literal(compressor, *(in_next - 2), true, seq);
@@ -3729,7 +3849,16 @@ deflate_compress_lazy2(struct libdeflate_compressor *restrict compressor,
 struct libdeflate_compressor *
 libdeflate_alloc_compressor(int compression_level) {
   enum {
+    MAX_COMPRESSION_LEVEL = 9,
     PASSTHROUGH_SIZE_BASE = 55,
+    LEVEL_1_NICE_LENGTH = 32,
+    LEVEL_2_SEARCH_DEPTH = 6,
+    LEVEL_2_NICE_LENGTH = 10,
+    LEVEL_3_SEARCH_DEPTH = 12,
+    LEVEL_3_NICE_LENGTH = 14,
+    LEVEL_4_5_SEARCH_DEPTH = 16,
+    LEVEL_4_5_NICE_LENGTH = 30,
+    LEVEL_6_SEARCH_DEPTH = 35,
     LEVEL_6_NICE_LENGTH = 65,
     LEVEL_7_SEARCH_DEPTH = 100,
     LEVEL_7_NICE_LENGTH = 130,
@@ -3742,7 +3871,7 @@ libdeflate_alloc_compressor(int compression_level) {
   check_buildtime_parameters();
 
   /* SPRING2 only uses levels 1-9. */
-  if (compression_level < 1 || compression_level > 9) {
+  if (compression_level < 1 || compression_level > MAX_COMPRESSION_LEVEL) {
     return 0;
   }
 
@@ -3766,31 +3895,31 @@ libdeflate_alloc_compressor(int compression_level) {
   case 1:
     compressor->impl = deflate_compress_fastest;
 
-    compressor->nice_match_length = 32;
+    compressor->nice_match_length = LEVEL_1_NICE_LENGTH;
     break;
   case 2:
     compressor->impl = deflate_compress_greedy;
-    compressor->max_search_depth = 6;
-    compressor->nice_match_length = 10;
+    compressor->max_search_depth = LEVEL_2_SEARCH_DEPTH;
+    compressor->nice_match_length = LEVEL_2_NICE_LENGTH;
     break;
   case 3:
     compressor->impl = deflate_compress_greedy;
-    compressor->max_search_depth = 12;
-    compressor->nice_match_length = 14;
+    compressor->max_search_depth = LEVEL_3_SEARCH_DEPTH;
+    compressor->nice_match_length = LEVEL_3_NICE_LENGTH;
     break;
   case 4:
     compressor->impl = deflate_compress_greedy;
-    compressor->max_search_depth = 16;
-    compressor->nice_match_length = 30;
+    compressor->max_search_depth = LEVEL_4_5_SEARCH_DEPTH;
+    compressor->nice_match_length = LEVEL_4_5_NICE_LENGTH;
     break;
   case 5:
     compressor->impl = deflate_compress_lazy;
-    compressor->max_search_depth = 16;
-    compressor->nice_match_length = 30;
+    compressor->max_search_depth = LEVEL_4_5_SEARCH_DEPTH;
+    compressor->nice_match_length = LEVEL_4_5_NICE_LENGTH;
     break;
   case 6:
     compressor->impl = deflate_compress_lazy;
-    compressor->max_search_depth = 35;
+    compressor->max_search_depth = LEVEL_6_SEARCH_DEPTH;
     compressor->nice_match_length = LEVEL_6_NICE_LENGTH;
     break;
   case 7:
@@ -3847,7 +3976,7 @@ size_t libdeflate_deflate_compress(struct libdeflate_compressor *compressor,
     return 0;
   }
 
-  ASSERT(os.bitcount <= 7);
+  ASSERT(os.bitcount <= LIBDEFLATE_BYTE_BIT_MASK);
   if (os.bitcount) {
     ASSERT(os.next < os.end);
     *os.next++ = os.bitbuf;
@@ -3868,37 +3997,53 @@ void libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
 
 #include "../tables/libdeflate_crc_tables.inc"
 
+enum {
+  CRC32_SLICE_TABLE_SIZE = UINT8_MAX + 1,
+  CRC32_SLICE_TABLE_1 = CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_2 = 2 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_3 = 3 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_4 = 4 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_5 = 5 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_6 = 6 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_TABLE_7 = 7 * CRC32_SLICE_TABLE_SIZE,
+  CRC32_SLICE_BYTES = sizeof(u64),
+  CRC32_SHORT_INPUT_LIMIT = 16,
+};
+
 static u32 MAYBE_UNUSED crc32_slice8(u32 crc, const u8 *data, size_t len) {
-  enum {
-    SLICE8_TABLE_3 = 0x300,
-    SLICE8_TABLE_5 = 0x500,
-    SLICE8_TABLE_6 = 0x600,
-    SLICE8_TABLE_7 = 0x700,
-  };
-  while (len && ((uintptr_t)data & 7U)) {
-    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
+  while (len && ((uintptr_t)data & (CRC32_SLICE_BYTES - 1U))) {
+    crc = (crc >> LIBDEFLATE_BITS_PER_BYTE) ^
+          crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
     data++;
     len--;
   }
 
-  while (len >= 8) {
+  while (len >= CRC32_SLICE_BYTES) {
     u32 v1 = le32_bswap(*(const u32 *)(data + 0));
-    u32 v2 = le32_bswap(*(const u32 *)(data + 4));
+    u32 v2 = le32_bswap(*(const u32 *)(data + sizeof(u32)));
 
-    crc = crc32_slice8_table[SLICE8_TABLE_7 + (u8)((crc ^ v1) >> 0U)] ^
-          crc32_slice8_table[SLICE8_TABLE_6 + (u8)((crc ^ v1) >> 8U)] ^
-          crc32_slice8_table[SLICE8_TABLE_5 + (u8)((crc ^ v1) >> 16U)] ^
-          crc32_slice8_table[0x400 + (u8)((crc ^ v1) >> 24U)] ^
-          crc32_slice8_table[SLICE8_TABLE_3 + (u8)(v2 >> 0U)] ^
-          crc32_slice8_table[0x200 + (u8)(v2 >> 8U)] ^
-          crc32_slice8_table[0x100 + (u8)(v2 >> 16U)] ^
-          crc32_slice8_table[0x000 + (u8)(v2 >> 24U)];
-    data += 8;
-    len -= 8;
+    crc = crc32_slice8_table[CRC32_SLICE_TABLE_7 + (u8)(crc ^ v1)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_6 +
+                             (u8)((crc ^ v1) >> LIBDEFLATE_BITS_PER_BYTE)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_5 +
+                             (u8)((crc ^ v1) >>
+                                  (2U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_4 +
+                             (u8)((crc ^ v1) >>
+                                  (3U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_3 + (u8)v2] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_2 +
+                             (u8)(v2 >> LIBDEFLATE_BITS_PER_BYTE)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_1 +
+                             (u8)(v2 >> (2U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[(u8)(v2 >> (3U * LIBDEFLATE_BITS_PER_BYTE))];
+    data += CRC32_SLICE_BYTES;
+    len -= CRC32_SLICE_BYTES;
   }
 
   while (len) {
-    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
+    crc = (crc >> LIBDEFLATE_BITS_PER_BYTE) ^
+          crc32_slice8_table[(u32)(u8)crc ^ (u32)*data];
     data++;
     len--;
   }
@@ -3911,7 +4056,8 @@ static forceinline u32 MAYBE_UNUSED crc32_slice1(u32 crc, const u8 *data,
   size_t index = 0;
 
   for (index = 0; index < len; index++) {
-    crc = (crc >> 8U) ^ crc32_slice8_table[(u32)(u8)crc ^ (u32)data[index]];
+    crc = (crc >> LIBDEFLATE_BITS_PER_BYTE) ^
+          crc32_slice8_table[(u32)(u8)crc ^ (u32)data[index]];
   }
   return crc;
 }
@@ -3927,7 +4073,23 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /* Keep upstream's fixed-width polynomial algebra, register names, and tuned
  * unrolling together; these constants and parameter roles are codec-specific.
  */
-// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+
+enum {
+  CRC32_ARM_HALFWORD_BYTES = 2,
+  CRC32_ARM_DWORD_BYTES = 4,
+  CRC32_ARM_WORD_BYTES = sizeof(u64),
+  CRC32_ARM_WORD_ALIGNMENT_MASK = 7,
+  CRC32_ARM_VECTOR_BYTES = 2 * CRC32_ARM_WORD_BYTES,
+  CRC32_ARM_VECTOR_MASK = CRC32_ARM_VECTOR_BYTES - 1,
+  CRC32_ARM_BATCH_BYTES = 8 * CRC32_ARM_WORD_BYTES,
+  CRC32_ARM_FOLD_2_BYTES = 2 * CRC32_ARM_VECTOR_BYTES,
+  CRC32_ARM_FOLD_3_BYTES = 3 * CRC32_ARM_VECTOR_BYTES,
+  CRC32_ARM_FOLD_4_BYTES = 4 * CRC32_ARM_VECTOR_BYTES,
+  CRC32_ARM_PREFETCH_DISTANCE_WORDS = 64,
+  CRC32_ARM_FOLD_12_BYTES = 12 * CRC32_ARM_VECTOR_BYTES,
+  CRC32_ARM_FOLD_6_BYTES = 6 * CRC32_ARM_VECTOR_BYTES,
+};
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -3946,7 +4108,7 @@ static forceinline ATTRIBUTES u32 combine_crcs_slow(u32 crc0, u32 crc1,
   u64 res2 = 0;
   int i = 0;
 
-  for (i = 0; i < 32; i++) {
+  for (i = 0; i < U32BITS; i++) {
     if (CRC32_FIXED_CHUNK_MULT_3 & (1U << i)) {
       res0 ^= (u64)crc0 << i;
     }
@@ -3963,20 +4125,20 @@ static forceinline ATTRIBUTES u32 combine_crcs_slow(u32 crc0, u32 crc1,
 
 #define crc32_arm_crc crc32_arm_crc
 static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
-  if (len >= 64) {
-    const size_t align = -(uintptr_t)p & 7;
+  if (len >= CRC32_ARM_BATCH_BYTES) {
+    const size_t align = -(uintptr_t)p & CRC32_ARM_WORD_ALIGNMENT_MASK;
 
     if (align) {
       if (align & 1) {
         crc = __crc32b(crc, *p++);
       }
-      if (align & 2) {
+      if (align & CRC32_ARM_HALFWORD_BYTES) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
-        p += 2;
+        p += CRC32_ARM_HALFWORD_BYTES;
       }
-      if (align & 4) {
+      if (align & CRC32_ARM_DWORD_BYTES) {
         crc = __crc32w(crc, le32_bswap(*(u32 *)p));
-        p += 4;
+        p += CRC32_ARM_DWORD_BYTES;
       }
       len -= align;
     }
@@ -3991,29 +4153,49 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_FIXED_CHUNK_LEN % (4 * 8) == 0);
       do {
-        prefetchr(&wp0[64 + 0 * CRC32_FIXED_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 1 * CRC32_FIXED_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 2 * CRC32_FIXED_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 3 * CRC32_FIXED_CHUNK_LEN / 8]);
-        crc = __crc32d(crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc1 = __crc32d(crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc2 = __crc32d(crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc3 = __crc32d(crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / 8]));
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       0 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       1 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       2 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       3 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]);
+        crc = __crc32d(
+            crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc1 = __crc32d(
+            crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc2 = __crc32d(
+            crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc3 = __crc32d(
+            crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
         wp0++;
-        crc = __crc32d(crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc1 = __crc32d(crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc2 = __crc32d(crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc3 = __crc32d(crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / 8]));
+        crc = __crc32d(
+            crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc1 = __crc32d(
+            crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc2 = __crc32d(
+            crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc3 = __crc32d(
+            crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
         wp0++;
-        crc = __crc32d(crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc1 = __crc32d(crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc2 = __crc32d(crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc3 = __crc32d(crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / 8]));
+        crc = __crc32d(
+            crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc1 = __crc32d(
+            crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc2 = __crc32d(
+            crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc3 = __crc32d(
+            crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
         wp0++;
-        crc = __crc32d(crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc1 = __crc32d(crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc2 = __crc32d(crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / 8]));
-        crc3 = __crc32d(crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / 8]));
+        crc = __crc32d(
+            crc, le64_bswap(wp0[0 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc1 = __crc32d(
+            crc1, le64_bswap(wp0[1 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc2 = __crc32d(
+            crc2, le64_bswap(wp0[2 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
+        crc3 = __crc32d(
+            crc3, le64_bswap(wp0[3 * CRC32_FIXED_CHUNK_LEN / sizeof(u64)]));
         wp0++;
       } while (wp0 != wp0_end);
       crc = combine_crcs_slow(crc, crc1, crc2, crc3);
@@ -4021,42 +4203,42 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
       len -= CRC32_NUM_CHUNKS * CRC32_FIXED_CHUNK_LEN;
     }
 
-    while (len >= 64) {
+    while (len >= CRC32_ARM_BATCH_BYTES) {
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 0)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 8)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 16)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 24)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 32)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + CRC32_ARM_WORD_BYTES)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 2 * CRC32_ARM_WORD_BYTES)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 3 * CRC32_ARM_WORD_BYTES)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 4 * CRC32_ARM_WORD_BYTES)));
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 40)));
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 48)));
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 56)));
-      p += 64;
-      len -= 64;
+      p += CRC32_ARM_BATCH_BYTES;
+      len -= CRC32_ARM_BATCH_BYTES;
     }
   }
-  if (len & (size_t)32) {
+  if (len & (size_t)(4 * CRC32_ARM_WORD_BYTES)) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    crc = __crc32d(crc, get_unaligned_le64(p + 16));
-    crc = __crc32d(crc, get_unaligned_le64(p + 24));
-    p += 32;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + 2 * CRC32_ARM_WORD_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + 3 * CRC32_ARM_WORD_BYTES));
+    p += 4 * CRC32_ARM_WORD_BYTES;
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)(2 * CRC32_ARM_WORD_BYTES)) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    p += 16;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    p += 2 * CRC32_ARM_WORD_BYTES;
   }
-  if (len & 8) {
+  if (len & (size_t)CRC32_ARM_WORD_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p));
-    p += 8;
+    p += CRC32_ARM_WORD_BYTES;
   }
-  if (len & 4) {
+  if (len & CRC32_ARM_DWORD_BYTES) {
     crc = __crc32w(crc, get_unaligned_le32(p));
-    p += 4;
+    p += CRC32_ARM_DWORD_BYTES;
   }
-  if (len & 2) {
+  if (len & CRC32_ARM_HALFWORD_BYTES) {
     crc = __crc32h(crc, get_unaligned_le16(p));
-    p += 2;
+    p += CRC32_ARM_HALFWORD_BYTES;
   }
   if (len & 1) {
     crc = __crc32b(crc, *p);
@@ -4095,7 +4277,7 @@ static forceinline ATTRIBUTES u32 combine_crcs_fast(u32 crc0, u32 crc1,
 #define crc32_arm_crc_pmullcombine crc32_arm_crc_pmullcombine
 static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
                                                  size_t len) {
-  const size_t align = -(uintptr_t)p & 7;
+  const size_t align = -(uintptr_t)p & CRC32_ARM_WORD_ALIGNMENT_MASK;
 
   if (len >= align + (CRC32_NUM_CHUNKS * CRC32_MIN_VARIABLE_CHUNK_LEN)) {
 
@@ -4103,13 +4285,13 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
       if (align & 1) {
         crc = __crc32b(crc, *p++);
       }
-      if (align & 2) {
+      if (align & CRC32_ARM_HALFWORD_BYTES) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
-        p += 2;
+        p += CRC32_ARM_HALFWORD_BYTES;
       }
-      if (align & 4) {
+      if (align & CRC32_ARM_DWORD_BYTES) {
         crc = __crc32w(crc, le32_bswap(*(u32 *)p));
-        p += 4;
+        p += CRC32_ARM_DWORD_BYTES;
       }
       len -= align;
     }
@@ -4125,45 +4307,53 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_MAX_VARIABLE_CHUNK_LEN % (4 * 8) == 0);
       do {
-        prefetchr(&wp0[64 + 0 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 1 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 2 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]);
-        prefetchr(&wp0[64 + 3 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]);
-        crc = __crc32d(crc,
-                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
-        crc1 = __crc32d(crc1,
-                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
-        crc2 = __crc32d(crc2,
-                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
-        crc3 = __crc32d(crc3,
-                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       0 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       1 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       2 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]);
+        prefetchr(&wp0[CRC32_ARM_PREFETCH_DISTANCE_WORDS +
+                       3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]);
+        crc = __crc32d(
+            crc,
+            le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
+        crc1 = __crc32d(
+            crc1,
+            le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
+        crc2 = __crc32d(
+            crc2,
+            le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
+        crc3 = __crc32d(
+            crc3,
+            le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         wp0++;
         crc = __crc32d(crc,
-                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc1 = __crc32d(crc1,
-                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc2 = __crc32d(crc2,
-                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc3 = __crc32d(crc3,
-                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         wp0++;
         crc = __crc32d(crc,
-                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc1 = __crc32d(crc1,
-                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc2 = __crc32d(crc2,
-                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc3 = __crc32d(crc3,
-                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         wp0++;
         crc = __crc32d(crc,
-                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                       le64_bswap(wp0[0 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc1 = __crc32d(crc1,
-                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[1 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc2 = __crc32d(crc2,
-                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[2 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         crc3 = __crc32d(crc3,
-                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / 8]));
+                        le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         wp0++;
       } while (wp0 != wp0_end);
       crc = combine_crcs_fast(crc, crc1, crc2, crc3,
@@ -4187,10 +4377,10 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
       STATIC_ASSERT(CRC32_NUM_CHUNKS == 4);
       STATIC_ASSERT(CRC32_MIN_VARIABLE_CHUNK_LEN % (4 * 8) == 0);
       do {
-        prefetchr(wp0 + 64);
-        prefetchr(wp1 + 64);
-        prefetchr(wp2 + 64);
-        prefetchr(wp3 + 64);
+        prefetchr(wp0 + CRC32_ARM_PREFETCH_DISTANCE_WORDS);
+        prefetchr(wp1 + CRC32_ARM_PREFETCH_DISTANCE_WORDS);
+        prefetchr(wp2 + CRC32_ARM_PREFETCH_DISTANCE_WORDS);
+        prefetchr(wp3 + CRC32_ARM_PREFETCH_DISTANCE_WORDS);
         crc = __crc32d(crc, le64_bswap(*wp0++));
         crc1 = __crc32d(crc1, le64_bswap(*wp1++));
         crc2 = __crc32d(crc2, le64_bswap(*wp2++));
@@ -4213,40 +4403,40 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
       len -= CRC32_NUM_CHUNKS * chunk_len;
     }
 
-    while (len >= 32) {
+    while (len >= CRC32_ARM_FOLD_2_BYTES) {
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 0)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 8)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 16)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 24)));
-      p += 32;
-      len -= 32;
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + CRC32_ARM_WORD_BYTES)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 2 * CRC32_ARM_WORD_BYTES)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 3 * CRC32_ARM_WORD_BYTES)));
+      p += 4 * CRC32_ARM_WORD_BYTES;
+      len -= CRC32_ARM_FOLD_2_BYTES;
     }
   } else {
-    while (len >= 32) {
+    while (len >= CRC32_ARM_FOLD_2_BYTES) {
       crc = __crc32d(crc, get_unaligned_le64(p + 0));
-      crc = __crc32d(crc, get_unaligned_le64(p + 8));
-      crc = __crc32d(crc, get_unaligned_le64(p + 16));
-      crc = __crc32d(crc, get_unaligned_le64(p + 24));
-      p += 32;
-      len -= 32;
+      crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+      crc = __crc32d(crc, get_unaligned_le64(p + 2 * CRC32_ARM_WORD_BYTES));
+      crc = __crc32d(crc, get_unaligned_le64(p + 3 * CRC32_ARM_WORD_BYTES));
+      p += 4 * CRC32_ARM_WORD_BYTES;
+      len -= CRC32_ARM_FOLD_2_BYTES;
     }
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)(2 * CRC32_ARM_WORD_BYTES)) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    p += 16;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    p += 2 * CRC32_ARM_WORD_BYTES;
   }
-  if (len & 8) {
+  if (len & (size_t)CRC32_ARM_WORD_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p));
-    p += 8;
+    p += CRC32_ARM_WORD_BYTES;
   }
-  if (len & 4) {
+  if (len & CRC32_ARM_DWORD_BYTES) {
     crc = __crc32w(crc, get_unaligned_le32(p));
-    p += 4;
+    p += CRC32_ARM_DWORD_BYTES;
   }
-  if (len & 2) {
+  if (len & CRC32_ARM_HALFWORD_BYTES) {
     crc = __crc32h(crc, get_unaligned_le16(p));
-    p += 2;
+    p += CRC32_ARM_HALFWORD_BYTES;
   }
   if (len & 1) {
     crc = __crc32b(crc, *p);
@@ -4321,14 +4511,14 @@ static forceinline ATTRIBUTES MAYBE_UNUSED uint8x16_t
 ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
                              poly64x2_t multipliers_1) {
 
-  static const u8 shift_tab[48] = {
+  static const u8 shift_tab[CRC32_ARM_FOLD_3_BYTES] = {
       0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
       0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
       0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff,
       0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
   };
   const uint8x16_t lshift = vld1q_u8(&shift_tab[len]);
-  const uint8x16_t rshift = vld1q_u8(&shift_tab[len + 16]);
+  const uint8x16_t rshift = vld1q_u8(&shift_tab[len + CRC32_ARM_VECTOR_BYTES]);
   uint8x16_t x0;
   uint8x16_t x1;
   uint8x16_t bsl_mask;
@@ -4337,7 +4527,8 @@ ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
 
   bsl_mask = vreinterpretq_u8_s8(vshrq_n_s8(vreinterpretq_s8_u8(rshift), 7));
 
-  x1 = vbslq_u8(bsl_mask, vld1q_u8(p + len - 16), vqtbl1q_u8(v, rshift));
+  x1 = vbslq_u8(bsl_mask, vld1q_u8(p + len - CRC32_ARM_VECTOR_BYTES),
+                vqtbl1q_u8(v, rshift));
 
   return fold_vec(x0, x1, multipliers_1);
 }
@@ -4373,26 +4564,26 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v2;
   uint8x16_t v3;
 
-  if (len < 64 + 15) {
-    if (len < 16) {
+  if (len < CRC32_ARM_FOLD_4_BYTES + CRC32_ARM_VECTOR_MASK) {
+    if (len < CRC32_ARM_VECTOR_BYTES) {
       return crc32_slice1(crc, p, len);
     }
     v0 = veorq_u8(vld1q_u8(p), u32_to_bytevec(crc));
-    p += 16;
-    len -= 16;
-    while (len >= 16) {
+    p += 2 * CRC32_ARM_WORD_BYTES;
+    len -= CRC32_ARM_VECTOR_BYTES;
+    while (len >= CRC32_ARM_VECTOR_BYTES) {
       v0 = fold_vec(v0, vld1q_u8(p), multipliers_1);
-      p += 16;
-      len -= 16;
+      p += 2 * CRC32_ARM_WORD_BYTES;
+      len -= CRC32_ARM_VECTOR_BYTES;
     }
   } else {
     const poly64x2_t multipliers_4 = load_multipliers(mults[1]);
     const poly64x2_t multipliers_2 = load_multipliers(mults[2]);
-    const size_t align = -(uintptr_t)p & 15;
+    const size_t align = -(uintptr_t)p & CRC32_ARM_VECTOR_MASK;
     const uint8x16_t *vp = NULL;
 
     v0 = veorq_u8(vld1q_u8(p), u32_to_bytevec(crc));
-    p += 16;
+    p += 2 * CRC32_ARM_WORD_BYTES;
 
     if (align) {
       v0 = fold_partial_vec(v0, p, align, multipliers_1);
@@ -4403,25 +4594,25 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
     v1 = *vp++;
     v2 = *vp++;
     v3 = *vp++;
-    while (len >= 64 + 64) {
+    while (len >= CRC32_ARM_BATCH_BYTES + CRC32_ARM_FOLD_4_BYTES) {
       v0 = fold_vec(v0, *vp++, multipliers_4);
       v1 = fold_vec(v1, *vp++, multipliers_4);
       v2 = fold_vec(v2, *vp++, multipliers_4);
       v3 = fold_vec(v3, *vp++, multipliers_4);
-      len -= 64;
+      len -= CRC32_ARM_BATCH_BYTES;
     }
     v0 = fold_vec(v0, v2, multipliers_2);
     v1 = fold_vec(v1, v3, multipliers_2);
-    if (len & (size_t)32) {
+    if (len & (size_t)(4 * CRC32_ARM_WORD_BYTES)) {
       v0 = fold_vec(v0, *vp++, multipliers_2);
       v1 = fold_vec(v1, *vp++, multipliers_2);
     }
     v0 = fold_vec(v0, v1, multipliers_1);
-    if (len & (size_t)16) {
+    if (len & (size_t)(2 * CRC32_ARM_WORD_BYTES)) {
       v0 = fold_vec(v0, *vp++, multipliers_1);
     }
     p = (const u8 *)vp;
-    len &= (size_t)15;
+    len &= (size_t)CRC32_ARM_VECTOR_MASK;
   }
 
   if (len) {
@@ -4429,7 +4620,7 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
   }
 
   v0 = veorq_u8(clmul_low(v0, load_multipliers(barrett_consts[0])),
-                vextq_u8(v0, vdupq_n_u8(0), 8));
+                vextq_u8(v0, vdupq_n_u8(0), CRC32_ARM_WORD_BYTES));
   v1 = clmul_low(v0, load_multipliers(barrett_consts[1]));
   v1 = clmul_low(v1, load_multipliers(barrett_consts[2]));
   v0 = veorq_u8(v0, v1);
@@ -4516,7 +4707,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v10;
   uint8x16_t v11;
 
-  if (len < 3 * 192) {
+  if (len < 3 * CRC32_ARM_FOLD_12_BYTES) {
     static const u64 _aligned_attribute(16) mults[3][2] = {
         {CRC32_X543_MODG, CRC32_X479_MODG},
         {CRC32_X287_MODG, CRC32_X223_MODG},
@@ -4526,7 +4717,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     poly64x2_t multipliers_2;
     poly64x2_t multipliers_1;
 
-    if (len < 64) {
+    if (len < CRC32_ARM_FOLD_4_BYTES) {
       goto tail;
     }
     multipliers_4 = load_multipliers(mults[0]);
@@ -4534,26 +4725,26 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     multipliers_1 = load_multipliers(mults[2]);
 
     v0 = veorq_u8(vld1q_u8(p + 0), u32_to_bytevec(crc));
-    v1 = vld1q_u8(p + 16);
-    v2 = vld1q_u8(p + 32);
-    v3 = vld1q_u8(p + 48);
-    p += 64;
-    len -= 64;
-    while (len >= 64) {
+    v1 = vld1q_u8(p + CRC32_ARM_VECTOR_BYTES);
+    v2 = vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES);
+    v3 = vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES);
+    p += CRC32_ARM_FOLD_4_BYTES;
+    len -= CRC32_ARM_FOLD_4_BYTES;
+    while (len >= CRC32_ARM_FOLD_4_BYTES) {
       v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_4);
-      v1 = fold_vec(v1, vld1q_u8(p + 16), multipliers_4);
-      v2 = fold_vec(v2, vld1q_u8(p + 32), multipliers_4);
-      v3 = fold_vec(v3, vld1q_u8(p + 48), multipliers_4);
-      p += 64;
-      len -= 64;
+      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_4);
+      v2 = fold_vec(v2, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES), multipliers_4);
+      v3 = fold_vec(v3, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES), multipliers_4);
+      p += CRC32_ARM_FOLD_4_BYTES;
+      len -= CRC32_ARM_FOLD_4_BYTES;
     }
     v0 = fold_vec(v0, v2, multipliers_2);
     v1 = fold_vec(v1, v3, multipliers_2);
-    if (len >= 32) {
+    if (len >= CRC32_ARM_FOLD_2_BYTES) {
       v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_2);
-      v1 = fold_vec(v1, vld1q_u8(p + 16), multipliers_2);
-      p += 32;
-      len -= 32;
+      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_2);
+      p += CRC32_ARM_FOLD_2_BYTES;
+      len -= CRC32_ARM_FOLD_2_BYTES;
     }
     v0 = fold_vec(v0, v1, multipliers_1);
   } else {
@@ -4567,24 +4758,24 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     const poly64x2_t multipliers_6 = load_multipliers(mults[1]);
     const poly64x2_t multipliers_3 = load_multipliers(mults[2]);
     const poly64x2_t multipliers_1 = load_multipliers(mults[3]);
-    const size_t align = -(uintptr_t)p & 15;
+    const size_t align = -(uintptr_t)p & CRC32_ARM_VECTOR_MASK;
     const uint8x16_t *vp = NULL;
 
     if (align) {
       if (align & 1) {
         crc = __crc32b(crc, *p++);
       }
-      if (align & 2) {
+      if (align & CRC32_ARM_HALFWORD_BYTES) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
-        p += 2;
+        p += CRC32_ARM_HALFWORD_BYTES;
       }
-      if (align & 4) {
+      if (align & CRC32_ARM_DWORD_BYTES) {
         crc = __crc32w(crc, le32_bswap(*(u32 *)p));
-        p += 4;
+        p += CRC32_ARM_DWORD_BYTES;
       }
-      if (align & 8) {
+      if (align & CRC32_ARM_WORD_BYTES) {
         crc = __crc32d(crc, le64_bswap(*(u64 *)p));
-        p += 8;
+        p += CRC32_ARM_WORD_BYTES;
       }
       len -= align;
     }
@@ -4601,7 +4792,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     v9 = *vp++;
     v10 = *vp++;
     v11 = *vp++;
-    len -= 192;
+    len -= CRC32_ARM_FOLD_12_BYTES;
 
     do {
       v0 = fold_vec(v0, *vp++, multipliers_12);
@@ -4616,8 +4807,8 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
       v9 = fold_vec(v9, *vp++, multipliers_12);
       v10 = fold_vec(v10, *vp++, multipliers_12);
       v11 = fold_vec(v11, *vp++, multipliers_12);
-      len -= 192;
-    } while (len >= 192);
+      len -= CRC32_ARM_FOLD_12_BYTES;
+    } while (len >= CRC32_ARM_FOLD_12_BYTES);
 
     v0 = fold_vec(v0, v6, multipliers_6);
     v1 = fold_vec(v1, v7, multipliers_6);
@@ -4625,23 +4816,23 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     v3 = fold_vec(v3, v9, multipliers_6);
     v4 = fold_vec(v4, v10, multipliers_6);
     v5 = fold_vec(v5, v11, multipliers_6);
-    if (len >= 96) {
+    if (len >= CRC32_ARM_FOLD_6_BYTES) {
       v0 = fold_vec(v0, *vp++, multipliers_6);
       v1 = fold_vec(v1, *vp++, multipliers_6);
       v2 = fold_vec(v2, *vp++, multipliers_6);
       v3 = fold_vec(v3, *vp++, multipliers_6);
       v4 = fold_vec(v4, *vp++, multipliers_6);
       v5 = fold_vec(v5, *vp++, multipliers_6);
-      len -= 96;
+      len -= CRC32_ARM_FOLD_6_BYTES;
     }
     v0 = fold_vec(v0, v3, multipliers_3);
     v1 = fold_vec(v1, v4, multipliers_3);
     v2 = fold_vec(v2, v5, multipliers_3);
-    if (len >= 48) {
+    if (len >= CRC32_ARM_FOLD_3_BYTES) {
       v0 = fold_vec(v0, *vp++, multipliers_3);
       v1 = fold_vec(v1, *vp++, multipliers_3);
       v2 = fold_vec(v2, *vp++, multipliers_3);
-      len -= 48;
+      len -= CRC32_ARM_FOLD_3_BYTES;
     }
     v0 = fold_vec(v0, v1, multipliers_1);
     v0 = fold_vec(v0, v2, multipliers_1);
@@ -4652,29 +4843,29 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   crc = __crc32d(crc, vgetq_lane_u64(vreinterpretq_u64_u8(v0), 1));
 tail:
 
-  if (len & (size_t)32) {
+  if (len & (size_t)CRC32_ARM_FOLD_2_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    crc = __crc32d(crc, get_unaligned_le64(p + 16));
-    crc = __crc32d(crc, get_unaligned_le64(p + 24));
-    p += 32;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_VECTOR_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + 3 * CRC32_ARM_WORD_BYTES));
+    p += CRC32_ARM_FOLD_2_BYTES;
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)CRC32_ARM_VECTOR_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    p += 16;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    p += CRC32_ARM_VECTOR_BYTES;
   }
-  if (len & 8) {
+  if (len & CRC32_ARM_WORD_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p));
-    p += 8;
+    p += CRC32_ARM_WORD_BYTES;
   }
-  if (len & 4) {
+  if (len & CRC32_ARM_DWORD_BYTES) {
     crc = __crc32w(crc, get_unaligned_le32(p));
-    p += 4;
+    p += CRC32_ARM_DWORD_BYTES;
   }
-  if (len & 2) {
+  if (len & CRC32_ARM_HALFWORD_BYTES) {
     crc = __crc32h(crc, get_unaligned_le16(p));
-    p += 2;
+    p += CRC32_ARM_HALFWORD_BYTES;
   }
   if (len & 1) {
     crc = __crc32b(crc, *p);
@@ -4772,7 +4963,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   uint8x16_t v10;
   uint8x16_t v11;
 
-  if (len < 3 * 192) {
+  if (len < 3 * CRC32_ARM_FOLD_12_BYTES) {
     static const u64 _aligned_attribute(16) mults[3][2] = {
         {CRC32_X543_MODG, CRC32_X479_MODG},
         {CRC32_X287_MODG, CRC32_X223_MODG},
@@ -4782,7 +4973,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     poly64x2_t multipliers_2;
     poly64x2_t multipliers_1;
 
-    if (len < 64) {
+    if (len < CRC32_ARM_FOLD_4_BYTES) {
       goto tail;
     }
     multipliers_4 = load_multipliers(mults[0]);
@@ -4790,26 +4981,26 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     multipliers_1 = load_multipliers(mults[2]);
 
     v0 = veorq_u8(vld1q_u8(p + 0), u32_to_bytevec(crc));
-    v1 = vld1q_u8(p + 16);
-    v2 = vld1q_u8(p + 32);
-    v3 = vld1q_u8(p + 48);
-    p += 64;
-    len -= 64;
-    while (len >= 64) {
+    v1 = vld1q_u8(p + CRC32_ARM_VECTOR_BYTES);
+    v2 = vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES);
+    v3 = vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES);
+    p += CRC32_ARM_FOLD_4_BYTES;
+    len -= CRC32_ARM_FOLD_4_BYTES;
+    while (len >= CRC32_ARM_FOLD_4_BYTES) {
       v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_4);
-      v1 = fold_vec(v1, vld1q_u8(p + 16), multipliers_4);
-      v2 = fold_vec(v2, vld1q_u8(p + 32), multipliers_4);
-      v3 = fold_vec(v3, vld1q_u8(p + 48), multipliers_4);
-      p += 64;
-      len -= 64;
+      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_4);
+      v2 = fold_vec(v2, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES), multipliers_4);
+      v3 = fold_vec(v3, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES), multipliers_4);
+      p += CRC32_ARM_FOLD_4_BYTES;
+      len -= CRC32_ARM_FOLD_4_BYTES;
     }
     v0 = fold_vec(v0, v2, multipliers_2);
     v1 = fold_vec(v1, v3, multipliers_2);
-    if (len >= 32) {
+    if (len >= CRC32_ARM_FOLD_2_BYTES) {
       v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_2);
-      v1 = fold_vec(v1, vld1q_u8(p + 16), multipliers_2);
-      p += 32;
-      len -= 32;
+      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_2);
+      p += CRC32_ARM_FOLD_2_BYTES;
+      len -= CRC32_ARM_FOLD_2_BYTES;
     }
     v0 = fold_vec(v0, v1, multipliers_1);
   } else {
@@ -4823,24 +5014,24 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     const poly64x2_t multipliers_6 = load_multipliers(mults[1]);
     const poly64x2_t multipliers_3 = load_multipliers(mults[2]);
     const poly64x2_t multipliers_1 = load_multipliers(mults[3]);
-    const size_t align = -(uintptr_t)p & 15;
+    const size_t align = -(uintptr_t)p & CRC32_ARM_VECTOR_MASK;
     const uint8x16_t *vp = NULL;
 
     if (align) {
       if (align & 1) {
         crc = __crc32b(crc, *p++);
       }
-      if (align & 2) {
+      if (align & CRC32_ARM_HALFWORD_BYTES) {
         crc = __crc32h(crc, le16_bswap(*(u16 *)p));
-        p += 2;
+        p += CRC32_ARM_HALFWORD_BYTES;
       }
-      if (align & 4) {
+      if (align & CRC32_ARM_DWORD_BYTES) {
         crc = __crc32w(crc, le32_bswap(*(u32 *)p));
-        p += 4;
+        p += CRC32_ARM_DWORD_BYTES;
       }
-      if (align & 8) {
+      if (align & CRC32_ARM_WORD_BYTES) {
         crc = __crc32d(crc, le64_bswap(*(u64 *)p));
-        p += 8;
+        p += CRC32_ARM_WORD_BYTES;
       }
       len -= align;
     }
@@ -4857,7 +5048,7 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     v9 = *vp++;
     v10 = *vp++;
     v11 = *vp++;
-    len -= 192;
+    len -= CRC32_ARM_FOLD_12_BYTES;
 
     do {
       v0 = fold_vec(v0, *vp++, multipliers_12);
@@ -4872,8 +5063,8 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
       v9 = fold_vec(v9, *vp++, multipliers_12);
       v10 = fold_vec(v10, *vp++, multipliers_12);
       v11 = fold_vec(v11, *vp++, multipliers_12);
-      len -= 192;
-    } while (len >= 192);
+      len -= CRC32_ARM_FOLD_12_BYTES;
+    } while (len >= CRC32_ARM_FOLD_12_BYTES);
 
     v0 = fold_vec(v0, v6, multipliers_6);
     v1 = fold_vec(v1, v7, multipliers_6);
@@ -4881,23 +5072,23 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     v3 = fold_vec(v3, v9, multipliers_6);
     v4 = fold_vec(v4, v10, multipliers_6);
     v5 = fold_vec(v5, v11, multipliers_6);
-    if (len >= 96) {
+    if (len >= CRC32_ARM_FOLD_6_BYTES) {
       v0 = fold_vec(v0, *vp++, multipliers_6);
       v1 = fold_vec(v1, *vp++, multipliers_6);
       v2 = fold_vec(v2, *vp++, multipliers_6);
       v3 = fold_vec(v3, *vp++, multipliers_6);
       v4 = fold_vec(v4, *vp++, multipliers_6);
       v5 = fold_vec(v5, *vp++, multipliers_6);
-      len -= 96;
+      len -= CRC32_ARM_FOLD_6_BYTES;
     }
     v0 = fold_vec(v0, v3, multipliers_3);
     v1 = fold_vec(v1, v4, multipliers_3);
     v2 = fold_vec(v2, v5, multipliers_3);
-    if (len >= 48) {
+    if (len >= CRC32_ARM_FOLD_3_BYTES) {
       v0 = fold_vec(v0, *vp++, multipliers_3);
       v1 = fold_vec(v1, *vp++, multipliers_3);
       v2 = fold_vec(v2, *vp++, multipliers_3);
-      len -= 48;
+      len -= CRC32_ARM_FOLD_3_BYTES;
     }
     v0 = fold_vec(v0, v1, multipliers_1);
     v0 = fold_vec(v0, v2, multipliers_1);
@@ -4908,29 +5099,29 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
   crc = __crc32d(crc, vgetq_lane_u64(vreinterpretq_u64_u8(v0), 1));
 tail:
 
-  if (len & (size_t)32) {
+  if (len & (size_t)CRC32_ARM_FOLD_2_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    crc = __crc32d(crc, get_unaligned_le64(p + 16));
-    crc = __crc32d(crc, get_unaligned_le64(p + 24));
-    p += 32;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_VECTOR_BYTES));
+    crc = __crc32d(crc, get_unaligned_le64(p + 3 * CRC32_ARM_WORD_BYTES));
+    p += CRC32_ARM_FOLD_2_BYTES;
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)CRC32_ARM_VECTOR_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p + 0));
-    crc = __crc32d(crc, get_unaligned_le64(p + 8));
-    p += 16;
+    crc = __crc32d(crc, get_unaligned_le64(p + CRC32_ARM_WORD_BYTES));
+    p += CRC32_ARM_VECTOR_BYTES;
   }
-  if (len & 8) {
+  if (len & CRC32_ARM_WORD_BYTES) {
     crc = __crc32d(crc, get_unaligned_le64(p));
-    p += 8;
+    p += CRC32_ARM_WORD_BYTES;
   }
-  if (len & 4) {
+  if (len & CRC32_ARM_DWORD_BYTES) {
     crc = __crc32w(crc, get_unaligned_le32(p));
-    p += 4;
+    p += CRC32_ARM_DWORD_BYTES;
   }
-  if (len & 2) {
+  if (len & CRC32_ARM_HALFWORD_BYTES) {
     crc = __crc32h(crc, get_unaligned_le16(p));
-    p += 2;
+    p += CRC32_ARM_HALFWORD_BYTES;
   }
   if (len & 1) {
     crc = __crc32b(crc, *p);
@@ -4984,7 +5175,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
-// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*
@@ -4994,7 +5185,22 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) ||             \
     defined(_M_IX86)
 
-static const u8 MAYBE_UNUSED shift_tab[48] = {
+enum {
+  CRC32_X86_ALIGNMENT_MIN_BYTES = 65536,
+  CRC32_X86_WORD_BYTES = sizeof(u64),
+  CRC32_X86_FOLD_BYTES = sizeof(__m128i),
+  CRC32_X86_TWO_FOLDS_BYTES = 2 * CRC32_X86_FOLD_BYTES,
+  CRC32_X86_THREE_FOLDS_BYTES = 3 * CRC32_X86_FOLD_BYTES,
+  CRC32_X86_FOUR_FOLDS_BYTES = 4 * CRC32_X86_FOLD_BYTES,
+  CRC32_X86_FOLD_MASK = CRC32_X86_FOLD_BYTES - 1,
+  CRC32_X86_VECTORS_PER_BATCH = 8,
+  CRC32_X86_PIPELINE_VECTORS = 2 * CRC32_X86_VECTORS_PER_BATCH,
+  CRC32_CLMUL_LOW_LOW = 0x00,
+  CRC32_CLMUL_LOW_HIGH = 0x10,
+  CRC32_CLMUL_HIGH_HIGH = 0x11,
+};
+
+static const u8 MAYBE_UNUSED shift_tab[CRC32_X86_THREE_FOLDS_BYTES] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     0xff, 0xff, 0xff, 0xff, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
     0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0xff, 0xff, 0xff, 0xff,
@@ -5006,7 +5212,7 @@ static const u8 MAYBE_UNUSED shift_tab[48] = {
 #define crc32_x86_pclmulqdq crc32_x86_pclmulqdq
 #define SUFFIX _pclmulqdq
 #define ATTRIBUTES _target_attribute("pclmul,sse4.1")
-#define VL ((size_t)16)
+#define VL ((size_t)CRC32_X86_FOLD_BYTES)
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need the vendor aliases.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5030,8 +5236,10 @@ typedef __m512i __m512i_u;
 static inline ATTRIBUTES
     __m128i ADD_SUFFIX(fold_vec128)(__m128i src, __m128i dst, __m128i mults) {
 
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x00));
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x11));
+  dst =
+      _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_LOW_LOW));
+  dst = _mm_xor_si128(dst,
+                      _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_HIGH_HIGH));
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
@@ -5042,16 +5250,18 @@ static inline ATTRIBUTES
                                              size_t len, __m128i mults_128b) {
 
   __m128i lshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len]);
-  __m128i rshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len + 16]);
+  __m128i rshift = _mm_loadu_si128(
+      (const __m128i_u *)&shift_tab[len + CRC32_X86_FOLD_BYTES]);
   __m128i x0;
   __m128i x1;
 
   x0 = _mm_shuffle_epi8(crc_vec, lshift);
 
-  x1 = _mm_blendv_epi8(_mm_shuffle_epi8(crc_vec, rshift),
-                       _mm_loadu_si128((const __m128i_u *)(data + len - 16)),
+  x1 = _mm_blendv_epi8(
+      _mm_shuffle_epi8(crc_vec, rshift),
+      _mm_loadu_si128((const __m128i_u *)(data + len - CRC32_X86_FOLD_BYTES)),
 
-                       rshift);
+      rshift);
 
   return fold_vec128(x0, x1, mults_128b);
 }
@@ -5079,23 +5289,30 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
   __m128i x0 = _mm_cvtsi32_si128((s32)crc);
   __m128i x1;
 
-  if (len < 8 * VL) {
+  if (len < CRC32_X86_VECTORS_PER_BATCH * VL) {
     if (len < VL) {
-      STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
-      if (len < 16) {
+      STATIC_ASSERT(VL == CRC32_X86_FOLD_BYTES ||
+                    VL == CRC32_X86_TWO_FOLDS_BYTES ||
+                    VL == CRC32_X86_FOUR_FOLDS_BYTES);
+      if (len < CRC32_X86_FOLD_BYTES) {
         return crc32_slice1(crc, data, len);
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      if (len >= 32) {
-        x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 16)),
-                         mults_128b);
-        if (len >= 48) {
-          x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 32)),
-                           mults_128b);
+      if (len >= CRC32_X86_TWO_FOLDS_BYTES) {
+        x0 = fold_vec128(
+            x0,
+            _mm_loadu_si128((const __m128i_u *)(data + CRC32_X86_FOLD_BYTES)),
+            mults_128b);
+        if (len >= CRC32_X86_THREE_FOLDS_BYTES) {
+          x0 = fold_vec128(
+              x0,
+              _mm_loadu_si128(
+                  (const __m128i_u *)(data + CRC32_X86_TWO_FOLDS_BYTES)),
+              mults_128b);
         }
       }
-      data += len & ~(size_t)15;
+      data += len & ~(size_t)CRC32_X86_FOLD_MASK;
       goto less_than_16_remaining;
     }
     v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
@@ -5113,24 +5330,25 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     data += 4 * VL;
   } else {
 
-    if (len > 65536 && ((uintptr_t)data & (VL - 1))) {
+    if (len > CRC32_X86_ALIGNMENT_MIN_BYTES && ((uintptr_t)data & (VL - 1))) {
       size_t align = -(uintptr_t)data & (VL - 1);
 
       len -= align;
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      data += 16;
-      if (align & (size_t)15) {
-        x0 = fold_lessthan16bytes(x0, data, align & (size_t)15, mults_128b);
-        data += align & (size_t)15;
-        align &= ~(size_t)15;
+      data += CRC32_X86_FOLD_BYTES;
+      if (align & (size_t)CRC32_X86_FOLD_MASK) {
+        x0 = fold_lessthan16bytes(x0, data, align & (size_t)CRC32_X86_FOLD_MASK,
+                                  mults_128b);
+        data += align & (size_t)CRC32_X86_FOLD_MASK;
+        align &= ~(size_t)CRC32_X86_FOLD_MASK;
       }
       while (align) {
         x0 = fold_vec128(x0, *(const __m128i *)data, mults_128b);
-        data += 16;
-        align -= 16;
+        data += CRC32_X86_FOLD_BYTES;
+        align -= CRC32_X86_FOLD_BYTES;
       }
       v0 = M128I_TO_VEC(x0);
-      data -= 16;
+      data -= CRC32_X86_FOLD_BYTES;
     } else {
       v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
     }
@@ -5141,9 +5359,9 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     v5 = VLOADU(data + (5 * VL));
     v6 = VLOADU(data + (6 * VL));
     v7 = VLOADU(data + (7 * VL));
-    data += 8 * VL;
+    data += CRC32_X86_VECTORS_PER_BATCH * VL;
 
-    while (len >= 16 * VL) {
+    while (len >= CRC32_X86_PIPELINE_VECTORS * VL) {
       v0 = fold_vec(v0, VLOADU(data + (0 * VL)), mults_8v);
       v1 = fold_vec(v1, VLOADU(data + (1 * VL)), mults_8v);
       v2 = fold_vec(v2, VLOADU(data + (2 * VL)), mults_8v);
@@ -5152,8 +5370,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       v5 = fold_vec(v5, VLOADU(data + (5 * VL)), mults_8v);
       v6 = fold_vec(v6, VLOADU(data + (6 * VL)), mults_8v);
       v7 = fold_vec(v7, VLOADU(data + (7 * VL)), mults_8v);
-      data += 8 * VL;
-      len -= 8 * VL;
+      data += CRC32_X86_VECTORS_PER_BATCH * VL;
+      len -= CRC32_X86_VECTORS_PER_BATCH * VL;
     }
 
     v0 = fold_vec(v0, v4, mults_4v);
@@ -5187,16 +5405,18 @@ less_than_vl_remaining:
 
   x0 = v0;
 less_than_16_remaining:
-  len &= (size_t)15;
+  len &= (size_t)CRC32_X86_FOLD_MASK;
 
   if (len) {
     x0 = fold_lessthan16bytes(x0, data, len, mults_128b);
   }
 
-  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
-                     _mm_bsrli_si128(x0, 8));
-  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants, 0x00);
-  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants, 0x10);
+  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, CRC32_CLMUL_LOW_HIGH),
+                     _mm_bsrli_si128(x0, CRC32_X86_WORD_BYTES));
+  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_LOW);
+  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_HIGH);
   x0 = _mm_xor_si128(x0, x1);
   return _mm_extract_epi32(x0, 2);
 }
@@ -5225,7 +5445,7 @@ enum { TERNARYLOGIC_XOR3 = 0x96 };
 #define crc32_x86_pclmulqdq_avx crc32_x86_pclmulqdq_avx
 #define SUFFIX _pclmulqdq_avx
 #define ATTRIBUTES _target_attribute("pclmul,avx")
-#define VL ((size_t)16)
+#define VL ((size_t)CRC32_X86_FOLD_BYTES)
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5249,8 +5469,10 @@ typedef __m512i __m512i_u;
 static inline ATTRIBUTES
     __m128i ADD_SUFFIX(fold_vec128)(__m128i src, __m128i dst, __m128i mults) {
 
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x00));
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x11));
+  dst =
+      _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_LOW_LOW));
+  dst = _mm_xor_si128(dst,
+                      _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_HIGH_HIGH));
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
@@ -5261,16 +5483,18 @@ static inline ATTRIBUTES
                                              size_t len, __m128i mults_128b) {
 
   __m128i lshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len]);
-  __m128i rshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len + 16]);
+  __m128i rshift = _mm_loadu_si128(
+      (const __m128i_u *)&shift_tab[len + CRC32_X86_FOLD_BYTES]);
   __m128i x0;
   __m128i x1;
 
   x0 = _mm_shuffle_epi8(crc_vec, lshift);
 
-  x1 = _mm_blendv_epi8(_mm_shuffle_epi8(crc_vec, rshift),
-                       _mm_loadu_si128((const __m128i_u *)(data + len - 16)),
+  x1 = _mm_blendv_epi8(
+      _mm_shuffle_epi8(crc_vec, rshift),
+      _mm_loadu_si128((const __m128i_u *)(data + len - CRC32_X86_FOLD_BYTES)),
 
-                       rshift);
+      rshift);
 
   return fold_vec128(x0, x1, mults_128b);
 }
@@ -5298,23 +5522,30 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
   __m128i x0 = _mm_cvtsi32_si128((s32)crc);
   __m128i x1;
 
-  if (len < 8 * VL) {
+  if (len < CRC32_X86_VECTORS_PER_BATCH * VL) {
     if (len < VL) {
-      STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
-      if (len < 16) {
+      STATIC_ASSERT(VL == CRC32_X86_FOLD_BYTES ||
+                    VL == CRC32_X86_TWO_FOLDS_BYTES ||
+                    VL == CRC32_X86_FOUR_FOLDS_BYTES);
+      if (len < CRC32_X86_FOLD_BYTES) {
         return crc32_slice1(crc, data, len);
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      if (len >= 32) {
-        x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 16)),
-                         mults_128b);
-        if (len >= 48) {
-          x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 32)),
-                           mults_128b);
+      if (len >= CRC32_X86_TWO_FOLDS_BYTES) {
+        x0 = fold_vec128(
+            x0,
+            _mm_loadu_si128((const __m128i_u *)(data + CRC32_X86_FOLD_BYTES)),
+            mults_128b);
+        if (len >= CRC32_X86_THREE_FOLDS_BYTES) {
+          x0 = fold_vec128(
+              x0,
+              _mm_loadu_si128(
+                  (const __m128i_u *)(data + CRC32_X86_TWO_FOLDS_BYTES)),
+              mults_128b);
         }
       }
-      data += len & ~(size_t)15;
+      data += len & ~(size_t)CRC32_X86_FOLD_MASK;
       goto less_than_16_remaining;
     }
     v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
@@ -5332,24 +5563,25 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     data += 4 * VL;
   } else {
 
-    if (len > 65536 && ((uintptr_t)data & (VL - 1))) {
+    if (len > CRC32_X86_ALIGNMENT_MIN_BYTES && ((uintptr_t)data & (VL - 1))) {
       size_t align = -(uintptr_t)data & (VL - 1);
 
       len -= align;
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      data += 16;
-      if (align & (size_t)15) {
-        x0 = fold_lessthan16bytes(x0, data, align & (size_t)15, mults_128b);
-        data += align & (size_t)15;
-        align &= ~(size_t)15;
+      data += CRC32_X86_FOLD_BYTES;
+      if (align & (size_t)CRC32_X86_FOLD_MASK) {
+        x0 = fold_lessthan16bytes(x0, data, align & (size_t)CRC32_X86_FOLD_MASK,
+                                  mults_128b);
+        data += align & (size_t)CRC32_X86_FOLD_MASK;
+        align &= ~(size_t)CRC32_X86_FOLD_MASK;
       }
       while (align) {
         x0 = fold_vec128(x0, *(const __m128i *)data, mults_128b);
-        data += 16;
-        align -= 16;
+        data += CRC32_X86_FOLD_BYTES;
+        align -= CRC32_X86_FOLD_BYTES;
       }
       v0 = M128I_TO_VEC(x0);
-      data -= 16;
+      data -= CRC32_X86_FOLD_BYTES;
     } else {
       v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
     }
@@ -5360,9 +5592,9 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     v5 = VLOADU(data + (5 * VL));
     v6 = VLOADU(data + (6 * VL));
     v7 = VLOADU(data + (7 * VL));
-    data += 8 * VL;
+    data += CRC32_X86_VECTORS_PER_BATCH * VL;
 
-    while (len >= 16 * VL) {
+    while (len >= CRC32_X86_PIPELINE_VECTORS * VL) {
       v0 = fold_vec(v0, VLOADU(data + (0 * VL)), mults_8v);
       v1 = fold_vec(v1, VLOADU(data + (1 * VL)), mults_8v);
       v2 = fold_vec(v2, VLOADU(data + (2 * VL)), mults_8v);
@@ -5371,8 +5603,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       v5 = fold_vec(v5, VLOADU(data + (5 * VL)), mults_8v);
       v6 = fold_vec(v6, VLOADU(data + (6 * VL)), mults_8v);
       v7 = fold_vec(v7, VLOADU(data + (7 * VL)), mults_8v);
-      data += 8 * VL;
-      len -= 8 * VL;
+      data += CRC32_X86_VECTORS_PER_BATCH * VL;
+      len -= CRC32_X86_VECTORS_PER_BATCH * VL;
     }
 
     v0 = fold_vec(v0, v4, mults_4v);
@@ -5406,16 +5638,18 @@ less_than_vl_remaining:
 
   x0 = v0;
 less_than_16_remaining:
-  len &= (size_t)15;
+  len &= (size_t)CRC32_X86_FOLD_MASK;
 
   if (len) {
     x0 = fold_lessthan16bytes(x0, data, len, mults_128b);
   }
 
-  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
-                     _mm_bsrli_si128(x0, 8));
-  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants, 0x00);
-  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants, 0x10);
+  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, CRC32_CLMUL_LOW_HIGH),
+                     _mm_bsrli_si128(x0, CRC32_X86_WORD_BYTES));
+  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_LOW);
+  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_HIGH);
   x0 = _mm_xor_si128(x0, x1);
   return _mm_extract_epi32(x0, 2);
 }
@@ -5446,7 +5680,7 @@ less_than_16_remaining:
 #define crc32_x86_vpclmulqdq_avx2 crc32_x86_vpclmulqdq_avx2
 #define SUFFIX _vpclmulqdq_avx2
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx2")
-#define VL ((size_t)32)
+#define VL ((size_t)CRC32_X86_TWO_FOLDS_BYTES)
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5471,8 +5705,10 @@ typedef __m512i __m512i_u;
 static inline ATTRIBUTES
     __m128i ADD_SUFFIX(fold_vec128)(__m128i src, __m128i dst, __m128i mults) {
 
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x00));
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x11));
+  dst =
+      _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_LOW_LOW));
+  dst = _mm_xor_si128(dst,
+                      _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_HIGH_HIGH));
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
@@ -5485,8 +5721,9 @@ static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
                                                               __m256i mults) {
 
   return _mm256_xor_si256(
-      _mm256_xor_si256(dst, _mm256_clmulepi64_epi128(src, mults, 0x00)),
-      _mm256_clmulepi64_epi128(src, mults, 0x11));
+      _mm256_xor_si256(
+          dst, _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_LOW_LOW)),
+      _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_HIGH_HIGH));
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
 
@@ -5496,16 +5733,18 @@ static inline ATTRIBUTES
                                              size_t len, __m128i mults_128b) {
 
   __m128i lshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len]);
-  __m128i rshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len + 16]);
+  __m128i rshift = _mm_loadu_si128(
+      (const __m128i_u *)&shift_tab[len + CRC32_X86_FOLD_BYTES]);
   __m128i x0;
   __m128i x1;
 
   x0 = _mm_shuffle_epi8(crc_vec, lshift);
 
-  x1 = _mm_blendv_epi8(_mm_shuffle_epi8(crc_vec, rshift),
-                       _mm_loadu_si128((const __m128i_u *)(data + len - 16)),
+  x1 = _mm_blendv_epi8(
+      _mm_shuffle_epi8(crc_vec, rshift),
+      _mm_loadu_si128((const __m128i_u *)(data + len - CRC32_X86_FOLD_BYTES)),
 
-                       rshift);
+      rshift);
 
   return fold_vec128(x0, x1, mults_128b);
 }
@@ -5533,23 +5772,30 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
   __m128i x0 = _mm_cvtsi32_si128((s32)crc);
   __m128i x1;
 
-  if (len < 8 * VL) {
+  if (len < CRC32_X86_VECTORS_PER_BATCH * VL) {
     if (len < VL) {
-      STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
-      if (len < 16) {
+      STATIC_ASSERT(VL == CRC32_X86_FOLD_BYTES ||
+                    VL == CRC32_X86_TWO_FOLDS_BYTES ||
+                    VL == CRC32_X86_FOUR_FOLDS_BYTES);
+      if (len < CRC32_X86_FOLD_BYTES) {
         return crc32_slice1(crc, data, len);
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      if (len >= 32) {
-        x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 16)),
-                         mults_128b);
-        if (len >= 48) {
-          x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 32)),
-                           mults_128b);
+      if (len >= CRC32_X86_TWO_FOLDS_BYTES) {
+        x0 = fold_vec128(
+            x0,
+            _mm_loadu_si128((const __m128i_u *)(data + CRC32_X86_FOLD_BYTES)),
+            mults_128b);
+        if (len >= CRC32_X86_THREE_FOLDS_BYTES) {
+          x0 = fold_vec128(
+              x0,
+              _mm_loadu_si128(
+                  (const __m128i_u *)(data + CRC32_X86_TWO_FOLDS_BYTES)),
+              mults_128b);
         }
       }
-      data += len & ~(size_t)15;
+      data += len & ~(size_t)CRC32_X86_FOLD_MASK;
       goto less_than_16_remaining;
     }
     v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
@@ -5567,25 +5813,26 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     data += 4 * VL;
   } else {
 
-    if (len > 65536 && ((uintptr_t)data & (VL - 1))) {
+    if (len > CRC32_X86_ALIGNMENT_MIN_BYTES && ((uintptr_t)data & (VL - 1))) {
       size_t align = -(uintptr_t)data & (VL - 1);
 
       len -= align;
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      data += 16;
-      if (align & (size_t)15) {
-        x0 = fold_lessthan16bytes(x0, data, align & (size_t)15, mults_128b);
-        data += align & (size_t)15;
-        align &= ~(size_t)15;
+      data += CRC32_X86_FOLD_BYTES;
+      if (align & (size_t)CRC32_X86_FOLD_MASK) {
+        x0 = fold_lessthan16bytes(x0, data, align & (size_t)CRC32_X86_FOLD_MASK,
+                                  mults_128b);
+        data += align & (size_t)CRC32_X86_FOLD_MASK;
+        align &= ~(size_t)CRC32_X86_FOLD_MASK;
       }
       while (align) {
         x0 = fold_vec128(x0, *(const __m128i *)data, mults_128b);
-        data += 16;
-        align -= 16;
+        data += CRC32_X86_FOLD_BYTES;
+        align -= CRC32_X86_FOLD_BYTES;
       }
       v0 = M128I_TO_VEC(x0);
       v0 = _mm256_inserti128_si256(v0, *(const __m128i *)data, 1);
-      data -= 16;
+      data -= CRC32_X86_FOLD_BYTES;
     } else {
       v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
     }
@@ -5596,9 +5843,9 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     v5 = VLOADU(data + (5 * VL));
     v6 = VLOADU(data + (6 * VL));
     v7 = VLOADU(data + (7 * VL));
-    data += 8 * VL;
+    data += CRC32_X86_VECTORS_PER_BATCH * VL;
 
-    while (len >= 16 * VL) {
+    while (len >= CRC32_X86_PIPELINE_VECTORS * VL) {
       v0 = fold_vec(v0, VLOADU(data + (0 * VL)), mults_8v);
       v1 = fold_vec(v1, VLOADU(data + (1 * VL)), mults_8v);
       v2 = fold_vec(v2, VLOADU(data + (2 * VL)), mults_8v);
@@ -5607,8 +5854,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       v5 = fold_vec(v5, VLOADU(data + (5 * VL)), mults_8v);
       v6 = fold_vec(v6, VLOADU(data + (6 * VL)), mults_8v);
       v7 = fold_vec(v7, VLOADU(data + (7 * VL)), mults_8v);
-      data += 8 * VL;
-      len -= 8 * VL;
+      data += CRC32_X86_VECTORS_PER_BATCH * VL;
+      len -= CRC32_X86_VECTORS_PER_BATCH * VL;
     }
 
     v0 = fold_vec(v0, v4, mults_4v);
@@ -5645,21 +5892,23 @@ less_than_vl_remaining:
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)CRC32_X86_FOLD_BYTES) {
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)data), mults_128b);
-    data += 16;
+    data += CRC32_X86_FOLD_BYTES;
   }
 less_than_16_remaining:
-  len &= (size_t)15;
+  len &= (size_t)CRC32_X86_FOLD_MASK;
 
   if (len) {
     x0 = fold_lessthan16bytes(x0, data, len, mults_128b);
   }
 
-  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
-                     _mm_bsrli_si128(x0, 8));
-  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants, 0x00);
-  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants, 0x10);
+  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, CRC32_CLMUL_LOW_HIGH),
+                     _mm_bsrli_si128(x0, CRC32_X86_WORD_BYTES));
+  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_LOW);
+  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_HIGH);
   x0 = _mm_xor_si128(x0, x1);
   return _mm_extract_epi32(x0, 2);
 }
@@ -5692,7 +5941,7 @@ less_than_16_remaining:
 #define crc32_x86_vpclmulqdq_avx512_vl256 crc32_x86_vpclmulqdq_avx512_vl256
 #define SUFFIX _vpclmulqdq_avx512_vl256
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
-#define VL ((size_t)32)
+#define VL ((size_t)CRC32_X86_TWO_FOLDS_BYTES)
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5717,8 +5966,10 @@ typedef __m512i __m512i_u;
 static inline ATTRIBUTES
     __m128i ADD_SUFFIX(fold_vec128)(__m128i src, __m128i dst, __m128i mults) {
 
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x00));
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x11));
+  dst =
+      _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_LOW_LOW));
+  dst = _mm_xor_si128(dst,
+                      _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_HIGH_HIGH));
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
@@ -5728,9 +5979,10 @@ static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
                                                               __m256i dst,
                                                               __m256i mults) {
 
-  return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm256_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, TERNARYLOGIC_XOR3);
+  return _mm256_ternarylogic_epi32(
+      _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_LOW_LOW),
+      _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_HIGH_HIGH), dst,
+      TERNARYLOGIC_XOR3);
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
 
@@ -5740,16 +5992,18 @@ static inline ATTRIBUTES
                                              size_t len, __m128i mults_128b) {
 
   __m128i lshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len]);
-  __m128i rshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len + 16]);
+  __m128i rshift = _mm_loadu_si128(
+      (const __m128i_u *)&shift_tab[len + CRC32_X86_FOLD_BYTES]);
   __m128i x0;
   __m128i x1;
 
   x0 = _mm_shuffle_epi8(crc_vec, lshift);
 
-  x1 = _mm_blendv_epi8(_mm_shuffle_epi8(crc_vec, rshift),
-                       _mm_loadu_si128((const __m128i_u *)(data + len - 16)),
+  x1 = _mm_blendv_epi8(
+      _mm_shuffle_epi8(crc_vec, rshift),
+      _mm_loadu_si128((const __m128i_u *)(data + len - CRC32_X86_FOLD_BYTES)),
 
-                       rshift);
+      rshift);
 
   return fold_vec128(x0, x1, mults_128b);
 }
@@ -5777,10 +6031,12 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
   __m128i x0 = _mm_cvtsi32_si128((s32)crc);
   __m128i x1;
 
-  if (len < 8 * VL) {
+  if (len < CRC32_X86_VECTORS_PER_BATCH * VL) {
     if (len < VL) {
-      STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
-      if (len < 16) {
+      STATIC_ASSERT(VL == CRC32_X86_FOLD_BYTES ||
+                    VL == CRC32_X86_TWO_FOLDS_BYTES ||
+                    VL == CRC32_X86_FOUR_FOLDS_BYTES);
+      if (len < CRC32_X86_FOLD_BYTES) {
         if (len < 4) {
           return crc32_slice1(crc, data, len);
         }
@@ -5792,15 +6048,20 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      if (len >= 32) {
-        x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 16)),
-                         mults_128b);
-        if (len >= 48) {
-          x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 32)),
-                           mults_128b);
+      if (len >= CRC32_X86_TWO_FOLDS_BYTES) {
+        x0 = fold_vec128(
+            x0,
+            _mm_loadu_si128((const __m128i_u *)(data + CRC32_X86_FOLD_BYTES)),
+            mults_128b);
+        if (len >= CRC32_X86_THREE_FOLDS_BYTES) {
+          x0 = fold_vec128(
+              x0,
+              _mm_loadu_si128(
+                  (const __m128i_u *)(data + CRC32_X86_TWO_FOLDS_BYTES)),
+              mults_128b);
         }
       }
-      data += len & ~(size_t)15;
+      data += len & ~(size_t)CRC32_X86_FOLD_MASK;
       goto less_than_16_remaining;
     }
     v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
@@ -5818,25 +6079,26 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     data += 4 * VL;
   } else {
 
-    if (len > 65536 && ((uintptr_t)data & (VL - 1))) {
+    if (len > CRC32_X86_ALIGNMENT_MIN_BYTES && ((uintptr_t)data & (VL - 1))) {
       size_t align = -(uintptr_t)data & (VL - 1);
 
       len -= align;
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      data += 16;
-      if (align & (size_t)15) {
-        x0 = fold_lessthan16bytes(x0, data, align & (size_t)15, mults_128b);
-        data += align & (size_t)15;
-        align &= ~(size_t)15;
+      data += CRC32_X86_FOLD_BYTES;
+      if (align & (size_t)CRC32_X86_FOLD_MASK) {
+        x0 = fold_lessthan16bytes(x0, data, align & (size_t)CRC32_X86_FOLD_MASK,
+                                  mults_128b);
+        data += align & (size_t)CRC32_X86_FOLD_MASK;
+        align &= ~(size_t)CRC32_X86_FOLD_MASK;
       }
       while (align) {
         x0 = fold_vec128(x0, *(const __m128i *)data, mults_128b);
-        data += 16;
-        align -= 16;
+        data += CRC32_X86_FOLD_BYTES;
+        align -= CRC32_X86_FOLD_BYTES;
       }
       v0 = M128I_TO_VEC(x0);
       v0 = _mm256_inserti128_si256(v0, *(const __m128i *)data, 1);
-      data -= 16;
+      data -= CRC32_X86_FOLD_BYTES;
     } else {
       v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
     }
@@ -5847,9 +6109,9 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     v5 = VLOADU(data + (5 * VL));
     v6 = VLOADU(data + (6 * VL));
     v7 = VLOADU(data + (7 * VL));
-    data += 8 * VL;
+    data += CRC32_X86_VECTORS_PER_BATCH * VL;
 
-    while (len >= 16 * VL) {
+    while (len >= CRC32_X86_PIPELINE_VECTORS * VL) {
       v0 = fold_vec(v0, VLOADU(data + (0 * VL)), mults_8v);
       v1 = fold_vec(v1, VLOADU(data + (1 * VL)), mults_8v);
       v2 = fold_vec(v2, VLOADU(data + (2 * VL)), mults_8v);
@@ -5858,8 +6120,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       v5 = fold_vec(v5, VLOADU(data + (5 * VL)), mults_8v);
       v6 = fold_vec(v6, VLOADU(data + (6 * VL)), mults_8v);
       v7 = fold_vec(v7, VLOADU(data + (7 * VL)), mults_8v);
-      data += 8 * VL;
-      len -= 8 * VL;
+      data += CRC32_X86_VECTORS_PER_BATCH * VL;
+      len -= CRC32_X86_VECTORS_PER_BATCH * VL;
     }
 
     v0 = fold_vec(v0, v4, mults_4v);
@@ -5896,22 +6158,24 @@ less_than_vl_remaining:
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)CRC32_X86_FOLD_BYTES) {
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)data), mults_128b);
-    data += 16;
+    data += CRC32_X86_FOLD_BYTES;
   }
 less_than_16_remaining:
-  len &= (size_t)15;
+  len &= (size_t)CRC32_X86_FOLD_MASK;
 
   if (len) {
     x0 = fold_lessthan16bytes(x0, data, len, mults_128b);
   }
 reduce_x0:
 
-  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
-                     _mm_bsrli_si128(x0, 8));
-  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants, 0x00);
-  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants, 0x10);
+  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, CRC32_CLMUL_LOW_HIGH),
+                     _mm_bsrli_si128(x0, CRC32_X86_WORD_BYTES));
+  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_LOW);
+  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_HIGH);
   x0 = _mm_xor_si128(x0, x1);
   return _mm_extract_epi32(x0, 2);
 }
@@ -5938,7 +6202,7 @@ reduce_x0:
 #define crc32_x86_vpclmulqdq_avx512_vl512 crc32_x86_vpclmulqdq_avx512_vl512
 #define SUFFIX _vpclmulqdq_avx512_vl512
 #define ATTRIBUTES _target_attribute("vpclmulqdq,pclmul,avx512bw,avx512vl")
-#define VL ((size_t)64)
+#define VL ((size_t)CRC32_X86_FOUR_FOLDS_BYTES)
 
 // GCC provides __m128i_u as a builtin; MSVC/clang-MSVC need an alias.
 #if defined(_MSC_VER) && !defined(LIBDEFLATE_MSVC_UNALIGNED_VEC_TYPES_DEFINED)
@@ -5963,8 +6227,10 @@ typedef __m512i __m512i_u;
 static inline ATTRIBUTES
     __m128i ADD_SUFFIX(fold_vec128)(__m128i src, __m128i dst, __m128i mults) {
 
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x00));
-  dst = _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, 0x11));
+  dst =
+      _mm_xor_si128(dst, _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_LOW_LOW));
+  dst = _mm_xor_si128(dst,
+                      _mm_clmulepi64_si128(src, mults, CRC32_CLMUL_HIGH_HIGH));
   return dst;
 }
 #define fold_vec128 ADD_SUFFIX(fold_vec128)
@@ -5974,9 +6240,10 @@ static forceinline ATTRIBUTES __m256i ADD_SUFFIX(fold_vec256)(__m256i src,
                                                               __m256i dst,
                                                               __m256i mults) {
 
-  return _mm256_ternarylogic_epi32(_mm256_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm256_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, TERNARYLOGIC_XOR3);
+  return _mm256_ternarylogic_epi32(
+      _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_LOW_LOW),
+      _mm256_clmulepi64_epi128(src, mults, CRC32_CLMUL_HIGH_HIGH), dst,
+      TERNARYLOGIC_XOR3);
 }
 #define fold_vec256 ADD_SUFFIX(fold_vec256)
 
@@ -5985,9 +6252,10 @@ static forceinline ATTRIBUTES __m512i ADD_SUFFIX(fold_vec512)(__m512i src,
                                                               __m512i dst,
                                                               __m512i mults) {
 
-  return _mm512_ternarylogic_epi32(_mm512_clmulepi64_epi128(src, mults, 0x00),
-                                   _mm512_clmulepi64_epi128(src, mults, 0x11),
-                                   dst, TERNARYLOGIC_XOR3);
+  return _mm512_ternarylogic_epi32(
+      _mm512_clmulepi64_epi128(src, mults, CRC32_CLMUL_LOW_LOW),
+      _mm512_clmulepi64_epi128(src, mults, CRC32_CLMUL_HIGH_HIGH), dst,
+      TERNARYLOGIC_XOR3);
 }
 #define fold_vec512 ADD_SUFFIX(fold_vec512)
 
@@ -5997,16 +6265,18 @@ static inline ATTRIBUTES
                                              size_t len, __m128i mults_128b) {
 
   __m128i lshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len]);
-  __m128i rshift = _mm_loadu_si128((const __m128i_u *)&shift_tab[len + 16]);
+  __m128i rshift = _mm_loadu_si128(
+      (const __m128i_u *)&shift_tab[len + CRC32_X86_FOLD_BYTES]);
   __m128i x0;
   __m128i x1;
 
   x0 = _mm_shuffle_epi8(crc_vec, lshift);
 
-  x1 = _mm_blendv_epi8(_mm_shuffle_epi8(crc_vec, rshift),
-                       _mm_loadu_si128((const __m128i_u *)(data + len - 16)),
+  x1 = _mm_blendv_epi8(
+      _mm_shuffle_epi8(crc_vec, rshift),
+      _mm_loadu_si128((const __m128i_u *)(data + len - CRC32_X86_FOLD_BYTES)),
 
-                       rshift);
+      rshift);
 
   return fold_vec128(x0, x1, mults_128b);
 }
@@ -6034,10 +6304,12 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
   __m128i x0 = _mm_cvtsi32_si128((s32)crc);
   __m128i x1;
 
-  if (len < 8 * VL) {
+  if (len < CRC32_X86_VECTORS_PER_BATCH * VL) {
     if (len < VL) {
-      STATIC_ASSERT(VL == 16 || VL == 32 || VL == 64);
-      if (len < 16) {
+      STATIC_ASSERT(VL == CRC32_X86_FOLD_BYTES ||
+                    VL == CRC32_X86_TWO_FOLDS_BYTES ||
+                    VL == CRC32_X86_FOUR_FOLDS_BYTES);
+      if (len < CRC32_X86_FOLD_BYTES) {
         if (len < 4) {
           return crc32_slice1(crc, data, len);
         }
@@ -6049,15 +6321,20 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       }
 
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      if (len >= 32) {
-        x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 16)),
-                         mults_128b);
-        if (len >= 48) {
-          x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)(data + 32)),
-                           mults_128b);
+      if (len >= CRC32_X86_TWO_FOLDS_BYTES) {
+        x0 = fold_vec128(
+            x0,
+            _mm_loadu_si128((const __m128i_u *)(data + CRC32_X86_FOLD_BYTES)),
+            mults_128b);
+        if (len >= CRC32_X86_THREE_FOLDS_BYTES) {
+          x0 = fold_vec128(
+              x0,
+              _mm_loadu_si128(
+                  (const __m128i_u *)(data + CRC32_X86_TWO_FOLDS_BYTES)),
+              mults_128b);
         }
       }
-      data += len & ~(size_t)15;
+      data += len & ~(size_t)CRC32_X86_FOLD_MASK;
       goto less_than_16_remaining;
     }
     v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
@@ -6075,26 +6352,28 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     data += 4 * VL;
   } else {
 
-    if (len > 65536 && ((uintptr_t)data & (VL - 1))) {
+    if (len > CRC32_X86_ALIGNMENT_MIN_BYTES && ((uintptr_t)data & (VL - 1))) {
       size_t align = -(uintptr_t)data & (VL - 1);
 
       len -= align;
       x0 = _mm_xor_si128(_mm_loadu_si128((const __m128i_u *)data), x0);
-      data += 16;
-      if (align & (size_t)15) {
-        x0 = fold_lessthan16bytes(x0, data, align & (size_t)15, mults_128b);
-        data += align & (size_t)15;
-        align &= ~(size_t)15;
+      data += CRC32_X86_FOLD_BYTES;
+      if (align & (size_t)CRC32_X86_FOLD_MASK) {
+        x0 = fold_lessthan16bytes(x0, data, align & (size_t)CRC32_X86_FOLD_MASK,
+                                  mults_128b);
+        data += align & (size_t)CRC32_X86_FOLD_MASK;
+        align &= ~(size_t)CRC32_X86_FOLD_MASK;
       }
       while (align) {
         x0 = fold_vec128(x0, *(const __m128i *)data, mults_128b);
-        data += 16;
-        align -= 16;
+        data += CRC32_X86_FOLD_BYTES;
+        align -= CRC32_X86_FOLD_BYTES;
       }
       v0 = M128I_TO_VEC(x0);
       v0 = _mm512_inserti32x4(v0, *(const __m128i *)data, 1);
-      v0 = _mm512_inserti64x4(v0, *(const __m256i *)(data + 16), 1);
-      data -= 16;
+      v0 = _mm512_inserti64x4(
+          v0, *(const __m256i *)(data + CRC32_X86_FOLD_BYTES), 1);
+      data -= CRC32_X86_FOLD_BYTES;
     } else {
       v0 = VXOR(VLOADU(data), M128I_TO_VEC(x0));
     }
@@ -6105,9 +6384,9 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
     v5 = VLOADU(data + (5 * VL));
     v6 = VLOADU(data + (6 * VL));
     v7 = VLOADU(data + (7 * VL));
-    data += 8 * VL;
+    data += CRC32_X86_VECTORS_PER_BATCH * VL;
 
-    while (len >= 16 * VL) {
+    while (len >= CRC32_X86_PIPELINE_VECTORS * VL) {
       v0 = fold_vec(v0, VLOADU(data + (0 * VL)), mults_8v);
       v1 = fold_vec(v1, VLOADU(data + (1 * VL)), mults_8v);
       v2 = fold_vec(v2, VLOADU(data + (2 * VL)), mults_8v);
@@ -6116,8 +6395,8 @@ static ATTRIBUTES MAYBE_UNUSED u32 ADD_SUFFIX(crc32_x86)(u32 crc,
       v5 = fold_vec(v5, VLOADU(data + (5 * VL)), mults_8v);
       v6 = fold_vec(v6, VLOADU(data + (6 * VL)), mults_8v);
       v7 = fold_vec(v7, VLOADU(data + (7 * VL)), mults_8v);
-      data += 8 * VL;
-      len -= 8 * VL;
+      data += CRC32_X86_VECTORS_PER_BATCH * VL;
+      len -= CRC32_X86_VECTORS_PER_BATCH * VL;
     }
 
     v0 = fold_vec(v0, v4, mults_4v);
@@ -6154,30 +6433,32 @@ less_than_vl_remaining:
         CRC32_X223_MODG, CRC32_X287_MODG, CRC32_X223_MODG, CRC32_X287_MODG);
     __m256i y0 = fold_vec256(_mm512_extracti64x4_epi64(v0, 0),
                              _mm512_extracti64x4_epi64(v0, 1), mults_256b);
-    if (len & (size_t)32) {
+    if (len & (size_t)CRC32_X86_TWO_FOLDS_BYTES) {
       y0 = fold_vec256(y0, _mm256_loadu_si256((const __m256i_u *)data),
                        mults_256b);
-      data += 32;
+      data += CRC32_X86_TWO_FOLDS_BYTES;
     }
     x0 = fold_vec128(_mm256_extracti128_si256(y0, 0),
                      _mm256_extracti128_si256(y0, 1), mults_128b);
   }
-  if (len & (size_t)16) {
+  if (len & (size_t)CRC32_X86_FOLD_BYTES) {
     x0 = fold_vec128(x0, _mm_loadu_si128((const __m128i_u *)data), mults_128b);
-    data += 16;
+    data += CRC32_X86_FOLD_BYTES;
   }
 less_than_16_remaining:
-  len &= (size_t)15;
+  len &= (size_t)CRC32_X86_FOLD_MASK;
 
   if (len) {
     x0 = fold_lessthan16bytes(x0, data, len, mults_128b);
   }
 reduce_x0:
 
-  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, 0x10),
-                     _mm_bsrli_si128(x0, 8));
-  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants, 0x00);
-  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants, 0x10);
+  x0 = _mm_xor_si128(_mm_clmulepi64_si128(x0, mults_128b, CRC32_CLMUL_LOW_HIGH),
+                     _mm_bsrli_si128(x0, CRC32_X86_WORD_BYTES));
+  x1 = _mm_clmulepi64_si128(x0, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_LOW);
+  x1 = _mm_clmulepi64_si128(x1, barrett_reduction_constants,
+                            CRC32_CLMUL_LOW_HIGH);
   x0 = _mm_xor_si128(x0, x1);
   return _mm_extract_epi32(x0, 2);
 }
@@ -6275,29 +6556,30 @@ static u32 dispatch_crc32(u32 crc, const u8 *data, size_t len) {
  * determined by its inputs, so the result is identical.
  */
 static forceinline u32 crc32_short(u32 crc, const u8 *data, size_t len) {
-  enum {
-    SHORT_TABLE_3 = 0x300,
-    SHORT_TABLE_5 = 0x500,
-    SHORT_TABLE_6 = 0x600,
-    SHORT_TABLE_7 = 0x700,
-  };
-  if (len >= 8) {
+  if (len >= CRC32_SLICE_BYTES) {
     u32 v1 = 0;
     u32 v2 = 0;
     memcpy(&v1, data, sizeof(v1));
-    memcpy(&v2, data + 4, sizeof(v2));
+    memcpy(&v2, data + sizeof(v1), sizeof(v2));
     v1 = le32_bswap(v1);
     v2 = le32_bswap(v2);
-    crc = crc32_slice8_table[SHORT_TABLE_7 + (u8)((crc ^ v1) >> 0U)] ^
-          crc32_slice8_table[SHORT_TABLE_6 + (u8)((crc ^ v1) >> 8U)] ^
-          crc32_slice8_table[SHORT_TABLE_5 + (u8)((crc ^ v1) >> 16U)] ^
-          crc32_slice8_table[0x400 + (u8)((crc ^ v1) >> 24U)] ^
-          crc32_slice8_table[SHORT_TABLE_3 + (u8)(v2 >> 0U)] ^
-          crc32_slice8_table[0x200 + (u8)(v2 >> 8U)] ^
-          crc32_slice8_table[0x100 + (u8)(v2 >> 16U)] ^
-          crc32_slice8_table[0x000 + (u8)(v2 >> 24U)];
-    data += 8;
-    len -= 8;
+    crc = crc32_slice8_table[CRC32_SLICE_TABLE_7 + (u8)(crc ^ v1)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_6 +
+                             (u8)((crc ^ v1) >> LIBDEFLATE_BITS_PER_BYTE)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_5 +
+                             (u8)((crc ^ v1) >>
+                                  (2U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_4 +
+                             (u8)((crc ^ v1) >>
+                                  (3U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_3 + (u8)v2] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_2 +
+                             (u8)(v2 >> LIBDEFLATE_BITS_PER_BYTE)] ^
+          crc32_slice8_table[CRC32_SLICE_TABLE_1 +
+                             (u8)(v2 >> (2U * LIBDEFLATE_BITS_PER_BYTE))] ^
+          crc32_slice8_table[(u8)(v2 >> (3U * LIBDEFLATE_BITS_PER_BYTE))];
+    data += CRC32_SLICE_BYTES;
+    len -= CRC32_SLICE_BYTES;
   }
   return crc32_slice1(crc, data, len);
 }
@@ -6306,7 +6588,7 @@ u32 libdeflate_crc32(u32 crc, const void *buffer, size_t len) {
   if (buffer == 0) {
     return 0;
   }
-  if (len != 0 && len < 16) {
+  if (len != 0 && len < CRC32_SHORT_INPUT_LIMIT) {
     return ~crc32_short(~crc, (const u8 *)buffer, len);
   }
 #ifdef arch_select_crc32_func
@@ -6331,6 +6613,7 @@ enum {
   GZIP_XFL_SLOWEST_COMPRESSION = 0x02,
   GZIP_XFL_FASTEST_COMPRESSION = 0x04,
   GZIP_OS_UNKNOWN = 255,
+  GZIP_SLOW_COMPRESSION_MIN_LEVEL = 8,
 };
 #define GZIP_MIN_OVERHEAD (GZIP_MIN_HEADER_SIZE + GZIP_FOOTER_SIZE)
 
@@ -6367,7 +6650,7 @@ size_t libdeflate_gzip_compress(struct libdeflate_compressor *compressor,
   compression_level = compressor->compression_level;
   if (compression_level < 2) {
     xfl = GZIP_XFL_FASTEST_COMPRESSION;
-  } else if (compression_level >= 8) {
+  } else if (compression_level >= GZIP_SLOW_COMPRESSION_MIN_LEVEL) {
     xfl = GZIP_XFL_SLOWEST_COMPRESSION;
   }
   *out_next++ = xfl;
@@ -6401,8 +6684,10 @@ size_t libdeflate_gzip_compress_bound(size_t in_nbytes) {
   max_blocks = LIBDEFLATE_MAX(
       (in_nbytes / MIN_BLOCK_LENGTH) + (in_nbytes % MIN_BLOCK_LENGTH != 0), 1);
 
-  if (unlikely(max_blocks > (SIZE_MAX - GZIP_MIN_OVERHEAD - in_nbytes) / 5)) {
+  if (unlikely(max_blocks > (SIZE_MAX - GZIP_MIN_OVERHEAD - in_nbytes) /
+                                DEFLATE_STORED_BLOCK_OVERHEAD_BYTES)) {
     return SIZE_MAX;
   }
-  return GZIP_MIN_OVERHEAD + (5 * max_blocks) + in_nbytes;
+  return GZIP_MIN_OVERHEAD +
+         (DEFLATE_STORED_BLOCK_OVERHEAD_BYTES * max_blocks) + in_nbytes;
 }

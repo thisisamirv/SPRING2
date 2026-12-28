@@ -24,7 +24,8 @@ TEST_CASE("Grouped recovery partitions large ID indexes on disk") {
   const std::string primary = dir + "/primary.fastq";
   const std::string lane_path = dir + "/lane.fastq";
   constexpr int record_count = 2150;
-  const std::string prefix(16000, 'A');
+  constexpr std::size_t kIdPrefixLength = 16000;
+  const std::string prefix(kIdPrefixLength, 'A');
   {
     std::ofstream first(primary, std::ios::binary);
     std::ofstream second(lane_path, std::ios::binary);
@@ -86,7 +87,8 @@ TEST_CASE("Grouped recovery preserves BGZF FASTA layout") {
   check_bytes_equal(read_gzip_file_binary(lane_path), expected,
                     "BGZF FASTA lane recovery");
   const std::string compressed = read_file_binary(lane_path);
-  REQUIRE(compressed.size() >= 18);
+  constexpr std::size_t kBgzfHeaderSize = 18;
+  REQUIRE(compressed.size() >= kBgzfHeaderSize);
   CHECK(compressed.at(12) == 'B');
   CHECK(compressed.at(13) == 'C');
   CHECK(compressed.ends_with(spring::bgzf_eof_block()));

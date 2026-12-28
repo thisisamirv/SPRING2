@@ -17,14 +17,6 @@ CheckOptions:
     value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
   - key: readability-identifier-length.IgnoredParameterNames
     value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
-  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredIntegerValues
-    value: '0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34;35;36;40;48;56;64;127;128;255;256;512;1024;2048;4096;65535;65536'
-  - key: cppcoreguidelines-avoid-magic-numbers.IgnoredFloatingPointValues
-    value: '0.0;1.0;2.0;100.0;1024.0'
-  - key: readability-magic-numbers.IgnoredIntegerValues
-    value: '0;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33;34;35;36;40;48;56;64;127;128;255;256;512;1024;2048;4096;65535;65536'
-  - key: readability-magic-numbers.IgnoredFloatingPointValues
-    value: '0.0;1.0;2.0;100.0;1024.0'
   - key: readability-function-cognitive-complexity.Threshold
     value: '50'
   - key: cppcoreguidelines-avoid-do-while.IgnoreMacros

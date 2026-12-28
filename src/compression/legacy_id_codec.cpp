@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -28,8 +29,13 @@ constexpr size_t kMaxLegacyIdTokens = 1024;
 constexpr uint32_t kLegacyByteAlphabet = 256;
 constexpr uint32_t kLegacyTokenAlphabet = 10;
 constexpr uint32_t kLegacyModelStep = 10;
-constexpr uint32_t kBitsPerLegacyInteger = 4;
+constexpr uint32_t kLegacyIntegerBytes = 4;
 constexpr uint32_t kShiftBit = 1U;
+constexpr uint32_t kLegacyByteBits = std::numeric_limits<uint8_t>::digits;
+constexpr uint32_t kDecimalBase = 10;
+constexpr uint32_t kLegacyModelRescaleLimit = 1U << 20U;
+constexpr uint8_t kUnderflowLowerPrefix = 0x01;
+constexpr uint8_t kUnderflowUpperPrefix = 0x02;
 
 struct model_settings {
   uint32_t alphabet_card;
@@ -53,10 +59,10 @@ public:
     }
     const auto byte =
         static_cast<uint32_t>(static_cast<uint8_t>(bytes_.at(byte_offset_)));
-    const auto shift = 7U - static_cast<uint32_t>(bit_offset_);
+    const auto shift = kLegacyByteBits - 1U - static_cast<uint32_t>(bit_offset_);
     const auto bit = static_cast<uint8_t>((byte >> shift) & kShiftBit);
     ++bit_offset_;
-    if (bit_offset_ == 8) {
+    if (bit_offset_ == kLegacyByteBits) {
       bit_offset_ = 0;
       ++byte_offset_;
     }
@@ -105,7 +111,7 @@ public:
     if (!e1_e2) {
       const auto smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
       const auto smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
-      e3 = smsb_l == 0x01 && smsb_u == 0x02;
+      e3 = smsb_l == kUnderflowLowerPrefix && smsb_u == kUnderflowUpperPrefix;
     }
 
     while (e1_e2 || e3) {
@@ -128,7 +134,7 @@ public:
       if (!e1_e2) {
         const auto smsb_l = static_cast<uint8_t>(l_ >> smsb_shift);
         const auto smsb_u = static_cast<uint8_t>(u_ >> smsb_shift);
-        e3 = smsb_l == 0x01 && smsb_u == 0x02;
+        e3 = smsb_l == kUnderflowLowerPrefix && smsb_u == kUnderflowUpperPrefix;
       }
     }
   }
@@ -232,7 +238,7 @@ auto make_legacy_id_models(const uint32_t rescale_limit) -> legacy_id_models {
       .alpha_len = make_model_array(kMaxLegacyIdTokens, byte_model),
       .alpha_value = make_model_array(kMaxLegacyIdTokens, byte_model),
       .chars = make_model_array(kMaxLegacyIdTokens, byte_model),
-      .integer = make_model_array(kMaxLegacyIdTokens * kBitsPerLegacyInteger,
+      .integer = make_model_array(kMaxLegacyIdTokens * kLegacyIntegerBytes,
                                   byte_model),
       .delta = make_model_array(kMaxLegacyIdTokens, byte_model),
       .zero_run = make_model_array(kMaxLegacyIdTokens, byte_model),
@@ -251,7 +257,7 @@ auto parse_decimal_token(const std::string &id, const uint32_t offset,
     if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
       throw std::runtime_error("Corrupt legacy Spring digit token.");
     }
-    value = (value * 10U) + static_cast<uint32_t>(ch - '0');
+    value = (value * kDecimalBase) + static_cast<uint32_t>(ch - '0');
   }
   return value;
 }
@@ -298,11 +304,14 @@ void decompress_one_legacy_id(
     }
     case kLegacyIdDigit: {
       uint32_t value = 0;
-      const uint32_t base_index = token_index << 2U;
+      const uint32_t base_index = token_index * kLegacyIntegerBytes;
       value |= read_value(decoder, models.integer.at(base_index));
-      value |= read_value(decoder, models.integer.at(base_index + 1)) << 8U;
-      value |= read_value(decoder, models.integer.at(base_index + 2)) << 16U;
-      value |= read_value(decoder, models.integer.at(base_index + 3)) << 24U;
+      value |= read_value(decoder, models.integer.at(base_index + 1))
+               << kLegacyByteBits;
+      value |= read_value(decoder, models.integer.at(base_index + 2))
+               << (2U * kLegacyByteBits);
+      value |= read_value(decoder, models.integer.at(base_index + 3))
+               << (3U * kLegacyByteBits);
       const std::string digits = std::to_string(value);
       token_length = static_cast<uint32_t>(digits.size());
       id.append(digits);
@@ -356,7 +365,7 @@ void decompress_legacy_id_block_bytes(std::string_view input_bytes,
   }
 
   arithmetic_decoder decoder(input_bytes);
-  legacy_id_models models = make_legacy_id_models(kShiftBit << 20U);
+  legacy_id_models models = make_legacy_id_models(kLegacyModelRescaleLimit);
   std::string prev_id;
   std::array<uint32_t, kMaxLegacyIdTokens> prev_token_offsets{};
   std::array<uint32_t, kMaxLegacyIdTokens> prev_token_lengths{};

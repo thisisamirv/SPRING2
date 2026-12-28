@@ -12,6 +12,9 @@ namespace spring {
 
 inline constexpr std::string_view kSraAccessionsMember = "sra_accessions.txt";
 inline constexpr std::size_t kMaxSraMetadataBytes = 16U * 1024U * 1024U;
+inline constexpr std::string_view kSraAccessionLinePrefix = "accession=";
+inline constexpr std::size_t kSraAccessionLineOverheadBytes =
+    kSraAccessionLinePrefix.size() + 1;
 using sra_accession_set = std::set<std::string, std::less<>>;
 
 [[nodiscard]] inline auto is_sra_digit(char value) -> bool {
@@ -68,12 +71,16 @@ inline void note_srr_accession(sra_accession_set &accessions,
 [[nodiscard]] inline auto
 serialize_sra_accessions(const sra_accession_set &accessions) -> std::string {
   std::string result = "version=SPRING2_SRA_V1\n";
+  const std::size_t max_content_bytes =
+      kMaxSraMetadataBytes - kSraAccessionLineOverheadBytes;
   for (const auto &accession : accessions) {
-    if (result.size() > kMaxSraMetadataBytes - 11 ||
-        accession.size() > kMaxSraMetadataBytes - 11 - result.size()) {
+    if (result.size() > max_content_bytes ||
+        accession.size() > max_content_bytes - result.size()) {
       throw std::runtime_error("SRA accession metadata exceeds maximum size.");
     }
-    result += "accession=" + accession + "\n";
+    result += kSraAccessionLinePrefix;
+    result += accession;
+    result += '\n';
   }
   return result;
 }
@@ -89,10 +96,11 @@ serialize_sra_accessions(const sra_accession_set &accessions) -> std::string {
   while (!text.empty()) {
     const auto end = text.find('\n');
     if (end == std::string_view::npos ||
-        !text.substr(0, end).starts_with("accession=")) {
+        !text.substr(0, end).starts_with(kSraAccessionLinePrefix)) {
       throw std::runtime_error("Invalid SRA accession metadata.");
     }
-    const auto accession = text.substr(10, end - 10);
+    const auto accession = text.substr(kSraAccessionLinePrefix.size(),
+                                       end - kSraAccessionLinePrefix.size());
     if (!is_srr_accession(accession) || !accessions.emplace(accession).second) {
       throw std::runtime_error("Invalid SRA accession metadata.");
     }

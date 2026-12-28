@@ -179,6 +179,7 @@ TEST_CASE("SpringReader streams grouped archives via primary read member") {
 }
 
 TEST_CASE("First-block reader streams unused members and verifies them") {
+  constexpr int kRecordCount = 100;
   const fs::path dir = "reader_first_block_streaming_tmp";
   fs::create_directories(dir);
   const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
@@ -188,7 +189,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   const std::string corrupt = (dir / "corrupt.sp").string();
   const std::string missing = (dir / "missing.sp").string();
   const std::string extra = (dir / "extra.sp").string();
-  create_dummy_fastq(input, 100);
+  create_dummy_fastq(input, kRecordCount);
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(original) +
              " -t 1");
   auto members = spring::read_all_files_from_tar_memory(original);
@@ -215,7 +216,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
     const CaptureDebug capture(logs);
     SpringReader reader(archive, SpringReaderLane::Reads, 1,
                         spring::SpringReaderScope::FirstBlock);
-    expect_single_end_ids(reader, 100);
+    expect_single_end_ids(reader, kRecordCount);
   }
   const std::string message = "First-block archive members retained: ";
   const auto pos = logs.str().find(message);
@@ -243,6 +244,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
 }
 
 TEST_CASE("First-block reader verifies grouped R3 alias binding") {
+  constexpr int kRecordCount = 100;
   const fs::path dir = "reader_first_block_alias_tmp";
   fs::create_directories(dir);
   const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
@@ -250,8 +252,8 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
   const std::string r2 = (dir / "r2.fastq").string();
   const std::string archive = (dir / "alias.sp").string();
   const std::string corrupt = (dir / "bad-alias.sp").string();
-  create_dummy_fastq(r1, 100);
-  create_dummy_fastq(r2, 100);
+  create_dummy_fastq(r1, kRecordCount);
+  create_dummy_fastq(r2, kRecordCount);
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
              q(r2) + " -o " + q(archive) + " -t 1");
   auto members = spring::read_all_files_from_tar_memory(archive);
@@ -262,7 +264,7 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
     SpringReader reader(archive, SpringReaderLane::Read3, 1,
                         spring::SpringReaderScope::FirstBlock);
     CHECK_FALSE(reader.paired_end());
-    expect_read_ids(reader, 100);
+    expect_read_ids(reader, kRecordCount);
   }
   ++manifest.read3_alias_sequence_crc;
   members.at(spring::kBundleManifestName) =
@@ -274,6 +276,7 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
 }
 
 TEST_CASE("First-block reader matches historical archive records") {
+  constexpr int kMaxComparedRecords = 20;
   for (const std::string version : {"1.0.0", "1.4.0"}) {
     for (const auto &[fixture, lane] :
          std::array{std::pair{"dna_se_fastq.sp", SpringReaderLane::Reads},
@@ -292,8 +295,9 @@ TEST_CASE("First-block reader matches historical archive records") {
       ReadRecord expected;
       ReadRecord expected_mate;
       int count = 0;
-      while (count < 20 && (first.paired_end() ? first.next(actual, actual_mate)
-                                               : first.next(actual))) {
+      while (count < kMaxComparedRecords &&
+             (first.paired_end() ? first.next(actual, actual_mate)
+                                 : first.next(actual))) {
         const bool got_expected = full.paired_end()
                                       ? full.next(expected, expected_mate)
                                       : full.next(expected);
@@ -314,6 +318,7 @@ TEST_CASE("First-block reader matches historical archive records") {
 }
 
 TEST_CASE("SpringReader rejects missing grouped lanes") {
+  constexpr int kRecordCount = 40;
   const std::string test_dir = "reader_grouped_missing_lane_tmp";
   fs::create_directories(test_dir);
 
@@ -321,8 +326,8 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
   const std::string r2_fastq = test_dir + "/input_R2.fastq";
   const std::string archive_path = test_dir + "/paired_only.sp";
 
-  create_dummy_fastq(r1_fastq, 40);
-  create_dummy_fastq(r2_fastq, 40);
+  create_dummy_fastq(r1_fastq, kRecordCount);
+  create_dummy_fastq(r2_fastq, kRecordCount);
 
   std::ostringstream compress_cmd;
   compress_cmd << spring_exe() << " -c --R1 " << q(r1_fastq) << " --R2 "
@@ -341,12 +346,13 @@ TEST_CASE("SpringReader rejects missing grouped lanes") {
 // A global progress bar belongs to the workflow that created it and may be
 // destroyed while the reader's decode thread is still running.
 TEST_CASE("SpringReader leaves the global progress bar alone") {
+  constexpr int kRecordCount = 100;
   const std::string test_dir = "reader_progress_test_tmp";
   fs::create_directories(test_dir);
 
   const std::string input_fastq = test_dir + "/input.fastq";
   const std::string archive_path = test_dir + "/progress.sp";
-  create_dummy_fastq(input_fastq, 100);
+  create_dummy_fastq(input_fastq, kRecordCount);
   run_spring(spring_exe() + " -c --R1 " + q(input_fastq) + " -o " +
              q(archive_path) + " -t 1");
 
@@ -368,7 +374,7 @@ TEST_CASE("SpringReader leaves the global progress bar alone") {
     std::cout.rdbuf(console);
     spring::ProgressBar::SetGlobalInstance(nullptr);
   }
-  CHECK(records_read == 100);
+  CHECK(records_read == kRecordCount);
   CHECK(rendered.str().empty());
 
   fs::remove_all(test_dir);

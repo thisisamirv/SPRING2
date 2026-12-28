@@ -116,7 +116,7 @@ void initialize_optional_archive_metadata_defaults(compression_params &cp) {
   cp.read_info.assay_confidence = "N/A";
   cp.read_info.compressor_version = kRc1ArchiveVersion;
   cp.encoding.barcode_sort = false;
-  cp.encoding.cb_len = 16;
+  cp.encoding.cb_len = DEFAULT_CELL_BARCODE_LENGTH;
   cp.encoding.bisulfite_ternary = false;
   cp.encoding.depleted_base_by_stream[0] = 'N';
   cp.encoding.depleted_base_by_stream[1] = 'N';

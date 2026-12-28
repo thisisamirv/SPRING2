@@ -66,6 +66,20 @@ constexpr std::size_t kDeflateInputBytes = 1U << 16U;
 constexpr std::size_t kDeflateOutputBytes = 1U << 16U;
 constexpr unsigned kGzipReadBufferBytes = 1U << 17U;
 constexpr unsigned kLowByteMask = 0xffU;
+constexpr unsigned kBitsPerOctet = 8U;
+constexpr uint32_t kReadInterruptCheckMask = 0xffU;
+constexpr std::size_t kGzipHeaderBytes = 10;
+constexpr unsigned char kGzipMagic1 = 0x1f;
+constexpr unsigned char kGzipMagic2 = 0x8b;
+constexpr unsigned kGzipExtraFlag = 0x04U;
+constexpr unsigned kGzipNameFlag = 0x08U;
+constexpr unsigned kGzipCommentFlag = 0x10U;
+constexpr unsigned kGzipHeaderCrcFlag = 0x02U;
+constexpr std::size_t kGzipMtimeOffset = 4;
+constexpr std::size_t kGzipExtraFlagsOffset = 8;
+constexpr std::size_t kGzipOsOffset = 9;
+constexpr std::size_t kGzipTrailerBytes = 8;
+constexpr std::size_t kGzipCrcBytes = 4;
 
 struct read_range {
   uint64_t start;
@@ -183,10 +197,11 @@ auto skip_gzip_member_body(std::ifstream &fin,
     if (!fin.read(byte_ptr(isize.data()), kIsizeBytes)) {
       return false;
     }
-    uncompressed_bytes += static_cast<uint64_t>(isize.at(0)) |
-                          (static_cast<uint64_t>(isize.at(1)) << 8U) |
-                          (static_cast<uint64_t>(isize.at(2)) << 16U) |
-                          (static_cast<uint64_t>(isize.at(3)) << 24U);
+    uncompressed_bytes +=
+        static_cast<uint64_t>(isize.at(0)) |
+        (static_cast<uint64_t>(isize.at(1)) << kBitsPerOctet) |
+        (static_cast<uint64_t>(isize.at(2)) << (2U * kBitsPerOctet)) |
+        (static_cast<uint64_t>(isize.at(3)) << (3U * kBitsPerOctet));
     return true;
   }
 
@@ -248,15 +263,18 @@ auto skip_gzip_member_body(std::ifstream &fin,
   }
   // The CRC32 + ISIZE trailer must be present and consistent with the output
   // length; anything else falls back to the strict gzread probe.
-  std::array<unsigned char, 8> trailer{};
+  std::array<unsigned char, kGzipTrailerBytes> trailer{};
   if (!fin.read(byte_ptr(trailer.data()),
                 static_cast<std::streamsize>(trailer.size()))) {
     return false;
   }
-  const uint32_t trailer_isize = static_cast<uint32_t>(trailer.at(4)) |
-                                 (static_cast<uint32_t>(trailer.at(5)) << 8U) |
-                                 (static_cast<uint32_t>(trailer.at(6)) << 16U) |
-                                 (static_cast<uint32_t>(trailer.at(7)) << 24U);
+  const uint32_t trailer_isize =
+      static_cast<uint32_t>(trailer.at(kGzipCrcBytes)) |
+      (static_cast<uint32_t>(trailer.at(kGzipCrcBytes + 1)) << kBitsPerOctet) |
+      (static_cast<uint32_t>(trailer.at(kGzipCrcBytes + 2))
+       << (2U * kBitsPerOctet)) |
+      (static_cast<uint32_t>(trailer.at(kGzipCrcBytes + 3))
+       << (3U * kBitsPerOctet));
   return trailer_isize == static_cast<uint32_t>(member_bytes);
 }
 
@@ -357,9 +375,17 @@ struct bsc_str_array_block_header {
 constexpr size_t kBscArchiveBlockSize =
     static_cast<size_t>(25U) * 1024U * 1024U;
 constexpr int kPhredAsciiOffset = 33;
-// 37 and 39 are outside the ignored-literal list.
-constexpr int kIlluminaBin37 = 32 + 5;
-constexpr int kIlluminaBin39 = 32 + 4 + 2 + 1;
+constexpr std::array<std::pair<int, int>, 6> kIlluminaQualityBins = {
+    {
+        {9, 6},
+        {19, 15},
+        {24, 22},
+        {29, 27},
+        {34, 33},
+        {39, 37},
+    },
+};
+constexpr int kIlluminaHighestQualityBin = 40;
 constexpr std::size_t kQualityTableSize = 256;
 
 // Callers already running on a pool worker are inside an outer parallel loop;
@@ -670,17 +696,20 @@ auto build_fasta_layout_block_bytes(const FastaLineSegments &segments,
     throw std::runtime_error("FASTA layout block out of range.");
   }
   std::vector<char> bytes;
-  bytes.reserve(static_cast<size_t>(num_reads) * 8U);
+  constexpr size_t kLayoutReserveBytesPerRead = 8;
+  bytes.reserve(static_cast<size_t>(num_reads) * kLayoutReserveBytesPerRead);
   auto const append_u16 = [&](uint16_t value) -> void {
     const auto bits = static_cast<unsigned>(value);
     bytes.push_back(static_cast<char>(bits & kLowByteMask));
-    bytes.push_back(static_cast<char>((bits >> 8U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((bits >> kBitsPerOctet) & kLowByteMask));
   };
   auto const append_u32 = [&](uint32_t value) -> void {
     bytes.push_back(static_cast<char>(value & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 8U) & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 16U) & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 24U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> kBitsPerOctet) & kLowByteMask));
+    bytes.push_back(
+        static_cast<char>((value >> (2U * kBitsPerOctet)) & kLowByteMask));
+    bytes.push_back(
+        static_cast<char>((value >> (3U * kBitsPerOctet)) & kLowByteMask));
   };
   for (uint32_t index = 0; index < num_reads; ++index) {
     const auto &segs =
@@ -707,9 +736,11 @@ auto build_fasta_layout_block_bytes_v3(const FastaLineSegments &segments,
   std::vector<char> bytes;
   auto const append_u32 = [&](uint32_t value) -> void {
     bytes.push_back(static_cast<char>(value & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 8U) & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 16U) & kLowByteMask));
-    bytes.push_back(static_cast<char>((value >> 24U) & kLowByteMask));
+    bytes.push_back(static_cast<char>((value >> kBitsPerOctet) & kLowByteMask));
+    bytes.push_back(
+        static_cast<char>((value >> (2U * kBitsPerOctet)) & kLowByteMask));
+    bytes.push_back(
+        static_cast<char>((value >> (3U * kBitsPerOctet)) & kLowByteMask));
   };
   for (uint32_t index = 0; index < num_reads; ++index) {
     const auto &segs =
@@ -742,8 +773,8 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment count.");
     }
-    const auto value =
-        static_cast<uint16_t>(byte_at(cursor) | (byte_at(cursor + 1) << 8U));
+    const auto value = static_cast<uint16_t>(
+        byte_at(cursor) | (byte_at(cursor + 1) << kBitsPerOctet));
     cursor += 2;
     return value;
   };
@@ -752,9 +783,10 @@ void decode_fasta_layout_block_bytes(const std::string_view bytes,
       throw std::runtime_error(
           "Corrupt FASTA layout: truncated segment length.");
     }
-    const auto value = byte_at(cursor) | (byte_at(cursor + 1) << 8U) |
-                       (byte_at(cursor + 2) << 16U) |
-                       (byte_at(cursor + 3) << 24U);
+    const auto value = byte_at(cursor) |
+                       (byte_at(cursor + 1) << kBitsPerOctet) |
+                       (byte_at(cursor + 2) << (2U * kBitsPerOctet)) |
+                       (byte_at(cursor + 3) << (3U * kBitsPerOctet));
     cursor += 4;
     return value;
   };
@@ -933,7 +965,7 @@ auto read_fastq_block(std::istream *input_stream, std::string *id_array,
 
   uint32_t reads_processed = 0;
   for (; reads_processed < num_reads; reads_processed++) {
-    if ((reads_processed & 0xffU) == 0) {
+    if ((reads_processed & kReadInterruptCheckMask) == 0) {
       throw_if_interrupted();
     }
     std::string &id = nth(columns.ids, num_reads, reads_processed);
@@ -1393,6 +1425,7 @@ auto token_length(const std::string &column, std::size_t offset)
 }
 
 auto column_is_numeric(const std::string &column) -> bool {
+  constexpr std::size_t kMaxNumericIdDigits = 9;
   std::size_t scan = 0;
   while (scan < column.size()) {
     const std::size_t length = token_length(column, scan);
@@ -1402,7 +1435,7 @@ auto column_is_numeric(const std::string &column) -> bool {
     if (length > 1 && column.at(scan) == '0') {
       return false;
     }
-    if (length > 9) {
+    if (length > kMaxNumericIdDigits) {
       return false;
     }
     for (std::size_t index = 0; index < length; ++index) {
@@ -1417,6 +1450,7 @@ auto column_is_numeric(const std::string &column) -> bool {
 }
 
 auto pack_numeric_deltas(const std::string &column) -> std::string {
+  constexpr uint32_t kDecimalRadix = 10;
   std::vector<int32_t> deltas;
   uint32_t last_val = 0;
   std::size_t scan = 0;
@@ -1429,7 +1463,7 @@ auto pack_numeric_deltas(const std::string &column) -> std::string {
     if (length > 0) {
       uint32_t value = 0;
       for (std::size_t index = 0; index < length; ++index) {
-        value = (value * 10U) +
+        value = (value * kDecimalRadix) +
                 static_cast<uint32_t>(column.at(scan + index) - '0');
       }
       delta = static_cast<int32_t>(value - last_val);
@@ -1445,12 +1479,13 @@ auto pack_numeric_deltas(const std::string &column) -> std::string {
   for (std::size_t index = 0; index < count; ++index) {
     uint32_t udelta = 0;
     std::memcpy(&udelta, &deltas.at(index), sizeof(int32_t));
-    packed.at(index) = static_cast<char>(udelta & 0xFFU);
-    packed.at(count + index) = static_cast<char>((udelta >> 8U) & 0xFFU);
+    packed.at(index) = static_cast<char>(udelta & kLowByteMask);
+    packed.at(count + index) =
+        static_cast<char>((udelta >> kBitsPerOctet) & kLowByteMask);
     packed.at((2U * count) + index) =
-        static_cast<char>((udelta >> 16U) & 0xFFU);
+        static_cast<char>((udelta >> (2U * kBitsPerOctet)) & kLowByteMask);
     packed.at((3U * count) + index) =
-        static_cast<char>((udelta >> 24U) & 0xFFU);
+        static_cast<char>((udelta >> (3U * kBitsPerOctet)) & kLowByteMask);
   }
   return packed;
 }
@@ -1538,10 +1573,11 @@ auto append_next_delta(std::string &id, delta_column &column) -> void {
   const uint8_t byte1 = spring::at(column.raw, stride + index);
   const uint8_t byte2 = spring::at(column.raw, (2U * stride) + index);
   const uint8_t byte3 = spring::at(column.raw, (3U * stride) + index);
-  const uint32_t udelta = static_cast<uint32_t>(byte0) |
-                          (static_cast<uint32_t>(byte1) << 8U) |
-                          (static_cast<uint32_t>(byte2) << 16U) |
-                          (static_cast<uint32_t>(byte3) << 24U);
+  const uint32_t udelta =
+      static_cast<uint32_t>(byte0) |
+      (static_cast<uint32_t>(byte1) << kBitsPerOctet) |
+      (static_cast<uint32_t>(byte2) << (2U * kBitsPerOctet)) |
+      (static_cast<uint32_t>(byte3) << (3U * kBitsPerOctet));
   int32_t delta = 0;
   std::memcpy(&delta, &udelta, sizeof(int32_t));
   if (delta != INT32_MIN) {
@@ -1877,8 +1913,11 @@ auto bsc_str_array_compress_bytes(std::string *string_array,
                                                LIBBSC_HEADER_SIZE);
         std::memcpy(work_buffer.data(), read_buffer.data(),
                     static_cast<size_t>(data_size));
-        int compressed_size = bsc_compress(
-            work_buffer.data(), work_buffer.data(), data_size, 16, 128);
+        constexpr int kLzpHashSize = 16;
+        constexpr int kLzpMinLen = 128;
+        int compressed_size =
+            bsc_compress(work_buffer.data(), work_buffer.data(), data_size,
+                         kLzpHashSize, kLzpMinLen);
         if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
           std::memcpy(work_buffer.data(), read_buffer.data(),
                       static_cast<size_t>(data_size));
@@ -2309,20 +2348,12 @@ void fill_illumina_binning_table(std::span<char, kQualityTableSize> table) {
   for (int quality = 0; std::cmp_less(quality, kQualityTableSize); ++quality) {
     int mapped = quality;
     if (quality > kPhredAsciiOffset + 1) {
-      if (quality <= kPhredAsciiOffset + 9) {
-        mapped = kPhredAsciiOffset + 6;
-      } else if (quality <= kPhredAsciiOffset + 19) {
-        mapped = kPhredAsciiOffset + 15;
-      } else if (quality <= kPhredAsciiOffset + 24) {
-        mapped = kPhredAsciiOffset + 22;
-      } else if (quality <= kPhredAsciiOffset + 29) {
-        mapped = kPhredAsciiOffset + 27;
-      } else if (quality <= kPhredAsciiOffset + 34) {
-        mapped = kPhredAsciiOffset + kPhredAsciiOffset;
-      } else if (quality <= kPhredAsciiOffset + kIlluminaBin39) {
-        mapped = kPhredAsciiOffset + kIlluminaBin37;
-      } else {
-        mapped = kPhredAsciiOffset + 40;
+      mapped = kPhredAsciiOffset + kIlluminaHighestQualityBin;
+      for (const auto &[upper_bound, representative] : kIlluminaQualityBins) {
+        if (quality <= kPhredAsciiOffset + upper_bound) {
+          mapped = kPhredAsciiOffset + representative;
+          break;
+        }
       }
     }
     spring::at(table, static_cast<std::size_t>(quality)) =
@@ -2490,15 +2521,12 @@ auto read_gzip_members(const std::string &path,
       break;
     }
 
-    std::array<unsigned char, 10> header{};
+    std::array<unsigned char, kGzipHeaderBytes> header{};
     if (!fin.read(byte_ptr(header.data()),
                   static_cast<std::streamsize>(header.size()))) {
       break;
     }
-    // 0x8b is not in the ignored-literal list; 128+8+2+1 == 139.
-    constexpr auto kGzipMagic2 =
-        static_cast<unsigned char>(128U + 8U + 2U + 1U);
-    if (header.at(0) != 0x1f || header.at(1) != kGzipMagic2) {
+    if (header.at(0) != kGzipMagic1 || header.at(1) != kGzipMagic2) {
       if (member_count == 0) {
         return;
       }
@@ -2512,31 +2540,34 @@ auto read_gzip_members(const std::string &path,
     // Gzip header: ID1 ID2 CM FLG MTIME(4 LE) XFL OS — publish first member.
     if (member_count == 1) {
       flg = current_flg;
-      mtime = static_cast<uint32_t>(header.at(4)) |
-              (static_cast<uint32_t>(header.at(5)) << 8U) |
-              (static_cast<uint32_t>(header.at(6)) << 16U) |
-              (static_cast<uint32_t>(header.at(7)) << 24U);
-      xfl = header.at(8);
-      os = header.at(9);
+      mtime = static_cast<uint32_t>(header.at(kGzipMtimeOffset)) |
+              (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 1))
+               << kBitsPerOctet) |
+              (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 2))
+               << (2U * kBitsPerOctet)) |
+              (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 3))
+               << (3U * kBitsPerOctet));
+      xfl = header.at(kGzipExtraFlagsOffset);
+      os = header.at(kGzipOsOffset);
     }
 
-    if ((static_cast<unsigned>(current_flg) & 0x04U) != 0U &&
+    if ((static_cast<unsigned>(current_flg) & kGzipExtraFlag) != 0U &&
         !consume_gzip_extra(fin, member_count, is_bgzf, bgzf_block_size,
                             current_bsiz)) {
       scan_exact = false;
       break;
     }
-    if ((static_cast<unsigned>(current_flg) & 0x08U) != 0U &&
+    if ((static_cast<unsigned>(current_flg) & kGzipNameFlag) != 0U &&
         !read_gzip_name(fin, member_count, name)) {
       scan_exact = false;
       break;
     }
-    if ((static_cast<unsigned>(current_flg) & 0x10U) != 0U &&
+    if ((static_cast<unsigned>(current_flg) & kGzipCommentFlag) != 0U &&
         !skip_gzip_cstring(fin)) {
       scan_exact = false;
       break;
     }
-    if ((static_cast<unsigned>(current_flg) & 0x02U) != 0U) {
+    if ((static_cast<unsigned>(current_flg) & kGzipHeaderCrcFlag) != 0U) {
       fin.seekg(2, std::ios::cur);
       if (!fin) {
         scan_exact = false;

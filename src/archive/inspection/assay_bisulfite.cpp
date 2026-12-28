@@ -21,9 +21,14 @@ constexpr double kStrongDepletionScore = 80.0;
 constexpr double kModerateDepletionScore = 40.0;
 constexpr double kMaxDepletedFraction = 0.10;
 constexpr double kMinComplementaryFraction = 0.20;
+constexpr std::uint64_t kMinAlphabetPairBases = 20;
+constexpr std::uint64_t kAggregateBaseThreshold = 100;
+constexpr double kStrongAggregateDepletionFraction = 0.10;
+constexpr double kModerateAggregateDepletionFraction = 0.15;
 
 auto read_depleted_base(std::string_view read) -> char {
-  if (read.size() < 40) {
+  constexpr std::size_t kMinReadLengthForDepletion = 40;
+  if (read.size() < kMinReadLengthForDepletion) {
     return 'N';
   }
   // Ignore common Illumina adapter read-through when scoring composition.
@@ -57,7 +62,8 @@ auto read_depleted_base(std::string_view read) -> char {
       break;
     }
   }
-  if (cytosine + thymine < 20 || guanine + adenine < 20) {
+  if (cytosine + thymine < kMinAlphabetPairBases ||
+      guanine + adenine < kMinAlphabetPairBases) {
     return 'N';
   }
   const double c_ratio =
@@ -127,28 +133,36 @@ auto score_bisulfite_assay(const AssayDetectionStats &stats)
 
   // Require the complementary alphabet so pure poly-A (fake G-depletion) or
   // poly-T (fake C-depletion) mates cannot score as bisulfite conversion.
-  const bool r1_c_ctx = (stats.r1_A + stats.r1_G) > 100;
-  const bool r1_g_ctx = (stats.r1_C + stats.r1_T) > 100;
-  const bool r2_c_ctx = (stats.r2_A + stats.r2_G) > 100;
-  const bool r2_g_ctx = (stats.r2_C + stats.r2_T) > 100;
+  const bool r1_c_ctx = (stats.r1_A + stats.r1_G) > kAggregateBaseThreshold;
+  const bool r1_g_ctx = (stats.r1_C + stats.r1_T) > kAggregateBaseThreshold;
+  const bool r2_c_ctx = (stats.r2_A + stats.r2_G) > kAggregateBaseThreshold;
+  const bool r2_g_ctx = (stats.r2_C + stats.r2_T) > kAggregateBaseThreshold;
 
   const bool r1_c_strong =
-      r1_c_ctx && (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.10);
+      r1_c_ctx && (stats.r1_C + stats.r1_T > kAggregateBaseThreshold) &&
+      (r1_c_ratio <= kStrongAggregateDepletionFraction);
   const bool r1_g_strong =
-      r1_g_ctx && (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.10);
+      r1_g_ctx && (stats.r1_G + stats.r1_A > kAggregateBaseThreshold) &&
+      (r1_g_ratio <= kStrongAggregateDepletionFraction);
   const bool r2_c_strong =
-      r2_c_ctx && (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.10);
+      r2_c_ctx && (stats.r2_C + stats.r2_T > kAggregateBaseThreshold) &&
+      (r2_c_ratio <= kStrongAggregateDepletionFraction);
   const bool r2_g_strong =
-      r2_g_ctx && (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.10);
+      r2_g_ctx && (stats.r2_G + stats.r2_A > kAggregateBaseThreshold) &&
+      (r2_g_ratio <= kStrongAggregateDepletionFraction);
 
   const bool r1_c_moderate =
-      r1_c_ctx && (stats.r1_C + stats.r1_T > 100) && (r1_c_ratio <= 0.15);
+      r1_c_ctx && (stats.r1_C + stats.r1_T > kAggregateBaseThreshold) &&
+      (r1_c_ratio <= kModerateAggregateDepletionFraction);
   const bool r1_g_moderate =
-      r1_g_ctx && (stats.r1_G + stats.r1_A > 100) && (r1_g_ratio <= 0.15);
+      r1_g_ctx && (stats.r1_G + stats.r1_A > kAggregateBaseThreshold) &&
+      (r1_g_ratio <= kModerateAggregateDepletionFraction);
   const bool r2_c_moderate =
-      r2_c_ctx && (stats.r2_C + stats.r2_T > 100) && (r2_c_ratio <= 0.15);
+      r2_c_ctx && (stats.r2_C + stats.r2_T > kAggregateBaseThreshold) &&
+      (r2_c_ratio <= kModerateAggregateDepletionFraction);
   const bool r2_g_moderate =
-      r2_g_ctx && (stats.r2_G + stats.r2_A > 100) && (r2_g_ratio <= 0.15);
+      r2_g_ctx && (stats.r2_G + stats.r2_A > kAggregateBaseThreshold) &&
+      (r2_g_ratio <= kModerateAggregateDepletionFraction);
 
   // When C and G both qualify on one stream, keep the more depleted base
   // (lower ratio). Exact ties fall back to C for a stable choice.

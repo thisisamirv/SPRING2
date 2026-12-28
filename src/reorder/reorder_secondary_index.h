@@ -22,24 +22,32 @@
 namespace spring::detail {
 
 static_assert(THRESH_REORDER == 4);
+inline constexpr std::size_t kSecondaryWordBits =
+    std::numeric_limits<uint64_t>::digits;
+inline constexpr std::size_t kSecondaryGroupReads =
+    kSecondaryWordBits * kSecondaryWordBits;
 
 class ReorderSecondaryBucket {
 public:
   // Every bit omitted from indexed_bits must also be omitted from find's mask.
   ReorderSecondaryBucket(std::span<const uint32_t> ids,
-                         std::span<const std::bitset<64>> reads,
+                         std::span<const std::bitset<kSecondaryWordBits>> reads,
                          uint64_t indexed_bits = ~uint64_t{0})
       : ids_(ids.begin(), ids.end()),
         plane_count_(static_cast<std::size_t>(std::popcount(indexed_bits))),
-        planes_(((ids.size() + 63) / 64) * plane_count_),
-        active_((ids.size() + 63) / 64, std::numeric_limits<uint64_t>::max()),
-        nonempty_((active_.size() + 63) / 64,
+        planes_(((ids.size() + kSecondaryWordBits - 1) / kSecondaryWordBits) *
+                plane_count_),
+        active_((ids.size() + kSecondaryWordBits - 1) / kSecondaryWordBits,
+                std::numeric_limits<uint64_t>::max()),
+        nonempty_((active_.size() + kSecondaryWordBits - 1) /
+                      kSecondaryWordBits,
                   std::numeric_limits<uint64_t>::max()) {
-    if (ids_.size() % 64 != 0) {
-      active_.back() = (uint64_t{1} << (ids_.size() % 64)) - 1;
+    if (ids_.size() % kSecondaryWordBits != 0) {
+      active_.back() = (uint64_t{1} << (ids_.size() % kSecondaryWordBits)) - 1;
     }
-    if (active_.size() % 64 != 0) {
-      nonempty_.back() = (uint64_t{1} << (active_.size() % 64)) - 1;
+    if (active_.size() % kSecondaryWordBits != 0) {
+      nonempty_.back() =
+          (uint64_t{1} << (active_.size() % kSecondaryWordBits)) - 1;
     }
     uint64_t remaining_bits = indexed_bits;
     std::size_t plane = 0;
@@ -53,8 +61,8 @@ public:
       uint64_t value = reads[ids_[i]].to_ullong() & indexed_bits;
       while (value != 0) {
         const auto bit = static_cast<std::size_t>(std::countr_zero(value));
-        planes_[(i / 64) * plane_count_ + plane_for_bit_[bit]] |= uint64_t{1}
-                                                                  << (i % 64);
+        planes_[(i / kSecondaryWordBits) * plane_count_ +
+                plane_for_bit_[bit]] |= uint64_t{1} << (i % kSecondaryWordBits);
         value &= value - 1;
       }
     }
@@ -66,14 +74,15 @@ public:
       return;
     }
     const auto position = static_cast<std::size_t>(found - ids_.begin());
-    const auto block = position / 64;
-    const uint64_t removed = uint64_t{1} << (position % 64);
+    const auto block = position / kSecondaryWordBits;
+    const uint64_t removed = uint64_t{1} << (position % kSecondaryWordBits);
     const uint64_t previous =
         std::atomic_ref(active_[block])
             .fetch_and(~removed, std::memory_order_relaxed);
     if ((previous & ~removed) == 0) {
-      std::atomic_ref(nonempty_[block / 64])
-          .fetch_and(~(uint64_t{1} << (block % 64)), std::memory_order_relaxed);
+      std::atomic_ref(nonempty_[block / kSecondaryWordBits])
+          .fetch_and(~(uint64_t{1} << (block % kSecondaryWordBits)),
+                     std::memory_order_relaxed);
     }
   }
 
@@ -87,33 +96,36 @@ public:
     }
     const auto begin = static_cast<std::size_t>(first - ids_.begin());
     const auto end = static_cast<std::size_t>(last - ids_.begin());
-    const std::size_t first_block = begin / 64;
-    std::size_t block = (end - 1) / 64;
+    const std::size_t first_block = begin / kSecondaryWordBits;
+    std::size_t block = (end - 1) / kSecondaryWordBits;
     while (true) {
-      const auto group = block / 64;
+      const auto group = block / kSecondaryWordBits;
       uint64_t available_blocks =
           std::atomic_ref(nonempty_[group]).load(std::memory_order_relaxed) &
-          (std::numeric_limits<uint64_t>::max() >> (63 - block % 64));
-      if (group == first_block / 64) {
+          (std::numeric_limits<uint64_t>::max() >>
+           (kSecondaryWordBits - 1 - block % kSecondaryWordBits));
+      if (group == first_block / kSecondaryWordBits) {
         available_blocks &= std::numeric_limits<uint64_t>::max()
-                            << (first_block % 64);
+                            << (first_block % kSecondaryWordBits);
       }
       if (available_blocks == 0) {
-        if (group == first_block / 64) {
+        if (group == first_block / kSecondaryWordBits) {
           break;
         }
-        block = group * 64 - 1;
+        block = group * kSecondaryWordBits - 1;
         continue;
       }
-      block = group * 64 +
-              static_cast<std::size_t>(63 - std::countl_zero(available_blocks));
+      block = group * kSecondaryWordBits + kSecondaryWordBits - 1 -
+              static_cast<std::size_t>(std::countl_zero(available_blocks));
       uint64_t eligible =
           std::atomic_ref(active_[block]).load(std::memory_order_relaxed);
       if (block == first_block) {
-        eligible &= std::numeric_limits<uint64_t>::max() << (begin % 64);
+        eligible &= std::numeric_limits<uint64_t>::max()
+                    << (begin % kSecondaryWordBits);
       }
-      if (block == (end - 1) / 64 && end % 64 != 0) {
-        eligible &= (uint64_t{1} << (end % 64)) - 1;
+      if (block == (end - 1) / kSecondaryWordBits &&
+          end % kSecondaryWordBits != 0) {
+        eligible &= (uint64_t{1} << (end % kSecondaryWordBits)) - 1;
       }
       uint64_t low = 0;
       uint64_t middle = 0;
@@ -136,17 +148,19 @@ public:
           bits &= bits - 1;
         }
       };
-      if (plane_count_ == 64) {
-        filter([&](std::size_t bit) { return planes_[block * 64 + bit]; });
+      if (plane_count_ == kSecondaryWordBits) {
+        filter([&](std::size_t bit) {
+          return planes_[block * kSecondaryWordBits + bit];
+        });
       } else {
         filter([&](std::size_t bit) {
           return planes_[block * plane_count_ + plane_for_bit_[bit]];
         });
       }
       while (eligible != 0) {
-        const auto bit =
-            static_cast<std::size_t>(63 - std::countl_zero(eligible));
-        if (accept(ids_[block * 64 + bit])) {
+        const auto bit = kSecondaryWordBits - 1 -
+                         static_cast<std::size_t>(std::countl_zero(eligible));
+        if (accept(ids_[block * kSecondaryWordBits + bit])) {
           return true;
         }
         eligible &= ~std::bit_floor(eligible);
@@ -161,7 +175,7 @@ public:
 
 private:
   std::vector<uint32_t> ids_;
-  std::array<uint8_t, 64> plane_for_bit_{};
+  std::array<uint8_t, kSecondaryWordBits> plane_for_bit_{};
   std::size_t plane_count_ = 0;
   std::vector<uint64_t> planes_;
   mutable std::vector<uint64_t> active_;
@@ -171,8 +185,8 @@ private:
 class ReorderSecondaryIndex {
 public:
   void build(const bbhashdict &dictionary,
-             std::span<const std::bitset<64>> reads, uint64_t &budget,
-             uint64_t indexed_bits = ~uint64_t{0}) {
+             std::span<const std::bitset<kSecondaryWordBits>> reads,
+             uint64_t &budget, uint64_t indexed_bits = ~uint64_t{0}) {
     constexpr uint64_t kMinReadsPerKey = 8;
     constexpr uint32_t kMinBucketSize = 64;
     if (dictionary.numkeys == 0 ||
@@ -204,14 +218,16 @@ public:
     const auto bucket_bytes = [](uint32_t size, uint64_t plane_count) {
       return sizeof(ReorderSecondaryBucket) +
              uint64_t{size} * sizeof(uint32_t) +
-             ((uint64_t{size} + 63) / 64) * (plane_count + 1) *
-                 sizeof(uint64_t) +
-             ((uint64_t{size} + 4095) / 4096) * sizeof(uint64_t);
+             ((uint64_t{size} + kSecondaryWordBits - 1) / kSecondaryWordBits) *
+                 (plane_count + 1) * sizeof(uint64_t) +
+             ((uint64_t{size} + kSecondaryGroupReads - 1) /
+              kSecondaryGroupReads) *
+                 sizeof(uint64_t);
     };
     uint64_t dense_bytes = metadata_bytes + candidate_bytes;
     for (const auto &[size, slot] : candidates) {
       static_cast<void>(slot);
-      dense_bytes += bucket_bytes(size, 64);
+      dense_bytes += bucket_bytes(size, kSecondaryWordBits);
     }
     if (dense_bytes <= budget) {
       indexed_bits = ~uint64_t{0};

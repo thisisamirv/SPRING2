@@ -302,9 +302,12 @@ auto compress_block_buffer(const std::vector<char> &input_bytes,
 
   std::vector<unsigned char> compressed(input_bytes.size() +
                                         LIBBSC_HEADER_SIZE);
+  constexpr int kLzpHashSize = 16;
+  constexpr int kLzpMinLen = 128;
   int compressed_size =
       ::bsc_compress(libbsc_input(input_bytes), compressed.data(),
-                     static_cast<int>(input_bytes.size()), 16, 128);
+                     static_cast<int>(input_bytes.size()), kLzpHashSize,
+                     kLzpMinLen);
   if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
     compressed_size = ::bsc_store(libbsc_input(input_bytes), compressed.data(),
                                   static_cast<int>(input_bytes.size()));
@@ -477,8 +480,8 @@ void write_aligned_position(std::vector<char> &position_output,
 
   // Backward or large jumps encode as sentinel 65535 + absolute position.
   if (current_position < previous_position ||
-      current_position - previous_position >= 65535) {
-    const uint16_t encoded_delta = 65535;
+      current_position - previous_position >= ABSOLUTE_POSITION_SENTINEL) {
+    const uint16_t encoded_delta = ABSOLUTE_POSITION_SENTINEL;
     append_binary(position_output, encoded_delta);
     append_binary(position_output, current_position);
   } else {

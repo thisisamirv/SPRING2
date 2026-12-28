@@ -10,7 +10,8 @@ namespace {
 
 // Match the sample spacing used by the retained libbsc BWT wrapper.
 auto sampling_stride(int32_t length) -> int32_t {
-  auto bits = static_cast<std::uint32_t>(length / 8);
+  constexpr int32_t kBwtTargetSampleCount = 8;
+  auto bits = static_cast<std::uint32_t>(length / kBwtTargetSampleCount);
   bits |= bits >> 1U;
   bits |= bits >> 2U;
   bits |= bits >> 4U;
@@ -49,7 +50,7 @@ auto run_pattern(const benchmark::Options &options, const char *pattern)
   }
   const auto reset_output = [&] {
     for (std::size_t i = 0; i < input.size(); ++i) {
-      output.at(i) = static_cast<unsigned char>(input.at(i) ^ 0xffU);
+      output.at(i) = static_cast<unsigned char>(input.at(i) ^ UINT8_MAX);
     }
   };
   reset_output();

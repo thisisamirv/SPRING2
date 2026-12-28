@@ -655,6 +655,7 @@ TEST_CASE("Smoke accession updates handle missing and stripped IDs") {
 }
 
 TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
+  constexpr int kStartupSampleReads = 10000;
   const SmokeWorkspace workspace("sra_metadata");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
@@ -662,7 +663,7 @@ TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
     std::ofstream out(input, std::ios::binary);
     REQUIRE(out.is_open());
     out << "@SRR390728.1 1/1\nACGTACGT\n+\nIIIIIIII\n";
-    for (int i = 0; i < 10000; ++i) {
+    for (int i = 0; i < kStartupSampleReads; ++i) {
       out << "@read" << i << "\nACGTACGT\n+\nIIIIIIII\n";
     }
     out << "@SRR42.2 1/1\nACGTACGT\n+\nIIIIIIII\n"

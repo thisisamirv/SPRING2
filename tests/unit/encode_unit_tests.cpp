@@ -72,8 +72,10 @@ void append_test_value(std::string &buffer, const T value) {
 }
 
 struct encoder_shard_fixture {
+  static constexpr std::size_t kBitsetSize = 64;
+  static constexpr int kMaxReadLength = 8;
   encoder_global state;
-  spring::encoder_global_b<64> global_bits{8};
+  spring::encoder_global_b<kBitsetSize> global_bits{kMaxReadLength};
   std::vector<spring::SpringMutex> read_locks =
       std::vector<spring::SpringMutex>(spring::NUM_LOCKS_REORDER);
   std::vector<spring::SpringMutex> dictionary_locks =
@@ -84,7 +86,7 @@ struct encoder_shard_fixture {
   encoder_shard_fixture() {
     state.numreads = 1;
     state.numdict_s = 0;
-    state.max_readlen = 8;
+    state.max_readlen = kMaxReadLength;
     state.num_thr = 1;
   }
 
@@ -93,8 +95,8 @@ struct encoder_shard_fixture {
         .read = read_locks,
         .dictionary = dictionary_locks,
     };
-    spring::encode<64>(nullptr, nullptr, nullptr, nullptr, nullptr, locks,
-                       output, artifact, state, global_bits);
+    spring::encode<kBitsetSize>(nullptr, nullptr, nullptr, nullptr, nullptr,
+                                locks, output, artifact, state, global_bits);
   }
 };
 
@@ -203,10 +205,13 @@ TEST_CASE("encoder reports invalid shard flags and inaccessible disk shards") {
 
 TEST_CASE("singleton loading preserves memory and disk results and errors") {
   constexpr std::size_t kBitsetSize = 64;
+  constexpr int kMaxReadLength = 8;
+  constexpr uint32_t kSingletonOrder = 7;
+  constexpr uint32_t kNReadOrder = 9;
   encoder_global state;
   state.numreads_s = 1;
   state.numreads_N = 1;
-  state.max_readlen = 8;
+  state.max_readlen = kMaxReadLength;
   spring::encoder_global_b<kBitsetSize> global_bits(state.max_readlen);
   spring::setglobalarrays(state, global_bits);
 
@@ -214,8 +219,8 @@ TEST_CASE("singleton loading preserves memory and disk results and errors") {
   append_test_value(original.singleton_read_bytes, uint32_t{4});
   original.singleton_read_bytes += "ACGT";
   spring::append_encoded_dna_n_bits(original.n_read_bytes, "ANT");
-  append_test_value(original.singleton_order_bytes, uint32_t{7});
-  append_test_value(original.n_read_order_bytes, uint32_t{9});
+  append_test_value(original.singleton_order_bytes, kSingletonOrder);
+  append_test_value(original.n_read_order_bytes, kNReadOrder);
 
   const auto directory = make_temp_directory();
   const auto prepare = [&](reorder_encoder_artifact artifact, bool disk) {
@@ -254,7 +259,7 @@ TEST_CASE("singleton loading preserves memory and disk results and errors") {
 
     load(prepare(original, disk));
     CHECK(lengths == std::array<uint16_t, 2>{4, 3});
-    CHECK(orders == std::array<uint32_t, 2>{7, 9});
+    CHECK(orders == std::array<uint32_t, 2>{kSingletonOrder, kNReadOrder});
     CHECK(spring::bitsettostring(reads.at(0), lengths.at(0), global_bits) ==
           "ACGT");
     CHECK(spring::bitsettostring(reads.at(1), lengths.at(1), global_bits) ==
@@ -386,6 +391,7 @@ TEST_CASE("position merge preserves full and partial output buffers") {
 }
 
 TEST_CASE("encoder spill merge preserves offsets and empty streams") {
+  constexpr uint64_t kFirstPosition = 5;
   constexpr uint64_t kSecondBase = 100;
   constexpr uint64_t kSecondPosition = 7;
   encoder_merge_fixture fixture;
@@ -395,7 +401,7 @@ TEST_CASE("encoder spill merge preserves offsets and empty streams") {
   }
   std::string position0;
   std::string position1;
-  append_test_value(position0, uint64_t{5});
+  append_test_value(position0, kFirstPosition);
   append_test_value(position1, kSecondPosition);
   write_test_file(fixture.directory / "threads" / "0" / "position_entries.bin",
                   position0);
@@ -413,7 +419,7 @@ TEST_CASE("encoder spill merge preserves offsets and empty streams") {
   fixture.close();
 
   std::string expected_positions;
-  append_test_value(expected_positions, uint64_t{5});
+  append_test_value(expected_positions, kFirstPosition);
   append_test_value(expected_positions, kSecondBase + kSecondPosition);
   const auto positions = read_file_bytes(fixture.directory / "positions.bin");
   const auto noise = read_file_bytes(fixture.directory / "noise.bin");
@@ -467,13 +473,15 @@ TEST_CASE("encoder spill merge retains a shard after an output failure") {
 }
 
 TEST_CASE("encoder sequence packing records lengths and checks thread limits") {
+  constexpr uint64_t kSecondSequenceBytes = 7;
   compression_params cp;
   cp.encoding.num_thr = 2;
-  const std::array<uint64_t, 2> lengths{0, 7};
-  CHECK(spring::detail::prepare_encoder_sequence_packing(cp, lengths) == 7);
+  const std::array<uint64_t, 2> lengths{0, kSecondSequenceBytes};
+  CHECK(spring::detail::prepare_encoder_sequence_packing(cp, lengths) ==
+        kSecondSequenceBytes);
   const auto stored = std::span(cp.read_info.file_len_seq_thr);
   CHECK(stored.front() == 0);
-  CHECK(stored.subspan(1, 1).front() == 7);
+  CHECK(stored.subspan(1, 1).front() == kSecondSequenceBytes);
 
   constexpr auto kThreadLimit =
       compression_params::ReadMetadata::kFileLenThrSize;
@@ -487,22 +495,24 @@ TEST_CASE("encoder sequence packing records lengths and checks thread limits") {
 }
 
 TEST_CASE("getDataParams rejects underflowing read-count metadata") {
+  constexpr uint32_t kCleanReadCount = 10;
+  constexpr uint32_t kTotalReadCount = 12;
   compression_params cp;
-  cp.read_info.num_reads_clean[0] = 10;
+  cp.read_info.num_reads_clean[0] = kCleanReadCount;
   cp.read_info.num_reads_clean[1] = 0;
-  cp.read_info.num_reads = 12;
+  cp.read_info.num_reads = kTotalReadCount;
 
   reorder_encoder_artifact artifact;
-  artifact.singleton_count = 11; // > clean
+  artifact.singleton_count = kCleanReadCount + 1;
 
   encoder_global eg;
   CHECK_THROWS_AS(getDataParams(eg, cp, artifact), std::runtime_error);
 
   artifact.singleton_count = 3;
-  cp.read_info.num_reads = 9; // clean(10) > total(9)
+  cp.read_info.num_reads = kCleanReadCount - 1;
   CHECK_THROWS_AS(getDataParams(eg, cp, artifact), std::runtime_error);
 
-  cp.read_info.num_reads = 12;
+  cp.read_info.num_reads = kTotalReadCount;
   getDataParams(eg, cp, artifact);
   CHECK(eg.numreads_s == 3);
   CHECK(eg.numreads == 7);

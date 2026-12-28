@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -15,6 +16,9 @@ constexpr uint32_t kRandomMultiplier = 1664525U;
 constexpr uint32_t kRandomIncrement = 1013904223U;
 constexpr uint32_t kRandomSeed = 0x12345678U;
 constexpr std::size_t kLargeBoundary = 65536;
+constexpr unsigned kRandomHighByteShift =
+    std::numeric_limits<uint32_t>::digits - std::numeric_limits<uint8_t>::digits;
+constexpr int32_t kSampleRate = 8;
 
 void fill_repetitive(std::vector<uint8_t> &bytes) {
   for (std::size_t i = 0; i < bytes.size(); ++i) {
@@ -25,7 +29,7 @@ void fill_repetitive(std::vector<uint8_t> &bytes) {
 void fill_random(std::vector<uint8_t> &bytes, uint32_t seed) {
   for (auto &byte : bytes) {
     seed = (seed * kRandomMultiplier) + kRandomIncrement;
-    byte = static_cast<uint8_t>(seed >> 24U);
+    byte = static_cast<uint8_t>(seed >> kRandomHighByteShift);
   }
 }
 
@@ -70,24 +74,27 @@ auto unsampled_round_trip(const std::vector<uint8_t> &original, bool in_place)
 } // namespace
 
 TEST_CASE("libsais inverse ignores stale workspace primary row") {
-  std::vector<uint8_t> text(4, 0);
-  std::vector<uint8_t> restored(4);
-  std::vector<int32_t> workspace(5);
+  constexpr int32_t kLength = 4;
+  std::vector<uint8_t> text(kLength, 0);
+  std::vector<uint8_t> restored(kLength);
+  std::vector<int32_t> workspace(kLength + 1);
   std::ranges::fill(workspace, kStaleWorkspace);
 
-  CHECK(libsais_unbwt(text.data(), restored.data(), workspace.data(), 4, 1) ==
-        0);
+  CHECK(libsais_unbwt(text.data(), restored.data(), workspace.data(), kLength,
+                      1) == 0);
   CHECK(std::memcmp(text.data(), restored.data(), text.size()) == 0);
 }
 
 TEST_CASE("libsais unsampled inverse round trips focused boundaries") {
-  const std::array<size_t, 7> lengths = {0, 1, 2, 3, 255, 65535, 65536};
+  const std::array<size_t, 7> lengths = {
+      0, 1, 2, 3, 255, kLargeBoundary - 1, kLargeBoundary,
+  };
   for (size_t length : lengths) {
     INFO("unsampled length ", length);
     std::vector<uint8_t> input(length);
     fill_repetitive(input);
     CHECK(unsampled_round_trip(input, false));
-    if (length <= 65536) {
+    if (length <= kLargeBoundary) {
       CHECK(unsampled_round_trip(input, true));
     }
   }
@@ -110,43 +117,46 @@ TEST_CASE("libsais sampled inverse round trips and preserves indices") {
     std::vector<uint8_t> transformed(length);
     std::vector<uint8_t> restored(length);
     std::vector<int32_t> workspace(length + 1);
-    std::vector<int32_t> samples((length / 8) + 2);
+    std::vector<int32_t> samples((length / kSampleRate) + 2);
 
     const int32_t primary =
         libsais_bwt_aux(input.data(), transformed.data(), workspace.data(),
-                        static_cast<int32_t>(length), 8, samples.data());
+                        static_cast<int32_t>(length), kSampleRate,
+                        samples.data());
     CHECK(primary >= 0);
     CHECK(libsais_unbwt_aux(transformed.data(), restored.data(),
-                            workspace.data(), static_cast<int32_t>(length), 8,
-                            samples.data()) == 0);
+                            workspace.data(), static_cast<int32_t>(length),
+                            kSampleRate, samples.data()) == 0);
     CHECK(std::memcmp(input.data(), restored.data(), length) == 0);
   }
 }
 
 TEST_CASE("libsais inverse rejects malformed sample indices") {
-  std::array<uint8_t, 8> text = {0, 1, 0, 1, 0, 1, 0, 1};
-  std::array<uint8_t, 8> output = {};
-  std::array<int32_t, 9> workspace = {};
+  std::array<uint8_t, kSampleRate> text = {0, 1, 0, 1, 0, 1, 0, 1};
+  std::array<uint8_t, kSampleRate> output = {};
+  std::array<int32_t, kSampleRate + 1> workspace = {};
   std::array<int32_t, 2> bad_indices = {0, 1};
 
-  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(), 8, 8,
-                          bad_indices.data()) == -1);
-  bad_indices.front() = 9;
-  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(), 8, 8,
-                          bad_indices.data()) == -1);
+  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(),
+                          kSampleRate, kSampleRate, bad_indices.data()) == -1);
+  bad_indices.front() = kSampleRate + 1;
+  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(),
+                          kSampleRate, kSampleRate, bad_indices.data()) == -1);
   bad_indices.front() = 1;
-  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(), 8, 3,
-                          bad_indices.data()) == -1);
+  CHECK(libsais_unbwt_aux(text.data(), output.data(), workspace.data(),
+                          kSampleRate, 3, bad_indices.data()) == -1);
 }
 
 TEST_CASE("libsais sampled inverse handles the last byte-valued bucket") {
-  std::array<uint8_t, 18> input{};
-  input.fill(255);
-  std::array<uint8_t, 18> output{};
-  std::array<int32_t, 19> workspace{};
-  std::array<int32_t, 9> samples{};
-  samples.fill(18);
-  CHECK(libsais_unbwt_aux(input.data(), output.data(), workspace.data(), 18, 2,
-                          samples.data()) == 0);
+  constexpr int32_t kLength = 18;
+  constexpr int32_t kDenseSampleRate = 2;
+  std::array<uint8_t, kLength> input{};
+  input.fill(std::numeric_limits<uint8_t>::max());
+  std::array<uint8_t, kLength> output{};
+  std::array<int32_t, kLength + 1> workspace{};
+  std::array<int32_t, kLength / kDenseSampleRate> samples{};
+  samples.fill(kLength);
+  CHECK(libsais_unbwt_aux(input.data(), output.data(), workspace.data(),
+                          kLength, kDenseSampleRate, samples.data()) == 0);
   CHECK(output == input);
 }

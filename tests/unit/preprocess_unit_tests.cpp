@@ -90,7 +90,8 @@ TEST_CASE("append_encoded_dna_n_bits rejects invalid bases") {
 
 TEST_CASE("append_encoded_dna_bits rejects oversized reads") {
   std::string buf;
-  const std::string too_long(static_cast<size_t>(65536), 'A');
+  constexpr size_t kOversizedReadLength = 65536;
+  const std::string too_long(kOversizedReadLength, 'A');
   CHECK_THROWS_AS(append_encoded_dna_bits(buf, too_long), std::runtime_error);
   CHECK_THROWS_AS(append_encoded_dna_n_bits(buf, too_long), std::runtime_error);
 }
@@ -173,8 +174,9 @@ auto make_test_directory() -> std::filesystem::path {
 auto write_gzip_fastq(const std::filesystem::path &path, int read_count,
                       bool mismatch_last_id = false,
                       bool grouped_index_id = false) -> void {
+  constexpr std::size_t kEstimatedFastqBytesPerRead = 32;
   std::string fastq;
-  fastq.reserve(static_cast<size_t>(read_count) * 32);
+  fastq.reserve(static_cast<size_t>(read_count) * kEstimatedFastqBytesPerRead);
   for (int i = 0; i < read_count; ++i) {
     fastq.append(mismatch_last_id && i == read_count - 1 ? "@other_"
                                                          : "@read_");
@@ -523,11 +525,17 @@ TEST_CASE("Preprocess gzip progress stays within bounds") {
 }
 
 TEST_CASE("extract_gzip_detailed_info copies flg/mtime/xfl/os from header") {
+  constexpr std::size_t kGzipHeaderBytes = 10;
+  constexpr std::size_t kGzipFlagsOffset = 3;
+  constexpr std::size_t kGzipMtimeOffset = 4;
+  constexpr std::size_t kGzipExtraFlagsOffset = 8;
+  constexpr std::size_t kGzipOsOffset = 9;
+  constexpr unsigned kBitsPerByte = 8;
   const std::filesystem::path test_dir = make_test_directory();
   const std::filesystem::path gzip_path = test_dir / "probe.fastq.gz";
   write_gzip_fastq(gzip_path, 1);
 
-  std::array<unsigned char, 10> header{};
+  std::array<unsigned char, kGzipHeaderBytes> header{};
   {
     std::array<char, header.size()> header_bytes{};
     std::ifstream raw(gzip_path, std::ios::binary);
@@ -555,13 +563,16 @@ TEST_CASE("extract_gzip_detailed_info copies flg/mtime/xfl/os from header") {
 
   REQUIRE(is_gzipped);
   CHECK(member_count >= 1);
-  CHECK(flg == header.at(3));
-  CHECK(xfl == header.at(8));
-  CHECK(os == header.at(9));
-  const uint32_t expected_mtime = static_cast<uint32_t>(header.at(4)) |
-                                  (static_cast<uint32_t>(header.at(5)) << 8U) |
-                                  (static_cast<uint32_t>(header.at(6)) << 16U) |
-                                  (static_cast<uint32_t>(header.at(7)) << 24U);
+  CHECK(flg == header.at(kGzipFlagsOffset));
+  CHECK(xfl == header.at(kGzipExtraFlagsOffset));
+  CHECK(os == header.at(kGzipOsOffset));
+  const uint32_t expected_mtime =
+      static_cast<uint32_t>(header.at(kGzipMtimeOffset)) |
+      (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 1)) << kBitsPerByte) |
+      (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 2))
+       << (2U * kBitsPerByte)) |
+      (static_cast<uint32_t>(header.at(kGzipMtimeOffset + 3))
+       << (3U * kBitsPerByte));
   CHECK(mtime == expected_mtime);
 
   std::filesystem::remove_all(test_dir);

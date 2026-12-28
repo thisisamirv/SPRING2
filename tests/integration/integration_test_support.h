@@ -18,6 +18,7 @@ namespace integration_test_support {
 
 inline constexpr int default_read_length = 80;
 inline constexpr int kIntegrityRecords = 100;
+inline constexpr double kGenerousMemoryBudgetGiB = 1024.0;
 
 auto data_root() -> std::string;
 auto asset_path(const std::string &relative) -> std::string;

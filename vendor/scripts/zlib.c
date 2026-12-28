@@ -54,6 +54,11 @@ typedef struct {
   unsigned short val;
 } code;
 
+static const unsigned INFLATE_OP_MATCH = 16U;
+static const unsigned INFLATE_OP_END = 32U;
+static const unsigned INFLATE_OP_TERMINAL = 64U;
+static const unsigned INFLATE_OP_EXTRA_MASK = 15U;
+
 #include "../tables/zlib_fixed_tables.inc"
 
 #if !defined(__aarch64__) || !defined(__ARM_FEATURE_CRC32)
@@ -88,7 +93,11 @@ typedef struct {
 enum {
   BASE = 65521U,
   NMAX = 5552,
+  ADLER_UNROLL_BYTES = 16,
 };
+static const unsigned ADLER_SUM_BITS = 16U;
+static const unsigned ZLIB_BITS_PER_BYTE = CHAR_BIT;
+static const unsigned ZLIB_BYTE_BIT_MASK = CHAR_BIT - 1U;
 
 #define DO1(buf, i)                                                            \
   {                                                                            \
@@ -112,8 +121,8 @@ enum {
 
 #define CHOP(a)                                                                \
   do {                                                                         \
-    unsigned long tmp = a >> 16U;                                              \
-    a &= 0xffffUL;                                                             \
+    unsigned long tmp = a >> ADLER_SUM_BITS;                                   \
+    a &= UINT16_MAX;                                                           \
     a += (tmp << 4U) - tmp;                                                    \
   } while (0)
 #define MOD28(a)                                                               \
@@ -136,8 +145,8 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
   unsigned long sum2 = 0;
   unsigned block_count = 0;
 
-  sum2 = (adler >> 16U) & 0xffffU;
-  adler &= 0xffffU;
+  sum2 = (adler >> ADLER_SUM_BITS) & UINT16_MAX;
+  adler &= UINT16_MAX;
 
   if (len == 1) {
     adler += buf[0];
@@ -148,14 +157,14 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
     if (sum2 >= BASE) {
       sum2 -= BASE;
     }
-    return adler | (sum2 << 16U);
+    return adler | (sum2 << ADLER_SUM_BITS);
   }
 
   if (buf == Z_NULL) {
     return 1L;
   }
 
-  if (len < 16) {
+  if (len < ADLER_UNROLL_BYTES) {
     while (len--) {
       adler += *buf++;
       sum2 += adler;
@@ -164,25 +173,25 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
       adler -= BASE;
     }
     MOD28(sum2);
-    return adler | (sum2 << 16U);
+    return adler | (sum2 << ADLER_SUM_BITS);
   }
 
   while (len >= NMAX) {
     len -= NMAX;
-    block_count = NMAX / 16;
+    block_count = NMAX / ADLER_UNROLL_BYTES;
     do {
       DO16(buf);
-      buf += 16;
+      buf += ADLER_UNROLL_BYTES;
     } while (--block_count);
     MOD(adler);
     MOD(sum2);
   }
 
   if (len) {
-    while (len >= 16) {
-      len -= 16;
+    while (len >= ADLER_UNROLL_BYTES) {
+      len -= ADLER_UNROLL_BYTES;
       DO16(buf);
-      buf += 16;
+      buf += ADLER_UNROLL_BYTES;
     }
     while (len--) {
       adler += *buf++;
@@ -192,7 +201,7 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
     MOD(sum2);
   }
 
-  return adler | (sum2 << 16U);
+  return adler | (sum2 << ADLER_SUM_BITS);
 }
 
 static uLong adler32(uLong adler, const Bytef *buf, uInt len) {
@@ -300,9 +309,13 @@ static void zcfree(voidpf opaque, voidpf ptr);
 #define ZALLOC(strm, items, size)                                              \
   (*((strm)->zalloc))((strm)->opaque, (items), (size))
 #define ZFREE(strm, addr) (*((strm)->zfree))((strm)->opaque, (voidpf)(addr))
+#define ZLIB_SECOND_BYTE_MASK 0xff00U
+
 #define ZSWAP32(q)                                                             \
-  ((((q) >> 24U) & 0xffU) + (((q) >> 8U) & 0xff00U) +                          \
-   (((q) & 0xff00U) << 8U) + (((q) & 0xffU) << 24U))
+  ((((q) >> (3U * ZLIB_BITS_PER_BYTE)) & UINT8_MAX) +                          \
+   (((q) >> ZLIB_BITS_PER_BYTE) & ZLIB_SECOND_BYTE_MASK) +                      \
+   (((q) & ZLIB_SECOND_BYTE_MASK) << ZLIB_BITS_PER_BYTE) +                      \
+   (((q) & UINT8_MAX) << (3U * ZLIB_BITS_PER_BYTE)))
 
 /*
  * compute the CRC-32 of a data stream
@@ -321,12 +334,12 @@ uLong ZEXPORT crc32(uLong crc, const Bytef *buf, uInt len) {
   }
   uint32_t crc_value = ~(uint32_t)crc;
 
-  while (len >= 8) {
+  while (len >= sizeof(uint64_t)) {
     uint64_t word = 0;
     memcpy(&word, buf, sizeof(word));
     crc_value = __crc32d(crc_value, word);
-    len -= 8;
-    buf += 8;
+    len -= (uInt)sizeof(word);
+    buf += sizeof(word);
   }
 
   if (len & 4U) {
@@ -360,7 +373,8 @@ local unsigned long crc32_big(unsigned long /*crc*/,
 #endif
 
 #define DO1                                                                    \
-  crc = crc_table[0U][((unsigned)crc ^ (*buf++)) & 0xffU] ^ (crc >> 8U)
+  crc = crc_table[0U][((unsigned)crc ^ (*buf++)) & UINT8_MAX] ^                \
+        (crc >> ZLIB_BITS_PER_BYTE)
 #define DO8                                                                    \
   DO1;                                                                         \
   DO1;                                                                         \
@@ -370,6 +384,11 @@ local unsigned long crc32_big(unsigned long /*crc*/,
   DO1;                                                                         \
   DO1;                                                                         \
   DO1
+
+enum {
+  CRC32_UNROLL_BYTES = 8,
+  CRC32_WORD_UNROLL_BYTES = 32,
+};
 
 static unsigned long crc32_generic(unsigned long crc,
                                    const unsigned char FAR *buf, uInt len) {
@@ -389,9 +408,9 @@ static unsigned long crc32_generic(unsigned long crc,
   }
 #endif
   crc = crc ^ UINT32_MAX;
-  while (len >= 8) {
+  while (len >= CRC32_UNROLL_BYTES) {
     DO8;
-    len -= 8;
+    len -= CRC32_UNROLL_BYTES;
   }
   if (len) {
     do {
@@ -407,12 +426,15 @@ uLong crc32(uLong crc, const Bytef *buf, uInt len) {
 
 #ifdef BYFOUR
 
+static const unsigned CRC32_HIGH_BYTE_SHIFT = 24U;
+
 #define DOLIT4                                                                 \
   crc_value ^= *buf4++;                                                        \
-  crc_value = crc_table[3U][crc_value & 0xffU] ^                               \
-              crc_table[2U][(crc_value >> 8U) & 0xffU] ^                       \
-              crc_table[1U][(crc_value >> 16U) & 0xffU] ^                      \
-              crc_table[0U][crc_value >> 24U]
+  crc_value =                                                                  \
+      crc_table[3U][crc_value & UINT8_MAX] ^                                   \
+      crc_table[2U][(crc_value >> ZLIB_BITS_PER_BYTE) & UINT8_MAX] ^           \
+      crc_table[1U][(crc_value >> (2U * ZLIB_BITS_PER_BYTE)) & UINT8_MAX] ^    \
+      crc_table[0U][crc_value >> CRC32_HIGH_BYTE_SHIFT]
 #define DOLIT32                                                                \
   DOLIT4;                                                                      \
   DOLIT4;                                                                      \
@@ -431,14 +453,15 @@ static unsigned long crc32_little(unsigned long crc,
   crc_value = (z_crc_t)crc;
   crc_value = ~crc_value;
   while (len && ((z_size_t)buf & 3U)) {
-    crc_value = crc_table[0U][(crc_value ^ *buf++) & 0xffU] ^ (crc_value >> 8U);
+    crc_value = crc_table[0U][(crc_value ^ *buf++) & UINT8_MAX] ^
+                (crc_value >> ZLIB_BITS_PER_BYTE);
     len--;
   }
 
   buf4 = (const z_crc_t FAR *)(const void FAR *)buf;
-  while (len >= 32) {
+  while (len >= CRC32_WORD_UNROLL_BYTES) {
     DOLIT32;
-    len -= 32;
+    len -= CRC32_WORD_UNROLL_BYTES;
   }
   while (len >= 4) {
     DOLIT4;
@@ -448,8 +471,8 @@ static unsigned long crc32_little(unsigned long crc,
 
   if (len) {
     do {
-      crc_value =
-          crc_table[0U][(crc_value ^ *buf++) & 0xffU] ^ (crc_value >> 8U);
+      crc_value = crc_table[0U][(crc_value ^ *buf++) & UINT8_MAX] ^
+                  (crc_value >> ZLIB_BITS_PER_BYTE);
     } while (--len);
   }
   crc_value = ~crc_value;
@@ -458,10 +481,11 @@ static unsigned long crc32_little(unsigned long crc,
 
 #define DOBIG4                                                                 \
   crc_value ^= *buf4++;                                                        \
-  crc_value = crc_table[4U][crc_value & 0xffU] ^                               \
-              crc_table[5U][(crc_value >> 8U) & 0xffU] ^                       \
-              crc_table[6U][(crc_value >> 16U) & 0xffU] ^                      \
-              crc_table[7U][crc_value >> 24U]
+  crc_value =                                                                  \
+      crc_table[4U][crc_value & UINT8_MAX] ^                                   \
+      crc_table[5U][(crc_value >> ZLIB_BITS_PER_BYTE) & UINT8_MAX] ^           \
+      crc_table[6U][(crc_value >> (2U * ZLIB_BITS_PER_BYTE)) & UINT8_MAX] ^    \
+      crc_table[7U][crc_value >> CRC32_HIGH_BYTE_SHIFT]
 #define DOBIG32                                                                \
   DOBIG4;                                                                      \
   DOBIG4;                                                                      \
@@ -480,14 +504,15 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
   crc_value = ZSWAP32((z_crc_t)crc);
   crc_value = ~crc_value;
   while (len && ((z_size_t)buf & 3U)) {
-    crc_value = crc_table[4U][(crc_value >> 24U) ^ *buf++] ^ (crc_value << 8U);
+    crc_value = crc_table[4U][(crc_value >> CRC32_HIGH_BYTE_SHIFT) ^ *buf++] ^
+                (crc_value << ZLIB_BITS_PER_BYTE);
     len--;
   }
 
   buf4 = (const z_crc_t FAR *)(const void FAR *)buf;
-  while (len >= 32) {
+  while (len >= CRC32_WORD_UNROLL_BYTES) {
     DOBIG32;
-    len -= 32;
+    len -= CRC32_WORD_UNROLL_BYTES;
   }
   while (len >= 4) {
     DOBIG4;
@@ -497,8 +522,8 @@ static unsigned long crc32_big(unsigned long crc, const unsigned char FAR *buf,
 
   if (len) {
     do {
-      crc_value =
-          crc_table[4U][(crc_value >> 24U) ^ *buf++] ^ (crc_value << 8U);
+      crc_value = crc_table[4U][(crc_value >> CRC32_HIGH_BYTE_SHIFT) ^ *buf++] ^
+                  (crc_value << ZLIB_BITS_PER_BYTE);
     } while (--len);
   }
   crc_value = ~crc_value;
@@ -546,7 +571,11 @@ enum {
   MAXBITS = 15,
 };
 
-enum { MAX_LITERAL_CODES = 256 + 1 };
+enum {
+  MAX_LITERAL_CODES = 256 + 1,
+  CODE_LENGTH_ALPHABET_SIZE = 19,
+  CODE_LENGTH_MATCH_SENTINEL = CODE_LENGTH_ALPHABET_SIZE + 1,
+};
 
 typedef struct {
   unsigned short *count;
@@ -666,7 +695,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
     max = bounds.max;
   }
   if (max == 0) {
-    here.op = (unsigned char)64;
+    here.op = (unsigned char)INFLATE_OP_TERMINAL;
     here.bits = (unsigned char)1;
     here.val = (unsigned short)0;
     *(*table)++ = here;
@@ -696,7 +725,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
   switch (type) {
   case CODES:
     base = extra = work;
-    match = 20;
+    match = CODE_LENGTH_MATCH_SENTINEL;
     break;
   case LENS:
     base = lbase;
@@ -734,7 +763,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
       here.op = (unsigned char)extra[work[sym] - match];
       here.val = base[work[sym] - match];
     } else {
-      here.op = (unsigned char)(32 + 64);
+      here.op = (unsigned char)(INFLATE_OP_END | INFLATE_OP_TERMINAL);
       here.val = 0;
     }
 
@@ -798,7 +827,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
   }
 
   if (huff != 0) {
-    here.op = (unsigned char)64;
+    here.op = (unsigned char)INFLATE_OP_TERMINAL;
     here.bits = (unsigned char)(len - drop);
     here.val = (unsigned short)0;
     next[huff] = here;
@@ -822,6 +851,8 @@ enum {
   // a distance code and its extra bits (48 bits at most).
   INFLATE_BITS_MAX = 63,
   INFLATE_BITS_REFILLED = 56,
+  INFLATE_TRACE_FIRST_PRINTABLE = 0x20,
+  INFLATE_TRACE_END_PRINTABLE = 0x7f,
 };
 
 // Fixed-size copies inside checked buffers; the analyzer's memcpy advice
@@ -1014,6 +1045,7 @@ static inline void inflate_fast_copy_window(inflate_fast_copy *copy) {
 }
 
 static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
+  enum { LARGE_COPY_BYTES = 16, SMALL_COPY_BYTES = 8 };
   unsigned op = (unsigned)(copy->out - copy->beg);
   unsigned char FAR *out = copy->out;
   unsigned char FAR *from = 0;
@@ -1031,25 +1063,25 @@ static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
     return 1;
   }
   from = out - copy->dist;
-  if (copy->dist >= 16) {
+  if (copy->dist >= LARGE_COPY_BYTES) {
     // Source and destination never overlap within one 16-byte chunk; the
     // output slack guaranteed by INFLATE_FAST_MIN_OUTPUT absorbs the overshoot.
     unsigned char FAR *stop = out + len;
     do {
-      inflate_memcpy(out, from, 16);
-      out += 16;
-      from += 16;
+      inflate_memcpy(out, from, LARGE_COPY_BYTES);
+      out += LARGE_COPY_BYTES;
+      from += LARGE_COPY_BYTES;
     } while (out < stop);
     copy->out = stop;
     copy->len = 0;
     return 1;
   }
-  if (copy->dist >= 8) {
+  if (copy->dist >= SMALL_COPY_BYTES) {
     unsigned char FAR *stop = out + len;
     do {
-      inflate_memcpy(out, from, 8);
-      out += 8;
-      from += 8;
+      inflate_memcpy(out, from, SMALL_COPY_BYTES);
+      out += SMALL_COPY_BYTES;
+      from += SMALL_COPY_BYTES;
     } while (out < stop);
     copy->out = stop;
     copy->len = 0;
@@ -1140,14 +1172,15 @@ static void inflate_fast(z_streamp strm, unsigned start) {
     op = (unsigned)here->op;
     if (op == 0) {
       Tracevv((stderr,
-               here->val >= 0x20 && here->val < 0x7f
+               here->val >= INFLATE_TRACE_FIRST_PRINTABLE &&
+                       here->val < INFLATE_TRACE_END_PRINTABLE
                    ? "inflate:         literal '%c'\n"
                    : "inflate:         literal 0x%02x\n",
                here->val));
       *out++ = (unsigned char)here->val;
-    } else if (op & 16U) {
+    } else if (op & INFLATE_OP_MATCH) {
       len = (unsigned)here->val;
-      op &= 15U;
+      op &= INFLATE_OP_EXTRA_MASK;
       if (op) {
         len += (unsigned)hold & ((1U << op) - 1);
         hold >>= op;
@@ -1160,9 +1193,9 @@ static void inflate_fast(z_streamp strm, unsigned start) {
       hold >>= op;
       bits -= op;
       op = (unsigned)here->op;
-      if (op & 16U) {
+      if (op & INFLATE_OP_MATCH) {
         dist = (unsigned)here->val;
-        op &= 15U;
+        op &= INFLATE_OP_EXTRA_MASK;
         dist += (unsigned)hold & ((1U << op) - 1);
 #ifdef INFLATE_STRICT
         if (dist > dmax) {
@@ -1186,7 +1219,7 @@ static void inflate_fast(z_streamp strm, unsigned start) {
             break;
           }
         }
-      } else if ((op & 64U) == 0U) {
+      } else if ((op & INFLATE_OP_TERMINAL) == 0U) {
         here = dcode + here->val + (hold & ((1U << op) - 1));
         goto dodist;
       } else {
@@ -1194,10 +1227,10 @@ static void inflate_fast(z_streamp strm, unsigned start) {
         state->mode = BAD;
         break;
       }
-    } else if ((op & 64U) == 0U) {
+    } else if ((op & INFLATE_OP_TERMINAL) == 0U) {
       here = lcode + here->val + (hold & ((1U << op) - 1));
       goto dolen;
-    } else if (op & 32U) {
+    } else if (op & INFLATE_OP_END) {
       Tracevv((stderr, "inflate:         end of block\n"));
       state->mode = TYPE;
       break;
@@ -1235,10 +1268,48 @@ static void inflate_fast(z_streamp strm, unsigned start) {
 enum {
   GZIP_MAGIC = 0x8b1f,
   GZIP_RESERVED_FLAGS = 0xe000,
-  LENGTH_CODE_COUNT = 256 + 1,
+  END_OF_BLOCK_SYMBOL = 256,
+  LENGTH_CODE_COUNT = END_OF_BLOCK_SYMBOL + 1,
   MAX_LENGTH_CODES = LENGTH_CODE_COUNT + 29,
   DISTANCE_CODE_COUNT = 30,
   OP_CODE_MASK = 0xf0,
+  INFLATE_BLOCK_TYPE_BITS = 2,
+  INFLATE_BLOCK_HEADER_BITS = 1 + INFLATE_BLOCK_TYPE_BITS,
+  CODE_LENGTH_REPEAT_PREVIOUS = 16,
+  CODE_LENGTH_REPEAT_SHORT_ZERO = 17,
+  CODE_LENGTH_REPEAT_MIN = 3,
+  CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS = 2,
+  CODE_LENGTH_REPEAT_SHORT_EXTRA_BITS = 3,
+  CODE_LENGTH_REPEAT_LONG_ZERO_MIN = 11,
+  CODE_LENGTH_REPEAT_LONG_EXTRA_BITS = 7,
+  CODE_LENGTH_VALUE_BITS = 3,
+  DYNAMIC_CODE_COUNT_BITS = 5,
+  DYNAMIC_CODE_LENGTH_COUNT_BITS = 4,
+  DYNAMIC_TABLE_SIZES_BITS =
+      2 * DYNAMIC_CODE_COUNT_BITS + DYNAMIC_CODE_LENGTH_COUNT_BITS,
+  CODE_LENGTH_TABLE_BITS = 7,
+  FIXED_LITLEN_TABLE_BITS = 9,
+  FIXED_DISTANCE_TABLE_BITS = 5,
+  DYNAMIC_LITLEN_TABLE_BITS = 10,
+  DYNAMIC_DISTANCE_TABLE_BITS = 9,
+};
+
+enum {
+  GZIP_HEADER_CRC_FLAG = 0x0200,
+  GZIP_EXTRA_FIELD_FLAG = 0x0400,
+  GZIP_NAME_FLAG = 0x0800,
+  GZIP_COMMENT_FLAG = 0x1000,
+  INFLATE_CHECKSUM_WRAP_FLAG = 4,
+  INFLATE_MIN_WINDOW_BITS = 8,
+  INFLATE_MAX_WINDOW_BITS = 15,
+  INFLATE_WRAP_SELECTOR_SHIFT = 4,
+  GZIP_WINDOW_BITS_BIAS = 1U << INFLATE_WRAP_SELECTOR_SHIFT,
+  INFLATE_WRAP_SELECTOR_BIAS = 5,
+  INFLATE_AUTO_DETECT_WINDOW_BITS = 48,
+  INFLATE_WINDOW_BITS_MASK = 15,
+  ZLIB_HEADER_FIELD_BITS = 4,
+  ZLIB_HEADER_CHECK_DIVISOR = 31,
+  ZLIB_HEADER_DICTIONARY_FLAG = 0x200,
 };
 
 typedef struct {
@@ -1278,7 +1349,7 @@ enum {
   INFLATE_STEP_ERROR,
 };
 
-static const unsigned short inflate_order[19] = {
+static const unsigned short inflate_order[CODE_LENGTH_ALPHABET_SIZE] = {
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
 };
 
@@ -1348,21 +1419,24 @@ static int inflateReset2(z_streamp strm, int windowBits) {
   state = (struct inflate_state FAR *)strm->state;
 
   if (windowBits < 0) {
-    if (windowBits < -15) {
+    if (windowBits < -INFLATE_MAX_WINDOW_BITS) {
       return Z_STREAM_ERROR;
     }
     wrap = 0;
     windowBits = -windowBits;
   } else {
-    wrap = (int)(((unsigned)windowBits >> 4U) + 5U);
+    wrap = (int)(((unsigned)windowBits >> (unsigned)INFLATE_WRAP_SELECTOR_SHIFT) +
+                 INFLATE_WRAP_SELECTOR_BIAS);
 #ifdef GUNZIP
-    if (windowBits < 48) {
-      windowBits = (int)((unsigned)windowBits & 15U);
+    if (windowBits < INFLATE_AUTO_DETECT_WINDOW_BITS) {
+      windowBits =
+          (int)((unsigned)windowBits & (unsigned)INFLATE_WINDOW_BITS_MASK);
     }
 #endif
   }
 
-  if (windowBits && (windowBits < 8 || windowBits > 15)) {
+  if (windowBits && (windowBits < INFLATE_MIN_WINDOW_BITS ||
+                     windowBits > INFLATE_MAX_WINDOW_BITS)) {
     return Z_STREAM_ERROR;
   }
   if (state->window != Z_NULL && state->wbits != (unsigned)windowBits) {
@@ -1424,9 +1498,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
   static void fixedtables(struct inflate_state FAR * state) {
     state->lencode = lenfix;
-    state->lenbits = 9;
+    state->lenbits = FIXED_LITLEN_TABLE_BITS;
     state->distcode = distfix;
-    state->distbits = 5;
+    state->distbits = FIXED_DISTANCE_TABLE_BITS;
   }
 
   static int updatewindow(z_streamp strm, const Bytef *end, unsigned copy) {
@@ -1498,16 +1572,16 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 #define CRC2(check, word)                                                      \
   do {                                                                         \
     hbuf[0] = (unsigned char)(word);                                           \
-    hbuf[1U] = (unsigned char)((word) >> 8U);                                  \
+    hbuf[1U] = (unsigned char)((word) >> ZLIB_BITS_PER_BYTE);                  \
     (check) = crc32(check, hbuf, 2);                                           \
   } while (0)
 
 #define CRC4(check, word)                                                      \
   do {                                                                         \
     hbuf[0] = (unsigned char)(word);                                           \
-    hbuf[1U] = (unsigned char)((word) >> 8U);                                  \
-    hbuf[2U] = (unsigned char)((word) >> 16U);                                 \
-    hbuf[3U] = (unsigned char)((word) >> 24U);                                 \
+    hbuf[1U] = (unsigned char)((word) >> ZLIB_BITS_PER_BYTE);                  \
+    hbuf[2U] = (unsigned char)((word) >> (2U * ZLIB_BITS_PER_BYTE));           \
+    hbuf[3U] = (unsigned char)((word) >> (3U * ZLIB_BITS_PER_BYTE));           \
     (check) = crc32(check, hbuf, 4);                                           \
   } while (0)
 #endif
@@ -1548,8 +1622,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
 #define BYTEBITS()                                                             \
   do {                                                                         \
-    bit_buffer >>= bit_count & 7U;                                             \
-    bit_count -= bit_count & 7U;                                               \
+    bit_buffer >>= bit_count & ZLIB_BYTE_BIT_MASK;                             \
+    bit_count -= bit_count & ZLIB_BYTE_BIT_MASK;                               \
   } while (0)
 
 #define state (work->state)
@@ -1580,7 +1654,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     avail--;                                                                   \
     bit_buffer +=                                                              \
         inflate_byte_bits((inflate_byte_args){*in_next++, bit_count});         \
-    bit_count += 8;                                                            \
+    bit_count += ZLIB_BITS_PER_BYTE;                                           \
   } while (0)
 
 #define WORK_NEEDBITS(n)                                                       \
@@ -1594,11 +1668,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       state->mode = TYPEDO;
       return INFLATE_STEP_CONTINUE;
     }
-    WORK_NEEDBITS(16);
+    WORK_NEEDBITS(2U * ZLIB_BITS_PER_BYTE);
 #ifdef GUNZIP
     if (((unsigned)state->wrap & 2U) && bit_buffer == GZIP_MAGIC) {
       if (state->wbits == 0) {
-        state->wbits = 15;
+        state->wbits = INFLATE_MAX_WINDOW_BITS;
       }
       state->check = crc32(0L, Z_NULL, 0);
       CRC2(state->check, bit_buffer);
@@ -1610,22 +1684,24 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 #else
   if (
 #endif
-        ((BITS(8U) << 8U) + (bit_buffer >> 8U)) % 31U) {
+        ((BITS(ZLIB_BITS_PER_BYTE) << ZLIB_BITS_PER_BYTE) +
+         (bit_buffer >> ZLIB_BITS_PER_BYTE)) %
+            ZLIB_HEADER_CHECK_DIVISOR) {
       strm->msg = (z_const char *)"incorrect header check";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
-    if (BITS(4) != Z_DEFLATED) {
+    if (BITS(ZLIB_HEADER_FIELD_BITS) != Z_DEFLATED) {
       strm->msg = (z_const char *)"unknown compression method";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
-    DROPBITS(4);
-    len = BITS(4) + 8;
+    DROPBITS(ZLIB_HEADER_FIELD_BITS);
+    len = BITS(ZLIB_HEADER_FIELD_BITS) + INFLATE_MIN_WINDOW_BITS;
     if (state->wbits == 0) {
       state->wbits = len;
     }
-    if (len > 15 || len > state->wbits) {
+    if (len > (unsigned)INFLATE_MAX_WINDOW_BITS || len > state->wbits) {
       strm->msg = (z_const char *)"invalid window size";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
@@ -1634,16 +1710,17 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     state->flags = 0;
     Tracev((stderr, "inflate:   zlib header ok\n"));
     state->check = adler32(0L, Z_NULL, 0);
-    state->mode = bit_buffer & 0x200U ? DICTID : TYPE;
+    state->mode =
+        bit_buffer & (unsigned)ZLIB_HEADER_DICTIONARY_FLAG ? DICTID : TYPE;
     INITBITS();
     return INFLATE_STEP_CONTINUE;
   }
 
 #ifdef GUNZIP
   static int inflate_process_flags(inflate_work * work) {
-    WORK_NEEDBITS(16);
+    WORK_NEEDBITS(2U * ZLIB_BITS_PER_BYTE);
     state->flags = (int)bit_buffer;
-    if (((unsigned)state->flags & 0xffU) != Z_DEFLATED) {
+    if (((unsigned)state->flags & (unsigned)UINT8_MAX) != Z_DEFLATED) {
       strm->msg = (z_const char *)"unknown compression method";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
@@ -1653,7 +1730,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
-    if (((unsigned)state->flags & 0x0200U) && ((unsigned)state->wrap & 4U)) {
+    if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+        ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
       CRC2(state->check, bit_buffer);
     }
     INITBITS();
@@ -1662,8 +1740,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_time(inflate_work * work) {
-    WORK_NEEDBITS(32);
-    if (((unsigned)state->flags & 0x0200U) && ((unsigned)state->wrap & 4U)) {
+    WORK_NEEDBITS(4U * ZLIB_BITS_PER_BYTE);
+    if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+        ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
       CRC4(state->check, bit_buffer);
     }
     INITBITS();
@@ -1672,8 +1751,9 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_os(inflate_work * work) {
-    WORK_NEEDBITS(16);
-    if (((unsigned)state->flags & 0x0200U) && ((unsigned)state->wrap & 4U)) {
+    WORK_NEEDBITS(2U * ZLIB_BITS_PER_BYTE);
+    if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+        ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
       CRC2(state->check, bit_buffer);
     }
     INITBITS();
@@ -1682,10 +1762,11 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_extra_length(inflate_work * work) {
-    if ((unsigned)state->flags & 0x0400U) {
-      WORK_NEEDBITS(16);
+    if ((unsigned)state->flags & (unsigned)GZIP_EXTRA_FIELD_FLAG) {
+      WORK_NEEDBITS(2U * ZLIB_BITS_PER_BYTE);
       state->length = (unsigned)bit_buffer;
-      if (((unsigned)state->flags & 0x0200U) && ((unsigned)state->wrap & 4U)) {
+      if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+          ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
         CRC2(state->check, bit_buffer);
       }
       INITBITS();
@@ -1695,14 +1776,14 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_extra(inflate_work * work) {
-    if ((unsigned)state->flags & 0x0400U) {
+    if ((unsigned)state->flags & (unsigned)GZIP_EXTRA_FIELD_FLAG) {
       copy = state->length;
       if (copy > avail) {
         copy = avail;
       }
       if (copy) {
-        if (((unsigned)state->flags & 0x0200U) &&
-            ((unsigned)state->wrap & 4U)) {
+        if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+            ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
           state->check = crc32(state->check, in_next, copy);
         }
         avail -= copy;
@@ -1719,7 +1800,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_name_comment(inflate_work * work, int name) {
-    unsigned flag = name ? 0x0800U : 0x1000U;
+    unsigned flag =
+        name ? (unsigned)GZIP_NAME_FLAG : (unsigned)GZIP_COMMENT_FLAG;
 
     if (!((unsigned)state->flags & flag)) {
       if (name) {
@@ -1737,7 +1819,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     do {
       len = (unsigned)in_next[copy++];
     } while (len && copy < avail);
-    if (((unsigned)state->flags & 0x0200U) && ((unsigned)state->wrap & 4U)) {
+    if (((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) &&
+        ((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG)) {
       state->check = crc32(state->check, in_next, copy);
     }
     avail -= copy;
@@ -1755,10 +1838,10 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_header_crc(inflate_work * work) {
-    if ((unsigned)state->flags & 0x0200U) {
-      WORK_NEEDBITS(16);
-      if (((unsigned)state->wrap & 4U) &&
-          bit_buffer != (state->check & 0xffffU)) {
+    if ((unsigned)state->flags & (unsigned)GZIP_HEADER_CRC_FLAG) {
+      WORK_NEEDBITS(2U * ZLIB_BITS_PER_BYTE);
+      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) &&
+          bit_buffer != (state->check & UINT16_MAX)) {
         strm->msg = (z_const char *)"header crc mismatch";
         state->mode = BAD;
         return INFLATE_STEP_CONTINUE;
@@ -1799,7 +1882,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_dictid(inflate_work * work) {
-    WORK_NEEDBITS(32);
+    WORK_NEEDBITS(4U * ZLIB_BITS_PER_BYTE);
     state->check = ZSWAP32(bit_buffer);
     INITBITS();
     state->mode = DICT;
@@ -1822,10 +1905,10 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       state->mode = CHECK;
       return INFLATE_STEP_CONTINUE;
     }
-    WORK_NEEDBITS(3);
+    WORK_NEEDBITS(INFLATE_BLOCK_HEADER_BITS);
     state->last = BITS(1);
     DROPBITS(1);
-    switch (BITS(2)) {
+    switch (BITS(INFLATE_BLOCK_TYPE_BITS)) {
     case 0:
       Tracev((stderr, "inflate:     stored block%s\n",
               state->last ? " (last)" : ""));
@@ -1837,7 +1920,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
               state->last ? " (last)" : ""));
       state->mode = LEN_;
       if (flush == Z_TREES) {
-        DROPBITS(2);
+        DROPBITS(INFLATE_BLOCK_TYPE_BITS);
         return INFLATE_STEP_LEAVE;
       }
       break;
@@ -1853,19 +1936,20 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     default:
       break;
     }
-    DROPBITS(2);
+    DROPBITS(INFLATE_BLOCK_TYPE_BITS);
     return INFLATE_STEP_CONTINUE;
   }
 
   static int inflate_process_stored_length(inflate_work * work) {
     BYTEBITS();
-    WORK_NEEDBITS(32);
-    if ((bit_buffer & 0xffffU) != ((bit_buffer >> 16U) ^ 0xffffU)) {
+    WORK_NEEDBITS(4U * ZLIB_BITS_PER_BYTE);
+    if ((bit_buffer & UINT16_MAX) !=
+        ((bit_buffer >> (2U * ZLIB_BITS_PER_BYTE)) ^ UINT16_MAX)) {
       strm->msg = (z_const char *)"invalid stored block lengths";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
-    state->length = (unsigned)bit_buffer & 0xffffU;
+    state->length = (unsigned)bit_buffer & UINT16_MAX;
     Tracev((stderr, "inflate:       stored length %u\n", state->length));
     INITBITS();
     state->mode = COPY_;
@@ -1901,13 +1985,13 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_process_table_sizes(inflate_work * work) {
-    WORK_NEEDBITS(14);
-    state->nlen = BITS(5) + LENGTH_CODE_COUNT;
-    DROPBITS(5);
-    state->ndist = BITS(5) + 1;
-    DROPBITS(5);
-    state->ncode = BITS(4) + 4;
-    DROPBITS(4);
+    WORK_NEEDBITS(DYNAMIC_TABLE_SIZES_BITS);
+    state->nlen = BITS(DYNAMIC_CODE_COUNT_BITS) + LENGTH_CODE_COUNT;
+    DROPBITS(DYNAMIC_CODE_COUNT_BITS);
+    state->ndist = BITS(DYNAMIC_CODE_COUNT_BITS) + 1;
+    DROPBITS(DYNAMIC_CODE_COUNT_BITS);
+    state->ncode = BITS(DYNAMIC_CODE_LENGTH_COUNT_BITS) + 4;
+    DROPBITS(DYNAMIC_CODE_LENGTH_COUNT_BITS);
 #ifndef PKZIP_BUG_WORKAROUND
     if (state->nlen > MAX_LENGTH_CODES || state->ndist > DISTANCE_CODE_COUNT) {
       strm->msg = (z_const char *)"too many length or distance symbols";
@@ -1923,18 +2007,19 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
   static int inflate_process_code_length_table(inflate_work * work) {
     while (state->have < state->ncode) {
-      WORK_NEEDBITS(3);
-      state->lens[inflate_order[state->have++]] = (unsigned short)BITS(3);
-      DROPBITS(3);
+      WORK_NEEDBITS(CODE_LENGTH_VALUE_BITS);
+      state->lens[inflate_order[state->have++]] =
+          (unsigned short)BITS(CODE_LENGTH_VALUE_BITS);
+      DROPBITS(CODE_LENGTH_VALUE_BITS);
     }
-    while (state->have < 19) {
+    while (state->have < CODE_LENGTH_ALPHABET_SIZE) {
       state->lens[inflate_order[state->have++]] = 0;
     }
     state->next = state->codes;
     state->lencode = (const code FAR *)state->next;
-    state->lenbits = 7;
-    ret = inflate_table(CODES, state->lens, 19U, &state->next, &state->lenbits,
-                        state->work);
+    state->lenbits = CODE_LENGTH_TABLE_BITS;
+    ret = inflate_table(CODES, state->lens, CODE_LENGTH_ALPHABET_SIZE,
+                        &state->next, &state->lenbits, state->work);
     if (ret) {
       strm->msg = (z_const char *)"invalid code lengths set";
       state->mode = BAD;
@@ -1985,7 +2070,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
   }
 
   static int inflate_repeat_previous_code_length(inflate_work * work) {
-    WORK_NEEDBITS(here.bits + 2);
+    WORK_NEEDBITS(here.bits + CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
     DROPBITS(here.bits);
     if (state->have == 0) {
       strm->msg = (z_const char *)"invalid bit length repeat";
@@ -1993,26 +2078,27 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       return INFLATE_STEP_CONTINUE;
     }
     len = state->lens[state->have - 1];
-    copy = 3 + BITS(2);
-    DROPBITS(2);
+    copy = CODE_LENGTH_REPEAT_MIN + BITS(CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
+    DROPBITS(CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
     return inflate_store_code_length_repeat(work);
   }
 
   static int inflate_repeat_short_zero_code_lengths(inflate_work * work) {
-    WORK_NEEDBITS(here.bits + 3);
+    WORK_NEEDBITS(here.bits + CODE_LENGTH_REPEAT_SHORT_EXTRA_BITS);
     DROPBITS(here.bits);
     len = 0;
-    copy = 3 + BITS(3);
-    DROPBITS(3);
+    copy = CODE_LENGTH_REPEAT_MIN + BITS(CODE_LENGTH_REPEAT_SHORT_EXTRA_BITS);
+    DROPBITS(CODE_LENGTH_REPEAT_SHORT_EXTRA_BITS);
     return inflate_store_code_length_repeat(work);
   }
 
   static int inflate_repeat_long_zero_code_lengths(inflate_work * work) {
-    WORK_NEEDBITS(here.bits + 7);
+    WORK_NEEDBITS(here.bits + CODE_LENGTH_REPEAT_LONG_EXTRA_BITS);
     DROPBITS(here.bits);
     len = 0;
-    copy = 11 + BITS(7);
-    DROPBITS(7);
+    copy = CODE_LENGTH_REPEAT_LONG_ZERO_MIN +
+           BITS(CODE_LENGTH_REPEAT_LONG_EXTRA_BITS);
+    DROPBITS(CODE_LENGTH_REPEAT_LONG_EXTRA_BITS);
     return inflate_store_code_length_repeat(work);
   }
 
@@ -2024,22 +2110,22 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       }
       WORK_PULLBYTE();
     }
-    if (here.val < 16) {
+    if (here.val < CODE_LENGTH_REPEAT_PREVIOUS) {
       DROPBITS(here.bits);
       state->lens[state->have++] = here.val;
       return INFLATE_STEP_CONTINUE;
     }
-    if (here.val == 16) {
+    if (here.val == CODE_LENGTH_REPEAT_PREVIOUS) {
       return inflate_repeat_previous_code_length(work);
     }
-    if (here.val == 17) {
+    if (here.val == CODE_LENGTH_REPEAT_SHORT_ZERO) {
       return inflate_repeat_short_zero_code_lengths(work);
     }
     return inflate_repeat_long_zero_code_lengths(work);
   }
 
   static int inflate_build_dynamic_tables(inflate_work * work) {
-    if (state->lens[256] == 0) {
+    if (state->lens[END_OF_BLOCK_SYMBOL] == 0) {
       strm->msg = (z_const char *)"invalid code -- missing end-of-block";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
@@ -2047,7 +2133,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
     state->next = state->codes;
     state->lencode = (const code FAR *)state->next;
-    state->lenbits = 10;
+    state->lenbits = DYNAMIC_LITLEN_TABLE_BITS;
     ret = inflate_table(LENS, state->lens, state->nlen, &state->next,
                         &state->lenbits, state->work);
     if (ret) {
@@ -2056,7 +2142,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       return INFLATE_STEP_CONTINUE;
     }
     state->distcode = (const code FAR *)state->next;
-    state->distbits = 9;
+    state->distbits = DYNAMIC_DISTANCE_TABLE_BITS;
     ret = inflate_table(DISTS, state->lens + state->nlen, state->ndist,
                         &state->next, &state->distbits, state->work);
     if (ret) {
@@ -2114,24 +2200,25 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     state->length = (unsigned)here.val;
     if ((int)here.op == 0) {
       Tracevv((stderr,
-               here.val >= 0x20 && here.val < 0x7f
+               here.val >= INFLATE_TRACE_FIRST_PRINTABLE &&
+                       here.val < INFLATE_TRACE_END_PRINTABLE
                    ? "inflate:         literal '%c'\n"
                    : "inflate:         literal 0x%02x\n",
                here.val));
       state->mode = LIT;
       return INFLATE_STEP_CONTINUE;
     }
-    if (here.op & 32U) {
+    if (here.op & INFLATE_OP_END) {
       Tracevv((stderr, "inflate:         end of block\n"));
       state->mode = TYPE;
       return INFLATE_STEP_CONTINUE;
     }
-    if (here.op & 64U) {
+    if (here.op & INFLATE_OP_TERMINAL) {
       strm->msg = (z_const char *)"invalid literal/length code";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
-    state->extra = (unsigned)here.op & 15U;
+    state->extra = (unsigned)here.op & INFLATE_OP_EXTRA_MASK;
     state->mode = LENEXT;
     return INFLATE_STEP_CONTINUE;
   }
@@ -2169,13 +2256,13 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       DROPBITS(last_code.bits);
     }
     DROPBITS(here.bits);
-    if (here.op & 64U) {
+    if (here.op & INFLATE_OP_TERMINAL) {
       strm->msg = (z_const char *)"invalid distance code";
       state->mode = BAD;
       return INFLATE_STEP_CONTINUE;
     }
     state->offset = (unsigned)here.val;
-    state->extra = (unsigned)here.op & 15U;
+    state->extra = (unsigned)here.op & INFLATE_OP_EXTRA_MASK;
     state->mode = DISTEXT;
     return INFLATE_STEP_CONTINUE;
   }
@@ -2265,15 +2352,15 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
   static int inflate_process_check(inflate_work * work) {
     if (state->wrap) {
-      WORK_NEEDBITS(32);
+      WORK_NEEDBITS(4U * ZLIB_BITS_PER_BYTE);
       out -= left;
       strm->total_out += out;
       state->total += out;
-      if (((unsigned)state->wrap & 4U) && out) {
+      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) && out) {
         state->check = UPDATE(state->check, put - out, out);
       }
       out = left;
-      if (((unsigned)state->wrap & 4U) &&
+      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) &&
           (
 #ifdef GUNZIP
               state->flags ? bit_buffer :
@@ -2297,8 +2384,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 #ifdef GUNZIP
   static int inflate_process_length_check(inflate_work * work) {
     if (state->wrap && state->flags) {
-      WORK_NEEDBITS(32);
-      if (((unsigned)state->wrap & 4U) &&
+      WORK_NEEDBITS(4U * ZLIB_BITS_PER_BYTE);
+      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) &&
           bit_buffer != (state->total & UINT32_MAX)) {
         strm->msg = (z_const char *)"incorrect length check";
         state->mode = BAD;
@@ -2465,7 +2552,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     work.out -= strm->avail_out;
     strm->total_out += work.out;
     state->total += work.out;
-    if (((unsigned)state->wrap & 4U) && work.out) {
+    if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) &&
+        work.out) {
       state->check = UPDATE(state->check, strm->next_out - work.out, work.out);
     }
     if (((work.in == 0 && work.out == 0) || flush == Z_FINISH) &&
@@ -2864,12 +2952,16 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   local int gz_decomp(gz_statep /*state*/);
   local int gz_fetch(gz_statep /*state*/);
 
-  enum { GZIP_MAGIC_SECOND = 0x8b };
+  enum {
+    GZIP_MAGIC_FIRST = 0x1f,
+    GZIP_MAGIC_SECOND = 0x8b,
+    GZIP_ERROR_BUFFER_SIZE = 128,
+  };
 
   static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
                      unsigned *have) {
     z_ssize_t ret = 0;
-    char errbuf[128];
+    char errbuf[GZIP_ERROR_BUFFER_SIZE];
 
     *have = 0;
     do {
@@ -2936,7 +3028,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       state->strm.opaque = Z_NULL;
       state->strm.avail_in = 0;
       state->strm.next_in = Z_NULL;
-      if (inflateInit2(&(state->strm), 15U + 16U) != Z_OK) {
+      if (inflateInit2(&(state->strm),
+                       INFLATE_MAX_WINDOW_BITS + GZIP_WINDOW_BITS_BIAS) !=
+          Z_OK) {
         spring_memory_budget_free(state->out);
         spring_memory_budget_free(state->in);
         state->size = 0;
@@ -2954,7 +3048,7 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       }
     }
 
-    if (strm->avail_in > 1 && strm->next_in[0] == 31 &&
+    if (strm->avail_in > 1 && strm->next_in[0] == GZIP_MAGIC_FIRST &&
         strm->next_in[1] == GZIP_MAGIC_SECOND) {
       inflateReset(strm);
       state->how = GZ_GZIP;

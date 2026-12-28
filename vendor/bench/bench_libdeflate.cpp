@@ -16,6 +16,10 @@ namespace {
 
 constexpr double kBytesPerMebibyte = 1048576.0;
 constexpr int kGzipWindowBits = MAX_WBITS + 16;
+constexpr int kMaxCompressionLevel = 9;
+constexpr std::size_t kChecksumChunkBase = 127;
+constexpr std::size_t kChecksumChunkMultiplier = 17;
+constexpr std::size_t kChecksumChunkRange = 997;
 
 auto inflate_with_zlib(const std::vector<unsigned char> &compressed,
                        std::vector<unsigned char> &output, int window_bits)
@@ -50,7 +54,9 @@ auto validate_crc32(const std::vector<unsigned char> &input) -> void {
     std::size_t offset = 0;
     while (offset < input.size()) {
       const std::size_t chunk = std::min<std::size_t>(
-          127U + ((offset * 17U) % 997U), input.size() - offset);
+          kChecksumChunkBase +
+              ((offset * kChecksumChunkMultiplier) % kChecksumChunkRange),
+          input.size() - offset);
       libdeflate_crc = libdeflate_crc32(
           libdeflate_crc,
           std::span<const unsigned char>(input).subspan(offset, chunk).data(),
@@ -103,7 +109,7 @@ auto main(int argc, char **argv) -> int {
                                UINT32_C(0), input.data(), input.size()));
                          });
 
-          for (int level = 1; level <= 9; ++level) {
+          for (int level = 1; level <= kMaxCompressionLevel; ++level) {
             libdeflate_compressor *compressor =
                 libdeflate_alloc_compressor(level);
             benchmark::require(compressor != nullptr,

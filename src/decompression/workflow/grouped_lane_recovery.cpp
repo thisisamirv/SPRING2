@@ -35,6 +35,7 @@ constexpr std::uintmax_t kPartitionLimit = std::uintmax_t{32} * 1024U * 1024U;
 constexpr std::size_t kFanout = 16;
 constexpr unsigned kMaxDepth = 16;
 constexpr std::size_t kOutputBufferSize = std::size_t{1024} * 1024U;
+constexpr std::size_t kRecoveryIoBufferSize = 1U << 16U;
 
 template <typename T>
 void write_binary(BufferedDiskWriter &out, const T &value) {
@@ -307,7 +308,8 @@ auto split_file(const fs::path &source, unsigned depth, scratch_space &scratch)
   while (read_entry(input, entry)) {
     const uint64_t hash =
         static_cast<uint64_t>(std::hash<std::string>{}(entry.key));
-    const auto bucket = static_cast<std::size_t>((hash >> (depth * 4U)) & 15U);
+    const auto bucket =
+        static_cast<std::size_t>((hash >> (depth * 4U)) & (kFanout - 1U));
     write_entry(*buffered_outputs.at(bucket), entry);
   }
   for (std::size_t i = 0; i < kFanout; ++i) {
@@ -691,7 +693,7 @@ auto reorder_lane(const grouped_recovery_lane &lane, const staged_lane &staged,
     throw std::runtime_error("Grouped recovery index is too large.");
   }
   uint64_t bytes_remaining = count * sizeof(location);
-  std::array<char, 1U << 16U> zeroes{};
+  std::array<char, kRecoveryIoBufferSize> zeroes{};
   BufferedDiskWriter buffered_positions(positions, staged.positions_path);
   while (bytes_remaining > 0) {
     const std::size_t chunk_size =
@@ -789,7 +791,7 @@ auto recover_grouped_lane_order(
     if (!output_stream) {
       throw std::runtime_error("Failed to create grouped recovery output.");
     }
-    std::array<char, 1U << 16U> buffer{};
+    std::array<char, kRecoveryIoBufferSize> buffer{};
     while (input) {
       input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
       const std::streamsize count = input.gcount();

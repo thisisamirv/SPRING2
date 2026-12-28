@@ -41,6 +41,9 @@ namespace spring {
 
 namespace {
 
+constexpr std::size_t kProgressLogInterval = 128;
+constexpr uint64_t kNanosecondsPerMillisecond = 1'000'000ULL;
+
 auto first_block_member_needed(std::string_view name) -> bool {
   if (name == "cp.bin" || name.starts_with("read_seq.bin") ||
       name == "id_1.bsc" || name == "id_2.bsc" || name == "format_1.bsc" ||
@@ -84,7 +87,8 @@ auto load_first_block_members(tar::Reader &reader, const std::string &label)
   std::unordered_map<std::string, std::string> members;
   std::unordered_map<std::string, sha256_digest> digests;
   std::optional<std::string> manifest;
-  std::array<char, 65536> buffer{};
+  constexpr std::size_t kReadBufferBytes = 65536;
+  std::array<char, kReadBufferBytes> buffer{};
   tar::Entry entry;
   std::size_t retained_bytes = 0;
   while (reader.next(entry)) {
@@ -271,7 +275,7 @@ public:
       cv_.get().notify_all();
     }
 
-    if ((steps_pushed_ > 0) && (steps_pushed_ % 128 == 0)) {
+    if ((steps_pushed_ > 0) && (steps_pushed_ % kProgressLogInterval == 0)) {
       SPRING_LOG_DEBUG("block_id=spring-reader:sink, SpringReader sink "
                        "progress: pushed_steps=" +
                        std::to_string(steps_pushed_) +
@@ -282,7 +286,7 @@ public:
   }
 
   void log_summary() const {
-    const uint64_t wait_ms = wait_ns_total_ / 1000000ULL;
+    const uint64_t wait_ms = wait_ns_total_ / kNanosecondsPerMillisecond;
     SPRING_LOG_DEBUG("block_id=spring-reader:sink, SpringReader sink summary: "
                      "pushed_steps=" +
                      std::to_string(steps_pushed_) +
@@ -495,7 +499,8 @@ public:
             std::to_string(current_step_cache_.second.size()) + ").");
       }
 
-      if ((queue_batches_popped_ > 0) && (queue_batches_popped_ % 128 == 0)) {
+      if ((queue_batches_popped_ > 0) &&
+          (queue_batches_popped_ % kProgressLogInterval == 0)) {
         SPRING_LOG_DEBUG(
             "block_id=spring-reader:consumer, SpringReader consumer progress: "
             "popped_batches=" +
@@ -503,7 +508,8 @@ public:
             ", popped_records=" + std::to_string(queue_records_popped_) +
             ", wait_events=" + std::to_string(consumer_wait_events_) +
             ", wait_ms=" +
-            std::to_string(consumer_wait_ns_total_ / 1000000ULL));
+            std::to_string(consumer_wait_ns_total_ /
+                           kNanosecondsPerMillisecond));
       }
 
       cache_pos_ = 0;

@@ -72,6 +72,13 @@ auto store_block(const std::array<unsigned char, 4> &data)
 }
 
 constexpr std::size_t kMalformedDataSize = 100;
+constexpr std::size_t kBscModeOffset = 2 * sizeof(uint32_t);
+constexpr std::size_t kBscCompressedChecksumOffset =
+    LIBBSC_HEADER_SIZE - (2 * sizeof(uint32_t));
+constexpr std::size_t kBscHeaderChecksumOffset =
+    LIBBSC_HEADER_SIZE - sizeof(uint32_t);
+constexpr std::size_t kSecondTableWordOffset = 1 + sizeof(uint32_t);
+constexpr unsigned kAdlerSumBits = 16U;
 
 auto checksum(std::span<const unsigned char> data) -> uint32_t {
   constexpr uint32_t kAdlerBase = 65521;
@@ -81,7 +88,7 @@ auto checksum(std::span<const unsigned char> data) -> uint32_t {
     sum1 = (sum1 + byte) % kAdlerBase;
     sum2 = (sum2 + sum1) % kAdlerBase;
   }
-  return (sum2 << 16U) | sum1;
+  return (sum2 << kAdlerSumBits) | sum1;
 }
 
 void set_header_word(std::vector<unsigned char> &block, std::size_t offset,
@@ -95,9 +102,10 @@ auto malformed_block(const std::vector<unsigned char> &payload, uint32_t mode)
   std::ranges::copy(payload, block.begin() + LIBBSC_HEADER_SIZE);
   set_header_word(block, 0, static_cast<uint32_t>(block.size()));
   set_header_word(block, 4, kMalformedDataSize);
-  set_header_word(block, 8, mode);
-  set_header_word(block, 20, checksum(payload));
-  set_header_word(block, 24, checksum(std::span(block).first(24)));
+  set_header_word(block, kBscModeOffset, mode);
+  set_header_word(block, kBscCompressedChecksumOffset, checksum(payload));
+  set_header_word(block, kBscHeaderChecksumOffset,
+                  checksum(std::span(block).first(kBscHeaderChecksumOffset)));
   return block;
 }
 
@@ -178,7 +186,8 @@ TEST_CASE("libbsc initialization is safe during concurrent decoding") {
       input.data(), compressed.data(), static_cast<int>(input.size()), 0, 0);
   REQUIRE(compressed_size > LIBBSC_HEADER_SIZE);
   uint32_t mode = 0;
-  std::memcpy(&mode, std::span(compressed).subspan(8).data(), sizeof(mode));
+  std::memcpy(&mode, std::span(compressed).subspan(kBscModeOffset).data(),
+              sizeof(mode));
   REQUIRE(mode != 0);
 
   std::barrier start(static_cast<std::ptrdiff_t>(kThreadCount));
@@ -206,19 +215,25 @@ TEST_CASE("libbsc initialization is safe during concurrent decoding") {
 }
 
 TEST_CASE("libbsc rejects malformed stored and compressed blocks") {
+  constexpr uint32_t kBwtStaticCoderMode = 33;
+  constexpr unsigned char kMaxByteValue =
+      std::numeric_limits<unsigned char>::max();
+  constexpr std::size_t kOversizedTableBytes = 19;
   REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
   std::vector<std::vector<unsigned char>> blocks;
   blocks.push_back(malformed_block({}, 0));
-  blocks.push_back(malformed_block({255, 0}, 33));
-  blocks.push_back(malformed_block({1, 0}, 33));
-  blocks.push_back(malformed_block({1, 0, 0, 0, 0, 0, 0, 0}, 33));
-  blocks.push_back(malformed_block({1, 255}, 33));
-  blocks.push_back(malformed_block({2, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 33));
-  std::vector<unsigned char> oversized_table(19, 0);
+  blocks.push_back(malformed_block({kMaxByteValue, 0}, kBwtStaticCoderMode));
+  blocks.push_back(malformed_block({1, 0}, kBwtStaticCoderMode));
+  blocks.push_back(
+      malformed_block({1, 0, 0, 0, 0, 0, 0, 0}, kBwtStaticCoderMode));
+  blocks.push_back(malformed_block({1, kMaxByteValue}, kBwtStaticCoderMode));
+  blocks.push_back(
+      malformed_block({2, 0, 0, 0, 0, 0, 0, 0, 0, 0}, kBwtStaticCoderMode));
+  std::vector<unsigned char> oversized_table(kOversizedTableBytes, 0);
   oversized_table.at(0) = 2;
   set_header_word(oversized_table, 1, kMalformedDataSize + 1);
-  set_header_word(oversized_table, 5, 1);
-  blocks.push_back(malformed_block(oversized_table, 33));
+  set_header_word(oversized_table, kSecondTableWordOffset, 1);
+  blocks.push_back(malformed_block(oversized_table, kBwtStaticCoderMode));
 
   for (const auto &block : blocks) {
     std::array<unsigned char, kMalformedDataSize> output{};
@@ -239,17 +254,26 @@ TEST_CASE("libbsc bounds legacy LZP output and block tables") {
   constexpr unsigned char kMatchFlag = 0xf2;
   constexpr unsigned char kLengthChunk = 254;
   constexpr unsigned char kGuard = 0x5a;
+  constexpr std::size_t kMatchFlagOffset = 12;
+  constexpr std::size_t kLengthChunkCount = 5;
+  constexpr unsigned kLzpMinLength = 4;
+  constexpr unsigned kLzpHashSize = 10;
+  constexpr unsigned kLzpMinLengthShift = 8;
+  constexpr unsigned kLzpHashSizeShift = 16;
+  constexpr std::size_t kGuardBytes = 32;
   for (const int kind : {0, 1}) {
     std::vector<unsigned char> payload(kSize, 'A');
     if (kind == 0) {
       payload.at(0) = 1;
-      payload.at(12) = kMatchFlag;
-      std::fill_n(payload.begin() + 13, 5, kLengthChunk);
-      payload.at(18) = 0;
+      payload.at(kMatchFlagOffset) = kMatchFlag;
+      std::fill_n(std::next(payload.begin(),
+                            static_cast<std::ptrdiff_t>(kMatchFlagOffset + 1)),
+                  kLengthChunkCount, kLengthChunk);
+      payload.at(kMatchFlagOffset + 1 + kLengthChunkCount) = 0;
     } else {
       payload.at(0) = 2;
       set_header_word(payload, 1, kMalformedDataSize);
-      set_header_word(payload, 5,
+      set_header_word(payload, kSecondTableWordOffset,
                       static_cast<uint32_t>(std::numeric_limits<int>::max()));
     }
     std::vector<unsigned char> compressed(kSize + LIBBSC_HEADER_SIZE);
@@ -258,12 +282,17 @@ TEST_CASE("libbsc bounds legacy LZP output and block tables") {
     REQUIRE(size > LIBBSC_HEADER_SIZE);
     compressed.resize(static_cast<std::size_t>(size));
     uint32_t mode = 0;
-    std::memcpy(&mode, std::span(compressed).subspan(8).data(), sizeof(mode));
+    std::memcpy(&mode, std::span(compressed).subspan(kBscModeOffset).data(),
+                sizeof(mode));
     REQUIRE(mode != 0);
-    set_header_word(compressed, 8, mode | (10U << 16U) | (4U << 8U));
-    set_header_word(compressed, 24, checksum(std::span(compressed).first(24)));
+    set_header_word(compressed, kBscModeOffset,
+                    mode | (kLzpHashSize << kLzpHashSizeShift) |
+                        (kLzpMinLength << kLzpMinLengthShift));
+    set_header_word(
+        compressed, kBscHeaderChecksumOffset,
+        checksum(std::span(compressed).first(kBscHeaderChecksumOffset)));
 
-    std::vector<unsigned char> output(kSize + 32, kGuard);
+    std::vector<unsigned char> output(kSize + kGuardBytes, kGuard);
     CHECK(bsc_decompress(compressed.data(), size, output.data(),
                          static_cast<int>(kSize)) < LIBBSC_NO_ERROR);
     CHECK(std::ranges::all_of(
@@ -297,13 +326,16 @@ TEST_CASE("libbsc legacy LZP round trip") {
   REQUIRE(bsc_init() == LIBBSC_NO_ERROR);
   constexpr std::size_t kInputSize = 100000;
   constexpr std::size_t kPeriod = 199;
+  constexpr int kLzpHashSize = 16;
+  constexpr int kLzpMinLength = 128;
   std::vector<unsigned char> input(kInputSize, 'A');
   for (std::size_t i = 0; i < input.size(); i += kPeriod) {
     input.at(i) = 'C';
   }
   std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
   const int size = bsc_compress(input.data(), compressed.data(),
-                                static_cast<int>(input.size()), 16, 128);
+                                static_cast<int>(input.size()), kLzpHashSize,
+                                kLzpMinLength);
   REQUIRE(size > LIBBSC_HEADER_SIZE);
   std::vector<unsigned char> output(input.size());
   CHECK(bsc_decompress(compressed.data(), size, output.data(),
@@ -340,8 +372,10 @@ TEST_CASE("libbsc offset reader rejects incomplete output coverage") {
   const std::filesystem::path directory = make_test_directory();
   const auto archive = directory / "gap.bsc";
   const auto output = directory / "gap.out";
-  write_offset_archive(archive, 2,
-                       {{0, store_block(first)}, {5, store_block(second)}});
+  constexpr std::int64_t kSecondBlockOffset = 5;
+  write_offset_archive(
+      archive, 2,
+      {{0, store_block(first)}, {kSecondBlockOffset, store_block(second)}});
 
   CHECK_THROWS_AS(spring::bsc::BSC_decompress(archive.string().c_str(),
                                               output.string().c_str()),

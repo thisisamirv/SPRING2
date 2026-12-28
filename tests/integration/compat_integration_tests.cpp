@@ -142,12 +142,14 @@ auto load_reference_bytes(const std::string &relative_path, const bool gzipped)
       .first->second;
 }
 
+constexpr unsigned char kGzipId1 = 0x1F;
 constexpr unsigned char kGzipId2 = 0x8B;
 
 auto load_restored_bytes(const fs::path &path) -> std::string {
   if (fs::exists(path)) {
     const std::string bytes = read_file_binary(path.generic_string());
-    if (bytes.size() >= 2 && static_cast<unsigned char>(bytes.at(0)) == 0x1F &&
+    if (bytes.size() >= 2 &&
+        static_cast<unsigned char>(bytes.at(0)) == kGzipId1 &&
         static_cast<unsigned char>(bytes.at(1)) == kGzipId2) {
       // decompress(..., unzip=false) may still emit gzip when the archive
       // recorded gzipped inputs; compare the inflated payload.
@@ -163,6 +165,19 @@ auto load_restored_bytes(const fs::path &path) -> std::string {
 }
 
 auto load_compat_manifest() -> std::vector<CompatFixture> {
+  constexpr std::size_t kId = 0;
+  constexpr std::size_t kKind = 1;
+  constexpr std::size_t kArchive = 2;
+  constexpr std::size_t kExpectedVersion = 3;
+  constexpr std::size_t kRefR1 = 4;
+  constexpr std::size_t kRefR2 = 5;
+  constexpr std::size_t kRefR3 = 6;
+  constexpr std::size_t kRefI1 = 7;
+  constexpr std::size_t kRefI2 = 8;
+  constexpr std::size_t kRefsGzipped = 9;
+  constexpr std::size_t kChecks = 10;
+  constexpr std::size_t kExpectedAssay = 11;
+  constexpr std::size_t kColumnCount = kExpectedAssay + 1;
   const fs::path manifest_path =
       fs::path(data_root()) / "compat" / "manifest.tsv";
   INFO("compat manifest=" << manifest_path.generic_string());
@@ -188,25 +203,25 @@ auto load_compat_manifest() -> std::vector<CompatFixture> {
       }
     }
     const auto cols = split(line, '\t');
-    REQUIRE_MESSAGE(cols.size() >= 12, "Bad manifest row: " << line);
+    REQUIRE_MESSAGE(cols.size() >= kColumnCount, "Bad manifest row: " << line);
     CompatFixture fixture;
-    fixture.id = trim(cols.at(0));
-    fixture.kind = trim(cols.at(1));
-    fixture.archive = trim(cols.at(2));
-    fixture.expected_version = trim(cols.at(3));
-    fixture.ref_r1 = trim(cols.at(4));
-    fixture.ref_r2 = trim(cols.at(5));
-    fixture.ref_r3 = trim(cols.at(6));
-    fixture.ref_i1 = trim(cols.at(7));
-    fixture.ref_i2 = trim(cols.at(8));
-    fixture.refs_gzipped = trim(cols.at(9)) == "1";
-    for (std::string check : split(cols.at(10), ',')) {
+    fixture.id = trim(cols.at(kId));
+    fixture.kind = trim(cols.at(kKind));
+    fixture.archive = trim(cols.at(kArchive));
+    fixture.expected_version = trim(cols.at(kExpectedVersion));
+    fixture.ref_r1 = trim(cols.at(kRefR1));
+    fixture.ref_r2 = trim(cols.at(kRefR2));
+    fixture.ref_r3 = trim(cols.at(kRefR3));
+    fixture.ref_i1 = trim(cols.at(kRefI1));
+    fixture.ref_i2 = trim(cols.at(kRefI2));
+    fixture.refs_gzipped = trim(cols.at(kRefsGzipped)) == "1";
+    for (std::string check : split(cols.at(kChecks), ',')) {
       check = trim(check);
       if (!check.empty()) {
         fixture.checks.push_back(check);
       }
     }
-    fixture.expected_assay = trim(cols.at(11));
+    fixture.expected_assay = trim(cols.at(kExpectedAssay));
     fixtures.push_back(std::move(fixture));
   }
   REQUIRE_FALSE(fixtures.empty());

@@ -35,7 +35,8 @@ auto gzip_output_compression_level(
     const compression_params::GzipMetadata::Stream &stream,
     const int default_level) -> int {
   if (stream.xfl == 2) {
-    return 8;
+    constexpr int kMaxProfileCompressionLevel = 8;
+    return kMaxProfileCompressionLevel;
   }
   if (stream.xfl == 4) {
     return 1;

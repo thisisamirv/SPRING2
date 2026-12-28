@@ -33,6 +33,8 @@ constexpr uint64_t kEncodingIntermediateMultiplier = 3;
 constexpr uint64_t kQualityIdIntermediateMultiplier = 2;
 constexpr uint64_t kStreamCompressionIntermediateMultiplier = 2;
 constexpr uint64_t kArchiveStagingIntermediateMultiplier = 1;
+constexpr uint64_t kGroupedSharedOrderMemoryBytesPerSpot = 12;
+constexpr uint64_t kGroupedSharedOrderDiskBytesPerSpot = 20;
 
 auto saturating_add(const uint64_t left, const uint64_t right) -> uint64_t {
   if (left > std::numeric_limits<uint64_t>::max() - right) {
@@ -188,12 +190,14 @@ auto estimate_auto_compression_storage_plan_from_resources(
           plan.estimated_grouped_memory_bytes,
           saturating_add(
               saturating_multiply(resources.grouped_secondary_bytes, 3),
-              saturating_multiply(max_spots, 12)));
+              saturating_multiply(max_spots,
+                                  kGroupedSharedOrderMemoryBytesPerSpot)));
       plan.estimated_grouped_disk_bytes = saturating_add(
           plan.estimated_grouped_disk_bytes,
           saturating_add(
               saturating_multiply(resources.grouped_secondary_bytes, 2),
-              saturating_multiply(max_spots, 20)));
+              saturating_multiply(max_spots,
+                                  kGroupedSharedOrderDiskBytesPerSpot)));
     }
   }
 

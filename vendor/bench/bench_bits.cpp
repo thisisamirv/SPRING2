@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -14,8 +15,11 @@ namespace {
 constexpr double kPerMillion = 1'000'000.0;
 constexpr std::size_t kMaxRandomQueries = 1U << 20U;
 constexpr std::array<std::uint64_t, 8> kWidths = {4, 8, 11, 12, 13, 16, 24, 32};
-constexpr std::array<std::uint64_t, 4> kBoundaryPositions = {0, 1, 62, 63};
-constexpr std::uint64_t kBitCountBeyondWord = 65;
+constexpr std::array<std::uint64_t, 4> kBoundaryPositions = {
+    0, 1, essentials::word_bits - 2, essentials::word_bits - 1};
+constexpr std::uint64_t kBitCountBeyondWord = essentials::word_bits + 1;
+constexpr std::uint64_t kBitsPerByte =
+    std::numeric_limits<std::uint8_t>::digits;
 
 struct ValueOptions {
   std::size_t count;
@@ -53,7 +57,7 @@ auto make_random_indices(IndexOptions options) -> std::vector<std::size_t> {
 auto validate_bit_boundaries(std::uint64_t bit_count) -> void {
   std::vector<std::uint64_t> positions(kBoundaryPositions.begin(),
                                        kBoundaryPositions.end());
-  positions.push_back(64);
+  positions.push_back(essentials::word_bits);
   positions.push_back(kBitCountBeyondWord);
   positions.push_back(bit_count - 2);
   positions.push_back(bit_count - 1);
@@ -77,7 +81,8 @@ auto validate_bit_boundaries(std::uint64_t bit_count) -> void {
 
 auto run_bits(const benchmark::Options &options) -> void {
   // --size is bytes: the bit-vector dataset has size * 8 addressable bits.
-  const auto bit_count = static_cast<std::uint64_t>(options.size) * 8;
+  const auto bit_count =
+      static_cast<std::uint64_t>(options.size) * kBitsPerByte;
   validate_bit_boundaries(bit_count);
 
   benchmark::run("bits", "builder.zero_initialize", "Mbits/s",

@@ -31,6 +31,7 @@ constexpr std::size_t kMinInternalAtacLaneSamples = 25000;
 constexpr std::size_t kMinDistinctInternalAtacReads = 2;
 constexpr double kAtacPromoterStrongRatio = 5.0;
 constexpr double kAtacPromoterStrongScore = 50.0;
+constexpr double kAtacPromoterModerateRatio = 2.0;
 constexpr double kAtacPromoterModerateScore = 25.0;
 
 constexpr std::array<std::string_view, 2> kAtacAdapters = {
@@ -92,7 +93,7 @@ auto score_atac_assay(const AssayDetectionStats &stats, bool reference_loaded)
     if (atac_ref_score > kAtacPromoterStrongRatio) {
       result.score += kAtacPromoterStrongScore;
       result.evidence.emplace_back("promoter alignment");
-    } else if (atac_ref_score > 2.0) {
+    } else if (atac_ref_score > kAtacPromoterModerateRatio) {
       result.score += kAtacPromoterModerateScore;
     }
   }

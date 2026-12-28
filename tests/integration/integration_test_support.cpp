@@ -340,6 +340,7 @@ void create_atac_like_fastq(const std::string &path, int num_records) {
   static constexpr std::string_view kAdapter = "CTGTCTCTTATACACATCT";
   constexpr int read_len = 80;
   constexpr int overlap = static_cast<int>(kAdapter.size());
+  constexpr int kAmbiguousBasePeriod = 7;
 
   for (int record = 0; record < num_records; ++record) {
     const int insert_len = read_len - overlap;
@@ -351,8 +352,9 @@ void create_atac_like_fastq(const std::string &path, int num_records) {
       state = next_lcg(state);
       read.push_back(lcg_base(state));
     }
-    if (record % 7 == 0) {
-      read.at(static_cast<std::size_t>((record / 7) % insert_len)) = 'N';
+    if (record % kAmbiguousBasePeriod == 0) {
+      read.at(static_cast<std::size_t>(
+          (record / kAmbiguousBasePeriod) % insert_len)) = 'N';
     }
     read.append(kAdapter);
 
@@ -368,6 +370,7 @@ void create_sparse_atac_like_fastq(const std::string &path, int num_records) {
   static constexpr std::string_view kAdapter = "CTGTCTCTTATACACATCT";
   constexpr int read_len = 80;
   constexpr int overlap = 14;
+  constexpr int kAdapterPeriod = 64;
 
   for (int record = 0; record < num_records; ++record) {
     std::string read;
@@ -378,7 +381,7 @@ void create_sparse_atac_like_fastq(const std::string &path, int num_records) {
       state = next_lcg(state);
       read.push_back(lcg_base(state));
     }
-    if (record % 64 == 0) {
+    if (record % kAdapterPeriod == 0) {
       read.replace(static_cast<std::size_t>(read_len - overlap), overlap,
                    std::string(kAdapter.substr(0, overlap)));
     }
@@ -400,6 +403,7 @@ void create_grouped_sc_rna_like_fastqs(const GroupedRnaFastqs &options) {
   constexpr int barcode_len = 10;
   constexpr int poly_t_tail = 30;
   constexpr int poly_a_tail = 28;
+  constexpr int kSecondMateBaseStride = 5;
 
   for (int record = 0; record < num_records; ++record) {
     std::string cb1(barcode_len, 'A');
@@ -415,7 +419,7 @@ void create_grouped_sc_rna_like_fastqs(const GroupedRnaFastqs &options) {
     seq2.reserve(read_len);
     for (int base = 0; base < read_len; ++base) {
       seq1.push_back(cycle_base(record, base * 3));
-      seq2.push_back(cycle_base(record, (base * 5) + 1));
+      seq2.push_back(cycle_base(record, (base * kSecondMateBaseStride) + 1));
     }
     seq1.replace(static_cast<std::size_t>(read_len - poly_t_tail), poly_t_tail,
                  std::string(poly_t_tail, 'T'));

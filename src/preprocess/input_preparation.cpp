@@ -46,6 +46,10 @@ namespace spring {
 
 namespace {
 constexpr uint32_t kInterruptionCheckMask = 0xfffU;
+constexpr uint32_t kReadInterruptionCheckMask = 0xffU;
+constexpr std::size_t kCopyBufferBytes = 1U << 16U;
+constexpr std::size_t kEstimatedChunkBytesPerRead = 32;
+constexpr std::size_t kQualityByteValues = 256;
 
 template <typename T>
 auto thread_block_data(std::span<T> items, uint64_t thread_id,
@@ -110,7 +114,7 @@ void append_preprocess_file_contents(
     throw std::runtime_error("Failed to open preprocessing artifact '" +
                              source.string() + "'.");
   }
-  std::array<char, 1U << 16U> buffer{};
+  std::array<char, kCopyBufferBytes> buffer{};
   while (input) {
     input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
     const std::streamsize count = input.gcount();
@@ -665,7 +669,7 @@ struct prep_state {
   uint32_t *num_reads_per_block;
   uint8_t *paired_id_code;
   bool *paired_id_match;
-  std::array<char, 256> *quality_binning_table;
+  std::array<char, kQualityByteValues> *quality_binning_table;
   std::array<bool, 2> *quality_header_has_id_by_stream;
   uint64_t *num_reads_per_step;
   std::vector<std::string> *read_array;
@@ -834,7 +838,7 @@ auto note_step_max_length(const prep_state &state, const stream_step_data &step)
   auto &observed_summary = *state.observed_summary;
   auto &read_lengths_array = *state.read_lengths_array;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
-    if ((read_index & 0xffU) == 0) {
+    if ((read_index & kReadInterruptionCheckMask) == 0) {
       throw_if_interrupted();
     }
     observed_summary.max_read_length = std::max(
@@ -1288,12 +1292,16 @@ void append_short_read_side_streams(
   auto &output_artifact = *state.output_artifact;
   quality_chunk.clear();
   id_chunk.clear();
-  if (id_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
-    id_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
+  if (id_chunk.capacity() <
+      static_cast<size_t>(reads_in_step) * kEstimatedChunkBytesPerRead) {
+    id_chunk.reserve(static_cast<size_t>(reads_in_step) *
+                     kEstimatedChunkBytesPerRead);
   }
   if (!quality_array.empty()) {
-    if (quality_chunk.capacity() < static_cast<size_t>(reads_in_step) * 32U) {
-      quality_chunk.reserve(static_cast<size_t>(reads_in_step) * 32U);
+    if (quality_chunk.capacity() <
+        static_cast<size_t>(reads_in_step) * kEstimatedChunkBytesPerRead) {
+      quality_chunk.reserve(static_cast<size_t>(reads_in_step) *
+                            kEstimatedChunkBytesPerRead);
     }
     for (uint32_t read_index = 0; read_index < reads_in_step; read_index++) {
       quality_chunk.append(quality_array.at(read_index));
@@ -1863,8 +1871,9 @@ auto input_file_bytes(const std::string &infile_1, const std::string &infile_2,
   return total_input_bytes;
 }
 
-auto configure_quality_binning(const compression_params &cp,
-                               std::array<char, 256> &quality_binning_table)
+auto configure_quality_binning(
+    const compression_params &cp,
+    std::array<char, kQualityByteValues> &quality_binning_table)
     -> void {
   if (cp.quality.ill_bin_flag && cp.quality.bin_thr_flag) {
     throw std::runtime_error(
@@ -2004,7 +2013,7 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
   uint8_t paired_id_code = 0;
   bool paired_id_match = false;
 
-  std::array<char, 256> quality_binning_table{};
+  std::array<char, kQualityByteValues> quality_binning_table{};
   configure_quality_binning(cp, quality_binning_table);
   throw_if_input_not_open(cp, input_gzip_enabled, gzip_streams, input_files,
                           memory_inputs);

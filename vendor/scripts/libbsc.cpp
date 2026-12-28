@@ -88,6 +88,14 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 // Private helpers: internal to this translation unit.
 namespace {
 
+constexpr unsigned int kBitsPerByte =
+    std::numeric_limits<unsigned char>::digits;
+constexpr std::size_t kBscSampleIndexCapacity =
+    static_cast<std::size_t>(std::numeric_limits<unsigned char>::max()) + 1;
+constexpr int kBlockTableHeaderBytes = 1;
+constexpr int kBlockTableEntryBytes = 8;
+constexpr int kBlockTableCompressedSizeOffset = 4;
+
 auto open_binary_input_cloexec(const char *path) -> std::FILE * {
 #ifdef _WIN32
   int descriptor = -1;
@@ -232,6 +240,8 @@ inline auto make_uint16x4(std::uint16_t w0, std::uint16_t w1, std::uint16_t w2,
 #endif
 
 auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
+  constexpr int kScalarChunkBytes = 16;
+  constexpr unsigned int kAdlerChecksumHalfBits = 16U;
   unsigned int sum1 = 1;
   unsigned int sum2 = 0;
 
@@ -243,6 +253,9 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
   while (length >= NMAX) {
     // NOLINTBEGIN(portability-simd-intrinsics)
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
+    constexpr int kVectorBytes = sizeof(__m256i);
+    constexpr int kAdlerBatchBytes = 2 * kVectorBytes;
+    constexpr int kAdlerBatchShift = 6;
     const __m256i tap1 = _mm256_setr_epi8(
         64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47,
         46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33);
@@ -252,16 +265,17 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     const __m256i zero = _mm256_setzero_si256();
     const __m256i ones = _mm256_set1_epi16(1);
 
-    __m256i v_ps = _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0,
-                                    static_cast<int>(sum1 * (NMAX / 64)));
+    __m256i v_ps =
+        _mm256_set_epi32(0, 0, 0, 0, 0, 0, 0,
+                         static_cast<int>(sum1 * (NMAX / kAdlerBatchBytes)));
     __m256i v_s2 = _mm256_setzero_si256();
     __m256i v_s1 = _mm256_setzero_si256();
 
-    for (int i = 0; i < NMAX / 64; ++i) {
+    for (int i = 0; i < NMAX / kAdlerBatchBytes; ++i) {
       __m256i bytes1;
       __m256i bytes2;
       std::memcpy(&bytes1, data.data(), sizeof(bytes1));
-      std::memcpy(&bytes2, data.subspan(32).data(), sizeof(bytes2));
+      std::memcpy(&bytes2, data.subspan(kVectorBytes).data(), sizeof(bytes2));
 
       v_ps = _mm256_add_epi32(v_ps, v_s1);
 
@@ -273,10 +287,10 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
       v_s2 = _mm256_add_epi32(
           v_s2, _mm256_madd_epi16(_mm256_maddubs_epi16(bytes2, tap2), ones));
 
-      data = data.subspan(64);
+      data = data.subspan(kAdlerBatchBytes);
     }
 
-    v_s2 = _mm256_add_epi32(v_s2, _mm256_slli_epi32(v_ps, 6));
+    v_s2 = _mm256_add_epi32(v_s2, _mm256_slli_epi32(v_ps, kAdlerBatchShift));
 
     __m128i hv_s1 = _mm_add_epi32(_mm256_castsi256_si128(v_s1),
                                   _mm256_extracti128_si256(v_s1, 1));
@@ -294,6 +308,9 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
         _mm_add_epi32(hv_s2, _mm_shuffle_epi32(hv_s2, _MM_SHUFFLE(1, 0, 3, 2)));
     sum2 += _mm_cvtsi128_si32(hv_s2);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSSE3
+    constexpr int kVectorBytes = sizeof(__m128i);
+    constexpr int kAdlerBatchBytes = 2 * kVectorBytes;
+    constexpr int kAdlerBatchShift = 5;
     const __m128i tap1 = _mm_setr_epi8(32, 31, 30, 29, 28, 27, 26, 25, 24, 23,
                                        22, 21, 20, 19, 18, 17);
     const __m128i tap2 =
@@ -301,15 +318,16 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     const __m128i zero = _mm_setzero_si128();
     const __m128i ones = _mm_set1_epi16(1);
 
-    __m128i v_ps = _mm_set_epi32(0, 0, 0, static_cast<int>(sum1 * (NMAX / 32)));
+    __m128i v_ps = _mm_set_epi32(
+        0, 0, 0, static_cast<int>(sum1 * (NMAX / kAdlerBatchBytes)));
     __m128i v_s2 = _mm_setzero_si128();
     __m128i v_s1 = _mm_setzero_si128();
 
-    for (int i = 0; i < NMAX / 32; ++i) {
+    for (int i = 0; i < NMAX / kAdlerBatchBytes; ++i) {
       __m128i bytes1;
       __m128i bytes2;
       std::memcpy(&bytes1, data.data(), sizeof(bytes1));
-      std::memcpy(&bytes2, data.subspan(16).data(), sizeof(bytes2));
+      std::memcpy(&bytes2, data.subspan(kVectorBytes).data(), sizeof(bytes2));
 
       v_ps = _mm_add_epi32(v_ps, v_s1);
 
@@ -321,10 +339,10 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
       v_s2 = _mm_add_epi32(
           v_s2, _mm_madd_epi16(_mm_maddubs_epi16(bytes2, tap2), ones));
 
-      data = data.subspan(32);
+      data = data.subspan(kAdlerBatchBytes);
     }
 
-    v_s2 = _mm_add_epi32(v_s2, _mm_slli_epi32(v_ps, 5));
+    v_s2 = _mm_add_epi32(v_s2, _mm_slli_epi32(v_ps, kAdlerBatchShift));
 
     v_s1 =
         _mm_add_epi32(v_s1, _mm_shuffle_epi32(v_s1, _MM_SHUFFLE(2, 3, 0, 1)));
@@ -339,16 +357,19 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     sum2 += _mm_cvtsi128_si32(v_s2);
     // NOLINTEND(portability-simd-intrinsics)
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
-    uint32x4_t v_s2 = make_uint32x4(0, 0, 0, sum1 * (NMAX / 32));
+    constexpr int kVectorBytes = sizeof(uint8x16_t);
+    constexpr int kAdlerBatchBytes = 2 * kVectorBytes;
+    constexpr int kAdlerBatchShift = 5;
+    uint32x4_t v_s2 = make_uint32x4(0, 0, 0, sum1 * (NMAX / kAdlerBatchBytes));
     uint32x4_t v_s1 = make_uint32x4(0, 0, 0, 0);
     uint16x8_t v_column_sum_1 = vdupq_n_u16(0);
     uint16x8_t v_column_sum_2 = vdupq_n_u16(0);
     uint16x8_t v_column_sum_3 = vdupq_n_u16(0);
     uint16x8_t v_column_sum_4 = vdupq_n_u16(0);
 
-    for (int i = 0; i < NMAX / 32; ++i) {
+    for (int i = 0; i < NMAX / kAdlerBatchBytes; ++i) {
       const uint8x16_t bytes1 = vld1q_u8(data.data());
-      const uint8x16_t bytes2 = vld1q_u8(data.subspan(16).data());
+      const uint8x16_t bytes2 = vld1q_u8(data.subspan(kVectorBytes).data());
 
       v_s2 = vaddq_u32(v_s2, v_s1);
       v_s1 = vpadalq_u16(v_s1, vpadalq_u8(vpaddlq_u8(bytes1), bytes2));
@@ -358,10 +379,10 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
       v_column_sum_3 = vaddw_u8(v_column_sum_3, vget_low_u8(bytes2));
       v_column_sum_4 = vaddw_u8(v_column_sum_4, vget_high_u8(bytes2));
 
-      data = data.subspan(32);
+      data = data.subspan(kAdlerBatchBytes);
     }
 
-    v_s2 = vshlq_n_u32(v_s2, 5);
+    v_s2 = vshlq_n_u32(v_s2, kAdlerBatchShift);
 
     v_s2 = vmlal_u16(v_s2, vget_low_u16(v_column_sum_1),
                      make_uint16x4(32, 31, 30, 29));
@@ -389,9 +410,9 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     sum1 += vget_lane_u32(v_s1s2, 0);
     sum2 += vget_lane_u32(v_s1s2, 1);
 #else
-    for (int i = 0; i < NMAX / 16; ++i) {
-      adler32_update(data.first<16>(), sum1, sum2);
-      data = data.subspan<16>();
+    for (int i = 0; i < NMAX / kScalarChunkBytes; ++i) {
+      adler32_update(data.first<kScalarChunkBytes>(), sum1, sum2);
+      data = data.subspan<kScalarChunkBytes>();
     }
 #endif
 
@@ -400,10 +421,10 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
     length -= NMAX;
   }
 
-  while (length >= 16) {
-    adler32_update(data.first<16>(), sum1, sum2);
-    data = data.subspan<16>();
-    length -= 16;
+  while (length >= kScalarChunkBytes) {
+    adler32_update(data.first<kScalarChunkBytes>(), sum1, sum2);
+    data = data.subspan<kScalarChunkBytes>();
+    length -= kScalarChunkBytes;
   }
 
   while (length > 0) {
@@ -415,7 +436,7 @@ auto bsc_adler32(const unsigned char *input, int length) -> unsigned int {
   sum1 %= BASE;
   sum2 %= BASE;
 
-  return sum1 | (sum2 << 16U);
+  return sum1 | (sum2 << kAdlerChecksumHalfBits);
 }
 
 } // namespace
@@ -915,7 +936,8 @@ void BSC_str_array_decompress(const char *infile, std::string *str_array_param,
 namespace {
 
 auto sampling_stride(int length) -> int {
-  auto bits = static_cast<unsigned int>(length / 8);
+  constexpr int kBwtTargetSampleCount = 8;
+  auto bits = static_cast<unsigned int>(length / kBwtTargetSampleCount);
   bits |= bits >> 1U;
   bits |= bits >> 2U;
   bits |= bits >> 4U;
@@ -960,7 +982,7 @@ auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
       static_cast<int *>(bsc_malloc(workspace_size)), &bsc_free);
   if (workspace) {
     if (index_count != nullptr && sample_indexes != nullptr) {
-      std::array<int, 256> indexes{};
+      std::array<int, kBscSampleIndexCapacity> indexes{};
       const int stride = sampling_stride(length);
 
       index = libsais_bwt_aux(data, data, workspace.get(), length, stride,
@@ -1010,7 +1032,7 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
     const int stride = sampling_stride(length);
     if (index_count == static_cast<unsigned char>((length - 1) / stride) &&
         sample_indexes != nullptr) {
-      std::array<int, 256> indexes{};
+      std::array<int, kBscSampleIndexCapacity> indexes{};
       indexes.front() = primary_index;
       for (int sample = 0; std::cmp_less(sample, index_count); ++sample) {
         const int sample_index = *std::next(sample_indexes, sample);
@@ -1041,27 +1063,20 @@ auto bsc_bwt_decode(unsigned char *data, int length, int primary_index,
   return LIBBSC_NOT_ENOUGH_MEMORY;
 }
 
-auto bsc_coder_num_blocks(int length) -> int {
+INLINE auto bsc_num_blocks_for_length(int length) -> int {
   struct Entry {
     int blocks;
     int threshold;
   };
 
+  constexpr int kThresholdScale = 65536;
+  constexpr auto make_entry = [](int blocks) -> Entry {
+    return {.blocks = blocks, .threshold = blocks * blocks * kThresholdScale};
+  };
   static const std::array<Entry, 12> break_points = {
-      {
-          {.blocks = 128, .threshold = 128 * 128 * 65536},
-          {.blocks = 96, .threshold = 96 * 96 * 65536},
-          {.blocks = 64, .threshold = 64 * 64 * 65536},
-          {.blocks = 48, .threshold = 48 * 48 * 65536},
-          {.blocks = 32, .threshold = 32 * 32 * 65536},
-          {.blocks = 24, .threshold = 24 * 24 * 65536},
-          {.blocks = 16, .threshold = 16 * 16 * 65536},
-          {.blocks = 12, .threshold = 12 * 12 * 65536},
-          {.blocks = 8, .threshold = 8 * 8 * 65536},
-          {.blocks = 6, .threshold = 6 * 6 * 65536},
-          {.blocks = 4, .threshold = 4 * 4 * 65536},
-          {.blocks = 2, .threshold = 2 * 2 * 65536},
-      },
+      make_entry(128), make_entry(96), make_entry(64), make_entry(48),
+      make_entry(32),  make_entry(24), make_entry(16), make_entry(12),
+      make_entry(8),   make_entry(6),  make_entry(4),  make_entry(2),
   };
 
   for (const Entry &point : break_points) {
@@ -1075,8 +1090,9 @@ auto bsc_coder_num_blocks(int length) -> int {
 
 void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
                             int *blockStart, int *blockSize) {
+  constexpr int kRankSampleStride = 32;
   int rankSize = 0;
-  for (int i = 1; i < length; i += 32) {
+  for (int i = 1; i < length; i += kRankSampleStride) {
     if (*std::next(input, i) != *std::next(input, i - 1)) {
       rankSize++;
     }
@@ -1087,7 +1103,7 @@ void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
 
     *blockStart = 0;
     rankSize = 0;
-    for (int id = 0, i = 1; i < length; i += 32) {
+    for (int id = 0, i = 1; i < length; i += kRankSampleStride) {
       if (*std::next(input, i) != *std::next(input, i - 1)) {
         rankSize++;
         if (rankSize == blockRankSize) {
@@ -1117,12 +1133,13 @@ void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
 
 auto bsc_coder_compress_serial(const unsigned char *input,
                                unsigned char *output, int length) -> int {
-  if (bsc_coder_num_blocks(length) == 1) {
-    int result = bsc_qlfc_static_encode_block(input, std::next(output, 1),
-                                              length, length - 1);
+  if (bsc_num_blocks_for_length(length) == 1) {
+    int result = bsc_qlfc_static_encode_block(
+        input, std::next(output, kBlockTableHeaderBytes), length,
+        length - kBlockTableHeaderBytes);
     if (result >= LIBBSC_NO_ERROR) {
       *output = 1;
-      result += 1;
+      result += kBlockTableHeaderBytes;
     }
 
     return result;
@@ -1131,8 +1148,8 @@ auto bsc_coder_compress_serial(const unsigned char *input,
   std::array<int, ALPHABET_SIZE> compressedStart{};
   std::array<int, ALPHABET_SIZE> compressedSize{};
 
-  int const nBlocks = bsc_coder_num_blocks(length);
-  int outputPtr = 1 + (8 * nBlocks);
+  int const nBlocks = bsc_num_blocks_for_length(length);
+  int outputPtr = kBlockTableHeaderBytes + (kBlockTableEntryBytes * nBlocks);
 
   bsc_coder_split_blocks(input, length, nBlocks, compressedStart.data(),
                          compressedSize.data());
@@ -1188,11 +1205,13 @@ auto bsc_coder_compress_serial(const unsigned char *input,
     }
 
     const std::size_t table_offset =
-        1U + (8U * static_cast<std::size_t>(blockId));
+        kBlockTableHeaderBytes +
+        (kBlockTableEntryBytes * static_cast<std::size_t>(blockId));
     std::memcpy(std::next(output, static_cast<std::ptrdiff_t>(table_offset)),
                 &inputSize, sizeof(int));
     std::memcpy(
-        std::next(output, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+        std::next(output, static_cast<std::ptrdiff_t>(
+                              table_offset + kBlockTableCompressedSizeOffset)),
         &result, sizeof(int));
 
     outputPtr += result;
@@ -1213,11 +1232,13 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
   }
   int const nBlocks = *input;
   if (nBlocks == 1) {
-    return bsc_qlfc_static_decode_block(std::next(input, 1), inputSize - 1,
-                                        output, outputSize);
+    return bsc_qlfc_static_decode_block(
+        std::next(input, kBlockTableHeaderBytes),
+        inputSize - kBlockTableHeaderBytes, output, outputSize);
   }
 
-  const int tableSize = 1 + (8 * nBlocks);
+  const int tableSize =
+      kBlockTableHeaderBytes + (kBlockTableEntryBytes * nBlocks);
   if (nBlocks == 0 || tableSize > inputSize) {
     return LIBBSC_DATA_CORRUPT;
   }
@@ -1226,9 +1247,11 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
     int blockInputSize = 0;
     int blockOutputSize = 0;
-    const int tableOffset = 1 + (8 * blockId);
+    const int tableOffset =
+        kBlockTableHeaderBytes + (kBlockTableEntryBytes * blockId);
     std::memcpy(&blockOutputSize, std::next(input, tableOffset), sizeof(int));
-    std::memcpy(&blockInputSize, std::next(input, tableOffset + 4),
+    std::memcpy(&blockInputSize,
+                std::next(input, tableOffset + kBlockTableCompressedSizeOffset),
                 sizeof(int));
     if (blockInputSize < 0 || blockOutputSize < 0 ||
         blockInputSize > remainingInput || blockOutputSize > remainingOutput) {
@@ -1252,15 +1275,19 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
       int outputSize;
     };
     std::array<block_job, ALPHABET_SIZE> jobs{};
-    std::size_t inputPtr = 1U + (8U * static_cast<std::size_t>(nBlocks));
+    std::size_t inputPtr =
+        kBlockTableHeaderBytes +
+        (kBlockTableEntryBytes * static_cast<std::size_t>(nBlocks));
     std::size_t outputPtr = 0;
     for (int blockId = 0; blockId < nBlocks; ++blockId) {
       const std::size_t table_offset =
-          1U + (8U * static_cast<std::size_t>(blockId));
+          kBlockTableHeaderBytes +
+          (kBlockTableEntryBytes * static_cast<std::size_t>(blockId));
       block_job &job = jobs.at(static_cast<std::size_t>(blockId));
       std::memcpy(
           &job.inputSize,
-          std::next(input, static_cast<std::ptrdiff_t>(table_offset + 4U)),
+          std::next(input, static_cast<std::ptrdiff_t>(
+                               table_offset + kBlockTableCompressedSizeOffset)),
           sizeof(int));
       std::memcpy(&job.outputSize,
                   std::next(input, static_cast<std::ptrdiff_t>(table_offset)),
@@ -1314,6 +1341,31 @@ auto bsc_coder_decompress(const unsigned char *input, int inputSize,
   return (result == LIBBSC_NO_ERROR) ? dataSize : result;
 }
 
+constexpr int kBscBlockSizeOffset = 0;
+constexpr int kBscDataSizeOffset = 4;
+constexpr int kBscModeOffset = 8;
+constexpr int kBscPrimaryIndexOffset = 12;
+constexpr int kBscDataChecksumOffset = 16;
+constexpr int kBscCompressedChecksumOffset = 20;
+constexpr int kBscHeaderChecksumOffset = 24;
+constexpr int kBscIndexCountBytes = 1;
+constexpr int kBscUncompressedMode = 0;
+constexpr unsigned kBscCoderShift = 5;
+constexpr unsigned kBscCoderMask = 0x7U;
+constexpr unsigned kBscBlockSorterMask = 0x1fU;
+constexpr unsigned kBscLzpMinLengthShift = 8;
+constexpr unsigned kBscLzpHashSizeShift = 16;
+constexpr unsigned kBscModeByteMask = UINT8_MAX;
+constexpr int kBscLzpMinLength = 128;
+constexpr int kBscLzpHashSize = 16;
+constexpr int kBscMinEncodedLzpLength = 4;
+constexpr int kBscMaxEncodedLzpLength = 255;
+constexpr int kBscMinEncodedLzpHashBits = 10;
+constexpr int kBscMaxEncodedLzpHashBits = 28;
+constexpr int kBscSampleIndexMinimumInputBytes = 64 * 1024;
+constexpr int kBscSampleIndexBytes = 4;
+constexpr int kBscCoderBufferExtraBytes = 4096;
+
 template <typename T> auto offset_pointer(T *base, int offset) -> T * {
   return std::next(base, static_cast<std::ptrdiff_t>(offset));
 }
@@ -1336,7 +1388,7 @@ inline auto bsc_load_u32(const unsigned char *bytes) -> unsigned int {
 
 auto has_extended_mode(int mode) -> bool {
   const auto bits = static_cast<unsigned int>(mode);
-  return bits != (bits & 0xffU);
+  return bits != (bits & kBscModeByteMask);
 }
 
 auto verify_data_checksum(const unsigned char *data, int size,
@@ -1362,14 +1414,17 @@ auto bsc_store(const unsigned char *input, unsigned char *output, int length)
   unsigned int const adler32_data = bsc_adler32(input, length);
 
   std::memmove(offset_pointer(output, LIBBSC_HEADER_SIZE), input, length);
-  bsc_store32(offset_pointer(output, 0), length + LIBBSC_HEADER_SIZE);
-  bsc_store32(offset_pointer(output, 4), length);
-  bsc_store32(offset_pointer(output, 8), 0);
-  bsc_store32(offset_pointer(output, 12), 0);
-  bsc_store32(offset_pointer(output, 16), static_cast<int>(adler32_data));
-  bsc_store32(offset_pointer(output, 20), static_cast<int>(adler32_data));
-  bsc_store32(offset_pointer(output, 24),
-              static_cast<int>(bsc_adler32(output, 24)));
+  bsc_store32(offset_pointer(output, kBscBlockSizeOffset),
+              length + LIBBSC_HEADER_SIZE);
+  bsc_store32(offset_pointer(output, kBscDataSizeOffset), length);
+  bsc_store32(offset_pointer(output, kBscModeOffset), kBscUncompressedMode);
+  bsc_store32(offset_pointer(output, kBscPrimaryIndexOffset), 0);
+  bsc_store32(offset_pointer(output, kBscDataChecksumOffset),
+              static_cast<int>(adler32_data));
+  bsc_store32(offset_pointer(output, kBscCompressedChecksumOffset),
+              static_cast<int>(adler32_data));
+  bsc_store32(offset_pointer(output, kBscHeaderChecksumOffset),
+              static_cast<int>(bsc_adler32(output, kBscHeaderChecksumOffset)));
   return length + LIBBSC_HEADER_SIZE;
 }
 
@@ -1377,19 +1432,22 @@ namespace {
 
 auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
                           int lzp_min_length) -> int {
-  std::array<int, 256> indexes{};
+  std::array<int, kBscSampleIndexCapacity> indexes{};
   unsigned char num_indexes = 0;
 
   int mode = static_cast<int>(
       static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT) |
-      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U));
+      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << kBscCoderShift));
 
   if (lzp_min_length != 0 || lzp_hash_size != 0) {
-    if (lzp_min_length != 128 || lzp_hash_size != 16) {
+    if (lzp_min_length != kBscLzpMinLength ||
+        lzp_hash_size != kBscLzpHashSize) {
       return LIBBSC_BAD_PARAMETER;
     }
-    mode += static_cast<int>(static_cast<unsigned int>(lzp_min_length) << 8U);
-    mode += static_cast<int>(static_cast<unsigned int>(lzp_hash_size) << 16U);
+    mode += static_cast<int>(static_cast<unsigned int>(lzp_min_length)
+                             << kBscLzpMinLengthShift);
+    mode += static_cast<int>(static_cast<unsigned int>(lzp_hash_size)
+                             << kBscLzpHashSizeShift);
   }
   constexpr int max_block_size = 2146435072;
   if (length < 0 || length > max_block_size) {
@@ -1412,7 +1470,8 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
                                      lzp_min_length);
     if (lzSize < LIBBSC_NO_ERROR) {
       lzSize = length;
-      mode = static_cast<int>(static_cast<unsigned int>(mode) & 0xffU);
+      mode =
+          static_cast<int>(static_cast<unsigned int>(mode) & kBscModeByteMask);
     } else {
       std::memcpy(data, buffer, lzSize);
     }
@@ -1422,7 +1481,7 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
 
   const int index = bsc_bwt_encode(data, lzSize, &num_indexes, indexes.data());
 
-  if (length < 64 * 1024) {
+  if (length < kBscSampleIndexMinimumInputBytes) {
     num_indexes = 0;
   }
 
@@ -1430,35 +1489,43 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
     return index;
   }
 
-  if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize + 4096))) {
+  if (auto *buffer = static_cast<unsigned char *>(
+          bsc_malloc(lzSize + kBscCoderBufferExtraBytes))) {
     int result = bsc_coder_compress_serial(data, buffer, lzSize);
     if (result >= LIBBSC_NO_ERROR) {
       std::memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE), buffer, result);
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
-        (result + 1 + (4 * num_indexes) >= length)) {
+        (result + kBscIndexCountBytes +
+             (kBscSampleIndexBytes * num_indexes) >=
+         length)) {
       return LIBBSC_NOT_COMPRESSIBLE;
     }
     {
       if (num_indexes > 0) {
         std::memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE + result),
-                    indexes.data(), static_cast<std::size_t>(4) * num_indexes);
+                    indexes.data(),
+                    static_cast<std::size_t>(kBscSampleIndexBytes) *
+                        num_indexes);
       }
-      *offset_pointer(data, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
+      *offset_pointer(data, LIBBSC_HEADER_SIZE + result +
+                                (kBscSampleIndexBytes * num_indexes)) =
           num_indexes;
-      result += 1 + (4 * num_indexes);
+      result += kBscIndexCountBytes + (kBscSampleIndexBytes * num_indexes);
     }
-    bsc_store32(offset_pointer(data, 0), result + LIBBSC_HEADER_SIZE);
-    bsc_store32(offset_pointer(data, 4), length);
-    bsc_store32(offset_pointer(data, 8), mode);
-    bsc_store32(offset_pointer(data, 12), index);
-    bsc_store32(offset_pointer(data, 16), static_cast<int>(adler32_data));
-    bsc_store32(offset_pointer(data, 20),
+    bsc_store32(offset_pointer(data, kBscBlockSizeOffset),
+                result + LIBBSC_HEADER_SIZE);
+    bsc_store32(offset_pointer(data, kBscDataSizeOffset), length);
+    bsc_store32(offset_pointer(data, kBscModeOffset), mode);
+    bsc_store32(offset_pointer(data, kBscPrimaryIndexOffset), index);
+    bsc_store32(offset_pointer(data, kBscDataChecksumOffset),
+                static_cast<int>(adler32_data));
+    bsc_store32(offset_pointer(data, kBscCompressedChecksumOffset),
                 static_cast<int>(bsc_adler32(
                     offset_pointer(data, LIBBSC_HEADER_SIZE), result)));
-    bsc_store32(offset_pointer(data, 24),
-                static_cast<int>(bsc_adler32(data, 24)));
+    bsc_store32(offset_pointer(data, kBscHeaderChecksumOffset),
+                static_cast<int>(bsc_adler32(data, kBscHeaderChecksumOffset)));
     return result + LIBBSC_HEADER_SIZE;
   }
 
@@ -1473,19 +1540,21 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     return bsc_compress_inplace(output, length, lzpHashSize, lzpMinLen);
   }
 
-  std::array<int, 256> indexes{};
+  std::array<int, kBscSampleIndexCapacity> indexes{};
   unsigned char num_indexes = 0;
 
   int mode = static_cast<int>(
       static_cast<unsigned int>(LIBBSC_BLOCKSORTER_BWT) |
-      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U));
+      (static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << kBscCoderShift));
 
   if (lzpMinLen != 0 || lzpHashSize != 0) {
-    if (lzpMinLen != 128 || lzpHashSize != 16) {
+    if (lzpMinLen != kBscLzpMinLength || lzpHashSize != kBscLzpHashSize) {
       return LIBBSC_BAD_PARAMETER;
     }
-    mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen) << 8U);
-    mode += static_cast<int>(static_cast<unsigned int>(lzpHashSize) << 16U);
+    mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen)
+                             << kBscLzpMinLengthShift);
+    mode += static_cast<int>(static_cast<unsigned int>(lzpHashSize)
+                             << kBscLzpHashSizeShift);
   }
   constexpr int max_block_size = 1073741824;
   if (length < 0 || length > max_block_size) {
@@ -1499,7 +1568,8 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     lzSize =
         bsc_lzp_compress_serial(input, output, length, lzpHashSize, lzpMinLen);
     if (lzSize < LIBBSC_NO_ERROR) {
-      mode = static_cast<int>(static_cast<unsigned int>(mode) & 0xffU);
+      mode =
+          static_cast<int>(static_cast<unsigned int>(mode) & kBscModeByteMask);
     }
   }
   if (!has_extended_mode(mode)) {
@@ -1510,7 +1580,7 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
   const int index =
       bsc_bwt_encode(output, lzSize, &num_indexes, indexes.data());
 
-  if (length < 64 * 1024) {
+  if (length < kBscSampleIndexMinimumInputBytes) {
     num_indexes = 0;
   }
 
@@ -1518,7 +1588,8 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     return index;
   }
 
-  if (auto *buffer = static_cast<unsigned char *>(bsc_malloc(lzSize + 4096))) {
+  if (auto *buffer = static_cast<unsigned char *>(
+          bsc_malloc(lzSize + kBscCoderBufferExtraBytes))) {
     // LZP payload currently resides in `output`; encode it into `buffer`.
     const unsigned char *compressed_input = output;
     unsigned char *encoded_output = buffer;
@@ -1530,29 +1601,36 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
-        (result + 1 + (4 * num_indexes) >= length)) {
+        (result + kBscIndexCountBytes +
+             (kBscSampleIndexBytes * num_indexes) >=
+         length)) {
       return bsc_store(input, output, length);
     }
     {
       if (num_indexes > 0) {
         std::memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE + result),
-                    indexes.data(), static_cast<std::size_t>(4) * num_indexes);
+                    indexes.data(),
+                    static_cast<std::size_t>(kBscSampleIndexBytes) *
+                        num_indexes);
       }
-      *offset_pointer(output, LIBBSC_HEADER_SIZE + result + (4 * num_indexes)) =
+      *offset_pointer(output, LIBBSC_HEADER_SIZE + result +
+                                  (kBscSampleIndexBytes * num_indexes)) =
           num_indexes;
-      result += 1 + (4 * num_indexes);
+      result += kBscIndexCountBytes + (kBscSampleIndexBytes * num_indexes);
     }
-    bsc_store32(offset_pointer(output, 0), result + LIBBSC_HEADER_SIZE);
-    bsc_store32(offset_pointer(output, 4), length);
-    bsc_store32(offset_pointer(output, 8), mode);
-    bsc_store32(offset_pointer(output, 12), index);
-    bsc_store32(offset_pointer(output, 16),
+    bsc_store32(offset_pointer(output, kBscBlockSizeOffset),
+                result + LIBBSC_HEADER_SIZE);
+    bsc_store32(offset_pointer(output, kBscDataSizeOffset), length);
+    bsc_store32(offset_pointer(output, kBscModeOffset), mode);
+    bsc_store32(offset_pointer(output, kBscPrimaryIndexOffset), index);
+    bsc_store32(offset_pointer(output, kBscDataChecksumOffset),
                 static_cast<int>(bsc_adler32(input, length)));
-    bsc_store32(offset_pointer(output, 20),
+    bsc_store32(offset_pointer(output, kBscCompressedChecksumOffset),
                 static_cast<int>(bsc_adler32(
                     offset_pointer(output, LIBBSC_HEADER_SIZE), result)));
-    bsc_store32(offset_pointer(output, 24),
-                static_cast<int>(bsc_adler32(output, 24)));
+    bsc_store32(
+        offset_pointer(output, kBscHeaderChecksumOffset),
+        static_cast<int>(bsc_adler32(output, kBscHeaderChecksumOffset)));
     return result + LIBBSC_HEADER_SIZE;
   }
 
@@ -1565,21 +1643,27 @@ auto bsc_block_info(const unsigned char *blockHeader, int headerSize,
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(offset_pointer(blockHeader, 24)) !=
-      bsc_adler32(blockHeader, 24)) {
+  if (bsc_load_u32(offset_pointer(blockHeader, kBscHeaderChecksumOffset)) !=
+      bsc_adler32(blockHeader, kBscHeaderChecksumOffset)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int const blockSize = bsc_load32(offset_pointer(blockHeader, 0));
-  int const dataSize = bsc_load32(offset_pointer(blockHeader, 4));
-  int const mode = bsc_load32(offset_pointer(blockHeader, 8));
-  int const index = bsc_load32(offset_pointer(blockHeader, 12));
+  int const blockSize =
+      bsc_load32(offset_pointer(blockHeader, kBscBlockSizeOffset));
+  int const dataSize =
+      bsc_load32(offset_pointer(blockHeader, kBscDataSizeOffset));
+  int const mode = bsc_load32(offset_pointer(blockHeader, kBscModeOffset));
+  int const index =
+      bsc_load32(offset_pointer(blockHeader, kBscPrimaryIndexOffset));
 
   const auto mode_bits = static_cast<unsigned int>(mode);
-  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
-  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
-  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
-  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
+  int const lzpHashSize =
+      static_cast<int>((mode_bits >> kBscLzpHashSizeShift) & kBscModeByteMask);
+  int const lzpMinLen =
+      static_cast<int>((mode_bits >> kBscLzpMinLengthShift) & kBscModeByteMask);
+  int const coder =
+      static_cast<int>((mode_bits >> kBscCoderShift) & kBscCoderMask);
+  int const blockSorter = static_cast<int>(mode_bits & kBscBlockSorterMask);
 
   int test_mode = 0;
 
@@ -1591,21 +1675,24 @@ auto bsc_block_info(const unsigned char *blockHeader, int headerSize,
 
   if (coder == LIBBSC_CODER_QLFC_STATIC) {
     test_mode += static_cast<int>(
-        static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << 5U);
+        static_cast<unsigned int>(LIBBSC_CODER_QLFC_STATIC) << kBscCoderShift);
   } else if (coder > 0) {
     return LIBBSC_DATA_CORRUPT;
   }
 
   if (lzpMinLen != 0 || lzpHashSize != 0) {
-    if (lzpMinLen < 4 || lzpMinLen > 255) {
+    if (lzpMinLen < kBscMinEncodedLzpLength ||
+        lzpMinLen > kBscMaxEncodedLzpLength) {
       return LIBBSC_DATA_CORRUPT;
     }
-    if (lzpHashSize < 10 || lzpHashSize > 28) {
+    if (lzpHashSize < kBscMinEncodedLzpHashBits ||
+        lzpHashSize > kBscMaxEncodedLzpHashBits) {
       return LIBBSC_DATA_CORRUPT;
     }
-    test_mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen) << 8U);
-    test_mode +=
-        static_cast<int>(static_cast<unsigned int>(lzpHashSize) << 16U);
+    test_mode += static_cast<int>(static_cast<unsigned int>(lzpMinLen)
+                                  << kBscLzpMinLengthShift);
+    test_mode += static_cast<int>(static_cast<unsigned int>(lzpHashSize)
+                                  << kBscLzpHashSizeShift);
   }
 
   if (test_mode != mode) {
@@ -1614,7 +1701,8 @@ auto bsc_block_info(const unsigned char *blockHeader, int headerSize,
 
   if (blockSize < LIBBSC_HEADER_SIZE || dataSize < 0 ||
       blockSize - LIBBSC_HEADER_SIZE > dataSize ||
-      (mode == 0 && blockSize - LIBBSC_HEADER_SIZE != dataSize)) {
+      (mode == kBscUncompressedMode &&
+       blockSize - LIBBSC_HEADER_SIZE != dataSize)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
@@ -1636,7 +1724,7 @@ namespace {
 
 auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
     -> int {
-  std::array<int, 256> indexes{};
+  std::array<int, kBscSampleIndexCapacity> indexes{};
   int blockSize = 0;
   int dataSize = 0;
 
@@ -1649,41 +1737,48 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(offset_pointer(data, 20)) !=
+  if (bsc_load_u32(offset_pointer(data, kBscCompressedChecksumOffset)) !=
       bsc_adler32(offset_pointer(data, LIBBSC_HEADER_SIZE),
                   blockSize - LIBBSC_HEADER_SIZE)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int const mode = bsc_load32(offset_pointer(data, 8));
-  if (mode == 0) {
+  int const mode = bsc_load32(offset_pointer(data, kBscModeOffset));
+  if (mode == kBscUncompressedMode) {
     std::memmove(data, offset_pointer(data, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
-  int const primary_index = bsc_load32(offset_pointer(data, 12));
-  auto const adler32_data =
-      static_cast<unsigned int>(bsc_load32(offset_pointer(data, 16)));
+  int const primary_index =
+      bsc_load32(offset_pointer(data, kBscPrimaryIndexOffset));
+  auto const adler32_data = static_cast<unsigned int>(
+      bsc_load32(offset_pointer(data, kBscDataChecksumOffset)));
 
   if (blockSize <= LIBBSC_HEADER_SIZE) {
     return LIBBSC_DATA_CORRUPT;
   }
-  const unsigned char index_count = *offset_pointer(data, blockSize - 1);
-  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - 1 - (4 * index_count);
+  const unsigned char index_count =
+      *offset_pointer(data, blockSize - kBscIndexCountBytes);
+  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - kBscIndexCountBytes -
+                        (kBscSampleIndexBytes * index_count);
   if (coderSize < 1) {
     return LIBBSC_DATA_CORRUPT;
   }
   if (index_count > 0) {
     std::memcpy(indexes.data(),
-                offset_pointer(data, blockSize - 1 - (4 * index_count)),
-                static_cast<std::size_t>(4) * index_count);
+                offset_pointer(data, blockSize - kBscIndexCountBytes -
+                                         (kBscSampleIndexBytes * index_count)),
+                static_cast<std::size_t>(kBscSampleIndexBytes) * index_count);
   }
 
   const auto mode_bits = static_cast<unsigned int>(mode);
-  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
-  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
-  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
-  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
+  int const lzpHashSize =
+      static_cast<int>((mode_bits >> kBscLzpHashSizeShift) & kBscModeByteMask);
+  int const lzpMinLen =
+      static_cast<int>((mode_bits >> kBscLzpMinLengthShift) & kBscModeByteMask);
+  int const coder =
+      static_cast<int>((mode_bits >> kBscCoderShift) & kBscCoderMask);
+  int const blockSorter = static_cast<int>(mode_bits & kBscBlockSorterMask);
 
   int lzSize = LIBBSC_NO_ERROR;
   {
@@ -1739,7 +1834,7 @@ auto bsc_decompress_inplace(unsigned char *data, int inputSize, int outputSize)
 
 auto bsc_decompress(const unsigned char *input, int inputSize,
                     unsigned char *output, int outputSize) -> int {
-  std::array<int, 256> indexes{};
+  std::array<int, kBscSampleIndexCapacity> indexes{};
 
   if (input == output) {
     return bsc_decompress_inplace(output, inputSize, outputSize);
@@ -1757,41 +1852,48 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
     return LIBBSC_UNEXPECTED_EOB;
   }
 
-  if (bsc_load_u32(offset_pointer(input, 20)) !=
+  if (bsc_load_u32(offset_pointer(input, kBscCompressedChecksumOffset)) !=
       bsc_adler32(offset_pointer(input, LIBBSC_HEADER_SIZE),
                   blockSize - LIBBSC_HEADER_SIZE)) {
     return LIBBSC_DATA_CORRUPT;
   }
 
-  int const mode = bsc_load32(offset_pointer(input, 8));
-  if (mode == 0) {
+  int const mode = bsc_load32(offset_pointer(input, kBscModeOffset));
+  if (mode == kBscUncompressedMode) {
     std::memcpy(output, offset_pointer(input, LIBBSC_HEADER_SIZE), dataSize);
     return LIBBSC_NO_ERROR;
   }
 
-  int const primary_index = bsc_load32(offset_pointer(input, 12));
-  auto const adler32_data =
-      static_cast<unsigned int>(bsc_load32(offset_pointer(input, 16)));
+  int const primary_index =
+      bsc_load32(offset_pointer(input, kBscPrimaryIndexOffset));
+  auto const adler32_data = static_cast<unsigned int>(
+      bsc_load32(offset_pointer(input, kBscDataChecksumOffset)));
 
   if (blockSize <= LIBBSC_HEADER_SIZE) {
     return LIBBSC_DATA_CORRUPT;
   }
-  const unsigned char index_count = *offset_pointer(input, blockSize - 1);
-  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - 1 - (4 * index_count);
+  const unsigned char index_count =
+      *offset_pointer(input, blockSize - kBscIndexCountBytes);
+  const int coderSize = blockSize - LIBBSC_HEADER_SIZE - kBscIndexCountBytes -
+                        (kBscSampleIndexBytes * index_count);
   if (coderSize < 1) {
     return LIBBSC_DATA_CORRUPT;
   }
   if (index_count > 0) {
     std::memcpy(indexes.data(),
-                offset_pointer(input, blockSize - 1 - (4 * index_count)),
-                static_cast<std::size_t>(4) * index_count);
+                offset_pointer(input, blockSize - kBscIndexCountBytes -
+                                          (kBscSampleIndexBytes * index_count)),
+                static_cast<std::size_t>(kBscSampleIndexBytes) * index_count);
   }
 
   const auto mode_bits = static_cast<unsigned int>(mode);
-  int const lzpHashSize = static_cast<int>((mode_bits >> 16U) & 0xffU);
-  int const lzpMinLen = static_cast<int>((mode_bits >> 8U) & 0xffU);
-  int const coder = static_cast<int>((mode_bits >> 5U) & 0x7U);
-  int const blockSorter = static_cast<int>(mode_bits & 0x1fU);
+  int const lzpHashSize =
+      static_cast<int>((mode_bits >> kBscLzpHashSizeShift) & kBscModeByteMask);
+  int const lzpMinLen =
+      static_cast<int>((mode_bits >> kBscLzpMinLengthShift) & kBscModeByteMask);
+  int const coder =
+      static_cast<int>((mode_bits >> kBscCoderShift) & kBscCoderMask);
+  int const blockSorter = static_cast<int>(mode_bits & kBscBlockSorterMask);
 
   int const lzSize =
       bsc_coder_decompress(offset_pointer(input, LIBBSC_HEADER_SIZE), coderSize,
@@ -1835,7 +1937,21 @@ auto bsc_decompress(const unsigned char *input, int inputSize,
 namespace {
 
 constexpr unsigned char LIBBSC_LZP_MATCH_FLAG = 0xf2;
+constexpr unsigned char kLzpEscapedMatchFlag = 255;
 constexpr int kLengthChunk = 254;
+constexpr int kLzpContextBytes = 4;
+constexpr unsigned kLzpHashProbeCount = 4U;
+constexpr std::ptrdiff_t kLzpInputLookaheadBytes = 32;
+constexpr std::ptrdiff_t kLzpOutputMarginBytes = 8;
+constexpr unsigned kLzpHashMixHighShift = 15U;
+constexpr unsigned kLzpHashMixLowShift = 3U;
+#if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
+    (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
+constexpr unsigned kLzpWideMixShift = 12U;
+constexpr unsigned kLzpWideMixLowShift = 3U;
+constexpr unsigned kLzpWideHalfBits = 32U;
+constexpr int kLzpFastDecodeMaxHashBits = 17;
+#endif
 
 enum class MatchKind : unsigned char { none, good, bad };
 
@@ -1923,7 +2039,7 @@ template <typename InputIterator, typename OutputIterator>
 INLINE void emit_unmatched(InputIterator &input, OutputIterator &output) {
   ++input;
   if (*output++ == LIBBSC_LZP_MATCH_FLAG) {
-    *output++ = 255;
+    *output++ = kLzpEscapedMatchFlag;
   }
 }
 
@@ -1961,39 +2077,17 @@ INLINE void store_unaligned(Iterator address, Value value) {
 template <typename Iterator>
 INLINE auto context_before(Iterator position) -> unsigned int {
   return static_cast<unsigned int>(*std::prev(position)) |
-         (static_cast<unsigned int>(*std::prev(position, 2)) << 8U) |
-         (static_cast<unsigned int>(*std::prev(position, 3)) << 16U) |
-         (static_cast<unsigned int>(*std::prev(position, 4)) << 24U);
-}
-
-INLINE auto bsc_lzp_num_blocks(int length) -> int {
-  struct entry {
-    int blocks;
-    int threshold;
-  };
-
-  static const std::array<entry, 12> break_points = {
-      entry{.blocks = 128, .threshold = 128 * 128 * 65536},
-      entry{.blocks = 96, .threshold = 96 * 96 * 65536},
-      entry{.blocks = 64, .threshold = 64 * 64 * 65536},
-      entry{.blocks = 48, .threshold = 48 * 48 * 65536},
-      entry{.blocks = 32, .threshold = 32 * 32 * 65536},
-      entry{.blocks = 24, .threshold = 24 * 24 * 65536},
-      entry{.blocks = 16, .threshold = 16 * 16 * 65536},
-      entry{.blocks = 12, .threshold = 12 * 12 * 65536},
-      entry{.blocks = 8, .threshold = 8 * 8 * 65536},
-      entry{.blocks = 6, .threshold = 6 * 6 * 65536},
-      entry{.blocks = 4, .threshold = 4 * 4 * 65536},
-      entry{.blocks = 2, .threshold = 2 * 2 * 65536},
-  };
-
-  for (std::size_t i = 0; i < break_points.size(); i += 1) {
-    if (length >= break_points.at(i).threshold) {
-      return break_points.at(i).blocks;
-    }
-  }
-
-  return 1;
+         (static_cast<unsigned int>(
+              *std::prev(position, kLzpContextBytes - 2))
+          << kBitsPerByte) |
+         (static_cast<unsigned int>(
+              *std::prev(position, kLzpContextBytes - 1))
+          << (static_cast<unsigned int>(kLzpContextBytes - 2) *
+              kBitsPerByte)) |
+         (static_cast<unsigned int>(
+              *std::prev(position, kLzpContextBytes))
+          << (static_cast<unsigned int>(kLzpContextBytes - 1) *
+              kBitsPerByte));
 }
 
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
@@ -2015,31 +2109,35 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
   auto output = outputBytes.begin();
   const auto outputStart = output;
   const auto outputEnd = outputBytes.end();
-  const auto outputEOB = outputEnd - 8;
-  const auto inputMinLenEnd = inputEnd - minLen - 32;
+  const auto outputEOB = outputEnd - kLzpOutputMarginBytes;
+  const auto inputMinLenEnd = inputEnd - minLen - kLzpInputLookaheadBytes;
 
   auto heuristic = input;
   std::uint64_t heuristic_v =
       (input < inputMinLenEnd) ? load_unaligned<std::uint64_t>(heuristic) : 0;
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < kLzpContextBytes; ++i) {
     *output++ = *input++;
   }
 
   {
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      auto next8 = load_input<std::uint64_t>(inputBytes, input, -4);
-      store_unaligned(output, static_cast<unsigned int>(next8 >> 32U));
+      auto next8 =
+          load_input<std::uint64_t>(inputBytes, input, -kLzpContextBytes);
+      store_unaligned(output,
+                      static_cast<unsigned int>(next8 >> kLzpWideHalfBits));
       next8 = bsc_byteswap_uint64(next8);
 
       int value = 0;
       int matchOffset = 0;
       MatchKind matchKind = MatchKind::none;
-      const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-      for (unsigned int probe = 0; probe < 4; ++probe) {
+      const auto mix =
+          (((next8 >> kLzpWideMixShift) ^ next8) >> kLzpWideMixLowShift) ^
+          next8;
+      for (unsigned int probe = 0; probe < kLzpHashProbeCount; ++probe) {
         const auto probeOffset = static_cast<int>(probe);
-        const auto index =
-            static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+        const auto index = static_cast<unsigned int>(
+            (mix >> ((4U - probe) * kBitsPerByte)) & mask);
         value = lookup_entry(lookup, index);
         lookup_entry(lookup, index) =
             static_cast<int>(input - inputStart + probeOffset);
@@ -2056,9 +2154,9 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
           matchKind = MatchKind::good;
           break;
         }
-        if (value > 0 &&
-            static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                LIBBSC_LZP_MATCH_FLAG) {
+        if (value > 0 && static_cast<unsigned char>(
+                             next8 >> ((3U - probe) * kBitsPerByte)) ==
+                             LIBBSC_LZP_MATCH_FLAG) {
           matchOffset = probeOffset + 1;
           matchKind = MatchKind::bad;
           break;
@@ -2066,14 +2164,14 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
       }
 
       if (matchKind == MatchKind::none) {
-        input += 4;
-        output += 4;
+        input += kLzpContextBytes;
+        output += kLzpContextBytes;
         continue;
       }
       input += matchOffset;
       output += matchOffset;
       if (matchKind == MatchKind::bad) {
-        *output++ = 255;
+        *output++ = kLzpEscapedMatchFlag;
         continue;
       }
 
@@ -2094,7 +2192,8 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
               load_input<std::uint64_t>(inputBytes, input, len) ^
               load_input<std::uint64_t>(inputBytes, reference, len);
           if (difference != 0) {
-            len += bsc_bit_scan_forward64(difference) / 8;
+            len += bsc_bit_scan_forward64(difference) /
+                   static_cast<int>(kBitsPerByte);
             break;
           }
         }
@@ -2129,14 +2228,15 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
 
     while ((input < inputEnd) && (output < outputEOB)) {
       unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+          ((context >> kLzpHashMixHighShift) ^ context ^
+           (context >> kLzpHashMixLowShift)) & mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
       unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
+      context = (context << kBitsPerByte) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
+        *output++ = kLzpEscapedMatchFlag;
       }
     }
   }
@@ -2174,13 +2274,15 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
   }
   const auto reference = inputStart + value;
 #ifndef LIBBSC_NO_UNALIGNED_ACCESS
-  if ((load_input<unsigned int>(inputBytes, input, minLen - 4) ==
-       load_input<unsigned int>(inputBytes, reference, minLen - 4)) &&
+  if ((load_input<unsigned int>(inputBytes, input,
+                                minLen - kLzpContextBytes) ==
+       load_input<unsigned int>(inputBytes, reference,
+                                minLen - kLzpContextBytes)) &&
       (load_unaligned<unsigned int>(input) ==
        load_unaligned<unsigned int>(reference)))
 #else
-  if ((std::memcmp(std::to_address(input + minLen - 4),
-                   std::to_address(reference + minLen - 4),
+  if ((std::memcmp(std::to_address(input + minLen - kLzpContextBytes),
+                   std::to_address(reference + minLen - kLzpContextBytes),
                    sizeof(unsigned int)) == 0) &&
       (std::memcmp(std::to_address(input), std::to_address(reference),
                    sizeof(unsigned int)) == 0))
@@ -2200,7 +2302,7 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
       return false;
     }
 
-    int len = 4;
+    int len = kLzpContextBytes;
     for (; input + len < inputMinLenEnd; len += sizeof(unsigned int)) {
 #ifndef LIBBSC_NO_UNALIGNED_ACCESS
       if (load_input<unsigned int>(inputBytes, input, len) !=
@@ -2271,12 +2373,12 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
   auto output = outputBytes.begin();
   const auto outputStart = output;
   const auto outputEnd = outputBytes.end();
-  const auto outputEOB = outputEnd - 8;
+  const auto outputEOB = outputEnd - kLzpOutputMarginBytes;
 
   auto heuristic = input;
-  const auto inputMinLenEnd = inputEnd - minLen - 32;
+  const auto inputMinLenEnd = inputEnd - minLen - kLzpInputLookaheadBytes;
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < kLzpContextBytes; ++i) {
     *output++ = *input++;
   }
 
@@ -2296,15 +2398,16 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
 
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
       unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+          ((context >> kLzpHashMixHighShift) ^ context ^
+           (context >> kLzpHashMixLowShift)) & mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
       if (!try_generic_match(matchState, value)) {
         unsigned char const next = *output++ = *input++;
-        context = (context << 8U) | next;
+        context = (context << kBitsPerByte) | next;
         if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-          *output++ = 255;
+          *output++ = kLzpEscapedMatchFlag;
         }
       }
     }
@@ -2315,14 +2418,15 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
 
     while ((input < inputEnd) && (output < outputEOB)) {
       unsigned int const index =
-          ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+          ((context >> kLzpHashMixHighShift) ^ context ^
+           (context >> kLzpHashMixLowShift)) & mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
       unsigned char const next = *output++ = *input++;
-      context = (context << 8U) | next;
+      context = (context << kBitsPerByte) | next;
       if (next == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-        *output++ = 255;
+        *output++ = kLzpEscapedMatchFlag;
       }
     }
   }
@@ -2335,7 +2439,8 @@ auto bsc_lzp_encode_block(const unsigned char *input,
                           const unsigned char *inputEnd, unsigned char *output,
                           unsigned char *outputEnd, int hashSize, int minLen)
     -> int {
-  if (inputEnd - input - minLen < 32 || outputEnd - output <= 8) {
+  if (inputEnd - input - minLen < kLzpInputLookaheadBytes ||
+      outputEnd - output <= kLzpOutputMarginBytes) {
     return LIBBSC_NOT_COMPRESSIBLE;
   }
 
@@ -2382,25 +2487,27 @@ template <typename InputIterator>
 auto decode_lzp_fast(LzpDecodeState<InputIterator> &state) -> bool {
   auto &[input, inputEnd, output, outputStart, outputEnd, lookup, mask,
          minLen] = state;
-  auto prev4 = load_unaligned<unsigned int>(output - 4);
+  auto prev4 = load_unaligned<unsigned int>(output - kLzpContextBytes);
 
-  while (inputEnd - input > 8 && outputEnd - output >= 4) {
+  while (inputEnd - input > 2 * kLzpContextBytes &&
+         outputEnd - output >= kLzpContextBytes) {
     const auto next4 = load_unaligned<unsigned int>(input);
     store_unaligned(output, next4);
-    std::uint64_t const next8 =
-        bsc_byteswap_uint64((static_cast<std::uint64_t>(next4) << 32U) | prev4);
+    std::uint64_t const next8 = bsc_byteswap_uint64(
+        (static_cast<std::uint64_t>(next4) << kLzpWideHalfBits) | prev4);
 
     int value = 0;
     int matchOffset = -1;
-    const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-    for (unsigned int probe = 0; probe < 4; ++probe) {
+    const auto mix =
+        (((next8 >> kLzpWideMixShift) ^ next8) >> kLzpWideMixLowShift) ^ next8;
+    for (unsigned int probe = 0; probe < kLzpHashProbeCount; ++probe) {
       const auto probeOffset = static_cast<int>(probe);
-      const auto index =
-          static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+      const auto index = static_cast<unsigned int>(
+          (mix >> ((4U - probe) * kBitsPerByte)) & mask);
       value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) =
           static_cast<int>(output - outputStart + probeOffset);
-      if (static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+      if (static_cast<unsigned char>(next8 >> ((3U - probe) * kBitsPerByte)) ==
               LIBBSC_LZP_MATCH_FLAG &&
           value > 0) {
         matchOffset = probeOffset;
@@ -2409,14 +2516,14 @@ auto decode_lzp_fast(LzpDecodeState<InputIterator> &state) -> bool {
     }
     if (matchOffset < 0) {
       prev4 = next4;
-      input += 4;
-      output += 4;
+      input += kLzpContextBytes;
+      output += kLzpContextBytes;
       continue;
     }
     input += matchOffset + 1;
     output += matchOffset;
 
-    if (*input != 255) {
+    if (*input != kLzpEscapedMatchFlag) {
       if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
                       outputEnd)) {
         return false;
@@ -2425,7 +2532,7 @@ auto decode_lzp_fast(LzpDecodeState<InputIterator> &state) -> bool {
       input++;
       output++;
     }
-    prev4 = load_unaligned<unsigned int>(output - 4);
+    prev4 = load_unaligned<unsigned int>(output - kLzpContextBytes);
   }
   return true;
 }
@@ -2442,7 +2549,8 @@ auto decode_lzp_remaining(LzpDecodeState<InputIterator> &state) -> int {
       return LIBBSC_DATA_CORRUPT;
     }
     unsigned int const index =
-        ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+        ((context >> kLzpHashMixHighShift) ^ context ^
+         (context >> kLzpHashMixLowShift)) & mask;
     int const value = lookup_entry(lookup, index);
     lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
     if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
@@ -2450,7 +2558,7 @@ auto decode_lzp_remaining(LzpDecodeState<InputIterator> &state) -> int {
       if (input == inputEnd) {
         return LIBBSC_UNEXPECTED_EOB;
       }
-      if (*input != 255) {
+      if (*input != kLzpEscapedMatchFlag) {
         if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
                         outputEnd)) {
           return LIBBSC_DATA_CORRUPT;
@@ -2458,10 +2566,11 @@ auto decode_lzp_remaining(LzpDecodeState<InputIterator> &state) -> int {
         context = context_before(output);
       } else {
         input++;
-        context = (context << 8U) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
+        context =
+            (context << kBitsPerByte) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
       }
     } else {
-      context = (context << 8U) | (*output++ = *input++);
+      context = (context << kBitsPerByte) | (*output++ = *input++);
     }
   }
   return static_cast<int>(output - outputStart);
@@ -2471,7 +2580,8 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
                           const unsigned char *inputEndPtr, int hashSize,
                           unsigned char *RESTRICT outputPtr, int outputSize,
                           int minLen) -> int {
-  if (inputEndPtr - inputPtr < 4 || outputSize < 4) {
+  if (inputEndPtr - inputPtr < kLzpContextBytes ||
+      outputSize < kLzpContextBytes) {
     return LIBBSC_UNEXPECTED_EOB;
   }
 
@@ -2495,13 +2605,13 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
       .minLen = minLen,
   };
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < kLzpContextBytes; ++i) {
     *state.output++ = *state.input++;
   }
 
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
-  if (hashSize <= 17 && !decode_lzp_fast(state)) {
+  if (hashSize <= kLzpFastDecodeMaxHashBits && !decode_lzp_fast(state)) {
     return LIBBSC_DATA_CORRUPT;
   }
 #endif
@@ -2517,23 +2627,24 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
                                                   static_cast<size_t>(length));
   const std::span<unsigned char> outputBytes(output,
                                              static_cast<size_t>(length));
-  if (bsc_lzp_num_blocks(length) == 1) {
+  if (bsc_num_blocks_for_length(length) == 1) {
     const auto outputBlock =
-        outputBytes.subspan(1, static_cast<size_t>(length - 2));
+        outputBytes.subspan(kBlockTableHeaderBytes,
+                            static_cast<size_t>(length - 2));
     int result = bsc_lzp_encode_block(
         inputBytes.data(), std::to_address(inputBytes.end()),
         outputBlock.data(), std::to_address(outputBlock.end()), hashSize,
         minLen);
     if (result >= LIBBSC_NO_ERROR) {
-      result = (outputBytes.front() = 1, result + 1);
+      result = (outputBytes.front() = 1, result + kBlockTableHeaderBytes);
     }
 
     return result;
   }
 
-  int const nBlocks = bsc_lzp_num_blocks(length);
+  int const nBlocks = bsc_num_blocks_for_length(length);
   int const chunkSize = length / nBlocks;
-  int outputPtr = 1 + (8 * nBlocks);
+  int outputPtr = kBlockTableHeaderBytes + (kBlockTableEntryBytes * nBlocks);
 
   outputBytes.front() = nBlocks;
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
@@ -2557,10 +2668,13 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
       std::memcpy(outputBlock.data(), inputBlock.data(), inputSize);
     }
 
-    const auto header =
-        outputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
+    const auto header = outputBytes.subspan(
+        kBlockTableHeaderBytes +
+            (kBlockTableEntryBytes * static_cast<size_t>(blockId)),
+        kBlockTableEntryBytes);
     std::memcpy(header.data(), &inputSize, sizeof(int));
-    std::memcpy(header.subspan(4).data(), &result, sizeof(int));
+    std::memcpy(header.subspan(kBlockTableCompressedSizeOffset).data(), &result,
+                sizeof(int));
 
     outputPtr += result;
   }
@@ -2580,12 +2694,14 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
   int const nBlocks = inputBytes.front();
 
   if (nBlocks == 1) {
-    const auto block = inputBytes.subspan(1);
+    const auto block = inputBytes.subspan(kBlockTableHeaderBytes);
     return bsc_lzp_decode_block(block.data(), std::to_address(block.end()),
                                 hashSize, output, outputSize, minLen);
   }
 
-  const auto tableSize = 1U + (8U * static_cast<size_t>(nBlocks));
+  const auto tableSize =
+      kBlockTableHeaderBytes +
+      (kBlockTableEntryBytes * static_cast<size_t>(nBlocks));
   if (nBlocks == 0 || tableSize > inputBytes.size()) {
     return LIBBSC_DATA_CORRUPT;
   }
@@ -2596,10 +2712,14 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
   for (int blockId = 0; blockId < nBlocks; ++blockId) {
     int blockInputSize = 0;
     int blockOutputSize = 0;
-    const auto header =
-        inputBytes.subspan(1 + (8 * static_cast<size_t>(blockId)), 8);
+    const auto header = inputBytes.subspan(
+        kBlockTableHeaderBytes +
+            (kBlockTableEntryBytes * static_cast<size_t>(blockId)),
+        kBlockTableEntryBytes);
     std::memcpy(&blockOutputSize, header.data(), sizeof(int));
-    std::memcpy(&blockInputSize, header.subspan(4).data(), sizeof(int));
+    std::memcpy(&blockInputSize,
+                header.subspan(kBlockTableCompressedSizeOffset).data(),
+                sizeof(int));
     if (blockInputSize < 0 || blockOutputSize < 0 ||
         static_cast<size_t>(blockInputSize) > inputBytes.size() - inputOffset ||
         static_cast<size_t>(blockOutputSize) > outputCapacity - outputOffset) {
@@ -2726,10 +2846,19 @@ namespace {
 
 #include "../tables/libbsc_run_state_table.inc"
 
+constexpr unsigned kRankStateRunShift = 11U;
+constexpr unsigned kRankStateRankShift = 3U;
+constexpr unsigned kRunStateRankZeroShift = 10U;
+constexpr unsigned kRunStateRunShift = 6U;
+constexpr unsigned kRunStateRankShift = 3U;
+constexpr int kRunStateFieldMaximum = 7;
+
 INLINE auto model_rank_state(const int contextRank4, const int contextRun,
                              const int rankSizeHistory) -> int {
-  const auto table_index = (static_cast<unsigned int>(contextRun) << 11U) |
-                           (static_cast<unsigned int>(contextRank4) << 3U) |
+  const auto table_index = (static_cast<unsigned int>(contextRun)
+                            << kRankStateRunShift) |
+                           (static_cast<unsigned int>(contextRank4)
+                            << kRankStateRankShift) |
                            static_cast<unsigned int>(rankSizeHistory);
   return *std::next(std::data(model_rank_state_table),
                     static_cast<std::ptrdiff_t>(table_index));
@@ -2738,10 +2867,14 @@ INLINE auto model_rank_state(const int contextRank4, const int contextRun,
 INLINE auto model_run_state(const int contextRank0, const int contextRun,
                             const int rank, const int runSizeHistory) -> int {
   const auto table_index =
-      (static_cast<unsigned int>(contextRank0) << 10U) |
-      (static_cast<unsigned int>(contextRun) << 6U) |
-      (static_cast<unsigned int>(rank < 7 ? rank : 7) << 3U) |
-      static_cast<unsigned int>(runSizeHistory < 7 ? runSizeHistory : 7);
+      (static_cast<unsigned int>(contextRank0) << kRunStateRankZeroShift) |
+      (static_cast<unsigned int>(contextRun) << kRunStateRunShift) |
+      (static_cast<unsigned int>(
+           rank < kRunStateFieldMaximum ? rank : kRunStateFieldMaximum)
+       << kRunStateRankShift) |
+      static_cast<unsigned int>(runSizeHistory < kRunStateFieldMaximum
+                                    ? runSizeHistory
+                                    : kRunStateFieldMaximum);
   return *std::next(std::data(model_run_state_table),
                     static_cast<std::ptrdiff_t>(table_index));
 }
@@ -2904,6 +3037,13 @@ template <std::size_t Columns>
 using QlfcModelTable =
     std::array<std::array<std::int16_t, Columns>, ALPHABET_SIZE>;
 using QlfcModelRow = std::array<std::int16_t, ALPHABET_SIZE>;
+constexpr std::size_t kQlfcRankBitContexts = 8;
+constexpr std::size_t kQlfcRunBitContexts = 32;
+constexpr int kQlfcMaxRunExponent = 31;
+constexpr int kUniformProbability = 2048;
+constexpr int kBinaryContextRadix = 2;
+constexpr int kRankContextRadix = 4;
+constexpr int kThreeWayContextMaximum = 3;
 
 struct QlfcStatisticalModel1 {
 
@@ -2914,9 +3054,9 @@ public:
     QlfcModelRow CharModel{};
 
     struct Exponent {
-      std::array<std::int16_t, 8> StaticModel{};
-      QlfcModelTable<8> StateModel{};
-      QlfcModelTable<8> CharModel{};
+      std::array<std::int16_t, kQlfcRankBitContexts> StaticModel{};
+      QlfcModelTable<kQlfcRankBitContexts> StateModel{};
+      QlfcModelTable<kQlfcRankBitContexts> CharModel{};
     } Exponent;
 
     struct MantissaModel {
@@ -2924,7 +3064,7 @@ public:
       QlfcModelTable<ALPHABET_SIZE> StateModel{};
       QlfcModelTable<ALPHABET_SIZE> CharModel{};
     };
-    std::array<MantissaModel, 8> Mantissa{};
+    std::array<MantissaModel, kQlfcRankBitContexts> Mantissa{};
 
     struct Escape {
       QlfcModelRow StaticModel{};
@@ -2940,17 +3080,17 @@ public:
     QlfcModelRow CharModel{};
 
     struct Exponent {
-      std::array<std::int16_t, 32> StaticModel{};
-      QlfcModelTable<32> StateModel{};
-      QlfcModelTable<32> CharModel{};
+      std::array<std::int16_t, kQlfcRunBitContexts> StaticModel{};
+      QlfcModelTable<kQlfcRunBitContexts> StateModel{};
+      QlfcModelTable<kQlfcRunBitContexts> CharModel{};
     } Exponent;
 
     struct MantissaModel {
-      std::array<std::int16_t, 32> StaticModel{};
-      QlfcModelTable<32> StateModel{};
-      QlfcModelTable<32> CharModel{};
+      std::array<std::int16_t, kQlfcRunBitContexts> StaticModel{};
+      QlfcModelTable<kQlfcRunBitContexts> StateModel{};
+      QlfcModelTable<kQlfcRunBitContexts> CharModel{};
     };
-    std::array<MantissaModel, 32> Mantissa{};
+    std::array<MantissaModel, kQlfcRunBitContexts> Mantissa{};
 
   } Run;
 };
@@ -2964,6 +3104,11 @@ class RangeCoder {
 private:
   static constexpr unsigned int kCarryThreshold = 0xFFFF0000U;
   static constexpr unsigned int kRangeInitial = 0xFFFFFFFFU;
+  static constexpr unsigned int kRangeChunkBits = 16U;
+  static constexpr unsigned int kRangeWordBits = 32U;
+  static constexpr unsigned int kProbabilityBits = 12U;
+  static constexpr unsigned int kRangeMinimum = 1U << kRangeChunkBits;
+  static constexpr int kEncoderOutputMargin = 16;
 
   std::uint64_t ari_low = 0U;
 
@@ -2996,7 +3141,7 @@ private:
 
   NOINLINE auto ShiftLowSlow() -> unsigned int {
     const auto low32 = static_cast<unsigned int>(ari_low);
-    const auto carry = static_cast<unsigned int>(ari_low >> 32U);
+    const auto carry = static_cast<unsigned int>(ari_low >> kRangeWordBits);
     if (low32 < kCarryThreshold || carry != 0U) {
       OutputShort(ari_cache + carry);
       if (ari_ffnum != 0U) {
@@ -3006,26 +3151,27 @@ private:
           --ari_ffnum;
         }
       }
-      ari_cache = low32 >> 16U;
+      ari_cache = low32 >> kRangeChunkBits;
     } else {
       ari_ffnum++;
     }
     // The carry is always clear here: it was either zero or consumed above.
-    ari_low = static_cast<std::uint32_t>(low32 << 16U);
+    ari_low = static_cast<std::uint32_t>(low32 << kRangeChunkBits);
 
-    return ari_range << 16U;
+    return ari_range << kRangeChunkBits;
   }
 
   NOINLINE auto ShiftLow() -> unsigned int {
     const auto ari_low32 = static_cast<unsigned int>(ari_low);
 
     if (ari_ffnum == 0U && ari_low32 < kCarryThreshold) {
-      OutputShort(ari_cache + static_cast<unsigned int>(ari_low >> 32U));
+      OutputShort(ari_cache +
+                  static_cast<unsigned int>(ari_low >> kRangeWordBits));
 
-      ari_cache = ari_low32 >> 16U;
-      ari_low = ari_low32 << 16U;
+      ari_cache = ari_low32 >> kRangeChunkBits;
+      ari_low = ari_low32 << kRangeChunkBits;
 
-      return ari_range << 16U;
+      return ari_range << kRangeChunkBits;
     }
 
     return ShiftLowSlow();
@@ -3037,7 +3183,7 @@ public:
   INLINE auto InitEncoder(unsigned char *output, int outputSize) -> void {
     ari_outputStart = output;
     ari_output = output;
-    ari_outputEOB = std::next(output, outputSize - 16);
+    ari_outputEOB = std::next(output, outputSize - kEncoderOutputMargin);
     ari_low = 0;
     ari_ffnum = 0;
     ari_cache = 0;
@@ -3045,7 +3191,7 @@ public:
   };
 
   INLINE auto FinishEncoder() -> int {
-    if (ari_range < 0x10000) {
+    if (ari_range < kRangeMinimum) {
       ShiftLow();
     }
 
@@ -3055,18 +3201,18 @@ public:
     return static_cast<int>(std::distance(ari_outputStart, ari_output));
   }
 
-  template <unsigned int P = 12U>
+  template <unsigned int P = kProbabilityBits>
   INLINE auto EncodeBit0(int probability) -> void {
-    if (ari_range < 0x10000) {
+    if (ari_range < kRangeMinimum) {
       ari_range = ShiftLow();
     }
 
     ari_range = (ari_range >> P) * probability;
   }
 
-  template <unsigned int P = 12U>
+  template <unsigned int P = kProbabilityBits>
   INLINE auto EncodeBit1(int probability) -> void {
-    if (ari_range < 0x10000) {
+    if (ari_range < kRangeMinimum) {
       ari_range = ShiftLow();
     }
 
@@ -3075,9 +3221,9 @@ public:
     ari_range -= range;
   }
 
-  template <unsigned int P = 12U>
+  template <unsigned int P = kProbabilityBits>
   INLINE auto EncodeBit(unsigned int bit, int probability) -> void {
-    if (ari_range < 0x10000) {
+    if (ari_range < kRangeMinimum) {
       ari_range = ShiftLow();
     }
 
@@ -3089,14 +3235,14 @@ public:
 
   INLINE auto EncodeBit(unsigned int bit) -> void {
     if (bit != 0U) {
-      EncodeBit1(2048);
+      EncodeBit1(kUniformProbability);
     } else {
-      EncodeBit0(2048);
+      EncodeBit0(kUniformProbability);
     }
   };
 
   INLINE auto EncodeWord(unsigned int word) -> void {
-    for (unsigned int bit = 32U; bit > 0U;) {
+    for (unsigned int bit = kRangeWordBits; bit > 0U;) {
       --bit;
       EncodeBit(word & (1U << bit));
     }
@@ -3107,16 +3253,16 @@ public:
     ari_input_remaining = static_cast<std::size_t>(inputSize);
     ari_code = 0;
     ari_range = kRangeInitial;
-    ari_code = (ari_code << 16U) | InputShort();
-    ari_code = (ari_code << 16U) | InputShort();
-    ari_code = (ari_code << 16U) | InputShort();
+    ari_code = (ari_code << kRangeChunkBits) | InputShort();
+    ari_code = (ari_code << kRangeChunkBits) | InputShort();
+    ari_code = (ari_code << kRangeChunkBits) | InputShort();
   };
 
-  template <unsigned int P = 12U>
+  template <unsigned int P = kProbabilityBits>
   INLINE auto DecodeBit(int probability) -> int {
-    if (ari_range < 0x10000) {
-      ari_range <<= 16U;
-      ari_code = (ari_code << 16U) | InputShort();
+    if (ari_range < kRangeMinimum) {
+      ari_range <<= kRangeChunkBits;
+      ari_code = (ari_code << kRangeChunkBits) | InputShort();
     }
 
     const unsigned int range = (ari_range >> P) * probability;
@@ -3128,11 +3274,13 @@ public:
     return bit;
   }
 
-  INLINE auto DecodeBit() -> unsigned int { return DecodeBit(2048); }
+  INLINE auto DecodeBit() -> unsigned int {
+    return DecodeBit(kUniformProbability);
+  }
 
   INLINE auto DecodeWord() -> unsigned int {
     unsigned int word = 0;
-    for (int bit = 31; bit >= 0; --bit) {
+    for (int bit = static_cast<int>(kRangeWordBits) - 1; bit >= 0; --bit) {
       word += word + DecodeBit();
     }
     return word;
@@ -3180,10 +3328,12 @@ INLINE auto checked_pointer_index(Element *values, std::size_t extent,
 INLINE auto weighted_probability(int char_value, int state_value,
                                  int static_value, int char_weight,
                                  int state_weight, int static_weight) -> int {
+  constexpr int kWeightScale = 32;
   int const weighted = (char_value * char_weight) +
                        (state_value * state_weight) +
                        (static_value * static_weight);
-  return weighted >= 0 ? weighted / 32 : -1 - ((-1 - weighted) / 32);
+  return weighted >= 0 ? weighted / kWeightScale
+                       : -1 - ((-1 - weighted) / kWeightScale);
 }
 
 INLINE auto highest_set_bit(unsigned int value) -> int {
@@ -3198,6 +3348,17 @@ INLINE auto advance_context(int context, int factor, int value, int modulus)
 constexpr int kAverageRankMultiplier = 124;
 constexpr int kAverageRankContribution = 4;
 constexpr int kAverageRankDivisor = 128;
+constexpr int kRankZeroContextCount = 8;
+constexpr int kRankContextCount = 256;
+constexpr int kRunContextCount = 16;
+constexpr int kAverageRankContextCutoff = 32;
+constexpr int kShortRunExponentCutoff = 5;
+constexpr int kSymbolMostSignificantBit =
+    std::numeric_limits<unsigned char>::digits - 1;
+constexpr int kRunHistoryDivisor = 4;
+constexpr int kRunHistorySingleBias = 2;
+constexpr int kRunHistoryExponentWeight = 3;
+constexpr int kRunHistoryExponentBias = 3;
 
 } // namespace
 
@@ -3205,8 +3366,17 @@ constexpr int kAverageRankDivisor = 128;
 
 namespace {
 
+constexpr std::size_t kQlfcSimdBlockBytes = 16;
+#if LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
+constexpr int kQlfcScanWordBytes = sizeof(std::uint64_t);
+#endif
+
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2 ||                           \
     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
+
+constexpr signed char kLowestSignedRank =
+    std::numeric_limits<signed char>::min();
+constexpr int kSignedRankBias = -kLowestSignedRank;
 
 INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
                                     ptrdiff_t index, unsigned char currentChar)
@@ -3214,29 +3384,31 @@ INLINE auto bsc_qlfc_transform_scan(std::span<const unsigned char> input,
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
   __m128i const value = _mm_set1_epi8(static_cast<char>(currentChar));
 
-  while (index >= 16) {
-    index -= 16;
-    auto const inputBlock = input.subspan(static_cast<std::size_t>(index), 16);
+  while (std::cmp_greater_equal(index, kQlfcSimdBlockBytes)) {
+    index -= static_cast<ptrdiff_t>(kQlfcSimdBlockBytes);
+    auto const inputBlock =
+        input.subspan(static_cast<std::size_t>(index), kQlfcSimdBlockBytes);
     unsigned int const mask =
         static_cast<unsigned int>(_mm_movemask_epi8(
             _mm_cmpeq_epi8(load_simd<__m128i>(inputBlock), value))) ^
-        0xffffU;
+        UINT16_MAX;
     if (mask != 0) {
       return index + static_cast<ptrdiff_t>(highest_set_bit(mask));
     }
   }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
   std::uint64_t value = currentChar;
-  value |= (value << 8U);
-  value |= (value << 16U);
-  value |= (value << 32U);
+  value |= (value << kBitsPerByte);
+  value |= (value << (2U * kBitsPerByte));
+  value |= (value << (4U * kBitsPerByte));
 
-  while (index >= 8) {
-    index -= 8;
-    auto const inputBlock = input.subspan(static_cast<std::size_t>(index), 8);
+  while (index >= kQlfcScanWordBytes) {
+    index -= kQlfcScanWordBytes;
+    auto const inputBlock =
+        input.subspan(static_cast<std::size_t>(index), kQlfcScanWordBytes);
     std::uint64_t const mask = load_simd<std::uint64_t>(inputBlock) ^ value;
     if (mask != 0) {
-      return index + (bsc_bit_scan_reverse64(mask) / 8U);
+      return index + (bsc_bit_scan_reverse64(mask) / kBitsPerByte);
     }
   }
 #endif
@@ -3268,7 +3440,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
   std::span<signed char, ALPHABET_SIZE> const ranksSpan{ranks};
 
   for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
-    ranks.at(position) = static_cast<signed char>(position - 128);
+    ranks.at(position) = static_cast<signed char>(position - kSignedRankBias);
   }
   for (signed char &flag : flags) {
     flag = 0;
@@ -3295,14 +3467,14 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     rank2 += (rank1 > rank2) ? 1 : 0;
 
     bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() =
-        rank1 + 128;
+        rank1 + kSignedRankBias;
     if (flags.at(currentChar1) == 0) {
       flags.at(currentChar1) = 1;
       bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
           nSymbols++;
     }
     bufferSpan.subspan(static_cast<std::size_t>(--buffer_offset)).front() =
-        rank2 + 128;
+        rank2 + kSignedRankBias;
     if (flags.at(currentChar2) == 0) {
       flags.at(currentChar2) = 1;
       bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
@@ -3315,8 +3487,10 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     __m512i first_vector;
     __m512i second_vector;
 
-    first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 0>());
-    second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 1>());
+    first_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = _mm512_sub_epi8(
         _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
                                           rank1_vector, first_vector))),
@@ -3325,11 +3499,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
                                            rank1_vector, second_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<64 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<64 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 2>());
-    second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 3>());
+    first_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = _mm512_sub_epi8(
         _mm512_sub_epi8(first_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
                                           rank1_vector, first_vector))),
@@ -3338,16 +3514,18 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm512_sub_epi8(second_vector, _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(
                                            rank1_vector, second_vector))),
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<64 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<64 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
     __m256i const rank1_vector = _mm256_set1_epi8(rank1);
     __m256i const rank2_vector = _mm256_set1_epi8(rank2);
     __m256i first_vector;
     __m256i second_vector;
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 0>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 1>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = _mm256_sub_epi8(
         _mm256_sub_epi8(first_vector,
                         _mm256_cmpgt_epi8(rank1_vector, first_vector)),
@@ -3356,11 +3534,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm256_sub_epi8(second_vector,
                         _mm256_cmpgt_epi8(rank1_vector, second_vector)),
         _mm256_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 2>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 3>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = _mm256_sub_epi8(
         _mm256_sub_epi8(first_vector,
                         _mm256_cmpgt_epi8(rank1_vector, first_vector)),
@@ -3369,11 +3549,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm256_sub_epi8(second_vector,
                         _mm256_cmpgt_epi8(rank1_vector, second_vector)),
         _mm256_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 4>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 5>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector = _mm256_sub_epi8(
         _mm256_sub_epi8(first_vector,
                         _mm256_cmpgt_epi8(rank1_vector, first_vector)),
@@ -3382,11 +3564,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm256_sub_epi8(second_vector,
                         _mm256_cmpgt_epi8(rank1_vector, second_vector)),
         _mm256_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 6>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 7>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector = _mm256_sub_epi8(
         _mm256_sub_epi8(first_vector,
                         _mm256_cmpgt_epi8(rank1_vector, first_vector)),
@@ -3395,16 +3579,18 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm256_sub_epi8(second_vector,
                         _mm256_cmpgt_epi8(rank1_vector, second_vector)),
         _mm256_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
     __m128i const rank1_vector = _mm_set1_epi8(rank1);
     __m128i const rank2_vector = _mm_set1_epi8(rank2);
     __m128i first_vector;
     __m128i second_vector;
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 0>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 1>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3412,11 +3598,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 2>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 3>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3424,11 +3612,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 4>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 5>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3436,11 +3626,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 6>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 7>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3448,11 +3640,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 8>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 9>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 8>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 9>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3460,11 +3654,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 10>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 11>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 10>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 11>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3472,11 +3668,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 12>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 13>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 12>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 13>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3484,11 +3682,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 14>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 15>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 14>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 15>());
     first_vector = _mm_sub_epi8(
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank1_vector, first_vector)),
         _mm_cmpgt_epi8(rank2_vector, first_vector));
@@ -3496,16 +3696,18 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(_mm_sub_epi8(second_vector,
                                   _mm_cmpgt_epi8(rank1_vector, second_vector)),
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank1_vector = vdupq_n_s8(rank1);
     const int8x16_t rank2_vector = vdupq_n_s8(rank2);
     int8x16_t first_vector;
     int8x16_t second_vector;
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3514,11 +3716,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 2>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 3>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3527,11 +3731,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 4>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 5>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3540,11 +3746,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 6>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 7>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3553,11 +3761,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 8>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 9>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 8>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 9>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3566,11 +3776,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 10>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 11>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 10>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 11>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3579,11 +3791,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 12>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 13>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 12>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 13>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3592,11 +3806,13 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 14>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 15>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 14>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 15>());
     first_vector = vsubq_s8(
         vsubq_s8(first_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, first_vector))),
@@ -3605,17 +3821,17 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank1_vector, second_vector))),
         vreinterpretq_s8_u8(vcgtq_s8(rank2_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
 #else
-    for (int t = 0; t < 256; ++t) {
+    for (int t = 0; t < ALPHABET_SIZE; ++t) {
       ranks.at(t) -= (rank1 > ranks.at(t) ? (signed char)-1 : (signed char)0) +
                      (rank2 > ranks.at(t) ? (signed char)-1 : (signed char)0);
     }
 #endif
 
-    ranks.at(currentChar1) = -127;
-    ranks.at(currentChar2) = -128;
+    ranks.at(currentChar1) = static_cast<signed char>(kLowestSignedRank + 1);
+    ranks.at(currentChar2) = kLowestSignedRank;
   }
 
   if (position >= 0) {
@@ -3624,7 +3840,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
 
     --buffer_offset;
     bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
-        static_cast<unsigned char>(static_cast<int>(rank) + 128);
+        static_cast<unsigned char>(static_cast<int>(rank) + kSignedRankBias);
     if (flags.at(currentChar) == 0) {
       flags.at(currentChar) = 1;
       bufferSpan.subspan(static_cast<std::size_t>(buffer_offset)).front() =
@@ -3636,241 +3852,286 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     __m512i first_vector;
     __m512i second_vector;
 
-    first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 0>());
-    second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 1>());
+    first_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = _mm512_sub_epi8(
         first_vector,
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
     second_vector = _mm512_sub_epi8(
         second_vector,
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<64 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<64 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 2>());
-    second_vector = load_simd<__m512i>(ranksSpan.subspan<64 * 3>());
+    first_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m512i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = _mm512_sub_epi8(
         first_vector,
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, first_vector)));
     second_vector = _mm512_sub_epi8(
         second_vector,
         _mm512_movm_epi8(_mm512_cmpgt_epi8_mask(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<64 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<64 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_AVX2
     __m256i const rank_vector = _mm256_set1_epi8(rank);
     __m256i first_vector;
     __m256i second_vector;
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 0>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 1>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = _mm256_sub_epi8(
         first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
     second_vector = _mm256_sub_epi8(
         second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 2>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 3>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = _mm256_sub_epi8(
         first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
     second_vector = _mm256_sub_epi8(
         second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 4>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 5>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector = _mm256_sub_epi8(
         first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
     second_vector = _mm256_sub_epi8(
         second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 6>());
-    second_vector = load_simd<__m256i>(ranksSpan.subspan<32 * 7>());
+    first_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<__m256i>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector = _mm256_sub_epi8(
         first_vector, _mm256_cmpgt_epi8(rank_vector, first_vector));
     second_vector = _mm256_sub_epi8(
         second_vector, _mm256_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<32 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<32 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 #elif LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
     __m128i const rank_vector = _mm_set1_epi8(rank);
     __m128i first_vector;
     __m128i second_vector;
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 0>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 1>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 2>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 3>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 4>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 5>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 6>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 7>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 8>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 9>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 8>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 9>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 10>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 11>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 10>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 11>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 12>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 13>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 12>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 13>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
 
-    first_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 14>());
-    second_vector = load_simd<__m128i>(ranksSpan.subspan<16 * 15>());
+    first_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 14>());
+    second_vector =
+        load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 15>());
     first_vector =
         _mm_sub_epi8(first_vector, _mm_cmpgt_epi8(rank_vector, first_vector));
     second_vector =
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
-    store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank_vector = vdupq_n_s8(rank);
     int8x16_t first_vector;
     int8x16_t second_vector;
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 0>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 1>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 0>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 1>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 0>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 1>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 0>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 1>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 2>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 3>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 2>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 3>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 2>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 3>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 4>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 5>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 4>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 5>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 4>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 5>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 4>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 5>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 6>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 7>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 6>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 7>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 6>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 7>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 6>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 7>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 8>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 9>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 8>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 9>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 8>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 9>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 8>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 9>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 10>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 11>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 10>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 11>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 10>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 11>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 10>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 11>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 12>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 13>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 12>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 13>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 12>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 13>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 12>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 13>(), second_vector);
 
-    first_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 14>());
-    second_vector = load_simd<int8x16_t>(ranksSpan.subspan<16 * 15>());
+    first_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 14>());
+    second_vector =
+        load_simd<int8x16_t>(ranksSpan.subspan<sizeof(first_vector) * 15>());
     first_vector = vsubq_s8(
         first_vector, vreinterpretq_s8_u8(vcgtq_s8(rank_vector, first_vector)));
     second_vector =
         vsubq_s8(second_vector,
                  vreinterpretq_s8_u8(vcgtq_s8(rank_vector, second_vector)));
-    store_simd(ranksSpan.subspan<16 * 14>(), first_vector);
-    store_simd(ranksSpan.subspan<16 * 15>(), second_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
+    store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
 #else
-    for (int t = 0; t < 256; ++t) {
+    for (int t = 0; t < ALPHABET_SIZE; ++t) {
       ranks.at(t) -= (ranks.at(t) < rank ? -1 : 0);
     }
 #endif
 
-    ranks.at(currentChar) = -128;
+    ranks.at(currentChar) = kLowestSignedRank;
   }
 
   bufferSpan.back() = 1;
 
   for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
-    checked_index(tableSpan,
-                  static_cast<std::size_t>(ranks.at(position) + 128)) =
+    checked_index(tableSpan, static_cast<std::size_t>(
+                                 static_cast<ptrdiff_t>(ranks.at(position)) +
+                                 kSignedRankBias)) =
         static_cast<unsigned char>(position);
   }
   for (ptrdiff_t position = 1; position < ALPHABET_SIZE; ++position) {
@@ -4022,7 +4283,7 @@ auto encode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
       &checked_index(model->Rank.CharModel, currentChar);
   std::int16_t *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
-  if (avgRank < 32) {
+  if (avgRank < kAverageRankContextCutoff) {
     if (rank == 1) {
       rankHistory.at(currentChar) = 0;
 
@@ -4206,7 +4467,9 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   staticPredictor = &model->Run.StaticModel;
 
   if (runSize == 1) {
-    runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
+    runHistory.at(currentChar) =
+        (runHistory.at(currentChar) + kRunHistorySingleBias) /
+        kRunHistoryDivisor;
 
     int const probability =
         weighted_probability(*charPredictor, *statePredictor, *staticPredictor,
@@ -4236,7 +4499,9 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
 
     int const bitRunSize = highest_set_bit(static_cast<unsigned int>(runSize));
     runHistory.at(currentChar) =
-        (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
+        (runHistory.at(currentChar) +
+         (kRunHistoryExponentWeight * bitRunSize) + kRunHistoryExponentBias) /
+        kRunHistoryDivisor;
 
     statePredictor =
         std::span{checked_index(model->Run.Exponent.StateModel, state)}.data();
@@ -4317,22 +4582,32 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
       int const next_context_value =
           context + context + static_cast<int>(bit_value);
       context++;
-      if (bitRunSize <= 5) {
+      if (bitRunSize <= kShortRunExponentCutoff) {
         context = next_context_value;
       }
       coder.EncodeBit(bit_value, probability);
     }
   }
 
-  contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-  contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-  contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
+  contextRank0 = advance_context(contextRank0, kBinaryContextRadix,
+                                 rank == 0 ? 1 : 0,
+                                 kRankZeroContextCount);
+  contextRank4 =
+      advance_context(contextRank4, kRankContextRadix,
+                      rank < kThreeWayContextMaximum
+                          ? rank
+                          : kThreeWayContextMaximum,
+                      kRankContextCount);
+  contextRun =
+      advance_context(contextRun, kBinaryContextRadix,
+                      runSize < kThreeWayContextMaximum ? 1 : 0,
+                      kRunContextCount);
 }
 
 auto encode_mtf_header(RangeCoder &coder,
                        const std::array<unsigned char, ALPHABET_SIZE> &MTFTable)
     -> int {
-  int maxRank = 7;
+  int maxRank = kSymbolMostSignificantBit;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
   for (unsigned char &used_char : usedChar) {
     used_char = 0;
@@ -4342,7 +4617,7 @@ auto encode_mtf_header(RangeCoder &coder,
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
     int const currentChar = MTFTable.at(rank);
 
-    for (int bit = 7; bit >= 0; --bit) {
+    for (int bit = kSymbolMostSignificantBit; bit >= 0; --bit) {
       bool bit0 = false;
       bool bit1 = false;
 
@@ -4428,40 +4703,43 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
       std::size_t const inputStart = inputOffset;
       ++inputOffset;
 
-      if (rankArray.size() - rankOffset > 16) {
+      if (rankArray.size() - rankOffset > kQlfcSimdBlockBytes) {
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE2
         __m128i const value = _mm_set1_epi8(
             static_cast<char>(static_cast<unsigned char>(currentChar)));
 
         while (true) {
-          auto const inputBlock = inputSpan.subspan(inputOffset, 16);
+          auto const inputBlock =
+              inputSpan.subspan(inputOffset, kQlfcSimdBlockBytes);
           unsigned int const mask =
               static_cast<unsigned int>(_mm_movemask_epi8(
                   _mm_cmpeq_epi8(load_simd<__m128i>(inputBlock), value))) ^
-              0xffffU;
+              UINT16_MAX;
           if (mask != 0) {
             inputOffset += bsc_bit_scan_forward(mask);
             break;
           }
 
-          inputOffset += 16;
+          inputOffset += kQlfcSimdBlockBytes;
         }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
         std::uint64_t value = currentChar;
-        value |= (value << 8U);
-        value |= (value << 16U);
-        value |= (value << 32U);
+        value |= (value << kBitsPerByte);
+        value |= (value << (2U * kBitsPerByte));
+        value |= (value << (4U * kBitsPerByte));
 
         while (true) {
-          auto const inputBlock = inputSpan.subspan(inputOffset, 8);
+          auto const inputBlock =
+              inputSpan.subspan(inputOffset, kQlfcScanWordBytes);
           std::uint64_t const mask =
               load_simd<std::uint64_t>(inputBlock) ^ value;
           if (mask != 0) {
-            inputOffset += bsc_bit_scan_forward64(mask) / 8;
+            inputOffset +=
+                bsc_bit_scan_forward64(mask) / static_cast<int>(kBitsPerByte);
             break;
           }
 
-          inputOffset += 8;
+          inputOffset += kQlfcScanWordBytes;
         }
 #else
         while (inputSpan.subspan(inputOffset).front() == currentChar) {
@@ -4509,10 +4787,12 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
 #if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
-alignas(
-    64) constexpr std::array<std::array<unsigned char, 16>, 16> rank16_shuffle =
+alignas(64) constexpr std::array<
+    std::array<unsigned char, kQlfcSimdBlockBytes>,
+    kQlfcSimdBlockBytes> rank16_shuffle =
     []() constexpr {
-      std::array<std::array<unsigned char, 16>, 16> rows{};
+      std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
+                 kQlfcSimdBlockBytes> rows{};
       for (std::size_t shift = 0; shift < rows.size(); ++shift) {
         for (std::size_t index = 0; index < rows.at(shift).size(); ++index) {
           std::size_t value = index;
@@ -4532,7 +4812,7 @@ alignas(
 auto decode_mtf_header(RangeCoder &coder,
                        std::array<unsigned char, ALPHABET_SIZE> &MTFTable)
     -> int {
-  int maxRank = 7;
+  int maxRank = kSymbolMostSignificantBit;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
   for (unsigned char &used_char : usedChar) {
     used_char = 0;
@@ -4542,7 +4822,7 @@ auto decode_mtf_header(RangeCoder &coder,
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
     int currentChar = 0;
 
-    for (int bit = 7; bit >= 0; --bit) {
+    for (int bit = kSymbolMostSignificantBit; bit >= 0; --bit) {
       bool bit0 = false;
       bool bit1 = false;
 
@@ -4608,7 +4888,7 @@ auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   std::int16_t *RESTRICT staticPredictor = &model->Rank.StaticModel;
 
   int rank = 1;
-  if (avgRank < 32) {
+  if (avgRank < kAverageRankContextCutoff) {
     if (coder.DecodeBit(weighted_probability(
             *charPredictor, *statePredictor, *staticPredictor, F_RANK_TM_LR0,
             F_RANK_TM_LR1, F_RANK_TM_LR2)) != 0) {
@@ -4632,7 +4912,7 @@ auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
         if (bitRankSize == maxRank) {
           break;
         }
-        if (bitRankSize >= 8) {
+        if (bitRankSize >= static_cast<int>(kQlfcRankBitContexts)) {
           throw std::out_of_range("Invalid QLFC rank");
         }
         if (coder.DecodeBit(weighted_probability(
@@ -4770,19 +5050,21 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41
   std::size_t const rankBlock =
-      static_cast<std::size_t>(rank) & ~std::size_t{15};
+      static_cast<std::size_t>(rank) & ~(kQlfcSimdBlockBytes - 1);
   auto const tableBlock = MTFTableSpan.subspan(rankBlock);
   auto vector_value = load_simd<__m128i>(tableBlock);
   std::size_t const shuffleIndex =
-      static_cast<std::size_t>(rank) & std::size_t{15};
-  std::span<const unsigned char, 16> const shuffleRow{
+      static_cast<std::size_t>(rank) & (kQlfcSimdBlockBytes - 1);
+  std::span<const unsigned char, kQlfcSimdBlockBytes> const shuffleRow{
       rank16_shuffle.at(shuffleIndex)};
   store_simd(tableBlock,
              _mm_shuffle_epi8(_mm_insert_epi8(vector_value, currentChar, 0),
                               load_simd<__m128i>(shuffleRow)));
 
-  for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
-    auto const previousBlock = MTFTableSpan.subspan(offset - 16);
+  for (std::size_t offset = rankBlock; offset >= kQlfcSimdBlockBytes;
+       offset -= kQlfcSimdBlockBytes) {
+    auto const previousBlock =
+        MTFTableSpan.subspan(offset - kQlfcSimdBlockBytes);
     auto const previous_vector = load_simd<__m128i>(previousBlock);
     store_simd(previousBlock,
                _mm_alignr_epi8(vector_value, previous_vector, 1));
@@ -4790,20 +5072,22 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
   }
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
   std::size_t const rankBlock =
-      static_cast<std::size_t>(rank) & ~std::size_t{15};
+      static_cast<std::size_t>(rank) & ~(kQlfcSimdBlockBytes - 1);
   auto const tableBlock = MTFTableSpan.subspan(rankBlock);
   auto vector_value = load_simd<uint8x16_t>(tableBlock);
   std::size_t const shuffleIndex =
-      static_cast<std::size_t>(rank) & std::size_t{15};
-  std::span<const unsigned char, 16> const shuffleRow{
+      static_cast<std::size_t>(rank) & (kQlfcSimdBlockBytes - 1);
+  std::span<const unsigned char, kQlfcSimdBlockBytes> const shuffleRow{
       rank16_shuffle.at(shuffleIndex)};
   store_simd(tableBlock,
              vqtbl1q_u8(vsetq_lane_u8(static_cast<unsigned char>(currentChar),
                                       vector_value, 0),
                         load_simd<uint8x16_t>(shuffleRow)));
 
-  for (std::size_t offset = rankBlock; offset >= 16; offset -= 16) {
-    auto const previousBlock = MTFTableSpan.subspan(offset - 16);
+  for (std::size_t offset = rankBlock; offset >= kQlfcSimdBlockBytes;
+       offset -= kQlfcSimdBlockBytes) {
+    auto const previousBlock =
+        MTFTableSpan.subspan(offset - kQlfcSimdBlockBytes);
     auto const previous_vector = load_simd<uint8x16_t>(previousBlock);
     store_simd(previousBlock, vextq_u8(previous_vector, vector_value, 1));
     vector_value = previous_vector;
@@ -4862,7 +5146,7 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     int runSize = 1;
     int bitRunSize = 1;
     while (true) {
-      if (bitRunSize >= 31) {
+      if (bitRunSize >= kQlfcMaxRunExponent) {
         throw std::out_of_range("Invalid QLFC run length");
       }
       if (coder.DecodeBit(weighted_probability(
@@ -4890,7 +5174,9 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     }
 
     runHistory.at(currentChar) =
-        (runHistory.at(currentChar) + (3 * bitRunSize) + 3) / 4;
+        (runHistory.at(currentChar) +
+         (kRunHistoryExponentWeight * bitRunSize) + kRunHistoryExponentBias) /
+        kRunHistoryDivisor;
 
     statePredictor =
         std::span{checked_index(
@@ -4931,14 +5217,17 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
       int const next_context_value =
           context + context + static_cast<int>(bit_value);
       context++;
-      if (bitRunSize <= 5) {
+      if (bitRunSize <= kShortRunExponentCutoff) {
         context = next_context_value;
       }
     }
 
-    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-    contextRun = advance_context(contextRun, 2, runSize < 3 ? 1 : 0, 16);
+    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0,
+                                   kRankZeroContextCount);
+    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3,
+                                   kRankContextCount);
+    contextRun =
+        advance_context(contextRun, 2, runSize < 3 ? 1 : 0, kRunContextCount);
 
     if (runSize > decoded_size - output_index) {
       throw std::out_of_range("QLFC run exceeds output");
@@ -4949,15 +5238,19 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
           .front() = static_cast<unsigned char>(currentChar);
     }
   } else {
-    runHistory.at(currentChar) = (runHistory.at(currentChar) + 2) / 4;
+    runHistory.at(currentChar) =
+        (runHistory.at(currentChar) + kRunHistorySingleBias) /
+        kRunHistoryDivisor;
     ProbabilityCounter::UpdateBit0(*statePredictor, F_RUN_TS_TH0, F_RUN_TS_AR0);
     ProbabilityCounter::UpdateBit0(*charPredictor, F_RUN_TC_TH0, F_RUN_TC_AR0);
     ProbabilityCounter::UpdateBit0(*staticPredictor, F_RUN_TP_TH0,
                                    F_RUN_TP_AR0);
 
-    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0, 8);
-    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3, 256);
-    contextRun = advance_context(contextRun, 2, 1, 16);
+    contextRank0 = advance_context(contextRank0, 2, rank == 0 ? 1 : 0,
+                                   kRankZeroContextCount);
+    contextRank4 = advance_context(contextRank4, 4, rank < 3 ? rank : 3,
+                                   kRankContextCount);
+    contextRun = advance_context(contextRun, 2, 1, kRunContextCount);
 
     std::span<unsigned char>{output, static_cast<std::size_t>(decoded_size)}
         .subspan(static_cast<std::size_t>(output_index++))
@@ -5073,9 +5366,9 @@ auto static_model() -> const QlfcStatisticalModel1 & {
 
     StaticModel() {
       fill_short_pattern(std::as_writable_bytes(std::span(&value.Rank, 1)),
-                         2048);
+                         kUniformProbability);
       fill_short_pattern(std::as_writable_bytes(std::span(&value.Run, 1)),
-                         2048);
+                         kUniformProbability);
     }
   };
   static const StaticModel model;

@@ -47,9 +47,13 @@ namespace spring {
 
 inline constexpr size_t kDnaNBitsPerBase = 3;
 inline constexpr int kDnaNWordBits = 63;
+inline constexpr int kDnaNBasesPerWord =
+    kDnaNWordBits / static_cast<int>(kDnaNBitsPerBase);
+inline constexpr size_t kDnaNCodeCount = 1U << kDnaNBitsPerBase;
 inline constexpr uint8_t kDnaNCodeC = 4;
 inline constexpr uint8_t kDnaNCodeT = 6;
 inline constexpr int kEncoderDictionaryReferenceLength = 50;
+inline constexpr int kEncoderFirstDictionaryEnd = 20;
 inline constexpr int kEncoderSecondDictionaryEnd = 41;
 inline constexpr uint32_t kEncoderProgressInterval = 100000;
 inline constexpr uint32_t kEncoderMaximumContigReads = 10000000;
@@ -58,7 +62,7 @@ template <size_t bitset_size> struct encoder_global_b {
   // Shared kernel state is intentionally populated and read as an aggregate.
   // 256 entries so any uint8_t DNA index is in-bounds; stringtobitset
   // uppercases and rejects non-ACGTN before indexing.
-  std::vector<std::array<std::bitset<bitset_size>, 256>> basemask;
+  std::vector<std::array<std::bitset<bitset_size>, kEncoderByteValues>> basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   int max_readlen;
   std::bitset<bitset_size> mask63;
@@ -525,8 +529,8 @@ initialize_encoder_dict_ranges(std::array<bbhashdict, NUM_DICT_ENCODER> &dict,
   }
   if (max_readlen > kEncoderDictionaryReferenceLength) {
     dict.at(0).start = 0;
-    dict.at(0).end = 20;
-    dict.at(1).start = 21;
+    dict.at(0).end = kEncoderFirstDictionaryEnd;
+    dict.at(1).start = kEncoderFirstDictionaryEnd + 1;
     dict.at(1).end = kEncoderSecondDictionaryEnd;
     return;
   }
@@ -534,7 +538,8 @@ initialize_encoder_dict_ranges(std::array<bbhashdict, NUM_DICT_ENCODER> &dict,
   // Scale Illumina-style windows down for short reads. Clamp so dict.at(1)
   // never inverts (e.g. max_readlen == 1 → both windows collapse to [0,0]).
   dict.at(0).start = 0;
-  dict.at(0).end = 20 * max_readlen / kEncoderDictionaryReferenceLength;
+  dict.at(0).end = kEncoderFirstDictionaryEnd * max_readlen /
+                   kEncoderDictionaryReferenceLength;
   dict.at(1).end = kEncoderSecondDictionaryEnd * max_readlen /
                    kEncoderDictionaryReferenceLength;
   dict.at(1).start = std::min(dict.at(0).end + 1, dict.at(1).end);
@@ -544,7 +549,7 @@ template <size_t bitset_size>
 auto bitsettostring(std::bitset<bitset_size> encoded_bases,
                     const uint16_t readlen,
                     const encoder_global_b<bitset_size> &egb) -> std::string {
-  static constexpr std::array<char, 8> reverse_base_lookup = {
+  static constexpr std::array<char, kDnaNCodeCount> reverse_base_lookup = {
       'A', 'N', 'G', 0, 'C', 0, 'T', 0,
   };
   std::string read_string;
@@ -554,17 +559,17 @@ auto bitsettostring(std::bitset<bitset_size> encoded_bases,
        block_index++) {
     packed_bases = (encoded_bases & egb.mask63).to_ullong();
     encoded_bases >>= kDnaNWordBits;
-    for (int read_index = 21 * block_index;
-         read_index < (21 * block_index) + 21 &&
+    for (int read_index = kDnaNBasesPerWord * block_index;
+         read_index < (kDnaNBasesPerWord * block_index) + kDnaNBasesPerWord &&
          std::cmp_less(read_index, readlen);
          read_index++) {
-      const char base = reverse_base_lookup.at(packed_bases % 8);
+      const char base = reverse_base_lookup.at(packed_bases % kDnaNCodeCount);
       if (base == '\0') {
         throw std::runtime_error(
             "Corrupt bit-packed DNA pattern while decoding bitset to string");
       }
       read_string.at(static_cast<size_t>(read_index)) = base;
-      packed_bases /= 8;
+      packed_bases /= kDnaNCodeCount;
     }
   }
   return read_string;

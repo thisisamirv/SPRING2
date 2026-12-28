@@ -8,6 +8,7 @@
 #include "integration_test_support.h"
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -108,7 +109,8 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
         "CGTCGTACGTACGTACGTACGTACGAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "ACGTACGTACGTACGTACGTACGTACGTCTGTCTCTTATACACATCT",
         "TTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTT"};
-    for (int i = 0; i < 300; ++i) {
+    constexpr int kRecordCount = 300;
+    for (int i = 0; i < kRecordCount; ++i) {
       const auto &sequence =
           sequences.at(static_cast<size_t>(i) % sequences.size());
       file << "@read" << i << '\n'
@@ -183,14 +185,18 @@ TEST_CASE(
 
   const auto members = spring::read_all_files_from_tar_memory(v1);
   const std::string &versioned_params = members.at("cp.bin");
-  REQUIRE(versioned_params.size() > 8);
+  constexpr std::size_t kMetadataHeaderBytes = 2 * sizeof(std::uint32_t);
+  REQUIRE(versioned_params.size() > kMetadataHeaderBytes);
   const std::string headerless = (dir / "headerless.sp").string();
   spring::create_tar_archive_from_sources(
-      headerless, memory_tar_sources({{"cp.bin", versioned_params.substr(8)}}));
+      headerless,
+      memory_tar_sources(
+          {{"cp.bin", versioned_params.substr(kMetadataHeaderBytes)}}));
   check_format(headerless, "0");
 }
 
 TEST_CASE("Assay preview detects a sample and can run a full audit") {
+  constexpr int kLaneRecords = 300;
   const fs::path dir = "detected_assay_preview_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -203,7 +209,7 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
                           q(path) + " -t 1 > " + q(log)) == 0);
     return read_file_binary(log);
   };
-  create_atac_like_fastq(input, 300);
+  create_atac_like_fastq(input, kLaneRecords);
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
              " -t 1");
   const auto result = spring::inspect_archive_assay(archive, 1);
@@ -246,9 +252,9 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
   const std::string read2 = (dir / "read2.fastq").string();
   const std::string read3 = (dir / "read3.fastq").string();
   const std::string index = (dir / "index.fastq").string();
-  create_atac_like_fastq(read2, 300);
-  create_atac_like_fastq(read3, 300);
-  create_dummy_fastq(index, 300);
+  create_atac_like_fastq(read2, kLaneRecords);
+  create_atac_like_fastq(read3, kLaneRecords);
+  create_dummy_fastq(index, kLaneRecords);
   run_spring(spring_exe() + " -c --R1 " + q(input) + " --R2 " + q(read2) +
              " --R3 " + q(read3) + " --I1 " + q(index) + " -o " + q(archive) +
              " -t 1");

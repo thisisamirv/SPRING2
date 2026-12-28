@@ -56,10 +56,14 @@ namespace spring {
 
 namespace {
 
+constexpr uint64_t kExternalMphfBytesPerKey = 40;
+constexpr uint64_t kInMemoryMphfBytesPerKey = 40;
+
 constexpr float kStagePreprocessEnd = 0.25F;
 constexpr float kStageReorderEnd = 0.50F;
 constexpr float kStageEncodeEnd = 0.85F;
 constexpr float kStageStreamsEnd = 0.95F;
+constexpr int kMaxCompressionLevel = 9;
 
 auto has_memory_compression_stage(const compression_stage_storage_plan &stages)
     -> bool {
@@ -73,6 +77,7 @@ auto has_memory_compression_stage(const compression_stage_storage_plan &stages)
 
 [[nodiscard]] auto parse_meta_u64(const std::string &text,
                                   const char *field_name) -> uint64_t {
+  constexpr uint64_t kDecimalBase = 10;
   const auto fail = [field_name]() -> void {
     throw std::runtime_error(std::string("Corrupt intermediate metadata for ") +
                              field_name + ".");
@@ -86,10 +91,11 @@ auto has_memory_compression_stage(const compression_stage_storage_plan &stages)
       fail();
     }
     const auto digit_value = static_cast<unsigned>(digit - '0');
-    if (value > (std::numeric_limits<uint64_t>::max() - digit_value) / 10) {
+    if (value >
+        (std::numeric_limits<uint64_t>::max() - digit_value) / kDecimalBase) {
       fail();
     }
-    value = (value * 10) + digit_value;
+    value = (value * kDecimalBase) + digit_value;
   }
   return value;
 }
@@ -776,11 +782,13 @@ void configure_disk_backed_mphf(compression_params &cp,
   // peak ≈ num_keys × (sizeof(bucket_payload_pair)=16 +
   // sizeof(uint64_t)=8) plus bucket-count overhead (~10 bytes/key).  Use
   // 40 bytes/key overall.
-  const uint64_t external_mphf_disk_needed = total_clean_reads * 40;
+  const uint64_t external_mphf_disk_needed =
+      total_clean_reads * kExternalMphfBytesPerKey;
   // Conservative in-memory estimate for the in-core MPHF builder path.
   // Keep headroom for the rest of the pipeline by requiring at least
   // ~2x this estimate before preferring in-memory mode.
-  const uint64_t in_memory_mphf_needed = total_clean_reads * 40;
+  const uint64_t in_memory_mphf_needed =
+      total_clean_reads * kInMemoryMphfBytesPerKey;
   const bool can_afford_in_memory_mphf =
       available_memory_bytes > 0 &&
       available_memory_bytes >= (in_memory_mphf_needed * 2);
@@ -2358,7 +2366,8 @@ void compress_standard_with_storage_plan(
   if (options.num_threads <= 0) {
     throw std::runtime_error("Number of compression threads must be positive.");
   }
-  if (options.compression_level < 1 || options.compression_level > 9) {
+  if (options.compression_level < 1 ||
+      options.compression_level > kMaxCompressionLevel) {
     throw std::runtime_error(
         "Compression level must be between 1 and 9 (inclusive).");
   }
@@ -2661,7 +2670,8 @@ void compress(const CompressOptions &options) {
   if (options.num_threads <= 0) {
     throw std::runtime_error("Number of compression threads must be positive.");
   }
-  if (options.compression_level < 1 || options.compression_level > 9) {
+  if (options.compression_level < 1 ||
+      options.compression_level > kMaxCompressionLevel) {
     throw std::runtime_error(
         "Compression level must be between 1 and 9 (inclusive).");
   }

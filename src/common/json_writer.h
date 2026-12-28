@@ -177,6 +177,7 @@ private:
   static constexpr uint32_t kContinuationPayload = 0x3FU;
   static constexpr uint32_t kContinuationShift = 6U;
   static constexpr uint32_t kReplacementCharacter = 0xFFFDU;
+  static constexpr uint32_t kSupplementaryPlaneStart = 0x10000U;
   static constexpr std::array<utf8_form, 3> kUtf8Forms{
       {
           {
@@ -198,7 +199,7 @@ private:
               .lead_bits = 0xF0U,
               .payload_mask = 0x07U,
               .length = 4,
-              .minimum = 0x10000U,
+              .minimum = kSupplementaryPlaneStart,
           },
       },
   };

@@ -69,6 +69,15 @@ constexpr uInt kCrcSeed = 0x12345678U;
 constexpr uint32_t kInitialRandomState = 0x12345678U;
 constexpr uint32_t kRandomMultiplier = 1664525U;
 constexpr uint32_t kRandomIncrement = 1013904223U;
+constexpr unsigned kRandomHighByteShift = 24U;
+constexpr std::size_t kGzipReadBufferSize = 64;
+constexpr std::size_t kGzipHeaderBytes = 10;
+constexpr std::size_t kGzipTrailerBytes = 8;
+constexpr int kGzipInflateWindowBits = 31;
+constexpr std::size_t kGzipFlagsOffset = 3;
+constexpr unsigned kByteBits = 8;
+constexpr unsigned kByteMask = std::numeric_limits<unsigned char>::max();
+constexpr char kGzipOptionalHeaderFlags = 0x1e;
 constexpr std::size_t kGzipPayloadSize = 140000;
 constexpr std::size_t kGzipHeaderFieldSize = 9000;
 constexpr auto kBinaryTruncateMode = static_cast<std::ios::openmode>(
@@ -104,7 +113,7 @@ auto flip_low_bit(std::string &value, std::size_t index) -> void {
 auto decompress_gzip_member(const std::string &compressed,
                             std::size_t output_size) -> std::string {
   z_stream stream{};
-  REQUIRE(inflateInit2(&stream, 31) == Z_OK);
+  REQUIRE(inflateInit2(&stream, kGzipInflateWindowBits) == Z_OK);
   std::vector<Bytef> compressed_bytes(compressed.size());
   std::memcpy(compressed_bytes.data(), compressed.data(), compressed.size());
   std::vector<Bytef> output_bytes(output_size + 1);
@@ -124,17 +133,19 @@ auto decompress_gzip_member(const std::string &compressed,
 }
 
 auto check_bgzf_round_trip(const std::string &input, int level) -> void {
+  constexpr std::size_t kMaxBgzfBlockBytes = 65536;
   const auto blocks = bgzf_compress_buffer(input, level);
   REQUIRE(blocks.size() > 1);
   std::string decoded;
   for (const auto &block : blocks) {
-    CHECK(block.size() <= 65536);
+    CHECK(block.size() <= kMaxBgzfBlockBytes);
     decoded += decompress_gzip_member(block, input.size());
   }
   CHECK(decoded == input);
 }
 
-auto read_gzip_until_end(gzFile file, std::array<char, 64> &buffer) -> int {
+auto read_gzip_until_end(gzFile file,
+                         std::array<char, kGzipReadBufferSize> &buffer) -> int {
   int count = 0;
   while (true) {
     count = gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
@@ -151,8 +162,9 @@ auto check_libsais_round_trip(int32_t length, bool repetitive) -> void {
   uint32_t state = kInitialRandomState;
   for (int32_t i = 0; i < length; ++i) {
     state = (state * kRandomMultiplier) + kRandomIncrement;
-    const auto byte = static_cast<uint8_t>(
-        repetitive ? static_cast<uint32_t>(i % 5) : state >> 24U);
+    const auto byte =
+        static_cast<uint8_t>(repetitive ? static_cast<uint32_t>(i % 5)
+                                        : state >> kRandomHighByteShift);
     input.at(static_cast<std::size_t>(i)) = byte;
   }
 
@@ -186,7 +198,7 @@ TEST_CASE("zlib CRC handles null and unaligned buffers") {
       0, '1', '2', '3', '4', '5', '6', '7', '8', '9',
   };
   CHECK(crc32(123, nullptr, 0) == 0);
-  for (uInt length = 0; length <= 9; ++length) {
+  for (uInt length = 0; length < data.size(); ++length) {
     const auto unaligned = std::span(data).subspan(1);
     CHECK(crc32(kCrcSeed, unaligned.data(), length) ==
           libdeflate_crc32(kCrcSeed, unaligned.data(), length));
@@ -198,14 +210,15 @@ TEST_CASE("libdeflate gzip and BGZF round trip at every compression level") {
   uint32_t state = kInitialRandomState;
   for (std::size_t i = 0; i < input.size() / 2; ++i) {
     state = (state * kRandomMultiplier) + kRandomIncrement;
-    input.at(i) = static_cast<char>(state >> 24U);
+    input.at(i) = static_cast<char>(state >> kRandomHighByteShift);
   }
   constexpr std::string_view kBases = "ACGT";
   for (std::size_t i = input.size() / 2; i < input.size(); ++i) {
     input.at(i) = kBases.at(i % kBases.size());
   }
 
-  for (int level = 1; level <= 9; ++level) {
+  constexpr int kMaxCompressionLevel = 9;
+  for (int level = 1; level <= kMaxCompressionLevel; ++level) {
     INFO("compression level ", level);
     const std::string gzip = gzip_compress_string(input, level);
     CHECK(decompress_gzip_member(gzip, input.size()) == input);
@@ -228,7 +241,7 @@ TEST_CASE("zlib inflate handles matches at every distance class") {
     std::string pattern(period, '\0');
     for (char &value : pattern) {
       state = (state * kRandomMultiplier) + kRandomIncrement;
-      value = static_cast<char>(state >> 24U);
+      value = static_cast<char>(state >> kRandomHighByteShift);
     }
     std::string input;
     input.reserve(kPatternBytes);
@@ -236,7 +249,7 @@ TEST_CASE("zlib inflate handles matches at every distance class") {
       input += pattern;
       // A few literals between repeats so block boundaries vary.
       state = (state * kRandomMultiplier) + kRandomIncrement;
-      input.push_back(static_cast<char>(state >> 24U));
+      input.push_back(static_cast<char>(state >> kRandomHighByteShift));
     }
     for (const int level : {1, 6, 9}) {
       const std::string gzip = gzip_compress_string(input, level);
@@ -314,7 +327,7 @@ TEST_CASE("zlib gzip input handles a large member") {
   std::size_t index = 0;
   for (char &byte : input) {
     byte = static_cast<char>(
-        ((index * kPatternMultiplier) + (index / kPatternDivisor)) & 0xffU);
+        ((index * kPatternMultiplier) + (index / kPatternDivisor)) & kByteMask);
     ++index;
   }
   const std::string compressed = gzip_compress_string(input, 6);
@@ -327,7 +340,8 @@ TEST_CASE("zlib gzip input handles a large member") {
   REQUIRE(file != nullptr);
   std::string decoded;
   decoded.reserve(input.size());
-  std::array<char, 4096> buffer{};
+  constexpr std::size_t kLargeReadBufferSize = 4096;
+  std::array<char, kLargeReadBufferSize> buffer{};
   int count = 0;
   while ((count = gzread(file, buffer.data(),
                          static_cast<unsigned>(buffer.size()))) > 0) {
@@ -345,8 +359,8 @@ TEST_CASE("zlib gzip input reports an invalid checksum") {
   std::filesystem::create_directories(dir);
   const auto path = dir / "corrupt.gz";
   std::string compressed = gzip_compress_string("gzip checksum test", 1);
-  REQUIRE(compressed.size() >= 8);
-  flip_low_bit(compressed, compressed.size() - 8);
+  REQUIRE(compressed.size() >= kGzipTrailerBytes);
+  flip_low_bit(compressed, compressed.size() - kGzipTrailerBytes);
   {
     std::ofstream out(path, std::ios::binary);
     REQUIRE(out.write(compressed.data(),
@@ -354,7 +368,7 @@ TEST_CASE("zlib gzip input reports an invalid checksum") {
   }
   gzFile file = gzopen(path.string().c_str(), "rb");
   REQUIRE(file != nullptr);
-  std::array<char, 64> buffer{};
+  std::array<char, kGzipReadBufferSize> buffer{};
   const int count = read_gzip_until_end(file, buffer);
   CHECK(count == -1);
   int error = Z_OK;
@@ -368,9 +382,9 @@ namespace {
 
 auto optional_header_gzip_member(const std::string &member, std::string &header)
     -> std::string {
-  header = member.substr(0, 10);
-  header.at(3) = 0x1e;
-  header.append("\x03\x00xyz", 5);
+  header = member.substr(0, kGzipHeaderBytes);
+  header.at(kGzipFlagsOffset) = kGzipOptionalHeaderFlags;
+  header.append("\x03\x00xyz", sizeof("\x03\x00xyz") - 1);
   header.append(kGzipHeaderFieldSize, 'n');
   header.push_back('\0');
   header.append(kGzipHeaderFieldSize, 'c');
@@ -379,9 +393,9 @@ auto optional_header_gzip_member(const std::string &member, std::string &header)
   std::memcpy(header_bytes.data(), header.data(), header.size());
   const uLong header_crc =
       crc32(0, header_bytes.data(), static_cast<uInt>(header_bytes.size()));
-  header.push_back(static_cast<char>(header_crc & 0xffU));
-  header.push_back(static_cast<char>((header_crc >> 8U) & 0xffU));
-  return header + member.substr(10);
+  header.push_back(static_cast<char>(header_crc & kByteMask));
+  header.push_back(static_cast<char>((header_crc >> kByteBits) & kByteMask));
+  return header + member.substr(kGzipHeaderBytes);
 }
 
 } // namespace
@@ -392,7 +406,7 @@ TEST_CASE("zlib gzip input handles optional headers and header CRC") {
   const auto path = dir / "header.gz";
   const std::string payload = "gzip optional header test";
   const std::string member = gzip_compress_string(payload, 1);
-  REQUIRE(member.size() >= 10);
+  REQUIRE(member.size() >= kGzipHeaderBytes);
   std::string header;
   const std::string compressed = optional_header_gzip_member(member, header);
   {
@@ -402,7 +416,7 @@ TEST_CASE("zlib gzip input handles optional headers and header CRC") {
   }
   gzFile file = gzopen(path.string().c_str(), "rb");
   REQUIRE(file != nullptr);
-  std::array<char, 64> buffer{};
+  std::array<char, kGzipReadBufferSize> buffer{};
   const int count =
       gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
   REQUIRE(count == static_cast<int>(payload.size()));
@@ -419,7 +433,7 @@ TEST_CASE("zlib gzip input rejects an invalid optional header CRC") {
   const auto path = dir / "header.gz";
   const std::string member =
       gzip_compress_string("gzip optional header test", 1);
-  REQUIRE(member.size() >= 10);
+  REQUIRE(member.size() >= kGzipHeaderBytes);
   std::string header;
   std::string corrupt_header = optional_header_gzip_member(member, header);
   flip_low_bit(corrupt_header, header.size() - 1);
@@ -430,7 +444,7 @@ TEST_CASE("zlib gzip input rejects an invalid optional header CRC") {
   }
   gzFile file = gzopen(path.string().c_str(), "rb");
   REQUIRE(file != nullptr);
-  std::array<char, 64> buffer{};
+  std::array<char, kGzipReadBufferSize> buffer{};
   CHECK(gzread(file, buffer.data(), static_cast<unsigned>(buffer.size())) ==
         -1);
   int error = Z_OK;
@@ -464,7 +478,7 @@ TEST_CASE("multi-block BSC compression round-trips in block order") {
   uint32_t state = kLcgSeed;
   for (char &value : input) {
     state = (state * kLcgMultiplier) + kLcgIncrement;
-    value = kBases.at((state >> 24U) & 3U);
+    value = kBases.at((state >> kRandomHighByteShift) & 3U);
   }
   const std::vector<char> compressed = bsc_compress_bytes(input);
   CHECK(bsc_decompress_bytes(compressed) == input);
@@ -501,7 +515,7 @@ TEST_CASE("libdeflate_crc32 short inputs match zlib crc32 and chaining") {
   uint32_t state = kLcgSeed;
   for (unsigned char &value : data) {
     state = (state * kLcgMultiplier) + kLcgIncrement;
-    value = static_cast<unsigned char>(state >> 24U);
+    value = static_cast<unsigned char>(state >> kRandomHighByteShift);
   }
   const std::span<const unsigned char> bytes(data);
   for (size_t length = 0; length <= bytes.size(); ++length) {
@@ -534,7 +548,7 @@ TEST_CASE("libsais sampled inverse BWT handles every block count") {
       std::vector<uint8_t> input(static_cast<size_t>(length));
       for (uint8_t &value : input) {
         state = (state * kMultiplier) + kIncrement;
-        value = static_cast<uint8_t>((state >> 24U) & 7U);
+        value = static_cast<uint8_t>((state >> kRandomHighByteShift) & 7U);
       }
       std::vector<uint8_t> transformed(input.size());
       std::vector<int32_t> workspace(input.size() + 1);
@@ -563,7 +577,8 @@ TEST_CASE("libbsc sub-block coding is identical with and without a runner") {
     state = (state * kMultiplier) + kIncrement;
     // Mix noisy and repetitive stretches so some sub-blocks barely compress.
     input.at(i) = static_cast<unsigned char>(
-        (i % kPeriod) < (kPeriod / 2) ? (state >> 24U) : (i >> 3U));
+        (i % kPeriod) < (kPeriod / 2) ? (state >> kRandomHighByteShift)
+                                      : (i >> 3U));
   }
 
   static_cast<void>(bsc_compress_bytes(std::vector<char>{'x'})); // init libbsc
@@ -604,13 +619,14 @@ TEST_CASE("libbsc sub-block coding is identical with and without a runner") {
 }
 
 TEST_CASE("libbsc rejects unused LZP compression settings") {
+  constexpr std::size_t kInputBytes = 256;
   const std::array<std::array<int, 2>, 5> settings{
       std::array<int, 2>{15, 72}, std::array<int, 2>{16, 4},
       std::array<int, 2>{16, 16}, std::array<int, 2>{17, 128},
       std::array<int, 2>{0, 128},
   };
-  std::array<unsigned char, 256> input{};
-  std::array<unsigned char, 256 + LIBBSC_HEADER_SIZE> output{};
+  std::array<unsigned char, kInputBytes> input{};
+  std::array<unsigned char, kInputBytes + LIBBSC_HEADER_SIZE> output{};
   for (const auto &setting : settings) {
     for (const bool inplace : {false, true}) {
       INFO("hash size ", setting.at(0), ", minimum length ", setting.at(1),
@@ -666,8 +682,9 @@ TEST_CASE("FASTA layout round-trips blank and wrap segments") {
 }
 
 TEST_CASE("FASTA layout format 3 supports more than 65535 segments") {
+  constexpr std::size_t kSegmentCount = 70000;
   FastaLineSegments segments(1);
-  segments.at(0).assign(70000, 4);
+  segments.at(0).assign(kSegmentCount, 4);
   const auto bytes = build_fasta_layout_block_bytes_v3(segments, 0, 1);
   FastaLineSegments decoded;
   decode_fasta_layout_block_bytes(std::string_view(bytes.data(), bytes.size()),
@@ -716,9 +733,11 @@ TEST_CASE("safe_bsc_str_array_decompress accepts all-empty payload") {
 }
 
 TEST_CASE("compress_id_block_bytes rejects more than 255 token pairs") {
+  constexpr int kTokenPairCount = 256;
+  constexpr std::size_t kCharactersPerPair = 2;
   std::string id;
-  id.reserve(512);
-  for (int i = 0; i < 256; ++i) {
+  id.reserve(kTokenPairCount * kCharactersPerPair);
+  for (int i = 0; i < kTokenPairCount; ++i) {
     id.push_back('a');
     id.push_back('!');
   }
@@ -765,9 +784,10 @@ TEST_CASE("gzip size probe rejects truncated members") {
   const std::string compressed =
       gzip_compress_string(std::string(4096, 'A'), 1);
   for (const std::size_t length : {
-           std::size_t{10},
-           10 + ((compressed.size() - 18) / 2),
-           compressed.size() - 8,
+           kGzipHeaderBytes,
+           kGzipHeaderBytes +
+               ((compressed.size() - kGzipHeaderBytes - kGzipTrailerBytes) / 2),
+           compressed.size() - kGzipTrailerBytes,
            compressed.size() - 1,
        }) {
     CAPTURE(length);
@@ -823,15 +843,17 @@ TEST_CASE("pthash temporary file writes and closes report failure") {
 }
 
 TEST_CASE("quality binning tables cover full uint8_t range") {
-  std::array<char, 256> illumina{};
+  constexpr std::size_t kLastByte = std::numeric_limits<uint8_t>::max();
+  constexpr std::size_t kByteValues = kLastByte + 1;
+  std::array<char, kByteValues> illumina{};
   generate_illumina_binning_table(illumina.data());
   CHECK(illumina.at(127) == static_cast<char>(33 + 40));
-  CHECK(illumina.at(255) == static_cast<char>(33 + 40));
+  CHECK(illumina.at(kLastByte) == static_cast<char>(33 + 40));
 
-  std::array<char, 256> binary{};
+  std::array<char, kByteValues> binary{};
   generate_binary_binning_table(binary.data(), 20, 40, 2);
   CHECK(binary.at(0) == static_cast<char>(33 + 2));
-  CHECK(binary.at(255) == static_cast<char>(33 + 40));
+  CHECK(binary.at(kLastByte) == static_cast<char>(33 + 40));
 }
 
 TEST_CASE("bgzf_eof_block is 28 bytes with BSIZE 27") {
@@ -908,6 +930,7 @@ TEST_CASE("Testing reverse_complement") {
 TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
   constexpr size_t kMaskBits = 256;
   constexpr size_t kMaskWidth = 200;
+  constexpr size_t kMaskedDiffFirst = 10;
   constexpr size_t kMaskedDiffA = 50;
   constexpr size_t kMaskedDiffB = 100;
   constexpr size_t kUnmaskedDiff = 220;
@@ -918,8 +941,8 @@ TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
     spring::at(mask, bit_index) = true;
   }
   // Differ in 3 masked positions and 1 unmasked (ignored).
-  spring::at(ref, 10) = true;
-  spring::at(read, 10) = false;
+  spring::at(ref, kMaskedDiffFirst) = true;
+  spring::at(read, kMaskedDiffFirst) = false;
   spring::at(ref, kMaskedDiffA) = true;
   spring::at(read, kMaskedDiffA) = false;
   spring::at(ref, kMaskedDiffB) = true;
@@ -945,13 +968,16 @@ TEST_CASE("limb Hamming matches bitset XOR+count for DNA masks") {
 TEST_CASE("Hamming popcount dispatch and fallback match bitset counts") {
   constexpr size_t kBits = 130;
   constexpr size_t kLimbs = detail::bitset_limb_count<kBits>();
+  constexpr size_t kReferencePeriod = 3;
+  constexpr size_t kReadPeriod = 5;
+  constexpr size_t kMaskPeriod = 7;
   std::bitset<kBits> ref;
   std::bitset<kBits> read;
   std::bitset<kBits> length_mask;
   for (size_t bit = 0; bit < kBits; ++bit) {
-    spring::at(ref, bit) = bit % 3 == 0;
-    spring::at(read, bit) = bit % 5 == 0;
-    spring::at(length_mask, bit) = bit % 7 != 0;
+    spring::at(ref, bit) = bit % kReferencePeriod == 0;
+    spring::at(read, bit) = bit % kReadPeriod == 0;
+    spring::at(length_mask, bit) = bit % kMaskPeriod != 0;
   }
   const auto diff = (ref ^ read) & length_mask;
   std::array<uint64_t, kLimbs> limbs{};
@@ -1024,16 +1050,18 @@ namespace {
 auto check_simd_packing(uint64_t (*pack)(const uint64_t *, uint64_t,
                                          std::vector<uint64_t> &, uint64_t))
     -> void {
-  for (uint64_t width = 1; width <= 16; ++width) {
+  constexpr uint64_t kMaxWidth = 16;
+  constexpr size_t kValuesPerGroup = 8;
+  for (uint64_t width = 1; width <= kMaxWidth; ++width) {
     const uint64_t mask = (uint64_t{1} << width) - 1;
     for (const size_t size : {
              size_t{0},
-             size_t{7},
-             size_t{8},
-             size_t{9},
-             size_t{15},
-             size_t{16},
-             size_t{17},
+             kValuesPerGroup - 1,
+             kValuesPerGroup,
+             kValuesPerGroup + 1,
+             (2 * kValuesPerGroup) - 1,
+             2 * kValuesPerGroup,
+             (2 * kValuesPerGroup) + 1,
              size_t{65},
          }) {
       CAPTURE(width);
@@ -1045,7 +1073,7 @@ auto check_simd_packing(uint64_t (*pack)(const uint64_t *, uint64_t,
       std::vector<uint64_t> actual(essentials::words_for(size * width) + 1, 0);
       std::vector<uint64_t> expected(actual.size(), 0);
       const auto count = pack(values.data(), size, actual, width);
-      CHECK(count == size - (size % 8));
+      CHECK(count == size - (size % kValuesPerGroup));
       uint64_t position = 0;
       for (uint64_t index = 0; index < count; ++index) {
         bits::detail::write_packed_group(expected, values.at(index), position,
@@ -1117,7 +1145,8 @@ TEST_CASE("pthash merge skips an empty single pair block") {
 
 TEST_CASE("pthash external build rejects insufficient pilot pair buffer and "
           "cleans up") {
-  std::vector<uint64_t> keys(4096);
+  constexpr std::size_t kKeyCount = 4096;
+  std::vector<uint64_t> keys(kKeyCount);
   for (uint64_t i = 0; i < keys.size(); ++i) {
     keys.at(static_cast<std::size_t>(i)) = i;
   }
@@ -1128,7 +1157,8 @@ TEST_CASE("pthash external build rejects insufficient pilot pair buffer and "
 
   const auto table_size = static_cast<uint64_t>(
       static_cast<double>(keys.size()) / pthash::constants::load_factor);
-  const uint64_t bitmap_taken_bytes = 8 * ((table_size + 63) / 64);
+  const uint64_t bitmap_taken_bytes =
+      sizeof(uint64_t) * essentials::words_for(table_size);
   const uint64_t hashed_pilots_cache_bytes =
       pthash::search_cache_size * sizeof(uint64_t);
   config.ram = bitmap_taken_bytes + hashed_pilots_cache_bytes +
@@ -1183,6 +1213,7 @@ TEST_CASE("text_format_recorder drops free-form '+' text with stripped IDs") {
 }
 
 TEST_CASE("text format metadata rejects malformed exception records") {
+  constexpr uint8_t kVarintContinuationWithMaxPayload = UINT8_MAX;
   const auto record = [](const std::initializer_list<uint8_t> tail) {
     std::string bytes(15, '\0');
     bytes.at(0) = 1;
@@ -1219,29 +1250,29 @@ TEST_CASE("text format metadata rejects malformed exception records") {
       2,
       2,
       0,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
       0x01,
       0,
   }));                          // Plus line addition overflows.
   reject(record({0, 0, 0, 0})); // Trailing bytes.
   reject(record({
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
-      0xFF,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
+      kVarintContinuationWithMaxPayload,
       0x02,
   })); // A varint larger than uint64_t.
 }
@@ -1253,6 +1284,8 @@ constexpr uint64_t kHundredMiB = 100ULL * 1024ULL * 1024ULL;
 // Compression storage planning tests.
 
 namespace {
+constexpr double kBytesPerGiB = 1024.0 * 1024.0 * 1024.0;
+constexpr double kGenerousMemoryBudgetGiB = 1024.0;
 
 auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef UNIT_TEST_ASSET_DIR
@@ -1264,7 +1297,7 @@ auto sample_asset_path(const std::string &name) -> std::string {
 }
 
 auto bytes_to_gib(const uint64_t bytes) -> double {
-  return static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0);
+  return static_cast<double>(bytes) / kBytesPerGiB;
 }
 
 } // namespace
@@ -1274,7 +1307,8 @@ TEST_CASE("Compression storage plan uses peak intermediate memory margin") {
       sample_asset_path("fixture_4.fastq"),
   };
   const spring::compression_storage_plan baseline_plan =
-      spring::build_compression_storage_plan(input_paths, 1024.0);
+      spring::build_compression_storage_plan(input_paths,
+                                             kGenerousMemoryBudgetGiB);
 
   CHECK(baseline_plan.estimated_input_bytes > 0);
   CHECK(baseline_plan.estimated_peak_intermediate_bytes >
@@ -1313,7 +1347,8 @@ TEST_CASE("Compression storage route override bypasses auto planner") {
 
   const spring::compression_storage_plan huge_budget_disk =
       spring::build_compression_storage_plan(
-          input_paths, 1024.0, spring::CompressionStorageRoute::disk);
+          input_paths, kGenerousMemoryBudgetGiB,
+          spring::CompressionStorageRoute::disk);
   CHECK(huge_budget_disk.selected_path ==
         spring::compression_storage_path::disk_path);
   CHECK(huge_budget_disk.stages.preprocessing ==
@@ -1340,7 +1375,7 @@ TEST_CASE("Compression storage route override bypasses auto planner") {
 TEST_CASE("Automatic storage planning allocates stages independently") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
   const spring::compression_storage_resources resources{
-      .estimated_input_bytes = 100 * mib,
+      .estimated_input_bytes = kHundredMiB,
       .available_memory_bytes = 750 * mib,
   };
   const auto mixed =
@@ -1349,12 +1384,12 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
   CHECK(mixed.automatic);
   CHECK(mixed.estimated_archive_size_bytes < mixed.estimated_input_bytes);
   CHECK(mixed.stage_disk_estimates.preprocessing_bytes > 0);
-  CHECK(mixed.stage_input_estimates.preprocessing_bytes == 100 * mib);
-  CHECK(mixed.stage_input_estimates.reordering_bytes == 100 * mib);
-  CHECK(mixed.stage_input_estimates.encoding_bytes == 100 * mib);
-  CHECK(mixed.stage_input_estimates.quality_id_bytes == 100 * mib);
-  CHECK(mixed.stage_input_estimates.stream_compression_bytes == 100 * mib);
-  CHECK(mixed.stage_input_estimates.archive_staging_bytes == 100 * mib);
+  CHECK(mixed.stage_input_estimates.preprocessing_bytes == kHundredMiB);
+  CHECK(mixed.stage_input_estimates.reordering_bytes == kHundredMiB);
+  CHECK(mixed.stage_input_estimates.encoding_bytes == kHundredMiB);
+  CHECK(mixed.stage_input_estimates.quality_id_bytes == kHundredMiB);
+  CHECK(mixed.stage_input_estimates.stream_compression_bytes == kHundredMiB);
+  CHECK(mixed.stage_input_estimates.archive_staging_bytes == kHundredMiB);
   CHECK(mixed.stage_memory_estimates.preprocessing_bytes == 456 * mib);
   CHECK(mixed.stage_memory_estimates.reordering_bytes == 756 * mib);
   CHECK(mixed.stage_memory_estimates.encoding_bytes == 656 * mib);
@@ -1386,21 +1421,27 @@ TEST_CASE("Automatic storage planning allocates stages independently") {
 TEST_CASE("Archive size estimates use compressed and plain input sizes") {
   constexpr uint64_t kib = 1024ULL;
   constexpr uint64_t mib = 1024ULL * kib;
+  constexpr uint64_t kExpectedArchiveOverhead = uint64_t{64} * kib;
+  constexpr uint64_t kCompressedInputRatioNumerator = 7;
+  constexpr uint64_t kCompressedInputRatioDenominator = 10;
 
   CHECK(spring::estimate_archive_output_size_bytes(kHundredMiB) ==
-        (uint64_t{50} * mib) + (uint64_t{64} * kib));
+        (uint64_t{50} * mib) + kExpectedArchiveOverhead);
   CHECK(spring::estimate_archive_output_size_bytes(kHundredMiB,
                                                    uint64_t{20} * mib, 0) ==
-        (uint64_t{14} * mib) + (uint64_t{64} * kib));
+        (uint64_t{14} * mib) + kExpectedArchiveOverhead);
   CHECK(spring::estimate_archive_output_size_bytes(
             kHundredMiB, uint64_t{20} * mib, uint64_t{40} * mib) ==
-        (uint64_t{34} * mib) + (uint64_t{64} * kib));
+        (uint64_t{34} * mib) + kExpectedArchiveOverhead);
   const uint64_t maximum = std::numeric_limits<uint64_t>::max();
   const uint64_t scaled_maximum =
-      ((maximum / uint64_t{10}) * uint64_t{7}) +
-      (((maximum % uint64_t{10}) * uint64_t{7}) / uint64_t{10});
+      ((maximum / kCompressedInputRatioDenominator) *
+       kCompressedInputRatioNumerator) +
+      (((maximum % kCompressedInputRatioDenominator) *
+        kCompressedInputRatioNumerator) /
+       kCompressedInputRatioDenominator);
   CHECK(spring::estimate_archive_output_size_bytes(maximum, maximum, 0) ==
-        scaled_maximum + (uint64_t{64} * kib));
+        scaled_maximum + kExpectedArchiveOverhead);
 
   const auto gzip_fixture = sample_asset_path("fixture_10_R1.fastq.gz");
   const uint64_t gzip_bytes = std::filesystem::file_size(gzip_fixture);
@@ -1412,6 +1453,8 @@ TEST_CASE("Archive size estimates use compressed and plain input sizes") {
 
 TEST_CASE("Automatic storage rechecks oversized stage inputs") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t kModerateStageInput = uint64_t{200} * mib;
+  constexpr uint64_t kLargeStageInput = uint64_t{2} * mib * mib;
   const spring::compression_storage_resources resources{
       .estimated_input_bytes = kHundredMiB,
       .available_memory_bytes = uint64_t{750} * mib,
@@ -1419,21 +1462,21 @@ TEST_CASE("Automatic storage rechecks oversized stage inputs") {
   auto plan = spring::build_compression_storage_plan_from_resources(resources);
 
   CHECK_FALSE(spring::recheck_auto_compression_stage_memory(
-      plan, spring::compression_stage::preprocessing, uint64_t{200} * mib));
+      plan, spring::compression_stage::preprocessing, kModerateStageInput));
   CHECK(plan.stages.preprocessing ==
         spring::compression_storage_path::memory_path);
   CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
-        uint64_t{200} * mib);
+        kModerateStageInput);
 
   CHECK(spring::recheck_auto_compression_stage_memory(
-      plan, spring::compression_stage::preprocessing, uint64_t{2} * mib * mib));
+      plan, spring::compression_stage::preprocessing, kLargeStageInput));
   CHECK(plan.stages.preprocessing ==
         spring::compression_storage_path::disk_path);
   CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
   CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
-        uint64_t{2} * mib * mib);
+        kLargeStageInput);
   CHECK(plan.stage_disk_estimates.preprocessing_bytes ==
-        uint64_t{2} * mib * mib);
+        kLargeStageInput);
 }
 
 TEST_CASE(
@@ -1500,6 +1543,7 @@ TEST_CASE(
 
 TEST_CASE("Compression storage auto route includes the full safety margin") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t kTransitionInputBytes = 256 * mib;
   constexpr uint64_t minimum_peak_bytes = 896 * mib;
   constexpr uint64_t transition_peak_bytes = 1792 * mib;
   constexpr uint64_t larger_peak_bytes = 3584 * mib;
@@ -1508,11 +1552,11 @@ TEST_CASE("Compression storage auto route includes the full safety margin") {
 
   SUBCASE("minimum safety margin") {}
   SUBCASE("exact transition to peak-based safety margin") {
-    input_bytes = 256 * mib;
+    input_bytes = kTransitionInputBytes;
     required_bytes = transition_peak_bytes;
   }
   SUBCASE("one byte above the safety margin transition") {
-    input_bytes = (256 * mib) + 1;
+    input_bytes = kTransitionInputBytes + 1;
     required_bytes = transition_peak_bytes + 7;
   }
   SUBCASE("peak-based safety margin") {
@@ -1542,6 +1586,7 @@ TEST_CASE("Compression storage auto route includes the full safety margin") {
 
 TEST_CASE("Compression storage explicit routes override resource boundaries") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t kInputBytes = 128 * mib;
   constexpr uint64_t minimum_peak_bytes = 1152 * mib;
   for (const uint64_t available_bytes : {
            uint64_t{0},
@@ -1552,7 +1597,7 @@ TEST_CASE("Compression storage explicit routes override resource boundaries") {
        }) {
     const auto memory = spring::build_compression_storage_plan_from_resources(
         {
-            .estimated_input_bytes = 128 * mib,
+            .estimated_input_bytes = kInputBytes,
             .available_memory_bytes = available_bytes,
         },
         spring::CompressionStorageRoute::memory);
@@ -1562,7 +1607,7 @@ TEST_CASE("Compression storage explicit routes override resource boundaries") {
 
     const auto disk = spring::build_compression_storage_plan_from_resources(
         {
-            .estimated_input_bytes = 128 * mib,
+            .estimated_input_bytes = kInputBytes,
             .available_memory_bytes = available_bytes,
         },
         spring::CompressionStorageRoute::disk);
@@ -1626,7 +1671,8 @@ TEST_CASE("Grouped compression planning accounts for additional memory") {
       .shared_order = true,
   };
   const auto file_plan = spring::build_compression_storage_plan(
-      {fixture}, 1024.0, spring::CompressionStorageRoute::automatic, &inputs);
+      {fixture}, kGenerousMemoryBudgetGiB,
+      spring::CompressionStorageRoute::automatic, &inputs);
   CHECK(file_plan.estimated_input_bytes ==
         2 * spring::estimate_total_input_size_bytes({fixture}));
   CHECK(file_plan.estimated_grouped_memory_bytes > 0);
@@ -1688,8 +1734,9 @@ TEST_CASE("Compression workspace dir honors --tmp-dir/-w override") {
 
 // Compression workflow memory and disk policy tests.
 TEST_CASE("rounded_bitset_size rejects zero encoded bits") {
+  constexpr std::size_t kBitsetStep = 64;
   CHECK_THROWS_AS((void)rounded_bitset_size(0), std::runtime_error);
-  CHECK(rounded_bitset_size(1) == 64);
-  CHECK(rounded_bitset_size(64) == 64);
-  CHECK(rounded_bitset_size(65) == 128);
+  CHECK(rounded_bitset_size(1) == kBitsetStep);
+  CHECK(rounded_bitset_size(kBitsetStep) == kBitsetStep);
+  CHECK(rounded_bitset_size(kBitsetStep + 1) == 2 * kBitsetStep);
 }

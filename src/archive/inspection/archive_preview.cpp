@@ -60,6 +60,7 @@ auto preview_archive_format(const compression_params &cp) -> std::string {
 
 constexpr double kBytesPerMebibyte = 1024.0 * 1024.0;
 constexpr unsigned kGzipFnameFlag = 0x08U;
+constexpr unsigned kGzipOsUnknown = 255U;
 
 auto bytes_to_mebibytes(std::uint64_t bytes) -> double {
   return static_cast<double>(bytes) / kBytesPerMebibyte;
@@ -128,7 +129,7 @@ void print_gzip_compression_info(
   std::string origin = "Unknown";
   if (stream.is_bgzf) {
     origin = "htslib/samtools/clib";
-  } else if (stream.mtime == 0 && stream.os == 255) {
+  } else if (stream.mtime == 0 && stream.os == kGzipOsUnknown) {
     origin = "Modern pipeline/programmatic";
   } else if ((static_cast<unsigned>(stream.flg) & kGzipFnameFlag) == 0U) {
     origin = "Programmatic (No filename)";
@@ -627,7 +628,6 @@ struct preview_json_context {
 // Stable machine-readable tokens; the text preview keeps its human wording.
 constexpr unsigned kGzipXflMax = 2U;
 constexpr unsigned kGzipXflFast = 4U;
-constexpr unsigned kGzipOsUnknown = 255U;
 
 auto gzip_profile_token(const compression_params::GzipMetadata::Stream &stream)
     -> std::string_view {

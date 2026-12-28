@@ -24,6 +24,9 @@ namespace spring {
 namespace {
 
 constexpr uint32_t kInterruptionCheckMask = 0xfffU;
+constexpr unsigned kBitsPerByte = 8;
+constexpr std::size_t kInferredHeaderBytes =
+    sizeof(uint16_t) + sizeof(uint32_t);
 
 struct TailEntry {
   uint32_t read_index;
@@ -78,7 +81,7 @@ template <unsigned Count, typename Write>
 void write_integer(Write &write, uint32_t value) {
   std::array<char, 4> bytes{};
   for (unsigned i = 0; i < Count; ++i) {
-    bytes.at(i) = static_cast<char>((value >> (8U * i)) & 0xffU);
+    bytes.at(i) = static_cast<char>((value >> (kBitsPerByte * i)) & 0xffU);
   }
   write(std::string_view(bytes.data(), Count));
 }
@@ -160,7 +163,7 @@ auto read_integer(std::string_view bytes, std::size_t &offset, unsigned count)
   for (unsigned i = 0; i < count; ++i) {
     value |=
         static_cast<uint32_t>(static_cast<unsigned char>(bytes.at(offset + i)))
-        << (8U * i);
+        << (kBitsPerByte * i);
   }
   offset += count;
   return value;
@@ -174,13 +177,15 @@ auto encode_inferred(DenseTailSource &source, uint32_t read_count,
        reordered_positions.size() != read_count)) {
     throw std::runtime_error("Invalid inferred RNA tail encoding parameters");
   }
-  std::string output(6 + static_cast<size_t>(read_count / 8) +
-                         static_cast<size_t>(read_count % 8 != 0),
+  std::string output(kInferredHeaderBytes +
+                         static_cast<size_t>(read_count / kBitsPerByte) +
+                         static_cast<size_t>(read_count % kBitsPerByte != 0),
                      '\0');
   output.at(0) = static_cast<char>(original_length & 0xffU);
-  output.at(1) = static_cast<char>(original_length >> 8U);
+  output.at(1) = static_cast<char>(original_length >> kBitsPerByte);
   for (unsigned i = 0; i < 4; ++i) {
-    output.at(2 + i) = static_cast<char>((read_count >> (8U * i)) & 0xffU);
+    output.at(2 + i) =
+        static_cast<char>((read_count >> (kBitsPerByte * i)) & 0xffU);
   }
   uint64_t offset = 0;
   for (uint32_t i = 0; i < read_count; ++i) {
@@ -202,9 +207,10 @@ auto encode_inferred(DenseTailSource &source, uint32_t read_count,
       throw std::runtime_error("Invalid RNA tail reorder position");
     }
     if ((info & 1U) != 0) {
-      auto &byte = output.at(6 + static_cast<size_t>(index / 8));
+      auto &byte = output.at(kInferredHeaderBytes +
+                             static_cast<size_t>(index / kBitsPerByte));
       byte = static_cast<char>(static_cast<unsigned char>(byte) |
-                               (1U << (index % 8)));
+                               (1U << (index % kBitsPerByte)));
     }
   }
   if (offset != source.size()) {
@@ -330,15 +336,16 @@ SparseRnaTailReader::SparseRnaTailReader(std::string_view bytes,
   std::size_t offset = 0;
   original_length_ = read_integer(bytes, offset, 2);
   const uint32_t stored_count = read_integer(bytes, offset, 4);
-  const auto bit_bytes = static_cast<size_t>(read_count / 8) +
-                         static_cast<size_t>(read_count % 8 != 0);
+  const auto bit_bytes = static_cast<size_t>(read_count / kBitsPerByte) +
+                         static_cast<size_t>(read_count % kBitsPerByte != 0);
   if (original_length_ == 0 || original_length_ > MAX_READ_LEN ||
       prefix_length >= original_length_ || stored_count != read_count ||
       bytes.size() - offset != bit_bytes) {
     throw std::runtime_error("Corrupt inferred RNA tail stream");
   }
-  if (read_count % 8 != 0 && bit_bytes != 0 &&
-      (static_cast<unsigned char>(bytes.back()) >> (read_count % 8)) != 0) {
+  if (read_count % kBitsPerByte != 0 && bit_bytes != 0 &&
+      (static_cast<unsigned char>(bytes.back()) >>
+       (read_count % kBitsPerByte)) != 0) {
     throw std::runtime_error("Corrupt inferred RNA tail padding");
   }
   bytes_.remove_prefix(offset);
@@ -380,8 +387,9 @@ void SparseRnaTailReader::restore(std::string &read, std::string *quality) {
     throw std::runtime_error("Invalid sparse RNA tail reconstruction state");
   }
   if (inferred_) {
-    const bool is_t = (static_cast<unsigned char>(bytes_.at(next_read_ / 8)) &
-                       (1U << (next_read_ % 8))) != 0;
+    const bool is_t =
+        (static_cast<unsigned char>(bytes_.at(next_read_ / kBitsPerByte)) &
+         (1U << (next_read_ % kBitsPerByte))) != 0;
     if (read.empty() || read.size() > original_length_) {
       throw std::runtime_error("Corrupt inferred RNA restored length");
     }

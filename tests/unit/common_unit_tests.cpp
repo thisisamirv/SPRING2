@@ -277,7 +277,7 @@ TEST_CASE("json_writer emits nested objects and arrays deterministically") {
 
 TEST_CASE("json_writer escapes control characters, quotes and backslashes") {
   const std::string json = render_json([](spring::json_writer &writer) -> void {
-    writer.value(std::string_view("a\"b\\c\n\r\t\b\f\x01\x1f/", 13));
+    writer.value(std::string_view("a\"b\\c\n\r\t\b\f\x01\x1f/"));
   });
   CHECK(json == "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u0001\\u001f/\"\n");
 }

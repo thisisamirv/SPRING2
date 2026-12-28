@@ -329,6 +329,37 @@ inline constexpr time_t microseconds_per_millisecond = 1000;
 inline constexpr int http_default_port = 80;
 inline constexpr int https_default_port = 443;
 inline constexpr int status_code_hundreds_multiplier = 100;
+inline constexpr int decimal_radix = 10;
+inline constexpr int hexadecimal_radix = 16;
+inline constexpr int hexadecimal_digit_offset = 10;
+inline constexpr int hex_digits_per_byte = 2;
+inline constexpr size_t line_terminator_length = 2;
+inline constexpr size_t quoted_value_delimiter_count = 2;
+inline constexpr size_t quality_parameter_prefix_length = 2;
+inline constexpr size_t ipv6_bracket_pair_length = 2;
+inline constexpr size_t url_scheme_separator_length = 3;
+inline constexpr size_t url_authority_prefix_length = 2;
+inline constexpr size_t base64_encoded_block_size = 4;
+inline constexpr size_t bytes_per_kibibyte = 1024;
+inline constexpr size_t response_body_reserve_limit =
+    bytes_per_kibibyte * bytes_per_kibibyte;
+inline constexpr size_t socket_read_buffer_size = bytes_per_kibibyte * 4;
+inline constexpr size_t stream_line_buffer_size = 2048;
+inline constexpr size_t chunk_decoder_line_buffer_size = 64;
+inline constexpr size_t http_status_line_prefix_length = 12;
+inline constexpr size_t http_version_field_length = 8;
+inline constexpr int digest_nonce_count_width = 8;
+inline constexpr size_t percent_encoded_byte_length = 3;
+inline constexpr size_t tls_retry_delay_microseconds = 10;
+inline constexpr size_t digest_cnonce_length = 10;
+inline constexpr size_t client_shutdown_wait_attempts = 10;
+inline constexpr size_t max_authorization_attempts = 5;
+inline constexpr size_t max_chunk_header_overhead = 16;
+inline constexpr size_t chunked_body_overhead_ratio = 2;
+inline constexpr int ascii_space_value = 0x20;
+inline constexpr int ascii_delete_value = 0x7f;
+inline constexpr int first_visible_ascii_character = 33;
+inline constexpr int first_non_ascii_byte = 0x80;
 
 template <class T, class... Args>
   requires(!std::is_array_v<T>)
@@ -443,7 +474,8 @@ template <typename T> struct from_chars_result {
 };
 
 template <typename T>
-inline auto from_chars(std::string_view input, T &value, int base = 10)
+inline auto from_chars(std::string_view input, T &value,
+                       int base = decimal_radix)
     -> from_chars_result<T> {
   value = 0;
   size_t current = 0;
@@ -466,9 +498,9 @@ inline auto from_chars(std::string_view input, T &value, int base = 10)
     if (is_ascii_digit(character)) {
       digit = character - '0';
     } else if ('a' <= character && character <= 'z') {
-      digit = character - 'a' + 10;
+      digit = character - 'a' + hexadecimal_digit_offset;
     } else if ('A' <= character && character <= 'Z') {
-      digit = character - 'A' + 10;
+      digit = character - 'A' + hexadecimal_digit_offset;
     } else {
       break;
     }
@@ -506,10 +538,13 @@ inline auto from_chars(std::string_view input, double &value)
   int frac_digits = 0;
   bool seen_digit = false;
 
-  const uint64_t limit = ((std::numeric_limits<uint64_t>::max)() - 9) / 10;
+  const uint64_t limit =
+      ((std::numeric_limits<uint64_t>::max)() - (decimal_radix - 1)) /
+      decimal_radix;
   auto accumulate = [&](char character) {
     if (mantissa <= limit) {
-      mantissa = (mantissa * 10) + static_cast<uint64_t>(character - '0');
+      mantissa = (mantissa * decimal_radix) +
+                 static_cast<uint64_t>(character - '0');
       return true;
     }
     return false;
@@ -553,7 +588,7 @@ inline auto parse_int_in_range(std::string_view input, int lower_bound,
 }
 
 inline auto parse_port(std::string_view text, int &port) -> bool {
-  return parse_int_in_range(text, 1, 65535, port);
+  return parse_int_in_range(text, 1, UINT16_MAX, port);
 }
 
 inline auto parse_port(const std::string &text, int &port) -> bool {
@@ -581,9 +616,9 @@ inline auto parse_url_scheme(const std::string &url, UrlComponents &components,
         return false;
       }
     }
-    pos = sep + 3;
+    pos = sep + url_scheme_separator_length;
   } else if (url.starts_with("//")) {
-    pos = 2;
+    pos = url_authority_prefix_length;
   }
   return true;
 }
@@ -1532,7 +1567,10 @@ enum class NoProxyKind : std::uint8_t {
   IPv6Cidr,
 };
 
-using IPBytes = std::array<uint8_t, 16>;
+inline constexpr int kIpBitsPerByte = 8;
+inline constexpr int kIPv4PrefixBits = 32;
+inline constexpr int kIPv6PrefixBits = 128;
+using IPBytes = std::array<uint8_t, kIPv6PrefixBits / kIpBitsPerByte>;
 
 struct NoProxyEntry {
   NoProxyKind kind = NoProxyKind::Wildcard;
@@ -2350,7 +2388,7 @@ struct ChunkedDecoder {
   std::reference_wrapper<Stream> strm;
   size_t chunk_remaining = 0;
   bool finished = false;
-  std::array<char, 64> line_buf{};
+  std::array<char, detail::chunk_decoder_line_buffer_size> line_buf{};
   size_t last_chunk_total = 0;
   size_t last_chunk_offset = 0;
   size_t overhead = 0;
@@ -2460,11 +2498,11 @@ inline auto is_hex(char character, int &hex_value) -> bool {
     return true;
   }
   if ('A' <= character && character <= 'F') {
-    hex_value = character - 'A' + 10;
+    hex_value = character - 'A' + hexadecimal_digit_offset;
     return true;
   }
   if ('a' <= character && character <= 'f') {
-    hex_value = character - 'a' + 10;
+    hex_value = character - 'a' + hexadecimal_digit_offset;
     return true;
   }
   return false;
@@ -2483,7 +2521,7 @@ inline auto from_hex_to_i(const std::string &input, size_t position,
     }
     auto hex_value = 0;
     if (is_hex(input[position], hex_value)) {
-      value = (value * 16) + hex_value;
+      value = (value * hexadecimal_radix) + hex_value;
     } else {
       return false;
     }
@@ -2497,6 +2535,8 @@ namespace detail {
 
 inline auto base64_encode(const std::string &in) -> std::string {
   constexpr uint32_t base64_index_mask = 0x3F;
+  constexpr int bits_per_symbol = 6;
+  constexpr int byte_shift = 8;
   constexpr std::string_view lookup =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -2504,26 +2544,25 @@ inline auto base64_encode(const std::string &in) -> std::string {
   out.reserve(in.size());
 
   uint32_t val = 0;
-  auto valb = -6;
-  constexpr unsigned int byte_shift = 8;
+  auto valb = -bits_per_symbol;
 
   for (auto input_byte : in) {
     val = (val << byte_shift) + static_cast<uint8_t>(input_byte);
-    valb += 8;
+    valb += byte_shift;
     while (valb >= 0) {
       out.push_back(
           lookup[(val >> static_cast<unsigned int>(valb)) & base64_index_mask]);
-      valb -= 6;
+      valb -= bits_per_symbol;
     }
   }
 
-  if (valb > -6) {
-    out.push_back(
-        lookup[((val << byte_shift) >> static_cast<unsigned int>(valb + 8)) &
-               base64_index_mask]);
+  if (valb > -bits_per_symbol) {
+    out.push_back(lookup[((val << byte_shift) >>
+                          static_cast<unsigned int>(valb + byte_shift)) &
+                         base64_index_mask]);
   }
 
-  while ((out.size() % 4) != 0U) {
+  while ((out.size() % base64_encoded_block_size) != 0U) {
     out.push_back('=');
   }
 
@@ -2539,7 +2578,9 @@ inline void fill_random_bytes(std::span<char> out) {
          byte_index < sizeof(random_value) && filled < out.size();
          ++byte_index, ++filled) {
       auto const byte = static_cast<unsigned char>(
-          (random_value >> (byte_index * 8)) & 0xFFU);
+          (random_value >>
+           (byte_index * std::numeric_limits<unsigned char>::digits)) &
+          std::numeric_limits<unsigned char>::max());
       out[filled] = std::bit_cast<char>(byte);
     }
   }
@@ -2584,7 +2625,8 @@ inline auto encode_path(const std::string &path) -> std::string {
     default:
       auto byte = static_cast<uint8_t>(path[position]);
 
-      if (byte < 0x20 || byte == 0x7f || byte >= 0x80) {
+      if (byte < ascii_space_value || byte == ascii_delete_value ||
+          byte >= first_non_ascii_byte) {
         append_percent_encoded_byte(result, byte);
       } else {
         result += path[position];
@@ -2695,7 +2737,7 @@ inline auto parse_trailers(stream_line_reader &line_reader, Headers &dest,
       return false;
     }
 
-    constexpr auto line_terminator_len = 2;
+    constexpr auto line_terminator_len = line_terminator_length;
     auto const line = std::string_view(
         line_reader.ptr(), line_reader.size() - line_terminator_len);
     if (!parse_header(line,
@@ -2732,19 +2774,22 @@ inline auto trim_copy(std::string_view input) -> std::string {
 }
 
 inline auto trim_double_quotes_copy(const std::string &value) -> std::string {
-  if (value.length() >= 2 && value.front() == '"' && value.back() == '"') {
-    return value.substr(1, value.size() - 2);
+  if (value.length() >= quoted_value_delimiter_count &&
+      value.front() == '"' && value.back() == '"') {
+    return value.substr(1, value.size() - quoted_value_delimiter_count);
   }
   return value;
 }
 
 inline auto unquote_param(const std::string &value) -> std::string {
-  if (value.size() < 2 || value.front() != '"' || value.back() != '"') {
+  if (value.size() < quoted_value_delimiter_count || value.front() != '"' ||
+      value.back() != '"') {
     return value;
   }
   std::string unquoted_value;
   for (size_t position = 1; position + 1 < value.size(); position++) {
-    if (value[position] == '\\' && position + 2 < value.size() &&
+    if (value[position] == '\\' &&
+        position + quoted_value_delimiter_count < value.size() &&
         (value[position + 1] == '"' || value[position + 1] == '\\')) {
       position++;
     }
@@ -2918,7 +2963,8 @@ inline auto stream_line_reader::size() const -> size_t {
 
 inline auto stream_line_reader::end_with_crlf() const -> bool {
   auto const line_size = size();
-  return line_size >= 2 && std::string_view(ptr(), line_size).ends_with("\r\n");
+  return line_size >= detail::line_terminator_length &&
+         std::string_view(ptr(), line_size).ends_with("\r\n");
 }
 
 inline auto stream_line_reader::getline() -> bool {
@@ -3219,7 +3265,7 @@ private:
   std::vector<char> read_buff_;
   size_t read_buff_off_ = 0;
   size_t read_buff_content_size_ = 0;
-  static const size_t read_buff_size_ = 1024L * 4;
+  static const size_t read_buff_size_ = socket_read_buffer_size;
 };
 
 inline auto process_client_socket(
@@ -3935,14 +3981,14 @@ inline auto parse_quality(std::string_view input, std::string &token,
 
   bool invalid = false;
   split_find(params, ';', [&](std::string_view parameter) -> bool {
-    if (parameter.size() < 2) {
+    if (parameter.size() < quality_parameter_prefix_length) {
       return false;
     }
     if ((parameter[0] != 'q' && parameter[0] != 'Q') || parameter[1] != '=') {
       return false;
     }
 
-    auto value = trim_view(parameter.substr(2));
+    auto value = trim_view(parameter.substr(quality_parameter_prefix_length));
     if (value.empty()) {
       invalid = true;
       return true;
@@ -4133,7 +4179,7 @@ inline void set_header(Headers &headers, const std::string &key,
 
 inline auto read_headers(Stream &strm, Headers &headers,
                          size_t max_field_length) -> bool {
-  const auto bufsiz = 2048;
+  const auto bufsiz = detail::stream_line_buffer_size;
   std::array<char, bufsiz> buf{};
   stream_line_reader line_reader(strm, buf.data(), buf.size());
 
@@ -4144,10 +4190,10 @@ inline auto read_headers(Stream &strm, Headers &headers,
       return false;
     }
 
-    auto line_terminator_len = 2;
+    auto line_terminator_len = detail::line_terminator_length;
     if (line_reader.end_with_crlf()) {
 
-      if (line_reader.size() == 2) {
+      if (line_reader.size() == detail::line_terminator_length) {
         break;
       }
     } else {
@@ -4197,14 +4243,15 @@ inline auto read_headers(Stream &strm, Headers &headers,
 
 inline auto parse_status_line(std::string_view line, std::string &version,
                               int &status, std::string &reason) -> bool {
-  if (line.size() < 12 || !line.starts_with("HTTP/1.") ||
+  if (line.size() < http_status_line_prefix_length ||
+      !line.starts_with("HTTP/1.") ||
       (line[7] != '0' && line[7] != '1') || line[8] != ' ' ||
       !is_ascii_digit(line[9]) || !is_ascii_digit(line[10]) ||
       !is_ascii_digit(line[11])) {
     return false;
   }
 
-  auto position = size_t{12};
+  auto position = http_status_line_prefix_length;
   auto reason_begin = position;
   if (position < line.size() && line[position] == ' ') {
     reason_begin = ++position;
@@ -4233,9 +4280,9 @@ inline auto parse_status_line(std::string_view line, std::string &version,
     return false;
   }
 
-  version.assign(line.substr(0, 8));
+  version.assign(line.substr(0, http_version_field_length));
   status = ((line[9] - '0') * status_code_hundreds_multiplier) +
-           ((line[10] - '0') * 10) + (line[11] - '0');
+           ((line[10] - '0') * decimal_radix) + (line[11] - '0');
   reason.assign(line.substr(reason_begin, reason_end - reason_begin));
   return true;
 }
@@ -4835,11 +4882,13 @@ inline auto is_field_name(const std::string &name) -> bool {
 
 inline auto is_vchar(char character) -> bool {
   constexpr int max_visible_ascii_character = 126;
-  return character >= 33 && character <= max_visible_ascii_character;
+  return character >= detail::first_visible_ascii_character &&
+         character <= max_visible_ascii_character;
 }
 
 inline auto is_obs_text(char character) -> bool {
-  return 128 <= static_cast<unsigned char>(character);
+  return detail::first_non_ascii_byte <=
+         static_cast<unsigned char>(character);
 }
 
 inline auto is_field_vchar(char character) -> bool {
@@ -4996,7 +5045,8 @@ inline auto message_digest(const std::string &input, const EVP_MD *algorithm)
 
   std::stringstream ss;
   for (auto index = 0U; index < hash_length; ++index) {
-    ss << std::hex << std::setw(2) << std::setfill('0')
+    ss << std::hex << std::setw(detail::hex_digits_per_byte)
+       << std::setfill('0')
        << static_cast<unsigned int>(hash.at(index));
   }
 
@@ -5132,7 +5182,8 @@ inline auto make_digest_authentication_header(
   std::string nc;
   {
     std::stringstream ss;
-    ss << std::setfill('0') << std::setw(8) << std::hex << cnonce_count;
+    ss << std::setfill('0') << std::setw(detail::digest_nonce_count_width)
+       << std::hex << cnonce_count;
     nc = ss.str();
   }
 
@@ -5434,7 +5485,7 @@ inline auto operator<<(std::ostream &os, const Error &obj) -> std::ostream & {
 inline auto encode_query_component(const std::string &component,
                                    bool space_as_plus) -> std::string {
   std::string result;
-  result.reserve(component.size() * 3);
+  result.reserve(component.size() * detail::percent_encoded_byte_length);
 
   for (const char character : component) {
     auto byte = static_cast<unsigned char>(character);
@@ -5477,11 +5528,13 @@ inline auto decode_query_component(const std::string &component,
   result.reserve(component.size());
 
   for (size_t i = 0; i < component.size(); i++) {
-    if (component[i] == '%' && i + 2 < component.size()) {
+    if (component[i] == '%' &&
+        i + detail::hex_digits_per_byte < component.size()) {
       auto val = 0;
-      if (detail::from_hex_to_i(component, i + 1, 2, val)) {
+      if (detail::from_hex_to_i(component, i + 1, detail::hex_digits_per_byte,
+                                val)) {
         result += static_cast<char>(val);
-        i += 2;
+        i += detail::hex_digits_per_byte;
       } else {
         result += component[i];
       }
@@ -5934,14 +5987,14 @@ auto host_matches_no_proxy(const NormalizedTarget &target,
 
 inline auto ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits)
     -> bool {
-  if (prefix_bits < 0 || prefix_bits > 128) {
+  if (prefix_bits < 0 || prefix_bits > kIPv6PrefixBits) {
     return false;
   }
   if (prefix_bits == 0) {
     return true;
   }
-  int const full_bytes = prefix_bits / 8;
-  int const rem_bits = prefix_bits % 8;
+  int const full_bytes = prefix_bits / kIpBitsPerByte;
+  int const rem_bits = prefix_bits % kIpBitsPerByte;
   if (full_bytes > 0 && std::memcmp(ip.data(), net.data(),
                                     static_cast<size_t>(full_bytes)) != 0) {
     return false;
@@ -5950,8 +6003,8 @@ inline auto ip_in_cidr(const IPBytes &ip, const IPBytes &net, int prefix_bits)
     return true;
   }
   auto byte_index = static_cast<size_t>(full_bytes);
-  auto mask =
-      static_cast<uint8_t>(0xFFU << static_cast<unsigned int>(8 - rem_bits));
+  auto mask = static_cast<uint8_t>(
+      0xFFU << static_cast<unsigned int>(kIpBitsPerByte - rem_bits));
   auto const unsigned_mask = static_cast<unsigned int>(mask);
   return (static_cast<unsigned int>(ip.at(byte_index)) & unsigned_mask) ==
          (static_cast<unsigned int>(net.at(byte_index)) & unsigned_mask);
@@ -5978,18 +6031,20 @@ inline auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out)
     return false;
   }
 
-  bool const bracketed = addr_part.size() >= 2 && addr_part.front() == '[' &&
-                         addr_part.back() == ']';
+  bool const bracketed =
+      addr_part.size() >= ipv6_bracket_pair_length &&
+      addr_part.front() == '[' && addr_part.back() == ']';
   if (bracketed) {
-    addr_part = addr_part.substr(1, addr_part.size() - 2);
+    addr_part =
+        addr_part.substr(1, addr_part.size() - ipv6_bracket_pair_length);
   }
 
   if (!bracketed) {
     struct in_addr v4{};
     if (inet_pton(AF_INET, addr_part.c_str(), &v4) == 1) {
-      int prefix = 32;
+      int prefix = kIPv4PrefixBits;
       if (!prefix_part.empty() &&
-          !parse_int_in_range(prefix_part, 0, 32, prefix)) {
+          !parse_int_in_range(prefix_part, 0, kIPv4PrefixBits, prefix)) {
         return false;
       }
       out.kind = NoProxyKind::IPv4Cidr;
@@ -6001,9 +6056,9 @@ inline auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out)
 
   struct in6_addr v6{};
   if (inet_pton(AF_INET6, addr_part.c_str(), &v6) == 1) {
-    int prefix = 128;
+    int prefix = kIPv6PrefixBits;
     if (!prefix_part.empty() &&
-        !parse_int_in_range(prefix_part, 0, 128, prefix)) {
+        !parse_int_in_range(prefix_part, 0, kIPv6PrefixBits, prefix)) {
       return false;
     }
     out.kind = NoProxyKind::IPv6Cidr;
@@ -6061,9 +6116,13 @@ inline auto normalize_target(const std::string &host) -> NormalizedTarget {
   NormalizedTarget target;
   std::string normalized_host = host;
 
-  if (normalized_host.size() >= 2 && normalized_host.front() == '[' &&
+  if (normalized_host.size() >= ipv6_bracket_pair_length &&
+      normalized_host.front() == '[' &&
       normalized_host.back() == ']') {
-    normalized_host = normalized_host.substr(1, normalized_host.size() - 2);
+    normalized_host =
+        normalized_host.substr(1,
+                               normalized_host.size() -
+                                   ipv6_bracket_pair_length);
   }
 
   if (!normalized_host.empty() && normalized_host.back() == '.') {
@@ -6252,7 +6311,8 @@ inline auto SSLSocketStream::read(char *ptr, size_t size) -> ssize_t {
         break;
       }
       if (wait_readable()) {
-        std::this_thread::sleep_for(std::chrono::microseconds{10});
+        std::this_thread::sleep_for(
+            std::chrono::microseconds{tls_retry_delay_microseconds});
         ret = tls::read(session_, ptr, size, err);
         if (ret >= 0) {
           return ret;
@@ -6283,7 +6343,8 @@ inline auto SSLSocketStream::write(const char *ptr, size_t size) -> ssize_t {
       while (--attempts_remaining >= 0 &&
              err.code == tls::ErrorCode::WantWrite) {
         if (wait_writable()) {
-          std::this_thread::sleep_for(std::chrono::microseconds{10});
+          std::this_thread::sleep_for(
+              std::chrono::microseconds{tls_retry_delay_microseconds});
           ret = tls::write(session_, ptr, handle_size, err);
           if (ret >= 0) {
             return ret;
@@ -6340,7 +6401,7 @@ inline ClientImpl::ClientImpl(const std::string &host, int port,
 
 inline ClientImpl::~ClientImpl() {
 
-  size_t retry_count = 10;
+  size_t retry_count = detail::client_shutdown_wait_attempts;
   while (retry_count-- > 0) {
     {
       std::scoped_lock const guard(socket_mutex_);
@@ -6504,7 +6565,7 @@ inline auto ClientImpl::prepare_socket(
 inline auto ClientImpl::read_response_line(Stream &strm, const Request &req,
                                            Response &res,
                                            bool skip_100_continue) -> bool {
-  std::array<char, 2048> buf{};
+  std::array<char, detail::stream_line_buffer_size> buf{};
 
   detail::stream_line_reader line_reader(strm, buf.data(), buf.size());
 
@@ -6709,7 +6770,7 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
     auto const line = std::string_view(lr.ptr(), lr.size());
     auto eol = line.size();
     if (lr.end_with_crlf()) {
-      eol -= 2;
+      eol -= line_terminator_length;
     } else if (eol != 0 && line[eol - 1] == '\n') {
       eol -= 1;
     }
@@ -6746,9 +6807,13 @@ inline auto ChunkedDecoder::read_payload(char *buf, size_t len,
       }
     }
 
-    overhead += lr.size() + 2;
-    overhead = overhead > 16 ? overhead - 16 : 0;
-    overhead = chunk_len > overhead / 2 ? 0 : overhead - (2 * chunk_len);
+    overhead += lr.size() + line_terminator_length;
+    overhead = overhead > max_chunk_header_overhead
+                   ? overhead - max_chunk_header_overhead
+                   : 0;
+    overhead = chunk_len > overhead / chunked_body_overhead_ratio
+                   ? 0
+                   : overhead - (chunked_body_overhead_ratio * chunk_len);
     if (overhead > detail::config_header_max_length) {
       return -1;
     }
@@ -6830,7 +6895,7 @@ inline auto ClientImpl::answers_auth_challenge(
 #ifdef CPPHTTPLIB_SSL_ENABLED
   if ((res.status != StatusCode::Unauthorized_401 &&
        res.status != StatusCode::ProxyAuthenticationRequired_407) ||
-      req.authorization_count_ >= 5) {
+      req.authorization_count_ >= detail::max_authorization_attempts) {
     return false;
   }
   auto is_proxy = res.status == StatusCode::ProxyAuthenticationRequired_407;
@@ -6918,7 +6983,8 @@ inline auto ClientImpl::handle_request(Stream &strm, Request &req,
     new_req.headers.erase(is_proxy ? "Proxy-Authorization" : "Authorization");
     new_req.headers.insert(detail::make_digest_authentication_header(
         req, make_request_target(req), auth, new_req.authorization_count_,
-        detail::random_string(10), username, password, is_proxy));
+        detail::random_string(detail::digest_cnonce_length), username,
+        password, is_proxy));
 
     Response new_res;
 
@@ -7466,7 +7532,8 @@ inline auto ClientImpl::read_response_body(
         return false;
       }
 
-      auto reserve_len = (std::min)(len, static_cast<size_t>(1024 * 1024));
+      auto reserve_len =
+          (std::min)(len, detail::response_body_reserve_limit);
       if (payload_max_length_ > 0) {
         reserve_len = (std::min)(reserve_len, payload_max_length_);
       }
@@ -8059,7 +8126,8 @@ inline auto SSLClient::connect_with_proxy(
                   }
                   req3.headers.insert(detail::make_digest_authentication_header(
                       req3, make_request_target(req3), auth, 1,
-                      detail::random_string(10), proxy_digest_auth_username_,
+                      detail::random_string(detail::digest_cnonce_length),
+                      proxy_digest_auth_username_,
                       proxy_digest_auth_password_, true));
                   if (max_timeout_msec() > 0) {
                     req3.start_time_ = std::chrono::steady_clock::now();

@@ -28,6 +28,7 @@ inline constexpr uint32_t ARCHIVE_FORMAT_VERSION_V3 = 3;
 inline constexpr uint16_t MAX_READ_LEN = 511;
 inline constexpr uint32_t MAX_READ_LEN_LONG = 4294967290U;
 inline constexpr uint32_t MAX_NUM_READS = 4294967290U;
+inline constexpr uint16_t ABSOLUTE_POSITION_SENTINEL = UINT16_MAX;
 
 // Reordering parameters.
 inline constexpr int NUM_DICT_REORDER = 2;
@@ -54,6 +55,7 @@ inline auto owns_read(uint32_t read_id, int owner_tid, int num_thr) -> bool {
 inline constexpr int NUM_DICT_ENCODER = 2;
 inline constexpr int MAX_SEARCH_ENCODER = 1000;
 inline constexpr int THRESH_ENCODER = 24;
+inline constexpr uint32_t DEFAULT_CELL_BARCODE_LENGTH = 16;
 
 // For small read pools, MPHF build overhead can dominate runtime. Use a
 // single dictionary in reorder/encoder to reduce build cost with minimal
@@ -95,7 +97,8 @@ struct compression_params {
     bool has_text_format = false;
     // Ordered FASTA layouts use format 3's 32-bit segment counts.
     bool uses_fasta_layout_v3 = false;
-    uint32_t cb_len = 16;      // CB length for extraction/display.
+    // CB length for extraction/display.
+    uint32_t cb_len = DEFAULT_CELL_BARCODE_LENGTH;
     bool barcode_sort = false; // Legacy field; always false in new archives.
     bool bisulfite_ternary = false;
     // Per-stream depleted base for bisulfite reorder masking (and for gating

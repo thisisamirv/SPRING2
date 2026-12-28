@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -73,7 +74,13 @@ inline constexpr char const *default_tmp_dirname = ".";
 static constexpr double default_ram_fraction = 0.75;
 static constexpr double bucket_buffer_fraction = 0.999;
 static constexpr uint64_t bytes_per_gigabyte = 1'000'000'000;
+static constexpr uint64_t bitmap_word_bytes = 8;
+static constexpr int max_seed_attempts = 10;
+static constexpr uint64_t max_64bit_hash_keys_without_collision_error =
+    1ULL << 30U;
 static constexpr uint64_t mix_multiplier = 0x517cc1b727220a95;
+inline constexpr unsigned uint32_bits = std::numeric_limits<uint32_t>::digits;
+inline constexpr unsigned uint64_bits = std::numeric_limits<uint64_t>::digits;
 
 static inline auto available_ram() -> uint64_t {
 #ifdef _WIN32
@@ -96,22 +103,26 @@ static inline auto mul_high(const uint64_t multiplicand,
   return __umulh(multiplier, multiplicand);
 #elif defined(__SIZEOF_INT128__)
   return static_cast<uint64_t>(
-      (static_cast<__uint128_t>(multiplicand) * multiplier) >> 64U);
+      (static_cast<__uint128_t>(multiplicand) * multiplier) >>
+      constants::uint64_bits);
 #else
   const uint64_t multiplicand_low = static_cast<uint32_t>(multiplicand);
-  const uint64_t multiplicand_high = multiplicand >> 32U;
+  const uint64_t multiplicand_high = multiplicand >> constants::uint32_bits;
   const uint64_t multiplier_low = static_cast<uint32_t>(multiplier);
-  const uint64_t multiplier_high = multiplier >> 32U;
+  const uint64_t multiplier_high = multiplier >> constants::uint32_bits;
 
   const uint64_t low_low = multiplicand_low * multiplier_low;
   const uint64_t low_high = multiplicand_low * multiplier_high;
   const uint64_t high_low = multiplicand_high * multiplier_low;
   const uint64_t high_high = multiplicand_high * multiplier_high;
 
-  const uint64_t cross = (low_low >> 32U) + static_cast<uint32_t>(low_high) +
+  const uint64_t cross = (low_low >> constants::uint32_bits) +
+                         static_cast<uint32_t>(low_high) +
                          static_cast<uint32_t>(high_low);
 
-  return high_high + (low_high >> 32U) + (high_low >> 32U) + (cross >> 32U);
+  return high_high + (low_high >> constants::uint32_bits) +
+         (high_low >> constants::uint32_bits) +
+         (cross >> constants::uint32_bits);
 #endif
 }
 
@@ -135,14 +146,15 @@ struct range_bucketer {
   range_bucketer() = default;
 
   void init(const uint64_t num_buckets) {
-    if (num_buckets > (1ULL << 32U)) {
+    if (num_buckets > (1ULL << constants::uint32_bits)) {
       throw std::runtime_error("too many buckets");
     }
     m_num_buckets = num_buckets;
   }
 
   [[nodiscard]] auto bucket(const uint64_t hash) const -> uint64_t {
-    return ((hash >> 32U) * m_num_buckets) >> 32U;
+    return ((hash >> constants::uint32_bits) * m_num_buckets) >>
+           constants::uint32_bits;
   }
 
   [[nodiscard]] auto num_buckets() const -> uint64_t { return m_num_buckets; }
@@ -158,7 +170,7 @@ using bucket_id_type = uint32_t;
 using bucket_size_type = uint8_t;
 
 constexpr bucket_size_type MAX_BUCKET_SIZE =
-    (1ULL << (8U * sizeof(bucket_size_type))) - 1;
+    std::numeric_limits<bucket_size_type>::max();
 
 struct build_configuration {
   uint64_t ram =
@@ -466,7 +478,7 @@ struct high_collision_probability_runtime_error : public std::runtime_error {
 };
 
 static inline void check_hash_collision_probability(uint64_t size) {
-  if (size > (1ULL << 30U)) {
+  if (size > constants::max_64bit_hash_keys_without_collision_error) {
     throw high_collision_probability_runtime_error();
   }
 }
@@ -716,7 +728,7 @@ struct internal_memory_builder_single_phf {
 
   template <typename RandomAccessIterator>
   void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys) {
-    for (auto attempt = 0; attempt < 10; ++attempt) {
+    for (auto attempt = 0; attempt < constants::max_seed_attempts; ++attempt) {
       const uint64_t seed = random_value();
       try {
         build_from_hashes(hash_generator<RandomAccessIterator>(keys, seed),
@@ -988,7 +1000,9 @@ struct external_memory_builder_single_phf {
     m_bucketer.init(num_buckets);
 
     uint64_t const ram = config.ram;
-    uint64_t const bitmap_taken_bytes = 8 * ((table_size + 63) / 64);
+    uint64_t const bitmap_taken_bytes =
+        constants::bitmap_word_bytes *
+        ((table_size + (constants::uint64_bits - 1)) / constants::uint64_bits);
     uint64_t const hashed_pilots_cache_bytes =
         search_cache_size * sizeof(uint64_t);
     if (bitmap_taken_bytes + hashed_pilots_cache_bytes >= ram) {

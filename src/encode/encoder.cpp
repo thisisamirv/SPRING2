@@ -52,9 +52,9 @@ auto append_binary(Buffer &buffer, const T &value) -> void {
 }
 
 [[nodiscard]] auto acgt_digit(char base, const char *context) -> uint8_t {
-  static const std::array<uint8_t, 256> base_to_int =
-      []() -> std::array<uint8_t, 256> {
-    std::array<uint8_t, 256> table{};
+  static const std::array<uint8_t, kEncoderByteValues> base_to_int =
+      []() -> std::array<uint8_t, kEncoderByteValues> {
+    std::array<uint8_t, kEncoderByteValues> table{};
     table.fill(kInvalidDnaDigit);
     table.at(static_cast<uint8_t>('A')) = 0;
     table.at(static_cast<uint8_t>('a')) = 0;

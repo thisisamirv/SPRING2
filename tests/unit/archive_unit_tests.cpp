@@ -470,10 +470,11 @@ TEST_CASE("verify_archive_integrity rejects undeclared members") {
 }
 
 TEST_CASE("Parallel integrity verification preserves serial results") {
+  constexpr std::size_t kMemberBytes = std::size_t{512} * 1024;
   std::unordered_map<std::string, std::string> files = {
-      {"a.bin", std::string(512 * 1024, 'a')},
-      {"b.bin", std::string(512 * 1024, 'b')},
-      {"c.bin", std::string(512 * 1024, 'c')},
+      {"a.bin", std::string(kMemberBytes, 'a')},
+      {"b.bin", std::string(kMemberBytes, 'b')},
+      {"c.bin", std::string(kMemberBytes, 'c')},
   };
   files[spring::kIntegrityManifestName] = spring::serialize_integrity_manifest(
       spring::build_integrity_manifest_from_memory(files));
@@ -526,6 +527,8 @@ constexpr uint32_t kSampleIdCrc1 = 66;
 constexpr size_t kLegacyPairedIdCodeOffset = 44;
 constexpr size_t kLegacyPairedIdMatchOffset = 45;
 constexpr size_t kLegacyLongBlockOffset = 52;
+constexpr size_t kVersionedMetadataHeaderBytes = 2 * sizeof(uint32_t);
+constexpr size_t kTrailerLengthBytes = sizeof(uint32_t);
 
 template <typename T>
 auto write_object(std::ostream &output, const T &value) -> void {
@@ -664,20 +667,24 @@ struct v2_trailer_search {
 };
 
 auto find_v2_trailer(const std::string &v2_bytes) -> v2_trailer_search {
+  constexpr uint32_t kMinCandidateBytes = 25;
+  constexpr uint32_t kMaxCandidateBytes = 1024 * 1024;
   // Core is large (threshold tables); the extension trailer is small and starts
   // with digests_present=1. Prefer the smallest valid trailer length.
   v2_trailer_search best;
-  for (size_t pos = 8; pos + 4 < v2_bytes.size(); ++pos) {
+  for (size_t pos = kVersionedMetadataHeaderBytes;
+       pos + kTrailerLengthBytes < v2_bytes.size(); ++pos) {
     uint32_t candidate = 0;
     std::memcpy(&candidate, spring::offset_data(v2_bytes, pos),
                 sizeof(candidate));
-    if (pos + 4 + candidate != v2_bytes.size()) {
+    if (pos + kTrailerLengthBytes + candidate != v2_bytes.size()) {
       continue;
     }
-    if (candidate < 25 || candidate > 1024 * 1024) {
+    if (candidate < kMinCandidateBytes || candidate > kMaxCandidateBytes) {
       continue;
     }
-    if (static_cast<unsigned char>(v2_bytes.at(pos + 4)) != 1) {
+    if (static_cast<unsigned char>(v2_bytes.at(pos + kTrailerLengthBytes)) !=
+        1) {
       continue;
     }
     if (!best.found || candidate < best.length) {
@@ -724,9 +731,11 @@ auto serialize_v1_peek_archive_metadata(const spring::compression_params &cp)
 
   const v2_trailer_search trailer = find_v2_trailer(v2_bytes);
   REQUIRE(trailer.found);
-  const std::string core = v2_bytes.substr(8, trailer.length_position - 8);
-  const std::string trailer_bytes =
-      v2_bytes.substr(trailer.length_position + 4, trailer.length);
+  const std::string core =
+      v2_bytes.substr(kVersionedMetadataHeaderBytes,
+                      trailer.length_position - kVersionedMetadataHeaderBytes);
+  const std::string trailer_bytes = v2_bytes.substr(
+      trailer.length_position + kTrailerLengthBytes, trailer.length);
   REQUIRE(!trailer_bytes.empty());
   // Drop leading digests_present=true byte; v1 starts with the raw digest
   // block.
@@ -745,7 +754,18 @@ auto serialize_v1_peek_archive_metadata(const spring::compression_params &cp)
 }
 
 auto serialize_legacy_spring_raw_cp() -> std::string {
-  std::string bytes(64, '\0');
+  constexpr size_t kLegacyHeaderBytes = 64;
+  constexpr size_t kReservedQvzRatioOffset = 8;
+  constexpr size_t kBinThresholdOffset = 16;
+  constexpr size_t kBinHighOffset = 20;
+  constexpr size_t kBinLowOffset = 24;
+  constexpr size_t kNumReadsOffset = 28;
+  constexpr size_t kNumCleanReadsFirstOffset = 32;
+  constexpr size_t kNumCleanReadsSecondOffset = 36;
+  constexpr size_t kMaxReadLengthOffset = 40;
+  constexpr size_t kNumReadsPerBlockOffset = 48;
+  constexpr size_t kNumThreadsOffset = 56;
+  std::string bytes(kLegacyHeaderBytes, '\0');
 
   const auto write_byte = [&](size_t offset, uint8_t value) {
     spring::at(bytes, offset) = static_cast<char>(value);
@@ -764,23 +784,23 @@ auto serialize_legacy_spring_raw_cp() -> std::string {
   write_byte(7, 0);
 
   const double reserved_qvz_ratio = 1.0;
-  write_trivial(8, reserved_qvz_ratio); // reserved (was qvz_ratio)
+  write_trivial(kReservedQvzRatioOffset, reserved_qvz_ratio);
 
   const unsigned int bin_thr_thr = 0;
   const unsigned int bin_thr_high = 0;
   const unsigned int bin_thr_low = 0;
-  write_trivial(16, bin_thr_thr);
-  write_trivial(20, bin_thr_high);
-  write_trivial(24, bin_thr_low);
+  write_trivial(kBinThresholdOffset, bin_thr_thr);
+  write_trivial(kBinHighOffset, bin_thr_high);
+  write_trivial(kBinLowOffset, bin_thr_low);
 
   const uint32_t num_reads = 12;
   const uint32_t num_reads_clean_0 = 12;
   const uint32_t num_reads_clean_1 = 0;
   const uint32_t max_readlen = 101;
-  write_trivial(28, num_reads);
-  write_trivial(32, num_reads_clean_0);
-  write_trivial(36, num_reads_clean_1);
-  write_trivial(40, max_readlen);
+  write_trivial(kNumReadsOffset, num_reads);
+  write_trivial(kNumCleanReadsFirstOffset, num_reads_clean_0);
+  write_trivial(kNumCleanReadsSecondOffset, num_reads_clean_1);
+  write_trivial(kMaxReadLengthOffset, max_readlen);
 
   write_byte(kLegacyPairedIdCodeOffset, 0);
   write_byte(kLegacyPairedIdMatchOffset, 1);
@@ -788,9 +808,9 @@ auto serialize_legacy_spring_raw_cp() -> std::string {
   const int num_reads_per_block = 4;
   const int num_reads_per_block_long = 2;
   const int num_thr = 3;
-  write_trivial(48, num_reads_per_block);
+  write_trivial(kNumReadsPerBlockOffset, num_reads_per_block);
   write_trivial(kLegacyLongBlockOffset, num_reads_per_block_long);
-  write_trivial(56, num_thr);
+  write_trivial(kNumThreadsOffset, num_thr);
 
   return bytes;
 }
@@ -881,8 +901,9 @@ TEST_CASE("Format v2 rejects truncated digest block inside trailer") {
   const uint32_t short_len = 5; // bool + 4 bytes != full digest block
   std::memcpy(spring::offset_data(bytes, trailer.length_position), &short_len,
               sizeof(short_len));
-  bytes.resize(trailer.length_position + 4 + short_len);
-  bytes.at(trailer.length_position + 4) = 1; // digests_present
+  bytes.resize(trailer.length_position + kTrailerLengthBytes + short_len);
+  bytes.at(trailer.length_position + kTrailerLengthBytes) =
+      1; // digests_present
 
   std::istringstream input(bytes, std::ios::binary);
   spring::compression_params parsed{};
@@ -1082,15 +1103,18 @@ TEST_CASE("Legacy Spring raw metadata is detected") {
 using spring::bundle_manifest;
 
 TEST_CASE("bundle_manifest serializes aliased R3 mate digests") {
+  constexpr std::uint32_t kSequenceCrc = 11;
+  constexpr std::uint32_t kQualityCrc = 22;
+  constexpr std::uint32_t kIdCrc = 33;
   bundle_manifest manifest{};
   manifest.version = spring::kBundleVersion;
   manifest.read_archive_name = "reads.sp";
   manifest.has_r3 = true;
   manifest.read3_alias_source = "R1";
   manifest.read3_alias_digests_present = true;
-  manifest.read3_alias_sequence_crc = 11;
-  manifest.read3_alias_quality_crc = 22;
-  manifest.read3_alias_id_crc = 33;
+  manifest.read3_alias_sequence_crc = kSequenceCrc;
+  manifest.read3_alias_quality_crc = kQualityCrc;
+  manifest.read3_alias_id_crc = kIdCrc;
   manifest.r1_name = "r1.fastq";
   manifest.r2_name = "r2.fastq";
   manifest.r3_name = "r3.fastq";
@@ -1102,9 +1126,9 @@ TEST_CASE("bundle_manifest serializes aliased R3 mate digests") {
   const bundle_manifest parsed = spring::read_bundle_manifest_from_string(text);
   CHECK(parsed.read3_alias_source == "R1");
   CHECK(parsed.read3_alias_digests_present);
-  CHECK(parsed.read3_alias_sequence_crc == 11);
-  CHECK(parsed.read3_alias_quality_crc == 22);
-  CHECK(parsed.read3_alias_id_crc == 33);
+  CHECK(parsed.read3_alias_sequence_crc == kSequenceCrc);
+  CHECK(parsed.read3_alias_quality_crc == kQualityCrc);
+  CHECK(parsed.read3_alias_id_crc == kIdCrc);
 }
 
 TEST_CASE("bundle_manifest rejects incomplete aliased R3 digests") {
@@ -1217,6 +1241,18 @@ TEST_CASE("bundle_manifest rejects file names that carry a path") {
 
 namespace {
 
+constexpr std::size_t kMetadataResponseLimit = std::size_t{1024} * 1024;
+constexpr int kHttpOk = 200;
+constexpr int kHttpFound = 302;
+constexpr int kHttpNotFound = 404;
+#ifdef __linux__
+constexpr int kHttpExpectationFailed = 417;
+#endif
+constexpr int kMetadataListenBacklog = 8;
+constexpr long kMetadataSelectPollMicroseconds = 100000;
+constexpr std::size_t kMetadataRequestBufferBytes = 1024;
+constexpr std::size_t kMetadataRequestLimitBytes = 8192;
+
 #ifdef _WIN32
 using socket_type = SOCKET;
 constexpr socket_type invalid_socket = INVALID_SOCKET;
@@ -1270,7 +1306,7 @@ public:
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(listener_.get(), reinterpret_cast<sockaddr *>(&address),
              sizeof(address)) != 0 ||
-        listen(listener_.get(), 8) != 0) {
+        listen(listener_.get(), kMetadataListenBacklog) != 0) {
       throw std::runtime_error("Cannot bind metadata test listener");
     }
 #ifdef _WIN32
@@ -1314,7 +1350,7 @@ private:
       fd_set readable;
       FD_ZERO(&readable);
       FD_SET(listener_.get(), &readable);
-      timeval timeout{0, 100000};
+      timeval timeout{0, kMetadataSelectPollMicroseconds};
 #ifdef _WIN32
       const auto ready = select(0, &readable, nullptr, nullptr, &timeout);
 #else
@@ -1355,9 +1391,9 @@ private:
 
   void respond(socket_type peer) {
     std::string request;
-    char buffer[1024];
+    char buffer[kMetadataRequestBufferBytes];
     while (request.find("\r\n\r\n") == std::string::npos &&
-           request.size() < 8192) {
+           request.size() < kMetadataRequestLimitBytes) {
       const auto count = recv(peer, buffer, sizeof(buffer), 0);
       if (count <= 0 ||
           (request.empty() && buffer[0] != 'G' && buffer[0] != 'P')) {
@@ -1412,9 +1448,9 @@ private:
     const bool missing = request.starts_with("GET /missing ");
     std::string body;
     if (request.starts_with("GET /limit ")) {
-      body.assign(1024 * 1024, 'x');
+      body.assign(kMetadataResponseLimit, 'x');
     } else if (request.starts_with("GET /oversized ")) {
-      body.assign(1024 * 1024 + 1, 'x');
+      body.assign(kMetadataResponseLimit + 1, 'x');
     } else {
       body = "metadata";
     }
@@ -1471,7 +1507,7 @@ TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
   for (const bool openssl : backends) {
     const auto normal = spring::metadata_http_get_for_test(
         "/normal", server.port(), false, openssl);
-    CHECK(normal.status == 200);
+    CHECK(normal.status == kHttpOk);
     CHECK(normal.body == "metadata");
     CHECK(spring::metadata_http_get_for_test("/identity", server.port(), false,
                                              openssl)
@@ -1481,13 +1517,13 @@ TEST_CASE("Metadata HTTP backends enforce response and transport limits") {
               .body == "metadata");
     CHECK(spring::metadata_http_get_for_test("/redirect", server.port(), false,
                                              openssl)
-              .status == 302);
+              .status == kHttpFound);
     CHECK(spring::metadata_http_get_for_test("/missing", server.port(), false,
                                              openssl)
-              .status == 404);
+              .status == kHttpNotFound);
     CHECK(spring::metadata_http_get_for_test("/limit", server.port(), false,
                                              openssl)
-              .body.size() == 1024 * 1024);
+              .body.size() == kMetadataResponseLimit);
     CHECK_THROWS_AS(spring::metadata_http_get_for_test(
                         "/oversized", server.port(), false, openssl),
                     std::runtime_error);
@@ -1529,11 +1565,11 @@ TEST_CASE("HTTP expect-continue handles acceptance and rejection") {
     const auto response = client.send(request);
     REQUIRE(response);
     if (request.path == "/continue") {
-      CHECK(response->status == 200);
+      CHECK(response->status == kHttpOk);
       CHECK(response->body == "metadata");
       CHECK(uploaded == request.body.size());
     } else {
-      CHECK(response->status == 417);
+      CHECK(response->status == kHttpExpectationFailed);
       CHECK(uploaded == 0);
     }
   }
@@ -1556,25 +1592,29 @@ TEST_CASE("HTTP content providers send fixed bodies") {
   };
   const auto response = client.send(request);
   REQUIRE(response);
-  CHECK(response->status == 200);
+  CHECK(response->status == kHttpOk);
   CHECK(response->body == "metadata");
   server.stop();
   CHECK(server.error().empty());
 }
 
 TEST_CASE("HTTP stop interrupts a cross-host redirect") {
+  constexpr int kReadTimeoutSeconds = 5;
+  constexpr int kRedirectPollAttempts = 300;
+  constexpr auto kRedirectPollInterval = std::chrono::milliseconds(10);
   metadata_server server;
   httplib::Client client("127.0.0.1", server.port());
   client.set_follow_location(true);
-  client.set_read_timeout(5);
+  client.set_read_timeout(kReadTimeoutSeconds);
   client.set_direct_hostname_addr_map({{"redirect.test", "127.0.0.1"}});
   httplib::Result result;
   std::thread request_thread([&] {
     result = client.Get("/cross-redirect", {},
                         [](const char *, std::size_t) { return true; });
   });
-  for (int attempt = 0; attempt < 300 && !server.waiting(); ++attempt) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  for (int attempt = 0; attempt < kRedirectPollAttempts && !server.waiting();
+       ++attempt) {
+    std::this_thread::sleep_for(kRedirectPollInterval);
   }
   const bool reached_redirect = server.waiting();
   client.stop();

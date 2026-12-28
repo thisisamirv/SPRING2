@@ -14,6 +14,7 @@ namespace {
 void parse(const std::string &bytes, bool fasta, bool validate_quality) {
   std::istringstream input(bytes);
   constexpr uint32_t kBatchSize = 4;
+  constexpr unsigned kMaxBatches = 32;
   std::array<std::string, kBatchSize> ids;
   std::array<std::string, kBatchSize> reads;
   std::array<std::string, kBatchSize> qualities;
@@ -26,7 +27,7 @@ void parse(const std::string &bytes, bool fasta, bool validate_quality) {
   spring::FastaLineSegments segments;
 
   try {
-    for (unsigned batch = 0; batch < 32; ++batch) {
+    for (unsigned batch = 0; batch < kMaxBatches; ++batch) {
       const uint32_t count = spring::read_fastq_block(
           &input, ids.data(), reads.data(), qualities.data(), kBatchSize, fasta,
           lengths.data(), contains_n.data(), &sequence_crc, &quality_crc,
