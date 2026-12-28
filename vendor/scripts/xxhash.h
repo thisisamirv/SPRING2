@@ -71,7 +71,7 @@ typedef unsigned long long xxh_u64;
 #endif
 #endif
 
-#ifdef __GNUC__
+#if defined(__GNUC__) || defined(__clang__)
 #define XXH_PUBLIC_API static __inline __attribute__((__unused__, __pure__))
 #elif defined(_MSC_VER)
 #define XXH_PUBLIC_API static __inline
@@ -118,15 +118,12 @@ static int XXH_isLittleEndian(void) {
 #elif defined(__GNUC__) && ((__GNUC__ * 100 + __GNUC_MINOR__) >= 403)
 #define XXH_swap64 __builtin_bswap64
 #else
-static xxh_u64 XXH_swap64(xxh_u64 x) {
-  return ((x << 56) & 0xff00000000000000ULL) |
-         ((x << 40) & 0x00ff000000000000ULL) |
-         ((x << 24) & 0x0000ff0000000000ULL) |
-         ((x << 8) & 0x000000ff00000000ULL) |
-         ((x >> 8) & 0x00000000ff000000ULL) |
-         ((x >> 24) & 0x0000000000ff0000ULL) |
-         ((x >> 40) & 0x000000000000ff00ULL) |
-         ((x >> 56) & 0x00000000000000ffULL);
+static xxh_u64 XXH_swap64(xxh_u64 value) {
+  const xxh_u64 byte_mask = 0x00ff00ff00ff00ffULL;
+  const xxh_u64 halfword_mask = 0x0000ffff0000ffffULL;
+  value = ((value & byte_mask) << 8U) | ((value >> 8U) & byte_mask);
+  value = ((value & halfword_mask) << 16U) | ((value >> 16U) & halfword_mask);
+  return (value << 32U) | (value >> 32U);
 }
 #endif
 
