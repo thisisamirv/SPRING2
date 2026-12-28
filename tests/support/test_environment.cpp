@@ -1,9 +1,14 @@
 #include "test_environment.h"
 
 #include "platform.h"
+#ifndef _WIN32
+#include "environment.h"
+#endif
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -17,6 +22,31 @@ namespace test_support {
 namespace {
 
 enum class SetEnvResult : std::uint8_t { success, failed, partially_applied };
+
+auto read_prior_environment(const std::string &name)
+    -> std::optional<std::string> {
+#ifdef _WIN32
+  std::size_t required = 0;
+  if (getenv_s(&required, nullptr, 0, name.c_str()) != 0) {
+    throw std::runtime_error("Unable to read environment variable: " + name);
+  }
+  if (required == 0) {
+    return std::nullopt;
+  }
+  std::string value(required, '\0');
+  std::size_t copied = 0;
+  if (getenv_s(&copied, value.data(), value.size(), name.c_str()) != 0) {
+    throw std::runtime_error("Unable to read environment variable: " + name);
+  }
+  if (copied == 0) {
+    return std::nullopt;
+  }
+  value.resize(copied - 1);
+  return value;
+#else
+  return spring::read_environment_variable(name);
+#endif
+}
 
 auto set_env(const std::string &name, const char *value,
              WindowsEnvironmentSync windows_sync) -> SetEnvResult {
@@ -54,10 +84,7 @@ ScopedEnvVar::ScopedEnvVar(const EnvVar &env)
   if (name_.empty() || name_.find('=') != std::string::npos) {
     throw std::invalid_argument("Invalid environment variable name.");
   }
-  // NOLINTNEXTLINE(concurrency-mt-unsafe): tests synchronize environment access.
-  if (const char *previous = std::getenv(name_.c_str())) {
-    prior_ = previous;
-  }
+  prior_ = read_prior_environment(name_);
   const auto outcome = set_env(name_, env.value, windows_sync_);
   if (outcome != SetEnvResult::success) {
     if (outcome == SetEnvResult::partially_applied &&

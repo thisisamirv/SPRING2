@@ -371,8 +371,177 @@ TEST_CASE("Legacy unordered grouped lanes are realigned by preserved IDs") {
   fs::remove_all(dir);
 }
 
-// Assertion macros contribute most of this end-to-end test's complexity.
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+struct grouped_order_expectations {
+  std::array<std::unordered_map<std::string, std::string>, 5> sequences;
+  std::unordered_map<std::string, int> original_indexes;
+  std::vector<std::string> original_order;
+};
+
+constexpr int kGroupedOrderReadLength = 80;
+
+void check_grouped_order_record(const ReadRecord &record,
+                                const grouped_order_expectations &expected,
+                                const std::string &key, size_t lane,
+                                bool check_id_and_quality) {
+  REQUIRE(expected.sequences.at(lane).contains(key));
+  CHECK(record.sequence == expected.sequences.at(lane).at(key));
+  if (check_id_and_quality) {
+    const int original = expected.original_indexes.at(key);
+    CHECK(record.id == "@read" +
+                           std::to_string(original % 5 == 0 ? 0 : original) +
+                           " " + std::to_string(lane + 1) + ":N:0:ACGT");
+    CHECK(record.quality ==
+          std::string(kGroupedOrderReadLength,
+                      static_cast<char>('!' + (original % 40))));
+  }
+}
+
+void check_grouped_order_archive(const std::string &archive,
+                                 const grouped_order_expectations &expected,
+                                 const std::string &strip_value) {
+  SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
+  SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
+  SpringReader indexes(archive, spring::SpringReaderLane::Index, 2);
+  ReadRecord r1;
+  ReadRecord r2;
+  ReadRecord r3;
+  ReadRecord i1;
+  ReadRecord i2;
+  bool reordered = false;
+  for (size_t i = 0; i < expected.original_order.size(); ++i) {
+    REQUIRE(reads.next(r1, r2));
+    REQUIRE(read3.next(r3));
+    REQUIRE(indexes.next(i1, i2));
+    const auto key = r1.sequence.substr(0, 8);
+    reordered = reordered || key != expected.original_order.at(i);
+    const std::array<const ReadRecord *, 5> records{&r1, &r2, &r3, &i1, &i2};
+    for (size_t lane = 0; lane < records.size(); ++lane) {
+      check_grouped_order_record(*records.at(lane), expected, key, lane,
+                                 strip_value.empty() || strip_value == "o");
+    }
+  }
+  CHECK(reordered == !strip_value.empty());
+  CHECK_FALSE(reads.next(r1, r2));
+  CHECK_FALSE(read3.next(r3));
+  CHECK_FALSE(indexes.next(i1, i2));
+}
+
+struct grouped_audit_records {
+  ReadRecord r1;
+  ReadRecord r2;
+  ReadRecord r3;
+  ReadRecord i1;
+};
+
+void check_grouped_audit_sequences(const grouped_audit_records &records) {
+  CHECK(records.r3.sequence == records.r2.sequence);
+  CHECK(records.i1.sequence.substr(0, 8) == records.r1.sequence.substr(0, 8));
+}
+
+void check_grouped_order_audit(const std::string &archive, int count) {
+  SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
+  SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
+  SpringReader index(archive, spring::SpringReaderLane::Index, 2);
+  grouped_audit_records records;
+  for (int i = 0; i < count; ++i) {
+    REQUIRE(reads.next(records.r1, records.r2));
+    REQUIRE(read3.next(records.r3));
+    REQUIRE(index.next(records.i1));
+    check_grouped_audit_sequences(records);
+  }
+  CHECK_FALSE(reads.next(records.r1, records.r2));
+  CHECK_FALSE(read3.next(records.r3));
+  CHECK_FALSE(index.next(records.i1));
+}
+
+void write_grouped_order_inputs(const std::array<std::string, 5> &paths,
+                                grouped_order_expectations &expected) {
+  constexpr int count = 1000;
+  constexpr int key_stride = 73;
+  constexpr int sequence_suffix_length = 72;
+  std::array<std::ofstream, 5> outputs;
+  for (size_t lane = 0; lane < paths.size(); ++lane) {
+    outputs.at(lane).open(paths.at(lane), std::ios::binary);
+    REQUIRE(outputs.at(lane).is_open());
+  }
+  constexpr std::array bases{'A', 'C', 'G', 'T'};
+  for (int i = 0; i < count; ++i) {
+    auto value = static_cast<unsigned>((i * key_stride) % 4096);
+    std::string key(8, 'A');
+    for (char &base : key) {
+      base = bases.at(value % 4);
+      value /= 4;
+    }
+    expected.original_order.push_back(key);
+    REQUIRE(expected.original_indexes.emplace(key, i).second);
+    for (size_t lane = 0; lane < paths.size(); ++lane) {
+      std::string sequence = key;
+      for (int j = 0; j < sequence_suffix_length; ++j) {
+        sequence += bases.at((static_cast<unsigned>(i / 4) +
+                              static_cast<unsigned>(j / 9) +
+                              static_cast<unsigned>(lane)) %
+                             4);
+      }
+      if (i % 7 == 0) {
+        sequence.at(35) = 'N';
+      }
+      REQUIRE(expected.sequences.at(lane).emplace(key, sequence).second);
+      outputs.at(lane) << "@read" << (i % 5 == 0 ? 0 : i) << " " << (lane + 1)
+                       << ":N:0:ACGT\n"
+                       << sequence << "\n+\n"
+                       << std::string(kGroupedOrderReadLength,
+                                      static_cast<char>('!' + (i % 40)))
+                       << "\n";
+    }
+  }
+}
+
+void check_grouped_route_selection(const std::string &log, const char *route) {
+  if (std::string(route) == "auto") {
+    CHECK(read_file_binary(log).find("Automatic per-stage storage plan") !=
+          std::string::npos);
+  } else {
+    CHECK(read_file_binary(log).find("Automatic per-stage storage plan") ==
+          std::string::npos);
+  }
+}
+
+void check_grouped_route_log(const std::string &dir, const char *route,
+                             bool chunked) {
+  const std::string log = dir + "/compress.log";
+  check_grouped_route_selection(log, route);
+  if (chunked) {
+    CHECK(read_file_binary(log).find("chunks of up to 500 reads") !=
+          std::string::npos);
+    CHECK(read_file_binary(log).find("Compression storage path: disk_path") !=
+          std::string::npos);
+    CHECK(fs::is_empty(dir + "/disk-work"));
+  } else {
+    CHECK(read_file_binary(log).find("Compression storage path: memory_path") !=
+          std::string::npos);
+    CHECK(read_file_binary(dir + "/not-a-directory") == "unchanged");
+  }
+}
+
+void check_ordered_grouped_output(const std::string &dir,
+                                  const std::array<std::string, 5> &paths) {
+  const std::array<std::string, 5> ordered_outputs{
+      dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
+      dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
+      dir + "/orderedi2.fastq",
+  };
+  std::string decompress_cmd =
+      spring_exe() + " -d -i " + q(dir + "/shared.sp") + " -o";
+  for (const auto &path : ordered_outputs) {
+    decompress_cmd += " " + q(path);
+  }
+  run_spring(decompress_cmd + " -t 2");
+  for (size_t i = 0; i < paths.size(); ++i) {
+    check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
+                      read_file_binary(paths.at(i)), "ordered grouped memory");
+  }
+}
+
 TEST_CASE("New unordered grouped archives share one order without IDs") {
   const std::string dir = "grouped_shared_order_test_tmp";
   fs::create_directories(dir);
@@ -381,57 +550,11 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
       dir + "/i1.fastq", dir + "/i2.fastq",
   };
   constexpr int count = 1000;
-  constexpr int key_stride = 73;
-  constexpr int sequence_suffix_length = 72;
-  constexpr int read_length = 80;
-  std::array<std::unordered_map<std::string, std::string>, 5> expected;
-  std::unordered_map<std::string, int> original_indexes;
-  std::vector<std::string> original_order;
-  {
-    std::array<std::ofstream, 5> outputs;
-    for (size_t lane = 0; lane < paths.size(); ++lane) {
-      outputs.at(lane).open(paths.at(lane), std::ios::binary);
-      REQUIRE(outputs.at(lane).is_open());
-    }
-    constexpr std::array bases{'A', 'C', 'G', 'T'};
-    for (int i = 0; i < count; ++i) {
-      auto value = static_cast<unsigned>((i * key_stride) % 4096);
-      std::string key(8, 'A');
-      for (char &base : key) {
-        base = bases.at(value % 4);
-        value /= 4;
-      }
-      original_order.push_back(key);
-      REQUIRE(original_indexes.emplace(key, i).second);
-      for (size_t lane = 0; lane < paths.size(); ++lane) {
-        std::string sequence = key;
-        for (int j = 0; j < sequence_suffix_length; ++j) {
-          sequence += bases.at((static_cast<unsigned>(i / 4) +
-                                static_cast<unsigned>(j / 9) +
-                                static_cast<unsigned>(lane)) %
-                               4);
-        }
-        if (i % 7 == 0) {
-          sequence.at(35) = 'N';
-        }
-        REQUIRE(expected.at(lane).emplace(key, sequence).second);
-        outputs.at(lane) << "@read" << (i % 5 == 0 ? 0 : i) << " " << (lane + 1)
-                         << ":N:0:ACGT\n"
-                         << sequence << "\n+\n"
-                         << std::string(read_length,
-                                        static_cast<char>('!' + (i % 40)))
-                         << "\n";
-      }
-    }
-  }
+  grouped_order_expectations expected;
+  write_grouped_order_inputs(paths, expected);
   const std::string archive = dir + "/shared.sp";
   const std::string blocked_workspace = dir + "/not-a-directory";
   const std::string disk_workspace = dir + "/disk-work";
-  const std::array<std::string, 5> ordered_outputs{
-      dir + "/ordered1.fastq",  dir + "/ordered2.fastq",
-      dir + "/ordered3.fastq",  dir + "/orderedi1.fastq",
-      dir + "/orderedi2.fastq",
-  };
   fs::create_directories(disk_workspace);
   {
     std::ofstream blocker(blocked_workspace, std::ios::binary);
@@ -470,96 +593,17 @@ TEST_CASE("New unordered grouped archives share one order without IDs") {
     compress_command += memory_options;
     compress_command += " -v info > " + q(log) + " 2>&1";
     REQUIRE(system_status(compress_command) == 0);
-    if (std::string(route) == "auto") {
-      CHECK(read_file_binary(log).find("Automatic per-stage storage plan") !=
-            std::string::npos);
-    } else {
-      CHECK(read_file_binary(log).find("Automatic per-stage storage plan") ==
-            std::string::npos);
-    }
-    if (chunked) {
-      CHECK(read_file_binary(log).find("chunks of up to 500 reads") !=
-            std::string::npos);
-      CHECK(read_file_binary(log).find("Compression storage path: disk_path") !=
-            std::string::npos);
-      CHECK(fs::is_empty(disk_workspace));
-    } else {
-      CHECK(read_file_binary(log).find(
-                "Compression storage path: memory_path") != std::string::npos);
-      CHECK(read_file_binary(blocked_workspace) == "unchanged");
-    }
-    SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
-    SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
-    SpringReader indexes(archive, spring::SpringReaderLane::Index, 2);
-    ReadRecord r1;
-    ReadRecord r2;
-    ReadRecord r3;
-    ReadRecord i1;
-    ReadRecord i2;
-    bool reordered = false;
-    for (int i = 0; i < count; ++i) {
-      REQUIRE(reads.next(r1, r2));
-      REQUIRE(read3.next(r3));
-      REQUIRE(indexes.next(i1, i2));
-      const auto key = r1.sequence.substr(0, 8);
-      reordered = reordered || key != original_order.at(static_cast<size_t>(i));
-      const std::array<const ReadRecord *, 5> records{&r1, &r2, &r3, &i1, &i2};
-      for (size_t lane = 0; lane < records.size(); ++lane) {
-        REQUIRE(expected.at(lane).contains(key));
-        CHECK(records.at(lane)->sequence == expected.at(lane).at(key));
-        if (strip_value.empty() || strip_value == "o") {
-          const int original = original_indexes.at(key);
-          CHECK(records.at(lane)->id ==
-                "@read" + std::to_string(original % 5 == 0 ? 0 : original) +
-                    " " + std::to_string(lane + 1) + ":N:0:ACGT");
-          CHECK(records.at(lane)->quality ==
-                std::string(read_length,
-                            static_cast<char>('!' + (original % 40))));
-        }
-      }
-    }
-    const bool should_reorder = !strip_value.empty();
-    CHECK(reordered == should_reorder);
-    CHECK_FALSE(reads.next(r1, r2));
-    CHECK_FALSE(read3.next(r3));
-    CHECK_FALSE(indexes.next(i1, i2));
+    check_grouped_route_log(dir, route, chunked);
+    check_grouped_order_archive(archive, expected, strip_value);
     if (std::string(route) == "memory") {
-      std::string decompress_cmd =
-          spring_exe() + " -d -i " + q(archive) + " -o";
-      for (const auto &path : ordered_outputs) {
-        decompress_cmd += " " + q(path);
-      }
-      run_spring(decompress_cmd + " -t 2");
-      for (size_t i = 0; i < paths.size(); ++i) {
-        check_bytes_equal(read_file_binary(ordered_outputs.at(i)),
-                          read_file_binary(paths.at(i)),
-                          "ordered grouped memory");
-      }
+      check_ordered_grouped_output(dir, paths);
     }
   }
   CHECK(read_file_binary(blocked_workspace) == "unchanged");
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(1)) + " --I1 " +
              q(paths.at(3)) + " -o " + q(archive) + " -t 2 --strip io --audit");
-  {
-    SpringReader reads(archive, spring::SpringReaderLane::Reads, 2);
-    SpringReader read3(archive, spring::SpringReaderLane::Read3, 2);
-    SpringReader index(archive, spring::SpringReaderLane::Index, 2);
-    ReadRecord r1;
-    ReadRecord r2;
-    ReadRecord r3;
-    ReadRecord i1;
-    for (int i = 0; i < count; ++i) {
-      REQUIRE(reads.next(r1, r2));
-      REQUIRE(read3.next(r3));
-      REQUIRE(index.next(i1));
-      CHECK(r3.sequence == r2.sequence);
-      CHECK(i1.sequence.substr(0, 8) == r1.sequence.substr(0, 8));
-    }
-    CHECK_FALSE(reads.next(r1, r2));
-    CHECK_FALSE(read3.next(r3));
-    CHECK_FALSE(index.next(i1));
-  }
+  check_grouped_order_audit(archive, count);
   run_spring(spring_exe() + " -c --R1 " + q(paths.at(0)) + " --R2 " +
              q(paths.at(1)) + " --R3 " + q(paths.at(0)) + " -o " + q(archive) +
              " -t 2 --strip o");
@@ -642,8 +686,44 @@ TEST_CASE("Shared ordering preserves FASTQ end-of-file formatting") {
   fs::remove_all(dir);
 }
 
-// Assertion macros contribute most of this end-to-end test's complexity.
-// NOLINTNEXTLINE(readability-function-cognitive-complexity)
+struct grouped_fasta_records {
+  ReadRecord first_read;
+  ReadRecord second_read;
+  ReadRecord third_read;
+  ReadRecord index_read;
+};
+
+void check_grouped_fasta_sequences(const grouped_fasta_records &records) {
+  CHECK(records.first_read.sequence == records.second_read.sequence);
+  CHECK(records.first_read.sequence == records.third_read.sequence);
+  CHECK(records.first_read.sequence == records.index_read.sequence);
+}
+
+void check_grouped_fasta_records(SpringReader &reads, SpringReader &read3,
+                                 SpringReader &index) {
+  grouped_fasta_records records;
+  for (int i = 0; i < 32; ++i) {
+    REQUIRE(reads.next(records.first_read, records.second_read));
+    REQUIRE(read3.next(records.third_read));
+    REQUIRE(index.next(records.index_read));
+    check_grouped_fasta_sequences(records);
+  }
+  CHECK_FALSE(reads.next(records.first_read, records.second_read));
+  CHECK_FALSE(read3.next(records.third_read));
+  CHECK_FALSE(index.next(records.index_read));
+}
+
+void check_grouped_fasta_archive(const std::string &archive) {
+  SpringReader reads(archive, spring::SpringReaderLane::Reads, 1);
+  SpringReader read3(archive, spring::SpringReaderLane::Read3, 1);
+  SpringReader index(archive, spring::SpringReaderLane::Index, 1);
+  CHECK(reads.params().encoding.long_flag);
+  CHECK(read3.params().gzip.streams[0].was_gzipped);
+  CHECK(read3.params().read_info.input_filename_1 == "r3.fa.gz");
+  CHECK(index.params().gzip.streams[0].is_bgzf);
+  check_grouped_fasta_records(reads, read3, index);
+}
+
 TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
   const std::string dir = "grouped_shared_fasta_test_tmp";
   fs::create_directories(dir);
@@ -685,30 +765,7 @@ TEST_CASE("Shared grouped ordering supports long FASTA and BGZF input") {
   run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) + " --R3 " +
              q(r3) + " --I1 " + q(i1) + " -o " + q(archive) +
              " -t 1 --strip io --compression-route memory");
-  {
-    SpringReader reads(archive, spring::SpringReaderLane::Reads, 1);
-    SpringReader read3(archive, spring::SpringReaderLane::Read3, 1);
-    SpringReader index(archive, spring::SpringReaderLane::Index, 1);
-    CHECK(reads.params().encoding.long_flag);
-    CHECK(read3.params().gzip.streams[0].was_gzipped);
-    CHECK(read3.params().read_info.input_filename_1 == "r3.fa.gz");
-    CHECK(index.params().gzip.streams[0].is_bgzf);
-    ReadRecord first_read;
-    ReadRecord second_read;
-    ReadRecord third_read;
-    ReadRecord index_read;
-    for (int i = 0; i < 32; ++i) {
-      REQUIRE(reads.next(first_read, second_read));
-      REQUIRE(read3.next(third_read));
-      REQUIRE(index.next(index_read));
-      CHECK(first_read.sequence == second_read.sequence);
-      CHECK(first_read.sequence == third_read.sequence);
-      CHECK(first_read.sequence == index_read.sequence);
-    }
-    CHECK_FALSE(reads.next(first_read, second_read));
-    CHECK_FALSE(read3.next(third_read));
-    CHECK_FALSE(index.next(index_read));
-  }
+  check_grouped_fasta_archive(archive);
   const std::string out1 = dir + "/out1.fa";
   const std::string out2 = dir + "/out2.fa";
   const std::string out3 = dir + "/out3.fa.gz";

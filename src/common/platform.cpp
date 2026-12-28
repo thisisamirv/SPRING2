@@ -32,11 +32,13 @@
 #endif
 #ifdef _MSC_VER
 #include <corecrt_io.h>
+#include <corecrt_share.h>
 // The MSVC CRT declares _fileno in stdio.h.
 // NOLINTNEXTLINE(modernize-deprecated-headers)
 #include <stdio.h>
 #else
 #include <io.h>
+#include <share.h>
 #endif
 #include <errhandlingapi.h>
 #include <fcntl.h>
@@ -364,6 +366,28 @@ auto set_binary_stream(std::FILE *stream) -> bool {
   return _setmode(_fileno(stream), _O_BINARY) != -1;
 #else
   return true;
+#endif
+}
+
+auto open_binary_read(const char *path) -> std::FILE * {
+#ifdef _WIN32
+  return _fsopen(path, "rbN", _SH_DENYNO);
+#else
+  // No variadic mode argument is required without O_CREAT or O_TMPFILE.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
+  const int descriptor = open(path, O_RDONLY | O_CLOEXEC);
+  if (descriptor == -1) {
+    return nullptr;
+  }
+  if (auto *stream = fdopen(descriptor, "rb"); stream != nullptr) {
+    return stream;
+  }
+  const int saved_errno = errno;
+  if (close(descriptor) != 0) {
+    std::perror("Failed to close file descriptor");
+  }
+  errno = saved_errno;
+  return nullptr;
 #endif
 }
 

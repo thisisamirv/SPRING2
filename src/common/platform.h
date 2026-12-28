@@ -33,6 +33,10 @@ struct PrivateDirectoryResult {
 [[nodiscard]] auto set_binary_stream(std::FILE *stream) -> bool;
 [[nodiscard]] auto is_terminal(std::FILE *stream) -> bool;
 
+// Opens a binary stream for reading without inheriting it in child processes.
+// Returns nullptr and sets errno on failure.
+[[nodiscard]] auto open_binary_read(const char *path) -> std::FILE *;
+
 // Returns the filesystem identity used to group disk reservations.
 [[nodiscard]] auto filesystem_volume_key(const std::filesystem::path &parent)
     -> std::string;

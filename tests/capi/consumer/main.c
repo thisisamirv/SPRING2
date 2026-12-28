@@ -10,9 +10,8 @@ int main(int argc, char **argv) {
   int status = SPRING2_OK;
 
   if (argc != 2) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "usage: %s <archive.sp>\n", argv[0]) < 0) {
+    if (fputs("usage: ", stderr) == EOF || fputs(argv[0], stderr) == EOF ||
+        fputs(" <archive.sp>\n", stderr) == EOF) {
       return 1;
     }
     return 2;
@@ -23,10 +22,10 @@ int main(int argc, char **argv) {
   }
   status = spring2_archive_info_json(argv[1], &json);
   if (status != SPRING2_OK) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "%s: %s\n", spring2_status_string(status),
-                spring2_last_error()) < 0) {
+    if (fputs(spring2_status_string(status), stderr) == EOF ||
+        fputs(": ", stderr) == EOF ||
+        fputs(spring2_last_error(), stderr) == EOF ||
+        fputc('\n', stderr) == EOF) {
       return 1;
     }
     return 1;

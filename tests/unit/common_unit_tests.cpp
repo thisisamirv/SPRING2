@@ -1,20 +1,28 @@
 // Parsing and diagnostics unit tests.
 #include "../../src/common/json_writer.h"
 #include "../support/doctest.h"
+#include "core_utils.h"
 #include "environment.h"
 #include "parse_utils.h"
 #include "platform.h"
 #include "sra_accessions.h"
 #include "test_environment.h"
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <ios>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 using spring::format_uint_with_commas;
 using spring::has_suffix;
@@ -23,6 +31,50 @@ using spring::parse_double_or_throw;
 using spring::parse_int_or_throw;
 
 namespace {
+
+TEST_CASE("Binary read streams preserve bytes and report missing files") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("spring2-binary-read-" + std::to_string(tick));
+  const std::array<char, 4> expected{'\r', '\n', '\0', '\x1a'};
+  {
+    std::ofstream output(path, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(expected.data(),
+                 static_cast<std::streamsize>(expected.size()));
+    REQUIRE(output.good());
+  }
+  const std::string filename = path.string();
+  const auto close_stream = [](std::FILE *file) {
+    CHECK(std::fclose(file) == 0);
+  };
+  std::unique_ptr<std::FILE, decltype(close_stream)> stream(
+      spring::platform::open_binary_read(filename.c_str()), close_stream);
+  REQUIRE(stream != nullptr);
+  std::array<char, 4> actual{};
+  CHECK(std::fread(actual.data(), 1, actual.size(), stream.get()) ==
+        expected.size());
+  CHECK(actual == expected);
+  stream.reset();
+  CHECK(std::filesystem::remove(path));
+  CHECK(spring::platform::open_binary_read(filename.c_str()) == nullptr);
+}
+
+TEST_CASE("Byte pointer helpers preserve constness and object storage") {
+  constexpr unsigned char kByte = 42;
+  uint32_t value = 0;
+  const uint32_t *const const_value = &value;
+  static_assert(std::is_same_v<decltype(spring::byte_ptr(&value)), char *>);
+  static_assert(
+      std::is_same_v<decltype(spring::byte_ptr(const_value)), const char *>);
+  static_assert(std::is_same_v<decltype(spring::unsigned_byte_ptr(&value)),
+                               unsigned char *>);
+  static_assert(std::is_same_v<decltype(spring::unsigned_byte_ptr(const_value)),
+                               const unsigned char *>);
+  *spring::unsigned_byte_ptr(&value) = kByte;
+  CHECK(*spring::byte_ptr(const_value) == static_cast<char>(kByte));
+  CHECK(*spring::unsigned_byte_ptr(const_value) == kByte);
+}
 
 TEST_CASE("Shared test environment overrides restore nested values") {
   const std::string name = "SPRING2_SCOPED_ENV_TEST_" +
@@ -44,6 +96,20 @@ TEST_CASE("Shared test environment overrides restore nested values") {
       const auto value = spring::read_environment_variable(name);
       REQUIRE(value.has_value());
       CHECK(value.value_or("not empty").empty());
+    }
+    CHECK(spring::read_environment_variable(name).value_or("") == "outer");
+    {
+      const test_support::ScopedEnvVar crt_only({
+          .name = name.c_str(),
+          .value = "crt-outer",
+          .windows_sync = test_support::WindowsEnvironmentSync::crt_only,
+      });
+      {
+        const test_support::ScopedEnvVar inner(
+            {.name = name.c_str(), .value = "inner"});
+      }
+      CHECK(spring::read_environment_variable(name).value_or("") ==
+            "crt-outer");
     }
     CHECK(spring::read_environment_variable(name).value_or("") == "outer");
     {

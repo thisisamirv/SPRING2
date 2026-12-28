@@ -11,6 +11,8 @@
 #include "environment.h"
 #include "hamming_bitset.h"
 #include "params.h"
+#include "parse_utils.h"
+#include "platform.h"
 #include "progress.h"
 #include "raii.h"
 #include "read_reordering.h"
@@ -202,8 +204,116 @@ void setglobalarrays(reorder_global<bitset_size> &reorder_state) {
   }
 }
 
-// Forward/reverse sliding updates share reference-length and count invariants.
-// NOLINTBEGIN(readability-function-cognitive-complexity)
+namespace detail {
+
+struct reference_count_update {
+  std::reference_wrapper<std::array<std::span<int>, 4>> base_counts;
+  std::span<char> oriented_read;
+  int shift{0};
+  uint16_t current_read_length{0};
+  std::reference_wrapper<int> reference_length;
+  int max_readlen{0};
+};
+
+inline auto reference_base_index(uint8_t base) -> unsigned {
+  return (base & 0x06U) >> 1U;
+}
+
+inline void update_reverse_refcount(reference_count_update update) {
+  auto &base_counts = update.base_counts.get();
+  const auto oriented_read_view = update.oriented_read;
+  const int shift = update.shift;
+  const auto current_read_length = update.current_read_length;
+  auto &reference_length = update.reference_length.get();
+  if (current_read_length - shift >= reference_length) {
+    // Walk downwards because the source and destination may overlap.
+    for (int ref_index = current_read_length - shift - 1;
+         ref_index >= current_read_length - shift - reference_length;
+         ref_index--) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = spring::at(
+            base_counts.at(base_index),
+            ref_index - (current_read_length - shift - reference_length));
+      }
+      spring::at(base_counts.at(reference_base_index(static_cast<uint8_t>(
+                     spring::at(oriented_read_view, ref_index)))),
+                 ref_index) += 1;
+    }
+    for (int ref_index = 0;
+         ref_index < current_read_length - shift - reference_length;
+         ref_index++) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = 0;
+      }
+      spring::at(base_counts.at(reference_base_index(static_cast<uint8_t>(
+                     spring::at(oriented_read_view, ref_index)))),
+                 ref_index) = 1;
+    }
+    for (int ref_index = current_read_length - shift;
+         std::cmp_less(ref_index, current_read_length); ref_index++) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = 0;
+      }
+      spring::at(base_counts.at(reference_base_index(static_cast<uint8_t>(
+                     spring::at(oriented_read_view, ref_index)))),
+                 ref_index) = 1;
+    }
+    reference_length = current_read_length;
+  } else if (reference_length + shift <= update.max_readlen) {
+    for (int ref_index = reference_length - current_read_length + shift;
+         ref_index < reference_length; ref_index++) {
+      spring::at(
+          base_counts.at(reference_base_index(static_cast<uint8_t>(spring::at(
+              oriented_read_view,
+              ref_index - (reference_length - current_read_length + shift))))),
+          ref_index) += 1;
+    }
+    for (int ref_index = reference_length; ref_index < reference_length + shift;
+         ref_index++) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = 0;
+      }
+      spring::at(
+          base_counts.at(reference_base_index(static_cast<uint8_t>(spring::at(
+              oriented_read_view,
+              ref_index - (reference_length - current_read_length + shift))))),
+          ref_index) = 1;
+    }
+    reference_length = reference_length + shift;
+  } else {
+    for (int ref_index = 0; ref_index < update.max_readlen - shift;
+         ref_index++) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = spring::at(
+            base_counts.at(base_index),
+            ref_index + (reference_length + shift - update.max_readlen));
+      }
+    }
+    for (int ref_index = update.max_readlen - current_read_length;
+         ref_index < update.max_readlen - shift; ref_index++) {
+      spring::at(
+          base_counts.at(reference_base_index(static_cast<uint8_t>(spring::at(
+              oriented_read_view,
+              ref_index - (update.max_readlen - current_read_length))))),
+          ref_index) += 1;
+    }
+    for (int ref_index = update.max_readlen - shift;
+         ref_index < update.max_readlen; ref_index++) {
+      for (int base_index = 0; base_index < 4; base_index++) {
+        spring::at(base_counts.at(base_index), ref_index) = 0;
+      }
+      spring::at(
+          base_counts.at(reference_base_index(static_cast<uint8_t>(spring::at(
+              oriented_read_view,
+              ref_index - (update.max_readlen - current_read_length))))),
+          ref_index) = 1;
+    }
+    reference_length = update.max_readlen;
+  }
+}
+
+} // namespace detail
+
 template <size_t bitset_size>
 void updaterefcount(const std::bitset<bitset_size> &current_read,
                     reorder_reference_bits<bitset_size> reference_bits,
@@ -215,9 +325,7 @@ void updaterefcount(const std::bitset<bitset_size> &current_read,
   auto &reference_read = reference_bits.forward.get();
   auto &reverse_reference_read = reference_bits.reverse.get();
   static constexpr std::array<char, 4> base_lookup = {'A', 'C', 'T', 'G'};
-  auto base_to_index = [](uint8_t encoded_base) {
-    return (encoded_base & 0x06U) >> 1U;
-  }; // inverse of above
+  const auto base_to_index = detail::reference_base_index;
   std::array<char, MAX_READ_LEN + 1> read_chars{};
   std::array<char, MAX_READ_LEN + 1> reverse_chars{};
   char *oriented_read = nullptr;
@@ -273,96 +381,14 @@ void updaterefcount(const std::bitset<bitset_size> &current_read,
       reference_length =
           std::max<int>(reference_length - shift, current_read_length);
     } else {
-      if (current_read_length - shift >= reference_length) {
-        // Moves the counts up by `offset`. Source and destination ranges can
-        // overlap, so walk downwards to read every source before it is
-        // overwritten.
-        for (int ref_index = current_read_length - shift - 1;
-             ref_index >= current_read_length - shift - reference_length;
-             ref_index--) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) = spring::at(
-                base_counts.at(base_index),
-                ref_index - (current_read_length - shift - reference_length));
-          }
-          spring::at(base_counts.at(base_to_index(static_cast<uint8_t>(
-                         spring::at(oriented_read_view, ref_index)))),
-                     ref_index) += 1;
-        }
-        for (int ref_index = 0;
-             ref_index < current_read_length - shift - reference_length;
-             ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) = 0;
-          }
-          spring::at(base_counts.at(base_to_index(static_cast<uint8_t>(
-                         spring::at(oriented_read_view, ref_index)))),
-                     ref_index) = 1;
-        }
-        for (int ref_index = current_read_length - shift;
-             std::cmp_less(ref_index, current_read_length); ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) = 0;
-          }
-          spring::at(base_counts.at(base_to_index(static_cast<uint8_t>(
-                         spring::at(oriented_read_view, ref_index)))),
-                     ref_index) = 1;
-        }
-        reference_length = current_read_length;
-      } else if (reference_length + shift <= reorder_state.max_readlen) {
-        for (int ref_index = reference_length - current_read_length + shift;
-             ref_index < reference_length; ref_index++) {
-          spring::at(
-              base_counts.at(base_to_index(static_cast<uint8_t>(
-                  spring::at(oriented_read_view,
-                             ref_index - (reference_length -
-                                          current_read_length + shift))))),
-              ref_index) += 1;
-        }
-        for (int ref_index = reference_length;
-             ref_index < reference_length + shift; ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) = 0;
-          }
-          spring::at(
-              base_counts.at(base_to_index(static_cast<uint8_t>(
-                  spring::at(oriented_read_view,
-                             ref_index - (reference_length -
-                                          current_read_length + shift))))),
-              ref_index) = 1;
-        }
-        reference_length = reference_length + shift;
-      } else {
-        for (int ref_index = 0; ref_index < reorder_state.max_readlen - shift;
-             ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) =
-                spring::at(base_counts.at(base_index),
-                           ref_index + (reference_length + shift -
-                                        reorder_state.max_readlen));
-          }
-        }
-        for (int ref_index = reorder_state.max_readlen - current_read_length;
-             ref_index < reorder_state.max_readlen - shift; ref_index++) {
-          spring::at(
-              base_counts.at(base_to_index(static_cast<uint8_t>(spring::at(
-                  oriented_read_view, ref_index - (reorder_state.max_readlen -
-                                                   current_read_length))))),
-              ref_index) += 1;
-        }
-        for (int ref_index = reorder_state.max_readlen - shift;
-             ref_index < reorder_state.max_readlen; ref_index++) {
-          for (int base_index = 0; base_index < 4; base_index++) {
-            spring::at(base_counts.at(base_index), ref_index) = 0;
-          }
-          spring::at(
-              base_counts.at(base_to_index(static_cast<uint8_t>(spring::at(
-                  oriented_read_view, ref_index - (reorder_state.max_readlen -
-                                                   current_read_length))))),
-              ref_index) = 1;
-        }
-        reference_length = reorder_state.max_readlen;
-      }
+      detail::update_reverse_refcount({
+          .base_counts = base_counts,
+          .oriented_read = oriented_read_view,
+          .shift = shift,
+          .current_read_length = current_read_length,
+          .reference_length = reference_length,
+          .max_readlen = reorder_state.max_readlen,
+      });
     }
     for (int ref_index = 0; ref_index < reference_length; ref_index++) {
       int best_base_count = 0;
@@ -387,8 +413,6 @@ void updaterefcount(const std::bitset<bitset_size> &current_read,
                             reverse_reference_read,
                             reorder_state.basemask_ptrs.data());
 }
-// NOLINTEND(readability-function-cognitive-complexity)
-
 template <size_t bitset_size>
 void readDnaFile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                  const reorder_input_artifact &input_artifact,
@@ -620,7 +644,7 @@ void prefetch_shift_probes(
     const bool slot_stage) {
   for (size_t dictionary_index = 0; dictionary_index < dictionaries.size();
        ++dictionary_index) {
-    const bbhashdict &dictionary = dictionaries[dictionary_index];
+    const bbhashdict &dictionary = spring::at(dictionaries, dictionary_index);
     if (!target.reverse) {
       if (dictionary.end + target.shift >= target.ref_len) {
         continue;
@@ -640,8 +664,165 @@ void prefetch_shift_probes(
   }
 }
 
-// Keep bucket snapshot, lock release, and read claim adjacent for auditability.
-// NOLINTBEGIN(readability-function-cognitive-complexity)
+template <size_t bitset_size> struct reorder_candidate_search {
+  std::reference_wrapper<const std::bitset<bitset_size>> ref;
+  std::reference_wrapper<
+      const std::vector<std::vector<std::bitset<bitset_size>>>>
+      length_masks;
+  std::span<uint16_t> read_lengths;
+  std::span<uint8_t> remaining_reads;
+  std::span<std::bitset<bitset_size>> reads;
+  std::span<SpringMutex> read_locks;
+  std::reference_wrapper<uint32_t> matched_read_id;
+  reorder_worker_context worker{};
+  int max_readlen{0};
+  int ref_len{0};
+  int shift{0};
+  bool use_reverse_match{false};
+  bool mutate_dict{false};
+  bool claim{false};
+};
+
+template <size_t bitset_size>
+auto scan_reorder_candidates(
+    std::span<const uint32_t> candidates,
+    const reorder_candidate_search<bitset_size> &search) -> bool {
+  constexpr size_t kCandidatePrefetch = 4;
+  for (size_t ahead = 0;
+       ahead < std::min(kCandidatePrefetch, candidates.size()); ++ahead) {
+    prefetch_for_read(search.reads.data() + spring::at(candidates, ahead));
+  }
+  size_t candidate_index = 0;
+  int64_t considered = 0;
+  for (const uint32_t read_id : candidates) {
+    if (candidate_index + kCandidatePrefetch < candidates.size()) {
+      prefetch_for_read(
+          search.reads.data() +
+          spring::at(candidates, candidate_index + kCandidatePrefetch));
+    }
+    ++candidate_index;
+    if (considered >= MAX_SEARCH_REORDER) {
+      break;
+    }
+    if (!search.mutate_dict &&
+        !owns_read(read_id, search.worker.id, search.worker.count)) {
+      continue;
+    }
+    if (!is_remaining_read(search.remaining_reads, read_id)) {
+      continue;
+    }
+    ++considered;
+
+    const std::bitset<bitset_size> &length_mask =
+        !search.use_reverse_match
+            ? search.length_masks.get().at(0).at(
+                  search.max_readlen -
+                  std::min<int>(search.ref_len - search.shift,
+                                spring::at(search.read_lengths, read_id)))
+            : search.length_masks.get()
+                  .at(search.shift)
+                  .at(search.max_readlen -
+                      std::min<int>(search.ref_len + search.shift,
+                                    spring::at(search.read_lengths, read_id)));
+    if (masked_hamming_dna(hamming_inputs<bitset_size>{
+            .ref = search.ref.get(),
+            .read = spring::at(search.reads, read_id),
+            .length_mask = length_mask,
+        }) > THRESH_REORDER) {
+      continue;
+    }
+    if (!search.claim) {
+      search.matched_read_id.get() = read_id;
+      return true;
+    }
+    if (search.mutate_dict) {
+      if (!spring::at(search.read_locks, lock_shard(read_id)).try_lock()) {
+        continue;
+      }
+      const bool available = is_remaining_read(search.remaining_reads, read_id);
+      if (available) {
+        clear_remaining_read(search.remaining_reads, read_id);
+        search.matched_read_id.get() = read_id;
+      }
+      spring::at(search.read_locks, lock_shard(read_id)).unlock();
+      if (available) {
+        return true;
+      }
+    } else {
+      clear_remaining_read(search.remaining_reads, read_id);
+      search.matched_read_id.get() = read_id;
+      return true;
+    }
+  }
+  return false;
+}
+
+struct reorder_secondary_bucket {
+  std::span<const uint32_t> ids;
+  int64_t end{0};
+  int64_t count{0};
+};
+
+template <typename Secondary>
+auto scan_reorder_secondary(const Secondary &secondary,
+                            const reorder_candidate_search<64> &search,
+                            const std::bitset<64> &index_mask,
+                            const reorder_secondary_bucket &bucket,
+                            SpringMutex &dictionary_lock) -> bool {
+  const auto &length_mask =
+      !search.use_reverse_match
+          ? search.length_masks.get().at(0).at(
+                search.max_readlen -
+                std::min<int>(search.ref_len - search.shift,
+                              search.max_readlen))
+          : search.length_masks.get()
+                .at(search.shift)
+                .at(search.max_readlen -
+                    std::min<int>(search.ref_len + search.shift,
+                                  search.max_readlen));
+  const uint32_t first_id = spring::at(bucket.ids, bucket.end - bucket.count);
+  const uint32_t last_id = spring::at(bucket.ids, bucket.end - 1);
+  dictionary_lock.unlock();
+  return secondary.find(
+      search.ref.get().to_ullong(), (length_mask & ~index_mask).to_ullong(),
+      first_id, last_id, [&](uint32_t read_id) {
+        if (!is_remaining_read(search.remaining_reads, read_id) ||
+            !spring::at(search.read_locks, lock_shard(read_id)).try_lock()) {
+          return false;
+        }
+        const bool available =
+            is_remaining_read(search.remaining_reads, read_id);
+        if (available) {
+          clear_remaining_read(search.remaining_reads, read_id);
+          search.matched_read_id.get() = read_id;
+        }
+        spring::at(search.read_locks, lock_shard(read_id)).unlock();
+        return available;
+      });
+}
+
+inline auto dictionary_window_matches(const bbhashdict &dictionary,
+                                      const probe_target &target) -> bool {
+  if (!target.reverse) {
+    return dictionary.end + target.shift < target.ref_len;
+  }
+  return dictionary.end < target.ref_len + target.shift &&
+         dictionary.start > target.shift;
+}
+
+inline auto lock_candidate_bucket(const bbhashdict &dictionary,
+                                  uint64_t bucket_start_index,
+                                  std::span<SpringMutex> dictionary_locks,
+                                  bool lock_dict) -> bool {
+  if (bucket_start_index >= dictionary.numkeys ||
+      dictionary.is_empty_bin(bucket_start_index)) {
+    return false;
+  }
+  return !lock_dict ||
+         spring::at(dictionary_locks, lock_shard(bucket_start_index))
+             .try_lock();
+}
+
 template <size_t bitset_size>
 auto search_match(
     const std::bitset<bitset_size> &ref,
@@ -654,7 +835,6 @@ auto search_match(
     const int &ref_len, const reorder_global<bitset_size> &reorder_state,
     reorder_worker_context worker, const bool mutate_dict,
     const bool claim = true) -> bool {
-  const int owner_tid = worker.id;
   const int num_thr = worker.count;
   const std::span<uint16_t> read_lengths_view(read_lengths,
                                               reorder_state.numreads);
@@ -670,7 +850,22 @@ auto search_match(
   }
   const auto dict_locks_view = locks.dictionary;
   const auto read_locks_view = locks.read;
-  static const unsigned int thresh = THRESH_REORDER;
+  const reorder_candidate_search<bitset_size> candidate_search{
+      .ref = ref,
+      .length_masks = length_masks,
+      .read_lengths = read_lengths_view,
+      .remaining_reads = remaining_reads_view,
+      .reads = reads_view,
+      .read_locks = read_locks_view,
+      .matched_read_id = matched_read_id,
+      .worker = worker,
+      .max_readlen = reorder_state.max_readlen,
+      .ref_len = ref_len,
+      .shift = shift,
+      .use_reverse_match = use_reverse_match,
+      .mutate_dict = mutate_dict,
+      .claim = claim,
+  };
   const int maxsearch = MAX_SEARCH_REORDER;
   std::bitset<bitset_size> masked_ref_bits;
   uint64_t lookup_key = 0;
@@ -679,15 +874,13 @@ auto search_match(
   bool found_match = false;
   for (int dictionary_index = 0; dictionary_index < reorder_state.numdict;
        dictionary_index++) {
-    if (!use_reverse_match) {
-      if (spring::at(dict_view, dictionary_index).end + shift >= ref_len) {
-        continue;
-      }
-    } else {
-      if (spring::at(dict_view, dictionary_index).end >= ref_len + shift ||
-          spring::at(dict_view, dictionary_index).start <= shift) {
-        continue;
-      }
+    if (!dictionary_window_matches(spring::at(dict_view, dictionary_index),
+                                   {
+                                       .shift = shift,
+                                       .ref_len = ref_len,
+                                       .reverse = use_reverse_match,
+                                   })) {
+      continue;
     }
     masked_ref_bits = ref & index_masks.at(dictionary_index);
     lookup_key =
@@ -695,20 +888,14 @@ auto search_match(
             .to_ullong();
     bucket_start_index =
         spring::at(dict_view, dictionary_index).lookup(lookup_key);
-    // Empty flags only transition to set during reordering; recheck after lock.
-    if (bucket_start_index >= spring::at(dict_view, dictionary_index).numkeys ||
-        spring::at(dict_view, dictionary_index)
-            .is_empty_bin(bucket_start_index)) {
-      continue;
-    }
-
     // claim=false probes are read-only. Taking try_lock (and skipping on
     // failure) under concurrent probes races and can drop the earliest shift
     // hit, breaking -t 1 bit-identical compress.
     const bool lock_dict = mutate_dict && claim;
-    if (lock_dict &&
-        (!spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
-              .try_lock())) {
+    // Empty flags only transition to set during reordering; recheck after lock.
+    if (!lock_candidate_bucket(spring::at(dict_view, dictionary_index),
+                               bucket_start_index, dict_locks_view,
+                               lock_dict)) {
       continue;
     }
 
@@ -762,44 +949,19 @@ auto search_match(
       const auto *secondary =
           locks.secondary.empty()
               ? nullptr
-              : locks.secondary[static_cast<std::size_t>(dictionary_index)]
+              : spring::at(locks.secondary,
+                           static_cast<std::size_t>(dictionary_index))
                     .bucket(bucket_start_index);
       if (secondary != nullptr && mutate_dict && claim) {
-        const auto &length_mask =
-            !use_reverse_match
-                ? length_masks.at(0).at(
-                      reorder_state.max_readlen -
-                      std::min<int>(ref_len - shift, reorder_state.max_readlen))
-                : length_masks.at(shift).at(
-                      reorder_state.max_readlen -
-                      std::min<int>(ref_len + shift,
-                                    reorder_state.max_readlen));
-        const auto ids = spring::at(dict_view, dictionary_index).read_ids();
-        const uint32_t first_id =
-            ids[static_cast<std::size_t>(bucket_end - to_copy)];
-        const uint32_t last_id = ids[static_cast<std::size_t>(bucket_end - 1)];
-        if (lock_dict) {
-          spring::at(dict_locks_view, detail::lock_shard(bucket_start_index))
-              .unlock();
-        }
-        found_match = secondary->find(
-            ref.to_ullong(),
-            (length_mask & ~index_masks.at(dictionary_index)).to_ullong(),
-            first_id, last_id, [&](uint32_t read_id) {
-              if (!detail::is_remaining_read(remaining_reads_view, read_id) ||
-                  !spring::at(read_locks_view, detail::lock_shard(read_id))
-                       .try_lock()) {
-                return false;
-              }
-              const bool available =
-                  detail::is_remaining_read(remaining_reads_view, read_id);
-              if (available) {
-                detail::clear_remaining_read(remaining_reads_view, read_id);
-                matched_read_id = read_id;
-              }
-              spring::at(read_locks_view, detail::lock_shard(read_id)).unlock();
-              return available;
-            });
+        found_match = scan_reorder_secondary(
+            *secondary, candidate_search, index_masks.at(dictionary_index),
+            {
+                .ids = spring::at(dict_view, dictionary_index).read_ids(),
+                .end = bucket_end,
+                .count = to_copy,
+            },
+            spring::at(dict_locks_view,
+                       detail::lock_shard(bucket_start_index)));
         if (found_match) {
           break;
         }
@@ -811,7 +973,7 @@ auto search_match(
     std::array<uint32_t, kInlineCandidates> inline_candidates{};
     std::vector<uint32_t> heap_candidates;
     std::span<uint32_t> candidates;
-    if (static_cast<size_t>(to_copy) <= kInlineCandidates) {
+    if (std::cmp_less_equal(to_copy, kInlineCandidates)) {
       candidates = std::span<uint32_t>(inline_candidates)
                        .first(static_cast<size_t>(to_copy));
     } else {
@@ -819,7 +981,7 @@ auto search_match(
       candidates = heap_candidates;
     }
     for (int64_t i = 0; i < to_copy; ++i) {
-      candidates[static_cast<size_t>(i)] =
+      spring::at(candidates, static_cast<size_t>(i)) =
           spring::at(spring::at(dict_view, dictionary_index).read_ids(),
                      static_cast<size_t>(bucket_end - 1 - i));
     }
@@ -828,75 +990,9 @@ auto search_match(
           .unlock();
     }
 
-    // Candidate reads are scattered; start their loads before scoring them.
-    constexpr size_t kCandidatePrefetch = 4;
-    for (size_t ahead = 0;
-         ahead < std::min(kCandidatePrefetch, candidates.size()); ++ahead) {
-      prefetch_for_read(reads_view.data() + candidates[ahead]);
-    }
-    size_t candidate_index = 0;
-    int64_t considered = 0;
-    for (const uint32_t read_id : candidates) {
-      if (candidate_index + kCandidatePrefetch < candidates.size()) {
-        prefetch_for_read(reads_view.data() +
-                          candidates[candidate_index + kCandidatePrefetch]);
-      }
-      ++candidate_index;
-      if (considered >= maxsearch) {
-        break;
-      }
-      if (!mutate_dict && !owns_read(read_id, owner_tid, num_thr)) {
-        continue;
-      }
-      // Skip dead slots before Hamming so claimed/removed reads do not
-      // exhaust the search budget (immutable-dict large-chunk trap).
-      if (!detail::is_remaining_read(remaining_reads_view, read_id)) {
-        continue;
-      }
-      ++considered;
-
-      const std::bitset<bitset_size> &length_mask =
-          !use_reverse_match
-              ? length_masks.at(0).at(
-                    reorder_state.max_readlen -
-                    std::min<int>(ref_len - shift,
-                                  spring::at(read_lengths_view, read_id)))
-              : length_masks.at(shift).at(
-                    reorder_state.max_readlen -
-                    std::min<int>(ref_len + shift,
-                                  spring::at(read_lengths_view, read_id)));
-      if (masked_hamming_dna(hamming_inputs<bitset_size>{
-              .ref = ref,
-              .read = spring::at(reads_view, read_id),
-              .length_mask = length_mask,
-          }) > thresh) {
-        continue;
-      }
-      if (!claim) {
-        matched_read_id = read_id;
-        found_match = true;
-        break;
-      }
-      if (mutate_dict) {
-        if (!spring::at(read_locks_view, detail::lock_shard(read_id))
-                 .try_lock()) {
-          continue;
-        }
-        if (detail::is_remaining_read(remaining_reads_view, read_id)) {
-          detail::clear_remaining_read(remaining_reads_view, read_id);
-          matched_read_id = read_id;
-          found_match = true;
-        }
-        spring::at(read_locks_view, detail::lock_shard(read_id)).unlock();
-      } else {
-        detail::clear_remaining_read(remaining_reads_view, read_id);
-        matched_read_id = read_id;
-        found_match = true;
-      }
-      if (found_match == 1) {
-        break;
-      }
-    }
+    // Dead slots do not exhaust the search budget.
+    found_match =
+        scan_reorder_candidates<bitset_size>(candidates, candidate_search);
 
     if (found_match == 1) {
       break;
@@ -904,11 +1000,752 @@ auto search_match(
   }
   return found_match;
 }
-// NOLINTEND(readability-function-cognitive-complexity)
+
+using pending_reorder_deletions =
+    std::array<std::list<std::pair<uint32_t, uint64_t>>, NUM_DICT_REORDER>;
+
+inline void flush_reorder_deletions(
+    pending_reorder_deletions &pending, std::span<bbhashdict> dictionaries,
+    std::span<SpringMutex> dictionary_locks,
+    std::array<ReorderSecondaryIndex, NUM_DICT_REORDER> &secondary_indexes) {
+  std::array<int64_t, 2> bucket_range{};
+  for (size_t dictionary_index = 0; dictionary_index < dictionaries.size();
+       ++dictionary_index) {
+    auto &dictionary = spring::at(dictionaries, dictionary_index);
+    auto &deletions = pending.at(dictionary_index);
+    for (auto it = deletions.begin(); it != deletions.end();) {
+      const auto [read_id, bucket_start] = *it;
+      auto &bucket_lock =
+          spring::at(dictionary_locks, lock_shard(bucket_start));
+      if (!bucket_lock.try_lock()) {
+        ++it;
+        continue;
+      }
+      dictionary.findpos(bucket_range.data(), bucket_start);
+      if (!valid_bucket_range(dictionary, bucket_range.data())) {
+        dictionary.mark_empty_bin(bucket_start);
+        it = deletions.erase(it);
+        bucket_lock.unlock();
+        continue;
+      }
+      dictionary.remove(bucket_range.data(), bucket_start, read_id);
+      secondary_indexes.at(dictionary_index).erase(bucket_start, read_id);
+      it = deletions.erase(it);
+      bucket_lock.unlock();
+    }
+  }
+}
+
+struct reorder_read_to_remove {
+  uint32_t id{0};
+  uint16_t length{0};
+};
+
+template <size_t bitset_size>
+void remove_reorder_read(
+    const std::bitset<bitset_size> &read, reorder_read_to_remove current,
+    std::span<bbhashdict> dictionaries,
+    const std::vector<std::bitset<bitset_size>> &index_masks,
+    std::span<SpringMutex> dictionary_locks,
+    std::array<ReorderSecondaryIndex, NUM_DICT_REORDER> &secondary_indexes,
+    pending_reorder_deletions &pending) {
+  std::array<int64_t, 2> bucket_range{};
+  for (size_t index = 0; index < dictionaries.size(); ++index) {
+    auto &dictionary = spring::at(dictionaries, index);
+    if (dictionary.numkeys == 0 ||
+        std::cmp_less_equal(current.length, dictionary.end)) {
+      continue;
+    }
+    const auto masked = read & index_masks.at(index);
+    const uint64_t key = (masked >> 2 * dictionary.start).to_ullong();
+    const uint64_t bucket_start = (*dictionary.bphf)(key);
+    if (bucket_start >= dictionary.numkeys ||
+        dictionary.is_empty_bin(bucket_start)) {
+      continue;
+    }
+    auto &bucket_lock = spring::at(dictionary_locks, lock_shard(bucket_start));
+    if (!bucket_lock.try_lock()) {
+      pending.at(index).emplace_back(current.id, bucket_start);
+      continue;
+    }
+    dictionary.findpos(bucket_range.data(), bucket_start);
+    if (!valid_bucket_range(dictionary, bucket_range.data())) {
+      dictionary.mark_empty_bin(bucket_start);
+      bucket_lock.unlock();
+      continue;
+    }
+    dictionary.remove(bucket_range.data(), bucket_start, current.id);
+    secondary_indexes.at(index).erase(bucket_start, current.id);
+    bucket_lock.unlock();
+  }
+}
+
+inline auto claim_reorder_seed(std::span<uint8_t> remaining_reads,
+                               std::span<SpringMutex> remaining_locks,
+                               std::span<SpringMutex> read_locks,
+                               uint32_t read_id, bool mutate_dict) -> bool {
+  if (mutate_dict) {
+    auto &remaining_lock = spring::at(remaining_locks, lock_shard(read_id));
+    auto &read_lock = spring::at(read_locks, lock_shard(read_id));
+    remaining_lock.lock();
+    read_lock.lock();
+    const bool available = is_remaining_read(remaining_reads, read_id);
+    if (available) {
+      clear_remaining_read(remaining_reads, read_id);
+    }
+    read_lock.unlock();
+    remaining_lock.unlock();
+    return available;
+  }
+  if (is_remaining_read(remaining_reads, read_id)) {
+    clear_remaining_read(remaining_reads, read_id);
+    return true;
+  }
+  return false;
+}
+
+struct reorder_seed_cursor {
+  int64_t start{0};
+  int64_t stride{0};
+};
+
+inline auto find_reorder_seed(std::span<uint8_t> remaining_reads,
+                              std::span<SpringMutex> remaining_locks,
+                              std::span<SpringMutex> read_locks,
+                              reorder_seed_cursor cursor, bool mutate_dict)
+    -> int64_t {
+  for (int64_t read_id = cursor.start;
+       read_id >= 0 && std::cmp_less(read_id, remaining_reads.size());
+       read_id += cursor.stride) {
+    if (claim_reorder_seed(remaining_reads, remaining_locks, read_locks,
+                           static_cast<uint32_t>(read_id), mutate_dict)) {
+      return read_id;
+    }
+  }
+  return -1;
+}
+
+inline auto last_reorder_owned_read(uint32_t count,
+                                    reorder_worker_context worker) -> int64_t {
+  int64_t read_id = static_cast<int64_t>(count) - 1;
+  while (read_id >= 0 &&
+         !owns_read(static_cast<uint32_t>(read_id), worker.id, worker.count)) {
+    --read_id;
+  }
+  return read_id;
+}
+
+inline void append_unmatched_reorder_seed(std::string &output,
+                                          bool previous_unmatched,
+                                          int64_t previous_read_id) {
+  if (previous_unmatched) {
+    append_binary(output, static_cast<uint32_t>(previous_read_id));
+  }
+}
+
+inline void drain_reorder_singletons(std::span<uint8_t> remaining_reads,
+                                     std::span<SpringMutex> read_locks,
+                                     reorder_worker_context worker,
+                                     bool mutate_dict, uint32_t &unmatched,
+                                     std::string &output) {
+  for (int64_t read_id = worker.id;
+       std::cmp_less(read_id, remaining_reads.size());
+       read_id += worker.count) {
+    const auto rid = static_cast<uint32_t>(read_id);
+    if (!is_remaining_read(remaining_reads, rid)) {
+      continue;
+    }
+    if (mutate_dict) {
+      auto &read_lock = spring::at(read_locks, lock_shard(read_id));
+      if (!read_lock.try_lock()) {
+        continue;
+      }
+      const bool still_remaining = is_remaining_read(remaining_reads, rid);
+      if (still_remaining) {
+        clear_remaining_read(remaining_reads, rid);
+        ++unmatched;
+      }
+      read_lock.unlock();
+      if (still_remaining) {
+        append_binary(output, rid);
+      }
+    } else {
+      clear_remaining_read(remaining_reads, rid);
+      ++unmatched;
+      append_binary(output, rid);
+    }
+  }
+}
+
+struct reorder_progress_report {
+  uint32_t numreads{0};
+  uint32_t unmatched_in_window{0};
+};
+
+struct reorder_progress_state {
+  std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
+  std::chrono::steady_clock::time_point last_log{start};
+  std::mutex mutex;
+  std::atomic<uint32_t> placed_total{0};
+
+  auto report(reorder_progress_report report) -> bool {
+    const uint32_t numreads = report.numreads;
+    const uint32_t placed = placed_total.load(std::memory_order_relaxed);
+    if (auto *progress = ProgressBar::GlobalInstance();
+        progress != nullptr && numreads > 0) {
+      progress->update(std::min(1.0F, static_cast<float>(placed) /
+                                          static_cast<float>(numreads)));
+    }
+    {
+      std::scoped_lock const lock(mutex);
+      const auto now = std::chrono::steady_clock::now();
+      if (now - last_log >= std::chrono::seconds(kSecondsPerMinute)) {
+        last_log = now;
+        const auto elapsed_s =
+            std::chrono::duration_cast<std::chrono::seconds>(now - start)
+                .count();
+        SPRING_LOG_INFO("Reorder pass: " +
+                        format_uint_with_commas(std::min(placed, numreads)) +
+                        "/" + format_uint_with_commas(numreads) + " reads, " +
+                        std::to_string(elapsed_s) + " s elapsed");
+      }
+    }
+    return static_cast<float>(report.unmatched_in_window) >
+           STOP_CRITERIA_REORDER * kSearchProgressWindow;
+  }
+};
+
+template <size_t bitset_size>
+void build_reorder_secondary_indexes(
+    const reorder_global<bitset_size> &state,
+    std::span<bbhashdict> dictionaries,
+    std::span<std::bitset<bitset_size>> reads, std::span<uint16_t> read_lengths,
+    const std::vector<std::vector<std::bitset<bitset_size>>> &length_masks,
+    const std::vector<std::bitset<bitset_size>> &index_masks,
+    std::array<ReorderSecondaryIndex, NUM_DICT_REORDER> &indexes) {
+  if constexpr (bitset_size == 64) {
+    constexpr uint64_t kMaxSecondaryIndexBytes = 512ULL << 20U;
+    constexpr uint64_t kMemoryBudgetDivisor = 64;
+    uint64_t budget =
+        std::min(kMaxSecondaryIndexBytes,
+                 state.available_memory_bytes / kMemoryBudgetDivisor);
+    const uint64_t initial_budget = budget;
+    if (std::ranges::all_of(read_lengths, [&](uint16_t length) {
+          return length == state.max_readlen;
+        })) {
+      for (int i = 0; i < state.numdict; ++i) {
+        indexes.at(static_cast<std::size_t>(i))
+            .build(spring::at(dictionaries, i), reads, budget,
+                   (length_masks.at(0).at(0) & ~index_masks.at(i)).to_ullong());
+      }
+      const auto bucket_count = std::accumulate(
+          indexes.begin(), indexes.end(), std::size_t{0},
+          [](std::size_t total, const ReorderSecondaryIndex &index) {
+            return total + index.bucket_count();
+          });
+      if (bucket_count != 0) {
+        SPRING_LOG_INFO("Reorder secondary index: " +
+                        format_uint_with_commas(bucket_count) + " buckets, " +
+                        format_uint_with_commas(initial_budget - budget) +
+                        " bytes");
+      }
+    }
+  }
+}
+
+template <size_t bitset_size> struct reorder_shift_search {
+  std::reference_wrapper<const reorder_global<bitset_size>> state;
+  std::reference_wrapper<const std::vector<std::bitset<bitset_size>>>
+      index_masks;
+  std::reference_wrapper<
+      const std::vector<std::vector<std::bitset<bitset_size>>>>
+      length_masks;
+  reorder_search_locks locks;
+  uint16_t *read_lengths{nullptr};
+  uint8_t *remaining_reads{nullptr};
+  std::bitset<bitset_size> *reads{nullptr};
+  bbhashdict *dictionaries{nullptr};
+  reorder_worker_context worker{};
+  int reference_length{0};
+  bool mutate_dict{false};
+};
+
+struct reorder_shift_match {
+  uint32_t read_id{0};
+  int shift{0};
+  bool reverse{false};
+  bool found{false};
+};
+
+struct reorder_prefetch_step {
+  int shift{0};
+  bool slot_stage{false};
+};
+
+template <size_t bitset_size>
+auto search_reorder_shifts(reorder_reference_bits<bitset_size> references,
+                           const reorder_shift_search<bitset_size> &search)
+    -> reorder_shift_match {
+  const auto &state = search.state.get();
+  const auto &index_masks = search.index_masks.get();
+  const auto &length_masks = search.length_masks.get();
+  std::bitset<bitset_size> fwd = references.forward.get();
+  std::bitset<bitset_size> rev = references.reverse.get();
+  const int shift_step = state.shift_step;
+  const int num_steps = (state.maxshift + shift_step - 1) / shift_step;
+  constexpr int kPilotAhead = 4;
+  constexpr int kSlotAhead = 2;
+  constexpr uint32_t kLookaheadMinKeys = 1U << 20U;
+  const std::span<const bbhashdict> dict_ahead(search.dictionaries,
+                                               state.numdict);
+  const bool lookahead_enabled =
+      std::ranges::any_of(dict_ahead, [](const bbhashdict &dictionary) -> bool {
+        return dictionary.numkeys >= kLookaheadMinKeys;
+      });
+  const auto prefetch_ahead = [&](reorder_reference_bits<bitset_size> ahead,
+                                  reorder_prefetch_step step) {
+    if (!lookahead_enabled || step.shift >= state.maxshift) {
+      return;
+    }
+    prefetch_shift_probes<bitset_size>(ahead.forward.get(), index_masks,
+                                       dict_ahead,
+                                       {
+                                           .shift = step.shift,
+                                           .ref_len = search.reference_length,
+                                           .reverse = false,
+                                       },
+                                       step.slot_stage);
+    prefetch_shift_probes<bitset_size>(ahead.reverse.get(), index_masks,
+                                       dict_ahead,
+                                       {
+                                           .shift = step.shift,
+                                           .ref_len = search.reference_length,
+                                           .reverse = true,
+                                       },
+                                       step.slot_stage);
+  };
+  std::bitset<bitset_size> pilot_fwd = references.forward.get();
+  std::bitset<bitset_size> pilot_rev = references.reverse.get();
+  std::bitset<bitset_size> slot_fwd;
+  std::bitset<bitset_size> slot_rev;
+  if (lookahead_enabled) {
+    for (int warm = 0; warm < kPilotAhead; ++warm) {
+      prefetch_ahead({.forward = pilot_fwd, .reverse = pilot_rev},
+                     {.shift = warm * shift_step, .slot_stage = false});
+      pilot_fwd >>= 2 * shift_step;
+      pilot_rev <<= 2 * shift_step;
+    }
+    slot_fwd = references.forward.get() >> (2 * shift_step * kSlotAhead);
+    slot_rev = references.reverse.get() << (2 * shift_step * kSlotAhead);
+  }
+  for (int step_index = 0; step_index < num_steps; ++step_index) {
+    const int shift = step_index * shift_step;
+    if (shift >= state.maxshift) {
+      break;
+    }
+    if (lookahead_enabled) {
+      prefetch_ahead({.forward = pilot_fwd, .reverse = pilot_rev},
+                     {
+                         .shift = shift + (kPilotAhead * shift_step),
+                         .slot_stage = false,
+                     });
+      prefetch_ahead({.forward = slot_fwd, .reverse = slot_rev},
+                     {
+                         .shift = shift + (kSlotAhead * shift_step),
+                         .slot_stage = true,
+                     });
+      pilot_fwd >>= 2 * shift_step;
+      pilot_rev <<= 2 * shift_step;
+      slot_fwd >>= 2 * shift_step;
+      slot_rev <<= 2 * shift_step;
+    }
+    uint32_t probe_id = 0;
+    if (search_match<bitset_size>(
+            fwd, index_masks, search.locks, length_masks, search.read_lengths,
+            search.remaining_reads, search.reads, search.dictionaries, probe_id,
+            false, shift, search.reference_length, state, search.worker,
+            search.mutate_dict, /*claim=*/true)) {
+      return {
+          .read_id = probe_id,
+          .shift = shift,
+          .reverse = false,
+          .found = true,
+      };
+    }
+    if (search_match<bitset_size>(
+            rev, index_masks, search.locks, length_masks, search.read_lengths,
+            search.remaining_reads, search.reads, search.dictionaries, probe_id,
+            true, shift, search.reference_length, state, search.worker,
+            search.mutate_dict, /*claim=*/true)) {
+      return {
+          .read_id = probe_id,
+          .shift = shift,
+          .reverse = true,
+          .found = true,
+      };
+    }
+    fwd >>= 2 * shift_step;
+    rev <<= 2 * shift_step;
+  }
+  return {};
+}
+
+struct reorder_match_outputs {
+  std::reference_wrapper<std::string> orientation;
+  std::reference_wrapper<std::string> flags;
+  std::reference_wrapper<std::string> positions;
+  std::reference_wrapper<std::string> order;
+  std::reference_wrapper<std::string> read_lengths;
+};
+
+template <size_t bitset_size> struct reorder_match_context {
+  std::reference_wrapper<const reorder_global<bitset_size>> state;
+  reorder_reference_bits<bitset_size> references;
+  std::reference_wrapper<std::array<std::span<int>, 4>> base_counts;
+  std::span<std::bitset<bitset_size>> reads;
+  std::span<uint16_t> read_lengths;
+  std::reference_wrapper<int> reference_length;
+  std::reference_wrapper<int64_t> reference_position;
+  std::reference_wrapper<int64_t> current_position;
+  reorder_match_outputs outputs;
+  uint32_t previous_read_id{0};
+  bool previous_unmatched{false};
+  bool left_search{false};
+};
+
+template <size_t bitset_size>
+void apply_reorder_match(const reorder_shift_match &match,
+                         const reorder_match_context<bitset_size> &context) {
+  auto &reference_length = context.reference_length.get();
+  auto &reference_position = context.reference_position.get();
+  auto &current_position = context.current_position.get();
+  const int previous_reference_length = reference_length;
+  const uint32_t read_id = match.read_id;
+  updaterefcount<bitset_size>(spring::at(context.reads, read_id),
+                              context.references, context.base_counts.get(),
+                              false, match.reverse, match.shift,
+                              spring::at(context.read_lengths, read_id),
+                              reference_length, context.state.get());
+  if (!match.reverse) {
+    if (!context.left_search) {
+      current_position = reference_position + match.shift;
+      reference_position = current_position;
+    } else {
+      current_position = reference_position + previous_reference_length -
+                         match.shift -
+                         spring::at(context.read_lengths, read_id);
+      reference_position = reference_position + previous_reference_length -
+                           match.shift - reference_length;
+    }
+  } else {
+    if (!context.left_search) {
+      current_position = reference_position + previous_reference_length +
+                         match.shift -
+                         spring::at(context.read_lengths, read_id);
+      reference_position = reference_position + previous_reference_length +
+                           match.shift - reference_length;
+    } else {
+      current_position = reference_position - match.shift;
+      reference_position = current_position;
+    }
+  }
+  if (context.previous_unmatched) {
+    context.outputs.orientation.get().push_back('d');
+    append_binary(context.outputs.order.get(), context.previous_read_id);
+    context.outputs.flags.get().push_back('0');
+    int64_t const zero = 0;
+    append_binary(context.outputs.positions.get(), zero);
+    append_binary(context.outputs.read_lengths.get(),
+                  spring::at(context.read_lengths, context.previous_read_id));
+  }
+  context.outputs.orientation.get().push_back(
+      match.reverse != context.left_search ? 'r' : 'd');
+  append_binary(context.outputs.order.get(), read_id);
+  context.outputs.flags.get().push_back('1');
+  append_binary(context.outputs.positions.get(), current_position);
+  append_binary(context.outputs.read_lengths.get(),
+                spring::at(context.read_lengths, read_id));
+}
+
+template <size_t bitset_size> struct reorder_worker_shared {
+  std::reference_wrapper<const reorder_global<bitset_size>> state;
+  std::span<std::bitset<bitset_size>> reads;
+  std::span<bbhashdict> dictionaries;
+  std::span<uint16_t> read_lengths;
+  std::span<uint8_t> remaining_reads;
+  std::span<SpringMutex> dictionary_locks;
+  std::span<SpringMutex> read_locks;
+  std::span<SpringMutex> remaining_locks;
+  std::reference_wrapper<const std::vector<std::bitset<bitset_size>>>
+      index_masks;
+  std::reference_wrapper<
+      const std::vector<std::vector<std::bitset<bitset_size>>>>
+      length_masks;
+  std::reference_wrapper<std::array<ReorderSecondaryIndex, NUM_DICT_REORDER>>
+      secondary_indexes;
+  std::reference_wrapper<std::vector<uint32_t>> unmatched_counts;
+  std::reference_wrapper<std::vector<std::string>> singleton_order_buffers;
+  std::reference_wrapper<std::vector<reorder_encoder_shard>> aligned_shards;
+  mutable reorder_progress_state progress;
+  int num_threads{0};
+  bool mutate_dict{false};
+};
+
+template <size_t bitset_size>
+void run_reorder_worker(int64_t thread_id_i64,
+                        const reorder_worker_shared<bitset_size> &shared) {
+  const auto &reorder_state = shared.state.get();
+  const auto read_view = shared.reads;
+  const auto dict_view = shared.dictionaries;
+  const auto read_lengths_view = shared.read_lengths;
+  const auto remaining_reads_view = shared.remaining_reads;
+  const auto dict_locks_data_view = shared.dictionary_locks;
+  const auto read_locks_data_view = shared.read_locks;
+  const auto remaining_read_lock_data_view = shared.remaining_locks;
+  const auto &index_masks_data = shared.index_masks.get();
+  const auto &length_masks_data = shared.length_masks.get();
+  auto &secondary_indexes = shared.secondary_indexes.get();
+  auto &unmatched_counts_data = shared.unmatched_counts.get();
+  auto &singleton_order_buffers_data = shared.singleton_order_buffers.get();
+  auto &aligned_shards_data = shared.aligned_shards.get();
+  auto &progress = shared.progress;
+  const int num_thr = shared.num_threads;
+  const bool mutate_dict = shared.mutate_dict;
+  auto *read_lengths = read_lengths_view.data();
+  auto *remaining_reads = remaining_reads_view.data();
+  auto *read = read_view.data();
+  auto *dict = dict_view.data();
+  const int thread_id = static_cast<int>(thread_id_i64);
+  const int64_t scan_stride = num_thr;
+  bool done = false;
+  int64_t remaining_read_scan = detail::last_reorder_owned_read(
+      reorder_state.numreads, {.id = thread_id, .count = num_thr});
+  std::string orientation_output;
+  std::string flag_output;
+  std::string position_output;
+  std::string order_output;
+  std::string singleton_order_output;
+  std::string read_length_output;
+
+  unmatched_counts_data.at(thread_id) = 0;
+  std::bitset<bitset_size> reference_read;
+  std::bitset<bitset_size> reverse_reference_read;
+
+  int64_t seed_read_id = 0;
+
+  detail::pending_reorder_deletions pending_bin_deletions;
+
+  bool stop_searching = false;
+  uint32_t thread_read_count = 0;
+  uint32_t unmatched_reads_in_window = 0;
+
+  std::array<std::vector<int>, 4> base_counts_storage;
+  std::array<std::span<int>, 4> base_counts{};
+  for (int base_index = 0; base_index < 4; base_index++) {
+    base_counts_storage.at(static_cast<size_t>(base_index))
+        .resize(static_cast<size_t>(reorder_state.max_readlen));
+    base_counts.at(static_cast<size_t>(base_index)) =
+        std::span<int>(base_counts_storage.at(static_cast<size_t>(base_index)));
+  }
+  bool found_match = false;
+  bool previous_read_unmatched = false;
+  bool left_search_start = false;
+  bool left_search = false;
+  int64_t current_read_id = 0;
+  int64_t previous_read_id = 0;
+  int reference_length = 0;
+  int64_t reference_position = 0;
+  int64_t current_read_position = 0;
+
+  // Claim an initial owned seed.
+  current_read_id = detail::find_reorder_seed(
+      remaining_reads_view, remaining_read_lock_data_view, read_locks_data_view,
+      {.start = thread_id, .stride = scan_stride}, mutate_dict);
+  done = current_read_id < 0;
+  if (!done) {
+    unmatched_counts_data.at(thread_id)++;
+    updaterefcount<bitset_size>(
+        spring::at(read_view, current_read_id),
+        {.forward = reference_read, .reverse = reverse_reference_read},
+        base_counts, true, false, 0,
+        spring::at(read_lengths_view, current_read_id), reference_length,
+        reorder_state);
+    current_read_position = 0;
+    reference_position = 0;
+    seed_read_id = current_read_id;
+    previous_read_unmatched = true;
+    previous_read_id = current_read_id;
+  }
+  while (!done) {
+    if (thread_read_count % kSearchProgressWindow == 0) {
+      if (progress.report({
+              .numreads = reorder_state.numreads,
+              .unmatched_in_window = unmatched_reads_in_window,
+          })) {
+        stop_searching = true;
+      }
+      unmatched_reads_in_window = 0;
+    }
+    thread_read_count++;
+    progress.placed_total.fetch_add(1, std::memory_order_relaxed);
+
+    if (mutate_dict) {
+      detail::flush_reorder_deletions(pending_bin_deletions, dict_view,
+                                      dict_locks_data_view, secondary_indexes);
+    }
+
+    // Fast-path: drain remaining owned singletons once match rate collapses.
+    if (stop_searching) {
+      detail::append_unmatched_reorder_seed(
+          singleton_order_output, previous_read_unmatched, previous_read_id);
+      detail::drain_reorder_singletons(
+          remaining_reads_view, read_locks_data_view,
+          {.id = thread_id, .count = num_thr}, mutate_dict,
+          unmatched_counts_data.at(thread_id), singleton_order_output);
+      done = true;
+      break;
+    }
+
+    if (left_search_start) {
+      left_search_start = false;
+    } else if (mutate_dict) {
+      detail::remove_reorder_read(
+          spring::at(read_view, current_read_id),
+          {
+              .id = static_cast<uint32_t>(current_read_id),
+              .length = spring::at(read_lengths_view, current_read_id),
+          },
+          dict_view, index_masks_data, dict_locks_data_view, secondary_indexes,
+          pending_bin_deletions);
+    }
+    found_match = false;
+    if (!stop_searching &&
+        (reference_position <
+         MAX_CONTIG_GROWTH - (2 * reorder_state.max_readlen)) &&
+        reorder_state.shift_step > 0) {
+      // Historical early-exit shift loop: first (shift, forward-then-reverse)
+      // hit wins. Probe+claim in one pass — faster than scoring every shift.
+      const auto match = detail::search_reorder_shifts<bitset_size>(
+          {.forward = reference_read, .reverse = reverse_reference_read},
+          {
+              .state = reorder_state,
+              .index_masks = index_masks_data,
+              .length_masks = length_masks_data,
+              .locks =
+                  {
+                      .dictionary = dict_locks_data_view,
+                      .read = read_locks_data_view,
+                      .secondary = secondary_indexes,
+                  },
+              .read_lengths = read_lengths,
+              .remaining_reads = remaining_reads,
+              .reads = read,
+              .dictionaries = dict,
+              .worker = {.id = thread_id, .count = num_thr},
+              .reference_length = reference_length,
+              .mutate_dict = mutate_dict,
+          });
+      found_match = match.found;
+
+      if (found_match == 1) {
+        current_read_id = match.read_id;
+        detail::apply_reorder_match<bitset_size>(
+            match,
+            {
+                .state = reorder_state,
+                .references =
+                    {
+                        .forward = reference_read,
+                        .reverse = reverse_reference_read,
+                    },
+                .base_counts = base_counts,
+                .reads = read_view,
+                .read_lengths = read_lengths_view,
+                .reference_length = reference_length,
+                .reference_position = reference_position,
+                .current_position = current_read_position,
+                .outputs =
+                    {
+                        .orientation = orientation_output,
+                        .flags = flag_output,
+                        .positions = position_output,
+                        .order = order_output,
+                        .read_lengths = read_length_output,
+                    },
+                .previous_read_id = static_cast<uint32_t>(previous_read_id),
+                .previous_unmatched = previous_read_unmatched,
+                .left_search = left_search,
+            });
+        previous_read_unmatched = false;
+      }
+    }
+    if (found_match == 0) {
+      unmatched_reads_in_window++;
+      if (!left_search) {
+        // Retry around the contig seed in reverse-complement space once.
+        left_search = true;
+        left_search_start = true;
+        updaterefcount<bitset_size>(
+            spring::at(read_view, seed_read_id),
+            {.forward = reference_read, .reverse = reverse_reference_read},
+            base_counts, true, true, 0,
+            spring::at(read_lengths_view, seed_read_id), reference_length,
+            reorder_state);
+        reference_position = 0;
+        current_read_position = 0;
+      } else {
+        left_search = false;
+        const int64_t next_seed = detail::find_reorder_seed(
+            remaining_reads_view, remaining_read_lock_data_view,
+            read_locks_data_view,
+            {.start = remaining_read_scan, .stride = -scan_stride},
+            mutate_dict);
+        if (next_seed >= 0) {
+          current_read_id = next_seed;
+          remaining_read_scan = next_seed - scan_stride;
+          found_match = true;
+          unmatched_counts_data.at(thread_id)++;
+        }
+        if (found_match == 0) {
+          detail::append_unmatched_reorder_seed(singleton_order_output,
+                                                previous_read_unmatched,
+                                                previous_read_id);
+          done = true;
+        } else {
+          updaterefcount<bitset_size>(
+              spring::at(read_view, current_read_id),
+              {.forward = reference_read, .reverse = reverse_reference_read},
+              base_counts, true, false, 0,
+              spring::at(read_lengths_view, current_read_id), reference_length,
+              reorder_state);
+          reference_position = 0;
+          current_read_position = 0;
+          detail::append_unmatched_reorder_seed(singleton_order_output,
+                                                previous_read_unmatched,
+                                                previous_read_id);
+          previous_read_unmatched = true;
+          seed_read_id = current_read_id;
+          previous_read_id = current_read_id;
+        }
+      }
+    }
+  }
+  aligned_shards_data.at(static_cast<size_t>(thread_id)).orientation_bytes =
+      std::move(orientation_output);
+  aligned_shards_data.at(static_cast<size_t>(thread_id)).flag_bytes =
+      std::move(flag_output);
+  aligned_shards_data.at(static_cast<size_t>(thread_id)).position_bytes =
+      std::move(position_output);
+  aligned_shards_data.at(static_cast<size_t>(thread_id)).order_bytes =
+      std::move(order_output);
+  aligned_shards_data.at(static_cast<size_t>(thread_id)).read_length_bytes =
+      std::move(read_length_output);
+  singleton_order_buffers_data.at(static_cast<size_t>(thread_id)) =
+      std::move(singleton_order_output);
+}
+
 } // namespace detail
 
-// Keep greedy overlap state and threaded claim ownership in one kernel.
-// NOLINTBEGIN(readability-function-cognitive-complexity)
 template <size_t bitset_size>
 void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
              uint16_t *read_lengths,
@@ -950,34 +1787,9 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
                                   static_cast<size_t>(reorder_state.numdict)),
       2);
   std::array<detail::ReorderSecondaryIndex, NUM_DICT_REORDER> secondary_indexes;
-  if constexpr (bitset_size == 64) {
-    constexpr uint64_t kMaxSecondaryIndexBytes = 512ULL << 20U;
-    constexpr uint64_t kMemoryBudgetDivisor = 64;
-    uint64_t budget =
-        std::min(kMaxSecondaryIndexBytes,
-                 reorder_state.available_memory_bytes / kMemoryBudgetDivisor);
-    const uint64_t initial_budget = budget;
-    if (std::ranges::all_of(read_lengths_view, [&](uint16_t length) {
-          return length == reorder_state.max_readlen;
-        })) {
-      for (int i = 0; i < reorder_state.numdict; ++i) {
-        secondary_indexes.at(static_cast<std::size_t>(i))
-            .build(dict_view[static_cast<std::size_t>(i)], read_view, budget,
-                   (length_masks.at(0).at(0) & ~index_masks.at(i)).to_ullong());
-      }
-      const auto bucket_count = std::accumulate(
-          secondary_indexes.begin(), secondary_indexes.end(), std::size_t{0},
-          [](std::size_t total, const detail::ReorderSecondaryIndex &index) {
-            return total + index.bucket_count();
-          });
-      if (bucket_count != 0) {
-        SPRING_LOG_INFO("Reorder secondary index: " +
-                        format_uint_with_commas(bucket_count) + " buckets, " +
-                        format_uint_with_commas(initial_budget - budget) +
-                        " bytes");
-      }
-    }
-  }
+  detail::build_reorder_secondary_indexes(reorder_state, dict_view, read_view,
+                                          read_lengths_view, length_masks,
+                                          index_masks, secondary_indexes);
   std::vector<uint8_t> remaining_reads_storage(reorder_state.numreads,
                                                uint8_t{1});
   uint8_t *remaining_reads = remaining_reads_storage.data();
@@ -997,576 +1809,27 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
       remaining_read_lock);
   auto &unmatched_counts_data = unmatched_counts;
   auto &singleton_order_buffers_data = singleton_order_buffers;
-  auto &aligned_shards_data = artifact.aligned_shards;
-  const auto reorder_pass_start = std::chrono::steady_clock::now();
-  auto last_progress_log_ts = reorder_pass_start;
-  std::mutex progress_mu;
-  std::atomic<uint32_t> placed_total{0};
-
+  const detail::reorder_worker_shared<bitset_size> worker{
+      .state = reorder_state,
+      .reads = read_view,
+      .dictionaries = dict_view,
+      .read_lengths = read_lengths_view,
+      .remaining_reads = remaining_reads_view,
+      .dictionary_locks = dict_locks_data_view,
+      .read_locks = read_locks_data_view,
+      .remaining_locks = remaining_read_lock_data_view,
+      .index_masks = index_masks_data,
+      .length_masks = length_masks_data,
+      .secondary_indexes = secondary_indexes,
+      .unmatched_counts = unmatched_counts_data,
+      .singleton_order_buffers = singleton_order_buffers_data,
+      .aligned_shards = artifact.aligned_shards,
+      .progress = {},
+      .num_threads = num_thr,
+      .mutate_dict = mutate_dict,
+  };
   parallel_for(0, num_thr, num_thr, [&](int64_t thread_id_i64) {
-    const int thread_id = static_cast<int>(thread_id_i64);
-    const int64_t scan_stride = num_thr;
-    bool done = false;
-    int64_t local_first = thread_id;
-    int64_t remaining_read_scan = -1;
-    if (reorder_state.numreads > 0) {
-      remaining_read_scan = static_cast<int64_t>(reorder_state.numreads) - 1;
-      while (remaining_read_scan >= 0 &&
-             !detail::owns_read(static_cast<uint32_t>(remaining_read_scan),
-                                thread_id, num_thr)) {
-        --remaining_read_scan;
-      }
-    }
-    std::string orientation_output;
-    std::string flag_output;
-    std::string position_output;
-    std::string order_output;
-    std::string singleton_order_output;
-    std::string read_length_output;
-
-    unmatched_counts_data.at(thread_id) = 0;
-    std::bitset<bitset_size> reference_read;
-    std::bitset<bitset_size> reverse_reference_read;
-    std::bitset<bitset_size> masked_read_bits;
-
-    int64_t seed_read_id = 0;
-
-    std::array<std::list<std::pair<uint32_t, uint64_t>>, NUM_DICT_REORDER>
-        pending_bin_deletions;
-
-    bool stop_searching = false;
-    uint32_t thread_read_count = 0;
-    uint32_t unmatched_reads_in_window = 0;
-
-    std::array<std::vector<int>, 4> base_counts_storage;
-    std::array<std::span<int>, 4> base_counts{};
-    for (int base_index = 0; base_index < 4; base_index++) {
-      base_counts_storage.at(static_cast<size_t>(base_index))
-          .resize(static_cast<size_t>(reorder_state.max_readlen));
-      base_counts.at(static_cast<size_t>(base_index)) = std::span<int>(
-          base_counts_storage.at(static_cast<size_t>(base_index)));
-    }
-    std::array<int64_t, 2> bucket_range{};
-    uint64_t bucket_start_index = 0;
-    bool found_match = false;
-    bool previous_read_unmatched = false;
-    bool left_search_start = false;
-    bool left_search = false;
-    int64_t current_read_id = 0;
-    int64_t previous_read_id = 0;
-    int64_t scan_slot = 0;
-    uint64_t lookup_key = 0;
-    int reference_length = 0;
-    int64_t reference_position = 0;
-    int64_t current_read_position = 0;
-
-    // Claim an initial owned seed.
-    while (!done) {
-      scan_slot = local_first;
-      local_first += scan_stride;
-      if (reorder_state.numreads == 0 ||
-          scan_slot >= static_cast<int64_t>(reorder_state.numreads)) {
-        done = true;
-        break;
-      }
-      current_read_id = scan_slot;
-
-      if (mutate_dict) {
-        spring::at(remaining_read_lock_data_view,
-                   detail::lock_shard(current_read_id))
-            .lock();
-        spring::at(read_locks_data_view, detail::lock_shard(current_read_id))
-            .lock();
-        if (detail::is_remaining_read(remaining_reads_view,
-                                      static_cast<uint32_t>(current_read_id))) {
-          detail::clear_remaining_read(remaining_reads_view,
-                                       static_cast<uint32_t>(current_read_id));
-          unmatched_counts_data.at(thread_id)++;
-          spring::at(read_locks_data_view, detail::lock_shard(current_read_id))
-              .unlock();
-          spring::at(remaining_read_lock_data_view,
-                     detail::lock_shard(current_read_id))
-              .unlock();
-          break;
-        }
-        spring::at(read_locks_data_view, detail::lock_shard(current_read_id))
-            .unlock();
-        spring::at(remaining_read_lock_data_view,
-                   detail::lock_shard(current_read_id))
-            .unlock();
-      } else if (detail::is_remaining_read(
-                     remaining_reads_view,
-                     static_cast<uint32_t>(current_read_id))) {
-        detail::clear_remaining_read(remaining_reads_view,
-                                     static_cast<uint32_t>(current_read_id));
-        unmatched_counts_data.at(thread_id)++;
-        break;
-      }
-    }
-    if (!done) {
-      updaterefcount<bitset_size>(
-          spring::at(read_view, current_read_id),
-          {.forward = reference_read, .reverse = reverse_reference_read},
-          base_counts, true, false, 0,
-          spring::at(read_lengths_view, current_read_id), reference_length,
-          reorder_state);
-      current_read_position = 0;
-      reference_position = 0;
-      seed_read_id = current_read_id;
-      previous_read_unmatched = true;
-      previous_read_id = current_read_id;
-    }
-    while (!done) {
-      if (thread_read_count % kSearchProgressWindow == 0) {
-        const uint32_t placed = placed_total.load(std::memory_order_relaxed);
-        if (auto *progress = ProgressBar::GlobalInstance()) {
-          if (reorder_state.numreads > 0) {
-            progress->update(
-                std::min(1.0F, static_cast<float>(placed) /
-                                   static_cast<float>(reorder_state.numreads)));
-          }
-        }
-        {
-          std::scoped_lock const lock(progress_mu);
-          const auto now = std::chrono::steady_clock::now();
-          if (now - last_progress_log_ts >=
-              std::chrono::seconds(kSecondsPerMinute)) {
-            last_progress_log_ts = now;
-            const auto elapsed_s =
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    now - reorder_pass_start)
-                    .count();
-            SPRING_LOG_INFO(
-                "Reorder pass: " +
-                format_uint_with_commas(
-                    std::min(placed, reorder_state.numreads)) +
-                "/" + format_uint_with_commas(reorder_state.numreads) +
-                " reads, " + std::to_string(elapsed_s) + " s elapsed");
-          }
-        }
-        if (static_cast<float>(unmatched_reads_in_window) >
-            STOP_CRITERIA_REORDER * kSearchProgressWindow) {
-          stop_searching = true;
-        }
-        unmatched_reads_in_window = 0;
-      }
-      thread_read_count++;
-      placed_total.fetch_add(1, std::memory_order_relaxed);
-
-      if (mutate_dict) {
-        for (int dictionary_index = 0; dictionary_index < reorder_state.numdict;
-             dictionary_index++) {
-          for (auto pending_delete_it =
-                   pending_bin_deletions.at(dictionary_index).begin();
-               pending_delete_it !=
-               pending_bin_deletions.at(dictionary_index).end();) {
-            uint32_t const read_id = (*pending_delete_it).first;
-            uint64_t const pending_bucket_start = (*pending_delete_it).second;
-            if (!spring::at(dict_locks_data_view,
-                            detail::lock_shard(pending_bucket_start))
-                     .try_lock()) {
-              ++pending_delete_it;
-              continue;
-            }
-            spring::at(dict_view, dictionary_index)
-                .findpos(bucket_range.data(), pending_bucket_start);
-            if (!detail::valid_bucket_range(
-                    spring::at(dict_view, dictionary_index),
-                    bucket_range.data())) {
-              spring::at(dict_view, dictionary_index)
-                  .mark_empty_bin(pending_bucket_start);
-              pending_delete_it = pending_bin_deletions.at(dictionary_index)
-                                      .erase(pending_delete_it);
-              spring::at(dict_locks_data_view,
-                         detail::lock_shard(pending_bucket_start))
-                  .unlock();
-              continue;
-            }
-            spring::at(dict_view, dictionary_index)
-                .remove(bucket_range.data(), pending_bucket_start, read_id);
-            secondary_indexes.at(static_cast<std::size_t>(dictionary_index))
-                .erase(pending_bucket_start, read_id);
-            pending_delete_it = pending_bin_deletions.at(dictionary_index)
-                                    .erase(pending_delete_it);
-            spring::at(dict_locks_data_view,
-                       detail::lock_shard(pending_bucket_start))
-                .unlock();
-          }
-        }
-      }
-
-      // Fast-path: drain remaining owned singletons once match rate collapses.
-      if (stop_searching) {
-        if (previous_read_unmatched) {
-          detail::append_binary(singleton_order_output,
-                                static_cast<uint32_t>(previous_read_id));
-        }
-        for (int64_t read_id = thread_id;
-             read_id < static_cast<int64_t>(reorder_state.numreads);
-             read_id += scan_stride) {
-          const auto rid = static_cast<uint32_t>(read_id);
-          if (!detail::is_remaining_read(remaining_reads_view, rid)) {
-            continue;
-          }
-          if (mutate_dict) {
-            if (!spring::at(read_locks_data_view, detail::lock_shard(read_id))
-                     .try_lock()) {
-              continue;
-            }
-            const bool still_remaining =
-                detail::is_remaining_read(remaining_reads_view, rid);
-            if (still_remaining) {
-              detail::clear_remaining_read(remaining_reads_view, rid);
-              unmatched_counts_data.at(thread_id)++;
-            }
-            spring::at(read_locks_data_view, detail::lock_shard(read_id))
-                .unlock();
-            if (still_remaining) {
-              detail::append_binary(singleton_order_output, rid);
-            }
-          } else {
-            detail::clear_remaining_read(remaining_reads_view, rid);
-            unmatched_counts_data.at(thread_id)++;
-            detail::append_binary(singleton_order_output, rid);
-          }
-        }
-        done = true;
-        break;
-      }
-
-      if (!left_search_start) {
-        if (mutate_dict) {
-          for (int dictionary_index = 0;
-               dictionary_index < reorder_state.numdict; dictionary_index++) {
-            if (spring::at(dict_view, dictionary_index).numkeys == 0 ||
-                std::cmp_less_equal(
-                    spring::at(read_lengths_view, current_read_id),
-                    spring::at(dict_view, dictionary_index).end)) {
-              continue;
-            }
-            masked_read_bits = spring::at(read_view, current_read_id) &
-                               index_masks_data.at(dictionary_index);
-            lookup_key = (masked_read_bits >>
-                          2 * spring::at(dict_view, dictionary_index).start)
-                             .to_ullong();
-            bucket_start_index =
-                (*spring::at(dict_view, dictionary_index).bphf)(lookup_key);
-            if (bucket_start_index >=
-                    spring::at(dict_view, dictionary_index).numkeys ||
-                spring::at(dict_view, dictionary_index)
-                    .is_empty_bin(bucket_start_index)) {
-              continue;
-            }
-            if (!spring::at(dict_locks_data_view,
-                            detail::lock_shard(bucket_start_index))
-                     .try_lock()) {
-              pending_bin_deletions.at(dictionary_index)
-                  .emplace_back(static_cast<uint32_t>(current_read_id),
-                                bucket_start_index);
-              continue;
-            }
-            spring::at(dict_view, dictionary_index)
-                .findpos(bucket_range.data(), bucket_start_index);
-            if (!detail::valid_bucket_range(
-                    spring::at(dict_view, dictionary_index),
-                    bucket_range.data())) {
-              spring::at(dict_view, dictionary_index)
-                  .mark_empty_bin(bucket_start_index);
-              spring::at(dict_locks_data_view,
-                         detail::lock_shard(bucket_start_index))
-                  .unlock();
-              continue;
-            }
-            spring::at(dict_view, dictionary_index)
-                .remove(bucket_range.data(), bucket_start_index,
-                        current_read_id);
-            secondary_indexes.at(static_cast<std::size_t>(dictionary_index))
-                .erase(bucket_start_index,
-                       static_cast<uint32_t>(current_read_id));
-            spring::at(dict_locks_data_view,
-                       detail::lock_shard(bucket_start_index))
-                .unlock();
-          }
-        }
-      } else {
-        left_search_start = false;
-      }
-      found_match = false;
-      uint32_t matched_read_id = 0;
-      bool matched_reverse = false;
-      int matched_shift = 0;
-      if (!stop_searching &&
-          (reference_position <
-           MAX_CONTIG_GROWTH - (2 * reorder_state.max_readlen)) &&
-          reorder_state.shift_step > 0) {
-        // Historical early-exit shift loop: first (shift, forward-then-reverse)
-        // hit wins. Probe+claim in one pass — faster than scoring every shift.
-        std::bitset<bitset_size> fwd = reference_read;
-        std::bitset<bitset_size> rev = reverse_reference_read;
-        const int shift_step = reorder_state.shift_step;
-        const int num_steps =
-            (reorder_state.maxshift + shift_step - 1) / shift_step;
-        // Probes are dependent cache misses; hint the hash-table memory of the
-        // shifts a few iterations ahead. Pilot loads run further ahead than the
-        // slot loads that depend on them. This never changes probe order.
-        constexpr int kPilotAhead = 4;
-        constexpr int kSlotAhead = 2;
-        // Small dictionaries stay cache-resident, where the extra key
-        // derivations cost more than the misses they hide.
-        constexpr uint32_t kLookaheadMinKeys = 1U << 20U;
-        const std::span<const bbhashdict> dict_ahead(dict,
-                                                     reorder_state.numdict);
-        const bool lookahead_enabled = std::ranges::any_of(
-            dict_ahead, [](const bbhashdict &dictionary) -> bool {
-              return dictionary.numkeys >= kLookaheadMinKeys;
-            });
-        const auto prefetch_ahead =
-            [&](const std::bitset<bitset_size> &ahead_fwd,
-                const std::bitset<bitset_size> &ahead_rev,
-                const int ahead_shift, const bool slot_stage) {
-              if (!lookahead_enabled || ahead_shift >= reorder_state.maxshift) {
-                return;
-              }
-              detail::prefetch_shift_probes<bitset_size>(
-                  ahead_fwd, index_masks_data, dict_ahead,
-                  {.shift = ahead_shift,
-                   .ref_len = reference_length,
-                   .reverse = false},
-                  slot_stage);
-              detail::prefetch_shift_probes<bitset_size>(
-                  ahead_rev, index_masks_data, dict_ahead,
-                  {.shift = ahead_shift,
-                   .ref_len = reference_length,
-                   .reverse = true},
-                  slot_stage);
-            };
-        std::bitset<bitset_size> pilot_fwd = reference_read;
-        std::bitset<bitset_size> pilot_rev = reverse_reference_read;
-        std::bitset<bitset_size> slot_fwd;
-        std::bitset<bitset_size> slot_rev;
-        if (lookahead_enabled) {
-          for (int warm = 0; warm < kPilotAhead; ++warm) {
-            prefetch_ahead(pilot_fwd, pilot_rev, warm * shift_step, false);
-            pilot_fwd >>= 2 * shift_step;
-            pilot_rev <<= 2 * shift_step;
-          }
-          slot_fwd = reference_read >> (2 * shift_step * kSlotAhead);
-          slot_rev = reverse_reference_read << (2 * shift_step * kSlotAhead);
-        }
-        for (int step_index = 0; step_index < num_steps; ++step_index) {
-          const int shift = step_index * shift_step;
-          if (shift >= reorder_state.maxshift) {
-            break;
-          }
-          if (lookahead_enabled) {
-            prefetch_ahead(pilot_fwd, pilot_rev,
-                           shift + (kPilotAhead * shift_step), false);
-            prefetch_ahead(slot_fwd, slot_rev,
-                           shift + (kSlotAhead * shift_step), true);
-            pilot_fwd >>= 2 * shift_step;
-            pilot_rev <<= 2 * shift_step;
-            slot_fwd >>= 2 * shift_step;
-            slot_rev <<= 2 * shift_step;
-          }
-          uint32_t probe_id = 0;
-          if (detail::search_match<bitset_size>(
-                  fwd, index_masks_data,
-                  {
-                      .dictionary = dict_locks_data_view,
-                      .read = read_locks_data_view,
-                      .secondary = secondary_indexes,
-                  },
-                  length_masks_data, read_lengths, remaining_reads, read, dict,
-                  probe_id, false, shift, reference_length, reorder_state,
-                  {.id = thread_id, .count = num_thr}, mutate_dict,
-                  /*claim=*/true)) {
-            matched_read_id = probe_id;
-            matched_reverse = false;
-            matched_shift = shift;
-            found_match = true;
-            break;
-          }
-          if (detail::search_match<bitset_size>(
-                  rev, index_masks_data,
-                  {
-                      .dictionary = dict_locks_data_view,
-                      .read = read_locks_data_view,
-                      .secondary = secondary_indexes,
-                  },
-                  length_masks_data, read_lengths, remaining_reads, read, dict,
-                  probe_id, true, shift, reference_length, reorder_state,
-                  {.id = thread_id, .count = num_thr}, mutate_dict,
-                  /*claim=*/true)) {
-            matched_read_id = probe_id;
-            matched_reverse = true;
-            matched_shift = shift;
-            found_match = true;
-            break;
-          }
-          fwd >>= 2 * shift_step;
-          rev <<= 2 * shift_step;
-        }
-
-        if (found_match == 1) {
-          current_read_id = matched_read_id;
-          const int shift = matched_shift;
-          int const previous_reference_length = reference_length;
-          if (!matched_reverse) {
-            updaterefcount<bitset_size>(
-                spring::at(read_view, current_read_id),
-                {.forward = reference_read, .reverse = reverse_reference_read},
-                base_counts, false, false, shift,
-                spring::at(read_lengths_view, current_read_id),
-                reference_length, reorder_state);
-            if (!left_search) {
-              current_read_position = reference_position + shift;
-              reference_position = current_read_position;
-            } else {
-              current_read_position =
-                  reference_position + previous_reference_length - shift -
-                  spring::at(read_lengths_view, current_read_id);
-              reference_position = reference_position +
-                                   previous_reference_length - shift -
-                                   reference_length;
-            }
-            if (previous_read_unmatched) {
-              orientation_output.push_back('d');
-              detail::append_binary(order_output,
-                                    static_cast<uint32_t>(previous_read_id));
-              flag_output.push_back('0');
-              int64_t const zero = 0;
-              detail::append_binary(position_output, zero);
-              detail::append_binary(
-                  read_length_output,
-                  spring::at(read_lengths_view, previous_read_id));
-            }
-            orientation_output.push_back(left_search ? 'r' : 'd');
-          } else {
-            updaterefcount<bitset_size>(
-                spring::at(read_view, current_read_id),
-                {.forward = reference_read, .reverse = reverse_reference_read},
-                base_counts, false, true, shift,
-                spring::at(read_lengths_view, current_read_id),
-                reference_length, reorder_state);
-            if (!left_search) {
-              current_read_position =
-                  reference_position + previous_reference_length + shift -
-                  spring::at(read_lengths_view, current_read_id);
-              reference_position = reference_position +
-                                   previous_reference_length + shift -
-                                   reference_length;
-            } else {
-              current_read_position = reference_position - shift;
-              reference_position = current_read_position;
-            }
-            if (previous_read_unmatched) {
-              orientation_output.push_back('d');
-              detail::append_binary(order_output,
-                                    static_cast<uint32_t>(previous_read_id));
-              flag_output.push_back('0');
-              int64_t const zero = 0;
-              detail::append_binary(position_output, zero);
-              detail::append_binary(
-                  read_length_output,
-                  spring::at(read_lengths_view, previous_read_id));
-            }
-            orientation_output.push_back(left_search ? 'd' : 'r');
-          }
-          detail::append_binary(order_output,
-                                static_cast<uint32_t>(current_read_id));
-          flag_output.push_back('1');
-          detail::append_binary(position_output, current_read_position);
-          detail::append_binary(read_length_output,
-                                spring::at(read_lengths_view, current_read_id));
-          previous_read_unmatched = false;
-        }
-      }
-      if (found_match == 0) {
-        unmatched_reads_in_window++;
-        if (!left_search) {
-          // Retry around the contig seed in reverse-complement space once.
-          left_search = true;
-          left_search_start = true;
-          updaterefcount<bitset_size>(
-              spring::at(read_view, seed_read_id),
-              {.forward = reference_read, .reverse = reverse_reference_read},
-              base_counts, true, true, 0,
-              spring::at(read_lengths_view, seed_read_id), reference_length,
-              reorder_state);
-          reference_position = 0;
-          current_read_position = 0;
-        } else {
-          left_search = false;
-          for (int64_t read_id = remaining_read_scan; read_id >= 0;
-               read_id -= scan_stride) {
-            const auto rid = static_cast<uint32_t>(read_id);
-            if (mutate_dict) {
-              spring::at(remaining_read_lock_data_view,
-                         detail::lock_shard(read_id))
-                  .lock();
-              spring::at(read_locks_data_view, detail::lock_shard(read_id))
-                  .lock();
-              if (detail::is_remaining_read(remaining_reads_view, rid)) {
-                current_read_id = read_id;
-                remaining_read_scan = read_id - scan_stride;
-                detail::clear_remaining_read(remaining_reads_view, rid);
-                found_match = true;
-                unmatched_counts_data.at(thread_id)++;
-              }
-              spring::at(read_locks_data_view, detail::lock_shard(read_id))
-                  .unlock();
-              spring::at(remaining_read_lock_data_view,
-                         detail::lock_shard(read_id))
-                  .unlock();
-            } else if (detail::is_remaining_read(remaining_reads_view, rid)) {
-              current_read_id = read_id;
-              remaining_read_scan = read_id - scan_stride;
-              detail::clear_remaining_read(remaining_reads_view, rid);
-              found_match = true;
-              unmatched_counts_data.at(thread_id)++;
-            }
-            if (found_match == 1) {
-              break;
-            }
-          }
-          if (found_match == 0) {
-            if (previous_read_unmatched) {
-              detail::append_binary(singleton_order_output,
-                                    static_cast<uint32_t>(previous_read_id));
-            }
-            done = true;
-          } else {
-            updaterefcount<bitset_size>(
-                spring::at(read_view, current_read_id),
-                {.forward = reference_read, .reverse = reverse_reference_read},
-                base_counts, true, false, 0,
-                spring::at(read_lengths_view, current_read_id),
-                reference_length, reorder_state);
-            reference_position = 0;
-            current_read_position = 0;
-            if (previous_read_unmatched) {
-              detail::append_binary(singleton_order_output,
-                                    static_cast<uint32_t>(previous_read_id));
-            }
-            previous_read_unmatched = true;
-            seed_read_id = current_read_id;
-            previous_read_id = current_read_id;
-          }
-        }
-      }
-    }
-    aligned_shards_data.at(static_cast<size_t>(thread_id)).orientation_bytes =
-        std::move(orientation_output);
-    aligned_shards_data.at(static_cast<size_t>(thread_id)).flag_bytes =
-        std::move(flag_output);
-    aligned_shards_data.at(static_cast<size_t>(thread_id)).position_bytes =
-        std::move(position_output);
-    aligned_shards_data.at(static_cast<size_t>(thread_id)).order_bytes =
-        std::move(order_output);
-    aligned_shards_data.at(static_cast<size_t>(thread_id)).read_length_bytes =
-        std::move(read_length_output);
-    singleton_order_buffers_data.at(static_cast<size_t>(thread_id)) =
-        std::move(singleton_order_output);
+    detail::run_reorder_worker(thread_id_i64, worker);
   });
 
   // Safety net: any reads still marked remaining were never emitted by worker
@@ -1595,13 +1858,13 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   }
   artifact.singleton_count = static_cast<uint32_t>(
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
+  uint32_t unmatched_total = 0;
+  for (const uint32_t count : unmatched_counts) {
+    unmatched_total += count;
+  }
   SPRING_LOG_INFO("Reordering done, " +
-                  format_uint_with_commas(std::reduce(
-                      unmatched_counts.begin(), unmatched_counts.end(), 0U)) +
-                  " were unmatched");
+                  format_uint_with_commas(unmatched_total) + " were unmatched");
 }
-// NOLINTEND(readability-function-cognitive-complexity)
-
 template <size_t bitset_size>
 void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
                  reorder_global<bitset_size> &reorder_state,
@@ -1784,34 +2047,11 @@ void reorder_fast_low_diversity(
                   " were unmatched");
 }
 
-// Chunk spill and merge paths share global-order bookkeeping and resource
-// lifetimes.
-// NOLINTBEGIN(readability-function-cognitive-complexity)
+namespace detail {
+
 template <size_t bitset_size>
-auto reorder_main(reorder_input_artifact input_artifact,
-                  const compression_params &cp) -> reorder_encoder_artifact {
-  auto format_seconds = [](const std::chrono::steady_clock::duration &value) {
-    std::ostringstream stream;
-    stream << std::fixed << std::setprecision(3)
-           << static_cast<double>(
-                  std::chrono::duration_cast<std::chrono::milliseconds>(value)
-                      .count()) /
-                  kMillisecondsPerSecond;
-    return stream.str();
-  };
-
-  if (!std::in_range<int>(cp.read_info.max_readlen)) {
-    throw std::runtime_error(
-        "Reorder maximum read length exceeds supported range.");
-  }
-  reorder_global<bitset_size> reorder_state(
-      static_cast<int>(cp.read_info.max_readlen));
-  reorder_state.paired_end = cp.encoding.paired_end;
-  reorder_state.available_memory_bytes = cp.encoding.available_memory_bytes;
-
-  reorder_state.max_readlen = static_cast<int>(cp.read_info.max_readlen);
-  reorder_state.num_thr = cp.encoding.num_thr;
-  reorder_state.paired_end = cp.encoding.paired_end;
+void configure_reorder_shift(reorder_global<bitset_size> &reorder_state,
+                             const compression_params &cp) {
   // Reorder shift policy from read length + --level (see
   // reorder_shift_config.h). Optional SPRING2_MAX_REORDER_SHIFT /
   // SPRING2_REORDER_SHIFT_STEP overrides replace the auto values when valid.
@@ -1868,111 +2108,15 @@ auto reorder_main(reorder_input_artifact input_artifact,
           " dense)");
     }
   }
-  reorder_state.numreads =
-      cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
-  reorder_state.numreads_array.at(0) = cp.read_info.num_reads_clean[0];
-  reorder_state.numreads_array.at(1) = cp.read_info.num_reads_clean[1];
-  reorder_state.numdict =
-      (reorder_state.numreads < DICT_SINGLE_STAGE_READ_THRESHOLD)
-          ? 1
-          : NUM_DICT_REORDER;
-  SPRING_LOG_DEBUG("Reorder dictionary configuration: active_dicts=" +
-                   std::to_string(reorder_state.numdict) + ", clean_reads=" +
-                   format_uint_with_commas(reorder_state.numreads));
-  if (reorder_state.num_thr > 1) {
-    SPRING_LOG_INFO("Reorder mode: shared-dict parallel (threads=" +
-                    std::to_string(reorder_state.num_thr) + ")");
-  } else {
-    SPRING_LOG_INFO("Reorder mode: deterministic");
-  }
+}
 
-  setglobalarrays(reorder_state);
+struct reorder_spill_files {
+  std::filesystem::path directory;
 
-  // Memory-backed reorder uses a 50 M-read floor and may scale up with the
-  // memory budget. Disk-backed reorder uses a smaller cap because each chunk
-  // also materializes encoded output before spilling it.
-  const std::string &spill_dir = cp.encoding.reorder_spill_dir;
-  const uint32_t kReorderChunkReads =
-      [&spill_dir](uint64_t memory_budget) -> uint32_t {
-    const auto env = read_environment_variable("SPRING2_REORDER_CHUNK_SIZE");
-    if (env) {
-      const auto override_reads =
-          static_cast<uint64_t>(std::strtoull(env->c_str(), nullptr, 10));
-      // Clamp instead of truncating: a multiple of 2^32 must not become 0.
-      if (override_reads > 0) {
-        return static_cast<uint32_t>(std::min<uint64_t>(
-            override_reads, std::numeric_limits<uint32_t>::max()));
-      }
-    }
-    const reorder_chunk_sizing sizing{
-        .available_memory_bytes = memory_budget,
-        .bytes_per_read = bitset_size / 8U,
-    };
-    if (!spill_dir.empty()) {
-      return compute_disk_reorder_chunk_reads(sizing);
-    }
-    return compute_reorder_chunk_reads(sizing);
-  }(cp.encoding.available_memory_bytes);
-  const uint32_t total0 = reorder_state.numreads_array.at(0);
-  const uint32_t total1 = reorder_state.numreads_array.at(1);
-  const bool use_chunked = (reorder_state.numreads > kReorderChunkReads);
-  if (!spill_dir.empty()) {
-    SPRING_LOG_INFO(
-        "Disk-backed reorder chunk cap: " +
-        format_uint_with_commas(kReorderChunkReads) + " reads (" +
-        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
-        " MiB available)");
-  } else if (kReorderChunkReads > kDefaultReorderChunkReads) {
-    SPRING_LOG_INFO(
-        "Reorder chunk cap raised to " +
-        format_uint_with_commas(kReorderChunkReads) +
-        " reads from memory budget (" +
-        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
-        " MiB)");
-  }
-  if (use_chunked) {
-    const uint32_t num_chunks =
-        (reorder_state.numreads + kReorderChunkReads - 1) / kReorderChunkReads;
-    SPRING_LOG_INFO("Large dataset: splitting " +
-                    format_uint_with_commas(reorder_state.numreads) +
-                    " reads into " + format_uint_with_commas(num_chunks) +
-                    " chunks of up to " +
-                    format_uint_with_commas(kReorderChunkReads) +
-                    " reads to reduce working-set pressure");
-  }
-
-  // In disk_path mode the reorder artifact directory is passed as spill_dir.
-  // Spilling streams + singleton sequences per chunk prevents accumulating
-  // ~29 GB (streams) + ~7 GB/chunk (singleton_read_bytes) in RAM.
-  const bool use_spill = use_chunked && !spill_dir.empty();
-  const bool input_streams_on_disk =
-      !input_artifact.clean_read_files.at(0).empty();
-
-  // Helpers for writing output files in spill mode (same layout as
-  // spill_reorder_encoder_artifact so load_reorder_encoder_artifact can read
-  // them without any additional conversion).
-  auto spill_write = [&spill_dir](const std::string &name,
-                                  const std::string &data) {
-    namespace fs = std::filesystem;
-    const fs::path path = fs::path(spill_dir) / name;
-    fs::create_directories(path.parent_path());
-    std::ofstream file(path, spring::binary_open_mode());
-    if (!file) {
-      throw std::runtime_error("Cannot write spill file: " + path.string());
-    }
-    if (!data.empty()) {
-      write_disk_bytes(file, path, data);
-    }
-    if (!file) {
-      throw std::runtime_error("Failed writing spill file: " + path.string());
-    }
-  };
-
-  auto spill_append = [&spill_dir](const std::string &name,
-                                   const std::string &data, bool append) {
-    namespace fs = std::filesystem;
-    const fs::path path = fs::path(spill_dir) / name;
-    fs::create_directories(path.parent_path());
+  void write(const std::filesystem::path &name, const std::string &data,
+             bool append = false) const {
+    const auto path = directory / name;
+    std::filesystem::create_directories(path.parent_path());
     const auto mode =
         spring::binary_open_mode(append ? std::ios::app : std::ios::openmode{});
     std::ofstream file(path, mode);
@@ -1985,12 +2129,11 @@ auto reorder_main(reorder_input_artifact input_artifact,
     if (!file) {
       throw std::runtime_error("Failed writing spill file: " + path.string());
     }
-  };
+  }
 
-  auto spill_copy_file = [&spill_dir](const std::string &name,
-                                      const std::string &source_path) {
-    const std::filesystem::path destination =
-        std::filesystem::path(spill_dir) / name;
+  void copy(const std::filesystem::path &name,
+            const std::string &source_path) const {
+    const auto destination = directory / name;
     std::filesystem::create_directories(destination.parent_path());
     std::ifstream input(source_path, spring::binary_open_mode());
     if (!input.is_open()) {
@@ -2020,97 +2163,418 @@ auto reorder_main(reorder_input_artifact input_artifact,
       throw std::runtime_error("Failed reading preprocessing stream: " +
                                source_path);
     }
-  };
+  }
+};
 
-  auto read_file_contents = [](const std::string &path) -> std::string {
-    std::ifstream input(path, spring::binary_open_mode());
-    if (!input.is_open()) {
-      throw std::runtime_error("Cannot open preprocessing stream: " + path);
-    }
-    std::ostringstream contents(std::ios::binary);
-    contents << input.rdbuf();
-    if (input.bad()) {
-      throw std::runtime_error("Failed reading preprocessing stream: " + path);
-    }
-    return contents.str();
-  };
-
-  struct stream_closer {
-    void operator()(std::FILE *stream) const noexcept {
-      // unique_ptr owns the FILE and invokes this C-API deleter.
-      if (std::fclose(stream) != 0) { // NOLINT(cppcoreguidelines-owning-memory)
-        std::perror("Failed to close spilled read stream");
-      }
-    }
-  };
-  std::unique_ptr<std::FILE, stream_closer> stream_file0;
-  std::unique_ptr<std::FILE, stream_closer> stream_file1;
-  std::ofstream singleton_read_output;
-  std::unique_ptr<BufferedDiskWriter> singleton_read_writer;
-  bool created_chunk_streams = false;
-
-  if (use_spill) {
-    namespace fs = std::filesystem;
-    fs::create_directories(spill_dir);
-    const std::string s0 = spill_dir + "/chunk_stream_0.bin";
-    const std::string s1 = spill_dir + "/chunk_stream_1.bin";
-    if (!input_streams_on_disk) {
-      auto write_stream = [](const std::string &path, const std::string &data) {
-        std::ofstream file(path, spring::binary_open_mode());
-        if (!file) {
-          throw std::runtime_error("Cannot spill read stream: " + path);
-        }
-        if (!data.empty()) {
-          write_disk_bytes(file, path, data);
-        }
-        if (!file) {
-          throw std::runtime_error("Failed writing spilled read stream: " +
-                                   path);
-        }
-      };
-      write_stream(s0, input_artifact.clean_read_streams.at(0));
-      std::string().swap(input_artifact.clean_read_streams.at(0));
-      SPRING_LOG_INFO("Spilled read stream 0 (" +
-                      std::to_string(fs::file_size(s0) >> 20U) +
-                      " MiB) to disk; freed from RAM");
-      write_stream(s1, input_artifact.clean_read_streams.at(1));
-      std::string().swap(input_artifact.clean_read_streams.at(1));
-      SPRING_LOG_INFO("Spilled read stream 1 (" +
-                      std::to_string(fs::file_size(s1) >> 20U) +
-                      " MiB) to disk; freed from RAM");
-      created_chunk_streams = true;
-    }
-    stream_file0.reset(std::fopen(
-        input_streams_on_disk ? input_artifact.clean_read_files.at(0).c_str()
-                              : s0.c_str(),
-        "rb"));
-    stream_file1.reset(std::fopen(
-        input_streams_on_disk ? input_artifact.clean_read_files.at(1).c_str()
-                              : s1.c_str(),
-        "rb"));
-    if (!stream_file0 || !stream_file1) {
-      throw std::runtime_error(
-          "Failed to open spilled stream files for reading.");
-    }
-    const std::filesystem::path singleton_read_path =
-        std::filesystem::path(spill_dir) / "singleton_read_bytes.bin";
-    singleton_read_output.open(singleton_read_path, spring::binary_open_mode());
-    if (!singleton_read_output) {
-      throw std::runtime_error("Cannot write spill file: " +
-                               singleton_read_path.string());
-    }
-    singleton_read_writer = std::make_unique<BufferedDiskWriter>(
-        singleton_read_output, singleton_read_path);
-  } else if (input_streams_on_disk) {
-    stream_file0.reset(
-        std::fopen(input_artifact.clean_read_files.at(0).c_str(), "rb"));
-    stream_file1.reset(
-        std::fopen(input_artifact.clean_read_files.at(1).c_str(), "rb"));
-    if (!stream_file0 || !stream_file1) {
-      throw std::runtime_error(
-          "Failed to open preprocessing streams for reading.");
+struct reorder_stream_closer {
+  void operator()(std::FILE *stream) const noexcept {
+    // unique_ptr owns the FILE and invokes this C-API deleter.
+    if (std::fclose(stream) != 0) { // NOLINT(cppcoreguidelines-owning-memory)
+      std::perror("Failed to close spilled read stream");
     }
   }
+};
+
+inline auto open_reorder_stream(const char *path)
+    -> std::unique_ptr<std::FILE, reorder_stream_closer> {
+  return std::unique_ptr<std::FILE, reorder_stream_closer>(
+      platform::open_binary_read(path));
+}
+
+struct reorder_input_streams {
+  std::unique_ptr<std::FILE, reorder_stream_closer> first;
+  std::unique_ptr<std::FILE, reorder_stream_closer> second;
+  std::ofstream singleton_output;
+  std::unique_ptr<BufferedDiskWriter> singleton_writer;
+  bool created_chunk_streams{false};
+
+  void open(reorder_input_artifact &input, const std::string &spill_dir,
+            bool use_spill) {
+    const bool input_streams_on_disk = !input.clean_read_files.at(0).empty();
+    if (use_spill) {
+      namespace fs = std::filesystem;
+      fs::create_directories(spill_dir);
+      const std::string s0 = spill_dir + "/chunk_stream_0.bin";
+      const std::string s1 = spill_dir + "/chunk_stream_1.bin";
+      if (!input_streams_on_disk) {
+        write_stream(s0, input.clean_read_streams.at(0));
+        std::string().swap(input.clean_read_streams.at(0));
+        SPRING_LOG_INFO("Spilled read stream 0 (" +
+                        std::to_string(fs::file_size(s0) >> 20U) +
+                        " MiB) to disk; freed from RAM");
+        write_stream(s1, input.clean_read_streams.at(1));
+        std::string().swap(input.clean_read_streams.at(1));
+        SPRING_LOG_INFO("Spilled read stream 1 (" +
+                        std::to_string(fs::file_size(s1) >> 20U) +
+                        " MiB) to disk; freed from RAM");
+        created_chunk_streams = true;
+      }
+      first = open_reorder_stream(input_streams_on_disk
+                                      ? input.clean_read_files.at(0).c_str()
+                                      : s0.c_str());
+      second = open_reorder_stream(input_streams_on_disk
+                                       ? input.clean_read_files.at(1).c_str()
+                                       : s1.c_str());
+      if (!first || !second) {
+        throw std::runtime_error(
+            "Failed to open spilled stream files for reading.");
+      }
+      const fs::path singleton_path =
+          fs::path(spill_dir) / "singleton_read_bytes.bin";
+      singleton_output.open(singleton_path, spring::binary_open_mode());
+      if (!singleton_output) {
+        throw std::runtime_error("Cannot write spill file: " +
+                                 singleton_path.string());
+      }
+      singleton_writer = std::make_unique<BufferedDiskWriter>(singleton_output,
+                                                              singleton_path);
+    } else if (input_streams_on_disk) {
+      first = open_reorder_stream(input.clean_read_files.at(0).c_str());
+      second = open_reorder_stream(input.clean_read_files.at(1).c_str());
+      if (!first || !second) {
+        throw std::runtime_error(
+            "Failed to open preprocessing streams for reading.");
+      }
+    }
+  }
+
+  void close_spill(const std::string &spill_dir) {
+    singleton_writer->flush();
+    singleton_output.close();
+    if (!singleton_output) {
+      throw std::runtime_error("Failed closing singleton reorder spill file.");
+    }
+    first.reset();
+    second.reset();
+    if (created_chunk_streams) {
+      std::error_code ec;
+      std::filesystem::remove(
+          std::filesystem::path(spill_dir) / "chunk_stream_0.bin", ec);
+      std::filesystem::remove(
+          std::filesystem::path(spill_dir) / "chunk_stream_1.bin", ec);
+    }
+  }
+
+private:
+  static void write_stream(const std::string &path, const std::string &data) {
+    std::ofstream file(path, spring::binary_open_mode());
+    if (!file) {
+      throw std::runtime_error("Cannot spill read stream: " + path);
+    }
+    if (!data.empty()) {
+      write_disk_bytes(file, path, data);
+    }
+    if (!file) {
+      throw std::runtime_error("Failed writing spilled read stream: " + path);
+    }
+  }
+};
+
+inline auto read_reorder_input_file(const std::string &path) -> std::string {
+  const std::ifstream input(path, spring::binary_open_mode());
+  if (!input.is_open()) {
+    throw std::runtime_error("Cannot open preprocessing stream: " + path);
+  }
+  std::ostringstream contents(std::ios::binary);
+  contents << input.rdbuf();
+  if (input.bad()) {
+    throw std::runtime_error("Failed reading preprocessing stream: " + path);
+  }
+  return contents.str();
+}
+
+inline void finalize_reorder_spill(reorder_encoder_artifact &artifact,
+                                   reorder_input_artifact &input,
+                                   const reorder_spill_files &spill,
+                                   int num_threads) {
+  spill.write("meta/shard_count.txt", std::to_string(num_threads));
+  spill.write("meta/singleton_count.txt",
+              std::to_string(artifact.singleton_count));
+  spill.write("singleton_order_bytes.bin", artifact.singleton_order_bytes);
+  if (!input.n_read_file.empty()) {
+    spill.copy("n_read_bytes.bin", input.n_read_file);
+    spill.copy("n_read_order_bytes.bin", input.n_read_order_file);
+  } else {
+    artifact.n_read_bytes = std::move(input.n_read_bytes);
+    artifact.n_read_order_bytes = std::move(input.n_read_order_bytes);
+    spill.write("n_read_bytes.bin", artifact.n_read_bytes);
+    spill.write("n_read_order_bytes.bin", artifact.n_read_order_bytes);
+  }
+  artifact.singleton_read_file =
+      (spill.directory / "singleton_read_bytes.bin").string();
+  SPRING_LOG_INFO("Done! Reorder artifact pre-spilled to " +
+                  spill.directory.string());
+}
+
+struct reorder_chunk_merge {
+  uint32_t chunk0{0};
+  uint32_t done0{0};
+  uint32_t done1{0};
+  uint32_t total0{0};
+  uint32_t chunk_index{0};
+  int num_threads{0};
+  bool use_spill{false};
+  BufferedDiskWriter *singleton_writer{nullptr};
+  std::reference_wrapper<const reorder_spill_files> spill_files;
+
+  [[nodiscard]] auto global_read_id(uint32_t local_id) const -> uint32_t {
+    return local_id < chunk0 ? done0 + local_id
+                             : total0 + done1 + (local_id - chunk0);
+  }
+};
+
+struct reorder_chunk_plan {
+  uint32_t chunk_reads{0};
+  bool use_chunked{false};
+  bool use_spill{false};
+};
+
+template <size_t bitset_size>
+auto plan_reorder_chunks(const reorder_global<bitset_size> &reorder_state,
+                         const compression_params &cp) -> reorder_chunk_plan {
+  const std::string &spill_dir = cp.encoding.reorder_spill_dir;
+  uint32_t chunk_reads = 0;
+  const auto env = read_environment_variable("SPRING2_REORDER_CHUNK_SIZE");
+  if (env) {
+    const auto override_reads =
+        static_cast<uint64_t>(std::strtoull(env->c_str(), nullptr, 10));
+    if (override_reads > 0) {
+      chunk_reads = static_cast<uint32_t>(std::min<uint64_t>(
+          override_reads, std::numeric_limits<uint32_t>::max()));
+    }
+  }
+  if (chunk_reads == 0) {
+    const reorder_chunk_sizing sizing{
+        .available_memory_bytes = cp.encoding.available_memory_bytes,
+        .bytes_per_read = bitset_size / 8U,
+    };
+    chunk_reads = spill_dir.empty() ? compute_reorder_chunk_reads(sizing)
+                                    : compute_disk_reorder_chunk_reads(sizing);
+  }
+  const bool use_chunked = reorder_state.numreads > chunk_reads;
+  if (!spill_dir.empty()) {
+    SPRING_LOG_INFO(
+        "Disk-backed reorder chunk cap: " +
+        format_uint_with_commas(chunk_reads) + " reads (" +
+        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
+        " MiB available)");
+  } else if (chunk_reads > kDefaultReorderChunkReads) {
+    SPRING_LOG_INFO(
+        "Reorder chunk cap raised to " + format_uint_with_commas(chunk_reads) +
+        " reads from memory budget (" +
+        format_uint_with_commas(cp.encoding.available_memory_bytes >> 20U) +
+        " MiB)");
+  }
+  if (use_chunked) {
+    const uint32_t num_chunks =
+        (reorder_state.numreads + chunk_reads - 1) / chunk_reads;
+    SPRING_LOG_INFO("Large dataset: splitting " +
+                    format_uint_with_commas(reorder_state.numreads) +
+                    " reads into " + format_uint_with_commas(num_chunks) +
+                    " chunks of up to " + format_uint_with_commas(chunk_reads) +
+                    " reads to reduce working-set pressure");
+  }
+  return {
+      .chunk_reads = chunk_reads,
+      .use_chunked = use_chunked,
+      .use_spill = use_chunked && !spill_dir.empty(),
+  };
+}
+
+inline void merge_reorder_chunk(reorder_encoder_artifact &artifact,
+                                reorder_encoder_artifact &chunk,
+                                const reorder_chunk_merge &merge) {
+  for (int tid = 0; tid < merge.num_threads; ++tid) {
+    auto &src = chunk.aligned_shards.at(static_cast<size_t>(tid));
+    if (src.order_bytes.size() % sizeof(uint32_t) != 0) {
+      throw std::runtime_error("Reorder chunk order has a partial record.");
+    }
+    if (merge.use_spill) {
+      const std::string prefix = "aligned_shards/" + std::to_string(tid) + "/";
+      for (size_t offset = 0; offset < src.order_bytes.size();
+           offset += sizeof(uint32_t)) {
+        uint32_t id = 0;
+        const auto bytes =
+            std::span<char>(src.order_bytes).subspan(offset, sizeof(id));
+        std::memcpy(&id, bytes.data(), sizeof(id));
+        id = merge.global_read_id(id);
+        std::memcpy(bytes.data(), &id, sizeof(id));
+      }
+      const bool append = merge.chunk_index != 0;
+      const auto &spill = merge.spill_files.get();
+      spill.write(prefix + "read_bytes.bin", src.read_bytes, append);
+      spill.write(prefix + "orientation_bytes.bin", src.orientation_bytes,
+                  append);
+      spill.write(prefix + "flag_bytes.bin", src.flag_bytes, append);
+      spill.write(prefix + "position_bytes.bin", src.position_bytes, append);
+      spill.write(prefix + "order_bytes.bin", src.order_bytes, append);
+      spill.write(prefix + "read_length_bytes.bin", src.read_length_bytes,
+                  append);
+      continue;
+    }
+
+    auto &dst = artifact.aligned_shards.at(static_cast<size_t>(tid));
+    dst.read_bytes += src.read_bytes;
+    dst.orientation_bytes += src.orientation_bytes;
+    dst.flag_bytes += src.flag_bytes;
+    dst.position_bytes += src.position_bytes;
+    dst.read_length_bytes += src.read_length_bytes;
+    for (size_t offset = 0; offset < src.order_bytes.size();
+         offset += sizeof(uint32_t)) {
+      uint32_t id = 0;
+      const auto bytes =
+          std::span<const char>(src.order_bytes).subspan(offset, sizeof(id));
+      std::memcpy(&id, bytes.data(), sizeof(id));
+      append_binary(dst.order_bytes, merge.global_read_id(id));
+    }
+  }
+  artifact.singleton_count += chunk.singleton_count;
+  if (merge.use_spill) {
+    merge.singleton_writer->write(chunk.singleton_read_bytes);
+    std::string().swap(chunk.singleton_read_bytes);
+  } else {
+    artifact.singleton_read_bytes += chunk.singleton_read_bytes;
+  }
+  if (chunk.singleton_order_bytes.size() % sizeof(uint32_t) != 0) {
+    throw std::runtime_error(
+        "Reorder chunk singleton order has a partial record.");
+  }
+  for (size_t offset = 0; offset < chunk.singleton_order_bytes.size();
+       offset += sizeof(uint32_t)) {
+    uint32_t id = 0;
+    const auto bytes = std::span<const char>(chunk.singleton_order_bytes)
+                           .subspan(offset, sizeof(id));
+    std::memcpy(&id, bytes.data(), sizeof(id));
+    append_binary(artifact.singleton_order_bytes, merge.global_read_id(id));
+  }
+}
+
+inline auto
+reorder_elapsed_string(const std::chrono::steady_clock::duration &value)
+    -> std::string {
+  std::ostringstream stream;
+  stream << std::fixed << std::setprecision(3)
+         << static_cast<double>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(value)
+                    .count()) /
+                kMillisecondsPerSecond;
+  return stream.str();
+}
+
+template <size_t bitset_size>
+auto process_reorder_chunk(std::vector<std::bitset<bitset_size>> &chunk_read,
+                           std::vector<uint16_t> &chunk_read_lengths,
+                           reorder_global<bitset_size> &reorder_state,
+                           const compression_params &cp)
+    -> reorder_encoder_artifact {
+  std::array<bbhashdict, NUM_DICT_REORDER> chunk_dict;
+  initialize_reorder_dict_ranges(chunk_dict, reorder_state.max_readlen);
+  if (reorder_state.numreads > 0) {
+    SPRING_LOG_INFO("Building reorder dictionaries");
+    const auto dictionary_stage_start = std::chrono::steady_clock::now();
+    constructdictionary<bitset_size>(
+        chunk_read.data(), chunk_dict.data(), chunk_read_lengths.data(),
+        {
+            .numdict = reorder_state.numdict,
+            .numreads = reorder_state.numreads,
+            .bpb = 2,
+            .use_external_mphf = cp.encoding.use_external_mphf,
+            .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
+            .available_memory_bytes = cp.encoding.available_memory_bytes,
+        });
+    const auto dictionary_stage_end = std::chrono::steady_clock::now();
+    SPRING_LOG_INFO(
+        "Reorder dictionary stage time: " +
+        reorder_elapsed_string(dictionary_stage_end - dictionary_stage_start) +
+        " s");
+  }
+  const bool use_low_diversity_fast_path =
+      reorder_state.numreads > 0 && chunk_dict.at(0).numkeys > 0 &&
+      reorder_state.numreads / chunk_dict.at(0).numkeys >
+          kLowDiversityReadsPerKeyThreshold;
+  SPRING_LOG_INFO("Reordering reads");
+  const auto reorder_stage_start = std::chrono::steady_clock::now();
+  reorder_encoder_artifact chunk_artifact;
+  if (use_low_diversity_fast_path) {
+    reorder_fast_low_diversity<bitset_size>(chunk_dict.at(0),
+                                            chunk_read_lengths.data(),
+                                            reorder_state, chunk_artifact);
+  } else {
+    reorder<bitset_size>(chunk_read.data(), chunk_dict.data(),
+                         chunk_read_lengths.data(), reorder_state,
+                         chunk_artifact);
+  }
+  const auto reorder_stage_end = std::chrono::steady_clock::now();
+  SPRING_LOG_INFO(
+      "Reorder pass time: " +
+      reorder_elapsed_string(reorder_stage_end - reorder_stage_start) + " s");
+  SPRING_LOG_INFO("Writing to file");
+  const auto write_stage_start = std::chrono::steady_clock::now();
+  writetofile<bitset_size>(chunk_read.data(), chunk_read_lengths.data(),
+                           reorder_state, chunk_artifact);
+  const auto write_stage_end = std::chrono::steady_clock::now();
+  SPRING_LOG_INFO("Reorder write time: " +
+                  reorder_elapsed_string(write_stage_end - write_stage_start) +
+                  " s");
+  return chunk_artifact;
+}
+
+} // namespace detail
+
+template <size_t bitset_size>
+auto reorder_main(reorder_input_artifact input_artifact,
+                  const compression_params &cp) -> reorder_encoder_artifact {
+  if (!std::in_range<int>(cp.read_info.max_readlen)) {
+    throw std::runtime_error(
+        "Reorder maximum read length exceeds supported range.");
+  }
+  reorder_global<bitset_size> reorder_state(
+      static_cast<int>(cp.read_info.max_readlen));
+  reorder_state.paired_end = cp.encoding.paired_end;
+  reorder_state.available_memory_bytes = cp.encoding.available_memory_bytes;
+
+  reorder_state.max_readlen = static_cast<int>(cp.read_info.max_readlen);
+  reorder_state.num_thr = cp.encoding.num_thr;
+  reorder_state.paired_end = cp.encoding.paired_end;
+  detail::configure_reorder_shift(reorder_state, cp);
+  reorder_state.numreads =
+      cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];
+  reorder_state.numreads_array.at(0) = cp.read_info.num_reads_clean[0];
+  reorder_state.numreads_array.at(1) = cp.read_info.num_reads_clean[1];
+  reorder_state.numdict =
+      (reorder_state.numreads < DICT_SINGLE_STAGE_READ_THRESHOLD)
+          ? 1
+          : NUM_DICT_REORDER;
+  SPRING_LOG_DEBUG("Reorder dictionary configuration: active_dicts=" +
+                   std::to_string(reorder_state.numdict) + ", clean_reads=" +
+                   format_uint_with_commas(reorder_state.numreads));
+  if (reorder_state.num_thr > 1) {
+    SPRING_LOG_INFO("Reorder mode: shared-dict parallel (threads=" +
+                    std::to_string(reorder_state.num_thr) + ")");
+  } else {
+    SPRING_LOG_INFO("Reorder mode: deterministic");
+  }
+
+  setglobalarrays(reorder_state);
+
+  // Memory-backed reorder uses a 50 M-read floor and may scale up with the
+  // memory budget. Disk-backed reorder uses a smaller cap because each chunk
+  // also materializes encoded output before spilling it.
+  const std::string &spill_dir = cp.encoding.reorder_spill_dir;
+  const auto plan = detail::plan_reorder_chunks(reorder_state, cp);
+  const uint32_t kReorderChunkReads = plan.chunk_reads;
+  const uint32_t total0 = reorder_state.numreads_array.at(0);
+  const uint32_t total1 = reorder_state.numreads_array.at(1);
+  const bool use_chunked = plan.use_chunked;
+
+  // In disk_path mode the reorder artifact directory is passed as spill_dir.
+  // Spilling streams + singleton sequences per chunk prevents accumulating
+  // ~29 GB (streams) + ~7 GB/chunk (singleton_read_bytes) in RAM.
+  const bool use_spill = plan.use_spill;
+  const detail::reorder_spill_files spill_files{.directory = spill_dir};
+
+  detail::reorder_input_streams streams;
+  streams.open(input_artifact, spill_dir, use_spill);
 
   reorder_encoder_artifact artifact;
   artifact.aligned_shards.assign(reorder_state.num_thr, {});
@@ -2156,10 +2620,10 @@ auto reorder_main(reorder_input_artifact input_artifact,
     std::vector<std::bitset<bitset_size>> chunk_read(reorder_state.numreads);
     std::vector<uint16_t> chunk_read_lengths(reorder_state.numreads);
 
-    if (stream_file0 != nullptr) {
+    if (streams.first != nullptr) {
       readDnaFileChunkFromFile<bitset_size>(
-          chunk_read.data(), chunk_read_lengths.data(), stream_file0.get(),
-          stream_file1.get(), reorder_state);
+          chunk_read.data(), chunk_read_lengths.data(), streams.first.get(),
+          streams.second.get(), reorder_state);
     } else if (use_chunked) {
       readDnaFileChunk<bitset_size>(chunk_read.data(),
                                     chunk_read_lengths.data(), input_artifact,
@@ -2174,131 +2638,25 @@ auto reorder_main(reorder_input_artifact input_artifact,
       SPRING_LOG_DEBUG("Freed raw clean-read byte streams after decode.");
     }
 
-    std::array<bbhashdict, NUM_DICT_REORDER> chunk_dict;
-    initialize_reorder_dict_ranges(chunk_dict, reorder_state.max_readlen);
-
-    if (reorder_state.numreads > 0) {
-      SPRING_LOG_INFO("Building reorder dictionaries");
-      const auto dictionary_stage_start = std::chrono::steady_clock::now();
-      constructdictionary<bitset_size>(
-          chunk_read.data(), chunk_dict.data(), chunk_read_lengths.data(),
-          {
-              .numdict = reorder_state.numdict,
-              .numreads = reorder_state.numreads,
-              .bpb = 2,
-              .use_external_mphf = cp.encoding.use_external_mphf,
-              .mphf_tmp_dir = cp.encoding.mphf_tmp_dir,
-              .available_memory_bytes = cp.encoding.available_memory_bytes,
-          });
-      const auto dictionary_stage_end = std::chrono::steady_clock::now();
-      SPRING_LOG_INFO(
-          "Reorder dictionary stage time: " +
-          format_seconds(dictionary_stage_end - dictionary_stage_start) + " s");
-    }
-
-    const bool use_low_diversity_fast_path =
-        reorder_state.numreads > 0 && chunk_dict.at(0).numkeys > 0 &&
-        reorder_state.numreads / chunk_dict.at(0).numkeys >
-            kLowDiversityReadsPerKeyThreshold;
-
-    SPRING_LOG_INFO("Reordering reads");
-    const auto reorder_stage_start = std::chrono::steady_clock::now();
-    reorder_encoder_artifact chunk_artifact;
-    if (use_low_diversity_fast_path) {
-      reorder_fast_low_diversity<bitset_size>(chunk_dict.at(0),
-                                              chunk_read_lengths.data(),
-                                              reorder_state, chunk_artifact);
-    } else {
-      reorder<bitset_size>(chunk_read.data(), chunk_dict.data(),
-                           chunk_read_lengths.data(), reorder_state,
-                           chunk_artifact);
-    }
-    const auto reorder_stage_end = std::chrono::steady_clock::now();
-    SPRING_LOG_INFO("Reorder pass time: " +
-                    format_seconds(reorder_stage_end - reorder_stage_start) +
-                    " s");
-
-    SPRING_LOG_INFO("Writing to file");
-    const auto write_stage_start = std::chrono::steady_clock::now();
-    writetofile<bitset_size>(chunk_read.data(), chunk_read_lengths.data(),
-                             reorder_state, chunk_artifact);
-    const auto write_stage_end = std::chrono::steady_clock::now();
-    SPRING_LOG_INFO("Reorder write time: " +
-                    format_seconds(write_stage_end - write_stage_start) + " s");
+    reorder_encoder_artifact chunk_artifact = detail::process_reorder_chunk(
+        chunk_read, chunk_read_lengths, reorder_state, cp);
 
     // A chunk stores its R1 reads followed by its R2 reads. Downstream order
     // correction expects all clean R1 reads followed by all clean R2 reads,
     // so each mate needs its own offset into that global clean-read space.
-    const auto global_read_id = [chunk0, done0, done1,
-                                 total0](const uint32_t local_id) -> uint32_t {
-      return local_id < chunk0 ? done0 + local_id
-                               : total0 + done1 + (local_id - chunk0);
-    };
-
-    // Merge chunk output in memory or append it to the disk-backed artifact.
-    for (int tid = 0; tid < reorder_state.num_thr; ++tid) {
-      auto &src = chunk_artifact.aligned_shards.at(static_cast<size_t>(tid));
-      if (src.order_bytes.size() % sizeof(uint32_t) != 0) {
-        throw std::runtime_error("Reorder chunk order has a partial record.");
-      }
-      if (use_spill) {
-        const std::string prefix =
-            "aligned_shards/" + std::to_string(tid) + "/";
-        for (size_t k = 0; k < src.order_bytes.size(); k += sizeof(uint32_t)) {
-          uint32_t id = 0;
-          std::memcpy(&id, src.order_bytes.data() + k, sizeof(id));
-          id = global_read_id(id);
-          std::memcpy(src.order_bytes.data() + k, &id, sizeof(id));
-        }
-        const bool append = chunk_idx != 0;
-        spill_append(prefix + "read_bytes.bin", src.read_bytes, append);
-        spill_append(prefix + "orientation_bytes.bin", src.orientation_bytes,
-                     append);
-        spill_append(prefix + "flag_bytes.bin", src.flag_bytes, append);
-        spill_append(prefix + "position_bytes.bin", src.position_bytes, append);
-        spill_append(prefix + "order_bytes.bin", src.order_bytes, append);
-        spill_append(prefix + "read_length_bytes.bin", src.read_length_bytes,
-                     append);
-        continue;
-      }
-
-      auto &dst = artifact.aligned_shards.at(static_cast<size_t>(tid));
-      dst.read_bytes += src.read_bytes;
-      dst.orientation_bytes += src.orientation_bytes;
-      dst.flag_bytes += src.flag_bytes;
-      dst.position_bytes += src.position_bytes;
-      dst.read_length_bytes += src.read_length_bytes;
-      for (size_t k = 0; k < src.order_bytes.size(); k += sizeof(uint32_t)) {
-        uint32_t id = 0;
-        std::memcpy(&id, src.order_bytes.data() + k, sizeof(id));
-        id = global_read_id(id);
-        detail::append_binary(dst.order_bytes, id);
-      }
-    }
-    artifact.singleton_count += chunk_artifact.singleton_count;
-    if (use_spill) {
-      // Flush singleton sequences to disk immediately to keep RAM flat across
-      // all chunks.
-      singleton_read_writer->write(chunk_artifact.singleton_read_bytes);
-      std::string().swap(chunk_artifact.singleton_read_bytes);
-    } else {
-      artifact.singleton_read_bytes += chunk_artifact.singleton_read_bytes;
-    }
-    if (chunk_artifact.singleton_order_bytes.size() % sizeof(uint32_t) != 0) {
-      throw std::runtime_error(
-          "Reorder chunk singleton order has a partial record.");
-    }
-    for (size_t k = 0; k < chunk_artifact.singleton_order_bytes.size();
-         k += sizeof(uint32_t)) {
-      uint32_t id = 0;
-      std::memcpy(&id,
-                  std::span<const char>(chunk_artifact.singleton_order_bytes)
-                      .subspan(k, sizeof(uint32_t))
-                      .data(),
-                  sizeof(uint32_t));
-      id = global_read_id(id);
-      detail::append_binary(artifact.singleton_order_bytes, id);
-    }
+    detail::merge_reorder_chunk(
+        artifact, chunk_artifact,
+        {
+            .chunk0 = chunk0,
+            .done0 = done0,
+            .done1 = done1,
+            .total0 = total0,
+            .chunk_index = chunk_idx,
+            .num_threads = reorder_state.num_thr,
+            .use_spill = use_spill,
+            .singleton_writer = streams.singleton_writer.get(),
+            .spill_files = spill_files,
+        });
 
     done0 += chunk0;
     done1 += chunk1;
@@ -2307,48 +2665,13 @@ auto reorder_main(reorder_input_artifact input_artifact,
   }
 
   if (use_spill) {
-    singleton_read_writer->flush();
-    singleton_read_output.close();
-    if (!singleton_read_output) {
-      throw std::runtime_error("Failed closing singleton reorder spill file.");
-    }
-    stream_file0.reset();
-    stream_file1.reset();
-    if (created_chunk_streams) {
-      // Remove the temporary copies now that all chunks are read.
-      std::error_code ec;
-      std::filesystem::remove(
-          std::filesystem::path(spill_dir) / "chunk_stream_0.bin", ec);
-      std::filesystem::remove(
-          std::filesystem::path(spill_dir) / "chunk_stream_1.bin", ec);
-    }
-
+    streams.close_spill(spill_dir);
     // Write all remaining in-memory buffers to their spill files.
     // This completes the same layout that spill_reorder_encoder_artifact
     // would produce; the workflow can then load via
     // load_reorder_encoder_artifact.
-    spill_write("meta/shard_count.txt", std::to_string(reorder_state.num_thr));
-    spill_write("meta/singleton_count.txt",
-                std::to_string(artifact.singleton_count));
-
-    spill_write("singleton_order_bytes.bin", artifact.singleton_order_bytes);
-    if (!input_artifact.n_read_file.empty()) {
-      spill_copy_file("n_read_bytes.bin", input_artifact.n_read_file);
-      spill_copy_file("n_read_order_bytes.bin",
-                      input_artifact.n_read_order_file);
-    } else {
-      artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
-      artifact.n_read_order_bytes =
-          std::move(input_artifact.n_read_order_bytes);
-      spill_write("n_read_bytes.bin", artifact.n_read_bytes);
-      spill_write("n_read_order_bytes.bin", artifact.n_read_order_bytes);
-    }
-
-    // Signal to the workflow that the full artifact is already on disk.
-    artifact.singleton_read_file =
-        (std::filesystem::path(spill_dir) / "singleton_read_bytes.bin")
-            .string();
-    SPRING_LOG_INFO("Done! Reorder artifact pre-spilled to " + spill_dir);
+    detail::finalize_reorder_spill(artifact, input_artifact, spill_files,
+                                   reorder_state.num_thr);
     return artifact;
   }
 
@@ -2358,9 +2681,10 @@ auto reorder_main(reorder_input_artifact input_artifact,
   }
 
   if (!input_artifact.n_read_file.empty()) {
-    artifact.n_read_bytes = read_file_contents(input_artifact.n_read_file);
+    artifact.n_read_bytes =
+        detail::read_reorder_input_file(input_artifact.n_read_file);
     artifact.n_read_order_bytes =
-        read_file_contents(input_artifact.n_read_order_file);
+        detail::read_reorder_input_file(input_artifact.n_read_order_file);
   } else {
     artifact.n_read_bytes = std::move(input_artifact.n_read_bytes);
     artifact.n_read_order_bytes = std::move(input_artifact.n_read_order_bytes);
@@ -2368,8 +2692,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
   SPRING_LOG_INFO("Done!");
   return artifact;
 }
-// NOLINTEND(readability-function-cognitive-complexity)
-
 } // namespace spring
 
 #endif // SPRING_READ_REORDERING_IMPL_H_

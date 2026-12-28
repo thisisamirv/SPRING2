@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#include "resource/disk_manager.h"
+#include "common/core_utils.h"
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
 #include <intrin.h>
@@ -409,9 +409,7 @@ inline void write_temporary_objects(std::ostream &out,
                                     const std::filesystem::path &path,
                                     std::vector<T> const &objects) {
   write_temporary_file(
-      out, path,
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-      reinterpret_cast<char const *>(objects.data()),
+      out, path, spring::byte_ptr(objects.data()),
       static_cast<std::streamsize>(objects.size() * sizeof(T)));
 }
 
@@ -1129,8 +1127,8 @@ private:
   };
 
   template <typename T> struct buffered_file_t : buffer_t<T> {
-    buffered_file_t(std::string const &filename, uint64_t ram)
-        : buffer_t<T>(ram), m_filename(filename) {
+    buffered_file_t(std::string filename, uint64_t ram)
+        : buffer_t<T>(ram), m_filename(std::move(filename)) {
       m_out.open(m_filename, mm::binary_output_mode);
       if (!m_out.is_open()) {
         throw std::runtime_error("cannot open binary file in write mode");

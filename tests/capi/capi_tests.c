@@ -30,13 +30,36 @@
 #include <unistd.h>
 #endif
 
+static int write_unsigned(unsigned int value) {
+  unsigned int divisor = 1;
+  while (value / divisor >= 10) {
+    divisor *= 10;
+  }
+  do {
+    if (fputc((int)('0' + ((value / divisor) % 10)), stderr) == EOF) {
+      return EOF;
+    }
+    divisor /= 10;
+  } while (divisor != 0);
+  return 0;
+}
+
+static int write_int(int value) {
+  if (value < 0) {
+    if (fputc('-', stderr) == EOF) {
+      return EOF;
+    }
+    return write_unsigned(0U - (unsigned int)value);
+  }
+  return write_unsigned((unsigned int)value);
+}
+
 static void check_result(int *failures, int passed, const char *description,
                          const char *file, int line) {
   if (!passed) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "%s:%d: CHECK failed: %s\n", file, line, description) <
-        0) {
+    if (fputs(file, stderr) == EOF || fputc(':', stderr) == EOF ||
+        write_int(line) == EOF || fputs(": CHECK failed: ", stderr) == EOF ||
+        fputs(description, stderr) == EOF || fputc('\n', stderr) == EOF) {
       ++*failures;
     }
     ++*failures;
@@ -46,11 +69,14 @@ static void check_result(int *failures, int passed, const char *description,
 static void check_status(int *failures, int expected, int actual,
                          const char *file, int line) {
   if (actual != expected) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "%s:%d: expected %s, got %s (%s)\n", file, line,
-                spring2_status_string(expected), spring2_status_string(actual),
-                spring2_last_error()) < 0) {
+    if (fputs(file, stderr) == EOF || fputc(':', stderr) == EOF ||
+        write_int(line) == EOF || fputs(": expected ", stderr) == EOF ||
+        fputs(spring2_status_string(expected), stderr) == EOF ||
+        fputs(", got ", stderr) == EOF ||
+        fputs(spring2_status_string(actual), stderr) == EOF ||
+        fputs(" (", stderr) == EOF ||
+        fputs(spring2_last_error(), stderr) == EOF ||
+        fputs(")\n", stderr) == EOF) {
       ++*failures;
     }
     ++*failures;
@@ -142,12 +168,12 @@ static char *join_path(const char *directory, const char *name) {
   const size_t length = directory_length + name_length + 2;
   char *path = (char *)malloc(length);
   if (path != NULL) {
-    /* Annex K snprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    const int written = snprintf(path, length, "%s/%s", directory, name);
-    if (written < 0 || (size_t)written >= length) {
-      free(path);
-      return NULL;
+    for (size_t i = 0; i < directory_length; ++i) {
+      path[i] = directory[i];
+    }
+    path[directory_length] = '/';
+    for (size_t i = 0; i <= name_length; ++i) {
+      path[directory_length + 1 + i] = name[i];
     }
   }
   return path;
@@ -427,10 +453,10 @@ static int drain_lane(int *failures, const char *archive,
   int status = SPRING2_OK;
 
   if (spring2_reader_open(archive, expected.lane, 1, &reader) != SPRING2_OK) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "open lane %d failed: %s\n", expected.lane,
-                spring2_last_error()) < 0) {
+    if (fputs("open lane ", stderr) == EOF || write_int(expected.lane) == EOF ||
+        fputs(" failed: ", stderr) == EOF ||
+        fputs(spring2_last_error(), stderr) == EOF ||
+        fputc('\n', stderr) == EOF) {
       ++*failures;
     }
     return -1;
@@ -538,9 +564,8 @@ int main(int argc, char **argv) {
   int failures = 0;
   test_paths paths;
   if (argc != 3) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "usage: %s <data dir> <scratch file>\n", argv[0]) < 0) {
+    if (fputs("usage: ", stderr) == EOF || fputs(argv[0], stderr) == EOF ||
+        fputs(" <data dir> <scratch file>\n", stderr) == EOF) {
       return 1;
     }
     return 2;
@@ -556,9 +581,8 @@ int main(int argc, char **argv) {
   test_corrupt_archive(&failures, paths);
 
   if (failures != 0) {
-    /* Annex K fprintf_s is not available on all supported platforms. */
-    // NOLINTNEXTLINE(clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling)
-    if (fprintf(stderr, "%d check(s) failed\n", failures) < 0) {
+    if (write_int(failures) == EOF ||
+        fputs(" check(s) failed\n", stderr) == EOF) {
       return 1;
     }
     return 1;

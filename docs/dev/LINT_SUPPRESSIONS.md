@@ -6,7 +6,7 @@ to annotation lines; a range lists both endpoints. Platform-conditional entries
 are included even when inactive on the current host. Build outputs, ignored
 files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 76 clang-tidy sites, no inline
+Counts are sites, not individual check names: 50 clang-tidy sites, no inline
 Cppcheck suppressions, 12 IWYU annotations, and no Python suppressions. The
 compiler-warning and configuration sections are listed separately. An entry
 here does not imply that it is necessary or active in every configuration.
@@ -18,35 +18,26 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 
 ## Clang-tidy
 
-- [deprecated/tests/assay_integration_tests.cpp](../../deprecated/tests/assay_integration_tests.cpp): 1653 NEXTLINE `readability-function-cognitive-complexity`
-- [deprecated/tests/assay_unit_tests.cpp](../../deprecated/tests/assay_unit_tests.cpp): 57–2352 RANGE `cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers`; 294 NEXTLINE `readability-function-cognitive-complexity`
 - [src/app/main.cpp](../../src/app/main.cpp): 47 NEXTLINE `modernize-deprecated-headers`
 - [src/archive/sha256.cpp](../../src/archive/sha256.cpp): 136–221 RANGE `portability-simd-intrinsics`
 - [src/capi/spring2_capi.cpp](../../src/capi/spring2_capi.cpp): 177, 281 NEXTLINE `cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays`; 331 NEXTLINE `bugprone-easily-swappable-parameters`
 - [src/common/bounded_access.h](../../src/common/bounded_access.h): 22 NEXTLINE `cppcoreguidelines-pro-bounds-avoid-unchecked-container-access`
-- [src/common/core_utils.h](../../src/common/core_utils.h): 11, 16, 22, 28 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void`
-- [src/common/platform.cpp](../../src/common/platform.cpp): 36 NEXTLINE `modernize-deprecated-headers`; 520 NEXTLINE `concurrency-mt-unsafe`
+- [src/common/core_utils.h](../../src/common/core_utils.h): 17 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,bugprone-casting-through-void`
+- [src/common/platform.cpp](../../src/common/platform.cpp): 37 NEXTLINE `modernize-deprecated-headers`; 377 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg` (two-argument `open` needs no variadic mode); 544 NEXTLINE `concurrency-mt-unsafe`
 - [src/common/params.h](../../src/common/params.h): 75–203 RANGE `cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays`
 - [src/common/progress.h](../../src/common/progress.h): 65, 70 INLINE `cppcoreguidelines-macro-usage`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 71 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr`
-- [src/compression/text_format.cpp](../../src/compression/text_format.cpp): 60 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast`
-- [src/compression/workflow/compression_workflow.cpp](../../src/compression/workflow/compression_workflow.cpp): 842 INLINE `cppcoreguidelines-pro-type-member-init,hicpp-member-init`
-- [src/encode/encoder_impl.h](../../src/encode/encoder_impl.h): 141 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast`; 435–1191, 1494–1928 RANGE `readability-function-cognitive-complexity`
-- [src/reorder/read_reordering_impl.h](../../src/reorder/read_reordering_impl.h): 206–390, 644–907, 911–1603, 1789–2371 RANGE `readability-function-cognitive-complexity`; 2041 INLINE `cppcoreguidelines-owning-memory`
+- [src/reorder/read_reordering_impl.h](../../src/reorder/read_reordering_impl.h): 2172 INLINE `cppcoreguidelines-owning-memory`
 - [src/resource/memory_budget.cpp](../../src/resource/memory_budget.cpp): 92–152 RANGE `cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc,cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic`; 169 NEXTLINE `misc-include-cleaner`
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 602, 614, 1355 NEXTLINE and 1364–1385 RANGE `misc-include-cleaner`; 1373–1383 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
-- [tests/capi/capi_tests.c](../../tests/capi/capi_tests.c): 37, 50, 146, 431, 542, 560 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`
-- [tests/capi/consumer/main.c](../../tests/capi/consumer/main.c): 14, 27 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`
-- [tests/integration/alignment_integration_tests.cpp](../../tests/integration/alignment_integration_tests.cpp): 375, 646 NEXTLINE `readability-function-cognitive-complexity`
 - [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 555, 558 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): 59 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tests/support/doctest.h](../../tests/support/doctest.h): 129 INLINE `bugprone-macro-parentheses`; 21–9234 RANGE `google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename`
-- [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 12 NEXTLINE `modernize-deprecated-headers`; 57 NEXTLINE `concurrency-mt-unsafe`
-- [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 105, 172 INLINE all checks
+- [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 17 NEXTLINE `modernize-deprecated-headers`
+- [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 109, 177 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tools/dev/lint/system-stubs/TargetConditionals.h](../../tools/dev/lint/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
 - [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 98, 117, 134, 157 NEXTLINE `misc-include-cleaner`; 108, 148 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 244–340, 3255–3887 RANGE `portability-simd-intrinsics`
-- [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 654 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 3922–4979 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 4943–4956 RANGE `misc-redundant-expression`
-- [vendor/scripts/pthash.hpp](../../vendor/scripts/pthash.hpp): 413 NEXTLINE `cppcoreguidelines-pro-type-reinterpret-cast`
+- [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 662 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 3930–4987 RANGE `bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 4951–4964 RANGE `misc-redundant-expression`
 - [vendor/scripts/zlib.c](../../vendor/scripts/zlib.c): 837, 843 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2604, 2719, 2723 NEXTLINE `misc-include-cleaner`
 
 ## Cppcheck

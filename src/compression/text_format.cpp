@@ -4,10 +4,12 @@
 
 #include "text_format.h"
 
+#include "core_utils.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -51,14 +53,13 @@ void append_fixed(std::string &out, const uint64_t value,
 auto extend_checksum(const uint32_t checksum, const std::string_view bytes)
     -> uint32_t {
   uLong value = checksum;
+  const std::span<const char> byte_view(bytes.data(), bytes.size());
   std::size_t offset = 0;
   while (offset < bytes.size()) {
     const auto chunk = static_cast<uInt>(std::min<std::size_t>(
         bytes.size() - offset, std::numeric_limits<uInt>::max()));
-    const auto chunk_bytes = bytes.substr(offset, chunk);
-    value = crc32(value,
-                  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-                  reinterpret_cast<const Bytef *>(chunk_bytes.data()), chunk);
+    const auto chunk_bytes = byte_view.subspan(offset, chunk);
+    value = crc32(value, unsigned_byte_ptr(chunk_bytes.data()), chunk);
     offset += chunk;
   }
   return static_cast<uint32_t>(value);

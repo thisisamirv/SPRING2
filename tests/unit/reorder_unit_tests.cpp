@@ -7,10 +7,13 @@
 #include "../../vendor/scripts/pthash.hpp"
 #include "../support/doctest.h"
 #include "bitset_dictionary.h"
+#include "dna_utils.h"
 #include "params.h"
 #include "quality_id_reordering.h"
+#include "raii.h"
 #include "read_reordering.h"
 #include "read_reordering_impl.h"
+#include "resource/disk_manager.h"
 #include "thread_pool.h"
 #include <array>
 #include <atomic>
@@ -28,6 +31,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -102,7 +106,8 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
   constexpr uint64_t kSeed = 741;
   constexpr int kTrials = 200;
   constexpr std::size_t kDeletedRead = 200;
-  std::mt19937_64 random(kSeed); // NOLINT: repeatable test data
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
+  std::mt19937_64 random(kSeed);
   std::vector<std::bitset<64>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
@@ -169,7 +174,8 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
   constexpr uint64_t kIndexedBits = 0x00ff00ff00ff00ffULL;
   constexpr uint64_t kSeed = 1234;
   constexpr int kTrials = 100;
-  std::mt19937_64 random(kSeed); // NOLINT: repeatable test data
+  // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp): deterministic test data
+  std::mt19937_64 random(kSeed);
   std::vector<std::bitset<64>> reads(kReadCount);
   std::vector<uint32_t> ids(kReadCount);
   std::vector<bool> active(kReadCount, true);
@@ -795,6 +801,330 @@ using spring::quality_id_detail::compute_batch_size;
 using spring::quality_id_detail::generate_order_pe;
 using spring::quality_id_detail::generate_order_se;
 using spring::quality_id_detail::load_partitioned_batch_from_bytes;
+
+namespace {
+
+struct reference_update_case {
+  std::string initial;
+  std::string read;
+  std::string expected;
+  std::array<int, 8> expected_counts;
+  int shift;
+  bool reverse;
+};
+
+void check_reference_update(const reference_update_case &test) {
+  reorder_global<64> state(8);
+  setglobalarrays(state);
+  std::array<std::array<int, 8>, 4> count_storage{};
+  std::array<std::span<int>, 4> counts{
+      count_storage.at(0),
+      count_storage.at(1),
+      count_storage.at(2),
+      count_storage.at(3),
+  };
+  std::bitset<64> read;
+  std::bitset<64> reference;
+  std::bitset<64> reverse_reference;
+  int reference_length = 0;
+  const auto initial_length = static_cast<uint16_t>(test.initial.size());
+  chartobitset(test.initial.c_str(), initial_length, read,
+               state.basemask_ptrs.data());
+  spring::updaterefcount(
+      read, {.forward = reference, .reverse = reverse_reference}, counts, true,
+      false, 0, initial_length, reference_length, state);
+
+  const auto read_length = static_cast<uint16_t>(test.read.size());
+  chartobitset(test.read.c_str(), read_length, read,
+               state.basemask_ptrs.data());
+  spring::updaterefcount(
+      read, {.forward = reference, .reverse = reverse_reference}, counts, false,
+      test.reverse, test.shift, read_length, reference_length, state);
+  const auto expected_length = test.expected.size();
+  REQUIRE(reference_length == static_cast<int>(expected_length));
+  std::array<char, 9> actual{};
+  spring::bitsettostring(reference, actual.data(),
+                         static_cast<uint16_t>(reference_length), state);
+  CHECK(std::string(actual.data()) == test.expected);
+  std::array<char, 9> expected_reverse{};
+  spring::reverse_complement(test.expected.c_str(), expected_reverse.data(),
+                             reference_length);
+  spring::bitsettostring(reverse_reference, actual.data(),
+                         static_cast<uint16_t>(reference_length), state);
+  CHECK(std::string(actual.data()) == expected_reverse.data());
+  constexpr std::array<char, 4> bases{'A', 'C', 'T', 'G'};
+  for (size_t position = 0; position < expected_length; ++position) {
+    for (size_t base = 0; base < bases.size(); ++base) {
+      CHECK(count_storage.at(base).at(position) ==
+            (bases.at(base) == test.expected.at(position)
+                 ? test.expected_counts.at(position)
+                 : 0));
+    }
+  }
+}
+
+} // namespace
+
+TEST_CASE("reference counts preserve forward and reverse sliding updates") {
+  SUBCASE("forward shift") {
+    check_reference_update({
+        .initial = "ACGT",
+        .read = "GTAA",
+        .expected = "GTAA",
+        .expected_counts = {2, 2, 1, 1},
+        .shift = 2,
+        .reverse = false,
+    });
+  }
+  SUBCASE("reverse read extends left") {
+    check_reference_update({
+        .initial = "CGTA",
+        .read = "TTACGT",
+        .expected = "ACGTAA",
+        .expected_counts = {1, 2, 2, 2, 2, 1},
+        .shift = 1,
+        .reverse = true,
+    });
+  }
+  SUBCASE("reverse shift fits") {
+    check_reference_update({
+        .initial = "AACGTA",
+        .read = "TTAC",
+        .expected = "AACGTAA",
+        .expected_counts = {1, 1, 1, 2, 2, 2, 1},
+        .shift = 1,
+        .reverse = true,
+    });
+  }
+  SUBCASE("reverse shift reaches capacity") {
+    check_reference_update({
+        .initial = "AACCGGTT",
+        .read = "TTAA",
+        .expected = "CCGGTTAA",
+        .expected_counts = {1, 1, 1, 1, 2, 2, 1, 1},
+        .shift = 2,
+        .reverse = true,
+    });
+  }
+}
+
+TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
+  std::bitset<64> reference;
+  std::vector<std::vector<std::bitset<64>>> length_masks(
+      4, std::vector<std::bitset<64>>(4, std::bitset<64>().set()));
+  std::array<uint16_t, 3> lengths{4, 4, 4};
+  std::array<uint8_t, 3> remaining{0, 1, 1};
+  std::array<std::bitset<64>, 3> reads{};
+  std::array<spring::SpringMutex, 3> locks;
+  uint32_t matched = 0;
+  spring::detail::reorder_candidate_search<64> search{
+      .ref = reference,
+      .length_masks = length_masks,
+      .read_lengths = lengths,
+      .remaining_reads = remaining,
+      .reads = reads,
+      .read_locks = locks,
+      .matched_read_id = matched,
+      .worker = {.id = 0, .count = 1},
+      .max_readlen = 4,
+      .ref_len = 4,
+      .shift = 0,
+      .use_reverse_match = false,
+      .mutate_dict = true,
+      .claim = false,
+  };
+  const std::array<uint32_t, 3> candidates{0, 1, 2};
+
+  SUBCASE("probe leaves the first live candidate available") {
+    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    CHECK(matched == 1);
+    CHECK(remaining.at(1) == 1);
+    search.claim = true;
+    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    CHECK(matched == 1);
+    CHECK(remaining.at(1) == 0);
+    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    CHECK(matched == 2);
+    CHECK(remaining.at(2) == 0);
+    CHECK_FALSE(
+        spring::detail::scan_reorder_candidates<64>(candidates, search));
+  }
+  SUBCASE("immutable dictionary claims only owned reads") {
+    search.worker = {.id = 0, .count = 2};
+    search.mutate_dict = false;
+    search.claim = true;
+    REQUIRE(spring::detail::scan_reorder_candidates<64>(candidates, search));
+    CHECK(matched == 2);
+    CHECK(remaining.at(1) == 1);
+    CHECK(remaining.at(2) == 0);
+  }
+}
+
+TEST_CASE("seed scans claim available reads in traversal order") {
+  std::array<uint8_t, 5> remaining{1, 0, 1, 0, 1};
+  std::array<spring::SpringMutex, 5> remaining_locks;
+  std::array<spring::SpringMutex, 5> read_locks;
+  for (const bool mutate : {false, true}) {
+    remaining = {1, 0, 1, 0, 1};
+    CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
+                                            read_locks, {0, 2}, mutate) == 0);
+    CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
+                                            read_locks, {4, -2}, mutate) == 4);
+    CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
+                                            read_locks, {0, 2}, mutate) == 2);
+    CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
+                                            read_locks, {4, -2}, mutate) == -1);
+  }
+}
+
+TEST_CASE("concurrent seed claims have a single winner") {
+  std::array<uint8_t, 1> remaining{1};
+  std::array<spring::SpringMutex, 1> remaining_locks;
+  std::array<spring::SpringMutex, 1> read_locks;
+  std::latch start(1);
+  auto claim = [&] {
+    start.wait();
+    return spring::detail::claim_reorder_seed(remaining, remaining_locks,
+                                              read_locks, 0, true);
+  };
+  auto first = std::async(std::launch::async, claim);
+  auto second = std::async(std::launch::async, claim);
+  start.count_down();
+  CHECK(first.get() != second.get());
+  CHECK(remaining.at(0) == 0);
+}
+
+namespace {
+
+void check_merged_chunk(const spring::reorder_encoder_artifact &result) {
+  std::string expected_aligned;
+  for (const uint32_t id : {3U, 4U, 14U}) {
+    spring::detail::append_binary(expected_aligned, id);
+  }
+  std::string expected_singletons;
+  for (const uint32_t id : {4U, 14U}) {
+    spring::detail::append_binary(expected_singletons, id);
+  }
+  CHECK(result.aligned_shards.at(0).order_bytes == expected_aligned);
+  CHECK(result.aligned_shards.at(0).read_bytes == "aligned");
+  CHECK(result.singleton_order_bytes == expected_singletons);
+  CHECK(result.singleton_read_bytes == "singletons");
+  CHECK(result.singleton_count == 2);
+}
+
+auto read_merge_test_file(const std::filesystem::path &path) -> std::string {
+  const std::ifstream input(path, std::ios::binary);
+  REQUIRE(input.is_open());
+  std::ostringstream bytes;
+  bytes << input.rdbuf();
+  REQUIRE_FALSE(input.bad());
+  return bytes.str();
+}
+
+} // namespace
+
+TEST_CASE("chunk merging maps mate offsets and rejects partial order records") {
+  const spring::detail::reorder_spill_files spill{.directory = {}};
+  const spring::detail::reorder_chunk_merge merge{
+      .chunk0 = 2,
+      .done0 = 3,
+      .done1 = 4,
+      .total0 = 10,
+      .chunk_index = 0,
+      .num_threads = 1,
+      .use_spill = false,
+      .singleton_writer = nullptr,
+      .spill_files = spill,
+  };
+  spring::reorder_encoder_artifact result;
+  spring::reorder_encoder_artifact chunk;
+  result.aligned_shards.resize(1);
+  chunk.aligned_shards.resize(1);
+  chunk.aligned_shards.at(0).read_bytes = "aligned";
+  chunk.singleton_count = 2;
+  chunk.singleton_read_bytes = "singletons";
+  for (const uint32_t id : {0U, 1U, 2U}) {
+    spring::detail::append_binary(chunk.aligned_shards.at(0).order_bytes, id);
+  }
+  for (const uint32_t id : {1U, 2U}) {
+    spring::detail::append_binary(chunk.singleton_order_bytes, id);
+  }
+
+  SUBCASE("maps both mates while retaining the other streams") {
+    spring::detail::merge_reorder_chunk(result, chunk, merge);
+    check_merged_chunk(result);
+  }
+  SUBCASE("rejects partial aligned order") {
+    chunk.aligned_shards.at(0).order_bytes.push_back('\0');
+    CHECK_THROWS_WITH_AS(
+        spring::detail::merge_reorder_chunk(result, chunk, merge),
+        "Reorder chunk order has a partial record.", std::runtime_error);
+  }
+  SUBCASE("rejects partial singleton order") {
+    chunk.singleton_order_bytes.push_back('\0');
+    CHECK_THROWS_WITH_AS(
+        spring::detail::merge_reorder_chunk(result, chunk, merge),
+        "Reorder chunk singleton order has a partial record.",
+        std::runtime_error);
+  }
+}
+
+TEST_CASE("chunk spill appends shard data and mapped order across chunks") {
+  const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("spring2-reorder-merge-" + std::to_string(tick));
+  REQUIRE(std::filesystem::create_directory(dir));
+  const auto singleton_path = dir / "singleton.bin";
+  std::ofstream singleton_file(singleton_path, std::ios::binary);
+  REQUIRE(singleton_file.is_open());
+  spring::BufferedDiskWriter singleton_writer(singleton_file, singleton_path);
+  const spring::detail::reorder_spill_files spill{.directory = dir};
+  spring::detail::reorder_chunk_merge merge{
+      .chunk0 = 1,
+      .done0 = 3,
+      .done1 = 4,
+      .total0 = 10,
+      .chunk_index = 0,
+      .num_threads = 1,
+      .use_spill = true,
+      .singleton_writer = &singleton_writer,
+      .spill_files = spill,
+  };
+  spring::reorder_encoder_artifact result;
+  result.aligned_shards.resize(1);
+  for (int iteration = 0; iteration < 2; ++iteration) {
+    spring::reorder_encoder_artifact chunk;
+    chunk.aligned_shards.resize(1);
+    chunk.aligned_shards.at(0).read_bytes = "read";
+    spring::detail::append_binary(chunk.aligned_shards.at(0).order_bytes, 0U);
+    spring::detail::append_binary(chunk.aligned_shards.at(0).order_bytes, 1U);
+    chunk.singleton_count = 1;
+    chunk.singleton_read_bytes = "single";
+    spring::detail::append_binary(chunk.singleton_order_bytes, 1U);
+    spring::detail::merge_reorder_chunk(result, chunk, merge);
+    ++merge.chunk_index;
+    ++merge.done0;
+    ++merge.done1;
+  }
+  singleton_writer.flush();
+  singleton_file.close();
+  std::string expected_order;
+  for (const uint32_t id : {3U, 14U, 4U, 15U}) {
+    spring::detail::append_binary(expected_order, id);
+  }
+  std::string expected_singleton_order;
+  for (const uint32_t id : {14U, 15U}) {
+    spring::detail::append_binary(expected_singleton_order, id);
+  }
+  CHECK(read_merge_test_file(dir / "aligned_shards" / "0" /
+                             "order_bytes.bin") == expected_order);
+  CHECK(read_merge_test_file(dir / "aligned_shards" / "0" / "read_bytes.bin") ==
+        "readread");
+  CHECK(read_merge_test_file(singleton_path) == "singlesingle");
+  CHECK(result.singleton_order_bytes == expected_singleton_order);
+  CHECK(result.singleton_count == 2);
+  std::filesystem::remove_all(dir);
+}
 
 TEST_CASE("packed clean reads reject lengths exceeding bitset capacity") {
   constexpr size_t kBitsetCapacity = 64;

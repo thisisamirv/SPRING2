@@ -356,9 +356,17 @@ static forceinline u64 bswap64(u64 value) {
 #endif
 }
 
-#define le16_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap16(v))
-#define le32_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap32(v))
-#define le64_bswap(v) (CPU_IS_LITTLE_ENDIAN() ? (v) : bswap64(v))
+static forceinline u16 le16_bswap(u16 value) {
+  return CPU_IS_LITTLE_ENDIAN() ? value : bswap16(value);
+}
+
+static forceinline u32 le32_bswap(u32 value) {
+  return CPU_IS_LITTLE_ENDIAN() ? value : bswap32(value);
+}
+
+static forceinline u64 le64_bswap(u64 value) {
+  return CPU_IS_LITTLE_ENDIAN() ? value : bswap64(value);
+}
 
 #if (defined(__GNUC__) || defined(__clang__)) &&                               \
     (defined(ARCH_X86_64) || defined(ARCH_X86_32) ||                           \
@@ -1912,7 +1920,7 @@ ht_matchfinder_skip_bytes(struct ht_matchfinder *const mf,
 
 #define MAX_BLOCK_LENGTH                                                       \
   LIBDEFLATE_MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                 \
-      SOFT_MAX_BLOCK_LENGTH + 1 + DEFLATE_MAX_MATCH_LEN)
+                 SOFT_MAX_BLOCK_LENGTH + 1 + DEFLATE_MAX_MATCH_LEN)
 
 static forceinline void check_buildtime_parameters(void) {
 
@@ -3604,7 +3612,7 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
         min_len = recalculate_min_match_len(&compressor->freqs,
                                             compressor->max_search_depth);
         next_recalc_min_len += LIBDEFLATE_MIN(in_end - next_recalc_min_len,
-                                               in_next - in_block_begin);
+                                              in_next - in_block_begin);
       }
 
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
@@ -3919,7 +3927,7 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /* Keep upstream's fixed-width polynomial algebra, register names, and tuned
  * unrolling together; these constants and parameter roles are codec-specific.
  */
-// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 
 #if defined(__arm__) || defined(__aarch64__)
 
@@ -4976,7 +4984,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
-// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,readability-function-cognitive-complexity,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*

@@ -6,6 +6,7 @@
 #include "encoder_impl.h"
 #include "params.h"
 #include "preprocess/preprocess_artifacts.h"
+#include "raii.h"
 #include "read_reordering.h"
 #include "test_environment.h"
 #include <array>
@@ -20,6 +21,7 @@
 #include <iterator>
 #include <limits>
 #include <list>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -41,6 +43,9 @@ using spring::writecontig;
 namespace {
 
 constexpr const char *kFailurePointName = "SPRING_TEST_FAILURE_POINT";
+constexpr const char *kShardErrorPrefix =
+    "Encoder failed to process one or more shards (archive would be "
+    "incomplete):\nThread 0: ";
 
 auto make_temp_directory() -> std::filesystem::path {
   const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -66,6 +71,78 @@ void append_test_value(std::string &buffer, const T value) {
   buffer.append(bytes.data(), bytes.size());
 }
 
+struct encoder_shard_fixture {
+  encoder_global state;
+  spring::encoder_global_b<64> global_bits{8};
+  std::vector<spring::SpringMutex> read_locks =
+      std::vector<spring::SpringMutex>(spring::NUM_LOCKS_REORDER);
+  std::vector<spring::SpringMutex> dictionary_locks =
+      std::vector<spring::SpringMutex>(spring::NUM_LOCKS_REORDER);
+  std::vector<encoded_metadata_buffer> output{1};
+  reorder_encoder_artifact artifact;
+
+  encoder_shard_fixture() {
+    state.numreads = 1;
+    state.numdict_s = 0;
+    state.max_readlen = 8;
+    state.num_thr = 1;
+  }
+
+  void run() {
+    const spring::encoder_lock_groups locks{
+        .read = read_locks,
+        .dictionary = dictionary_locks,
+    };
+    spring::encode<64>(nullptr, nullptr, nullptr, nullptr, nullptr, locks,
+                       output, artifact, state, global_bits);
+  }
+};
+
+struct encoder_merge_fixture {
+  std::filesystem::path directory = make_temp_directory();
+  std::ofstream positions =
+      spring::detail::open_encoder_merge_output(directory / "positions.bin");
+  std::ofstream noise =
+      spring::detail::open_encoder_merge_output(directory / "noise.bin");
+  std::ofstream noise_positions =
+      spring::detail::open_encoder_merge_output(directory / "noise_pos.bin");
+  std::ofstream orientations =
+      spring::detail::open_encoder_merge_output(directory / "orientations.bin");
+  std::ofstream read_lengths =
+      spring::detail::open_encoder_merge_output(directory / "lengths.bin");
+  std::ofstream read_orders =
+      spring::detail::open_encoder_merge_output(directory / "orders.bin");
+
+  auto streams() -> spring::detail::encoder_merge_streams {
+    return {
+        .positions = positions,
+        .noise = noise,
+        .noise_positions = noise_positions,
+        .orientations = orientations,
+        .read_lengths = read_lengths,
+        .read_orders = read_orders,
+    };
+  }
+
+  void close() {
+    positions.close();
+    noise.close();
+    noise_positions.close();
+    orientations.close();
+    read_lengths.close();
+    read_orders.close();
+  }
+};
+
+void write_test_file(const std::filesystem::path &path,
+                     const std::string &bytes) {
+  std::ofstream output(path, std::ios::binary);
+  output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  if (!output) {
+    throw std::runtime_error("Failed to write test file: " + path.string());
+  }
+}
+
 auto adjust_one_disk_shard_order(const std::filesystem::path &path) -> void {
   encoder_global eg;
   eg.numreads = 1;
@@ -79,6 +156,50 @@ auto adjust_one_disk_shard_order(const std::filesystem::path &path) -> void {
 }
 
 } // namespace
+
+TEST_CASE("encoder handles missing and truncated memory shards") {
+  encoder_shard_fixture fixture;
+  CHECK_THROWS_WITH_AS(
+      fixture.run(), std::string(kShardErrorPrefix) + "Missing reorder shard.",
+      std::runtime_error);
+
+  fixture.artifact.aligned_shards.resize(1);
+  auto &shard = fixture.artifact.aligned_shards.front();
+  CHECK_NOTHROW(fixture.run());
+  CHECK(fixture.output.front().sequence_bytes.empty());
+  shard.flag_bytes = "0";
+  CHECK_THROWS_WITH_AS(
+      fixture.run(),
+      std::string(kShardErrorPrefix) +
+          "Failed to read reordered read shard at read count 1",
+      std::runtime_error);
+}
+
+TEST_CASE("encoder reports invalid shard flags and inaccessible disk shards") {
+  encoder_shard_fixture fixture;
+  fixture.artifact.aligned_shards.resize(1);
+  auto &shard = fixture.artifact.aligned_shards.front();
+  shard.flag_bytes = "x";
+  append_test_value(shard.read_bytes, uint32_t{4});
+  shard.read_bytes += "ACGT";
+  shard.orientation_bytes = "d";
+  append_test_value(shard.position_bytes, int64_t{0});
+  append_test_value(shard.order_bytes, uint32_t{0});
+  append_test_value(shard.read_length_bytes, uint16_t{4});
+  CHECK_THROWS_WITH_AS(
+      fixture.run(),
+      std::string(kShardErrorPrefix) +
+          "Corrupt reorder shard: unexpected encoder flag 'x' at read "
+          "count 1 (expected '0' or '1')",
+      std::runtime_error);
+  const auto directory = make_temp_directory();
+  shard.flag_file = (directory / "missing.bin").string();
+  CHECK_THROWS_WITH_AS(fixture.run(),
+                       std::string(kShardErrorPrefix) +
+                           "Failed to open shard files for streaming.",
+                       std::runtime_error);
+  CHECK(std::filesystem::remove(directory));
+}
 
 TEST_CASE("singleton loading preserves memory and disk results and errors") {
   constexpr std::size_t kBitsetSize = 64;
@@ -262,6 +383,107 @@ TEST_CASE("position merge preserves full and partial output buffers") {
   std::vector<uint64_t> actual(kPositionCount);
   std::memcpy(actual.data(), actual_bytes.data(), actual_bytes.size());
   CHECK(actual == expected);
+}
+
+TEST_CASE("encoder spill merge preserves offsets and empty streams") {
+  constexpr uint64_t kSecondBase = 100;
+  constexpr uint64_t kSecondPosition = 7;
+  encoder_merge_fixture fixture;
+  for (int tid = 0; tid < 3; ++tid) {
+    std::filesystem::create_directories(fixture.directory / "threads" /
+                                        std::to_string(tid));
+  }
+  std::string position0;
+  std::string position1;
+  append_test_value(position0, uint64_t{5});
+  append_test_value(position1, kSecondPosition);
+  write_test_file(fixture.directory / "threads" / "0" / "position_entries.bin",
+                  position0);
+  write_test_file(fixture.directory / "threads" / "1" / "position_entries.bin",
+                  position1);
+  write_test_file(fixture.directory / "threads" / "0" / "noise_serialized.bin",
+                  "AC");
+  write_test_file(fixture.directory / "threads" / "1" / "noise_serialized.bin",
+                  "");
+  write_test_file(fixture.directory / "threads" / "2" / "noise_serialized.bin",
+                  "GT");
+  const std::array<uint64_t, 3> bases{0, kSecondBase, 200};
+  spring::detail::merge_encoder_thread_metadata(fixture.directory.string(),
+                                                bases, fixture.streams());
+  fixture.close();
+
+  std::string expected_positions;
+  append_test_value(expected_positions, uint64_t{5});
+  append_test_value(expected_positions, kSecondBase + kSecondPosition);
+  const auto positions = read_file_bytes(fixture.directory / "positions.bin");
+  const auto noise = read_file_bytes(fixture.directory / "noise.bin");
+  CHECK(std::string(positions.begin(), positions.end()) == expected_positions);
+  CHECK(std::string(noise.begin(), noise.end()) == "ACGT");
+  CHECK(read_file_bytes(fixture.directory / "orders.bin").empty());
+  CHECK_FALSE(std::filesystem::exists(fixture.directory / "threads"));
+  std::error_code error;
+  std::filesystem::remove_all(fixture.directory, error);
+  CHECK_FALSE(error);
+}
+
+TEST_CASE(
+    "encoder spill merge retains a shard when its positions are partial") {
+  encoder_merge_fixture fixture;
+  const auto shard = fixture.directory / "threads" / "0";
+  std::filesystem::create_directories(shard);
+  write_test_file(shard / "position_entries.bin", "bad");
+  write_test_file(shard / "noise_serialized.bin", "keep");
+  const std::array<uint64_t, 1> bases{0};
+  CHECK_THROWS_AS(spring::detail::merge_encoder_thread_metadata(
+                      fixture.directory.string(), bases, fixture.streams()),
+                  std::runtime_error);
+  CHECK(std::filesystem::exists(shard / "position_entries.bin"));
+  CHECK(std::filesystem::exists(shard / "noise_serialized.bin"));
+  fixture.close();
+  std::error_code error;
+  std::filesystem::remove_all(fixture.directory, error);
+  CHECK_FALSE(error);
+}
+
+TEST_CASE("encoder spill merge retains a shard after an output failure") {
+  encoder_merge_fixture fixture;
+  const auto shard = fixture.directory / "threads" / "0";
+  std::filesystem::create_directories(shard);
+  std::string position;
+  append_test_value(position, uint64_t{4});
+  write_test_file(shard / "position_entries.bin", position);
+  write_test_file(shard / "noise_serialized.bin", "keep");
+  fixture.noise.setstate(std::ios::badbit);
+  const std::array<uint64_t, 1> bases{0};
+  CHECK_THROWS_AS(spring::detail::merge_encoder_thread_metadata(
+                      fixture.directory.string(), bases, fixture.streams()),
+                  std::runtime_error);
+  CHECK(std::filesystem::exists(shard / "position_entries.bin"));
+  CHECK(std::filesystem::exists(shard / "noise_serialized.bin"));
+  fixture.close();
+  std::error_code error;
+  std::filesystem::remove_all(fixture.directory, error);
+  CHECK_FALSE(error);
+}
+
+TEST_CASE("encoder sequence packing records lengths and checks thread limits") {
+  compression_params cp;
+  cp.encoding.num_thr = 2;
+  const std::array<uint64_t, 2> lengths{0, 7};
+  CHECK(spring::detail::prepare_encoder_sequence_packing(cp, lengths) == 7);
+  const auto stored = std::span(cp.read_info.file_len_seq_thr);
+  CHECK(stored.front() == 0);
+  CHECK(stored.subspan(1, 1).front() == 7);
+
+  constexpr auto kThreadLimit =
+      compression_params::ReadMetadata::kFileLenThrSize;
+  std::vector<uint64_t> too_many_lengths(kThreadLimit + 1, 0);
+  cp.encoding.num_thr = static_cast<int>(kThreadLimit + 1);
+  CHECK_THROWS_WITH_AS(
+      spring::detail::prepare_encoder_sequence_packing(cp, too_many_lengths),
+      std::string("Exceeded maximum supported thread count (") +
+          std::to_string(kThreadLimit) + "). Increase array size in params.h.",
+      std::runtime_error);
 }
 
 TEST_CASE("getDataParams rejects underflowing read-count metadata") {
