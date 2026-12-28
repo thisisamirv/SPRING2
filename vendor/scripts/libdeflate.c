@@ -305,18 +305,11 @@ typedef size_t machine_word_t;
 #endif
 
 #define ARRAY_LEN(A) (sizeof(A) / sizeof((A)[0]))
-/* System headers may define these; retain libdeflate's local helpers. */
-// NOLINTNEXTLINE(misc-include-cleaner)
-#undef MIN
-#define MIN(a, b) ((a) <= (b) ? (a) : (b))
-// NOLINTNEXTLINE(misc-include-cleaner)
-#undef MAX
-#define MAX(a, b) ((a) >= (b) ? (a) : (b))
+#define LIBDEFLATE_MIN(a, b) ((a) <= (b) ? (a) : (b))
+#define LIBDEFLATE_MAX(a, b) ((a) >= (b) ? (a) : (b))
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define STATIC_ASSERT(expr) ((void)sizeof(char[1 - (2 * !(expr))]))
-// NOLINTNEXTLINE(misc-include-cleaner)
-#undef ALIGN
-#define ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
+#define LIBDEFLATE_ALIGN(n, a) (((n) + (a) - 1) & ~((a) - 1))
 
 #ifdef __BYTE_ORDER__
 #define CPU_IS_LITTLE_ENDIAN() (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
@@ -1137,7 +1130,7 @@ static void *libdeflate_aligned_malloc(size_t alignment, size_t size) {
     void *orig_ptr = ptr;
 
     ptr = (u8 *)orig_ptr +
-          (ALIGN((uintptr_t)orig_ptr + sizeof(void *), alignment) -
+          (LIBDEFLATE_ALIGN((uintptr_t)orig_ptr + sizeof(void *), alignment) -
            (uintptr_t)orig_ptr);
     ((void **)ptr)[-1] = orig_ptr;
   }
@@ -1479,8 +1472,6 @@ static forceinline void matchfinder_init(mf_pos_t *data, size_t size) {
   size_t i;
 
   for (i = 0; i < num_entries; i++)
-    // The caller supplies the complete contiguous matchfinder allocation.
-    // cppcheck-suppress objectIndex
     data[i] = MATCHFINDER_INITVAL;
 }
 #endif
@@ -1492,8 +1483,6 @@ static forceinline void matchfinder_rebase(mf_pos_t *data, size_t size) {
 
   STATIC_ASSERT(MATCHFINDER_WINDOW_SIZE == 32768);
   for (i = 0; i < num_entries; i++)
-    // The caller supplies the complete contiguous matchfinder allocation.
-    // cppcheck-suppress objectIndex
     data[i] = 0x8000 | (data[i] & ~(data[i] >> 15));
 }
 #endif
@@ -1555,11 +1544,6 @@ enum {
   HC_MATCHFINDER_HASH4_ORDER = 16,
 };
 
-#define HC_MATCHFINDER_TOTAL_HASH_SIZE                                         \
-  (((1UL << (unsigned)HC_MATCHFINDER_HASH3_ORDER) +                            \
-    (1UL << (unsigned)HC_MATCHFINDER_HASH4_ORDER)) *                           \
-   sizeof(mf_pos_t))
-
 struct MATCHFINDER_ALIGNED hc_matchfinder {
 
   mf_pos_t hash3_tab[1UL << (unsigned)HC_MATCHFINDER_HASH3_ORDER];
@@ -1570,20 +1554,36 @@ struct MATCHFINDER_ALIGNED hc_matchfinder {
 };
 
 static forceinline void hc_matchfinder_init(struct hc_matchfinder *mf) {
-  STATIC_ASSERT(HC_MATCHFINDER_TOTAL_HASH_SIZE % MATCHFINDER_SIZE_ALIGNMENT ==
-                0);
+  STATIC_ASSERT(sizeof(mf->hash3_tab) % MATCHFINDER_SIZE_ALIGNMENT == 0);
+  STATIC_ASSERT(sizeof(mf->hash4_tab) % MATCHFINDER_SIZE_ALIGNMENT == 0);
 
-  matchfinder_init((mf_pos_t *)mf, HC_MATCHFINDER_TOTAL_HASH_SIZE);
+  matchfinder_init(mf->hash3_tab, sizeof(mf->hash3_tab));
+  matchfinder_init(mf->hash4_tab, sizeof(mf->hash4_tab));
 }
 
 static forceinline void hc_matchfinder_slide_window(struct hc_matchfinder *mf) {
-  STATIC_ASSERT(sizeof(*mf) % MATCHFINDER_SIZE_ALIGNMENT == 0);
+  STATIC_ASSERT(sizeof(mf->next_tab) % MATCHFINDER_SIZE_ALIGNMENT == 0);
 
-  matchfinder_rebase((mf_pos_t *)mf, sizeof(*mf));
+  matchfinder_rebase(mf->hash3_tab, sizeof(mf->hash3_tab));
+  matchfinder_rebase(mf->hash4_tab, sizeof(mf->hash4_tab));
+  matchfinder_rebase(mf->next_tab, sizeof(mf->next_tab));
 }
 
-// Keep the tuned search state in scalar types and this specialized hot path.
-// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- restructuring this hot search kernel would change its tuned branch structure.
+static forceinline bool hc_matchfinder_find_first_match(
+    const struct hc_matchfinder *mf, const u8 *in_base, mf_pos_t cutoff,
+    mf_pos_t *node, u32 seq4, u32 *depth_remaining) {
+  for (;;) {
+    if (load_u32_unaligned(&in_base[*node]) == seq4) {
+      return true;
+    }
+
+    *node = mf->next_tab[(u32)*node & (MATCHFINDER_WINDOW_SIZE - 1)];
+    if (*node <= cutoff || !--*depth_remaining) {
+      return false;
+    }
+  }
+}
+
 static forceinline u32 hc_matchfinder_longest_match(
     struct hc_matchfinder *const mf, const u8 **const in_base_p,
     const u8 *const in_next, u32 best_len, const u32 max_len,
@@ -1653,21 +1653,12 @@ static forceinline u32 hc_matchfinder_longest_match(
       goto out;
     }
 
-    for (;;) {
-
-      matchptr = &in_base[cur_node4];
-
-      if (load_u32_unaligned(matchptr) == seq4) {
-        break;
-      }
-
-      cur_node4 = mf->next_tab[(u32)cur_node4 & (MATCHFINDER_WINDOW_SIZE - 1)];
-      if (cur_node4 <= cutoff || !--depth_remaining) {
-        goto out;
-      }
+    if (!hc_matchfinder_find_first_match(mf, in_base, cutoff, &cur_node4, seq4,
+                                         &depth_remaining)) {
+      goto out;
     }
 
-    best_matchptr = matchptr;
+    best_matchptr = &in_base[cur_node4];
     best_len = lz_extend(in_next, 4, best_matchptr, max_len);
     if (best_len >= nice_len) {
       goto out;
@@ -1676,10 +1667,8 @@ static forceinline u32 hc_matchfinder_longest_match(
     if (cur_node4 <= cutoff || !--depth_remaining) {
       goto out;
     }
-  } else {
-    if (cur_node4 <= cutoff || best_len >= nice_len) {
-      goto out;
-    }
+  } else if (cur_node4 <= cutoff || best_len >= nice_len) {
+    goto out;
   }
 
   for (;;) {
@@ -1800,18 +1789,18 @@ enum {
 };
 
 struct MATCHFINDER_ALIGNED ht_matchfinder {
-  mf_pos_t hash_tab[1UL << (unsigned)HT_MATCHFINDER_HASH_ORDER]
-                   [HT_MATCHFINDER_BUCKET_SIZE];
+  mf_pos_t hash_tab[(1UL << (unsigned)HT_MATCHFINDER_HASH_ORDER) *
+                    HT_MATCHFINDER_BUCKET_SIZE];
 };
 
 static forceinline void ht_matchfinder_init(struct ht_matchfinder *mf) {
-  STATIC_ASSERT(sizeof(*mf) % MATCHFINDER_SIZE_ALIGNMENT == 0);
+  STATIC_ASSERT(sizeof(mf->hash_tab) % MATCHFINDER_SIZE_ALIGNMENT == 0);
 
-  matchfinder_init((mf_pos_t *)mf, sizeof(*mf));
+  matchfinder_init(mf->hash_tab, sizeof(mf->hash_tab));
 }
 
 static forceinline void ht_matchfinder_slide_window(struct ht_matchfinder *mf) {
-  matchfinder_rebase((mf_pos_t *)mf, sizeof(*mf));
+  matchfinder_rebase(mf->hash_tab, sizeof(mf->hash_tab));
 }
 
 // These private length and output-pointer roles are explicit at every call
@@ -1828,6 +1817,7 @@ static forceinline u32 ht_matchfinder_longest_match(
   u32 seq = 0;
   mf_pos_t cur_node = 0;
   const u8 *matchptr = 0;
+  mf_pos_t *bucket = 0;
   mf_pos_t to_insert = 0;
   u32 len = 0;
 
@@ -1846,18 +1836,19 @@ static forceinline u32 ht_matchfinder_longest_match(
   *next_hash =
       lz_hash(get_unaligned_le32(in_next + 1), HT_MATCHFINDER_HASH_ORDER);
   seq = load_u32_unaligned(in_next);
-  prefetchw(&mf->hash_tab[*next_hash]);
+  prefetchw(&mf->hash_tab[(size_t)*next_hash * HT_MATCHFINDER_BUCKET_SIZE]);
 
-  cur_node = mf->hash_tab[hash][0];
-  mf->hash_tab[hash][0] = (mf_pos_t)cur_pos;
+  bucket = &mf->hash_tab[(size_t)hash * HT_MATCHFINDER_BUCKET_SIZE];
+  cur_node = bucket[0];
+  bucket[0] = (mf_pos_t)cur_pos;
   if (cur_node <= cutoff) {
     goto out;
   }
   matchptr = &in_base[cur_node];
 
   to_insert = cur_node;
-  cur_node = mf->hash_tab[hash][1];
-  mf->hash_tab[hash][1] = to_insert;
+  cur_node = bucket[1];
+  bucket[1] = to_insert;
 
   if (load_u32_unaligned(matchptr) == seq) {
     best_len = lz_extend(in_next, 4, matchptr, max_len);
@@ -1911,22 +1902,23 @@ ht_matchfinder_skip_bytes(struct ht_matchfinder *const mf,
 
   hash = *next_hash;
   do {
+    mf_pos_t *bucket = &mf->hash_tab[(size_t)hash * HT_MATCHFINDER_BUCKET_SIZE];
     for (int bucket_index = HT_MATCHFINDER_BUCKET_SIZE - 1; bucket_index > 0;
          bucket_index--) {
-      mf->hash_tab[hash][bucket_index] = mf->hash_tab[hash][bucket_index - 1];
+      bucket[bucket_index] = bucket[bucket_index - 1];
     }
-    mf->hash_tab[hash][0] = (mf_pos_t)cur_pos;
+    bucket[0] = (mf_pos_t)cur_pos;
 
     hash = lz_hash(get_unaligned_le32(++in_next), HT_MATCHFINDER_HASH_ORDER);
     cur_pos++;
   } while (--remaining);
 
-  prefetchw(&mf->hash_tab[hash]);
+  prefetchw(&mf->hash_tab[(size_t)hash * HT_MATCHFINDER_BUCKET_SIZE]);
   *next_hash = hash;
 }
 
 #define MAX_BLOCK_LENGTH                                                       \
-  MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                            \
+  LIBDEFLATE_MAX(SOFT_MAX_BLOCK_LENGTH + MIN_BLOCK_LENGTH - 1,                 \
       SOFT_MAX_BLOCK_LENGTH + 1 + DEFLATE_MAX_MATCH_LEN)
 
 static forceinline void check_buildtime_parameters(void) {
@@ -2189,7 +2181,7 @@ static unsigned sort_symbols(unsigned num_syms, const u32 freqs[], u8 lens[],
   memset(counters, 0, num_counters * sizeof(counters[0]));
 
   for (sym = 0; sym < num_syms; sym++) {
-    counters[MIN(freqs[sym], num_counters - 1)]++;
+    counters[LIBDEFLATE_MIN(freqs[sym], num_counters - 1)]++;
   }
 
   num_used_syms = 0;
@@ -2204,7 +2196,7 @@ static unsigned sort_symbols(unsigned num_syms, const u32 freqs[], u8 lens[],
     u32 freq = freqs[sym];
 
     if (freq != 0) {
-      symout[counters[MIN(freq, num_counters - 1)]++] =
+      symout[counters[LIBDEFLATE_MIN(freq, num_counters - 1)]++] =
           sym | (freq << (unsigned)NUM_SYMBOL_BITS);
     } else {
       lens[sym] = 0;
@@ -2462,14 +2454,14 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
     if (len == 0) {
 
       while ((run_end - run_start) >= 11) {
-        extra_bits = MIN((run_end - run_start) - 11, 0x7F);
+        extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 11, 0x7F);
         precode_freqs[18]++;
         *itemptr++ = 18U | (extra_bits << 5U);
         run_start += 11 + extra_bits;
       }
 
       if ((run_end - run_start) >= 3) {
-        extra_bits = MIN((run_end - run_start) - 3, 0x7);
+        extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 3, 0x7);
         precode_freqs[17]++;
         *itemptr++ = 17U | (extra_bits << 5U);
         run_start += 3 + extra_bits;
@@ -2481,7 +2473,7 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
         *itemptr++ = len;
         run_start++;
         do {
-          extra_bits = MIN((run_end - run_start) - 3, 0x3);
+          extra_bits = LIBDEFLATE_MIN((run_end - run_start) - 3, 0x3);
           precode_freqs[16]++;
           *itemptr++ = 16U | (extra_bits << 5U);
           run_start += 3 + extra_bits;
@@ -3086,7 +3078,8 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
       .bitbuf = os->bitbuf,
       .bitcount = os->bitcount,
       .out_next = os->next,
-      .out_fast_end = os->end - MIN(WORDBYTES - 1, os->end - os->next),
+      .out_fast_end =
+          os->end - LIBDEFLATE_MIN(WORDBYTES - 1, os->end - os->next),
   };
   const struct deflate_block_cost_input cost_input = {
       .block_length = block_length,
@@ -3106,7 +3099,8 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
 
   deflate_precompute_huffman_header(compressor);
   costs = deflate_calculate_block_costs(compressor, cost_input);
-  best_cost = MIN(costs.dynamic, MIN(costs.static_cost, costs.uncompressed));
+  best_cost = LIBDEFLATE_MIN(
+      costs.dynamic, LIBDEFLATE_MIN(costs.static_cost, costs.uncompressed));
 
   if (DIV_ROUND_UP(state.bitcount + best_cost, 8) > os->end - state.out_next) {
     os->overflow = true;
@@ -3295,7 +3289,7 @@ static forceinline void adjust_max_and_nice_len(u32 *max_len, u32 *nice_len,
                                                 size_t remaining) {
   if (unlikely(remaining < DEFLATE_MAX_MATCH_LEN)) {
     *max_len = remaining;
-    *nice_len = MIN(*nice_len, *max_len);
+    *nice_len = LIBDEFLATE_MIN(*nice_len, *max_len);
   }
 }
 
@@ -3327,9 +3321,9 @@ static u32 choose_min_match_len(struct match_len_stats stats) {
 
   if (max_search_depth < 16) {
     if (max_search_depth < 10) {
-      min_len = MIN(min_len, 5);
+      min_len = LIBDEFLATE_MIN(min_len, 5);
     } else {
-      min_len = MIN(min_len, 7);
+      min_len = LIBDEFLATE_MIN(min_len, 7);
     }
   }
   return min_len;
@@ -3352,7 +3346,7 @@ static u32 calculate_min_match_len(const u8 *data,
     return DEFLATE_MIN_MATCH_LEN;
   }
 
-  data_len = MIN(data_len, 4096);
+  data_len = LIBDEFLATE_MIN(data_len, 4096);
   for (index = 0; index < data_len; index++) {
     used[data[index]] = 1;
   }
@@ -3454,7 +3448,7 @@ deflate_compress_fastest(struct libdeflate_compressor *restrict compressor,
   const u8 *in_end = in_next + in_nbytes;
   const u8 *in_cur_base = in_next;
   u32 max_len = DEFLATE_MAX_MATCH_LEN;
-  u32 nice_len = MIN(compressor->nice_match_length, max_len);
+  u32 nice_len = LIBDEFLATE_MIN(compressor->nice_match_length, max_len);
   u32 next_hash = 0;
 
   ht_matchfinder_init(&compressor->p.f.ht_mf);
@@ -3481,7 +3475,7 @@ deflate_compress_fastest(struct libdeflate_compressor *restrict compressor,
           } while (--max_len);
           break;
         }
-        nice_len = MIN(nice_len, max_len);
+        nice_len = LIBDEFLATE_MIN(nice_len, max_len);
       }
       length = ht_matchfinder_longest_match(&compressor->p.f.ht_mf,
                                             &in_cur_base, in_next, max_len,
@@ -3519,7 +3513,7 @@ deflate_compress_greedy(struct libdeflate_compressor *restrict compressor,
   const u8 *in_end = in_next + in_nbytes;
   const u8 *in_cur_base = in_next;
   u32 max_len = DEFLATE_MAX_MATCH_LEN;
-  u32 nice_len = MIN(compressor->nice_match_length, max_len);
+  u32 nice_len = LIBDEFLATE_MIN(compressor->nice_match_length, max_len);
   u32 next_hashes[2] = {0, 0};
 
   hc_matchfinder_init(&compressor->p.g.hc_mf);
@@ -3585,7 +3579,7 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
   const u8 *in_end = in_next + in_nbytes;
   const u8 *in_cur_base = in_next;
   u32 max_len = DEFLATE_MAX_MATCH_LEN;
-  u32 nice_len = MIN(compressor->nice_match_length, max_len);
+  u32 nice_len = LIBDEFLATE_MIN(compressor->nice_match_length, max_len);
   u32 next_hashes[2] = {0, 0};
 
   hc_matchfinder_init(&compressor->p.g.hc_mf);
@@ -3595,7 +3589,8 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
     const u8 *const in_block_begin = in_next;
     const u8 *const in_max_block_end =
         choose_max_block_end(in_next, in_end, SOFT_MAX_BLOCK_LENGTH);
-    const u8 *next_recalc_min_len = in_next + MIN(in_end - in_next, 10000);
+    const u8 *next_recalc_min_len =
+        in_next + LIBDEFLATE_MIN(in_end - in_next, 10000);
     struct deflate_sequence *seq = compressor->p.g.sequences;
     u32 min_len = 0;
 
@@ -3615,8 +3610,8 @@ deflate_compress_lazy_generic(struct libdeflate_compressor *restrict compressor,
       if (in_next >= next_recalc_min_len) {
         min_len = recalculate_min_match_len(&compressor->freqs,
                                             compressor->max_search_depth);
-        next_recalc_min_len +=
-            MIN(in_end - next_recalc_min_len, in_next - in_block_begin);
+        next_recalc_min_len += LIBDEFLATE_MIN(in_end - next_recalc_min_len,
+                                               in_next - in_block_begin);
       }
 
       adjust_max_and_nice_len(&max_len, &nice_len, in_end - in_next);
@@ -6402,7 +6397,7 @@ size_t libdeflate_gzip_compress_bound(size_t in_nbytes) {
   if (unlikely(in_nbytes > SIZE_MAX - GZIP_MIN_OVERHEAD)) {
     return SIZE_MAX;
   }
-  max_blocks = MAX(
+  max_blocks = LIBDEFLATE_MAX(
       (in_nbytes / MIN_BLOCK_LENGTH) + (in_nbytes % MIN_BLOCK_LENGTH != 0), 1);
 
   if (unlikely(max_blocks > (SIZE_MAX - GZIP_MIN_OVERHEAD - in_nbytes) / 5)) {

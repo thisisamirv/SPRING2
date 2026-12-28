@@ -41,8 +41,9 @@ constexpr unsigned kCrcIterations = 200;
 constexpr std::uint32_t kCrcThreadSeedMultiplier = 101;
 constexpr std::size_t kBoundAt65535Input = 65623;
 
-auto make_libdeflate_test_input() -> std::vector<std::uint8_t> {
-  std::vector<std::uint8_t> input(kInputSize);
+auto make_libdeflate_test_input(std::size_t size = kInputSize)
+    -> std::vector<std::uint8_t> {
+  std::vector<std::uint8_t> input(size);
   for (std::size_t i = 0; i < input.size(); ++i) {
     input.at(i) = static_cast<std::uint8_t>(
         ((i * kInputFirstMultiplier) +
@@ -264,6 +265,38 @@ TEST_CASE(
     CHECK(
         output_hash(std::span<const std::uint8_t>(output.data(), gzip_size)) ==
         gzip_hashes.at(static_cast<std::size_t>(level - 1)));
+    libdeflate_free_compressor(compressor);
+  }
+}
+
+TEST_CASE("libdeflate preserves matchfinder output across sliding windows") {
+  constexpr std::size_t kMultiWindowInputSize = 131199;
+  constexpr std::array<int, 2> levels = {1, 6};
+  constexpr std::array<std::uint64_t, 2> raw_hashes = {
+      0x64c7c704f44b3d37ULL,
+      0x3d6acbcfabb63909ULL,
+  };
+  constexpr std::array<std::uint64_t, 2> gzip_hashes = {
+      0xc8cb63d89db35c2aULL,
+      0x7d3f0b3597eb2a5aULL,
+  };
+  const auto input = make_libdeflate_test_input(kMultiWindowInputSize);
+  std::vector<std::uint8_t> output((input.size() * 2) + 1024);
+
+  for (std::size_t i = 0; i < levels.size(); ++i) {
+    auto *compressor = libdeflate_alloc_compressor(levels.at(i));
+    REQUIRE(compressor != nullptr);
+    const std::size_t raw_size = libdeflate_deflate_compress(
+        compressor, input.data(), input.size(), output.data(), output.size());
+    REQUIRE(raw_size > 0);
+    CHECK(output_hash(std::span<const std::uint8_t>(output.data(), raw_size)) ==
+          raw_hashes.at(i));
+
+    const std::size_t gzip_size = libdeflate_gzip_compress(
+        compressor, input.data(), input.size(), output.data(), output.size());
+    REQUIRE(gzip_size > 0);
+    CHECK(output_hash(std::span<const std::uint8_t>(
+              output.data(), gzip_size)) == gzip_hashes.at(i));
     libdeflate_free_compressor(compressor);
   }
 }
