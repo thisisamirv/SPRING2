@@ -68,7 +68,13 @@ constexpr int LIBBSC_CODER_QLFC_STATIC = 1;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <io.h> // IWYU pragma: keep
+#ifdef _MSC_VER
+#include <corecrt_io.h>
+#include <corecrt_share.h>
+#else
+#include <io.h>
+#include <share.h>
+#endif
 #include <sys/stat.h>
 #include <windows.h> // IWYU pragma: keep
 
@@ -88,16 +94,14 @@ namespace {
 
 auto open_binary_input_cloexec(const char *path) -> std::FILE * {
 #ifdef _WIN32
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner): MinGW declares _open in <io.h>.
-  const int descriptor = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT);
-  if (descriptor == -1) {
+  int descriptor = -1;
+  if (_sopen_s(&descriptor, path, _O_RDONLY | _O_BINARY | _O_NOINHERIT,
+               _SH_DENYNO, _S_IREAD) != 0) {
     return nullptr;
   }
-  // FILE is returned for mutable I/O by the caller.
-  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
-  std::FILE *stream = _fdopen(descriptor, "rb");
+  // NOLINTNEXTLINE(misc-include-cleaner): _fdopen is declared by the C runtime.
+  auto *const stream = _fdopen(descriptor, "rb");
   if (stream == nullptr) {
-    // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
     _close(descriptor);
   }
   return stream;
@@ -105,7 +109,7 @@ auto open_binary_input_cloexec(const char *path) -> std::FILE * {
   int descriptor = -1;
   for (;;) {
     // POSIX open is variadic even when no creation mode is needed.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     descriptor = open(path, O_RDONLY | O_CLOEXEC);
     if (descriptor != -1 || errno != EINTR) {
       break;
@@ -114,9 +118,8 @@ auto open_binary_input_cloexec(const char *path) -> std::FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // FILE is returned for mutable I/O by the caller.
-  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): POSIX declares fdopen.
-  std::FILE *stream = ::fdopen(descriptor, "rb");
+  // NOLINTNEXTLINE(misc-include-cleaner): fdopen is declared by the C runtime.
+  auto *const stream = ::fdopen(descriptor, "rb");
   if (stream == nullptr) {
     close(descriptor);
   }
@@ -126,35 +129,27 @@ auto open_binary_input_cloexec(const char *path) -> std::FILE * {
 
 auto open_binary_output_cloexec(const char *path) -> std::FILE * {
 #ifdef _WIN32
-  // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _open in <io.h>.
-  const int descriptor =
-      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
-      _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
-            _S_IREAD | _S_IWRITE);
-  if (descriptor == -1) {
+  int descriptor = -1;
+  if (_sopen_s(&descriptor, path,
+               _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY | _O_NOINHERIT,
+               _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0) {
     return nullptr;
   }
-  // FILE is returned for mutable I/O by the caller.
-  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): MinGW declares _fdopen in <io.h>.
-  std::FILE *stream = _fdopen(descriptor, "wb");
+  // NOLINTNEXTLINE(misc-include-cleaner): _fdopen is declared by the C runtime.
+  auto *const stream = _fdopen(descriptor, "wb");
   if (stream == nullptr) {
-    // NOLINTNEXTLINE(misc-include-cleaner): MinGW declares _close in <io.h>.
     _close(descriptor);
   }
   return stream;
 #else
   // The creation mode is filtered by the process umask.
-  // POSIX <sys/types.h> and <sys/stat.h> directly provide these declarations.
-  // NOLINTNEXTLINE(misc-include-cleaner)
   constexpr mode_t mode =
-      // NOLINTNEXTLINE(misc-include-cleaner)
       S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
-  // NOLINTNEXTLINE(misc-include-cleaner): Flags are declared by POSIX <fcntl.h>.
   constexpr int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
   int descriptor = -1;
   for (;;) {
     // POSIX open requires a variadic argument for the creation mode.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg,misc-include-cleaner)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg)
     descriptor = open(path, flags, mode);
     if (descriptor != -1 || errno != EINTR) {
       break;
@@ -163,9 +158,8 @@ auto open_binary_output_cloexec(const char *path) -> std::FILE * {
   if (descriptor == -1) {
     return nullptr;
   }
-  // FILE is returned for mutable I/O by the caller.
-  // NOLINTNEXTLINE(misc-const-correctness,misc-include-cleaner): POSIX declares fdopen.
-  std::FILE *stream = ::fdopen(descriptor, "wb");
+  // NOLINTNEXTLINE(misc-include-cleaner): fdopen is declared by the C runtime.
+  auto *const stream = ::fdopen(descriptor, "wb");
   if (stream == nullptr) {
     close(descriptor);
   }
@@ -2375,7 +2369,108 @@ auto bsc_lzp_encode_block(const unsigned char *input,
   return result;
 }
 
-// NOLINTNEXTLINE(readability-function-cognitive-complexity) -- retain the optimized legacy decoding path.
+template <typename InputIterator> struct LzpDecodeState {
+  InputIterator input{};
+  InputIterator inputEnd{};
+  OutputCursor output{nullptr};
+  OutputCursor outputStart{nullptr};
+  OutputCursor outputEnd{nullptr};
+  std::span<int> lookup;
+  unsigned int mask = 0;
+  int minLen = 0;
+};
+
+#if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
+    (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
+template <typename InputIterator>
+auto decode_lzp_fast(LzpDecodeState<InputIterator> &state) -> bool {
+  auto &[input, inputEnd, output, outputStart, outputEnd, lookup, mask,
+         minLen] = state;
+  auto prev4 = load_unaligned<unsigned int>(output - 4);
+
+  while (inputEnd - input > 8 && outputEnd - output >= 4) {
+    const auto next4 = load_unaligned<unsigned int>(input);
+    store_unaligned(output, next4);
+    std::uint64_t const next8 =
+        bsc_byteswap_uint64((static_cast<std::uint64_t>(next4) << 32U) | prev4);
+
+    int value = 0;
+    int matchOffset = -1;
+    const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
+    for (unsigned int probe = 0; probe < 4; ++probe) {
+      const auto probeOffset = static_cast<int>(probe);
+      const auto index =
+          static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
+      value = lookup_entry(lookup, index);
+      lookup_entry(lookup, index) =
+          static_cast<int>(output - outputStart + probeOffset);
+      if (static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
+              LIBBSC_LZP_MATCH_FLAG &&
+          value > 0) {
+        matchOffset = probeOffset;
+        break;
+      }
+    }
+    if (matchOffset < 0) {
+      prev4 = next4;
+      input += 4;
+      output += 4;
+      continue;
+    }
+    input += matchOffset + 1;
+    output += matchOffset;
+
+    if (*input != 255) {
+      if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
+                      outputEnd)) {
+        return false;
+      }
+    } else {
+      input++;
+      output++;
+    }
+    prev4 = load_unaligned<unsigned int>(output - 4);
+  }
+  return true;
+}
+#endif
+
+template <typename InputIterator>
+auto decode_lzp_remaining(LzpDecodeState<InputIterator> &state) -> int {
+  auto &[input, inputEnd, output, outputStart, outputEnd, lookup, mask,
+         minLen] = state;
+  unsigned int context = context_before(output);
+
+  while (input < inputEnd) {
+    if (output == outputEnd) {
+      return LIBBSC_DATA_CORRUPT;
+    }
+    unsigned int const index =
+        ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
+    int const value = lookup_entry(lookup, index);
+    lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
+    if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
+      input++;
+      if (input == inputEnd) {
+        return LIBBSC_UNEXPECTED_EOB;
+      }
+      if (*input != 255) {
+        if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
+                        outputEnd)) {
+          return LIBBSC_DATA_CORRUPT;
+        }
+        context = context_before(output);
+      } else {
+        input++;
+        context = (context << 8U) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
+      }
+    } else {
+      context = (context << 8U) | (*output++ = *input++);
+    }
+  }
+  return static_cast<int>(output - outputStart);
+}
+
 auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
                           const unsigned char *inputEndPtr, int hashSize,
                           unsigned char *RESTRICT outputPtr, int outputSize,
@@ -2386,119 +2481,35 @@ auto bsc_lzp_decode_block(const unsigned char *RESTRICT inputPtr,
 
   const std::span<const unsigned char> inputBytes(
       inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
-  auto input = inputBytes.begin();
-  const auto inputEnd = inputBytes.end();
-  auto output = OutputCursor(outputPtr);
-  const auto outputEnd = output + outputSize;
+  const auto output = OutputCursor(outputPtr);
+  const auto lookupSize = size_t{1} << static_cast<unsigned int>(hashSize);
+  const std::unique_ptr<int, decltype(&bsc_free)> lookupStorage(
+      static_cast<int *>(bsc_zero_malloc(lookupSize * sizeof(int))), &bsc_free);
+  if (!lookupStorage) {
+    return LIBBSC_NOT_ENOUGH_MEMORY;
+  }
+  LzpDecodeState state{
+      .input = inputBytes.begin(),
+      .inputEnd = inputBytes.end(),
+      .output = output,
+      .outputStart = output,
+      .outputEnd = output + outputSize,
+      .lookup = std::span<int>(lookupStorage.get(), lookupSize),
+      .mask = (1U << static_cast<unsigned int>(hashSize)) - 1U,
+      .minLen = minLen,
+  };
 
-  if (int *lookupStorage = static_cast<int *>(bsc_zero_malloc(
-          (static_cast<size_t>(1) << static_cast<unsigned int>(hashSize)) *
-          sizeof(int)))) {
-    const std::span<int> lookup(
-        lookupStorage, size_t{1} << static_cast<unsigned int>(hashSize));
-    unsigned int const mask = (1U << static_cast<unsigned int>(hashSize)) - 1U;
-    const auto outputStart = output;
-
-    for (int i = 0; i < 4; ++i) {
-      *output++ = *input++;
-    }
+  for (int i = 0; i < 4; ++i) {
+    *state.output++ = *state.input++;
+  }
 
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
     (defined(LIBBSC_x86_64) || defined(LIBBSC_AArch64))
-    if (hashSize <= 17) {
-      auto prev4 = load_unaligned<unsigned int>(output - 4);
-
-      while (inputEnd - input > 8 && outputEnd - output >= 4) {
-        const auto next4 = load_unaligned<unsigned int>(input);
-        store_unaligned(output, next4);
-        std::uint64_t const next8 = bsc_byteswap_uint64(
-            (static_cast<std::uint64_t>(next4) << 32U) | prev4);
-
-        int value = 0;
-        int matchOffset = -1;
-        const auto mix = (((next8 >> 12U) ^ next8) >> 3U) ^ next8;
-        for (unsigned int probe = 0; probe < 4; ++probe) {
-          const auto probeOffset = static_cast<int>(probe);
-          const auto index =
-              static_cast<unsigned int>((mix >> ((4U - probe) * 8U)) & mask);
-          value = lookup_entry(lookup, index);
-          lookup_entry(lookup, index) =
-              static_cast<int>(output - outputStart + probeOffset);
-          if (static_cast<unsigned char>(next8 >> ((3U - probe) * 8U)) ==
-                  LIBBSC_LZP_MATCH_FLAG &&
-              value > 0) {
-            matchOffset = probeOffset;
-            break;
-          }
-        }
-        if (matchOffset < 0) {
-          prev4 = next4;
-          input += 4;
-          output += 4;
-          continue;
-        }
-        input += matchOffset + 1;
-        output += matchOffset;
-
-        if (*input != 255) {
-          if (!copy_match(input, inputEnd, minLen, outputStart + value, output,
-                          outputEnd)) {
-            bsc_free(lookupStorage);
-            return LIBBSC_DATA_CORRUPT;
-          }
-
-          prev4 = load_unaligned<unsigned int>(output - 4);
-        } else {
-          input++;
-          output++;
-          prev4 = load_unaligned<unsigned int>(output - 4);
-        }
-      }
-    }
-#endif
-
-    {
-      unsigned int context = context_before(output);
-
-      while (input < inputEnd) {
-        if (output == outputEnd) {
-          bsc_free(lookupStorage);
-          return LIBBSC_DATA_CORRUPT;
-        }
-        unsigned int const index =
-            ((context >> 15U) ^ context ^ (context >> 3U)) & mask;
-        int const value = lookup_entry(lookup, index);
-        lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
-        if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
-          input++;
-          if (input == inputEnd) {
-            bsc_free(lookupStorage);
-            return LIBBSC_UNEXPECTED_EOB;
-          }
-          if (*input != 255) {
-            if (!copy_match(input, inputEnd, minLen, outputStart + value,
-                            output, outputEnd)) {
-              bsc_free(lookupStorage);
-              return LIBBSC_DATA_CORRUPT;
-            }
-
-            context = context_before(output);
-          } else {
-            input++;
-            context = (context << 8U) | (*output++ = LIBBSC_LZP_MATCH_FLAG);
-          }
-        } else {
-          context = (context << 8U) | (*output++ = *input++);
-        }
-      }
-    }
-
-    bsc_free(lookupStorage);
-
-    return static_cast<int>(output - outputStart);
+  if (hashSize <= 17 && !decode_lzp_fast(state)) {
+    return LIBBSC_DATA_CORRUPT;
   }
-
-  return LIBBSC_NOT_ENOUGH_MEMORY;
+#endif
+  return decode_lzp_remaining(state);
 }
 
 auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
@@ -2626,9 +2637,6 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
 
 } // namespace
 
-// These functions retain libbsc's C allocator ABI; the non-Windows branches
-// wrap the C allocator directly.
-// NOLINTBEGIN(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 auto bsc_malloc(size_t size) -> void * {
   return spring_memory_budget_malloc(size);
 }
@@ -2642,7 +2650,6 @@ auto bsc_zero_malloc(size_t size) -> void * {
 } // namespace
 
 void bsc_free(void *address) { spring_memory_budget_free(address); }
-// NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 
 namespace {
 
@@ -5076,8 +5083,6 @@ auto static_model() -> const QlfcStatisticalModel1 & {
     }
   };
   static const StaticModel model;
-  // The model has static storage duration.
-  // cppcheck-suppress returnReference
   return model.value;
 }
 
