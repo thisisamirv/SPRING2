@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace {
@@ -104,6 +105,33 @@ TEST_CASE("libsais unsampled inverse round trips focused boundaries") {
   fill_random(random, kRandomSeed);
   CHECK(unsampled_round_trip(random, false));
   CHECK(unsampled_round_trip(random, true));
+}
+
+TEST_CASE("libsais inverse handles histogram threshold and input alignment") {
+  constexpr std::size_t kHistogramThreshold = 1024;
+  constexpr std::size_t kCacheLineSize = 64;
+  for (const std::size_t length : {
+           kHistogramThreshold - 1,
+           kHistogramThreshold,
+           kHistogramThreshold + 1,
+           kHistogramThreshold + kCacheLineSize,
+       }) {
+    std::vector<uint8_t> input(length);
+    fill_random(input, static_cast<uint32_t>(length));
+    std::vector<uint8_t> transformed(length + kCacheLineSize);
+    std::vector<uint8_t> restored(length);
+    std::vector<int32_t> workspace(length + 1);
+    for (std::size_t offset = 0; offset < kCacheLineSize; ++offset) {
+      INFO("length ", length, " offset ", offset);
+      auto *bwt = std::span{transformed}.subspan(offset).data();
+      const auto primary = libsais_bwt(input.data(), bwt, workspace.data(),
+                                       static_cast<int32_t>(length));
+      REQUIRE(primary >= 0);
+      REQUIRE(libsais_unbwt(bwt, restored.data(), workspace.data(),
+                            static_cast<int32_t>(length), primary) == 0);
+      CHECK(restored == input);
+    }
+  }
 }
 
 TEST_CASE("libsais sampled inverse round trips and preserves indices") {

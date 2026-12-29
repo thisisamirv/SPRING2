@@ -847,10 +847,23 @@ void configure_disk_backed_mphf(compression_params &cp,
 
 template <typename StageMembers, typename StageFromDir,
           typename EnsureWorkspace, typename DiskCheck>
-// The reference wrappers have no default constructor and are initialized by
-// the aggregate initializer in encode_short_read_members.
-// NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
 struct short_read_encode_state {
+  short_read_encode_state(
+      compression_params &cp_ref, preprocess_artifact &preprocess_ref,
+      std::unordered_map<std::string, std::string> &archive_members_ref,
+      const compression_io_config &io_config_ref, ProgressBar &progress_ref,
+      compression_storage_plan &storage_plan_ref,
+      const StageMembers &stage_members, const StageFromDir &stage_from_dir,
+      const EnsureWorkspace &ensure_workspace, const DiskCheck &disk_check)
+      : cp(cp_ref), preprocess_output(preprocess_ref),
+        archive_members(archive_members_ref), io_config(io_config_ref),
+        progress(progress_ref), storage_plan(storage_plan_ref),
+        stage_archive_members(stage_members),
+        stage_archive_members_from_dir(stage_from_dir),
+        ensure_disk_workspace(ensure_workspace), check_disk_space(disk_check),
+        reorder_artifact{}, post_encode_side_streams{},
+        reordered_streams_artifact{}, quality_id_artifact_root{} {}
+
   std::reference_wrapper<compression_params> cp;
   std::reference_wrapper<preprocess_artifact> preprocess_output;
   std::reference_wrapper<std::unordered_map<std::string, std::string>>
@@ -1265,31 +1278,18 @@ void encode_short_read_members(
     const DiskCheck &check_disk_space) {
   short_read_encode_state<StageMembers, StageFromDir, EnsureWorkspace,
                           DiskCheck>
-      state{
-          .cp = std::ref(cp),
-          .preprocess_output = std::ref(preprocess_output),
-          .archive_members = std::ref(archive_members),
-          .io_config = std::cref(io_config),
-          .progress = std::ref(progress),
-          .preserve_order = preserve_order,
-          .standard_work_dir = standard_work_dir,
-          .preserve_quality = preserve_quality,
-          .reorder_artifact_dir = reorder_artifact_dir,
-          .preserve_id = preserve_id,
-          .encoder_artifact_dir = encoder_artifact_dir,
-          .storage_plan = std::ref(storage_plan),
-          .side_stream_artifact_dir = side_stream_artifact_dir,
-          .stage_archive_members = stage_archive_members,
-          .stage_archive_members_from_dir = stage_archive_members_from_dir,
-          .grouped_order_output = grouped_order_output,
-          .memory_grouped_order = memory_grouped_order,
-          .ensure_disk_workspace = ensure_disk_workspace,
-          .check_disk_space = check_disk_space,
-          .reorder_artifact = {},
-          .post_encode_side_streams = {},
-          .reordered_streams_artifact = {},
-          .quality_id_artifact_root = {},
-  };
+      state(cp, preprocess_output, archive_members, io_config, progress,
+            storage_plan, stage_archive_members, stage_archive_members_from_dir,
+            ensure_disk_workspace, check_disk_space);
+  state.preserve_order = preserve_order;
+  state.standard_work_dir = standard_work_dir;
+  state.preserve_quality = preserve_quality;
+  state.reorder_artifact_dir = reorder_artifact_dir;
+  state.preserve_id = preserve_id;
+  state.encoder_artifact_dir = encoder_artifact_dir;
+  state.side_stream_artifact_dir = side_stream_artifact_dir;
+  state.grouped_order_output = grouped_order_output;
+  state.memory_grouped_order = memory_grouped_order;
   recheck_short_read_reordering(state);
   prepare_short_read_encode(state);
   run_short_read_reordering(state);

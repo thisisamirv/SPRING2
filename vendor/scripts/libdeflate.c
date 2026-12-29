@@ -4114,7 +4114,7 @@ typedef u32 (*crc32_func_t)(u32 crc, const u8 *data, size_t len);
 /* Keep upstream's fixed-width polynomial algebra, register names, and tuned
  * unrolling together; these constants and parameter roles are codec-specific.
  */
-// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTBEGIN(bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 
 enum {
   CRC32_ARM_HALFWORD_BYTES = 2,
@@ -4250,9 +4250,12 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 2 * CRC32_ARM_WORD_BYTES)));
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 3 * CRC32_ARM_WORD_BYTES)));
       crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 4 * CRC32_ARM_WORD_BYTES)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 40)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 48)));
-      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + 56)));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + (CRC32_ARM_BATCH_BYTES -
+                                                   3 * CRC32_ARM_WORD_BYTES))));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + (CRC32_ARM_BATCH_BYTES -
+                                                   2 * CRC32_ARM_WORD_BYTES))));
+      crc = __crc32d(crc, le64_bswap(*(u64 *)(p + (CRC32_ARM_BATCH_BYTES -
+                                                   CRC32_ARM_WORD_BYTES))));
       p += CRC32_ARM_BATCH_BYTES;
       len -= CRC32_ARM_BATCH_BYTES;
     }
@@ -4298,21 +4301,35 @@ static ATTRIBUTES u32 crc32_arm_crc(u32 crc, const u8 *p, size_t len) {
 #define ATTRIBUTES _target_attribute("+crc,+crypto")
 #endif
 
-static forceinline ATTRIBUTES u64 clmul_u32(u32 a, u32 b) {
-  uint64x2_t res =
-      vreinterpretq_u64_p128(compat_vmull_p64((poly64_t)a, (poly64_t)b));
+struct crc32_multiplier {
+  u32 value;
+};
+
+struct crc32_combine_values {
+  u32 crc0;
+  u32 crc1;
+  u32 crc2;
+  u32 crc3;
+};
+
+static forceinline ATTRIBUTES u64
+clmul_u32(u32 crc, struct crc32_multiplier multiplier) {
+  uint64x2_t res = vreinterpretq_u64_p128(
+      compat_vmull_p64((poly64_t)crc, (poly64_t)multiplier.value));
 
   return vgetq_lane_u64(res, 0);
 }
 
-static forceinline ATTRIBUTES u32 combine_crcs_fast(u32 crc0, u32 crc1,
-                                                    u32 crc2, u32 crc3,
-                                                    size_t i) {
-  u64 res0 = clmul_u32(crc0, crc32_mults_for_chunklen[i][0]);
-  u64 res1 = clmul_u32(crc1, crc32_mults_for_chunklen[i][1]);
-  u64 res2 = clmul_u32(crc2, crc32_mults_for_chunklen[i][2]);
+static forceinline ATTRIBUTES u32
+combine_crcs_fast(struct crc32_combine_values values, size_t i) {
+  u64 res0 = clmul_u32(
+      values.crc0, (struct crc32_multiplier){crc32_mults_for_chunklen[i][0]});
+  u64 res1 = clmul_u32(
+      values.crc1, (struct crc32_multiplier){crc32_mults_for_chunklen[i][1]});
+  u64 res2 = clmul_u32(
+      values.crc2, (struct crc32_multiplier){crc32_mults_for_chunklen[i][2]});
 
-  return __crc32d(0, res0 ^ res1 ^ res2) ^ crc3;
+  return __crc32d(0, res0 ^ res1 ^ res2) ^ values.crc3;
 }
 
 #define crc32_arm_crc_pmullcombine crc32_arm_crc_pmullcombine
@@ -4409,8 +4426,14 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
             le64_bswap(wp0[3 * CRC32_MAX_VARIABLE_CHUNK_LEN / sizeof(u64)]));
         wp0++;
       } while (wp0 != wp0_end);
-      crc = combine_crcs_fast(crc, crc1, crc2, crc3,
-                              ARRAY_LEN(crc32_mults_for_chunklen) - 1);
+      crc = combine_crcs_fast(
+          (struct crc32_combine_values){
+              .crc0 = crc,
+              .crc1 = crc1,
+              .crc2 = crc2,
+              .crc3 = crc3,
+          },
+          ARRAY_LEN(crc32_mults_for_chunklen) - 1);
       p += CRC32_NUM_CHUNKS * CRC32_MAX_VARIABLE_CHUNK_LEN;
       len -= CRC32_NUM_CHUNKS * CRC32_MAX_VARIABLE_CHUNK_LEN;
     }
@@ -4451,7 +4474,14 @@ static ATTRIBUTES u32 crc32_arm_crc_pmullcombine(u32 crc, const u8 *p,
         crc2 = __crc32d(crc2, le64_bswap(*wp2++));
         crc3 = __crc32d(crc3, le64_bswap(*wp3++));
       } while (wp0 != wp0_end);
-      crc = combine_crcs_fast(crc, crc1, crc2, crc3, i);
+      crc = combine_crcs_fast(
+          (struct crc32_combine_values){
+              .crc0 = crc,
+              .crc1 = crc1,
+              .crc2 = crc2,
+              .crc3 = crc3,
+          },
+          i);
       p += CRC32_NUM_CHUNKS * chunk_len;
       len -= CRC32_NUM_CHUNKS * chunk_len;
     }
@@ -4551,7 +4581,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
 
 #undef fold_vec
 static forceinline ATTRIBUTES uint8x16_t
-ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
+ADD_SUFFIX(fold_vec)(uint8x16_t src, poly64x2_t multipliers, uint8x16_t dst) {
   uint8x16_t a = clmul_low(src, multipliers);
   uint8x16_t b = clmul_high(src, multipliers);
 
@@ -4583,7 +4613,7 @@ ADD_SUFFIX(fold_partial_vec)(uint8x16_t v, const u8 *p, size_t len,
   x1 = vbslq_u8(bsl_mask, vld1q_u8(p + len - CRC32_ARM_VECTOR_BYTES),
                 vqtbl1q_u8(v, rshift));
 
-  return fold_vec(x0, x1, multipliers_1);
+  return fold_vec(x0, multipliers_1, x1);
 }
 #define fold_partial_vec ADD_SUFFIX(fold_partial_vec)
 #endif
@@ -4625,7 +4655,7 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
     p += 2 * CRC32_ARM_WORD_BYTES;
     len -= CRC32_ARM_VECTOR_BYTES;
     while (len >= CRC32_ARM_VECTOR_BYTES) {
-      v0 = fold_vec(v0, vld1q_u8(p), multipliers_1);
+      v0 = fold_vec(v0, multipliers_1, vld1q_u8(p));
       p += 2 * CRC32_ARM_WORD_BYTES;
       len -= CRC32_ARM_VECTOR_BYTES;
     }
@@ -4648,21 +4678,21 @@ static ATTRIBUTES u32 crc32_arm_pmullx4(u32 crc, const u8 *p, size_t len) {
     v2 = *vp++;
     v3 = *vp++;
     while (len >= CRC32_ARM_BATCH_BYTES + CRC32_ARM_FOLD_4_BYTES) {
-      v0 = fold_vec(v0, *vp++, multipliers_4);
-      v1 = fold_vec(v1, *vp++, multipliers_4);
-      v2 = fold_vec(v2, *vp++, multipliers_4);
-      v3 = fold_vec(v3, *vp++, multipliers_4);
+      v0 = fold_vec(v0, multipliers_4, *vp++);
+      v1 = fold_vec(v1, multipliers_4, *vp++);
+      v2 = fold_vec(v2, multipliers_4, *vp++);
+      v3 = fold_vec(v3, multipliers_4, *vp++);
       len -= CRC32_ARM_BATCH_BYTES;
     }
-    v0 = fold_vec(v0, v2, multipliers_2);
-    v1 = fold_vec(v1, v3, multipliers_2);
+    v0 = fold_vec(v0, multipliers_2, v2);
+    v1 = fold_vec(v1, multipliers_2, v3);
     if (len & (size_t)(4 * CRC32_ARM_WORD_BYTES)) {
-      v0 = fold_vec(v0, *vp++, multipliers_2);
-      v1 = fold_vec(v1, *vp++, multipliers_2);
+      v0 = fold_vec(v0, multipliers_2, *vp++);
+      v1 = fold_vec(v1, multipliers_2, *vp++);
     }
-    v0 = fold_vec(v0, v1, multipliers_1);
+    v0 = fold_vec(v0, multipliers_1, v1);
     if (len & (size_t)(2 * CRC32_ARM_WORD_BYTES)) {
-      v0 = fold_vec(v0, *vp++, multipliers_1);
+      v0 = fold_vec(v0, multipliers_1, *vp++);
     }
     p = (const u8 *)vp;
     len &= (size_t)CRC32_ARM_VECTOR_MASK;
@@ -4736,7 +4766,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
 
 #undef fold_vec
 static forceinline ATTRIBUTES uint8x16_t
-ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
+ADD_SUFFIX(fold_vec)(uint8x16_t src, poly64x2_t multipliers, uint8x16_t dst) {
   uint8x16_t a = clmul_low(src, multipliers);
   uint8x16_t b = clmul_high(src, multipliers);
 
@@ -4784,22 +4814,22 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     p += CRC32_ARM_FOLD_4_BYTES;
     len -= CRC32_ARM_FOLD_4_BYTES;
     while (len >= CRC32_ARM_FOLD_4_BYTES) {
-      v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_4);
-      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_4);
-      v2 = fold_vec(v2, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES), multipliers_4);
-      v3 = fold_vec(v3, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES), multipliers_4);
+      v0 = fold_vec(v0, multipliers_4, vld1q_u8(p + 0));
+      v1 = fold_vec(v1, multipliers_4, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES));
+      v2 = fold_vec(v2, multipliers_4, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES));
+      v3 = fold_vec(v3, multipliers_4, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES));
       p += CRC32_ARM_FOLD_4_BYTES;
       len -= CRC32_ARM_FOLD_4_BYTES;
     }
-    v0 = fold_vec(v0, v2, multipliers_2);
-    v1 = fold_vec(v1, v3, multipliers_2);
+    v0 = fold_vec(v0, multipliers_2, v2);
+    v1 = fold_vec(v1, multipliers_2, v3);
     if (len >= CRC32_ARM_FOLD_2_BYTES) {
-      v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_2);
-      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_2);
+      v0 = fold_vec(v0, multipliers_2, vld1q_u8(p + 0));
+      v1 = fold_vec(v1, multipliers_2, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES));
       p += CRC32_ARM_FOLD_2_BYTES;
       len -= CRC32_ARM_FOLD_2_BYTES;
     }
-    v0 = fold_vec(v0, v1, multipliers_1);
+    v0 = fold_vec(v0, multipliers_1, v1);
   } else {
     static const u64 _aligned_attribute(16) mults[4][2] = {
         {CRC32_X1567_MODG, CRC32_X1503_MODG},
@@ -4848,47 +4878,47 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     len -= CRC32_ARM_FOLD_12_BYTES;
 
     do {
-      v0 = fold_vec(v0, *vp++, multipliers_12);
-      v1 = fold_vec(v1, *vp++, multipliers_12);
-      v2 = fold_vec(v2, *vp++, multipliers_12);
-      v3 = fold_vec(v3, *vp++, multipliers_12);
-      v4 = fold_vec(v4, *vp++, multipliers_12);
-      v5 = fold_vec(v5, *vp++, multipliers_12);
-      v6 = fold_vec(v6, *vp++, multipliers_12);
-      v7 = fold_vec(v7, *vp++, multipliers_12);
-      v8 = fold_vec(v8, *vp++, multipliers_12);
-      v9 = fold_vec(v9, *vp++, multipliers_12);
-      v10 = fold_vec(v10, *vp++, multipliers_12);
-      v11 = fold_vec(v11, *vp++, multipliers_12);
+      v0 = fold_vec(v0, multipliers_12, *vp++);
+      v1 = fold_vec(v1, multipliers_12, *vp++);
+      v2 = fold_vec(v2, multipliers_12, *vp++);
+      v3 = fold_vec(v3, multipliers_12, *vp++);
+      v4 = fold_vec(v4, multipliers_12, *vp++);
+      v5 = fold_vec(v5, multipliers_12, *vp++);
+      v6 = fold_vec(v6, multipliers_12, *vp++);
+      v7 = fold_vec(v7, multipliers_12, *vp++);
+      v8 = fold_vec(v8, multipliers_12, *vp++);
+      v9 = fold_vec(v9, multipliers_12, *vp++);
+      v10 = fold_vec(v10, multipliers_12, *vp++);
+      v11 = fold_vec(v11, multipliers_12, *vp++);
       len -= CRC32_ARM_FOLD_12_BYTES;
     } while (len >= CRC32_ARM_FOLD_12_BYTES);
 
-    v0 = fold_vec(v0, v6, multipliers_6);
-    v1 = fold_vec(v1, v7, multipliers_6);
-    v2 = fold_vec(v2, v8, multipliers_6);
-    v3 = fold_vec(v3, v9, multipliers_6);
-    v4 = fold_vec(v4, v10, multipliers_6);
-    v5 = fold_vec(v5, v11, multipliers_6);
+    v0 = fold_vec(v0, multipliers_6, v6);
+    v1 = fold_vec(v1, multipliers_6, v7);
+    v2 = fold_vec(v2, multipliers_6, v8);
+    v3 = fold_vec(v3, multipliers_6, v9);
+    v4 = fold_vec(v4, multipliers_6, v10);
+    v5 = fold_vec(v5, multipliers_6, v11);
     if (len >= CRC32_ARM_FOLD_6_BYTES) {
-      v0 = fold_vec(v0, *vp++, multipliers_6);
-      v1 = fold_vec(v1, *vp++, multipliers_6);
-      v2 = fold_vec(v2, *vp++, multipliers_6);
-      v3 = fold_vec(v3, *vp++, multipliers_6);
-      v4 = fold_vec(v4, *vp++, multipliers_6);
-      v5 = fold_vec(v5, *vp++, multipliers_6);
+      v0 = fold_vec(v0, multipliers_6, *vp++);
+      v1 = fold_vec(v1, multipliers_6, *vp++);
+      v2 = fold_vec(v2, multipliers_6, *vp++);
+      v3 = fold_vec(v3, multipliers_6, *vp++);
+      v4 = fold_vec(v4, multipliers_6, *vp++);
+      v5 = fold_vec(v5, multipliers_6, *vp++);
       len -= CRC32_ARM_FOLD_6_BYTES;
     }
-    v0 = fold_vec(v0, v3, multipliers_3);
-    v1 = fold_vec(v1, v4, multipliers_3);
-    v2 = fold_vec(v2, v5, multipliers_3);
+    v0 = fold_vec(v0, multipliers_3, v3);
+    v1 = fold_vec(v1, multipliers_3, v4);
+    v2 = fold_vec(v2, multipliers_3, v5);
     if (len >= CRC32_ARM_FOLD_3_BYTES) {
-      v0 = fold_vec(v0, *vp++, multipliers_3);
-      v1 = fold_vec(v1, *vp++, multipliers_3);
-      v2 = fold_vec(v2, *vp++, multipliers_3);
+      v0 = fold_vec(v0, multipliers_3, *vp++);
+      v1 = fold_vec(v1, multipliers_3, *vp++);
+      v2 = fold_vec(v2, multipliers_3, *vp++);
       len -= CRC32_ARM_FOLD_3_BYTES;
     }
-    v0 = fold_vec(v0, v1, multipliers_1);
-    v0 = fold_vec(v0, v2, multipliers_1);
+    v0 = fold_vec(v0, multipliers_1, v1);
+    v0 = fold_vec(v0, multipliers_1, v2);
     p = (const u8 *)vp;
   }
 
@@ -4992,7 +5022,7 @@ static forceinline ATTRIBUTES uint8x16_t ADD_SUFFIX(eor3)(uint8x16_t a,
 
 #undef fold_vec
 static forceinline ATTRIBUTES uint8x16_t
-ADD_SUFFIX(fold_vec)(uint8x16_t src, uint8x16_t dst, poly64x2_t multipliers) {
+ADD_SUFFIX(fold_vec)(uint8x16_t src, poly64x2_t multipliers, uint8x16_t dst) {
   uint8x16_t a = clmul_low(src, multipliers);
   uint8x16_t b = clmul_high(src, multipliers);
 
@@ -5040,22 +5070,22 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     p += CRC32_ARM_FOLD_4_BYTES;
     len -= CRC32_ARM_FOLD_4_BYTES;
     while (len >= CRC32_ARM_FOLD_4_BYTES) {
-      v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_4);
-      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_4);
-      v2 = fold_vec(v2, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES), multipliers_4);
-      v3 = fold_vec(v3, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES), multipliers_4);
+      v0 = fold_vec(v0, multipliers_4, vld1q_u8(p + 0));
+      v1 = fold_vec(v1, multipliers_4, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES));
+      v2 = fold_vec(v2, multipliers_4, vld1q_u8(p + CRC32_ARM_FOLD_2_BYTES));
+      v3 = fold_vec(v3, multipliers_4, vld1q_u8(p + CRC32_ARM_FOLD_3_BYTES));
       p += CRC32_ARM_FOLD_4_BYTES;
       len -= CRC32_ARM_FOLD_4_BYTES;
     }
-    v0 = fold_vec(v0, v2, multipliers_2);
-    v1 = fold_vec(v1, v3, multipliers_2);
+    v0 = fold_vec(v0, multipliers_2, v2);
+    v1 = fold_vec(v1, multipliers_2, v3);
     if (len >= CRC32_ARM_FOLD_2_BYTES) {
-      v0 = fold_vec(v0, vld1q_u8(p + 0), multipliers_2);
-      v1 = fold_vec(v1, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES), multipliers_2);
+      v0 = fold_vec(v0, multipliers_2, vld1q_u8(p + 0));
+      v1 = fold_vec(v1, multipliers_2, vld1q_u8(p + CRC32_ARM_VECTOR_BYTES));
       p += CRC32_ARM_FOLD_2_BYTES;
       len -= CRC32_ARM_FOLD_2_BYTES;
     }
-    v0 = fold_vec(v0, v1, multipliers_1);
+    v0 = fold_vec(v0, multipliers_1, v1);
   } else {
     static const u64 _aligned_attribute(16) mults[4][2] = {
         {CRC32_X1567_MODG, CRC32_X1503_MODG},
@@ -5104,47 +5134,47 @@ static ATTRIBUTES u32 ADD_SUFFIX(crc32_arm)(u32 crc, const u8 *p, size_t len) {
     len -= CRC32_ARM_FOLD_12_BYTES;
 
     do {
-      v0 = fold_vec(v0, *vp++, multipliers_12);
-      v1 = fold_vec(v1, *vp++, multipliers_12);
-      v2 = fold_vec(v2, *vp++, multipliers_12);
-      v3 = fold_vec(v3, *vp++, multipliers_12);
-      v4 = fold_vec(v4, *vp++, multipliers_12);
-      v5 = fold_vec(v5, *vp++, multipliers_12);
-      v6 = fold_vec(v6, *vp++, multipliers_12);
-      v7 = fold_vec(v7, *vp++, multipliers_12);
-      v8 = fold_vec(v8, *vp++, multipliers_12);
-      v9 = fold_vec(v9, *vp++, multipliers_12);
-      v10 = fold_vec(v10, *vp++, multipliers_12);
-      v11 = fold_vec(v11, *vp++, multipliers_12);
+      v0 = fold_vec(v0, multipliers_12, *vp++);
+      v1 = fold_vec(v1, multipliers_12, *vp++);
+      v2 = fold_vec(v2, multipliers_12, *vp++);
+      v3 = fold_vec(v3, multipliers_12, *vp++);
+      v4 = fold_vec(v4, multipliers_12, *vp++);
+      v5 = fold_vec(v5, multipliers_12, *vp++);
+      v6 = fold_vec(v6, multipliers_12, *vp++);
+      v7 = fold_vec(v7, multipliers_12, *vp++);
+      v8 = fold_vec(v8, multipliers_12, *vp++);
+      v9 = fold_vec(v9, multipliers_12, *vp++);
+      v10 = fold_vec(v10, multipliers_12, *vp++);
+      v11 = fold_vec(v11, multipliers_12, *vp++);
       len -= CRC32_ARM_FOLD_12_BYTES;
     } while (len >= CRC32_ARM_FOLD_12_BYTES);
 
-    v0 = fold_vec(v0, v6, multipliers_6);
-    v1 = fold_vec(v1, v7, multipliers_6);
-    v2 = fold_vec(v2, v8, multipliers_6);
-    v3 = fold_vec(v3, v9, multipliers_6);
-    v4 = fold_vec(v4, v10, multipliers_6);
-    v5 = fold_vec(v5, v11, multipliers_6);
+    v0 = fold_vec(v0, multipliers_6, v6);
+    v1 = fold_vec(v1, multipliers_6, v7);
+    v2 = fold_vec(v2, multipliers_6, v8);
+    v3 = fold_vec(v3, multipliers_6, v9);
+    v4 = fold_vec(v4, multipliers_6, v10);
+    v5 = fold_vec(v5, multipliers_6, v11);
     if (len >= CRC32_ARM_FOLD_6_BYTES) {
-      v0 = fold_vec(v0, *vp++, multipliers_6);
-      v1 = fold_vec(v1, *vp++, multipliers_6);
-      v2 = fold_vec(v2, *vp++, multipliers_6);
-      v3 = fold_vec(v3, *vp++, multipliers_6);
-      v4 = fold_vec(v4, *vp++, multipliers_6);
-      v5 = fold_vec(v5, *vp++, multipliers_6);
+      v0 = fold_vec(v0, multipliers_6, *vp++);
+      v1 = fold_vec(v1, multipliers_6, *vp++);
+      v2 = fold_vec(v2, multipliers_6, *vp++);
+      v3 = fold_vec(v3, multipliers_6, *vp++);
+      v4 = fold_vec(v4, multipliers_6, *vp++);
+      v5 = fold_vec(v5, multipliers_6, *vp++);
       len -= CRC32_ARM_FOLD_6_BYTES;
     }
-    v0 = fold_vec(v0, v3, multipliers_3);
-    v1 = fold_vec(v1, v4, multipliers_3);
-    v2 = fold_vec(v2, v5, multipliers_3);
+    v0 = fold_vec(v0, multipliers_3, v3);
+    v1 = fold_vec(v1, multipliers_3, v4);
+    v2 = fold_vec(v2, multipliers_3, v5);
     if (len >= CRC32_ARM_FOLD_3_BYTES) {
-      v0 = fold_vec(v0, *vp++, multipliers_3);
-      v1 = fold_vec(v1, *vp++, multipliers_3);
-      v2 = fold_vec(v2, *vp++, multipliers_3);
+      v0 = fold_vec(v0, multipliers_3, *vp++);
+      v1 = fold_vec(v1, multipliers_3, *vp++);
+      v2 = fold_vec(v2, multipliers_3, *vp++);
       len -= CRC32_ARM_FOLD_3_BYTES;
     }
-    v0 = fold_vec(v0, v1, multipliers_1);
-    v0 = fold_vec(v0, v2, multipliers_1);
+    v0 = fold_vec(v0, multipliers_1, v1);
+    v0 = fold_vec(v0, multipliers_1, v2);
     p = (const u8 *)vp;
   }
 
@@ -5228,7 +5258,7 @@ static inline crc32_func_t arch_select_crc32_func(void) {
 
 #endif
 
-// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
+// NOLINTEND(bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor)
 #elif defined(ARCH_X86_32) || defined(ARCH_X86_64)
 
 /*

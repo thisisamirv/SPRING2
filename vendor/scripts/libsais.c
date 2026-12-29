@@ -1035,16 +1035,9 @@ static void libsais_count_suffixes_32s(const sa_sint_t *RESTRICT text,
        index < other_index; index += LIBSAIS_UNROLLED_ITEMS) {
     libsais_prefetchr(&text[index + prefetch_distance]);
 
-    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-    buckets[text[index + 0]]++;
-    buckets[text[index + 1]]++;
-    buckets[text[index + 2]]++;
-    buckets[text[index + 3]]++;
-    buckets[text[index + 4]]++;
-    buckets[text[index + 5]]++;
-    buckets[text[index + 6]]++;
-    buckets[text[index + 7]]++;
-    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+    for (fast_sint_t offset = 0; offset < LIBSAIS_UNROLLED_ITEMS; ++offset) {
+      buckets[text[index + offset]]++;
+    }
   }
 
   for (other_index += LIBSAIS_UNROLLED_ITEMS - 1; index < other_index;
@@ -5620,16 +5613,9 @@ static void libsais_bwt_copy_8u(uint8_t *RESTRICT output,
        index < other_index; index += LIBSAIS_UNROLLED_ITEMS) {
     libsais_prefetchr(&workspace[index + prefetch_distance]);
 
-    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-    output[index + 0] = (uint8_t)workspace[index + 0];
-    output[index + 1] = (uint8_t)workspace[index + 1];
-    output[index + 2] = (uint8_t)workspace[index + 2];
-    output[index + 3] = (uint8_t)workspace[index + 3];
-    output[index + 4] = (uint8_t)workspace[index + 4];
-    output[index + 5] = (uint8_t)workspace[index + 5];
-    output[index + 6] = (uint8_t)workspace[index + 6];
-    output[index + 7] = (uint8_t)workspace[index + 7];
-    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+    for (fast_sint_t offset = 0; offset < LIBSAIS_UNROLLED_ITEMS; ++offset) {
+      output[index + offset] = (uint8_t)workspace[index + offset];
+    }
   }
 
   for (other_index += LIBSAIS_UNROLLED_ITEMS - 1; index < other_index;
@@ -5749,9 +5735,10 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word1 >>= CHAR_BIT;
       copy3[word1]++;
 
-      // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-      word0 = ((const uint32_t *)(const void *)T_p)[4];
-      word1 = ((const uint32_t *)(const void *)T_p)[5];
+      const uint32_t *words =
+          (const uint32_t *)(const void *)T_p + LIBSAIS_UNROLLED_QUAD_ITEMS;
+      word0 = *words++;
+      word1 = *words++;
       copy0[(uint8_t)word2]++;
       word2 >>= CHAR_BIT;
       copy1[(uint8_t)word2]++;
@@ -5767,8 +5754,8 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word3 >>= CHAR_BIT;
       copy3[word3]++;
 
-      word2 = ((const uint32_t *)(const void *)T_p)[6];
-      word3 = ((const uint32_t *)(const void *)T_p)[7];
+      word2 = *words++;
+      word3 = *words++;
       copy0[(uint8_t)word0]++;
       word0 >>= CHAR_BIT;
       copy1[(uint8_t)word0]++;
@@ -5784,8 +5771,8 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word1 >>= CHAR_BIT;
       copy3[word1]++;
 
-      word0 = ((const uint32_t *)(const void *)T_p)[8];
-      word1 = ((const uint32_t *)(const void *)T_p)[9];
+      word0 = *words++;
+      word1 = *words++;
       copy0[(uint8_t)word2]++;
       word2 >>= CHAR_BIT;
       copy1[(uint8_t)word2]++;
@@ -5801,8 +5788,8 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word3 >>= CHAR_BIT;
       copy3[word3]++;
 
-      word2 = ((const uint32_t *)(const void *)T_p)[10];
-      word3 = ((const uint32_t *)(const void *)T_p)[11];
+      word2 = *words++;
+      word3 = *words++;
       copy0[(uint8_t)word0]++;
       word0 >>= CHAR_BIT;
       copy1[(uint8_t)word0]++;
@@ -5818,8 +5805,8 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word1 >>= CHAR_BIT;
       copy3[word1]++;
 
-      word0 = ((const uint32_t *)(const void *)T_p)[12];
-      word1 = ((const uint32_t *)(const void *)T_p)[13];
+      word0 = *words++;
+      word1 = *words++;
       copy0[(uint8_t)word2]++;
       word2 >>= CHAR_BIT;
       copy1[(uint8_t)word2]++;
@@ -5835,8 +5822,8 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word3 >>= CHAR_BIT;
       copy3[word3]++;
 
-      word2 = ((const uint32_t *)(const void *)T_p)[14];
-      word3 = ((const uint32_t *)(const void *)T_p)[15];
+      word2 = *words++;
+      word3 = *words++;
       copy0[(uint8_t)word0]++;
       word0 >>= CHAR_BIT;
       copy1[(uint8_t)word0]++;
@@ -5852,9 +5839,9 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word1 >>= CHAR_BIT;
       copy3[word1]++;
 
-      word0 = ((const uint32_t *)(const void *)T_p)[16];
-      word1 = ((const uint32_t *)(const void *)T_p)[17];
-      // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+      word0 = *words++;
+      word1 = *words++;
+
       copy0[(uint8_t)word2]++;
       word2 >>= CHAR_BIT;
       copy1[(uint8_t)word2]++;
@@ -5929,56 +5916,12 @@ static void libsais_unbwt_transpose_bucket2(sa_uint_t *RESTRICT bucket2) {
         sa_uint_t *bucket2_cy =
             &bucket2[(symbol * ALPHABET_SIZE) + second_word];
 
-        // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-        sa_uint_t tmp00 = bucket2_yc[(size_t)0 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)0 * ALPHABET_SIZE] = bucket2_cy[0];
-        bucket2_cy[0] = tmp00;
-        sa_uint_t tmp01 = bucket2_yc[(size_t)1 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)1 * ALPHABET_SIZE] = bucket2_cy[1];
-        bucket2_cy[1] = tmp01;
-        sa_uint_t tmp02 = bucket2_yc[(size_t)2 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)2 * ALPHABET_SIZE] = bucket2_cy[2];
-        bucket2_cy[2] = tmp02;
-        sa_uint_t tmp03 = bucket2_yc[(size_t)3 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)3 * ALPHABET_SIZE] = bucket2_cy[3];
-        bucket2_cy[3] = tmp03;
-        sa_uint_t tmp04 = bucket2_yc[(size_t)4 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)4 * ALPHABET_SIZE] = bucket2_cy[4];
-        bucket2_cy[4] = tmp04;
-        sa_uint_t tmp05 = bucket2_yc[(size_t)5 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)5 * ALPHABET_SIZE] = bucket2_cy[5];
-        bucket2_cy[5] = tmp05;
-        sa_uint_t tmp06 = bucket2_yc[(size_t)6 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)6 * ALPHABET_SIZE] = bucket2_cy[6];
-        bucket2_cy[6] = tmp06;
-        sa_uint_t tmp07 = bucket2_yc[(size_t)7 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)7 * ALPHABET_SIZE] = bucket2_cy[7];
-        bucket2_cy[7] = tmp07;
-        sa_uint_t tmp08 = bucket2_yc[(size_t)8 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)8 * ALPHABET_SIZE] = bucket2_cy[8];
-        bucket2_cy[8] = tmp08;
-        sa_uint_t tmp09 = bucket2_yc[(size_t)9 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)9 * ALPHABET_SIZE] = bucket2_cy[9];
-        bucket2_cy[9] = tmp09;
-        sa_uint_t tmp10 = bucket2_yc[(size_t)10 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)10 * ALPHABET_SIZE] = bucket2_cy[10];
-        bucket2_cy[10] = tmp10;
-        sa_uint_t tmp11 = bucket2_yc[(size_t)11 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)11 * ALPHABET_SIZE] = bucket2_cy[11];
-        bucket2_cy[11] = tmp11;
-        sa_uint_t tmp12 = bucket2_yc[(size_t)12 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)12 * ALPHABET_SIZE] = bucket2_cy[12];
-        bucket2_cy[12] = tmp12;
-        sa_uint_t tmp13 = bucket2_yc[(size_t)13 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)13 * ALPHABET_SIZE] = bucket2_cy[13];
-        bucket2_cy[13] = tmp13;
-        sa_uint_t tmp14 = bucket2_yc[(size_t)14 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)14 * ALPHABET_SIZE] = bucket2_cy[14];
-        bucket2_cy[14] = tmp14;
-        sa_uint_t tmp15 = bucket2_yc[(size_t)15 * ALPHABET_SIZE];
-        bucket2_yc[(size_t)15 * ALPHABET_SIZE] = bucket2_cy[15];
-        bucket2_cy[15] = tmp15;
-        // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+        for (fast_uint_t row = 0; row < LIBSAIS_TRANSPOSE_TILE_SYMBOLS;
+             ++row) {
+          sa_uint_t tmp = bucket2_yc[row * ALPHABET_SIZE];
+          bucket2_yc[row * ALPHABET_SIZE] = bucket2_cy[row];
+          bucket2_cy[row] = tmp;
+        }
       }
     }
   }
@@ -6716,7 +6659,13 @@ typedef struct {
   fast_uint_t remainder;
 } LIBSAIS_UNBWT_DECODE_RANGE;
 
-enum { UNBWT_SPECIALIZED_MAX_CHAINS = 8, UNBWT_MAX_CHAINS = 16 };
+enum {
+  UNBWT_FIVE_CHAINS = 5,
+  UNBWT_SIX_CHAINS = 6,
+  UNBWT_SEVEN_CHAINS = 7,
+  UNBWT_SPECIALIZED_MAX_CHAINS = 8,
+  UNBWT_MAX_CHAINS = 16,
+};
 
 #if defined(__GNUC__) || defined(__clang__)
 #define LIBSAIS_FORCE_INLINE static inline __attribute__((always_inline))
@@ -6886,8 +6835,7 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
     libsais_unbwt_decode_3(
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2,
         ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
-    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-  } else if (blocks == 5) {
+  } else if (blocks == UNBWT_FIVE_CHAINS) {
     fast_uint_t i0 = samples[0];
     fast_uint_t i1 = samples[1];
     fast_uint_t i2 = samples[2];
@@ -6898,26 +6846,26 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
     libsais_unbwt_decode_4(
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2, &i3,
         ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
-  } else if (blocks == 6) {
+  } else if (blocks == UNBWT_SIX_CHAINS) {
     fast_uint_t i0 = samples[0];
     fast_uint_t i1 = samples[1];
     fast_uint_t i2 = samples[2];
     fast_uint_t i3 = samples[3];
     fast_uint_t i4 = samples[4];
-    fast_uint_t i5 = samples[5];
+    fast_uint_t i5 = samples[UNBWT_SIX_CHAINS - 1];
     libsais_unbwt_decode_6(output + offset, &params, &i0, &i1, &i2, &i3, &i4,
                            &i5, remainder >> 1U);
     libsais_unbwt_decode_5(
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2, &i3,
         &i4, ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
-  } else if (blocks == 7) {
+  } else if (blocks == UNBWT_SEVEN_CHAINS) {
     fast_uint_t i0 = samples[0];
     fast_uint_t i1 = samples[1];
     fast_uint_t i2 = samples[2];
     fast_uint_t i3 = samples[3];
     fast_uint_t i4 = samples[4];
-    fast_uint_t i5 = samples[5];
-    fast_uint_t i6 = samples[6];
+    fast_uint_t i5 = samples[UNBWT_SIX_CHAINS - 1];
+    fast_uint_t i6 = samples[UNBWT_SEVEN_CHAINS - 1];
     libsais_unbwt_decode_7(output + offset, &params, &i0, &i1, &i2, &i3, &i4,
                            &i5, &i6, remainder >> 1U);
     libsais_unbwt_decode_6(
@@ -6929,16 +6877,15 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
     fast_uint_t i2 = samples[2];
     fast_uint_t i3 = samples[3];
     fast_uint_t i4 = samples[4];
-    fast_uint_t i5 = samples[5];
-    fast_uint_t i6 = samples[6];
-    fast_uint_t i7 = samples[7];
+    fast_uint_t i5 = samples[UNBWT_SIX_CHAINS - 1];
+    fast_uint_t i6 = samples[UNBWT_SEVEN_CHAINS - 1];
+    fast_uint_t i7 = samples[UNBWT_SPECIALIZED_MAX_CHAINS - 1];
     libsais_unbwt_decode_8(output + offset, &params, &i0, &i1, &i2, &i3, &i4,
                            &i5, &i6, &i7, remainder >> 1U);
     libsais_unbwt_decode_7(
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2, &i3,
         &i4, &i5, &i6, ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
   }
-  // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 }
 
 static void libsais_unbwt_decode_serial(const uint8_t *RESTRICT text,
