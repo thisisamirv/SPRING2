@@ -103,7 +103,6 @@ option(
     ON
 )
 
-set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 set(spring_libs
     spring_memory_budget
     libdeflate::libdeflate_static
@@ -151,7 +150,6 @@ function(spring_link_project_libraries target_name link_scope)
 endfunction()
 
 add_library(spring_platform STATIC ${source_dir}/common/platform.cpp)
-set_target_properties(spring_platform PROPERTIES POSITION_INDEPENDENT_CODE ON)
 spring_apply_common_target_settings(spring_platform)
 
 function(spring_add_core_object_library target_name)

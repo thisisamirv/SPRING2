@@ -22,26 +22,6 @@ if(DEFINED SPRING_INSTALL_RPATH)
     endforeach()
 endif()
 
-function(resolve_unix_runtime_library out_path)
-    foreach(_candidate IN LISTS ARGN)
-        execute_process(
-            COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=${_candidate}
-            OUTPUT_VARIABLE _resolved
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-        if(
-            _resolved
-            AND NOT _resolved STREQUAL _candidate
-            AND EXISTS "${_resolved}"
-        )
-            set(${out_path} "${_resolved}" PARENT_SCOPE)
-            return()
-        endif()
-    endforeach()
-    set(${out_path} "" PARENT_SCOPE)
-endfunction()
-
 # Standalone tarball/AppImage installs may ship compiler GCC DLLs next to
 # spring2. Conda/package managers that already depend on those runtimes
 # (run_exports) must disable this to avoid clobbering host libs in the prefix.

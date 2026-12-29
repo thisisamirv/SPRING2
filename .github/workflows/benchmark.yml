@@ -29,8 +29,7 @@ jobs:
       - name: Ensure vendored tools are executable
         shell: bash
         run: |
-          chmod +x tools/host/ninja/linux/ninja tools/host/ninja/linux-aarch64/ninja
-          chmod +x tools/host/nasm/linux/nasm
+          chmod +x tools/ninja/linux/ninja tools/ninja/linux-aarch64/ninja
 
       - name: Install Linux dependencies
         run: |
@@ -62,7 +61,7 @@ jobs:
           CXX: g++
         run: |
           cmake -S . -B out/build -G Ninja \
-              -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja"
+              -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja"
 
       - name: Build and install
         run: |

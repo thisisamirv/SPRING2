@@ -62,8 +62,7 @@ jobs:
         if: matrix.name != 'windows'
         shell: bash
         run: |
-          chmod +x tools/host/ninja/linux/ninja tools/host/ninja/linux-aarch64/ninja tools/host/ninja/mac/ninja
-          chmod +x tools/host/nasm/linux/nasm tools/host/nasm/macosx/nasm
+          chmod +x tools/ninja/linux/ninja tools/ninja/linux-aarch64/ninja tools/ninja/mac/ninja
 
       - name: Build Linux (Docker)
         if: matrix.name == 'linux'
@@ -100,11 +99,11 @@ jobs:
             : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
             python3.9 -m venv .cmake-venv && \
             . .cmake-venv/bin/activate && \
-            NINJA_PATH=/work/tools/host/ninja/linux/ninja && \
+            NINJA_PATH=/work/tools/ninja/linux/ninja && \
             if [ "\$ARCH_SUFFIX" = "aarch64" ]; then \
-              NINJA_PATH=/work/tools/host/ninja/linux-aarch64/ninja; \
+              NINJA_PATH=/work/tools/ninja/linux-aarch64/ninja; \
             fi && \
-            chmod +x \$NINJA_PATH /work/tools/host/nasm/linux/nasm && \
+            chmod +x \$NINJA_PATH && \
             python3.9 -m pip install --no-cache-dir --upgrade pip && \
             python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B out/build -G Ninja \
@@ -247,12 +246,6 @@ jobs:
             throw 'Unable to locate POSIX-threaded gcc.exe after WinLibs installation'
           }
 
-          $vendoredNasmDir = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64'
-          if (Test-Path (Join-Path $vendoredNasmDir 'nasm.exe')) {
-            Add-Content -Path $env:GITHUB_PATH -Value $vendoredNasmDir
-            Write-Host "Using vendored NASM directory: $vendoredNasmDir"
-          }
-
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINLIBS_BIN=$($gcc.DirectoryName)"
           Add-Content -Path $env:GITHUB_PATH -Value $gcc.DirectoryName
 
@@ -268,12 +261,6 @@ jobs:
         if: matrix.name == 'windows' && matrix.arch == 'arm64'
         shell: powershell
         run: |
-          $vendoredNasmDir = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64'
-          if (Test-Path (Join-Path $vendoredNasmDir 'nasm.exe')) {
-            Add-Content -Path $env:GITHUB_PATH -Value $vendoredNasmDir
-            Write-Host "Using vendored NASM directory: $vendoredNasmDir"
-          }
-
           $cmakeVenv = Join-Path $env:RUNNER_TEMP 'cmake-venv'
           py -3 -m venv $cmakeVenv
           & "$cmakeVenv\Scripts\python.exe" -m pip install --no-cache-dir --upgrade pip
@@ -325,11 +312,10 @@ jobs:
             throw "Unable to locate VsDevCmd.bat under $installationPath"
           }
 
-          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/winarm64/ninja.exe'
+          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/ninja/winarm64/ninja.exe'
           if (-not (Test-Path $vendoredNinja)) {
             throw "Unable to locate vendored Ninja for Windows arm64 at $vendoredNinja"
           }
-          # Skip win64 NASM on ARM64 hosts (x86_64 binary).
 
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_VSDEVCMD=$vsDevCmd"
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NINJA=$vendoredNinja"
@@ -341,7 +327,7 @@ jobs:
         if: matrix.name == 'macos'
         run: |
           cmake -S . -B out/build -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/mac/ninja" \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/mac/ninja" \
             -DSPRING_ENABLE_COMPILER_CACHE=OFF
 
       - name: Build and Strip (macOS)
@@ -414,8 +400,7 @@ jobs:
         run: |
           $env:CC = Join-Path $env:SPRING_WINLIBS_BIN 'gcc.exe'
           $env:CXX = Join-Path $env:SPRING_WINLIBS_BIN 'g++.exe'
-          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/win/ninja.exe'
-          $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
+          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/ninja/win/ninja.exe'
           $ninjaExe = $null
           if (Test-Path $vendoredNinja) {
             try {
@@ -435,16 +420,10 @@ jobs:
             throw 'Unable to locate a working ninja.exe for CMake'
           }
           $ninjaExe = $ninjaExe -replace '\\','/'
-          if (-not (Test-Path $vendoredNasm)) {
-            throw 'Unable to locate vendored nasm.exe for CMake'
-          }
-          $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja executable: $ninjaExe"
-          Write-Host "Using vendored NASM executable: $vendoredNasm"
           cmake -S . -B out/build `
             -G Ninja `
             -DCMAKE_MAKE_PROGRAM="$ninjaExe" `
-            -DSPRING_NASM_EXECUTABLE="$vendoredNasm" `
             -DSPRING_STATIC_RUNTIMES=ON
 
       - name: Configure (Windows arm64)

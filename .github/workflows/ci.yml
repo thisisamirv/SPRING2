@@ -62,14 +62,14 @@ jobs:
             name: Linux x64 GCC
             cc: gcc
             cxx: g++
-            ninja_path: tools/host/ninja/linux/ninja
+            ninja_path: tools/ninja/linux/ninja
             build_dir: out/build
 
           - os: ubuntu-latest
             name: Linux x64 Clang
             cc: clang
             cxx: clang++
-            ninja_path: tools/host/ninja/linux/ninja
+            ninja_path: tools/ninja/linux/ninja
             build_dir: out/build-linux-clang
             extra_deps: clang lld
 
@@ -77,7 +77,7 @@ jobs:
             name: Linux ARM64 GCC
             cc: gcc
             cxx: g++
-            ninja_path: tools/host/ninja/linux-aarch64/ninja
+            ninja_path: tools/ninja/linux-aarch64/ninja
             build_dir: out/build-linux-arm64
             use_docker: true
 
@@ -86,7 +86,7 @@ jobs:
             name: macOS ARM64 Clang
             cc: clang
             cxx: clang++
-            ninja_path: tools/host/ninja/mac/ninja
+            ninja_path: tools/ninja/mac/ninja
             build_dir: out/build-macos-arm64
 
           # Windows builds
@@ -139,8 +139,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          chmod +x tools/host/ninja/linux/ninja tools/host/ninja/linux-aarch64/ninja tools/host/ninja/mac/ninja
-          chmod +x tools/host/nasm/linux/nasm tools/host/nasm/macosx/nasm
+          chmod +x tools/ninja/linux/ninja tools/ninja/linux-aarch64/ninja tools/ninja/mac/ninja
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux' && matrix.use_docker != true
@@ -255,12 +254,6 @@ jobs:
 
           if (-not $gcc) {
             throw 'Unable to locate POSIX-threaded gcc.exe after WinLibs installation'
-          }
-
-          $vendoredNasmDir = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64'
-          if (Test-Path (Join-Path $vendoredNasmDir 'nasm.exe')) {
-            Add-Content -Path $env:GITHUB_PATH -Value $vendoredNasmDir
-            Write-Host "Using vendored NASM directory: $vendoredNasmDir"
           }
 
           # Persist for later PATH repair: MSYS2 UCRT64 tools are added after
@@ -408,42 +401,25 @@ jobs:
 
           $isArm64 = '${{ matrix.windows_toolchain }}' -eq 'msvc-arm64'
           $ninjaPath = if ($isArm64) {
-            'tools/host/ninja/winarm64/ninja.exe'
+            'tools/ninja/winarm64/ninja.exe'
           } else {
-            'tools/host/ninja/win/ninja.exe'
+            'tools/ninja/win/ninja.exe'
           }
           $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE $ninjaPath
-          $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
 
           if (-not (Test-Path $vendoredNinja)) {
             throw "Unable to locate vendored Ninja at $vendoredNinja"
           }
-          # win64 NASM is an x86_64 binary; only require it on x64 hosts.
-          if (-not $isArm64 -and -not (Test-Path $vendoredNasm)) {
-            throw "Unable to locate vendored NASM at $vendoredNasm"
-          }
 
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_VSDEVCMD=$vsDevCmd"
           Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NINJA=$vendoredNinja"
-          if (-not $isArm64) {
-            Add-Content -Path $env:GITHUB_ENV -Value "SPRING_WINDOWS_NASM=$vendoredNasm"
-          }
           Write-Host "Using Visual Studio environment: $vsDevCmd"
           Write-Host "Using vendored Ninja: $vendoredNinja"
-          if (-not $isArm64) {
-            Write-Host "Using vendored NASM: $vendoredNasm"
-          }
 
       - name: Install CMake on Windows
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $vendoredNasmDir = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64'
-          if (Test-Path (Join-Path $vendoredNasmDir 'nasm.exe')) {
-            Add-Content -Path $env:GITHUB_PATH -Value $vendoredNasmDir
-            Write-Host "Using vendored NASM directory: $vendoredNasmDir"
-          }
-
           $cmakeVenv = Join-Path $env:RUNNER_TEMP 'cmake-venv'
           py -3 -m venv $cmakeVenv
           & "$cmakeVenv\Scripts\python.exe" -m pip install --upgrade pip
@@ -472,7 +448,7 @@ jobs:
             : \${OPENSSL_HEADER:?OpenSSL header not found} \${OPENSSL_SSL:?OpenSSL SSL library not found} \${OPENSSL_CRYPTO:?OpenSSL crypto library not found} && \
             python3.9 -m venv .cmake-venv && \
             . .cmake-venv/bin/activate && \
-            chmod +x /work/${{ matrix.ninja_path }} /work/tools/host/nasm/linux/nasm && \
+            chmod +x /work/${{ matrix.ninja_path }} && \
             python3.9 -m pip install --no-cache-dir --upgrade pip && \
             python3.9 -m pip install --no-cache-dir 'cmake==4.2.0' && \
             cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
@@ -527,8 +503,7 @@ jobs:
           }
           Write-Host "Using CC=$env:CC"
           Write-Host "Using CXX=$env:CXX"
-          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/win/ninja.exe'
-          $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
+          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/ninja/win/ninja.exe'
           $ninjaExe = $null
           if (Test-Path $vendoredNinja) {
             try {
@@ -548,13 +523,8 @@ jobs:
             throw 'Unable to locate a working ninja.exe for CMake'
           }
           $ninjaExe = $ninjaExe -replace '\\','/'
-          if (-not (Test-Path $vendoredNasm)) {
-            throw 'Unable to locate vendored nasm.exe for CMake'
-          }
-          $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja executable: $ninjaExe"
-          Write-Host "Using vendored NASM executable: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON -DSPRING_BUILD_LIBRARY=ON
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_BUILD_TESTS=ON -DSPRING_BUILD_LIBRARY=ON
 
       - name: Configure on Windows with MSYS2 Clang
         if: matrix.windows_toolchain == 'msys2-clang'
@@ -562,8 +532,7 @@ jobs:
         run: |
           $env:CC='${{ matrix.cc }}'
           $env:CXX='${{ matrix.cxx }}'
-          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/host/ninja/win/ninja.exe'
-          $vendoredNasm = Join-Path $env:GITHUB_WORKSPACE 'tools/host/nasm/win64/nasm.exe'
+          $vendoredNinja = Join-Path $env:GITHUB_WORKSPACE 'tools/ninja/win/ninja.exe'
           $ninjaExe = $null
           if (Test-Path $vendoredNinja) {
             try {
@@ -583,13 +552,8 @@ jobs:
             throw 'Unable to locate a working ninja.exe for CMake'
           }
           $ninjaExe = $ninjaExe -replace '\\','/'
-          if (-not (Test-Path $vendoredNasm)) {
-            throw 'Unable to locate vendored nasm.exe for CMake'
-          }
-          $vendoredNasm = $vendoredNasm -replace '\\','/'
           Write-Host "Using Ninja: $ninjaExe"
-          Write-Host "Using NASM: $vendoredNasm"
-          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_NASM_EXECUTABLE="$vendoredNasm" -DSPRING_BUILD_TESTS=ON
+          cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_MAKE_PROGRAM="$ninjaExe" -DSPRING_BUILD_TESTS=ON
 
       - name: Configure on Windows with MSVC toolchain
         if: matrix.windows_toolchain == 'msvc' || matrix.windows_toolchain == 'clangcl' || matrix.windows_toolchain == 'msvc-arm64'
@@ -603,13 +567,8 @@ jobs:
           $compilerArgs = if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
             " -DCMAKE_C_COMPILER=`"$env:SPRING_CLANGCL`" -DCMAKE_CXX_COMPILER=`"$env:SPRING_CLANGCL`""
           } else { '' }
-          $nasmArgs = ''
-          if ($env:SPRING_WINDOWS_NASM) {
-            $nasmExe = $env:SPRING_WINDOWS_NASM -replace '\\','/'
-            $nasmArgs = " -DSPRING_NASM_EXECUTABLE=`"$nasmExe`""
-          }
           $libraryArgs = if ($arch -eq 'amd64') { ' -DSPRING_BUILD_LIBRARY=ON' } else { '' }
-          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$nasmArgs$compilerArgs$libraryArgs -DSPRING_BUILD_TESTS=ON"
+          $configureCommand = "call `"$vsDevCmd`" -no_logo -arch=$arch -host_arch=$hostArch && set CC=${{ matrix.cc }} && set CXX=${{ matrix.cxx }} && cmake -S . -B ${{ matrix.build_dir }} -G Ninja -DCMAKE_BUILD_TYPE=$buildType -DCMAKE_MAKE_PROGRAM=`"$ninjaExe`"$compilerArgs$libraryArgs -DSPRING_BUILD_TESTS=ON"
           cmd /c $configureCommand
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -1001,12 +960,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cmake-venv"
           "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
           echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
-          chmod +x tools/host/ninja/linux/ninja tools/host/nasm/linux/nasm
+          chmod +x tools/ninja/linux/ninja
 
       - name: Build fuzzers
         run: |
           cmake -S . -B out/build-fuzz -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja" \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSPRING_BUILD_FUZZERS=ON \
             -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_FAST_LINKER=OFF
@@ -1104,12 +1063,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/cmake-venv"
           "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install "cmake==4.2.0"
           echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
-          chmod +x tools/host/ninja/linux/ninja tools/host/nasm/linux/nasm
+          chmod +x tools/ninja/linux/ninja
 
       - name: Configure scheduled test build
         run: |
           cmake -S . -B out/build-scheduled -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja" \
             -DCMAKE_BUILD_TYPE=Debug \
             -DSPRING_BUILD_TESTS=ON \
             -DSPRING_ENABLE_IPO=OFF \
@@ -1156,8 +1115,7 @@ jobs:
 
       - name: Ensure vendored tools are executable
         run: |
-          chmod +x tools/host/ninja/linux/ninja tools/host/ninja/linux-aarch64/ninja
-          chmod +x tools/host/nasm/linux/nasm
+          chmod +x tools/ninja/linux/ninja tools/ninja/linux-aarch64/ninja
 
       - name: Install build dependencies
         run: |
@@ -1181,7 +1139,7 @@ jobs:
             echo "${{ matrix.options }}" >> $GITHUB_ENV
           fi
           cmake -S . -B $BUILD_DIR -G Ninja \
-            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/host/ninja/linux/ninja" \
+            -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja" \
             -DCMAKE_BUILD_TYPE=Debug \
             -DSPRING_BUILD_TESTS=ON \
             -DSPRING_ENABLE_IPO=OFF \

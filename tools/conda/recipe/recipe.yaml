@@ -26,7 +26,6 @@ requirements:
     # builds strip this line (see .github/workflows/ci.yml).
     - ${{ stdlib('c') }}
     - cmake >=3.31
-    - nasm
     # CMakeLists.txt does find_package(Python3 REQUIRED) to embed the reference
     - python
     - if: unix

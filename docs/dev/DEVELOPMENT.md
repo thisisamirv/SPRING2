@@ -92,4 +92,4 @@ ctest --test-dir <build-dir> --output-on-failure --tests-regex '^capi'
 
 ## Vendor and release maintenance
 
-Follow the [vendor maintenance guide](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md) when changing dependencies, and run `python tools/dev/check_vendor_versions.py` to check host-tool and doctest versions. Keep vendored licenses, versions, and the `VENDORED_COMPONENTS` list in `tools/dev/generate_sbom.py` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).
+Follow the [vendor maintenance guide](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md) when changing dependencies. Keep vendored licenses, versions, and the `VENDORED_COMPONENTS` list in `tools/dev/generate_sbom.py` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).

@@ -1,7 +1,6 @@
 version: 2
-# Vendored C++ libraries, tools/host binaries, and tests/support/doctest are not
-# Dependabot ecosystems. Host tools and doctest are checked monthly by
-# .github/workflows/vendor-updates.yml via tools/dev/check_vendor_versions.py.
+# Vendored C++ libraries, tools/ninja binaries, and tests/support/doctest are not
+# Dependabot ecosystems and must be updated manually.
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"

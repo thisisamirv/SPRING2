@@ -16,17 +16,6 @@ if not defined BUILD_PREFIX (
 if not defined CPU_COUNT set "CPU_COUNT=%NUMBER_OF_PROCESSORS%"
 if not defined CPU_COUNT set "CPU_COUNT=2"
 
-rem Prefer conda-forge nasm over tools/host vendored binaries (same as build.sh).
-set "SPRING_NASM_ARG="
-if exist "%BUILD_PREFIX%\Library\bin\nasm.exe" (
-  set "SPRING_NASM_ARG=-DSPRING_NASM_EXECUTABLE=%BUILD_PREFIX%/Library/bin/nasm.exe"
-) else if exist "%BUILD_PREFIX%\bin\nasm.exe" (
-  set "SPRING_NASM_ARG=-DSPRING_NASM_EXECUTABLE=%BUILD_PREFIX%/bin/nasm.exe"
-) else (
-  echo Expected conda-forge nasm under BUILD_PREFIX
-  exit /b 1
-)
-
 cmake -S . -B build-conda -G Ninja ^
 %CMAKE_ARGS% ^
 -DCMAKE_BUILD_TYPE=Release ^
@@ -34,8 +23,7 @@ cmake -S . -B build-conda -G Ninja ^
 -DCMAKE_INSTALL_BINDIR=Library/bin ^
 -DCMAKE_INSTALL_LIBDIR=Library/lib ^
 -DSPRING_ENABLE_COMPILER_CACHE=OFF ^
--DSPRING_BUNDLE_RUNTIME_LIBS=OFF ^
-%SPRING_NASM_ARG%
+-DSPRING_BUNDLE_RUNTIME_LIBS=OFF
 if errorlevel 1 (
   if exist build-conda\CMakeFiles\CMakeConfigureLog.yaml type build-conda\CMakeFiles\CMakeConfigureLog.yaml
   exit /b 1
