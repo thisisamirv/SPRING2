@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -129,8 +130,9 @@ struct WindowsProcessLaunch {
 };
 
 auto launch_windows_process(const WindowsProcessLaunch &launch,
-                            const std::filesystem::path *capture_path)
-    -> ProcessResult {
+                            const ProcessOptions &options) -> ProcessResult {
+  static std::mutex handle_inheritance_mutex;
+  std::unique_lock handle_lock(handle_inheritance_mutex);
   std::vector<wchar_t> mutable_command(launch.command_line.begin(),
                                        launch.command_line.end());
   mutable_command.push_back(L'\0');
@@ -142,14 +144,28 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   };
 
   HANDLE capture_handle = INVALID_HANDLE_VALUE;
-  if (capture_path != nullptr) {
-    const std::wstring capture_wide = utf8_to_wide(capture_path->string());
-    if (capture_wide.empty()) {
-      return {.status = -1, .launch_error = "Invalid process capture path."};
+  HANDLE stderr_handle = INVALID_HANDLE_VALUE;
+  HANDLE stdin_handle = INVALID_HANDLE_VALUE;
+  std::vector<HANDLE> duplicated_handles;
+  const auto close_redirects = [&] {
+    if (capture_handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(capture_handle);
     }
-    capture_handle = CreateFileW(
-        capture_wide.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-        &security_attributes, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderr_handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(stderr_handle);
+    }
+    if (stdin_handle != INVALID_HANDLE_VALUE) {
+      CloseHandle(stdin_handle);
+    }
+    for (const auto handle : duplicated_handles) {
+      CloseHandle(handle);
+    }
+  };
+  if (options.stdout_path != nullptr) {
+    capture_handle =
+        CreateFileW(options.stdout_path->c_str(), GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE, &security_attributes,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (capture_handle == INVALID_HANDLE_VALUE) {
       return {
           .status = -1,
@@ -159,33 +175,136 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
       };
     }
   }
+  if (options.stderr_path != nullptr ||
+      (options.stdout_path != nullptr && !options.capture_stderr)) {
+    const wchar_t *path =
+        options.stderr_path != nullptr ? options.stderr_path->c_str() : L"NUL";
+    stderr_handle = CreateFileW(
+        path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &security_attributes,
+        options.stderr_path != nullptr ? CREATE_ALWAYS : OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderr_handle == INVALID_HANDLE_VALUE) {
+      const DWORD error = GetLastError();
+      close_redirects();
+      return {.status = -1,
+              .launch_error =
+                  "Unable to redirect process stderr: " +
+                  std::system_category().message(static_cast<int>(error))};
+    }
+  }
+  if (options.null_stdin) {
+    stdin_handle = CreateFileW(
+        L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &security_attributes, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stdin_handle == INVALID_HANDLE_VALUE) {
+      const DWORD error = GetLastError();
+      close_redirects();
+      return {.status = -1,
+              .launch_error =
+                  "Unable to redirect process stdin: " +
+                  std::system_category().message(static_cast<int>(error))};
+    }
+  }
 
-  STARTUPINFOW startup_info{};
-  startup_info.cb = sizeof(startup_info);
-  if (capture_handle != INVALID_HANDLE_VALUE) {
-    startup_info.dwFlags |= STARTF_USESTDHANDLES;
-    startup_info.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    startup_info.hStdOutput = capture_handle;
-    startup_info.hStdError = capture_handle;
+  STARTUPINFOEXW startup_info{};
+  startup_info.StartupInfo.cb = sizeof(STARTUPINFOW);
+  const bool redirected = capture_handle != INVALID_HANDLE_VALUE ||
+                          stderr_handle != INVALID_HANDLE_VALUE ||
+                          stdin_handle != INVALID_HANDLE_VALUE;
+  std::vector<unsigned char> attribute_storage;
+  std::vector<HANDLE> inherited_handles;
+  if (redirected) {
+    const auto duplicate_standard_handle = [&](DWORD identifier) -> HANDLE {
+      const auto original = GetStdHandle(identifier);
+      if (original == nullptr || original == INVALID_HANDLE_VALUE) {
+        return nullptr;
+      }
+      HANDLE copy = nullptr;
+      if (DuplicateHandle(GetCurrentProcess(), original, GetCurrentProcess(),
+                          &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) == 0) {
+        throw std::system_error(static_cast<int>(GetLastError()),
+                                std::system_category(),
+                                "Unable to duplicate standard handle");
+      }
+      duplicated_handles.push_back(copy);
+      return copy;
+    };
+    try {
+      auto &info = startup_info.StartupInfo;
+      info.cb = sizeof(startup_info);
+      info.dwFlags |= STARTF_USESTDHANDLES;
+      info.hStdInput = options.null_stdin
+                           ? stdin_handle
+                           : duplicate_standard_handle(STD_INPUT_HANDLE);
+      info.hStdOutput = capture_handle != INVALID_HANDLE_VALUE
+                            ? capture_handle
+                            : duplicate_standard_handle(STD_OUTPUT_HANDLE);
+      info.hStdError =
+          stderr_handle != INVALID_HANDLE_VALUE
+              ? stderr_handle
+              : (capture_handle != INVALID_HANDLE_VALUE
+                     ? capture_handle
+                     : duplicate_standard_handle(STD_ERROR_HANDLE));
+      for (const auto handle :
+           {info.hStdInput, info.hStdOutput, info.hStdError}) {
+        if (handle != nullptr && handle != INVALID_HANDLE_VALUE &&
+            std::find(inherited_handles.begin(), inherited_handles.end(),
+                      handle) == inherited_handles.end()) {
+          inherited_handles.push_back(handle);
+        }
+      }
+      SIZE_T bytes = 0;
+      InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+      attribute_storage.resize(bytes);
+      startup_info.lpAttributeList =
+          reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(
+              attribute_storage.data());
+      if (InitializeProcThreadAttributeList(startup_info.lpAttributeList, 1, 0,
+                                            &bytes) == 0) {
+        throw std::system_error(static_cast<int>(GetLastError()),
+                                std::system_category(),
+                                "Unable to initialize process attributes");
+      }
+      if (UpdateProcThreadAttribute(startup_info.lpAttributeList, 0,
+                                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                    inherited_handles.data(),
+                                    inherited_handles.size() * sizeof(HANDLE),
+                                    nullptr, nullptr) == 0) {
+        const auto error = GetLastError();
+        DeleteProcThreadAttributeList(startup_info.lpAttributeList);
+        startup_info.lpAttributeList = nullptr;
+        throw std::system_error(static_cast<int>(error), std::system_category(),
+                                "Unable to restrict inherited handles");
+      }
+    } catch (const std::system_error &error) {
+      close_redirects();
+      return {.status = -1, .launch_error = error.what()};
+    }
   }
 
   PROCESS_INFORMATION process_info{};
-  const BOOL created = CreateProcessW(
-      launch.application.c_str(), mutable_command.data(), nullptr, nullptr,
-      static_cast<BOOL>(capture_handle != INVALID_HANDLE_VALUE), 0, nullptr,
-      nullptr, &startup_info, &process_info);
+  const BOOL created =
+      CreateProcessW(launch.application.c_str(), mutable_command.data(),
+                     nullptr, nullptr, static_cast<BOOL>(redirected),
+                     redirected ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr,
+                     nullptr, &startup_info.StartupInfo, &process_info);
+  const DWORD create_error = created == 0 ? GetLastError() : 0;
+  if (startup_info.lpAttributeList != nullptr) {
+    DeleteProcThreadAttributeList(startup_info.lpAttributeList);
+  }
 
   if (created == 0) {
-    const DWORD error = GetLastError();
-    if (capture_handle != INVALID_HANDLE_VALUE) {
-      CloseHandle(capture_handle);
-    }
+    close_redirects();
     return {
-        .status = static_cast<int>(error),
-        .launch_error = "Unable to start process: " +
-                        std::system_category().message(static_cast<int>(error)),
+        .status = static_cast<int>(create_error),
+        .launch_error =
+            "Unable to start process: " +
+            std::system_category().message(static_cast<int>(create_error)),
     };
   }
+  close_redirects();
+  handle_lock.unlock();
 
   const DWORD wait_result =
       WaitForSingleObject(process_info.hProcess, INFINITE);
@@ -196,9 +315,6 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
   const DWORD exit_error = got_exit_code == 0 ? GetLastError() : 0;
   CloseHandle(process_info.hThread);
   CloseHandle(process_info.hProcess);
-  if (capture_handle != INVALID_HANDLE_VALUE) {
-    CloseHandle(capture_handle);
-  }
   if (wait_result != WAIT_OBJECT_0) {
     return {
         .status = -1,
@@ -219,8 +335,7 @@ auto launch_windows_process(const WindowsProcessLaunch &launch,
 }
 
 auto run_process_impl(const std::vector<std::string> &command_args,
-                      const std::filesystem::path *capture_path)
-    -> ProcessResult {
+                      const ProcessOptions &options) -> ProcessResult {
   if (command_args.empty()) {
     return {.status = -1, .launch_error = "Cannot launch an empty command."};
   }
@@ -245,7 +360,7 @@ auto run_process_impl(const std::vector<std::string> &command_args,
 
   return launch_windows_process(
       {.application = exe_wide, .command_line = std::move(command_line)},
-      capture_path);
+      options);
 }
 #else
 constexpr int kPosixCommandCannotExecuteStatus = 126;
@@ -253,8 +368,7 @@ constexpr int kPosixCommandNotFoundStatus = 127;
 constexpr mode_t kCapturedOutputFileMode = 0666;
 
 auto run_process_impl(const std::vector<std::string> &command_args,
-                      const std::filesystem::path *capture_path)
-    -> ProcessResult {
+                      const ProcessOptions &options) -> ProcessResult {
   if (command_args.empty()) {
     return {.status = -1, .launch_error = "Cannot launch an empty command."};
   }
@@ -268,7 +382,8 @@ auto run_process_impl(const std::vector<std::string> &command_args,
 
   posix_spawn_file_actions_t file_actions{};
   posix_spawn_file_actions_t *file_actions_ptr = nullptr;
-  if (capture_path != nullptr) {
+  if (options.stdout_path != nullptr || options.stderr_path != nullptr ||
+      options.null_stdin) {
     int action_error = posix_spawn_file_actions_init(&file_actions);
     if (action_error != 0) {
       return {
@@ -278,12 +393,27 @@ auto run_process_impl(const std::vector<std::string> &command_args,
               std::strerror(action_error),
       };
     }
-    action_error = posix_spawn_file_actions_addopen(
-        &file_actions, STDOUT_FILENO, capture_path->c_str(),
-        O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
-    if (action_error == 0) {
-      action_error = posix_spawn_file_actions_adddup2(
-          &file_actions, STDOUT_FILENO, STDERR_FILENO);
+    if (options.stdout_path != nullptr) {
+      action_error = posix_spawn_file_actions_addopen(
+          &file_actions, STDOUT_FILENO, options.stdout_path->c_str(),
+          O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
+    }
+    if (action_error == 0 && options.stderr_path != nullptr) {
+      action_error = posix_spawn_file_actions_addopen(
+          &file_actions, STDERR_FILENO, options.stderr_path->c_str(),
+          O_WRONLY | O_CREAT | O_TRUNC, kCapturedOutputFileMode);
+    } else if (action_error == 0 && options.stdout_path != nullptr) {
+      if (options.capture_stderr) {
+        action_error = posix_spawn_file_actions_adddup2(
+            &file_actions, STDOUT_FILENO, STDERR_FILENO);
+      } else {
+        action_error = posix_spawn_file_actions_addopen(
+            &file_actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+      }
+    }
+    if (action_error == 0 && options.null_stdin) {
+      action_error = posix_spawn_file_actions_addopen(
+          &file_actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     }
     if (action_error != 0) {
       posix_spawn_file_actions_destroy(&file_actions);
@@ -488,8 +618,15 @@ auto normalize_process_status(int status) -> int {
 }
 
 auto run_process(const std::vector<std::string> &command_args,
-                 const std::filesystem::path *capture_path) -> ProcessResult {
-  return run_process_impl(command_args, capture_path);
+                 const std::filesystem::path *capture_path, bool capture_stderr)
+    -> ProcessResult {
+  return run_process_impl(command_args, {.stdout_path = capture_path,
+                                         .capture_stderr = capture_stderr});
+}
+
+auto run_process(const std::vector<std::string> &command_args,
+                 const ProcessOptions &options) -> ProcessResult {
+  return run_process_impl(command_args, options);
 }
 
 } // namespace spring::platform

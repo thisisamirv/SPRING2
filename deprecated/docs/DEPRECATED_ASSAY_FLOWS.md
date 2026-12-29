@@ -732,7 +732,7 @@ sc-ATAC archives were approximately 1.5% larger for paired input and 1.2% larger
 - The preceding `integration_compat` run passed; its [historical archive cases](../../data/mint/README.md) include `sc_bisulfite_pe_fastq.sp` from fixture 13.
 - Verified an exact SHA-256 round trip for a two-record short FASTA input containing ordinary and N-containing sequences with `sc-bisulfite`.
 - Compared the first 5,000 fragments of [fixture_13_R1.fastq.gz](../../data/fixtures/fixture_13_R1.fastq.gz) and [fixture_13_R2.fastq.gz](../../data/fixtures/fixture_13_R2.fastq.gz). Inputs were expanded to FASTQ; each run used forced memory routing, two threads, preserved order, and the default compression level. Both decoded mates matched their samples' SHA-256.
-- Parsed `cp.bin` using the existing [archive-spec cursor/core reader](../../tools/dev/check_archive_spec.py): both specialized archives had ternary packing enabled, C selected for both mates, and C as the escape base; DNA had ternary packing disabled. Preview confirmed sc-bisulfite selection with barcode, tail, adapter, index-suffix, and legacy barcode-sort transforms inactive.
+- Parsed `cp.bin` using the historical archive-spec reader: both specialized archives had ternary packing enabled, C selected for both mates, and C as the escape base; DNA had ternary packing disabled. Preview confirmed sc-bisulfite selection with barcode, tail, adapter, index-suffix, and legacy barcode-sort transforms inactive.
 
 | Selected assay | Archive bytes | Compression seconds | Decompression seconds |
 | --- | ---: | ---: | ---: |
@@ -875,7 +875,7 @@ All three complete archives had equal sizes on this sample. These are single-run
 - The preceding `integration_compat` run passed; its [historical archive cases](../../data/mint/README.md) include single/paired DNA FASTQ and single-end DNA FASTA.
 - The former pairwise assay integration matrix covered all valid pairs across format, quality/strip mode, route, length class, and layout; FASTA was constrained to lossless mode.
 - Benchmarked [fixture_4.fastq](../../data/fixtures/fixture_4.fastq) alone and paired with [fixture_8.fastq](../../data/fixtures/fixture_8.fastq), plus the first 5,000 records of [fixture_1.fastq](../../data/fixtures/fixture_1.fastq), normalized to LF for that extracted sample. Each run used forced memory routing, two threads, preserved order, and the default compression level. All decoded lanes matched their inputs' SHA-256.
-- Parsed `cp.bin` using the existing [archive-spec reader](../../tools/dev/check_archive_spec.py): all cases selected DNA; the extracted variable-length fixture used long mode with a maximum sampled read length of 729, while the short fixtures used short mode with a maximum read length of 100. The long fixture's biological assay/source is undocumented, so it measures the general long-mode path rather than a verified DNA library.
+- Parsed `cp.bin` using the historical archive-spec reader: all cases selected DNA; the extracted variable-length fixture used long mode with a maximum sampled read length of 729, while the short fixtures used short mode with a maximum read length of 100. The long fixture's biological assay/source is undocumented, so it measures the general long-mode path rather than a verified DNA library.
 
 | Input layout/mode | Records or fragments | Selected option | Input bytes | Archive bytes | Compression seconds | Decompression seconds |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |

@@ -514,7 +514,17 @@ jobs:
 
       - name: Generate SBOM (CycloneDX)
         run: |
-          python3 tools/dev/generate_sbom.py \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build libcurl4-openssl-dev libssl-dev python3-venv
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/python" -m pip install --no-cache-dir 'cmake==4.2.0'
+          cmake="$RUNNER_TEMP/cmake-venv/bin/cmake"
+          "$cmake" -S . -B "$RUNNER_TEMP/spring2-devtools" -G Ninja \
+            -DSPRING_ENABLE_IPO=OFF -DSPRING_ENABLE_COMPILER_CACHE=OFF \
+            -DSPRING_ENABLE_PRECOMPILED_HEADERS=OFF
+          "$cmake" --build "$RUNNER_TEMP/spring2-devtools" --target spring-generate-sbom --parallel 2
+          "$RUNNER_TEMP/spring2-devtools/spring-generate-sbom" \
             --output release/sbom.cdx.json \
             --tag "$RELEASE_TAG" \
             --commit "$(git rev-parse HEAD)" \

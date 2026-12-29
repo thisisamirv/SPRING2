@@ -9,6 +9,7 @@
 #include <fstream>
 #include <limits>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 
 namespace test_support {
@@ -68,7 +69,7 @@ public:
 
 private:
   [[noreturn]] static void fail() {
-    throw std::runtime_error("Malformed benchmark result JSON.");
+    throw std::runtime_error("Malformed JSON.");
   }
 
   void skip_space() {
@@ -101,7 +102,45 @@ private:
     return true;
   }
 
-  // The documents read here are our own, so only ASCII escapes occur.
+  auto hex_quad() -> std::uint32_t {
+    std::uint32_t value = 0;
+    for (int index = 0; index < 4; ++index) {
+      if (position_ >= text_.size()) {
+        fail();
+      }
+      const auto digit = text_[position_++];
+      value <<= 4U;
+      if (digit >= '0' && digit <= '9') {
+        value |= static_cast<std::uint32_t>(digit - '0');
+      } else if (digit >= 'a' && digit <= 'f') {
+        value |= static_cast<std::uint32_t>(digit - 'a' + 10);
+      } else if (digit >= 'A' && digit <= 'F') {
+        value |= static_cast<std::uint32_t>(digit - 'A' + 10);
+      } else {
+        fail();
+      }
+    }
+    return value;
+  }
+
+  static void append_utf8(std::string &result, std::uint32_t point) {
+    if (point < 0x80U) {
+      result += static_cast<char>(point);
+    } else if (point < 0x800U) {
+      result += static_cast<char>(0xc0U | (point >> 6U));
+      result += static_cast<char>(0x80U | (point & 0x3fU));
+    } else if (point < 0x10000U) {
+      result += static_cast<char>(0xe0U | (point >> 12U));
+      result += static_cast<char>(0x80U | ((point >> 6U) & 0x3fU));
+      result += static_cast<char>(0x80U | (point & 0x3fU));
+    } else {
+      result += static_cast<char>(0xf0U | (point >> 18U));
+      result += static_cast<char>(0x80U | ((point >> 12U) & 0x3fU));
+      result += static_cast<char>(0x80U | ((point >> 6U) & 0x3fU));
+      result += static_cast<char>(0x80U | (point & 0x3fU));
+    }
+  }
+
   auto string() -> std::string {
     expect('"');
     std::string result;
@@ -112,7 +151,29 @@ private:
           fail();
         }
         current = text_[position_++];
-        if (current == 'n') {
+        if (current == 'u') {
+          auto point = hex_quad();
+          if (point >= 0xd800U && point <= 0xdbffU) {
+            if (text_.substr(position_, 2) != "\\u") {
+              fail();
+            }
+            position_ += 2;
+            const auto low = hex_quad();
+            if (low < 0xdc00U || low > 0xdfffU) {
+              fail();
+            }
+            point = 0x10000U + ((point - 0xd800U) << 10U) + low - 0xdc00U;
+          } else if (point >= 0xdc00U && point <= 0xdfffU) {
+            fail();
+          }
+          append_utf8(result, point);
+          continue;
+        }
+        if (current == 'b') {
+          current = '\b';
+        } else if (current == 'f') {
+          current = '\f';
+        } else if (current == 'n') {
           current = '\n';
         } else if (current == 't') {
           current = '\t';
@@ -225,14 +286,36 @@ auto Json::set(const std::string &key, Json value) -> Json & {
   return *this;
 }
 
-auto Json::at(const std::string &key) const -> const Json & {
-  const auto &object = std::get<Object>(data_);
+auto Json::erase(const std::string &key) -> bool {
+  auto &object = std::get<Object>(data_);
   const auto found = std::find(object.keys.begin(), object.keys.end(), key);
   if (found == object.keys.end()) {
+    return false;
+  }
+  const auto index = static_cast<std::size_t>(found - object.keys.begin());
+  object.keys.erase(found);
+  object.values.erase(object.values.begin() +
+                      static_cast<std::ptrdiff_t>(index));
+  return true;
+}
+
+auto Json::find(const std::string &key) const -> const Json * {
+  const auto &object = std::get<Object>(data_);
+  const auto found = std::find(object.keys.begin(), object.keys.end(), key);
+  return found == object.keys.end() ? nullptr
+                                    : &object.values[static_cast<std::size_t>(
+                                          found - object.keys.begin())];
+}
+
+auto Json::at(const std::string &key) const -> const Json & {
+  const auto *value = find(key);
+  if (value == nullptr) {
     throw std::runtime_error("Missing JSON field: " + key);
   }
-  return object.values[static_cast<std::size_t>(found - object.keys.begin())];
+  return *value;
 }
+
+auto Json::items() -> Array & { return std::get<Array>(data_); }
 
 auto Json::items() const -> const Array & { return std::get<Array>(data_); }
 
@@ -259,6 +342,32 @@ auto Json::integer() const -> std::int64_t {
 
 auto Json::string() const -> const std::string & {
   return std::get<std::string>(data_);
+}
+
+auto Json::boolean() const -> bool { return std::get<bool>(data_); }
+
+auto Json::is_null() const -> bool {
+  return std::holds_alternative<std::nullptr_t>(data_);
+}
+
+auto Json::is_array() const -> bool {
+  return std::holds_alternative<Array>(data_);
+}
+
+auto Json::is_object() const -> bool {
+  return std::holds_alternative<Object>(data_);
+}
+
+auto Json::is_string() const -> bool {
+  return std::holds_alternative<std::string>(data_);
+}
+
+auto Json::dump(int precision) const -> std::string {
+  std::ostringstream out;
+  json_writer writer(out, precision);
+  JsonAccess::write(writer, *this);
+  writer.finish();
+  return out.str();
 }
 
 void Json::save(const fs::path &path, int precision) const {

@@ -18,7 +18,7 @@ The FASTA contains 685 records, in this order:
 | `RNA_JUNCTION` | 642 | Genome-screened 31-mers from eight transcripts |
 
 Transcript IDs, region coordinates, and output order are specified in
-`tools/dev/build_assay_reference.py`. The accompanying `.fai` indexes the
+`tools/dev/support/assay_reference.cpp`. The accompanying `.fai` indexes the
 checked-in FASTA.
 
 **Historical ordering:** Negative-strand exons are reverse-complemented
@@ -42,21 +42,20 @@ Use the original compressed files; the checksums apply to the `.gz` files:
 From the repository root, with the source files in `out/`:
 
 ```bash
-python tools/dev/build_assay_reference.py \
+cmake --build out/build --target spring-build-assay-reference
+out/build/spring-build-assay-reference \
   --genome out/hg38.fa.gz \
   --annotation out/gencode.v49.annotation.gtf.gz \
   --output out/rebuilt_assay_reference.fa
 ```
 
-The script extracts the recorded regions, generates canonical 31-mer
+The tool extracts the recorded regions, generates canonical 31-mer
 candidates, excludes candidates shared between transcripts or found on either
 genome strand, and sorts the remaining junctions. It checks both source
 checksums and the output SHA-256
 `ce308bc51384fe00b4ab2055e9a1a7a84cff6e087df2936765fbf8a7c1ba89da`.
 An existing output is not overwritten.
 
-NumPy is optional but speeds up genome screening
-(`python -m pip install numpy`). With NumPy, screening defaults to available CPU
-threads minus one, with a minimum of one; use `--threads` to override. More
-threads use more memory. Without NumPy, screening is single-threaded. Genome
-decompression and interval extraction remain sequential.
+Genome screening defaults to the reported hardware thread count minus one,
+with a minimum of one; use `--threads` to override. More threads use more
+memory. Genome decompression and interval extraction remain sequential.

@@ -470,7 +470,8 @@ jobs:
               -DSPRING_ENABLE_IPO=OFF && \
             cmake --build ${{ matrix.build_dir }} --parallel && \
             ctest --test-dir ${{ matrix.build_dir }} --output-on-failure --verbose && \
-            python3.9 tools/dev/lint/cppcheck.py
+            cmake --build ${{ matrix.build_dir }} --target spring-cppcheck && \
+            ${{ matrix.build_dir }}/spring-cppcheck
           "
 
       - name: Configure on Linux (non-Docker)
@@ -734,7 +735,9 @@ jobs:
 
       - name: Run clang-tidy on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true
-        run: python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
+        run: |
+          cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy
+          ${{ matrix.build_dir }}/spring-clang-tidy --build-dir ${{ matrix.build_dir }}
 
       - name: Run clang-tidy on macOS
         if: success() && runner.os == 'macOS'
@@ -747,7 +750,8 @@ jobs:
             echo "clang-tidy not found after brew install llvm" >&2
             exit 1
           }
-          python3 tools/dev/lint/clang_tidy.py --build-dir ${{ matrix.build_dir }}
+          cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy
+          ${{ matrix.build_dir }}/spring-clang-tidy --build-dir ${{ matrix.build_dir }}
 
       - name: Run clang-tidy on Windows
         if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64' && matrix.windows_toolchain != 'msvc'
@@ -761,11 +765,21 @@ jobs:
             & $clangTidy --version
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          py -3 .\tools\dev\lint\clang_tidy.py --build-dir ${{ matrix.build_dir }}
+          if ('${{ matrix.windows_toolchain }}' -eq 'clangcl') {
+            $command = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy && ${{ matrix.build_dir }}\spring-clang-tidy.exe --build-dir ${{ matrix.build_dir }}"
+            cmd /c $command
+          } else {
+            cmake --build ${{ matrix.build_dir }} --target spring-clang-tidy
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "${{ matrix.build_dir }}\spring-clang-tidy.exe" --build-dir ${{ matrix.build_dir }}
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run cppcheck on Linux (non-Docker)
         if: success() && runner.os == 'Linux' && matrix.use_docker != true
-        run: python3 tools/dev/lint/cppcheck.py
+        run: |
+          cmake --build ${{ matrix.build_dir }} --target spring-cppcheck
+          ${{ matrix.build_dir }}/spring-cppcheck
 
       - name: Run cppcheck on macOS
         if: success() && runner.os == 'macOS'
@@ -775,7 +789,8 @@ jobs:
             echo "cppcheck not found after brew install cppcheck" >&2
             exit 1
           }
-          python3 tools/dev/lint/cppcheck.py
+          cmake --build ${{ matrix.build_dir }} --target spring-cppcheck
+          ${{ matrix.build_dir }}/spring-cppcheck
 
       - name: Run cppcheck on Windows
         if: success() && runner.os == 'Windows' && matrix.windows_toolchain != 'msvc-arm64'
@@ -811,11 +826,21 @@ jobs:
           }
           Write-Host "Using cppcheck: $cppcheckExe"
           $env:CPPCHECK = $cppcheckExe
-          py -3 .\tools\dev\lint\cppcheck.py
+          if ('${{ matrix.windows_toolchain }}' -eq 'msvc' -or '${{ matrix.windows_toolchain }}' -eq 'clangcl') {
+            $buildCommand = "call `"$env:SPRING_VSDEVCMD`" -no_logo -arch=amd64 -host_arch=amd64 && cmake --build ${{ matrix.build_dir }} --target spring-cppcheck"
+            cmd /c $buildCommand
+          } else {
+            cmake --build ${{ matrix.build_dir }} --target spring-cppcheck
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "${{ matrix.build_dir }}\spring-cppcheck.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run valgrind smoke test on Linux x64
         if: success() && matrix.name == 'Linux x64 GCC'
-        run: python3 tools/dev/smoke/valgrind_smoke.py --build-dir ${{ matrix.build_dir }}
+        run: |
+          cmake --build ${{ matrix.build_dir }} --target spring-valgrind-smoke
+          ${{ matrix.build_dir }}/spring-valgrind-smoke --build-dir ${{ matrix.build_dir }}
 
   conda-build-and-test:
     if: github.event_name != 'schedule'

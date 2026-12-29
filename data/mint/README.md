@@ -18,8 +18,12 @@ preview, and (when applicable) audit and stream.
 Before tagging a release (or whenever on-disk archive layout changes in a
 backward-compatible way you still want locked):
 
+The tool currently uses removed assay-specific compression flags and must be
+updated before it can mint SPRING2 2.0 fixtures.
+
 ```bash
-python tools/dev/mint_compat_fixtures.py --spring2 path/to/spring2
+cmake --build out/build --target spring-mint-fixtures
+out/build/spring-mint-fixtures --spring2 path/to/spring2
 ```
 
 That writes assay-specific `data/mint/<VERSION>/` archives with `-t 1` and

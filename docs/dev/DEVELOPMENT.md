@@ -20,7 +20,7 @@ ctest --preset tests
 ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$'
 ```
 
-The `dev` and `tests` presets use separate Ninja build directories. Tests use doctest and are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives.
+The `dev` and `tests` presets use separate Ninja build directories. Doctest suites are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives. The `cppcheck_driver`, `mint_fixtures`, and `sbom_generator` tests exercise developer tools.
 
 Shared C++ process, environment, console, and filesystem helpers live in [`src/common/platform.h`](../../src/common/platform.h) and [`src/common/environment.h`](../../src/common/environment.h); standalone targets using them should link `spring_platform`. The process runner waits without a timeout. On Windows, setting an environment variable through the platform helper does not update the C runtime's `getenv` state; POSIX environment access must be synchronized with mutations.
 
@@ -35,7 +35,7 @@ For editor integration, use the compilation database in `out/build/compile_comma
 - `include/spring2.h` and `src/capi/`: public C API and its implementation.
 - `tests/`: unit, integration, smoke, fuzz, benchmark, and compatibility tests.
 - `cmake/`: build and test configuration.
-- `tools/dev/`: developer and release-maintenance tools.
+- `tools/dev/`: developer and release-maintenance tools; shared helpers and lint stubs are in `tools/dev/support/`.
 - `vendor/`: modified dependencies; see [vendor maintenance](VENDORS.md).
 
 ## Formatting and static analysis
@@ -43,11 +43,13 @@ For editor integration, use the compilation database in `out/build/compile_comma
 Format C++ with `clang-format`. Run analysis from the repository root:
 
 ```bash
-python tools/dev/lint/clang_tidy.py
-python tools/dev/lint/cppcheck.py
+cmake --build out/build --target spring-clang-tidy
+out/build/spring-clang-tidy
+cmake --build out/build --target spring-cppcheck
+out/build/spring-cppcheck
 ```
 
-Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `clang_tidy.py --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `python tools/dev/smoke/valgrind_smoke.py` for leak checks.
+Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `cmake --build out/build --target spring-valgrind-smoke` and then `out/build/spring-valgrind-smoke` for leak checks.
 
 ## Fuzzing and benchmarks
 
@@ -78,10 +80,10 @@ The [archive format specification](../spec/ARCHIVE_FORMAT.md) defines the compat
 
 1. Prefer additive changes and preserve reading of older archives. Do not reorder or retype existing metadata fields. Route decoding by creator version and reject unknown sidecar versions.
 2. Update the format version and writer selection as needed in `src/common/params.h` and `src/common/params.cpp`; update the creator-version gate in `src/decompression/workflow/archive_decompression_plan.cpp` when needed.
-3. Update the specification, `tools/dev/check_archive_spec.py`, and relevant unit, integration, and fuzz tests. The independent reader checks metadata against frozen fixtures and `spring2 --preview --json`. Run `ctest --test-dir out/build --output-on-failure --tests-regex '^(spec_reader|integration_compat)$'`.
+3. Update the specification, `tools/dev/support/archive_spec.cpp`, and relevant unit, integration, and fuzz tests. The independent reader checks metadata against frozen fixtures and `spring2 --preview --json`. Build `spring-check-archive-spec`, then run `ctest --test-dir out/build --output-on-failure --tests-regex '^(spec_reader|integration_compat)$'`.
 4. For user-visible changes, update preview/audit output and the [inspection documentation](../user/ARCHIVE_INSPECTION.md). Record the format impact and older-reader compatibility in the changelog.
 
-Never overwrite historical archives in `data/mint/`. Before a release, add a new version's fixtures and update `manifest.tsv`. The existing `tools/dev/mint_compat_fixtures.py` targets the removed assay-specific compression flags and must be updated before it can mint SPRING2 2.0 fixtures.
+Never overwrite historical archives in `data/mint/`. Before a release, add a new version's fixtures and update `manifest.tsv`. The existing `spring-mint-fixtures` tool targets the removed assay-specific compression flags and must be updated before it can mint SPRING2 2.0 fixtures.
 
 ## C API changes
 
@@ -95,4 +97,4 @@ ctest --test-dir <build-dir> --output-on-failure --tests-regex '^capi'
 
 ## Vendor and release maintenance
 
-Follow the [vendor maintenance guide](VENDORS.md) when changing dependencies. Keep vendored licenses, versions, and the `VENDORED_COMPONENTS` list in `tools/dev/generate_sbom.py` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).
+Follow the [vendor maintenance guide](VENDORS.md) when changing dependencies. Keep vendored licenses, versions, and the component list in `tools/dev/generate_sbom.cpp` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).

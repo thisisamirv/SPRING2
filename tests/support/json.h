@@ -40,11 +40,20 @@ public:
   static auto parse(std::string_view text) -> Json;
 
   auto set(const std::string &key, Json value) -> Json &;
+  auto erase(const std::string &key) -> bool;
+  [[nodiscard]] auto find(const std::string &key) const -> const Json *;
   [[nodiscard]] auto at(const std::string &key) const -> const Json &;
+  [[nodiscard]] auto items() -> Array &;
   [[nodiscard]] auto items() const -> const Array &;
   [[nodiscard]] auto number() const -> double;
   [[nodiscard]] auto integer() const -> std::int64_t;
   [[nodiscard]] auto string() const -> const std::string &;
+  [[nodiscard]] auto boolean() const -> bool;
+  [[nodiscard]] auto is_null() const -> bool;
+  [[nodiscard]] auto is_array() const -> bool;
+  [[nodiscard]] auto is_object() const -> bool;
+  [[nodiscard]] auto is_string() const -> bool;
+  [[nodiscard]] auto dump(int precision = 12) const -> std::string;
   void save(const std::filesystem::path &path, int precision = 12) const;
 
 private:

@@ -17,6 +17,178 @@ enable_testing()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
+add_executable(cppcheck-driver-tests tests/dev/cppcheck_driver_tests.cpp)
+target_include_directories(cppcheck-driver-tests PRIVATE "${source_dir}/common")
+target_link_libraries(cppcheck-driver-tests PRIVATE spring_platform)
+target_compile_definitions(cppcheck-driver-tests
+	PRIVATE
+		SPRING_CPPCHECK_DRIVER="$<TARGET_FILE:spring-cppcheck>"
+		SPRING_DEV_TEST_ROOT="${CMAKE_SOURCE_DIR}"
+)
+spring_apply_common_target_settings(cppcheck-driver-tests)
+spring_link_windows_system_libraries(cppcheck-driver-tests)
+add_dependencies(cppcheck-driver-tests spring-cppcheck)
+add_test(NAME cppcheck_driver COMMAND cppcheck-driver-tests)
+
+add_executable(mint-fixtures-test-tool EXCLUDE_FROM_ALL
+	tools/dev/mint_compat_fixtures.cpp
+)
+target_include_directories(mint-fixtures-test-tool
+	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+)
+target_compile_definitions(mint-fixtures-test-tool
+	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_BINARY_DIR}/mint-fixture-test-data"
+)
+target_link_libraries(mint-fixtures-test-tool PRIVATE spring_platform)
+spring_apply_common_target_settings(mint-fixtures-test-tool)
+spring_link_windows_system_libraries(mint-fixtures-test-tool)
+
+add_executable(mint-fixtures-tests tests/dev/mint_fixture_tests.cpp)
+target_include_directories(mint-fixtures-tests PRIVATE "${source_dir}/common")
+target_compile_definitions(mint-fixtures-tests
+	PRIVATE
+		SPRING_MINT_TEST_ROOT="${CMAKE_BINARY_DIR}/mint-fixture-test-data"
+		SPRING_MINT_TEST_TOOL="$<TARGET_FILE:mint-fixtures-test-tool>"
+)
+target_link_libraries(mint-fixtures-tests PRIVATE spring_platform)
+spring_apply_common_target_settings(mint-fixtures-tests)
+spring_link_windows_system_libraries(mint-fixtures-tests)
+add_dependencies(mint-fixtures-tests mint-fixtures-test-tool)
+add_test(NAME mint_fixtures COMMAND mint-fixtures-tests)
+
+add_executable(sbom-generator-tests
+	tests/dev/sbom_generator_tests.cpp
+	tests/support/json.cpp
+)
+target_include_directories(sbom-generator-tests
+	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tests/support"
+)
+target_compile_definitions(sbom-generator-tests
+	PRIVATE SPRING_SBOM_TEST_TOOL="$<TARGET_FILE:spring-generate-sbom>"
+)
+target_link_libraries(sbom-generator-tests PRIVATE spring_platform)
+spring_apply_common_target_settings(sbom-generator-tests)
+spring_link_windows_system_libraries(sbom-generator-tests)
+add_dependencies(sbom-generator-tests spring-generate-sbom)
+add_test(NAME sbom_generator COMMAND sbom-generator-tests)
+
+add_executable(assay-reference-tests
+	tests/dev/assay_reference_tests.cpp
+	tools/dev/support/assay_reference.cpp
+	${source_dir}/archive/sha256.cpp
+)
+target_include_directories(assay-reference-tests
+	PRIVATE "${source_dir}/common" "${source_dir}/archive"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support"
+)
+target_compile_definitions(assay-reference-tests
+	PRIVATE SPRING_ASSAY_TEST_TOOL="$<TARGET_FILE:spring-build-assay-reference>"
+)
+target_link_libraries(assay-reference-tests
+	PRIVATE spring_platform ZLIB::ZLIB Threads::Threads
+)
+spring_apply_common_target_settings(assay-reference-tests)
+spring_link_windows_system_libraries(assay-reference-tests)
+spring_dev_enable_utf8_paths(assay-reference-tests)
+add_dependencies(assay-reference-tests spring-build-assay-reference)
+add_test(NAME assay_reference COMMAND assay-reference-tests)
+
+add_executable(archive-spec-core-tests
+	tests/dev/archive_spec_tests.cpp
+	tools/dev/support/archive_spec.cpp
+	tools/dev/support/archive_spec_digest.cpp
+	tests/support/json.cpp
+)
+target_include_directories(archive-spec-core-tests
+	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+		"${CMAKE_SOURCE_DIR}/tests/support"
+)
+target_compile_definitions(archive-spec-core-tests
+	PRIVATE
+		SPRING_SPEC_FIXTURES="${CMAKE_SOURCE_DIR}/data/mint"
+		SPRING_SPEC_TOOL="$<TARGET_FILE:spring-check-archive-spec>"
+)
+target_link_libraries(archive-spec-core-tests PRIVATE spring_platform)
+if(WIN32)
+	target_link_libraries(archive-spec-core-tests PRIVATE bcrypt)
+elseif(NOT APPLE)
+	target_link_libraries(archive-spec-core-tests PRIVATE OpenSSL::Crypto)
+endif()
+spring_apply_common_target_settings(archive-spec-core-tests)
+spring_link_windows_system_libraries(archive-spec-core-tests)
+spring_dev_enable_utf8_paths(archive-spec-core-tests)
+add_dependencies(archive-spec-core-tests spring-check-archive-spec)
+add_test(NAME archive_spec_core COMMAND archive-spec-core-tests)
+set_tests_properties(archive_spec_core PROPERTIES TIMEOUT 600)
+
+add_executable(compile-database-tests
+	tests/dev/compile_database_tests.cpp
+	tools/dev/support/compile_database.cpp
+	tools/dev/support/command_runner.cpp
+	tests/support/json.cpp
+)
+target_include_directories(compile-database-tests
+	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+		"${CMAKE_SOURCE_DIR}/tests/support"
+)
+target_link_libraries(compile-database-tests PRIVATE spring_platform Threads::Threads)
+if(WIN32)
+	target_link_libraries(compile-database-tests PRIVATE shell32)
+endif()
+spring_apply_common_target_settings(compile-database-tests)
+spring_link_windows_system_libraries(compile-database-tests)
+spring_dev_enable_utf8_paths(compile-database-tests)
+add_test(NAME compile_database COMMAND compile-database-tests)
+set_tests_properties(compile_database PROPERTIES TIMEOUT 60)
+
+add_executable(lint-cache-tests
+	tests/dev/lint_cache_tests.cpp
+	tools/dev/support/lint_cache.cpp
+	tests/support/json.cpp
+	${source_dir}/archive/sha256.cpp
+)
+target_include_directories(lint-cache-tests
+	PRIVATE "${source_dir}/common" "${source_dir}/archive"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support" "${CMAKE_SOURCE_DIR}/tests/support"
+)
+target_link_libraries(lint-cache-tests PRIVATE spring_platform)
+spring_apply_common_target_settings(lint-cache-tests)
+spring_link_windows_system_libraries(lint-cache-tests)
+spring_dev_enable_utf8_paths(lint-cache-tests)
+add_test(NAME lint_cache COMMAND lint-cache-tests)
+
+add_executable(clang-tidy-test-tool EXCLUDE_FROM_ALL ${spring_clang_tidy_sources})
+target_compile_definitions(clang-tidy-test-tool
+	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_BINARY_DIR}/clang-tidy-test-data"
+)
+target_include_directories(clang-tidy-test-tool PRIVATE
+	"${source_dir}/common" "${source_dir}/archive"
+	"${CMAKE_SOURCE_DIR}/tests/support" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+)
+target_link_libraries(clang-tidy-test-tool PRIVATE spring_platform Threads::Threads)
+spring_apply_common_target_settings(clang-tidy-test-tool)
+spring_link_windows_system_libraries(clang-tidy-test-tool)
+spring_dev_enable_utf8_paths(clang-tidy-test-tool)
+
+add_executable(clang-tidy-driver-tests
+	tests/dev/clang_tidy_driver_tests.cpp
+	tests/support/json.cpp
+)
+target_include_directories(clang-tidy-driver-tests PRIVATE
+	"${source_dir}/common" "${CMAKE_SOURCE_DIR}/tests/support"
+)
+target_compile_definitions(clang-tidy-driver-tests PRIVATE
+	SPRING_TIDY_TEST_ROOT="${CMAKE_BINARY_DIR}/clang-tidy-test-data"
+	SPRING_TIDY_TEST_TOOL="$<TARGET_FILE:clang-tidy-test-tool>"
+)
+target_link_libraries(clang-tidy-driver-tests PRIVATE spring_platform)
+spring_apply_common_target_settings(clang-tidy-driver-tests)
+spring_link_windows_system_libraries(clang-tidy-driver-tests)
+spring_dev_enable_utf8_paths(clang-tidy-driver-tests)
+add_dependencies(clang-tidy-driver-tests clang-tidy-test-tool)
+add_test(NAME clang_tidy_driver COMMAND clang-tidy-driver-tests)
+set_tests_properties(clang_tidy_driver PROPERTIES TIMEOUT 120)
+
 set(SPRING_TEST_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/out/tests")
 file(MAKE_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}")
 
@@ -222,12 +394,11 @@ add_test(
 )
 set_tests_properties(smoke_pipeline PROPERTIES TIMEOUT 360)
 
-# Independent Python reader for docs/spec/ARCHIVE_FORMAT.md: parses every
+# Independent reader for docs/spec/ARCHIVE_FORMAT.md: parses every
 # frozen compat fixture and cross-checks cp.bin against `spring2 -p --json`.
 add_test(
 	NAME spec_reader
-	COMMAND ${Python3_EXECUTABLE}
-		"${CMAKE_SOURCE_DIR}/tools/dev/check_archive_spec.py" --spring2
+	COMMAND spring-check-archive-spec --spring2
 		$<TARGET_FILE:spring2> "${CMAKE_SOURCE_DIR}/data/mint"
 )
 set_tests_properties(spec_reader

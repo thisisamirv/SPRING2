@@ -1,0 +1,138 @@
+#include "assay_reference.h"
+#include "sha256.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace {
+namespace fs = std::filesystem;
+constexpr std::string_view kGenomeSha256 =
+    "c1dd87068c254eb53d944f71e51d1311964fce8de24d6fc0effc9c61c01527d4";
+constexpr std::string_view kAnnotationSha256 =
+    "d6e6fe0515c95b2a8cd36a853c1989cee9115c736c60237c56ae92b9daaaf7c4";
+constexpr std::string_view kReferenceSha256 =
+    "ce308bc51384fe00b4ab2055e9a1a7a84cff6e087df2936765fbf8a7c1ba89da";
+
+struct Options {
+  fs::path genome;
+  fs::path annotation;
+  fs::path output;
+  unsigned int threads =
+      std::max(1U, std::thread::hardware_concurrency() > 1
+                       ? std::thread::hardware_concurrency() - 1
+                       : 1U);
+};
+
+auto parse_args(int argc, char **argv) -> Options {
+  Options options;
+  for (int index = 1; index < argc; ++index) {
+    const std::string arg(argv[index]);
+    if (arg == "--help" || arg == "-h") {
+      std::cout << "Usage: spring-build-assay-reference --genome hg38.fa.gz "
+                   "--annotation gencode.v49.annotation.gtf.gz --output PATH "
+                   "[--threads N]\n";
+      std::exit(0);
+    }
+    const auto equals = arg.find('=');
+    const auto name = arg.substr(0, equals);
+    if (name != "--genome" && name != "--annotation" && name != "--output" &&
+        name != "--threads") {
+      throw std::runtime_error("Invalid argument: " + arg);
+    }
+    std::string value;
+    if (equals != std::string::npos) {
+      value = arg.substr(equals + 1);
+    } else if (index + 1 < argc) {
+      value = argv[++index];
+    } else {
+      throw std::runtime_error("Missing value for " + name);
+    }
+    if (name == "--genome") {
+      options.genome = value;
+    } else if (name == "--annotation") {
+      options.annotation = value;
+    } else if (name == "--output") {
+      options.output = value;
+    } else {
+      const auto result = std::from_chars(
+          value.data(), value.data() + value.size(), options.threads);
+      if (result.ec != std::errc{} ||
+          result.ptr != value.data() + value.size() || options.threads == 0) {
+        throw std::runtime_error("--threads must be at least 1");
+      }
+    }
+  }
+  if (options.genome.empty() || options.annotation.empty() ||
+      options.output.empty()) {
+    throw std::runtime_error(
+        "--genome, --annotation, and --output are required");
+  }
+  return options;
+}
+
+void verify(const fs::path &path, std::string_view expected) {
+  const auto digest = spring::sha256_to_hex(spring::sha256_file(path.string()));
+  if (digest != expected) {
+    throw std::runtime_error("SHA-256 mismatch for " + path.string() + ": " +
+                             digest);
+  }
+}
+
+void write_new(const fs::path &path, const std::string &contents) {
+  std::FILE *output = nullptr;
+#if defined(_MSC_VER)
+  if (_wfopen_s(&output, path.c_str(), L"wbx") != 0) {
+    output = nullptr;
+  }
+#elif defined(_WIN32)
+  output = _wfopen(path.c_str(), L"wbx");
+#else
+  output = std::fopen(path.c_str(), "wbx");
+#endif
+  if (output == nullptr) {
+    throw std::runtime_error("Cannot create output: " + path.string());
+  }
+  const bool written = std::fwrite(contents.data(), 1, contents.size(),
+                                   output) == contents.size();
+  const bool closed = std::fclose(output) == 0;
+  if (!written || !closed) {
+    throw std::runtime_error("Cannot write output: " + path.string());
+  }
+}
+} // namespace
+
+auto main(int argc, char **argv) -> int {
+  try {
+    const auto options = parse_args(argc, argv);
+    if (fs::exists(options.output)) {
+      throw std::runtime_error("Output already exists: " +
+                               options.output.string());
+    }
+    std::cerr << "Verifying input checksums...\n";
+    verify(options.genome, kGenomeSha256);
+    verify(options.annotation, kAnnotationSha256);
+    const auto result = assay_reference::build(
+        options.genome, options.annotation, assay_reference::default_config(),
+        options.threads);
+    const auto digest = spring::sha256_to_hex(spring::sha256_bytes(result));
+    if (digest != kReferenceSha256) {
+      throw std::runtime_error("Generated reference SHA-256 mismatch: " +
+                               digest);
+    }
+    write_new(options.output, result);
+    std::cout << "Created " << options.output.string() << " (SHA-256 " << digest
+              << ")\n";
+    return 0;
+  } catch (const std::exception &error) {
+    std::cerr << "Error: " << error.what() << '\n';
+    return 1;
+  }
+}

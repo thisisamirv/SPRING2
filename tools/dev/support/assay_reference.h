@@ -1,0 +1,22 @@
+#ifndef SPRING_DEV_ASSAY_REFERENCE_H_
+#define SPRING_DEV_ASSAY_REFERENCE_H_
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace assay_reference {
+
+struct Config {
+  std::vector<std::string> transcripts;
+  std::vector<std::string> regions;
+};
+
+auto build(const std::filesystem::path &genome,
+           const std::filesystem::path &annotation, const Config &config,
+           unsigned int threads) -> std::string;
+auto default_config() -> Config;
+
+} // namespace assay_reference
+
+#endif

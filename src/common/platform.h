@@ -15,6 +15,13 @@ struct ProcessResult {
   std::string launch_error;
 };
 
+struct ProcessOptions {
+  const std::filesystem::path *stdout_path = nullptr;
+  const std::filesystem::path *stderr_path = nullptr;
+  bool capture_stderr = true;
+  bool null_stdin = false;
+};
+
 struct PrivateDirectoryResult {
   bool created = false;
   // If permissions fail, cleanup_error describes a failed cleanup attempt.
@@ -49,11 +56,18 @@ struct PrivateDirectoryResult {
 // Normalizes a wait/system status without changing non-exit statuses.
 [[nodiscard]] auto normalize_process_status(int status) -> int;
 
-// Runs directly, without a shell. If provided, capture_path receives combined
-// standard output and error. The status is the normalized child exit status.
+// Runs directly, without a shell. If provided, capture_path receives standard
+// output and, by default, standard error. When capture_stderr is false and
+// capture_path is provided, standard error is discarded.
+// The status is the normalized child exit status.
 [[nodiscard]] auto run_process(const std::vector<std::string> &command_args,
-                               const std::filesystem::path *capture_path)
-    -> ProcessResult;
+                               const std::filesystem::path *capture_path,
+                               bool capture_stderr = true) -> ProcessResult;
+
+// Separately captures stderr when stderr_path is provided. null_stdin supplies
+// an empty input stream to the child.
+[[nodiscard]] auto run_process(const std::vector<std::string> &command_args,
+                               const ProcessOptions &options) -> ProcessResult;
 
 } // namespace spring::platform
 
