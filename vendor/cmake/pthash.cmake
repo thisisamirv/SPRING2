@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.31)
 project(pthash LANGUAGES CXX)
 add_library(pthash INTERFACE)
 # Vendor headers are SYSTEM; src/ stays a regular include so first-party

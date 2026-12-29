@@ -177,6 +177,7 @@ endfunction()
 if(MSVC)
     set_source_files_properties(
         ${source_dir}/encode/compression_dispatch_encoder.cpp
+        ${source_dir}/reorder/compression_dispatch_reorder.cpp
         PROPERTIES COMPILE_OPTIONS "/bigobj"
     )
 elseif(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
@@ -306,14 +307,13 @@ if(WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 
 if(WIN32)
-    # Merge UTF-8 activeCodePage into the linker-embedded app manifest so
-    # narrow main() argv uses UTF-8 on Windows 10 1903+ (avoid embedding the
-    # same RT_MANIFEST via .rc, which duplicates CMake's /MANIFEST:EMBED).
+    # Merge UTF-8 activeCodePage into the embedded app manifest so narrow
+    # main() argv uses UTF-8 on Windows 10 1903+. Listing it as a source lets
+    # CMake merge it for incremental (Debug) and full links alike.
     if(MSVC)
-        target_link_options(
+        target_sources(
             spring2
-            PRIVATE
-                "/MANIFESTINPUT:${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest"
+            PRIVATE ${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest
         )
     endif()
 endif()

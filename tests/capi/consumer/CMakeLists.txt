@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.31)
 project(spring2_consumer C)
 
 # Verifies an installed libspring2 package: find_package(), the imported

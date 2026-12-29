@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.31)
 project(spring_cloudflare_zlib C)
 # Pruned for SPRING2: gzip input, inflate, uncompress, and checksums.
 add_library(spring_cloudflare_zlib STATIC scripts/zlib.c)
@@ -70,6 +70,13 @@ if(WIN32)
     if(needs_zlib_optimization)
         if(use_msvc_flag_syntax)
             target_compile_options(spring_cloudflare_zlib PRIVATE /O2)
+            # cl rejects the default Debug /RTC1 together with /O2.
+            string(
+                REGEX REPLACE "[/-](RTC[1csu]+|Od|Ob0)"
+                ""
+                CMAKE_C_FLAGS_DEBUG
+                "${CMAKE_C_FLAGS_DEBUG}"
+            )
             message(NOTICE "Using /O2 for zlib on Windows (${compiler_label})")
         else()
             target_compile_options(spring_cloudflare_zlib PRIVATE -O2)

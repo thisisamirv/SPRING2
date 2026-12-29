@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.31)
 project(libbsc C CXX)
 add_library(libbsc STATIC scripts/libbsc.cpp scripts/libsais.c)
 target_include_directories(
@@ -55,5 +55,15 @@ if(
     AND (SPRING_LIBBSC_IS_CLANGCL OR CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
 )
     target_compile_options(libbsc PRIVATE /O2)
+    # /O2 applies in every configuration, so drop the Debug flags it conflicts
+    # with (cl rejects /RTC1 together with /O2).
+    foreach(flag_var CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG)
+        string(
+            REGEX REPLACE "[/-](RTC[1csu]+|Od|Ob0)"
+            ""
+            ${flag_var}
+            "${${flag_var}}"
+        )
+    endforeach()
     message(NOTICE "Using /O2 for libbsc on Windows MSVC-frontend builds")
 endif()
