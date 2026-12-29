@@ -160,11 +160,16 @@ TEST_CASE("SRA run accessions are extracted only from valid record headers") {
         "ERR046047");
   CHECK(spring::sra_accession_from_header(">ERR123") == "ERR123");
   CHECK(spring::sra_accession_from_header("@DRR000001.1/2") == "DRR000001");
+  CHECK(spring::sra_accession_from_header("@SRR390728.1.2 1 length=72") ==
+        "SRR390728");
   for (const auto *header : {
            "@other_SRR123.1",
            "@SRR123abc",
            "@SRR123.foo",
            "@SRR123.1suffix",
+           "@SRR123.1.",
+           "@SRR123.1.a",
+           "@SRR123.1.2.3",
            "@SRR.1",
            "SRR123.1",
            "@ERR.1",

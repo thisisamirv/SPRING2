@@ -55,13 +55,17 @@ inline constexpr std::size_t kSraRunPrefixBytes = 3;
     return {};
   }
   const auto accession = header.substr(0, end);
-  if (end < header.size() && header.at(end) == '.') {
-    ++end;
-    const auto spot_begin = end;
+  const auto skip_dot_number = [&]() -> bool {
+    const auto number_begin = ++end;
     while (end < header.size() && is_sra_digit(header.at(end))) {
       ++end;
     }
-    if (end == spot_begin) {
+    return end != number_begin;
+  };
+  // Optional ".spot", then optional ".mate" (fastq-dump --readids).
+  for (int part = 0; part < 2 && end < header.size() && header.at(end) == '.';
+       ++part) {
+    if (!skip_dot_number()) {
       return {};
     }
   }
