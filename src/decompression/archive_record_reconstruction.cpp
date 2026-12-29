@@ -381,13 +381,6 @@ auto decode_short_mate(const short_step_state &state,
   auto &read_lengths_buffer_2 = *state.read_lengths_buffer_2;
   auto &read_buffer_2 = *state.read_buffer_2;
   auto &readlength_cursor = *cursors.readlength;
-  auto &noise_cursor = *cursors.noise;
-  auto &noisepos_cursor = *cursors.noisepos;
-  auto &pos_cursor = *cursors.pos;
-  auto &rc_cursor = *cursors.rc;
-  auto &unaligned_cursor = *cursors.unaligned;
-  auto &pos_pair_cursor = *cursors.pos_pair;
-  auto &rc_pair_cursor = *cursors.rc_pair;
   const auto read_flag = mate.read_flag;
   const auto read_1_position = mate.read_1_position;
   const auto read_1_orientation = mate.read_1_orientation;
@@ -397,16 +390,21 @@ auto decode_short_mate(const short_step_state &state,
   read_lengths_buffer_2.at(read_index) =
       readlength_cursor.read<uint16_t>("mate read length");
   if (!read_2_is_singleton) {
+    auto &noise_cursor = *cursors.noise;
+    auto &noisepos_cursor = *cursors.noisepos;
     uint64_t read_2_position = 0;
-    char read_2_orientation = 'd';
+    char read_2_orientation;
     if (read_flag == '1' || read_flag == '4') {
+      auto &pos_cursor = *cursors.pos;
+      auto &rc_cursor = *cursors.rc;
       read_2_position = pos_cursor.read<uint64_t>("mate position");
       read_2_orientation = rc_cursor.read_char("mate orientation");
       if (read_2_orientation != 'd' && read_2_orientation != 'r') {
         throw std::runtime_error("Corrupt archive: invalid mate orientation.");
       }
     } else {
-      auto &pos_pair = engaged_cursor(pos_pair_cursor, "mate position stream");
+      auto &pos_pair =
+          engaged_cursor(*cursors.pos_pair, "mate position stream");
       const auto mate_position_delta =
           pos_pair.read<int16_t>("mate position delta");
       const int64_t mate_position_signed =
@@ -416,7 +414,8 @@ auto decode_short_mate(const short_step_state &state,
         throw std::runtime_error("Corrupt archive: negative mate position");
       }
       read_2_position = static_cast<uint64_t>(mate_position_signed);
-      auto &rc_pair = engaged_cursor(rc_pair_cursor, "mate orientation stream");
+      auto &rc_pair =
+          engaged_cursor(*cursors.rc_pair, "mate orientation stream");
       const char relative_orientation_flag =
           rc_pair.read_char("relative mate orientation");
       if (relative_orientation_flag != '0' &&
@@ -445,9 +444,9 @@ auto decode_short_mate(const short_step_state &state,
             : reverse_complement(
                   read, static_cast<int>(read_lengths_buffer_2.at(read_index)));
   } else {
-    unaligned_cursor.read_string(read_buffer_2.at(read_index),
-                                 read_lengths_buffer_2.at(read_index),
-                                 "unaligned mate read");
+    cursors.unaligned->read_string(read_buffer_2.at(read_index),
+                                   read_lengths_buffer_2.at(read_index),
+                                   "unaligned mate read");
   }
 }
 
@@ -664,10 +663,6 @@ auto reconstruct_short_block(const short_step_state &state,
   const auto &input_id_paths = *state.input_id_paths;
   const auto &monolithic_id_blocks = *state.monolithic_id_blocks;
   const auto &monolithic_id = *state.monolithic_id;
-  auto &read_lengths_buffer_1 = *state.read_lengths_buffer_1;
-  auto &read_lengths_buffer_2 = *state.read_lengths_buffer_2;
-  auto &quality_buffer = *state.quality_buffer;
-  auto &id_buffer = *state.id_buffer;
   const auto preserve_quality = state.preserve_quality;
   const auto preserve_id = state.preserve_id;
   const auto paired_id_match = state.paired_id_match;
@@ -680,6 +675,7 @@ auto reconstruct_short_block(const short_step_state &state,
   const auto thread_id = position.thread_id;
 
   if (thread_id * num_reads_per_block < num_reads_cur_step) {
+    auto &id_buffer = *state.id_buffer;
     const uint32_t thread_read_count = compute_thread_read_count(
         num_reads_cur_step, num_reads_per_block, thread_id);
     const uint64_t buffer_offset = thread_id * num_reads_per_block;
@@ -696,6 +692,9 @@ auto reconstruct_short_block(const short_step_state &state,
     }
 
     if (preserve_quality) {
+      auto &read_lengths_buffer_1 = *state.read_lengths_buffer_1;
+      auto &read_lengths_buffer_2 = *state.read_lengths_buffer_2;
+      auto &quality_buffer = *state.quality_buffer;
       const std::string quality_member = input_quality_paths.at(stream_index) +
                                          "." + std::to_string(block_num);
       auto &read_lengths =
@@ -1007,22 +1006,9 @@ auto load_short_side_streams(const short_side_stream_request &request,
   const auto cb_prefix_stripped = request.cb_prefix_stripped;
   const auto num_reads = request.num_reads;
   const auto num_reads_per_block = request.num_reads_per_block;
-  auto &monolithic_id_blocks = *targets.monolithic_id_blocks;
-  auto &monolithic_id = *targets.monolithic_id;
-  auto &tail_bytes_1 = *targets.tail_bytes_1;
-  auto &tail_bytes_2 = *targets.tail_bytes_2;
-  auto &tail_cursor_1 = *targets.tail_cursor_1;
-  auto &tail_cursor_2 = *targets.tail_cursor_2;
-  auto &tail_cursor_storage_1 = *targets.tail_cursor_storage_1;
-  auto &tail_cursor_storage_2 = *targets.tail_cursor_storage_2;
-  auto &adapter_bytes_1 = *targets.adapter_bytes_1;
-  auto &adapter_bytes_2 = *targets.adapter_bytes_2;
-  auto &adapter_cursor_1 = *targets.adapter_cursor_1;
-  auto &adapter_cursor_2 = *targets.adapter_cursor_2;
-  auto &cb_seq_bytes = *targets.cb_seq_bytes;
-  auto &cb_qual_bytes = *targets.cb_qual_bytes;
-
   if (preserve_id) {
+    auto &monolithic_id_blocks = *targets.monolithic_id_blocks;
+    auto &monolithic_id = *targets.monolithic_id;
     const uint32_t file_read_count = paired_end ? (num_reads / 2) : num_reads;
     monolithic_id_blocks.at(0) = slice_monolithic_id_blocks(
         artifact, input_id_paths.at(0) + ".bsc", cp.read_info.file_len_id_thr,
@@ -1037,10 +1023,16 @@ auto load_short_side_streams(const short_side_stream_request &request,
   }
 
   if (poly_at_stripped) {
+    auto &tail_bytes_1 = *targets.tail_bytes_1;
+    auto &tail_cursor_1 = *targets.tail_cursor_1;
+    auto &tail_cursor_storage_1 = *targets.tail_cursor_storage_1;
     tail_bytes_1 = archive_member_bytes(artifact, "tail_1.bin");
     tail_cursor_storage_1.emplace(tail_bytes_1);
     tail_cursor_1 = &*tail_cursor_storage_1;
     if (paired_end) {
+      auto &tail_bytes_2 = *targets.tail_bytes_2;
+      auto &tail_cursor_2 = *targets.tail_cursor_2;
+      auto &tail_cursor_storage_2 = *targets.tail_cursor_storage_2;
       tail_bytes_2 = archive_member_bytes(artifact, "tail_2.bin");
       tail_cursor_storage_2.emplace(tail_bytes_2);
       tail_cursor_2 = &*tail_cursor_storage_2;
@@ -1048,10 +1040,14 @@ auto load_short_side_streams(const short_side_stream_request &request,
   }
 
   if (atac_adapter_stripped) {
+    auto &adapter_bytes_1 = *targets.adapter_bytes_1;
+    auto &adapter_cursor_1 = *targets.adapter_cursor_1;
     adapter_bytes_1 =
         decompress_archive_bsc_member(artifact, "atac_adapter_1.bin.bsc");
     adapter_cursor_1.emplace(adapter_bytes_1);
     if (paired_end) {
+      auto &adapter_bytes_2 = *targets.adapter_bytes_2;
+      auto &adapter_cursor_2 = *targets.adapter_cursor_2;
       adapter_bytes_2 =
           decompress_archive_bsc_member(artifact, "atac_adapter_2.bin.bsc");
       adapter_cursor_2.emplace(adapter_bytes_2);
@@ -1059,9 +1055,10 @@ auto load_short_side_streams(const short_side_stream_request &request,
   }
 
   if (cb_prefix_stripped) {
-    cb_seq_bytes = decompress_archive_bsc_member(artifact, "cb_prefix.dna.bsc");
+    *targets.cb_seq_bytes =
+        decompress_archive_bsc_member(artifact, "cb_prefix.dna.bsc");
     if (preserve_quality) {
-      cb_qual_bytes =
+      *targets.cb_qual_bytes =
           decompress_archive_bsc_member(artifact, "cb_prefix.qual.bsc");
     }
   }
@@ -1075,10 +1072,6 @@ auto reconstruct_long_block(const long_step_state &state,
   const auto &input_quality_paths = *state.input_quality_paths;
   const auto &input_id_paths = *state.input_id_paths;
   const auto &input_read_length_paths = *state.input_read_length_paths;
-  auto &read_buffer = *state.read_buffer;
-  auto &id_buffer = *state.id_buffer;
-  auto &quality_buffer = *state.quality_buffer;
-  auto &read_lengths_buffer = *state.read_lengths_buffer;
   const auto paired_id_match = state.paired_id_match;
   const auto preserve_id = state.preserve_id;
   const auto preserve_quality = state.preserve_quality;
@@ -1091,6 +1084,9 @@ auto reconstruct_long_block(const long_step_state &state,
   const auto thread_id = position.thread_id;
 
   if (thread_id * num_reads_per_block < num_reads_cur_step) {
+    auto &read_buffer = *state.read_buffer;
+    auto &id_buffer = *state.id_buffer;
+    auto &read_lengths_buffer = *state.read_lengths_buffer;
     const uint32_t thread_read_count = compute_thread_read_count(
         num_reads_cur_step, num_reads_per_block, thread_id);
     const uint64_t buffer_offset = thread_id * num_reads_per_block;
@@ -1139,6 +1135,7 @@ auto reconstruct_long_block(const long_step_state &state,
     }
 
     if (preserve_quality) {
+      auto &quality_buffer = *state.quality_buffer;
       const std::string quality_member =
           block_file_path(input_quality_paths.at(stream_index), block_num);
       if (cp.read_info.legacy_spring) {
@@ -1212,8 +1209,6 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
   const auto &cb_qual_cursor = *state.cb_qual_cursor;
   const auto *const tail_cursor_1 = state.tail_cursor_1;
   const auto *const tail_cursor_2 = state.tail_cursor_2;
-  auto &adapter_cursor_1 = *state.adapter_cursor_1;
-  auto &adapter_cursor_2 = *state.adapter_cursor_2;
 
   if (cb_prefix_stripped) {
     if (cb_seq_cursor != cb_seq_bytes.size()) {
@@ -1234,6 +1229,8 @@ auto ensure_short_streams_consumed(const short_step_state &state) -> void {
     }
   }
   if (atac_adapter_stripped) {
+    auto &adapter_cursor_1 = *state.adapter_cursor_1;
+    auto &adapter_cursor_2 = *state.adapter_cursor_2;
     if (adapter_cursor_1.has_value()) {
       adapter_cursor_1->ensure_exhausted("atac_adapter_1 stream");
     }

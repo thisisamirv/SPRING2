@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <numeric>
 
 namespace spring::bench {
 using test_support::decompressed_size;
@@ -122,7 +123,8 @@ auto steps_to_json(StepTimings steps, const std::string &total, double wall)
   return {std::move(result)};
 }
 
-auto run_benchmark(const std::string &label, std::vector<std::string> runner,
+auto run_benchmark(const std::string &label,
+                   const std::vector<std::string> &runner,
                    const std::vector<fs::path> &inputs,
                    std::size_t longest_read) -> Json {
   const bool legacy = label == "legacy";
@@ -156,9 +158,8 @@ auto run_benchmark(const std::string &label, std::vector<std::string> runner,
   }
   if (legacy) {
     compress.insert(compress.end(), {"-c", "-i"});
-    for (const fs::path &input : inputs) {
-      compress.push_back(input.string());
-    }
+    std::transform(inputs.begin(), inputs.end(), std::back_inserter(compress),
+                   [](const fs::path &input) { return input.string(); });
   } else {
     // -v enables SPRING2 step timers (progress bars are quiet-mode only).
     compress.insert(compress.end(), {"-v", "-c", "--R1", inputs[0].string()});
@@ -202,9 +203,9 @@ auto run_benchmark(const std::string &label, std::vector<std::string> runner,
   if (legacy) {
     // Legacy SPRING has no --unzip; PE takes two explicit -o paths.
     decompress.insert(decompress.end(), {"-d", "-i", archive.string(), "-o"});
-    for (const fs::path &output : outputs) {
-      decompress.push_back(output.string());
-    }
+    std::transform(outputs.begin(), outputs.end(),
+                   std::back_inserter(decompress),
+                   [](const fs::path &output) { return output.string(); });
   } else {
     // Without --unzip, gzipped originals are restored as .R1.gz/.R2.gz.
     decompress.insert(decompress.end(), {"-v", "-d", "--unzip", "-i",
@@ -213,10 +214,11 @@ auto run_benchmark(const std::string &label, std::vector<std::string> runner,
   options.log_path = comparison_dir() / "logs" / (label + "_decompress.log");
   const CommandMetrics decompression = run_process(decompress, options);
 
-  std::int64_t input_size = 0;
-  for (const fs::path &input : inputs) {
-    input_size += decompressed_size(input);
-  }
+  const std::int64_t input_size =
+      std::accumulate(inputs.begin(), inputs.end(), std::int64_t{0},
+                      [](std::int64_t size, const fs::path &input) {
+                        return size + decompressed_size(input);
+                      });
   const std::int64_t output_size =
       fs::exists(archive) ? static_cast<std::int64_t>(fs::file_size(archive))
                           : 0;
@@ -259,9 +261,8 @@ using Row = std::vector<std::string>;
 
 void print_table(const Row &headers, const std::vector<Row> &rows) {
   std::vector<std::size_t> widths;
-  for (const std::string &header : headers) {
-    widths.push_back(display_width(header));
-  }
+  std::transform(headers.begin(), headers.end(), std::back_inserter(widths),
+                 display_width);
   for (const Row &row : rows) {
     for (std::size_t column = 0; column < row.size(); ++column) {
       widths[column] = std::max(widths[column], display_width(row[column]));
@@ -280,9 +281,8 @@ void print_table(const Row &headers, const std::vector<Row> &rows) {
   };
   print_row(headers);
   Row rule;
-  for (const std::size_t width : widths) {
-    rule.emplace_back(width, '-');
-  }
+  std::transform(widths.begin(), widths.end(), std::back_inserter(rule),
+                 [](std::size_t width) { return std::string(width, '-'); });
   print_row(rule);
   for (const Row &row : rows) {
     print_row(row);
@@ -291,16 +291,18 @@ void print_table(const Row &headers, const std::vector<Row> &rows) {
 
 void print_comparison(const std::vector<Json> &results) {
   std::vector<Row> rows;
-  for (const Json &result : results) {
-    rows.push_back(
-        {result.at("label").string(),
-         format_thousands(result.at("output_size").integer()),
-         format_fixed(result.at("compression_ratio").number(), 3) + "x",
-         format_fixed(result.at("reduction_percent").number(), 2) + "%",
-         format_fixed(result.at("compress_elapsed_seconds").number(), 1),
-         format_fixed(result.at("decompress_elapsed_seconds").number(), 1),
-         result.at("roundtrip_status").string()});
-  }
+  std::transform(
+      results.begin(), results.end(), std::back_inserter(rows),
+      [](const Json &result) -> Row {
+        return {
+            result.at("label").string(),
+            format_thousands(result.at("output_size").integer()),
+            format_fixed(result.at("compression_ratio").number(), 3) + "x",
+            format_fixed(result.at("reduction_percent").number(), 2) + "%",
+            format_fixed(result.at("compress_elapsed_seconds").number(), 1),
+            format_fixed(result.at("decompress_elapsed_seconds").number(), 1),
+            result.at("roundtrip_status").string()};
+      });
   print_line("\nComparison results");
   print_line("  input (uncompressed): " +
              format_thousands(results.front().at("input_size").integer()) +

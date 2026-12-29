@@ -103,24 +103,24 @@ private:
   }
 
   auto hex_quad() -> std::uint32_t {
-    std::uint32_t value = 0;
+    std::uint32_t code_point = 0;
     for (int index = 0; index < 4; ++index) {
       if (position_ >= text_.size()) {
         fail();
       }
       const auto digit = text_[position_++];
-      value <<= 4U;
+      code_point <<= 4U;
       if (digit >= '0' && digit <= '9') {
-        value |= static_cast<std::uint32_t>(digit - '0');
+        code_point |= static_cast<std::uint32_t>(digit - '0');
       } else if (digit >= 'a' && digit <= 'f') {
-        value |= static_cast<std::uint32_t>(digit - 'a' + 10);
+        code_point |= static_cast<std::uint32_t>(digit - 'a' + 10);
       } else if (digit >= 'A' && digit <= 'F') {
-        value |= static_cast<std::uint32_t>(digit - 'A' + 10);
+        code_point |= static_cast<std::uint32_t>(digit - 'A' + 10);
       } else {
         fail();
       }
     }
-    return value;
+    return code_point;
   }
 
   static void append_utf8(std::string &result, std::uint32_t point) {
@@ -204,12 +204,12 @@ private:
       if (token.front() == '-') {
         return {static_cast<std::int64_t>(std::stoll(token))};
       }
-      const auto number = static_cast<std::uint64_t>(std::stoull(token));
-      if (number <= static_cast<std::uint64_t>(
-                        std::numeric_limits<std::int64_t>::max())) {
-        return {static_cast<std::int64_t>(number)};
+      const auto integer = static_cast<std::uint64_t>(std::stoull(token));
+      if (integer <= static_cast<std::uint64_t>(
+                         std::numeric_limits<std::int64_t>::max())) {
+        return {static_cast<std::int64_t>(integer)};
       }
-      return {number};
+      return {integer};
     }
     return {std::stod(token)};
   }
@@ -274,37 +274,37 @@ auto Json::parse(std::string_view text) -> Json {
 }
 
 auto Json::set(const std::string &key, Json value) -> Json & {
-  auto &object = std::get<Object>(data_);
-  const auto found = std::find(object.keys.begin(), object.keys.end(), key);
-  if (found == object.keys.end()) {
-    object.keys.push_back(key);
-    object.values.push_back(std::move(value));
+  auto &fields = std::get<Object>(data_);
+  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
+  if (found == fields.keys.end()) {
+    fields.keys.push_back(key);
+    fields.values.push_back(std::move(value));
   } else {
-    object.values[static_cast<std::size_t>(found - object.keys.begin())] =
+    fields.values[static_cast<std::size_t>(found - fields.keys.begin())] =
         std::move(value);
   }
   return *this;
 }
 
 auto Json::erase(const std::string &key) -> bool {
-  auto &object = std::get<Object>(data_);
-  const auto found = std::find(object.keys.begin(), object.keys.end(), key);
-  if (found == object.keys.end()) {
+  auto &fields = std::get<Object>(data_);
+  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
+  if (found == fields.keys.end()) {
     return false;
   }
-  const auto index = static_cast<std::size_t>(found - object.keys.begin());
-  object.keys.erase(found);
-  object.values.erase(object.values.begin() +
+  const auto index = static_cast<std::size_t>(found - fields.keys.begin());
+  fields.keys.erase(found);
+  fields.values.erase(fields.values.begin() +
                       static_cast<std::ptrdiff_t>(index));
   return true;
 }
 
 auto Json::find(const std::string &key) const -> const Json * {
-  const auto &object = std::get<Object>(data_);
-  const auto found = std::find(object.keys.begin(), object.keys.end(), key);
-  return found == object.keys.end() ? nullptr
-                                    : &object.values[static_cast<std::size_t>(
-                                          found - object.keys.begin())];
+  const auto &fields = std::get<Object>(data_);
+  const auto found = std::find(fields.keys.begin(), fields.keys.end(), key);
+  return found == fields.keys.end() ? nullptr
+                                    : &fields.values[static_cast<std::size_t>(
+                                          found - fields.keys.begin())];
 }
 
 auto Json::at(const std::string &key) const -> const Json & {

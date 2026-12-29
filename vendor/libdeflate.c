@@ -1546,7 +1546,7 @@ static forceinline u32 lz_hash(u32 seq, unsigned num_bits) {
 static forceinline u32 lz_extend(const u8 *const strptr, const u32 start_len,
                                  const u8 *const matchptr, const u32 max_len) {
   u32 len = start_len;
-  machine_word_t v_word = 0;
+  machine_word_t v_word;
 
   if (UNALIGNED_ACCESS_IS_FAST) {
 
@@ -1776,7 +1776,6 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
   u32 cur_pos = 0;
   u32 hash3 = 0;
   u32 hash4 = 0;
-  u32 next_hashseq = 0;
   u32 remaining = count;
 
   if (unlikely(count + HC_MATCHFINDER_REQUIRED_NBYTES > in_end - in_next)) {
@@ -1796,7 +1795,7 @@ hc_matchfinder_skip_bytes(struct hc_matchfinder *const mf,
     mf->next_tab[cur_pos] = mf->hash4_tab[hash4];
     mf->hash4_tab[hash4] = (mf_pos_t)cur_pos;
 
-    next_hashseq = get_unaligned_le32(++in_next);
+    const u32 next_hashseq = get_unaligned_le32(++in_next);
     hash3 = lz_hash(next_hashseq & U24_MASK, HC_MATCHFINDER_HASH3_ORDER);
     hash4 = lz_hash(next_hashseq, HC_MATCHFINDER_HASH4_ORDER);
     cur_pos++;
@@ -2505,18 +2504,14 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
   unsigned *precode_items = buffers.items;
   unsigned *itemptr = precode_items;
   unsigned run_start = 0;
-  unsigned run_end = 0;
-  unsigned extra_bits = 0;
-  u8 len = 0;
 
   memset(precode_freqs, 0, DEFLATE_NUM_PRECODE_SYMS * sizeof(precode_freqs[0]));
 
   run_start = 0;
   do {
 
-    len = lens[run_start];
-
-    run_end = run_start;
+    const u8 len = lens[run_start];
+    unsigned run_end = run_start;
     do {
       run_end++;
     } while (run_end != num_lens && len == lens[run_end]);
@@ -2524,7 +2519,7 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
     if (len == 0) {
 
       while ((run_end - run_start) >= PRECODE_REPEAT_ZERO_LONG_MIN) {
-        extra_bits =
+        const unsigned extra_bits =
             LIBDEFLATE_MIN((run_end - run_start) - PRECODE_REPEAT_ZERO_LONG_MIN,
                            (unsigned)PRECODE_REPEAT_ZERO_LONG_EXTRA_MAX);
         precode_freqs[PRECODE_REPEAT_ZERO_LONG]++;
@@ -2534,7 +2529,7 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
       }
 
       if ((run_end - run_start) >= PRECODE_REPEAT_MIN) {
-        extra_bits =
+        const unsigned extra_bits =
             LIBDEFLATE_MIN((run_end - run_start) - PRECODE_REPEAT_MIN,
                            (unsigned)PRECODE_REPEAT_ZERO_SHORT_EXTRA_MAX);
         precode_freqs[PRECODE_REPEAT_ZERO_SHORT]++;
@@ -2549,7 +2544,7 @@ static unsigned deflate_compute_precode_items(const u8 lens[],
         *itemptr++ = len;
         run_start++;
         do {
-          extra_bits =
+          const unsigned extra_bits =
               LIBDEFLATE_MIN((run_end - run_start) - PRECODE_REPEAT_MIN,
                              (unsigned)PRECODE_REPEAT_PREVIOUS_EXTRA_MAX);
           precode_freqs[PRECODE_REPEAT_PREVIOUS]++;
@@ -2742,11 +2737,10 @@ deflate_calculate_block_costs(const struct libdeflate_compressor *compressor,
   return costs;
 }
 
-static forceinline const u8 *
-deflate_write_uncompressed_block(struct deflate_output_bitstream *output_stream,
-                                 struct deflate_flush_state *state,
-                                 struct deflate_input_range input,
-                                 bool is_final_block) {
+static forceinline const u8 *deflate_write_uncompressed_block(
+    const struct deflate_output_bitstream *output_stream,
+    struct deflate_flush_state *state, struct deflate_input_range input,
+    bool is_final_block) {
   const u8 *in_next = input.begin;
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
@@ -2795,7 +2789,7 @@ struct deflate_block_header_options {
 };
 
 static forceinline void
-deflate_flush_bits(struct deflate_output_bitstream *output_stream,
+deflate_flush_bits(const struct deflate_output_bitstream *output_stream,
                    bitbuf_t *bitbuf, unsigned *bitcount, u8 **out_next,
                    const u8 *out_fast_end) {
   if (UNALIGNED_ACCESS_IS_FAST && likely(*out_next < out_fast_end)) {
@@ -2826,30 +2820,29 @@ static forceinline void deflate_add_bits(bitbuf_t *bitbuf, unsigned *bitcount,
 }
 
 static forceinline void
-deflate_write_precode_lens(struct libdeflate_compressor *compressor,
-                           struct deflate_output_bitstream *output_stream,
+deflate_write_precode_lens(const struct libdeflate_compressor *compressor,
+                           const struct deflate_output_bitstream *output_stream,
                            struct deflate_flush_state *state,
                            unsigned num_explicit_lens) {
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
-  unsigned precode_sym = 0;
+  const u8 *const out_fast_end = state->out_fast_end;
   unsigned index = 0;
 
   if (CAN_BUFFER(DEFLATE_PRECODE_LENGTH_BITS *
                  (DEFLATE_NUM_PRECODE_SYMS - 1))) {
-    precode_sym = deflate_precode_lens_permutation[0];
+    const unsigned first_sym = deflate_precode_lens_permutation[0];
     deflate_add_bits(&bitbuf, &bitcount,
                      (struct deflate_bits){
-                         .value = compressor->o.precode.lens[precode_sym],
+                         .value = compressor->o.precode.lens[first_sym],
                          .count = DEFLATE_PRECODE_LENGTH_BITS,
                      });
     deflate_flush_bits(output_stream, &bitbuf, &bitcount, &out_next,
                        out_fast_end);
     index = 1;
     do {
-      precode_sym = deflate_precode_lens_permutation[index];
+      const unsigned precode_sym = deflate_precode_lens_permutation[index];
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = compressor->o.precode.lens[precode_sym],
@@ -2863,7 +2856,7 @@ deflate_write_precode_lens(struct libdeflate_compressor *compressor,
                        out_fast_end);
     index = 0;
     do {
-      precode_sym = deflate_precode_lens_permutation[index];
+      const unsigned precode_sym = deflate_precode_lens_permutation[index];
       deflate_add_bits(&bitbuf, &bitcount,
                        (struct deflate_bits){
                            .value = compressor->o.precode.lens[precode_sym],
@@ -2879,22 +2872,19 @@ deflate_write_precode_lens(struct libdeflate_compressor *compressor,
   state->out_next = out_next;
 }
 
-static forceinline void
-deflate_write_precode_items(struct libdeflate_compressor *compressor,
-                            struct deflate_output_bitstream *output_stream,
-                            struct deflate_flush_state *state,
-                            unsigned num_precode_items) {
+static forceinline void deflate_write_precode_items(
+    struct libdeflate_compressor *compressor,
+    const struct deflate_output_bitstream *output_stream,
+    struct deflate_flush_state *state, unsigned num_precode_items) {
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
-  unsigned precode_sym = 0;
-  unsigned precode_item = 0;
+  const u8 *const out_fast_end = state->out_fast_end;
   unsigned index = 0;
 
   do {
-    precode_item = compressor->o.precode.items[index];
-    precode_sym =
+    const unsigned precode_item = compressor->o.precode.items[index];
+    const unsigned precode_sym =
         precode_item & ((1U << (unsigned)PRECODE_ITEM_SYMBOL_BITS) - 1U);
     STATIC_ASSERT(
         CAN_BUFFER(MAX_PRE_CODEWORD_LEN + PRECODE_REPEAT_ZERO_LONG_EXTRA_BITS));
@@ -2920,13 +2910,13 @@ deflate_write_precode_items(struct libdeflate_compressor *compressor,
 
 static forceinline const struct deflate_codes *
 deflate_write_block_header(struct libdeflate_compressor *compressor,
-                           struct deflate_output_bitstream *output_stream,
+                           const struct deflate_output_bitstream *output_stream,
                            struct deflate_flush_state *state,
                            struct deflate_block_header_options options) {
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
+  const u8 *const out_fast_end = state->out_fast_end;
   const struct deflate_codes *codes = 0;
 
   if (options.use_static_codes) {
@@ -3003,15 +2993,15 @@ struct deflate_match_args {
 };
 
 static forceinline void
-deflate_write_match(struct libdeflate_compressor *compressor,
-                    struct deflate_output_bitstream *output_stream,
+deflate_write_match(const struct libdeflate_compressor *compressor,
+                    const struct deflate_output_bitstream *output_stream,
                     struct deflate_flush_state *state,
                     const struct deflate_codes *codes,
                     struct deflate_match_args args) {
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
+  const u8 *const out_fast_end = state->out_fast_end;
 
   STATIC_ASSERT(
       CAN_BUFFER(MAX_LITLEN_CODEWORD_LEN + DEFLATE_MAX_EXTRA_LENGTH_BITS));
@@ -3053,15 +3043,15 @@ deflate_write_match(struct libdeflate_compressor *compressor,
 }
 
 static forceinline const u8 *
-deflate_write_literal_run(struct deflate_output_bitstream *output_stream,
+deflate_write_literal_run(const struct deflate_output_bitstream *output_stream,
                           struct deflate_flush_state *state,
                           const struct deflate_codes *codes, const u8 *in_next,
                           u32 litrunlen) {
   bitbuf_t bitbuf = state->bitbuf;
   unsigned bitcount = state->bitcount;
   u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
-  unsigned lit = 0;
+  const u8 *const out_fast_end = state->out_fast_end;
+  unsigned lit;
 
   if (CAN_BUFFER(4 * MAX_LITLEN_CODEWORD_LEN)) {
     for (; litrunlen >= 4; litrunlen -= 4) {
@@ -3106,7 +3096,7 @@ deflate_write_literal_run(struct deflate_output_bitstream *output_stream,
                              .value = codes->codewords.litlen[lit],
                              .count = codes->lens.litlen[lit],
                          });
-        if (litrunlen-- != 0) {
+        if (litrunlen != 0) {
           lit = *in_next++;
           deflate_add_bits(&bitbuf, &bitcount,
                            (struct deflate_bits){
@@ -3138,17 +3128,14 @@ deflate_write_literal_run(struct deflate_output_bitstream *output_stream,
 }
 
 static forceinline void
-deflate_write_sequences(struct libdeflate_compressor *compressor,
-                        struct deflate_output_bitstream *output_stream,
+deflate_write_sequences(const struct libdeflate_compressor *compressor,
+                        const struct deflate_output_bitstream *output_stream,
                         struct deflate_flush_state *state,
                         struct deflate_input_range input,
                         const struct deflate_sequence *sequences,
                         const struct deflate_codes *codes) {
   const u8 *in_next = input.begin;
-  bitbuf_t bitbuf = state->bitbuf;
-  unsigned bitcount = state->bitcount;
-  u8 *out_next = state->out_next;
-  u8 *const out_fast_end = state->out_fast_end;
+  const u8 *const out_fast_end = state->out_fast_end;
   const struct deflate_sequence *seq = 0;
 
   for (seq = sequences;; seq++) {
@@ -3172,9 +3159,9 @@ deflate_write_sequences(struct libdeflate_compressor *compressor,
     in_next += length;
   }
 
-  bitbuf = state->bitbuf;
-  bitcount = state->bitcount;
-  out_next = state->out_next;
+  bitbuf_t bitbuf = state->bitbuf;
+  unsigned bitcount = state->bitcount;
+  u8 *out_next = state->out_next;
   deflate_add_bits(&bitbuf, &bitcount,
                    (struct deflate_bits){
                        .value = codes->codewords.litlen[DEFLATE_END_OF_BLOCK],
@@ -3210,7 +3197,6 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
       .bitcount = state.bitcount,
   };
   struct deflate_block_costs costs;
-  const struct deflate_codes *codes = 0;
   u32 best_cost = 0;
 
   ASSERT(block_length >= MIN_BLOCK_LENGTH ||
@@ -3236,7 +3222,7 @@ static void deflate_flush_block(struct libdeflate_compressor *compressor,
     deflate_write_uncompressed_block(output_stream, &state, input,
                                      is_final_block);
   } else {
-    codes = deflate_write_block_header(
+    const struct deflate_codes *codes = deflate_write_block_header(
         compressor, output_stream, &state,
         (struct deflate_block_header_options){
             .is_final_block = is_final_block,
@@ -3543,7 +3529,7 @@ static size_t deflate_compress_none(const u8 *input_buffer, size_t in_nbytes,
   const u8 *in_next = input_buffer;
   const u8 *in_end = 0;
   u8 *out_next = out;
-  u8 *out_end = 0;
+  const u8 *out_end = 0;
 
   if (unlikely(in_nbytes == 0)) {
     if (out_nbytes_avail < DEFLATE_STORED_BLOCK_OVERHEAD_BYTES) {

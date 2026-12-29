@@ -31,6 +31,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -289,16 +290,14 @@ void append_fastq_record(std::string &out, const std::string &read_id,
   out += eol;
   if (fasta_mode && fasta_segments != nullptr &&
       !fasta_line_segments_are_trivial(*fasta_segments, read.size())) {
-    size_t cursor = 0;
-    uint64_t dna_total = 0;
-    for (uint32_t const len : *fasta_segments) {
-      dna_total += len;
-    }
+    const uint64_t dna_total = std::accumulate(
+        fasta_segments->begin(), fasta_segments->end(), uint64_t{0});
     if (dna_total != read.size()) {
       // Layout no longer matches (e.g. assay strip); fall back to one line.
       out += read;
       out += eol;
     } else {
+      size_t cursor = 0;
       for (const unsigned int len : *fasta_segments) {
         if (len > 0) {
           out.append(read, cursor, len);
@@ -639,7 +638,7 @@ auto read_fastq_record(std::istream &input, const std::string &read_id,
   }
   if (digests.notes != nullptr) {
     std::string_view plus(plus_line);
-    if (!plus.empty() && plus.back() == '\r') {
+    if (plus.back() == '\r') {
       plus.remove_suffix(1);
     }
     const bool matches_stored_form =
@@ -1287,8 +1286,9 @@ void write_fastq_block(std::ofstream &output_stream, std::string *id_array,
   }
 }
 
-void write_bgzf_fastq_block(std::ofstream &output_stream, std::string *id_array,
-                            std::string *read_array,
+void write_bgzf_fastq_block(std::ofstream &output_stream,
+                            const std::string *id_array,
+                            const std::string *read_array,
                             const std::string *quality_array,
                             const uint32_t &num_reads, const int &num_thr,
                             const int &compression_level, const bool use_crlf,
@@ -1393,7 +1393,6 @@ auto split_ids_into_columns(std::string *id_array, uint32_t num_ids)
       append_id_token(columns.non_alpha.at(num_pairs), id, pos, end);
       pos = end;
       if (pos < id.size()) {
-        end = pos;
         while (end < id.size() &&
                (is_alnum_byte(static_cast<unsigned char>(id.at(end))) != 0)) {
           ++end;
@@ -1767,13 +1766,17 @@ auto compress_id_block_bytes(std::string *id_array, const uint32_t &num_ids,
     }
   }
 
-  std::size_t est_size = (3U * sizeof(uint32_t)) + count_sz;
-  for (const auto &column : columns.non_alpha) {
-    est_size += sizeof(uint32_t) + column.size();
-  }
-  for (const auto &column : new_alpha_cols) {
-    est_size += 1U + sizeof(uint32_t) + column.size();
-  }
+  const std::size_t non_alpha_size =
+      std::accumulate(columns.non_alpha.begin(), columns.non_alpha.end(),
+                      (3U * sizeof(uint32_t)) + count_sz,
+                      [](std::size_t total, const std::string &column) {
+                        return total + sizeof(uint32_t) + column.size();
+                      });
+  const std::size_t est_size = std::accumulate(
+      new_alpha_cols.begin(), new_alpha_cols.end(), non_alpha_size,
+      [](std::size_t total, const std::string &column) {
+        return total + 1U + sizeof(uint32_t) + column.size();
+      });
 
   std::vector<char> buffer;
   buffer.reserve(est_size);
@@ -1810,9 +1813,10 @@ void quantize_quality(std::string *quality_array, const uint32_t &num_lines,
   const std::span<const char, kQualityTableSize> table(quantization_table,
                                                        kQualityTableSize);
   for (uint32_t i = 0; i < num_lines; i++) {
-    for (char &base : nth(quality_array, num_lines, i)) {
-      base = spring::at(table, static_cast<uint8_t>(base));
-    }
+    auto &quality = nth(quality_array, num_lines, i);
+    std::ranges::transform(quality, quality.begin(), [&](char base) {
+      return spring::at(table, static_cast<uint8_t>(base));
+    });
   }
 }
 
@@ -1901,7 +1905,7 @@ auto bsc_str_array_compress_bytes(std::string *string_array,
           const uint32_t copy_size =
               (std::min)(remaining_in_string,
                          static_cast<uint32_t>(remaining_in_block));
-          std::string &current_string =
+          const std::string &current_string =
               nth(string_array, num_strings, pos_in_str_array);
           std::memcpy(&read_buffer.at(static_cast<size_t>(data_size)),
                       &current_string.at(pos_in_current_str), copy_size);

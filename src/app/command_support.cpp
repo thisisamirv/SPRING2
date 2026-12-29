@@ -8,6 +8,7 @@
 #include "fs_utils.h"
 #include "progress.h"
 
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstddef>
@@ -85,10 +86,9 @@ auto normalized_path_key(const std::string &path) -> std::string {
   }
   std::string key = normalized.lexically_normal().generic_string();
 #ifdef _WIN32
-  for (char &character : key) {
-    character =
-        static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-  }
+  std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
 #endif
   return key;
 }
@@ -103,10 +103,10 @@ void validate_output_targets(const std::string &archive_path,
     if (!seen_outputs.insert(output_key).second) {
       throw std::runtime_error("Output paths must be distinct.");
     }
-    for (const auto &previous : checked_outputs) {
-      if (paths_refer_to_same_file(previous, output_path)) {
-        throw std::runtime_error("Output paths must be distinct.");
-      }
+    if (std::ranges::any_of(checked_outputs, [&](const auto &previous) {
+          return paths_refer_to_same_file(previous, output_path);
+        })) {
+      throw std::runtime_error("Output paths must be distinct.");
     }
     checked_outputs.push_back(output_path);
     if (output_key == archive_key ||
@@ -120,14 +120,14 @@ void validate_output_targets(const std::string &archive_path,
 void validate_compression_target(const std::vector<std::string> &input_paths,
                                  const std::string &archive_path) {
   const std::string archive_key = normalized_path_key(archive_path);
-  for (const std::string &input_path : input_paths) {
-    // Textual comparison misses hard links and symlinks to an input, which the
-    // archive writer would otherwise truncate.
-    if (normalized_path_key(input_path) == archive_key ||
-        paths_refer_to_same_file(input_path, archive_path)) {
-      throw std::runtime_error(
-          "Output archive path must not overwrite an input file.");
-    }
+  // Textual comparison misses hard links and symlinks to an input, which the
+  // archive writer would otherwise truncate.
+  if (std::ranges::any_of(input_paths, [&](const auto &input_path) {
+        return normalized_path_key(input_path) == archive_key ||
+               paths_refer_to_same_file(input_path, archive_path);
+      })) {
+    throw std::runtime_error(
+        "Output archive path must not overwrite an input file.");
   }
 }
 

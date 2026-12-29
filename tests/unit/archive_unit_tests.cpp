@@ -699,8 +699,8 @@ auto find_v2_trailer(const std::string &v2_bytes) -> v2_trailer_search {
 auto is_valid_v1_metadata_prefix(const std::string &bytes, const size_t length)
     -> bool {
   std::istringstream input(bytes.substr(0, length), std::ios::binary);
-  spring::compression_params parsed{};
   try {
+    spring::compression_params parsed{};
     spring::read_compression_params(input, parsed);
   } catch (const std::runtime_error &) {
     return false;

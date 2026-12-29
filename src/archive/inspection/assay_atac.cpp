@@ -113,14 +113,11 @@ auto has_atac_adapter(const std::string &seq) -> bool {
 }
 
 auto has_full_atac_motif(const std::string &seq) -> bool {
-  for (const std::string_view adapter : kAtacAdapters) {
-    if (!std::ranges::search(seq, adapter, [](char base, char expected) {
-           return dna_ascii_upper(base) == expected;
-         }).empty()) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::any_of(kAtacAdapters, [&](std::string_view adapter) {
+    return !std::ranges::search(seq, adapter, [](char base, char expected) {
+              return dna_ascii_upper(base) == expected;
+            }).empty();
+  });
 }
 
 auto detect_atac_adapter_tail_info(const std::string &read_str,

@@ -43,11 +43,10 @@ void validate_archive_entry_name(const std::string &entry_name) {
                              entry_path.generic_string());
   }
 
-  for (const auto &part : entry_path) {
-    if (part == "..") {
-      throw std::runtime_error("Archive entry path escapes root: " +
-                               entry_path.generic_string());
-    }
+  if (std::ranges::any_of(entry_path,
+                          [](const auto &part) { return part == ".."; })) {
+    throw std::runtime_error("Archive entry path escapes root: " +
+                             entry_path.generic_string());
   }
 }
 

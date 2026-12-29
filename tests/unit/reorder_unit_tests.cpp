@@ -170,15 +170,15 @@ TEST_CASE("Secondary index preserves the candidate snapshot limit") {
   }
   const spring::detail::ReorderSecondaryBucket bucket(ids, reads);
   constexpr uint32_t kFirst = kReadCount - spring::MAX_SEARCH_REORDER;
-  std::vector<uint32_t> snapshot_matches;
+  uint32_t expected = kReadCount - 1;
+  uint32_t match_count = 0;
   CHECK_FALSE(bucket.find(0, 0, kFirst, kReadCount - 1, [&](uint32_t read_id) {
-    snapshot_matches.push_back(read_id);
+    CHECK(read_id == expected);
+    --expected;
+    ++match_count;
     return false;
   }));
-  REQUIRE(snapshot_matches.size() == spring::MAX_SEARCH_REORDER);
-  for (uint32_t i = 0; i < snapshot_matches.size(); ++i) {
-    CHECK(snapshot_matches.at(i) == kReadCount - 1 - i);
-  }
+  CHECK(match_count == spring::MAX_SEARCH_REORDER);
 }
 
 TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
@@ -1021,11 +1021,10 @@ TEST_CASE("candidate scans preserve probe, claim and ownership semantics") {
 
 TEST_CASE("seed scans claim available reads in traversal order") {
   constexpr std::size_t kReadCount = 5;
-  std::array<uint8_t, kReadCount> remaining{1, 0, 1, 0, 1};
   std::array<spring::SpringMutex, kReadCount> remaining_locks;
   std::array<spring::SpringMutex, kReadCount> read_locks;
   for (const bool mutate : {false, true}) {
-    remaining = {1, 0, 1, 0, 1};
+    std::array<uint8_t, kReadCount> remaining{1, 0, 1, 0, 1};
     CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,
                                             read_locks, {0, 2}, mutate) == 0);
     CHECK(spring::detail::find_reorder_seed(remaining, remaining_locks,

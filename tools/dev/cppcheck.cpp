@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,8 @@
 
 namespace {
 namespace fs = std::filesystem;
+
+enum class AnalysisMode { standard, deep_host, deep_arm64 };
 
 auto cppcheck_path() -> fs::path {
   const char *configured = std::getenv("CPPCHECK");
@@ -39,19 +42,22 @@ auto cppcheck_path() -> fs::path {
 }
 
 auto build_command(const fs::path &cppcheck, const fs::path &root,
-                   const std::vector<fs::path> &targets)
+                   const std::vector<fs::path> &targets, AnalysisMode mode)
     -> std::vector<std::string> {
   std::vector<std::string> command{
       cppcheck.string(),
       "--quiet",
       "--error-exitcode=1",
       "--inline-suppr",
-      "--enable=warning,performance,portability,missingInclude",
+      mode == AnalysisMode::standard
+          ? "--enable=warning,performance,portability,missingInclude"
+          : "--enable=warning,performance,portability,missingInclude,style",
       "--library=std,posix,windows",
       "-D__BYTE_ORDER__=__ORDER_LITTLE_ENDIAN__",
       "-D__ORDER_LITTLE_ENDIAN__=1234",
       "-D__ORDER_BIG_ENDIAN__=4321",
       "-DLIBBSC_NO_UNALIGNED_ACCESS",
+      "-DOPENSSL_VERSION_NUMBER=0x30000000L",
 #ifdef _WIN32
       "-D_WIN32",
       "-DWIN32",
@@ -64,6 +70,29 @@ auto build_command(const fs::path &cppcheck, const fs::path &root,
 #endif
       "--suppress=missingIncludeSystem",
   };
+  if (mode != AnalysisMode::standard) {
+    command.emplace_back("-DMAX_WBITS=15");
+    command.emplace_back("-UDOCTEST_CONFIG_DISABLE");
+    command.emplace_back("-UDOCTEST_CONFIG_NO_EXCEPTIONS");
+    command.emplace_back("-UDOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS");
+  }
+  if (mode == AnalysisMode::deep_host) {
+    command.emplace_back("--max-configs=12");
+  } else if (mode == AnalysisMode::deep_arm64) {
+#ifdef _WIN32
+    command.emplace_back("-D_M_ARM64");
+#else
+    command.emplace_back("-D__aarch64__");
+#endif
+    constexpr std::array x86_defines{
+        "-U_M_AMD64",     "-U_M_X64",        "-U_M_IX86_FP",   "-U__amd64",
+        "-U__x86_64__",   "-ULIBBSC_x86_64", "-U__SSE2__",     "-U__SSE3__",
+        "-U__SSSE3__",    "-U__SSE4_1__",    "-U__SSE4_2__",   "-U__AVX__",
+        "-U__AVX2__",     "-U__AVX512F__",   "-U__AVX512VL__", "-U__AVX512BW__",
+        "-U__AVX512DQ__", "-U__AVX512CD__",
+    };
+    command.insert(command.end(), x86_defines.begin(), x86_defines.end());
+  }
   constexpr std::array includes{
       "include",
       "src",
@@ -104,13 +133,12 @@ auto build_command(const fs::path &cppcheck, const fs::path &root,
       }
     }
     std::sort(exclusions.begin(), exclusions.end());
-    for (const auto &entry : exclusions) {
-      command.push_back("-i" + entry.string());
-    }
+    std::transform(exclusions.begin(), exclusions.end(),
+                   std::back_inserter(command),
+                   [](const auto &entry) { return "-i" + entry.string(); });
   }
-  for (const auto &target : targets) {
-    command.push_back(target.string());
-  }
+  std::transform(targets.begin(), targets.end(), std::back_inserter(command),
+                 [](const auto &target) { return target.string(); });
   return command;
 }
 
@@ -263,22 +291,34 @@ auto main(int argc, char **argv) -> int {
     const fs::path root(SPRING_DEV_ROOT_DIR);
     const fs::path cppcheck = cppcheck_path();
     std::vector<fs::path> targets;
-    if (argc == 1) {
-      targets = {root / "src", root / "vendor", root / "tests"};
-    } else {
-      for (int index = 1; index < argc; ++index) {
+    bool deep = false;
+    for (int index = 1; index < argc; ++index) {
+      if (std::string(argv[index]) == "--deep") {
+        deep = true;
+      } else {
         targets.push_back(fs::weakly_canonical(root / argv[index]));
       }
     }
-    const auto command = build_command(cppcheck, root, targets);
-    std::cout << "Running cppcheck on " << targets.size() << " targets..."
-              << std::endl;
-    fs::current_path(root);
-    const auto result = run_cppcheck(command);
-    if (!result.launch_error.empty()) {
-      std::cerr << result.launch_error << '\n';
+    if (targets.empty()) {
+      targets = {root / "src", root / "vendor", root / "tests"};
     }
-    return result.status;
+    fs::current_path(root);
+    const auto run = [&](AnalysisMode mode, const char *description) {
+      std::cout << "Running cppcheck " << description << "on " << targets.size()
+                << " targets..." << std::endl;
+      const auto result =
+          run_cppcheck(build_command(cppcheck, root, targets, mode));
+      if (!result.launch_error.empty()) {
+        std::cerr << result.launch_error << '\n';
+      }
+      return result.status;
+    };
+    if (!deep) {
+      return run(AnalysisMode::standard, "");
+    }
+    const int host_status = run(AnalysisMode::deep_host, "(deep host) ");
+    const int arm_status = run(AnalysisMode::deep_arm64, "(ARM64) ");
+    return host_status != 0 ? host_status : arm_status;
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

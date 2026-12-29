@@ -387,7 +387,7 @@ inline auto compute_hash_values(const bbhashdict &dictionary,
 inline void count_bucket_sizes(bbhashdict &dictionary,
                                const std::vector<uint64_t> &hash_values,
                                const int dict_index) {
-  bbhashdict *local_dictionary = &dictionary;
+  const bbhashdict *local_dictionary = &dictionary;
   const std::vector<uint64_t> *local_hash_values = &hash_values;
   uint32_t *const startpos_raw = dictionary.startpos.data();
   const std::span<uint32_t> startpos(
@@ -478,7 +478,7 @@ populate_bucket_read_ids(bbhashdict &dictionary, const uint16_t *read_lengths,
       std::min<uint32_t>(static_cast<uint32_t>(hash_values.size()),
                          static_cast<uint32_t>(eligible_read_ids.size()));
 
-  bbhashdict *local_dictionary = &dictionary;
+  const bbhashdict *local_dictionary = &dictionary;
   const std::span<const uint32_t> local_eligible_read_ids(eligible_read_ids);
   const std::span<uint32_t> read_ids(dictionary.read_id.data(),
                                      dictionary.dict_numreads);

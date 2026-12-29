@@ -67,10 +67,10 @@ auto set_env(const std::string &name, const char *value,
 #endif
 }
 
-void report_restore_failure(const std::string &name) noexcept {
+void report_restore_failure(const char *name) noexcept {
   static_cast<void>(
       std::fputs("Unable to restore environment variable: ", stderr));
-  static_cast<void>(std::fputs(name.c_str(), stderr));
+  static_cast<void>(std::fputs(name == nullptr ? "(null)" : name, stderr));
   static_cast<void>(std::fputs("\n", stderr));
   std::abort();
 }
@@ -89,7 +89,7 @@ ScopedEnvVar::ScopedEnvVar(const EnvVar &env)
     if (outcome == SetEnvResult::partially_applied &&
         set_env(name_, prior_ ? prior_->c_str() : nullptr, windows_sync_) !=
             SetEnvResult::success) {
-      report_restore_failure(name_);
+      report_restore_failure(name_.c_str());
     }
     throw std::runtime_error("Unable to set environment variable: " + name_);
   }
@@ -98,7 +98,7 @@ ScopedEnvVar::ScopedEnvVar(const EnvVar &env)
 ScopedEnvVar::~ScopedEnvVar() noexcept {
   if (set_env(name_, prior_ ? prior_->c_str() : nullptr, windows_sync_) !=
       SetEnvResult::success) {
-    report_restore_failure(name_);
+    report_restore_failure(name_.c_str());
   }
 }
 
@@ -123,13 +123,10 @@ ScopedProcessEnvVar::ScopedProcessEnvVar(const char *name, const char *value)
                 "Unable to set environment variable: " << name);
 }
 
-ScopedProcessEnvVar::~ScopedProcessEnvVar() {
-  if (had_prior_) {
-    CHECK_MESSAGE(spring::platform::set_environment(name_, prior_.c_str()),
-                  "Unable to restore environment variable: " << name_);
-  } else {
-    CHECK_MESSAGE(spring::platform::set_environment(name_, nullptr),
-                  "Unable to restore environment variable: " << name_);
+ScopedProcessEnvVar::~ScopedProcessEnvVar() noexcept {
+  if (!spring::platform::set_environment(name_, had_prior_ ? prior_.c_str()
+                                                           : nullptr)) {
+    report_restore_failure(name_);
   }
 }
 

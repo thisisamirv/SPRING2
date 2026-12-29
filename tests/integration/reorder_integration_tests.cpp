@@ -10,6 +10,7 @@
 #include "test_environment.h"
 #include "test_file_io.h"
 #include "test_resources.h"
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -54,12 +55,6 @@ constexpr int kSecondMateAmbiguousBasePeriod = 7;
 constexpr int kQualityMateMultiplier = 5;
 constexpr int kQualityRange = 21;
 
-auto random_base(std::mt19937 &generator,
-                 std::uniform_int_distribution<int> &base_distribution,
-                 const std::array<char, 4> &bases) -> char {
-  return bases.at(static_cast<std::size_t>(base_distribution(generator)));
-}
-
 void create_chunk_order_fastq(const std::string &path, const int mate,
                               const ChunkOrderFixture fixture,
                               const int num_records = kChunkOrderRecords,
@@ -70,18 +65,19 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
   // NOLINTNEXTLINE(bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp)
   std::mt19937 template_rng(kAlignedTemplateSeed);
   std::uniform_int_distribution<int> base_distribution(0, 3);
+  const auto random_base = [&](std::mt19937 &generator) -> char {
+    return kBases.at(static_cast<std::size_t>(base_distribution(generator)));
+  };
 
   std::string aligned_template(kChunkOrderReadLength, 'A');
-  for (char &base : aligned_template) {
-    base = random_base(template_rng, base_distribution, kBases);
-  }
+  std::generate(aligned_template.begin(), aligned_template.end(),
+                [&] { return random_base(template_rng); });
 
   std::ofstream output(path, std::ios::binary);
   for (int record = 0; record < num_records; ++record) {
     std::string sequence(kChunkOrderReadLength, 'A');
-    for (char &base : sequence) {
-      base = random_base(rng, base_distribution, kBases);
-    }
+    std::generate(sequence.begin(), sequence.end(),
+                  [&] { return random_base(rng); });
 
     if (fixture == ChunkOrderFixture::Aligned) {
       sequence = aligned_template;

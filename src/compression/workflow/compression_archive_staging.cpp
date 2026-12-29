@@ -87,9 +87,9 @@ void print_compressed_stream_sizes_from_disk(
 void merge_archive_members(
     std::unordered_map<std::string, std::string> &archive_members,
     std::unordered_map<std::string, std::string> new_members) {
-  for (auto &entry : new_members) {
+  std::ranges::for_each(new_members, [&](auto &entry) {
     archive_members.insert_or_assign(entry.first, std::move(entry.second));
-  }
+  });
 }
 
 auto serialize_compression_params(const compression_params &cp) -> std::string {

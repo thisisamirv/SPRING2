@@ -429,7 +429,7 @@ TEST_CASE(
   const std::string preview_cmd = spring_exe() + " -p " + q(corrupted_archive) +
                                   " > " + q(preview_log) + " 2>&1";
   CHECK(system_status(preview_cmd) != 0);
-  CHECK_THROWS_AS(SpringReader(corrupted_archive, 1), std::runtime_error);
+  CHECK_THROWS_AS((void)SpringReader(corrupted_archive, 1), std::runtime_error);
 
   fs::remove_all(test_dir);
 }

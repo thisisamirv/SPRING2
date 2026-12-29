@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -308,12 +309,14 @@ auto make_readers(const std::vector<UpgradeVerificationLane> &lanes,
     -> std::vector<std::unique_ptr<record_reader>> {
   std::vector<std::unique_ptr<record_reader>> readers;
   readers.reserve(lanes.size());
-  for (const auto &lane : lanes) {
-    readers.push_back(std::make_unique<record_reader>(
-        source ? lane.source_path : lane.candidate_path, lane.fasta,
-        source && lane.source_quality_mapping ? &*lane.source_quality_mapping
-                                              : nullptr));
-  }
+  std::ranges::transform(
+      lanes, std::back_inserter(readers), [source](const auto &lane) {
+        return std::make_unique<record_reader>(
+            source ? lane.source_path : lane.candidate_path, lane.fasta,
+            source && lane.source_quality_mapping
+                ? &*lane.source_quality_mapping
+                : nullptr);
+      });
   return readers;
 }
 

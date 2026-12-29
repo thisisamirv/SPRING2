@@ -6,6 +6,7 @@
 #include "io_utils.h"
 #include "progress.h"
 #include "resource/disk_manager.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -759,10 +760,10 @@ auto recover_grouped_lane_order(
   if (!reads.params.encoding.preserve_id) {
     return "read IDs were stripped";
   }
-  for (const auto &lane : other_lanes) {
-    if (!lane.params.encoding.preserve_id) {
-      return "read IDs were stripped from a grouped lane";
-    }
+  if (std::ranges::any_of(other_lanes, [](const auto &lane) {
+        return !lane.params.encoding.preserve_id;
+      })) {
+    return "read IDs were stripped from a grouped lane";
   }
   scratch_space scratch(scratch_dir);
   const auto reference = create_reference_index(reads, scratch, unzip);

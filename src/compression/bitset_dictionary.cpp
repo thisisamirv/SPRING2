@@ -125,8 +125,8 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
     return;
   }
 
-  const std::span<uint32_t> read_ids = mutable_read_ids_of(*this);
-  const std::span<uint32_t> bin = read_ids.subspan(
+  const std::span<uint32_t> bucket_read_ids = mutable_read_ids_of(*this);
+  const std::span<uint32_t> bin = bucket_read_ids.subspan(
       static_cast<std::size_t>(bin_begin), static_cast<std::size_t>(bin_size));
   const auto remove_it = std::ranges::lower_bound(
       bin, read_id_to_remove,
@@ -148,7 +148,8 @@ void bbhashdict::remove(const int64_t *dictidx, const uint64_t &startposidx,
   const uint32_t bucket_end_index = spring::at(
       bucket_starts_of(*this), static_cast<std::size_t>(startposidx) + 1);
   update_tail_marker_after_remove(
-      read_ids, {.logical_end = logical_end, .original_bin_size = bin_size},
+      bucket_read_ids,
+      {.logical_end = logical_end, .original_bin_size = bin_size},
       bucket_end_index);
 }
 

@@ -5,6 +5,7 @@
 #include "paired_end_mate_ordering.h"
 #include "params.h"
 #include "progress.h"
+#include <algorithm>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -45,11 +46,11 @@ void validate_reordered_positions(
 void reorder_first_mates(std::vector<uint32_t> &reordered_positions,
                          const uint32_t mate_count) {
   uint32_t next_first_mate_order = 0;
-  for (unsigned int &reordered_position : reordered_positions) {
+  std::ranges::for_each(reordered_positions, [&](uint32_t &reordered_position) {
     if (reordered_position < mate_count) {
       reordered_position = next_first_mate_order++;
     }
-  }
+  });
 }
 
 void reorder_second_mates(std::vector<uint32_t> &reordered_positions,

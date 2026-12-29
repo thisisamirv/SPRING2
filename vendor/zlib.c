@@ -143,7 +143,6 @@ static const unsigned ZLIB_BYTE_BIT_MASK = CHAR_BIT - 1U;
 
 static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
   unsigned long sum2 = 0;
-  unsigned block_count = 0;
 
   sum2 = (adler >> ADLER_SUM_BITS) & UINT16_MAX;
   adler &= UINT16_MAX;
@@ -178,7 +177,7 @@ static uLong adler32_z(uLong adler, const Bytef *buf, z_size_t len) {
 
   while (len >= NMAX) {
     len -= NMAX;
-    block_count = NMAX / ADLER_UNROLL_BYTES;
+    unsigned block_count = NMAX / ADLER_UNROLL_BYTES;
     do {
       DO16(buf);
       buf += ADLER_UNROLL_BYTES;
@@ -653,7 +652,6 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
   unsigned used = 0;
   unsigned huff = 0;
   unsigned incr = 0;
-  unsigned fill = 0;
   unsigned low = 0;
   unsigned mask = 0;
   code here;
@@ -768,7 +766,7 @@ static int inflate_table(codetype type, const unsigned short FAR *lens,
     }
 
     incr = 1U << (len - drop);
-    fill = 1U << curr;
+    unsigned fill = 1U << curr;
     min = fill;
     do {
       fill -= incr;
@@ -1113,10 +1111,10 @@ static inline int inflate_fast_copy_match(inflate_fast_copy *copy) {
 static void inflate_fast(z_streamp strm, unsigned start) {
   struct inflate_state FAR *state = 0;
   z_const unsigned char FAR *in = 0;
-  z_const unsigned char FAR *last = 0;
+  const unsigned char FAR *last = 0;
   unsigned char FAR *out = 0;
   unsigned char FAR *beg = 0;
-  unsigned char FAR *end = 0;
+  const unsigned char FAR *end = 0;
 #ifdef INFLATE_STRICT
   unsigned dmax;
 #endif
@@ -1130,8 +1128,8 @@ static void inflate_fast(z_streamp strm, unsigned start) {
   code const FAR *dcode = 0;
   unsigned lmask = 0;
   unsigned dmask = 0;
-  code const *here = 0;
-  unsigned op = 0;
+  code const *here;
+  unsigned op;
 
   unsigned len = 0;
   unsigned dist = 0;
@@ -1363,7 +1361,7 @@ local void fixedtables(struct inflate_state FAR *state);
 local int updatewindow(z_streamp strm, const unsigned char FAR *end,
                        unsigned copy);
 static int inflateStateCheck(z_streamp strm) {
-  struct inflate_state FAR *state = 0;
+  const struct inflate_state FAR *state = 0;
   if (strm == Z_NULL || strm->zalloc == (alloc_func)0 ||
       strm->zfree == (free_func)0) {
     return 1;
@@ -1506,7 +1504,6 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
 
   static int updatewindow(z_streamp strm, const Bytef *end, unsigned copy) {
     struct inflate_state FAR *state = 0;
-    unsigned dist = 0;
 
     state = (struct inflate_state FAR *)strm->state;
 
@@ -1529,7 +1526,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       state->wnext = 0;
       state->whave = state->wsize;
     } else {
-      dist = state->wsize - state->wnext;
+      unsigned dist = state->wsize - state->wnext;
       if (dist > copy) {
         dist = copy;
       }
@@ -1712,7 +1709,7 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
     Tracev((stderr, "inflate:   zlib header ok\n"));
     state->check = adler32(0L, Z_NULL, 0);
     state->mode =
-        bit_buffer & (unsigned)ZLIB_HEADER_DICTIONARY_FLAG ? DICTID : TYPE;
+        (bit_buffer & (unsigned)ZLIB_HEADER_DICTIONARY_FLAG) ? DICTID : TYPE;
     INITBITS();
     return INFLATE_STEP_CONTINUE;
   }
@@ -2964,7 +2961,6 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
   static int gz_load(gz_statep state, unsigned char *buf, unsigned len,
                      unsigned *have) {
     z_ssize_t ret = 0;
-    char errbuf[GZIP_ERROR_BUFFER_SIZE];
 
     *have = 0;
     do {
@@ -2975,6 +2971,9 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       *have += ret;
     } while (*have < len);
     if (ret < 0) {
+#if !defined(UNDER_CE) && !defined(NO_STRERROR)
+      char errbuf[GZIP_ERROR_BUFFER_SIZE];
+#endif
       gz_error(state, Z_ERRNO, zstrerror(errbuf));
       return -1;
     }

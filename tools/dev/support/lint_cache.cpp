@@ -159,20 +159,21 @@ auto LintCache::is_fresh(const std::string &key) const -> bool {
       return false;
     }
     bool refreshed = false;
-    for (auto &record : records) {
-      const fs::path path(record.at("path").string());
+    for (auto &dependency : records) {
+      const fs::path path(dependency.at("path").string());
       const auto size = fs::file_size(path);
       const auto mtime = timestamp(path);
-      if (size == static_cast<std::uintmax_t>(record.at("size").integer()) &&
-          mtime == record.at("mtime_ns").integer()) {
+      if (size ==
+              static_cast<std::uintmax_t>(dependency.at("size").integer()) &&
+          mtime == dependency.at("mtime_ns").integer()) {
         continue;
       }
       if (sha256_to_hex(sha256_file(path.string())) !=
-          record.at("sha256").string()) {
+          dependency.at("sha256").string()) {
         return false;
       }
-      record.set("size", static_cast<std::uint64_t>(size));
-      record.set("mtime_ns", mtime);
+      dependency.set("size", static_cast<std::uint64_t>(size));
+      dependency.set("mtime_ns", mtime);
       refreshed = true;
     }
     if (refreshed) {
@@ -195,12 +196,12 @@ void LintCache::record(const std::string &key) const {
     const auto dependencies = parse_dependency_file(read(dependency_path(key)));
     Json::Array records;
     for (const auto &path : dependencies) {
-      Json record = Json::object();
-      record.set("path", path.string());
-      record.set("size", static_cast<std::uint64_t>(fs::file_size(path)));
-      record.set("mtime_ns", timestamp(path));
-      record.set("sha256", sha256_to_hex(sha256_file(path.string())));
-      records.push_back(std::move(record));
+      Json dependency = Json::object();
+      dependency.set("path", path.string());
+      dependency.set("size", static_cast<std::uint64_t>(fs::file_size(path)));
+      dependency.set("mtime_ns", timestamp(path));
+      dependency.set("sha256", sha256_to_hex(sha256_file(path.string())));
+      records.push_back(std::move(dependency));
     }
     if (!records.empty()) {
       Json entry = Json::object();

@@ -819,7 +819,7 @@ void write_str_array(std::span<const unsigned char> input,
                           static_cast<std::ptrdiff_t>(string_index))) {
       ++string_index;
       string_offset = 0;
-      if (string_index >= strings.size() && bytes_read < input.size()) {
+      if (string_index >= strings.size()) {
         throw std::runtime_error(
             "BSC decompression error - string array not large enough.");
       }
@@ -986,13 +986,12 @@ auto bsc_bwt_encode(unsigned char *data, int length, unsigned char *index_count,
     return LIBBSC_BAD_PARAMETER;
   }
 
-  int index = -1;
-
   const std::size_t workspace_size =
       static_cast<std::size_t>(length) * sizeof(int);
   const std::unique_ptr<int, decltype(&bsc_free)> workspace(
       static_cast<int *>(bsc_malloc(workspace_size)), &bsc_free);
   if (workspace) {
+    int index;
     if (index_count != nullptr && sample_indexes != nullptr) {
       std::array<int, kBscSampleIndexCapacity> indexes{};
       const int stride = sampling_stride(length);
@@ -1030,7 +1029,7 @@ auto bsc_bwt_decode(unsigned char *data, int length, BwtDecodeIndexes metadata)
     -> int {
   int primary_index = metadata.primary_index;
   const auto index_count = metadata.count;
-  auto *const sample_indexes = metadata.samples;
+  const auto *const sample_indexes = metadata.samples;
   if ((data == nullptr) || (length < 0) || (primary_index <= 0) ||
       (primary_index > length)) {
     return LIBBSC_BAD_PARAMETER;
@@ -1094,13 +1093,11 @@ INLINE auto bsc_num_blocks_for_length(int length) -> int {
       make_entry(8),   make_entry(6),  make_entry(4),  make_entry(2),
   };
 
-  for (const Entry &point : break_points) {
-    if (length >= point.threshold) {
-      return point.blocks;
-    }
-  }
-
-  return 1;
+  const auto point =
+      std::ranges::find_if(break_points, [length](const Entry &entry) {
+        return length >= entry.threshold;
+      });
+  return point == break_points.end() ? 1 : point->blocks;
 }
 
 void bsc_coder_split_blocks(const unsigned char *input, int length, int nBlocks,
@@ -2113,7 +2110,7 @@ template <class T>
 auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
                           const unsigned char *inputEndPtr,
                           unsigned char *RESTRICT outputPtr,
-                          unsigned char *outputEndPtr, unsigned int mask,
+                          const unsigned char *outputEndPtr, unsigned int mask,
                           std::span<int> lookup, int minLen) -> int {
   const std::span<const unsigned char> inputBytes(
       inputPtr, static_cast<size_t>(inputEndPtr - inputPtr));
@@ -2276,7 +2273,9 @@ struct GenericMatchState {
 };
 
 auto try_generic_match(const GenericMatchState &state, int value) -> bool {
+#ifndef LIBBSC_NO_UNALIGNED_ACCESS
   const auto inputBytes = state.inputBytes;
+#endif
   auto &input = state.input.get();
   const auto inputStart = state.inputStart;
   const auto inputMinLenEnd = state.inputMinLenEnd;
@@ -2452,8 +2451,8 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
 
 auto bsc_lzp_encode_block(const unsigned char *input,
                           const unsigned char *inputEnd, unsigned char *output,
-                          unsigned char *outputEnd, int hashSize, int minLen)
-    -> int {
+                          const unsigned char *outputEnd, int hashSize,
+                          int minLen) -> int {
   if (inputEnd - input - minLen < kLzpInputLookaheadBytes ||
       outputEnd - output <= kLzpOutputMarginBytes) {
     return LIBBSC_NOT_COMPRESSIBLE;
@@ -3249,7 +3248,7 @@ private:
                   static_cast<unsigned int>(ari_low >> kRangeWordBits));
 
       ari_cache = ari_low32 >> kRangeChunkBits;
-      ari_low = ari_low32 << kRangeChunkBits;
+      ari_low = static_cast<std::uint32_t>(ari_low32 << kRangeChunkBits);
 
       return ari_range << kRangeChunkBits;
     }
@@ -3331,9 +3330,8 @@ public:
   INLINE auto InitDecoder(const unsigned char *input, int inputSize) -> void {
     ari_input = input;
     ari_input_remaining = static_cast<std::size_t>(inputSize);
-    ari_code = 0;
     ari_range = kRangeInitial;
-    ari_code = (ari_code << kRangeChunkBits) | InputShort();
+    ari_code = InputShort();
     ari_code = (ari_code << kRangeChunkBits) | InputShort();
     ari_code = (ari_code << kRangeChunkBits) | InputShort();
   };
@@ -3524,10 +3522,6 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
   for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
     ranks.at(position) = static_cast<signed char>(position - kSignedRankBias);
   }
-  for (signed char &flag : flags) {
-    flag = 0;
-  }
-
   ptrdiff_t position = static_cast<ptrdiff_t>(input_size) - 1;
   ptrdiff_t buffer_offset = input_size;
   signed char nSymbols = 0;
@@ -4029,17 +4023,17 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
 
   bufferSpan.back() = 1;
 
-  for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
+  for (ptrdiff_t rank_index = 0; rank_index < ALPHABET_SIZE; ++rank_index) {
     checked_index(tableSpan, static_cast<std::size_t>(
-                                 static_cast<ptrdiff_t>(ranks.at(position)) +
+                                 static_cast<ptrdiff_t>(ranks.at(rank_index)) +
                                  kSignedRankBias)) =
-        static_cast<unsigned char>(position);
+        static_cast<unsigned char>(rank_index);
   }
-  for (ptrdiff_t position = 1; position < ALPHABET_SIZE; ++position) {
+  for (ptrdiff_t rank_index = 1; rank_index < ALPHABET_SIZE; ++rank_index) {
     if (flags.at(checked_index(tableSpan,
-                               static_cast<std::size_t>(position))) == 0) {
-      checked_index(tableSpan, static_cast<std::size_t>(position)) =
-          checked_index(tableSpan, static_cast<std::size_t>(position - 1));
+                               static_cast<std::size_t>(rank_index))) == 0) {
+      checked_index(tableSpan, static_cast<std::size_t>(rank_index)) =
+          checked_index(tableSpan, static_cast<std::size_t>(rank_index - 1));
       break;
     }
   }
@@ -4506,9 +4500,6 @@ auto encode_mtf_header(RangeCoder &coder,
     -> int {
   int maxRank = kSymbolMostSignificantBit;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
-  for (unsigned char &used_char : usedChar) {
-    used_char = 0;
-  }
 
   int prevChar = -1;
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
@@ -4684,25 +4675,25 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
 #if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
-alignas(64) constexpr std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
-                                 kQlfcSimdBlockBytes> rank16_shuffle =
-    []() constexpr {
-      std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
-                 kQlfcSimdBlockBytes>
-          rows{};
-      for (std::size_t shift = 0; shift < rows.size(); ++shift) {
-        for (std::size_t index = 0; index < rows.at(shift).size(); ++index) {
-          std::size_t value = index;
-          if (index < shift) {
-            value = index + 1;
-          } else if (index == shift) {
-            value = 0;
-          }
-          rows.at(shift).at(index) = static_cast<unsigned char>(value);
-        }
+constexpr auto make_rank16_shuffle() {
+  std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
+             kQlfcSimdBlockBytes>
+      rows{};
+  for (std::size_t shift = 0; shift < rows.size(); ++shift) {
+    for (std::size_t index = 0; index < rows.at(shift).size(); ++index) {
+      std::size_t value = index;
+      if (index < shift) {
+        value = index + 1;
+      } else if (index == shift) {
+        value = 0;
       }
-      return rows;
-    }();
+      rows.at(shift).at(index) = static_cast<unsigned char>(value);
+    }
+  }
+  return rows;
+}
+
+alignas(64) constexpr auto rank16_shuffle = make_rank16_shuffle();
 
 #endif
 
@@ -4711,9 +4702,6 @@ auto decode_mtf_header(RangeCoder &coder,
     -> int {
   int maxRank = kSymbolMostSignificantBit;
   std::array<unsigned char, ALPHABET_SIZE> usedChar{};
-  for (unsigned char &used_char : usedChar) {
-    used_char = 0;
-  }
 
   int prevChar = -1;
   for (int rank = 0; rank < ALPHABET_SIZE; ++rank) {
@@ -4943,7 +4931,10 @@ auto update_mtf_table(std::array<unsigned char, ALPHABET_SIZE> &MTFTable,
                       QlfcDecodedSymbol symbol) -> void {
   int const currentChar = symbol.currentChar;
   int const rank = symbol.rank;
+#if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
+     LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
   std::span<unsigned char, ALPHABET_SIZE> const MTFTableSpan{MTFTable};
+#endif
 
 #if LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41
   std::size_t const rankBlock =

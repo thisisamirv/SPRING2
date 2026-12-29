@@ -236,10 +236,9 @@ auto read_compile_database(const fs::path &source) -> Json {
     throw std::runtime_error("Compile database is not an array: " +
                              source.string());
   }
-  for (const auto &entry : entries.items()) {
-    if (!entry.is_object()) {
-      throw std::runtime_error("Compile database entry is not an object.");
-    }
+  if (std::any_of(entries.items().begin(), entries.items().end(),
+                  [](const auto &entry) { return !entry.is_object(); })) {
+    throw std::runtime_error("Compile database entry is not an object.");
   }
   return entries;
 }

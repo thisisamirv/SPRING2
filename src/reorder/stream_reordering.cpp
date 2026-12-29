@@ -1000,11 +1000,10 @@ auto rebuild_stream_blocks(const compression_params &cp,
   }
 
   std::unordered_map<std::string, std::string> archive_members;
-  for (std::unordered_map<std::string, std::string> &block_output :
-       block_members) {
+  std::ranges::for_each(block_members, [&](auto &block_output) {
     archive_members.insert(std::make_move_iterator(block_output.begin()),
                            std::make_move_iterator(block_output.end()));
-  }
+  });
   return archive_members;
 }
 
@@ -1407,11 +1406,10 @@ auto reorder_compress_streams(const compression_params &cp,
   SPRING_LOG_DEBUG("reorder_compress_streams complete: blocks_written=" +
                    std::to_string(output_blocks));
   std::unordered_map<std::string, std::string> archive_members;
-  for (std::unordered_map<std::string, std::string> &block_output :
-       block_members) {
+  std::ranges::for_each(block_members, [&](auto &block_output) {
     archive_members.insert(std::make_move_iterator(block_output.begin()),
                            std::make_move_iterator(block_output.end()));
-  }
+  });
   return archive_members;
 }
 

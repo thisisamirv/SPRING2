@@ -71,11 +71,12 @@ void append_test_value(std::string &buffer, const T value) {
   buffer.append(bytes.data(), bytes.size());
 }
 
+constexpr std::size_t kEncoderShardBitsetSize = 64;
+
 struct encoder_shard_fixture {
-  static constexpr std::size_t kBitsetSize = 64;
   static constexpr int kMaxReadLength = 8;
   encoder_global state;
-  spring::encoder_global_b<kBitsetSize> global_bits{kMaxReadLength};
+  spring::encoder_global_b<kEncoderShardBitsetSize> global_bits{kMaxReadLength};
   std::vector<spring::SpringMutex> read_locks =
       std::vector<spring::SpringMutex>(spring::NUM_LOCKS_REORDER);
   std::vector<spring::SpringMutex> dictionary_locks =
@@ -95,8 +96,9 @@ struct encoder_shard_fixture {
         .read = read_locks,
         .dictionary = dictionary_locks,
     };
-    spring::encode<kBitsetSize>(nullptr, nullptr, nullptr, nullptr, nullptr,
-                                locks, output, artifact, state, global_bits);
+    spring::encode<kEncoderShardBitsetSize>(nullptr, nullptr, nullptr, nullptr,
+                                            nullptr, locks, output, artifact,
+                                            state, global_bits);
   }
 };
 

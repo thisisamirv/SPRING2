@@ -652,6 +652,15 @@ void generate_order_se_from_file(const std::string &read_order_entries_path,
   }
 }
 
+void append_id_block_outputs(
+    const std::vector<std::vector<char>> &block_outputs,
+    std::vector<char> &merged_bytes) {
+  std::ranges::for_each(block_outputs, [&](const auto &block_bytes) {
+    merged_bytes.insert(merged_bytes.end(), block_bytes.begin(),
+                        block_bytes.end());
+  });
+}
+
 void reorder_compress_from_buffer(
     const std::string &input_path, const uint32_t num_reads_per_file,
     const std::string &input_bytes, const worker_threads num_thr,
@@ -703,10 +712,7 @@ void reorder_compress_from_buffer(
       }
     }
     if (!batch_id_block_outputs.empty()) {
-      for (std::vector<char> &block_bytes : batch_id_block_outputs) {
-        merged_id_block_bytes->insert(merged_id_block_bytes->end(),
-                                      block_bytes.begin(), block_bytes.end());
-      }
+      append_id_block_outputs(batch_id_block_outputs, *merged_id_block_bytes);
     }
     batch_buffers.at(batch_index).clear();
     batch_buffers.at(batch_index).shrink_to_fit();
@@ -785,10 +791,7 @@ void reorder_compress_from_file(
       }
     }
     if (!batch_id_block_outputs.empty()) {
-      for (std::vector<char> &block_bytes : batch_id_block_outputs) {
-        merged_id_block_bytes->insert(merged_id_block_bytes->end(),
-                                      block_bytes.begin(), block_bytes.end());
-      }
+      append_id_block_outputs(batch_id_block_outputs, *merged_id_block_bytes);
     }
     if (spilled_any) {
       std::error_code remove_ec;

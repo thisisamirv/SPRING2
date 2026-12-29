@@ -121,6 +121,20 @@ TEST_CASE("ScopedParallelThreadBudget caps two-arg parallel_for") {
   CHECK(max_seen.load() >= 1);
 }
 
+TEST_CASE("ScopedParallelThreadBudget restores nested budgets") {
+  const int initial = ScopedParallelThreadBudget::current();
+  {
+    const ScopedParallelThreadBudget outer(3);
+    CHECK(ScopedParallelThreadBudget::current() == 3);
+    {
+      const ScopedParallelThreadBudget inner(0);
+      CHECK(ScopedParallelThreadBudget::current() == 1);
+    }
+    CHECK(ScopedParallelThreadBudget::current() == 3);
+  }
+  CHECK(ScopedParallelThreadBudget::current() == initial);
+}
+
 TEST_CASE("ScopedParallelThreadBudget is isolated across workflows") {
   std::latch scopes_ready(2);
   std::latch start_workflows(1);

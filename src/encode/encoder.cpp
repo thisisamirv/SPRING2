@@ -329,13 +329,9 @@ auto writecontig(const std::string &ref,
   append_binary(metadata_output.sequence_bytes, ref_len);
   metadata_output.sequence_bytes.append(ref);
   metadata_output.sequence_base_count += ref.size();
-  uint16_t pos_var = 0;
-  size_t previous_noise_offset = 0;
   auto current_contig_it = current_contig.begin();
-  int64_t current_position = 0;
-  uint64_t absolute_current_position = 0;
   for (; current_contig_it != current_contig.end(); ++current_contig_it) {
-    current_position = (*current_contig_it).pos;
+    const int64_t current_position = (*current_contig_it).pos;
     if (current_position < 0 || static_cast<uint64_t>(current_position) +
                                         (*current_contig_it).read_length >
                                     ref.size()) {
@@ -345,7 +341,7 @@ auto writecontig(const std::string &ref,
           " exceeds ref.size()=" + std::to_string(ref.size()) +
           ", abs_pos=" + std::to_string(abs_pos));
     }
-    previous_noise_offset = 0;
+    size_t previous_noise_offset = 0;
     for (size_t read_offset = 0;
          read_offset < static_cast<size_t>((*current_contig_it).read_length);
          ++read_offset) {
@@ -364,13 +360,14 @@ auto writecontig(const std::string &ref,
               std::to_string(read_offset));
         }
         metadata_output.noise_serialized.push_back(noise_code);
-        pos_var = static_cast<uint16_t>(read_offset - previous_noise_offset);
+        const auto pos_var =
+            static_cast<uint16_t>(read_offset - previous_noise_offset);
         metadata_output.noise_positions.push_back(pos_var);
         previous_noise_offset = read_offset;
       }
     }
     metadata_output.noise_serialized.push_back('\n');
-    absolute_current_position = abs_pos + current_position;
+    const uint64_t absolute_current_position = abs_pos + current_position;
     metadata_output.position_entries.push_back(absolute_current_position);
     metadata_output.read_order_entries.push_back((*current_contig_it).order);
     metadata_output.read_length_entries.push_back(

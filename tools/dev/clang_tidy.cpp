@@ -217,10 +217,12 @@ auto parse_args(int argc, char **argv) -> Options {
 
 auto required_command(const std::vector<std::string> &names,
                       const std::string &description) -> fs::path {
-  for (const auto &name : names) {
-    if (const auto command = spring::dev::find_executable(name)) {
-      return *command;
-    }
+  std::optional<fs::path> command;
+  if (std::ranges::any_of(names, [&](const auto &name) {
+        command = spring::dev::find_executable(name);
+        return command.has_value();
+      })) {
+    return *command;
   }
   throw std::runtime_error("Missing required command: " + description);
 }
@@ -375,8 +377,8 @@ auto common_args(tidy::CommandRunner &runner, bool clang_cl)
         arch == "aarch64"
             ? std::vector<std::string>{"_WIN64", "_ARM64_", "WIN32"}
             : std::vector<std::string>{"_WIN64", "_M_X64", "_AMD64_", "WIN32"};
-    for (const auto &value : defines)
-      args.push_back("--extra-arg=-D" + value);
+    std::transform(defines.begin(), defines.end(), std::back_inserter(args),
+                   [](const auto &value) { return "--extra-arg=-D" + value; });
   }
   for (const auto &directory : includes) {
     if (msvc) {
@@ -719,9 +721,10 @@ auto main(int argc, char **argv) -> int {
       auto command = std::vector<std::string>{clang.string()};
       const auto args = file_args(common, path);
       command.insert(command.end(), args.begin(), args.end());
-      for (const auto &include : kIncludes) {
-        command.push_back("--extra-arg=-I" + (kRoot / include).string());
-      }
+      std::transform(kIncludes.begin(), kIncludes.end(),
+                     std::back_inserter(command), [](const auto &include) {
+                       return "--extra-arg=-I" + (kRoot / include).string();
+                     });
       command.insert(command.end(), {"-p", db_dir.string(), path.string()});
       jobs.push_back(
           {"Running clang-tidy on compile-db file " + path.string() + ".",
@@ -735,8 +738,10 @@ auto main(int argc, char **argv) -> int {
       command.insert(command.end(), {path.string(), "--"});
       const auto driver = standalone_args(path, options.header_language);
       command.insert(command.end(), driver.begin(), driver.end());
-      for (const auto &include : kIncludes)
-        command.push_back("-I" + (kRoot / include).string());
+      std::transform(kIncludes.begin(), kIncludes.end(),
+                     std::back_inserter(command), [](const auto &include) {
+                       return "-I" + (kRoot / include).string();
+                     });
       command.push_back("-I" + path.parent_path().string());
       jobs.push_back(
           {"Running clang-tidy on standalone file " + path.string() + ".",

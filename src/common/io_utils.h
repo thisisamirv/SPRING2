@@ -145,8 +145,8 @@ void write_text_block(std::ofstream &output_stream, const std::string &text,
 void write_bgzf_eof(std::ofstream &output_stream);
 
 void write_bgzf_fastq_block(
-    std::ofstream &output_stream, std::string *id_array,
-    std::string *read_array, const std::string *quality_array,
+    std::ofstream &output_stream, const std::string *id_array,
+    const std::string *read_array, const std::string *quality_array,
     const uint32_t &num_reads, const int &num_thr, const int &compression_level,
     bool use_crlf, bool fasta_mode, bool quality_header_has_id = false,
     const FastaLineSegments *fasta_line_segments = nullptr);

@@ -10,7 +10,7 @@ CMAKE_DEV = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\make-dev -P cmake\MakeMSV
 CMAKE_RELEASE = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\release -P cmake\MakeMSVC.cmake --
 CMAKE_BENCH = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\make-bench -P cmake\MakeMSVC.cmake --
 TIDY = out\build\make-dev\spring-clang-tidy.exe
-CPPCHECK = out\build\make-dev\spring-cppcheck.exe
+CPPCHECK_DRIVER = out\build\make-dev\spring-cppcheck.exe
 BENCH = out\build\make-bench\spring-bench.exe
 MINT = out\build\make-dev\spring-mint-fixtures.exe
 VALGRIND = out\build\make-dev\spring-valgrind-smoke.exe
@@ -20,7 +20,7 @@ CMAKE_DEV = $(CMAKE)
 CMAKE_RELEASE = $(CMAKE)
 CMAKE_BENCH = $(CMAKE)
 TIDY = ./out/build/make-dev/spring-clang-tidy
-CPPCHECK = ./out/build/make-dev/spring-cppcheck
+CPPCHECK_DRIVER = ./out/build/make-dev/spring-cppcheck
 BENCH = ./out/build/make-bench/spring-bench
 MINT = ./out/build/make-dev/spring-mint-fixtures
 VALGRIND = ./out/build/make-dev/spring-valgrind-smoke
@@ -47,7 +47,7 @@ help:
 	@$(CMAKE) -E echo "  bench-prepare-inputs, bench-report"
 	@$(CMAKE) -E echo "  bench-vendor-<library>  Run one vendor benchmark"
 	@$(CMAKE) -E echo "  clang-tidy         Run clang-tidy on the project"
-	@$(CMAKE) -E echo "  cppcheck           Run cppcheck on the project"
+	@$(CMAKE) -E echo "  cppcheck           Run extended cppcheck configurations and style checks"
 	@$(CMAKE) -E echo "  mint               Mint fixtures with MINT_ARGS=..."
 	@$(CMAKE) -E echo "  valgrind           Run smoke tests under Valgrind"
 	@$(CMAKE) -E echo "  help               Show this message"
@@ -116,7 +116,7 @@ clang-tidy: configure-tests
 
 cppcheck: configure-tests
 	$(CMAKE_DEV) --build --preset make-dev --target spring-cppcheck
-	"$(CPPCHECK)" src vendor tests tools/dev include
+	"$(CPPCHECK_DRIVER)" --deep src vendor tests tools/dev include
 
 mint: configure-tests
 	$(CMAKE_DEV) --build --preset make-dev --target spring-mint-fixtures

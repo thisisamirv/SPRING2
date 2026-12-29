@@ -261,7 +261,11 @@ private:
           }
 #endif
 #ifdef SPRING_BITS_SSE2
-          if (index == 0 && m_size >= detail::kSimdMinimumInputValues) {
+          if (m_size >= detail::kSimdMinimumInputValues
+#ifdef SPRING_BITS_RUNTIME_AVX2
+              && index == 0
+#endif
+          ) {
             index = detail::pack_sse2(std::to_address(begin), m_size, m_data,
                                       m_width);
           }

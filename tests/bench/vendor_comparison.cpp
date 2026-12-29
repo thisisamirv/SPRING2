@@ -418,6 +418,9 @@ void validate_case(const Json &row, const std::string &library,
 }
 
 struct BaselineCase {
+  BaselineCase(const std::string &case_unit, double case_rate)
+      : unit(case_unit), rate(case_rate) {}
+
   std::string unit;
   double rate;
 };

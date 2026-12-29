@@ -44,6 +44,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -185,11 +186,11 @@ measure_preprocess_inputs(const prepared_compression_inputs &prepared_inputs,
                           const std::vector<std::string> *memory_inputs)
     -> uint64_t {
   if (memory_inputs != nullptr) {
-    uint64_t bytes = 0;
-    for (const std::string &input : *memory_inputs) {
-      bytes = saturated_byte_sum(bytes, static_cast<uint64_t>(input.size()));
-    }
-    return bytes;
+    return std::accumulate(
+        memory_inputs->begin(), memory_inputs->end(), uint64_t{0},
+        [](uint64_t bytes, const std::string &input) {
+          return saturated_byte_sum(bytes, static_cast<uint64_t>(input.size()));
+        });
   }
 
   uint64_t bytes = estimate_input_file_size_bytes(prepared_inputs.input_path_1);
@@ -262,13 +263,15 @@ measure_reorder_encoder_inputs(const reorder_encoder_artifact &artifact)
 [[nodiscard]] auto measure_post_encode_side_streams(
     const post_encode_side_stream_artifact &artifact,
     const std::filesystem::path &artifact_root) -> uint64_t {
-  uint64_t memory_bytes = 0;
-  for (const std::string &stream : artifact.raw_id_streams) {
-    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
-  }
-  for (const std::string &stream : artifact.raw_quality_streams) {
-    memory_bytes = saturated_byte_sum(memory_bytes, stream.size());
-  }
+  const auto add_stream = [](uint64_t bytes, const std::string &stream) {
+    return saturated_byte_sum(bytes, stream.size());
+  };
+  const uint64_t id_bytes =
+      std::accumulate(artifact.raw_id_streams.begin(),
+                      artifact.raw_id_streams.end(), uint64_t{0}, add_stream);
+  const uint64_t memory_bytes =
+      std::accumulate(artifact.raw_quality_streams.begin(),
+                      artifact.raw_quality_streams.end(), id_bytes, add_stream);
   if (memory_bytes != 0 || artifact_root.empty()) {
     return memory_bytes;
   }
@@ -969,7 +972,7 @@ template <typename State> void prepare_short_read_encode(State &state) {
 }
 
 template <typename State> void run_short_read_reordering(State &state) {
-  auto &cp = state.cp.get();
+  const auto &cp = state.cp.get();
   auto &preprocess_output = state.preprocess_output.get();
   run_timed_step("Reordering ...", "Reordering", [&] {
     state.progress.get().set_stage(
@@ -1807,7 +1810,7 @@ void compress_standard(
   const string_list quality_options =
       options_changing_quality(requested_quality_options, source_metadata);
   const auto compression_start = clock_type::now();
-  auto &stage_storage = storage_plan.stages;
+  const auto &stage_storage = storage_plan.stages;
   const uint64_t available_memory_bytes = storage_plan.available_memory_bytes;
 
   const compression_io_config io_config =
@@ -2223,8 +2226,6 @@ void compress_grouped_bundle(const CompressOptions &options,
           : std::filesystem::path();
   std::vector<uint32_t> memory_order;
   std::string read_archive_bytes;
-  std::string read3_archive_bytes;
-  std::string index_archive_bytes;
   compression_params primary_params{};
 
   auto const cleanup_grouped_temp = [&]() noexcept -> void {
@@ -2245,6 +2246,8 @@ void compress_grouped_bundle(const CompressOptions &options,
   };
 
   try {
+    std::string read3_archive_bytes;
+    std::string index_archive_bytes;
     compress_standard(
         read_inputs, {read_archive_path}, options.num_threads,
         options.strip_order, options.strip_quality, options.strip_ids,

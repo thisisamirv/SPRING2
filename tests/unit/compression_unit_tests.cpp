@@ -30,6 +30,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <ios>
+#include <iterator>
 #include <libdeflate.h>
 #include <limits>
 #include <span>
@@ -147,9 +148,9 @@ auto check_bgzf_round_trip(const std::string &input, int level) -> void {
 
 auto read_gzip_until_end(gzFile file,
                          std::array<char, kGzipReadBufferSize> &buffer) -> int {
-  int count = 0;
   while (true) {
-    count = gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
+    const int count =
+        gzread(file, buffer.data(), static_cast<unsigned>(buffer.size()));
     if (count <= 0) {
       return count;
     }
@@ -1226,13 +1227,12 @@ TEST_CASE("text format metadata rejects malformed exception records") {
     std::string bytes(kHeaderBytes, '\0');
     bytes.at(0) = 1;
     bytes.at(3) = 4;
-    for (const uint8_t byte : tail) {
-      bytes.push_back(static_cast<char>(byte));
-    }
+    std::transform(tail.begin(), tail.end(), std::back_inserter(bytes),
+                   [](uint8_t byte) { return static_cast<char>(byte); });
     return bytes;
   };
   const auto reject = [](const std::string &bytes) {
-    CHECK_THROWS_AS(spring::text_format_restorer(bytes, false, false),
+    CHECK_THROWS_AS((void)spring::text_format_restorer(bytes, false, false),
                     std::runtime_error);
   };
 

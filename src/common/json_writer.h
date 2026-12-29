@@ -7,6 +7,7 @@
 #ifndef SPRING_JSON_WRITER_H_
 #define SPRING_JSON_WRITER_H_
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -214,14 +215,11 @@ private:
     if (lead < kAsciiLimit) {
       return 1;
     }
-    const utf8_form *form = nullptr;
-    for (const utf8_form &candidate : kUtf8Forms) {
-      if ((lead & candidate.lead_mask) == candidate.lead_bits) {
-        form = &candidate;
-        break;
-      }
-    }
-    if (form == nullptr || pos + form->length > text.size()) {
+    const auto form =
+        std::ranges::find_if(kUtf8Forms, [lead](const auto &item) {
+          return (lead & item.lead_mask) == item.lead_bits;
+        });
+    if (form == kUtf8Forms.end() || pos + form->length > text.size()) {
       return 0;
     }
     uint32_t code_point = lead & form->payload_mask;

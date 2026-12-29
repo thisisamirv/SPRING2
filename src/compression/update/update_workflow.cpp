@@ -216,10 +216,10 @@ auto stage_tar_members(const std::string &archive, const fs::path &directory)
 
 auto find_source(std::vector<tar_archive_source> &sources,
                  const std::string &name) -> tar_archive_source & {
-  for (auto &source : sources) {
-    if (source.archive_path == name) {
-      return source;
-    }
+  const auto source = std::ranges::find_if(
+      sources, [&](const auto &item) { return item.archive_path == name; });
+  if (source != sources.end()) {
+    return *source;
   }
   throw std::runtime_error("Archive is missing member: " + name);
 }
@@ -972,10 +972,10 @@ void publish_metadata_update(const UpdateOptions &options,
       options.note, accessions);
   UpgradeLayout updated;
   inspect_upgrade_layout(staging.candidate, updated, false);
-  for (const auto &lane : updated.lanes) {
-    if (options.note && lane.params.read_info.note != *options.note) {
-      throw std::runtime_error("Updated archive note verification failed.");
-    }
+  if (options.note && std::ranges::any_of(updated.lanes, [&](const auto &lane) {
+        return lane.params.read_info.note != *options.note;
+      })) {
+    throw std::runtime_error("Updated archive note verification failed.");
   }
   for (const auto &[member, expected] : accessions) {
     const compression_params *cp = &updated.reads;

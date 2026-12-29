@@ -45,6 +45,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 #include <fcntl.h>
@@ -262,10 +263,9 @@ auto resolve_cgroup_directory(const cgroup_membership &membership,
     return std::nullopt;
   }
   const auto relative = member_path.lexically_relative(mount_root);
-  for (const auto &part : relative) {
-    if (part == "..") {
-      return std::nullopt;
-    }
+  if (std::ranges::any_of(relative,
+                          [](const auto &part) { return part == ".."; })) {
+    return std::nullopt;
   }
   return (mount.mount_point / relative).lexically_normal();
 }
@@ -531,9 +531,8 @@ auto run_scheduler_command(const std::vector<std::string> &arguments)
   std::vector<char *> argv;
   argv.reserve(arguments.size() + 1);
   std::vector<std::string> mutable_arguments = arguments;
-  for (std::string &argument : mutable_arguments) {
-    argv.push_back(argument.data());
-  }
+  std::ranges::transform(mutable_arguments, std::back_inserter(argv),
+                         [](std::string &argument) { return argument.data(); });
   argv.push_back(nullptr);
 
   pid_t child = 0;
@@ -917,12 +916,13 @@ auto slurm_node_gpu_count() -> std::optional<uint64_t> {
 }
 
 auto slurm_is_single_node() -> bool {
-  for (const char *variable :
-       {"SLURM_JOB_NUM_NODES", "SLURM_NNODES", "SLURM_STEP_NUM_NODES"}) {
-    if (const auto nodes = positive_integer(environment_value(variable));
-        nodes && *nodes > 1) {
-      return false;
-    }
+  constexpr std::array variables{"SLURM_JOB_NUM_NODES", "SLURM_NNODES",
+                                 "SLURM_STEP_NUM_NODES"};
+  if (std::ranges::any_of(variables, [](const char *variable) {
+        const auto nodes = positive_integer(environment_value(variable));
+        return nodes && *nodes > 1;
+      })) {
+    return false;
   }
   const std::string layout = environment_value("SLURM_JOB_CPUS_PER_NODE");
   return layout.find(',') == std::string::npos &&

@@ -83,9 +83,7 @@ auto spring_binary_path() -> fs::path {
       {.env_name = "SPRING_BIN", .compiled_path = kSpringExecutable});
   INFO("Unable to resolve SPRING smoke-test binary path");
   REQUIRE(!path.empty());
-  const std::string missing_message =
-      std::string("Missing SPRING binary: ") + path.string();
-  INFO(missing_message);
+  INFO((std::string("Missing SPRING binary: ") + path.string()));
   REQUIRE(fs::exists(path));
   return path;
 }
@@ -95,9 +93,7 @@ auto preview_binary_path() -> fs::path {
       {.env_name = "SPRING_PREVIEW_BIN", .compiled_path = kSpringExecutable});
   INFO("Unable to resolve SPRING preview binary path");
   REQUIRE(!path.empty());
-  const std::string missing_message =
-      std::string("Missing SPRING preview binary: ") + path.string();
-  INFO(missing_message);
+  INFO((std::string("Missing SPRING preview binary: ") + path.string()));
   REQUIRE(fs::exists(path));
   return path;
 }
@@ -233,9 +229,7 @@ void run_command(const fs::path &executable, std::vector<std::string> args,
       run_command_result(executable, std::move(args), capture_path);
   INFO(result.command);
   INFO(result.captured);
-  const std::string failure_message =
-      std::string("Smoke command failed: ") + result.command;
-  INFO(failure_message);
+  INFO((std::string("Smoke command failed: ") + result.command));
   REQUIRE(result.status == 0);
 }
 
@@ -268,9 +262,7 @@ auto capped_threads(const char *env_name, unsigned fallback) -> unsigned {
 
 auto asset_path(const std::string &name) -> std::string {
   const fs::path path = fs::path(kSmokeAssetDir) / name;
-  const std::string message =
-      std::string("Missing smoke asset: ") + path.string();
-  INFO(message);
+  INFO((std::string("Missing smoke asset: ") + path.string()));
   REQUIRE(fs::exists(path));
   return path.string();
 }

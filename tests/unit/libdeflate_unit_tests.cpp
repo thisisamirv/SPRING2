@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <thread>
 #include <vector>
@@ -87,11 +88,10 @@ DOCTEST_NOINLINE auto crc32_with_stack_padding(const std::uint8_t *data,
 #endif
 
 auto output_hash(std::span<const std::uint8_t> data) -> std::uint64_t {
-  std::uint64_t hash = kFnvOffsetBasis;
-  for (const std::uint8_t byte : data) {
-    hash = (hash ^ byte) * kFnvPrime;
-  }
-  return hash;
+  return std::accumulate(data.begin(), data.end(), kFnvOffsetBasis,
+                         [](std::uint64_t hash, std::uint8_t byte) {
+                           return (hash ^ byte) * kFnvPrime;
+                         });
 }
 
 } // namespace

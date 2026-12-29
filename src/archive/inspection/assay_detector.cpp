@@ -21,6 +21,7 @@
 #include <functional>
 #include <istream>
 #include <limits>
+#include <numeric>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -52,8 +53,11 @@ constexpr double kMinKmerEntropy = 1.2;
 constexpr std::size_t kJunctionKmerLength = 31;
 constexpr std::size_t kMaxInternalAtacReadHashes = 2;
 
-auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
+auto merge_sample_stats(std::vector<AssayDetectionStats> &windows)
     -> AssayDetectionStats {
+  if (windows.size() == 1) {
+    return std::move(windows.front());
+  }
   AssayDetectionStats merged;
   constexpr std::array counters{
       &AssayDetectionStats::total_reads,
@@ -96,8 +100,10 @@ auto merge_sample_stats(const std::vector<AssayDetectionStats> &windows)
           window.rna_junction_transcripts_by_lane.at(lane);
       auto &target = merged.internal_atac_reads.at(lane);
       for (const auto hash : window.internal_atac_reads.at(lane)) {
-        if (target.size() < kMaxInternalAtacReadHashes &&
-            std::ranges::find(target, hash) == target.end()) {
+        if (target.size() >= kMaxInternalAtacReadHashes) {
+          break;
+        }
+        if (std::ranges::find(target, hash) == target.end()) {
           target.push_back(hash);
         }
       }
@@ -232,10 +238,10 @@ auto low_complexity_kmer(std::uint64_t code) -> bool {
     ++counts.at(static_cast<std::size_t>(code & 3U));
     code >>= 2U;
   }
-  double entropy = 0.0;
-  for (const auto count : counts) {
-    entropy += entropy_terms.at(count);
-  }
+  const double entropy = std::accumulate(
+      counts.begin(), counts.end(), 0.0, [&](double total, std::size_t count) {
+        return total + entropy_terms.at(count);
+      });
   return entropy < kMinKmerEntropy;
 }
 
@@ -350,18 +356,14 @@ auto note_base_composition(AssayDetectionStats &stats, const std::string &seq,
                            bool read1) -> void {
   for (const char base : seq) {
     const char upper = dna_ascii_upper(base);
-    std::uint64_t &cytosine = read1 ? stats.r1_C : stats.r2_C;
-    std::uint64_t &thymine = read1 ? stats.r1_T : stats.r2_T;
-    std::uint64_t &guanine = read1 ? stats.r1_G : stats.r2_G;
-    std::uint64_t &adenine = read1 ? stats.r1_A : stats.r2_A;
     if (upper == 'C') {
-      ++cytosine;
+      ++(read1 ? stats.r1_C : stats.r2_C);
     } else if (upper == 'T') {
-      ++thymine;
+      ++(read1 ? stats.r1_T : stats.r2_T);
     } else if (upper == 'G') {
-      ++guanine;
+      ++(read1 ? stats.r1_G : stats.r2_G);
     } else if (upper == 'A') {
-      ++adenine;
+      ++(read1 ? stats.r1_A : stats.r2_A);
     }
   }
 }
@@ -1132,8 +1134,7 @@ auto AssayDetector::analyze_startup_sample(
   }
   sample_grouped_r3(read3_path, fasta_input, collect_windows, false, windows,
                     result);
-  AssayDetectionStats stats = windows.size() == 1 ? std::move(windows.front())
-                                                  : merge_sample_stats(windows);
+  AssayDetectionStats stats = merge_sample_stats(windows);
   result.assay_result = evaluate_stages(stats, explicit_sc);
   const bool extend_sample =
       collect_windows && stopped_for_target &&
@@ -1159,8 +1160,7 @@ auto AssayDetector::analyze_startup_sample(
     }
     sample_grouped_r3(read3_path, fasta_input, collect_windows, true, windows,
                       result);
-    stats = windows.size() == 1 ? std::move(windows.front())
-                                : merge_sample_stats(windows);
+    stats = merge_sample_stats(windows);
     result.assay_result = evaluate_stages(stats, explicit_sc);
   }
   if (!collect_windows ||
@@ -1213,8 +1213,8 @@ auto AssayDetector::detect_sample(SpringReader &reads, SpringReader *read3,
   AssayDetectionStats stats;
   input_detection_summary summary;
   ReadRecord first;
-  ReadRecord second;
   if (reads.paired_end()) {
+    ReadRecord second;
     while (reads.next(first, second)) {
       record_startup_sequence(stats, summary, first.id, first.sequence,
                               kSampleLaneR1, true);

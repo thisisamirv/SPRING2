@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <random>
@@ -742,9 +743,9 @@ auto parse_lane_path_option(const std::string &arg,
 
 auto append_quoted_values(std::vector<std::string> &destination,
                           const std::vector<std::string> &values) -> void {
-  for (const std::string &value : values) {
-    destination.push_back(strip_quotes(value));
-  }
+  std::ranges::transform(
+      values, std::back_inserter(destination),
+      [](const std::string &value) { return strip_quotes(value); });
 }
 
 auto parse_input_option(const std::string &arg,

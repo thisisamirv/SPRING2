@@ -16,6 +16,7 @@
 #include "progress.h"
 #include "thread_pool.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -25,6 +26,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
@@ -320,7 +322,6 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
   const auto decompression_start = clock_type::now();
   auto *progress_ptr = ProgressBar::GlobalInstance();
   ProgressBar dummy_progress(progress_ptr == nullptr);
-  auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
   compression_params cp{};
 
   const std::string container_label =
@@ -413,6 +414,7 @@ void decompress_archive_artifact(const decompression_archive_artifact &artifact,
                      .count()
               << " s\n";
   } else {
+    auto &progress = (progress_ptr != nullptr) ? *progress_ptr : dummy_progress;
     progress.finalize();
   }
 }
@@ -869,9 +871,9 @@ void decompress_grouped_bundle(const std::string &archive_path,
   StagedOutputs grouped_staged;
   std::vector<std::string> staged_outputs;
   staged_outputs.reserve(resolved_outputs.size());
-  for (const auto &output : resolved_outputs) {
-    staged_outputs.push_back(grouped_staged.add(output));
-  }
+  std::ranges::transform(
+      resolved_outputs, std::back_inserter(staged_outputs),
+      [&](const auto &output) { return grouped_staged.add(output); });
 
   decompress_grouped_members(manifest, archive_files, staged_outputs, num_thr,
                              unzip_flag);

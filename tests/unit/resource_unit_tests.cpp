@@ -153,7 +153,6 @@ TEST_CASE("tracked aligned allocations preserve alignment and accounting") {
 TEST_CASE("tracked C++ allocations balance after string reallocation") {
   constexpr int kIterations = 100;
   const uint64_t baseline = spring::memory_budget_used_bytes();
-  bool all_nonempty = true;
   for (int i = 0; i < kIterations; ++i) {
     const std::string value =
         std::string("Effective encoding options: paired_end=") +
@@ -161,10 +160,9 @@ TEST_CASE("tracked C++ allocations balance after string reallocation") {
         ", preserve_order=" + (i % 3 == 0 ? "true" : "false") +
         ", preserve_id=" + (i % 4 == 0 ? "true" : "false") +
         ", preserve_quality=" + (i % 5 == 0 ? "true" : "false");
-    all_nonempty = all_nonempty && !value.empty();
+    CHECK(value.starts_with("Effective encoding options: paired_end="));
   }
   const uint64_t after = spring::memory_budget_used_bytes();
-  CHECK(all_nonempty);
   CHECK(after == baseline);
 }
 
@@ -250,12 +248,16 @@ TEST_CASE("tracked allocation denials are observable") {
       spring::memory_budget_denied_allocation_count();
   const uint64_t limit = spring::memory_budget_used_bytes() +
                          spring::memory_budget_thread_stack_bytes();
-  void *allocation = nullptr;
+  bool denied = false;
   {
     const spring::ScopedMemoryBudget budget(limit, 0);
-    allocation = spring_memory_budget_malloc(kAllocationBytes);
+    void *const allocation = spring_memory_budget_malloc(kAllocationBytes);
+    denied = allocation == nullptr;
+    if (!denied) {
+      spring_memory_budget_free(allocation);
+    }
   }
-  CHECK(allocation == nullptr);
+  CHECK(denied);
   CHECK(spring::memory_budget_denied_allocation_count() == denied_before + 1);
 }
 

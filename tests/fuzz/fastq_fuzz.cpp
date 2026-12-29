@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <numeric>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -42,10 +43,9 @@ void parse(const std::string &bytes, bool fasta, bool validate_quality) {
           std::abort();
         }
         if (fasta) {
-          std::size_t total = 0;
-          for (const uint32_t length : segments.at(i)) {
-            total += length;
-          }
+          const auto &record_segments = segments.at(i);
+          const std::size_t total = std::accumulate(
+              record_segments.begin(), record_segments.end(), std::size_t{0});
           if (total != reads.at(i).size()) {
             std::abort();
           }

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <libdeflate.h>
 #include <mutex>
 #include <span>
@@ -58,9 +59,9 @@ constexpr std::array<unsigned char, kGzipHeaderBytes> kGzipHeader = {
 };
 
 void append_bytes(std::string &output, std::span<const unsigned char> bytes) {
-  for (const unsigned char byte : bytes) {
-    output.push_back(static_cast<char>(byte));
-  }
+  std::ranges::transform(
+      bytes, std::back_inserter(output),
+      [](unsigned char byte) { return static_cast<char>(byte); });
 }
 
 template <std::size_t Width>

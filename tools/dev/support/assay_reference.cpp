@@ -147,9 +147,9 @@ auto read_exons(const std::filesystem::path &path,
                 const std::vector<std::string> &transcripts)
     -> std::map<std::string, std::vector<Interval>> {
   std::map<std::string, std::vector<Interval>> exons;
-  for (const auto &name : transcripts) {
+  std::ranges::for_each(transcripts, [&](const auto &name) {
     exons.emplace(name, std::vector<Interval>{});
-  }
+  });
   GzipInput input(path);
   std::string line;
   while (input.getline(line)) {
@@ -195,11 +195,12 @@ auto read_exons(const std::filesystem::path &path,
     if (entries.empty()) {
       throw std::runtime_error("Missing exons for " + name);
     }
-    for (const auto &entry : entries) {
-      if (entry.chrom != entries.front().chrom ||
-          entry.reverse != entries.front().reverse) {
-        throw std::runtime_error("Inconsistent exon location for " + name);
-      }
+    if (std::any_of(entries.begin(), entries.end(),
+                    [&entries](const auto &entry) {
+                      return entry.chrom != entries.front().chrom ||
+                             entry.reverse != entries.front().reverse;
+                    })) {
+      throw std::runtime_error("Inconsistent exon location for " + name);
     }
     const bool reverse = entries.front().reverse;
     std::stable_sort(entries.begin(), entries.end(),
@@ -279,9 +280,9 @@ auto extract(const std::filesystem::path &genome,
 }
 
 auto uppercase(std::string sequence) -> std::string {
-  for (auto &base : sequence) {
-    base = static_cast<char>(std::toupper(static_cast<unsigned char>(base)));
-  }
+  std::transform(
+      sequence.begin(), sequence.end(), sequence.begin(),
+      [](unsigned char base) { return static_cast<char>(std::toupper(base)); });
   return sequence;
 }
 
@@ -436,9 +437,9 @@ auto build(const std::filesystem::path &genome,
   }
   const auto exons = read_exons(annotation, config.transcripts);
   std::map<std::string, Interval> intervals;
-  for (const auto &name : config.regions) {
+  std::ranges::for_each(config.regions, [&](const auto &name) {
     intervals.emplace(name, region_interval(name));
-  }
+  });
   for (const auto &[name, entries] : exons) {
     for (std::size_t index = 0; index < entries.size(); ++index) {
       intervals.emplace(name + ":" + std::to_string(index), entries[index]);

@@ -36,12 +36,6 @@ auto clamp_worker_count(int requested) -> int {
   return requested;
 }
 
-// 0 => use hardware default via default_parallel_thread_count().
-auto parallel_thread_budget() -> int & {
-  static thread_local int budget = 0;
-  return budget;
-}
-
 auto on_pool_worker_flag() -> bool & {
   thread_local bool on_worker = false;
   return on_worker;
@@ -49,17 +43,20 @@ auto on_pool_worker_flag() -> bool & {
 
 } // namespace
 
+// 0 => use hardware default via default_parallel_thread_count().
+thread_local int ScopedParallelThreadBudget::budget_ = 0;
+
 ScopedParallelThreadBudget::ScopedParallelThreadBudget(int thread_count)
-    : previous_(parallel_thread_budget()) {
-  parallel_thread_budget() = std::max(1, thread_count);
+    : previous_(budget_) {
+  budget_ = std::max(1, thread_count);
 }
 
 ScopedParallelThreadBudget::~ScopedParallelThreadBudget() {
-  parallel_thread_budget() = previous_;
+  budget_ = previous_;
 }
 
 auto ScopedParallelThreadBudget::current() -> int {
-  const int budget = parallel_thread_budget();
+  const int budget = budget_;
   return budget > 0 ? budget : default_parallel_thread_count();
 }
 

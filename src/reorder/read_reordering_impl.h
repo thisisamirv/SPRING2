@@ -171,12 +171,12 @@ void bitsettostring(std::bitset<bitset_size> encoded_bases, char *read_chars,
       'C',
       'T',
   };
-  std::uint64_t packed_bases = 0;
   for (int block_index = 0;
        block_index <
        (static_cast<int>(kDnaBitsPerBase) * readlen / kDnaWordBits) + 1;
        block_index++) {
-    packed_bases = (encoded_bases & reorder_state.mask64).to_ullong();
+    std::uint64_t packed_bases =
+        (encoded_bases & reorder_state.mask64).to_ullong();
     encoded_bases >>= kDnaWordBits;
     for (int read_index = kDnaBasesPerWord * block_index;
          read_index < (kDnaBasesPerWord * block_index) + kDnaBasesPerWord &&
@@ -1195,8 +1195,8 @@ struct reorder_progress_state {
   std::mutex mutex;
   std::atomic<uint32_t> placed_total{0};
 
-  auto report(reorder_progress_report report) -> bool {
-    const uint32_t numreads = report.numreads;
+  auto report(reorder_progress_report snapshot) -> bool {
+    const uint32_t numreads = snapshot.numreads;
     const uint32_t placed = placed_total.load(std::memory_order_relaxed);
     if (auto *progress = ProgressBar::GlobalInstance();
         progress != nullptr && numreads > 0) {
@@ -1217,7 +1217,7 @@ struct reorder_progress_state {
                         std::to_string(elapsed_s) + " s elapsed");
       }
     }
-    return static_cast<float>(report.unmatched_in_window) >
+    return static_cast<float>(snapshot.unmatched_in_window) >
            STOP_CRITERIA_REORDER * kSearchProgressWindow;
   }
 };
@@ -1554,7 +1554,6 @@ void run_reorder_worker(int64_t thread_id_i64,
     base_counts.at(static_cast<size_t>(base_index)) =
         std::span<int>(base_counts_storage.at(static_cast<size_t>(base_index)));
   }
-  bool found_match = false;
   bool previous_read_unmatched = false;
   bool left_search_start = false;
   bool left_search = false;
@@ -1609,7 +1608,6 @@ void run_reorder_worker(int64_t thread_id_i64,
           remaining_reads_view, read_locks_data_view,
           {.id = thread_id, .count = num_thr}, mutate_dict,
           unmatched_counts_data.at(thread_id), singleton_order_output);
-      done = true;
       break;
     }
 
@@ -1625,9 +1623,8 @@ void run_reorder_worker(int64_t thread_id_i64,
           dict_view, index_masks_data, dict_locks_data_view, secondary_indexes,
           pending_bin_deletions);
     }
-    found_match = false;
-    if (!stop_searching &&
-        (reference_position <
+    bool found_match = false;
+    if ((reference_position <
          MAX_CONTIG_GROWTH - (2 * reorder_state.max_readlen)) &&
         reorder_state.shift_step > 0) {
       // Historical early-exit shift loop: first (shift, forward-then-reverse)
@@ -1865,10 +1862,8 @@ void reorder(std::bitset<bitset_size> *read, bbhashdict *dict,
   }
   artifact.singleton_count = static_cast<uint32_t>(
       artifact.singleton_order_bytes.size() / sizeof(uint32_t));
-  uint32_t unmatched_total = 0;
-  for (const uint32_t count : unmatched_counts) {
-    unmatched_total += count;
-  }
+  const uint32_t unmatched_total = std::accumulate(
+      unmatched_counts.begin(), unmatched_counts.end(), uint32_t{0});
   SPRING_LOG_INFO("Reordering done, " +
                   format_uint_with_commas(unmatched_total) + " were unmatched");
 }
@@ -1936,10 +1931,10 @@ void writetofile(std::bitset<bitset_size> *read, uint16_t *read_lengths,
         shard.read_bytes = std::move(encoded_reads);
       });
 
-  for (const std::string &write_error : write_errors) {
-    if (!write_error.empty()) {
-      throw std::runtime_error(write_error);
-    }
+  const auto write_error = std::ranges::find_if(
+      write_errors, [](const std::string &error) { return !error.empty(); });
+  if (write_error != write_errors.end()) {
+    throw std::runtime_error(*write_error);
   }
 
   if (artifact.singleton_order_bytes.size() % sizeof(uint32_t) != 0) {
@@ -2542,7 +2537,6 @@ auto reorder_main(reorder_input_artifact input_artifact,
 
   reorder_state.max_readlen = static_cast<int>(cp.read_info.max_readlen);
   reorder_state.num_thr = cp.encoding.num_thr;
-  reorder_state.paired_end = cp.encoding.paired_end;
   detail::configure_reorder_shift(reorder_state, cp);
   reorder_state.numreads =
       cp.read_info.num_reads_clean[0] + cp.read_info.num_reads_clean[1];

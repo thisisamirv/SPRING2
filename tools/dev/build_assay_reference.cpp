@@ -90,7 +90,10 @@ void write_new(const fs::path &path, const std::string &contents) {
   std::FILE *output = nullptr;
 #if defined(_MSC_VER)
   if (_wfopen_s(&output, path.c_str(), L"wbx") != 0) {
-    output = nullptr;
+    if (output != nullptr) {
+      std::fclose(output);
+    }
+    throw std::runtime_error("Cannot create output: " + path.string());
   }
 #elif defined(_WIN32)
   output = _wfopen(path.c_str(), L"wbx");

@@ -145,11 +145,11 @@ static inline auto random_value() -> uint64_t {
 struct range_bucketer {
   range_bucketer() = default;
 
-  void init(const uint64_t num_buckets) {
-    if (num_buckets > (1ULL << constants::uint32_bits)) {
+  void init(const uint64_t bucket_count) {
+    if (bucket_count > (1ULL << constants::uint32_bits)) {
       throw std::runtime_error("too many buckets");
     }
-    m_num_buckets = num_buckets;
+    m_num_buckets = bucket_count;
   }
 
   [[nodiscard]] auto bucket(const uint64_t hash) const -> uint64_t {
@@ -210,9 +210,9 @@ struct bucket_descriptor {
 };
 
 struct bucket_t {
-  void init(uint64_t const *begin, bucket_size_type size) {
-    m_begin = begin;
-    m_size = size;
+  void init(uint64_t const *first, bucket_size_type bucket_size) {
+    m_begin = first;
+    m_size = bucket_size;
   }
 
   [[nodiscard]] auto id() const -> bucket_id_type { return *m_begin; }
@@ -577,7 +577,7 @@ protected:
   void set_fd(int descriptor) { m_fd = descriptor; }
   [[nodiscard]] auto fd() const -> int { return m_fd; }
   void set_size(size_t size_bytes) { m_size = size_bytes; }
-  void set_data(void *data) { m_data = data; }
+  void set_data(void *mapping) { m_data = mapping; }
 
   void init() {
     m_fd = -1;
@@ -730,10 +730,11 @@ struct internal_memory_builder_single_phf {
   template <typename RandomAccessIterator>
   void build_from_keys(RandomAccessIterator keys, const uint64_t num_keys) {
     for (auto attempt = 0; attempt < constants::max_seed_attempts; ++attempt) {
-      const uint64_t seed = random_value();
+      const uint64_t candidate_seed = random_value();
       try {
-        build_from_hashes(hash_generator<RandomAccessIterator>(keys, seed),
-                          {.num_keys = num_keys, .seed = seed});
+        build_from_hashes(
+            hash_generator<RandomAccessIterator>(keys, candidate_seed),
+            {.num_keys = num_keys, .seed = candidate_seed});
         return;
       } catch (seed_runtime_error const &) {
         std::cout << "attempt " << attempt + 1 << " failed" << '\n';
@@ -746,18 +747,18 @@ struct internal_memory_builder_single_phf {
   void build_from_hashes(RandomAccessIterator hashes,
                          const hash_build_parameters &parameters) {
     const uint64_t num_keys = parameters.num_keys;
-    const uint64_t seed = parameters.seed;
+    const uint64_t hash_seed = parameters.seed;
     assert(num_keys > 0);
     util::check_hash_collision_probability(num_keys);
 
-    auto const table_size = static_cast<uint64_t>(
+    auto const hash_table_size = static_cast<uint64_t>(
         static_cast<double>(num_keys) / constants::load_factor);
-    assert(table_size >= num_keys);
+    assert(hash_table_size >= num_keys);
 
     const uint64_t num_buckets = compute_num_buckets(num_keys);
 
-    m_seed = seed;
-    m_table_size = table_size;
+    m_seed = hash_seed;
+    m_table_size = hash_table_size;
     m_bucketer.init(num_buckets);
 
     buckets_t buckets;
@@ -991,11 +992,11 @@ struct external_memory_builder_single_phf {
     assert(num_keys > 0);
     util::check_hash_collision_probability(num_keys);
 
-    auto const table_size = static_cast<uint64_t>(
+    auto const hash_table_size = static_cast<uint64_t>(
         static_cast<double>(num_keys) / constants::load_factor);
     const uint64_t num_buckets = compute_num_buckets(num_keys);
 
-    m_table_size = table_size;
+    m_table_size = hash_table_size;
     m_num_buckets = num_buckets;
     m_seed = random_value();
     m_bucketer.init(num_buckets);
@@ -1003,7 +1004,8 @@ struct external_memory_builder_single_phf {
     uint64_t const ram = config.ram;
     uint64_t const bitmap_taken_bytes =
         constants::bitmap_word_bytes *
-        ((table_size + (constants::uint64_bits - 1)) / constants::uint64_bits);
+        ((hash_table_size + (constants::uint64_bits - 1)) /
+         constants::uint64_bits);
     uint64_t const hashed_pilots_cache_bytes =
         search_cache_size * sizeof(uint64_t);
     if (bitmap_taken_bytes + hashed_pilots_cache_bytes >= ram) {
@@ -1047,13 +1049,13 @@ struct external_memory_builder_single_phf {
 
           uint64_t const ram_for_pilots =
               ram - bitmap_taken_bytes - hashed_pilots_cache_bytes;
-          auto pilots = tfm.get_multifile_pairs_writer(num_non_empty_buckets,
-                                                       ram_for_pilots);
+          auto pilot_writer = tfm.get_multifile_pairs_writer(
+              num_non_empty_buckets, ram_for_pilots);
 
           search_sequential(num_non_empty_buckets, buckets_iterator, taken_bvb,
-                            pilots);
+                            pilot_writer);
 
-          pilots.flush();
+          pilot_writer.flush();
           buckets_iterator.close();
         }
 
@@ -1180,9 +1182,9 @@ private:
     }
 
   protected:
-    void set_begin_end(T *begin, T *end) {
-      m_begin = begin;
-      m_end = end;
+    void set_begin_end(T *first, T *last) {
+      m_begin = first;
+      m_end = last;
     }
 
   private:
@@ -1584,18 +1586,14 @@ private:
   void map(Iterator keys, uint64_t num_keys, std::vector<pairs_t> &pairs_blocks,
            temporary_files_manager &tfm, build_configuration const &config) {
     auto writer = tfm.get_multifile_pairs_writer(num_keys, config.ram);
-    try {
-      for (uint64_t i = 0; i != num_keys; ++i, ++keys) {
-        auto const &key = *keys;
-        const uint64_t hash = xxhash_64::hash(key, m_seed);
-        bucket_id_type bucket_id = m_bucketer.bucket(hash);
-        writer.emplace_back(
-            bucket_payload_pair{.bucket_id = bucket_id, .payload = hash});
-      }
-      writer.flush();
-    } catch (std::runtime_error const &e) {
-      throw e;
+    for (uint64_t i = 0; i != num_keys; ++i, ++keys) {
+      auto const &key = *keys;
+      const uint64_t hash = xxhash_64::hash(key, m_seed);
+      bucket_id_type bucket_id = m_bucketer.bucket(hash);
+      writer.emplace_back(
+          bucket_payload_pair{.bucket_id = bucket_id, .payload = hash});
     }
+    writer.flush();
 
     auto tmp = tfm.pairs_blocks();
     pairs_blocks.swap(tmp);

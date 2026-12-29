@@ -553,12 +553,11 @@ auto bitsettostring(std::bitset<bitset_size> encoded_bases,
   static constexpr std::array<char, kDnaNCodeCount> reverse_base_lookup = {
       'A', 'N', 'G', 0, 'C', 0, 'T', 0,
   };
-  std::string read_string;
-  read_string.resize(readlen);
-  std::uint64_t packed_bases = 0;
+  std::string decoded_read;
+  decoded_read.resize(readlen);
   for (int block_index = 0; block_index < (3 * readlen / kDnaNWordBits) + 1;
        block_index++) {
-    packed_bases = (encoded_bases & egb.mask63).to_ullong();
+    std::uint64_t packed_bases = (encoded_bases & egb.mask63).to_ullong();
     encoded_bases >>= kDnaNWordBits;
     for (int read_index = kDnaNBasesPerWord * block_index;
          read_index < (kDnaNBasesPerWord * block_index) + kDnaNBasesPerWord &&
@@ -569,11 +568,11 @@ auto bitsettostring(std::bitset<bitset_size> encoded_bases,
         throw std::runtime_error(
             "Corrupt bit-packed DNA pattern while decoding bitset to string");
       }
-      read_string.at(static_cast<size_t>(read_index)) = base;
+      decoded_read.at(static_cast<size_t>(read_index)) = base;
       packed_bases /= kDnaNCodeCount;
     }
   }
-  return read_string;
+  return decoded_read;
 }
 
 namespace detail {
@@ -858,7 +857,7 @@ template <size_t bitset_size> struct encoder_shard_worker {
         reverse_orientation ? (window_start + encoder_state.get().max_readlen -
                                spring::at(read_lengths_view, read_id))
                             : window_start;
-    std::string read_string =
+    std::string decoded_read =
         reverse_orientation
             ? reverse_complement(bitsettostring<bitset_size>(
                                      spring::at(reads_view, read_id),
@@ -869,7 +868,7 @@ template <size_t bitset_size> struct encoder_shard_worker {
                   spring::at(reads_view, read_id),
                   spring::at(read_lengths_view, read_id), egb.get());
     current_contig.push_back({
-        .read = read_string,
+        .read = decoded_read,
         .pos = matched_position,
         .RC = matched_orientation,
         .order = spring::at(read_orders_view, read_id),
@@ -1845,8 +1844,7 @@ auto encoder_main(const reorder_encoder_artifact &reorder_artifact,
                 .end = encoder_state.numreads_s + encoder_state.numreads_N,
             },
             len_unaligned);
-    if (!readorder_out || readorder_out.bad() || !readlen_out ||
-        readlen_out.bad() || !uout || uout.bad()) {
+    if (readorder_out.fail() || readlen_out.fail() || uout.fail()) {
       throw std::runtime_error(
           "encoder_main: failed writing residual unaligned metadata/streams");
     }

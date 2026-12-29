@@ -3727,8 +3727,8 @@ inline auto if2ip(int address_family, const std::string &ifn) -> std::string {
 }
 #endif
 
-inline auto interleave_address_families(const struct addrinfo *list)
-    -> std::vector<const struct addrinfo *> {
+inline std::vector<const struct addrinfo *>
+interleave_address_families(const struct addrinfo *list) {
   std::vector<const struct addrinfo *> first;
   std::vector<const struct addrinfo *> other;
   for (const auto *rp = list; rp != nullptr; rp = rp->ai_next) {

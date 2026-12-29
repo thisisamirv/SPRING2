@@ -33,6 +33,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -435,7 +436,7 @@ void detect_paired_id_pattern(
       static_cast<bool>(std::getline(*input_streams.at(0), id_1));
   const bool read_id_2 =
       static_cast<bool>(std::getline(*input_streams.at(1), id_2));
-  const auto throw_if_id_io_error = [](std::istream &stream,
+  const auto throw_if_id_io_error = [](const std::istream &stream,
                                        int stream_index) -> void {
     if (stream.bad() || (!stream.eof() && stream.fail())) {
       throw std::runtime_error(
@@ -741,7 +742,7 @@ auto load_stream_block(const prep_state &state, int stream_index,
   auto &cp = *state.cp;
   const auto &fasta_input = *state.fasta_input;
   const auto &expected_summary = state.expected_summary;
-  auto &input_streams = *state.input_streams;
+  const auto &input_streams = *state.input_streams;
   auto &observed_summary = *state.observed_summary;
   const auto &num_reads_per_step = *state.num_reads_per_step;
   auto &read_array = *state.read_array;
@@ -822,7 +823,7 @@ auto load_stream_block(const prep_state &state, int stream_index,
     if (!initial_batch_done) {
       initial_batch_done = true;
       probe_after_initial_batch = true;
-    } else if (probe_after_initial_batch) {
+    } else {
       probe_after_initial_batch = false;
     }
   }
@@ -849,7 +850,7 @@ auto note_step_max_length(const prep_state &state, const stream_step_data &step)
   const auto &cp = *state.cp;
   const auto &expected_summary = state.expected_summary;
   auto &observed_summary = *state.observed_summary;
-  auto &read_lengths_array = *state.read_lengths_array;
+  const auto &read_lengths_array = *state.read_lengths_array;
   for (uint32_t read_index = 0; read_index < step.reads_in_step; ++read_index) {
     if ((read_index & kReadInterruptionCheckMask) == 0) {
       throw_if_interrupted();
@@ -881,7 +882,7 @@ auto update_ingest_progress(const prep_state &state) -> void {
   const auto &progress = state.progress;
   const auto &input_gzip_enabled = *state.input_gzip_enabled;
   auto &input_streams = *state.input_streams;
-  auto &gzip_streams = *state.gzip_streams;
+  const auto &gzip_streams = *state.gzip_streams;
   const auto &total_input_bytes = *state.total_input_bytes;
   if ((progress != nullptr) && total_input_bytes > 0) {
     uint64_t bytes_read = 0;
@@ -975,8 +976,6 @@ auto archive_ordered_blocks(
   const auto &cp = *state.cp;
   const auto &paths = *state.paths;
   const auto &num_reads_per_block = *state.num_reads_per_block;
-  auto &quality_array = *state.quality_array;
-  auto &read_lengths_array = *state.read_lengths_array;
   const int stream_index = env.stream_index;
   const uint32_t num_blocks_done = env.num_blocks_done;
   std::string *id_array = env.id_array;
@@ -1000,6 +999,8 @@ auto archive_ordered_blocks(
             thread_read_count));
   }
   if (include_quality && cp.encoding.preserve_quality) {
+    auto &quality_array = *state.quality_array;
+    auto &read_lengths_array = *state.read_lengths_array;
     std::string *quality_block = thread_block_data(
         std::span<std::string>(quality_array), thread_id, num_reads_per_block);
     const uint32_t *lengths =
@@ -1025,7 +1026,6 @@ auto archive_long_blocks(
   const auto &paths = *state.paths;
   const auto &num_reads_per_block = *state.num_reads_per_block;
   auto &read_array = *state.read_array;
-  auto &quality_array = *state.quality_array;
   auto &read_lengths_array = *state.read_lengths_array;
   const int stream_index = env.stream_index;
   std::string *id_array = env.id_array;
@@ -1058,6 +1058,7 @@ auto archive_long_blocks(
             thread_read_count));
   }
   if (cp.encoding.preserve_quality) {
+    auto &quality_array = *state.quality_array;
     add_archive_member(
         thread_members,
         std::filesystem::path(
@@ -1095,11 +1096,10 @@ auto encode_preprocess_worker(const prep_state &state,
   const auto &num_reads_per_block = *state.num_reads_per_block;
   const auto &paired_id_code = *state.paired_id_code;
   const auto &paired_id_match = *state.paired_id_match;
-  auto &quality_binning_table = *state.quality_binning_table;
-  auto &id_array_1 = *state.id_array_1;
-  auto &id_array_2 = *state.id_array_2;
-  auto &quality_array = *state.quality_array;
-  auto &read_lengths_array = *state.read_lengths_array;
+  const auto &quality_binning_table = *state.quality_binning_table;
+  const auto &id_array_1 = *state.id_array_1;
+  const auto &id_array_2 = *state.id_array_2;
+  const auto &read_lengths_array = *state.read_lengths_array;
   const int stream_index = env.stream_index;
   const uint32_t reads_in_step = env.reads_in_step;
   const uint32_t num_blocks_done = env.num_blocks_done;
@@ -1155,6 +1155,7 @@ auto encode_preprocess_worker(const prep_state &state,
   }
   if (!defer_quality && cp.encoding.preserve_quality &&
       (cp.quality.ill_bin_flag || cp.quality.bin_thr_flag)) {
+    auto &quality_array = *state.quality_array;
     quantize_quality(thread_block_data(std::span<std::string>(quality_array),
                                        thread_id, num_reads_per_block),
                      slice.thread_read_count, quality_binning_table.data());
@@ -1191,8 +1192,7 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
                           FastaLineSegments &fasta_line_segments) -> void {
   const auto &cp = *state.cp;
   auto &output_artifact = *state.output_artifact;
-  auto &num_reads = *state.num_reads;
-  auto &paired_id_code = *state.paired_id_code;
+  const auto &num_reads = *state.num_reads;
   auto &paired_id_match = *state.paired_id_match;
   auto &paired_id_match_array = *state.paired_id_match_array;
   const uint32_t reads_in_step = step.reads_in_step;
@@ -1293,7 +1293,7 @@ auto publish_encoded_step(const prep_state &state, int stream_index,
       }
     }
     if (!paired_id_match) {
-      paired_id_code = 0;
+      *state.paired_id_code = 0;
     }
   }
 }
@@ -1353,17 +1353,13 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
     -> void {
   const auto &cp = *state.cp;
   auto &output_artifact = *state.output_artifact;
-  auto &n_read_streams = *state.n_read_streams;
-  auto &n_read_orders = *state.n_read_orders;
-  auto &num_reads = *state.num_reads;
+  const auto &num_reads = *state.num_reads;
   auto &num_reads_clean = *state.num_reads_clean;
-  auto &num_reads_per_block = *state.num_reads_per_block;
-  auto &read_array = *state.read_array;
+  const auto &num_reads_per_block = *state.num_reads_per_block;
+  const auto &read_array = *state.read_array;
   const auto &quality_array = *state.quality_array;
-  auto &read_contains_N_array = *state.read_contains_N_array;
+  const auto &read_contains_N_array = *state.read_contains_N_array;
   auto &short_read_buffers = *state.short_read_buffers;
-  auto &quality_chunk = *state.quality_chunk;
-  auto &id_chunk = *state.id_chunk;
   const uint32_t reads_in_step = step.reads_in_step;
   const auto worker_count = static_cast<std::size_t>(cp.encoding.num_thr);
   if (cp.encoding.long_flag) {
@@ -1450,6 +1446,8 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
         n_read_positions);
     num_reads_clean.at(stream_index) += clean_read_count;
   } else {
+    auto &n_read_streams = *state.n_read_streams;
+    auto &n_read_orders = *state.n_read_orders;
     num_reads_clean.at(stream_index) += flush_short_read_thread_buffers(
         short_read_buffers,
         output_artifact.reorder_inputs.clean_read_streams.at(stream_index),
@@ -1458,7 +1456,7 @@ auto pack_short_reads_step(const prep_state &state, int stream_index,
   if (!cp.encoding.preserve_order) {
     append_short_read_side_streams(
         state, stream_index, !state.disk_artifact_dir->empty(), reads_in_step,
-        quality_array, quality_chunk, id_chunk, id_array);
+        quality_array, *state.quality_chunk, *state.id_chunk, id_array);
   }
 }
 
@@ -1631,16 +1629,14 @@ auto finish_prepared_input(const prep_state &state) -> void {
   auto &input_files = *state.input_files;
   auto &input_streams = *state.input_streams;
   auto &gzip_streams = *state.gzip_streams;
-  auto &n_read_streams = *state.n_read_streams;
-  auto &n_read_orders = *state.n_read_orders;
   const auto &max_readlen = *state.max_readlen;
-  auto &observed_summary = *state.observed_summary;
+  const auto &observed_summary = *state.observed_summary;
   auto &num_reads = *state.num_reads;
-  auto &num_reads_clean = *state.num_reads_clean;
+  const auto &num_reads_clean = *state.num_reads_clean;
   const auto &num_reads_per_block = *state.num_reads_per_block;
   const auto &paired_id_code = *state.paired_id_code;
   const auto &paired_id_match = *state.paired_id_match;
-  auto &quality_header_has_id_by_stream =
+  const auto &quality_header_has_id_by_stream =
       *state.quality_header_has_id_by_stream;
   close_preprocess_streams(input_files, input_streams, gzip_streams, cp,
                            input_gzip_enabled);
@@ -1687,6 +1683,8 @@ auto finish_prepared_input(const prep_state &state) -> void {
     output_artifact.reorder_inputs.n_read_file = n_read_output.string();
     output_artifact.reorder_inputs.n_read_order_file = n_order_output.string();
   } else {
+    auto &n_read_streams = *state.n_read_streams;
+    auto &n_read_orders = *state.n_read_orders;
     if (!cp.encoding.long_flag && cp.encoding.paired_end) {
       // Shift mate-2 N-read positions by file-1 length before merging the
       // streams.
@@ -2004,9 +2002,11 @@ auto preprocess(const std::string &infile_1, const std::string &infile_2,
 
   uint64_t total_input_bytes = 0;
   if (memory_inputs != nullptr) {
-    for (const auto &input : *memory_inputs) {
-      total_input_bytes += input.size();
-    }
+    total_input_bytes = std::accumulate(
+        memory_inputs->begin(), memory_inputs->end(), uint64_t{0},
+        [](uint64_t total, const std::string &input) {
+          return total + input.size();
+        });
   } else {
     total_input_bytes =
         input_file_bytes(infile_1, infile_2, cp.encoding.paired_end);

@@ -38,6 +38,7 @@ public:
   static auto current() -> int;
 
 private:
+  static thread_local int budget_;
   int previous_;
 };
 

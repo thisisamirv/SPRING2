@@ -1923,7 +1923,7 @@ DOCTEST_CLANG_SUPPRESS_WARNING_POP
 struct DOCTEST_INTERFACE ExpressionDecomposer {
   assertType::Enum m_at;
 
-  ExpressionDecomposer(assertType::Enum at);
+  explicit ExpressionDecomposer(assertType::Enum at);
 
   template <typename L>
   auto operator<<(const L &&operand) -> Expression_lhs<const L &&> {
@@ -2420,7 +2420,7 @@ struct ContextState;
 } // namespace detail
 
 class DOCTEST_INTERFACE Context {
-  detail::ContextState *p;
+  detail::ContextState *p = nullptr;
 
   void parseArgs(int argc, const char *const *argv, bool withDefaults = false);
 
@@ -4067,6 +4067,8 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 #endif
 #include <algorithm>
 #include <iomanip>
+#include <iterator>
+#include <numeric>
 #include <vector>
 #ifndef DOCTEST_CONFIG_NO_MULTITHREADING
 #include <atomic>
@@ -4213,11 +4215,11 @@ public:
 
   T load(std::memory_order order = std::memory_order_seq_cst) const
       DOCTEST_NOEXCEPT {
-    auto result = T();
-    for (const auto &c : m_atomics) {
-      result += c.atomic.load(order);
-    }
-    return result;
+    return std::accumulate(
+        std::begin(m_atomics), std::end(m_atomics), T(),
+        [order](T result, const CacheLineAlignedAtomic &c) -> T {
+          return result + c.atomic.load(order);
+        });
   }
 
   T operator=(T desired) DOCTEST_NOEXCEPT {
@@ -5015,7 +5017,7 @@ struct ConsoleReporter : public IReporter {
   const ContextOptions &opt;
   const TestCaseData *tc = nullptr;
 
-  ConsoleReporter(const ContextOptions &co);
+  explicit ConsoleReporter(const ContextOptions &co);
 
   ConsoleReporter(const ContextOptions &co, std::ostream &ostr);
 
@@ -5090,7 +5092,7 @@ namespace detail {
 struct DebugOutputWindowReporter : public ConsoleReporter {
   DOCTEST_THREAD_LOCAL static std::ostringstream oss;
 
-  DebugOutputWindowReporter(const ContextOptions &co);
+  explicit DebugOutputWindowReporter(const ContextOptions &co);
 
   void test_run_start() override;
   void test_run_end(const TestRunStats &input) override;
@@ -5274,7 +5276,7 @@ class XmlEncode {
 public:
   enum ForWhat { ForTextNodes, ForAttributes };
 
-  XmlEncode(std::string const &str, ForWhat forWhat = ForTextNodes);
+  explicit XmlEncode(std::string const &str, ForWhat forWhat = ForTextNodes);
 
   void encodeTo(std::ostream &output) const;
 
@@ -5290,7 +5292,7 @@ class XmlWriter {
 public:
   class ScopedElement {
   public:
-    ScopedElement(XmlWriter *writer);
+    explicit ScopedElement(XmlWriter *writer);
 
     ScopedElement(ScopedElement &&other) DOCTEST_NOEXCEPT;
     ScopedElement &operator=(ScopedElement &&other) DOCTEST_NOEXCEPT;
@@ -5310,9 +5312,9 @@ public:
   };
 
 #ifndef DOCTEST_CONFIG_NO_INCLUDE_IOSTREAM
-  XmlWriter(std::ostream &output = std::cout);
+  explicit XmlWriter(std::ostream &output = std::cout);
 #else
-  XmlWriter(std::ostream &output);
+  explicit XmlWriter(std::ostream &output);
 #endif
   ~XmlWriter();
 
@@ -5418,7 +5420,7 @@ struct JUnitReporter : public IReporter {
   const ContextOptions &opt;
   const TestCaseData *tc = nullptr;
 
-  JUnitReporter(const ContextOptions &co);
+  explicit JUnitReporter(const ContextOptions &co);
 
   unsigned line(unsigned l) const;
 
@@ -5474,7 +5476,7 @@ struct XmlReporter : public IReporter {
   const ContextOptions &opt;
   const TestCaseData *tc = nullptr;
 
-  XmlReporter(const ContextOptions &co);
+  explicit XmlReporter(const ContextOptions &co);
 
   void log_contexts();
 
@@ -6014,8 +6016,10 @@ int Context::run() {
   }
 
   std::vector<const TestCase *> testArray;
-  for (auto &curr : getRegisteredTests())
-    testArray.push_back(&curr);
+  const auto &registeredTests = getRegisteredTests();
+  std::transform(registeredTests.begin(), registeredTests.end(),
+                 std::back_inserter(testArray),
+                 [](const TestCase &curr) { return &curr; });
   p->numTestCases = testArray.size();
 
   if (!testArray.empty()) {
@@ -6406,16 +6410,16 @@ String translateActiveException() noexcept {
 #ifndef DOCTEST_CONFIG_NO_EXCEPTIONS
   String res;
   auto &translators = getExceptionTranslators();
-  for (auto &curr : translators)
-    if (curr->translate(res))
-      return res;
+  if (std::any_of(translators.begin(), translators.end(),
+                  [&](const auto *curr) { return curr->translate(res); }))
+    return res;
 
   DOCTEST_GCC_SUPPRESS_WARNING_WITH_PUSH("-Wcatch-value")
   try {
     throw;
   } catch (std::exception &ex) {
     return ex.what();
-  } catch (std::string &msg) {
+  } catch (const std::string &msg) {
     return msg.c_str();
   } catch (const char *msg) {
     return msg ? msg : "(nullptr)";
@@ -6648,7 +6652,7 @@ namespace doctest {
 Contains::Contains(const String &str) : string(str) {}
 
 bool Contains::checkWith(const String &other) const {
-  return strstr(other.c_str(), string.c_str()) != nullptr;
+  return strstr(other.c_str(), this->string.c_str()) != nullptr;
 }
 
 String toString(const Contains &input) {
@@ -7215,7 +7219,7 @@ void ConsoleReporter::printRegisteredReporters() {
     if (!reporters.empty()) {
       s << Color::Cyan << "[doctest] " << Color::None
         << "listing all registered " << type << "\n";
-      for (auto &curr : reporters)
+      for (const auto &curr : reporters)
         s << "priority: " << std::setw(5) << curr.first.first
           << " name: " << curr.first.second << "\n";
     }
@@ -7827,11 +7831,11 @@ void XmlReporter::test_case_start_impl(const TestCaseData &input) {
 void XmlReporter::report_query(const QueryData &input) {
   test_run_start();
   if (opt.list_reporters) {
-    for (auto &curr : detail::getListeners())
+    for (const auto &curr : detail::getListeners())
       xml.scopedElement("Listener")
           .writeAttribute("priority", curr.first.first)
           .writeAttribute("name", curr.first.second);
-    for (auto &curr : detail::getReporters())
+    for (const auto &curr : detail::getReporters())
       xml.scopedElement("Reporter")
           .writeAttribute("priority", curr.first.first)
           .writeAttribute("name", curr.first.second);

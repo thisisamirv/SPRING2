@@ -6,6 +6,7 @@
 #include "parse_utils.h"
 #include "progress.h"
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <istream>
@@ -23,10 +24,9 @@ constexpr unsigned kMaxQualityScore = 94;
 } // namespace
 
 auto to_ascii_lowercase(std::string value) -> std::string {
-  for (char &character : value) {
-    character =
-        static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-  }
+  std::transform(
+      value.begin(), value.end(), value.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
   return value;
 }
 

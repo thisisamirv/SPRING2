@@ -36,7 +36,7 @@ private:
 class ScopedProcessEnvVar {
 public:
   ScopedProcessEnvVar(const char *name, const char *value);
-  ~ScopedProcessEnvVar();
+  ~ScopedProcessEnvVar() noexcept;
 
   ScopedProcessEnvVar(const ScopedProcessEnvVar &) = delete;
   auto operator=(const ScopedProcessEnvVar &) -> ScopedProcessEnvVar & = delete;

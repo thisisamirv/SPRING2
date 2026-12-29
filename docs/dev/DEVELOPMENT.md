@@ -49,12 +49,20 @@ make bench-legacy
 make bench-prepare-inputs
 make bench-report
 make clang-tidy  # Lint sources and public headers
-make cppcheck    # Analyze sources and public headers
+make cppcheck    # Analyze sources and public headers, including ARM64 and style
 make mint MINT_ARGS="--spring2 /path/to/spring2"
 make valgrind    # Smoke tests under Valgrind
 ```
 
 These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fuzz`, and `out/build/make-bench` directories. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets. CMake presets remain available without GNU Make.
+
+`make cppcheck` enables style checks, up to 12 host preprocessor configurations
+per file, and a separate ARM64 configuration for the current host OS. It excludes
+`CMakeFiles` directories. The additional configurations can be slow and may
+produce false positives; ARM64 analysis is not a substitute for an ARM64 build.
+The analysis uses the project's default zlib window size (`MAX_WBITS=15`),
+models the minimum supported OpenSSL version (3.0), and keeps doctest
+assertions and exception checks enabled.
 
 The `make-dev` configuration includes benchmark targets in its compilation database for editor and lint support; `make dev` and `make test` do not build or run them.
 
@@ -92,6 +100,7 @@ out/build/spring-cppcheck
 ```
 
 Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `cmake --build out/build --target spring-valgrind-smoke` and then `out/build/spring-valgrind-smoke` for leak checks.
+Pass `--deep` to `spring-cppcheck` to run the extended checks on the selected paths.
 
 CI checks formatting with native clang-format 23. CI, release, and benchmark workflows install CMake 4.2.0 from checksum-verified native archives.
 

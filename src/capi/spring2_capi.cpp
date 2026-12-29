@@ -170,15 +170,13 @@ template <typename Body>
   return SPRING2_OK;
 }
 
-[[nodiscard]] auto duplicate_string(const std::string &text, char **out)
-    -> int {
+void duplicate_string(const std::string &text, char **out) {
   // Allocated with new[] and released by spring2_string_free() inside this
   // library, so caller and library never mix allocators.
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,hicpp-avoid-c-arrays,modernize-avoid-c-arrays)
   auto copy = std::make_unique<char[]>(text.size() + 1);
   std::memcpy(copy.get(), text.c_str(), text.size() + 1);
   *out = copy.release();
-  return SPRING2_OK;
 }
 
 [[nodiscard]] auto to_reader_lane(int lane, spring::SpringReaderLane &out)
@@ -293,7 +291,8 @@ auto spring2_archive_info_json(const char *path, char **out_json) -> int {
     }
     std::ostringstream document;
     spring::preview_json(path, document);
-    return duplicate_string(document.str(), out_json);
+    duplicate_string(document.str(), out_json);
+    return SPRING2_OK;
   });
 }
 
@@ -309,10 +308,7 @@ auto spring2_archive_verify_json(const char *path, char **out_json) -> int {
     const spring::ArchiveAuditStatus audit =
         spring::report_archive_audit(path, report, /*json=*/true);
     if (out_json != nullptr) {
-      if (const int status = duplicate_string(report.str(), out_json);
-          status != SPRING2_OK) {
-        return status;
-      }
+      duplicate_string(report.str(), out_json);
     }
     switch (audit) {
     case spring::ArchiveAuditStatus::verified:

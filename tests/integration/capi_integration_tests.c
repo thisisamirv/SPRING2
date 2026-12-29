@@ -185,12 +185,11 @@ static char *join_path(const char *directory, const char *name) {
 static char *read_file(const char *path, size_t *size_out) {
   FILE *file = open_binary_input_cloexec(path);
   char *buffer = NULL;
-  long size = 0;
   if (file == NULL) {
     return NULL;
   }
   if (fseek(file, 0, SEEK_END) == 0) {
-    size = ftell(file);
+    const long size = ftell(file);
     if (size >= 0 && (uintmax_t)size < SIZE_MAX &&
         fseek(file, 0, SEEK_SET) == 0) {
       const size_t bytes = (size_t)size;

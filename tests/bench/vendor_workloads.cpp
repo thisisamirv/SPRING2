@@ -19,8 +19,10 @@
 #include <functional>
 #include <ios>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <ranges>
 #include <span>
@@ -109,9 +111,10 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
 
   std::vector<Dataset> datasets;
   datasets.reserve(patterns.size());
-  for (const char *pattern : patterns) {
-    datasets.push_back(prepare_dataset(options, pattern));
-  }
+  std::transform(patterns.begin(), patterns.end(), std::back_inserter(datasets),
+                 [&options](const char *pattern) {
+                   return prepare_dataset(options, pattern);
+                 });
 
   const int original_size = static_cast<int>(options.size);
   const double mib = static_cast<double>(options.size) / kBytesPerMebibyte;
@@ -946,9 +949,8 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
       std::max<std::size_t>(kMinKeyCount, options.size / sizeof(std::uint64_t));
   std::vector<std::uint64_t> keys(count);
   std::uint64_t state = UINT64_C(0x535052494e473200);
-  for (auto &key : keys) {
-    key = benchmark::random_u64(state);
-  }
+  std::generate(keys.begin(), keys.end(),
+                [&state] { return benchmark::random_u64(state); });
   auto sorted_keys = keys;
   std::ranges::sort(sorted_keys);
   benchmark::require(std::ranges::adjacent_find(sorted_keys) ==
@@ -1009,10 +1011,9 @@ auto run_benchmarks(const benchmark::Options &options) -> void {
   validate(external, keys);
 
   auto lookup = [&](const pthash::single_phf &phf) {
-    std::uint64_t checksum = 0;
-    for (const auto key : keys) {
-      checksum += phf(key);
-    }
+    const std::uint64_t checksum = std::accumulate(
+        keys.begin(), keys.end(), std::uint64_t{0},
+        [&](std::uint64_t sum, const auto key) { return sum + phf(key); });
     benchmark::consume(checksum);
   };
   benchmark::run("pthash", "lookup_internal", "keys/s", work, options,
@@ -1062,9 +1063,8 @@ auto make_values(ValueOptions options) -> std::vector<std::uint64_t> {
       (static_cast<std::uint64_t>(1) << options.width) - 1;
   std::vector<std::uint64_t> values(options.count);
   std::uint64_t state = UINT64_C(0x4249545342454e43);
-  for (auto &value : values) {
-    value = benchmark::random_u64(state) & mask;
-  }
+  std::generate(values.begin(), values.end(),
+                [&state, mask] { return benchmark::random_u64(state) & mask; });
   // Ensure compact_vector::build infers the requested fixed width.
   values.back() = mask;
   return values;
@@ -1072,10 +1072,10 @@ auto make_values(ValueOptions options) -> std::vector<std::uint64_t> {
 
 auto make_random_indices(IndexOptions options) -> std::vector<std::size_t> {
   std::vector<std::size_t> indices(options.count);
-  for (auto &index : indices) {
-    index = static_cast<std::size_t>(benchmark::random_u64(options.seed) %
-                                     options.dataset_size);
-  }
+  std::generate(indices.begin(), indices.end(), [&options] {
+    return static_cast<std::size_t>(benchmark::random_u64(options.seed) %
+                                    options.dataset_size);
+  });
   return indices;
 }
 
@@ -1152,10 +1152,11 @@ auto run_bits(const benchmark::Options &options) -> void {
   benchmark::run("bits", "builder.get_pseudorandom_bounded", "Mvalues/s",
                  static_cast<double>(bit_query_count) / kPerMillion, options,
                  [&bit_data, &random_bit_indices] {
-                   std::uint64_t checksum = 0;
-                   for (const auto index : random_bit_indices) {
-                     checksum += bit_data.get(index);
-                   }
+                   const std::uint64_t checksum = std::accumulate(
+                       random_bit_indices.begin(), random_bit_indices.end(),
+                       std::uint64_t{0}, [&](std::uint64_t sum, auto index) {
+                         return sum + bit_data.get(index);
+                       });
                    benchmark::consume(checksum);
                  });
 
@@ -1205,10 +1206,11 @@ auto run_bits(const benchmark::Options &options) -> void {
     benchmark::run("bits", random_name, "Mvalues/s",
                    static_cast<double>(compact_query_count) / kPerMillion,
                    options, [&packed, &random_indices] {
-                     std::uint64_t checksum = 0;
-                     for (const auto index : random_indices) {
-                       checksum += packed.access(index);
-                     }
+                     const std::uint64_t checksum = std::accumulate(
+                         random_indices.begin(), random_indices.end(),
+                         std::uint64_t{0}, [&](std::uint64_t sum, auto index) {
+                           return sum + packed.access(index);
+                         });
                      benchmark::consume(checksum);
                    });
   }
