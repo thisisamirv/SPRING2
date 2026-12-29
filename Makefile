@@ -6,6 +6,9 @@ VENDOR_ARGS ?=
 MINT_ARGS ?=
 
 ifeq ($(OS),Windows_NT)
+CMAKE_DEV = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\make-dev -P cmake\MakeMSVC.cmake --
+CMAKE_RELEASE = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\release -P cmake\MakeMSVC.cmake --
+CMAKE_BENCH = $(CMAKE) -DSPRING_MAKE_BUILD_DIR=out\build\make-bench -P cmake\MakeMSVC.cmake --
 TIDY = out\build\make-dev\spring-clang-tidy.exe
 CPPCHECK = out\build\make-dev\spring-cppcheck.exe
 BENCH = out\build\make-bench\spring-bench.exe
@@ -13,6 +16,9 @@ MINT = out\build\make-dev\spring-mint-fixtures.exe
 VALGRIND = out\build\make-dev\spring-valgrind-smoke.exe
 SPRING_BIN ?= out\build\make-bench\spring2.exe
 else
+CMAKE_DEV = $(CMAKE)
+CMAKE_RELEASE = $(CMAKE)
+CMAKE_BENCH = $(CMAKE)
 TIDY = ./out/build/make-dev/spring-clang-tidy
 CPPCHECK = ./out/build/make-dev/spring-cppcheck
 BENCH = ./out/build/make-bench/spring-bench
@@ -22,8 +28,8 @@ SPRING_BIN ?= ./out/build/make-bench/spring2
 endif
 
 build:
-	$(CMAKE) --preset release
-	$(CMAKE) --build --preset release
+	$(CMAKE_RELEASE) --preset release
+	$(CMAKE_RELEASE) --build --preset release
 
 help:
 	@$(CMAKE) -E echo "SPRING2 Make targets:"
@@ -47,29 +53,29 @@ help:
 	@$(CMAKE) -E echo "  help               Show this message"
 
 configure-tests:
-	$(CMAKE) --preset make-dev
+	$(CMAKE_DEV) --preset make-dev
 
 dev: configure-tests
-	$(CMAKE) --build --preset make-dev
-	$(CMAKE) --build --preset make-dev --target capi-tests
+	$(CMAKE_DEV) --build --preset make-dev
+	$(CMAKE_DEV) --build --preset make-dev --target capi-tests
 
 test: dev
 	$(CTEST) --preset make-dev --no-tests=error
 
 test-unit: configure-tests
-	$(CMAKE) --build --preset make-dev --target unit-tests
+	$(CMAKE_DEV) --build --preset make-dev --target unit-tests
 	$(CTEST) --preset make-dev --no-tests=error -R "^unit_"
 
 test-integration: configure-tests
-	$(CMAKE) --build --preset make-dev --target integration-tests spring-check-archive-spec
+	$(CMAKE_DEV) --build --preset make-dev --target integration-tests spring-check-archive-spec
 	$(CTEST) --preset make-dev --no-tests=error -R "^(integration_|spec_reader$$)"
 
 test-capi: configure-tests
-	$(CMAKE) --build --preset make-dev --target capi-tests
+	$(CMAKE_DEV) --build --preset make-dev --target capi-tests
 	$(CTEST) --preset make-dev --no-tests=error -R "^capi_"
 
 test-smoke: configure-tests
-	$(CMAKE) --build --preset make-dev --target smoke-tests
+	$(CMAKE_DEV) --build --preset make-dev --target smoke-tests
 	$(CTEST) --preset make-dev --no-tests=error -R "^smoke_"
 
 test-fuzz:
@@ -84,8 +90,8 @@ test-fuzz:
 	done
 
 build-bench:
-	$(CMAKE) --preset make-bench
-	$(CMAKE) --build --preset make-bench
+	$(CMAKE_BENCH) --preset make-bench
+	$(CMAKE_BENCH) --build --preset make-bench
 
 bench: build-bench
 	$(CMAKE) -E env "SPRING_BIN=$(SPRING_BIN)" "$(BENCH)" quick
@@ -104,18 +110,18 @@ $(addprefix bench-vendor-,$(VENDOR_LIBRARIES)): bench-vendor-%: build-bench
 	$(CMAKE) -E env "SPRING_BIN=$(SPRING_BIN)" "$(BENCH)" vendor $* $(VENDOR_ARGS)
 
 clang-tidy: configure-tests
-	$(CMAKE) --build --preset make-dev --target spring-clang-tidy
+	$(CMAKE_DEV) --build --preset make-dev --target spring-clang-tidy
 	"$(TIDY)" --build-dir out/build/make-dev src vendor tests tools/dev
 	"$(TIDY)" --build-dir out/build/make-dev --include-headers include
 
 cppcheck: configure-tests
-	$(CMAKE) --build --preset make-dev --target spring-cppcheck
+	$(CMAKE_DEV) --build --preset make-dev --target spring-cppcheck
 	"$(CPPCHECK)" src vendor tests tools/dev include
 
 mint: configure-tests
-	$(CMAKE) --build --preset make-dev --target spring-mint-fixtures
+	$(CMAKE_DEV) --build --preset make-dev --target spring-mint-fixtures
 	"$(MINT)" $(MINT_ARGS)
 
 valgrind: configure-tests
-	$(CMAKE) --build --preset make-dev --target spring-valgrind-smoke
+	$(CMAKE_DEV) --build --preset make-dev --target spring-valgrind-smoke
 	"$(VALGRIND)" --build-dir out/build/make-dev

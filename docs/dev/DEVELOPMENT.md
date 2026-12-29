@@ -22,7 +22,10 @@ ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$
 
 The `dev` and `tests` presets use separate Ninja build directories. Doctest suites are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives.
 
-GNU Make provides shortcuts (on Windows, run from a configured compiler environment):
+GNU Make provides shortcuts. On Windows, cached MSVC builds automatically load
+their matching Visual Studio environment when needed. For a new MSVC build,
+first configure it from a Visual Studio developer shell; other toolchains still
+require their normal compiler environment.
 
 ```bash
 make help        # List available targets
