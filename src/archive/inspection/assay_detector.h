@@ -18,7 +18,7 @@
 namespace spring {
 
 class SpringReader;
-// Defined in generated/reference_data.cpp: the zlib-compressed assay reference
+// Defined in generated/reference_data.cpp: the gzip-compressed assay reference
 // and the size of its uncompressed form.
 [[nodiscard]] auto embedded_reference() -> std::span<const unsigned char>;
 [[nodiscard]] auto embedded_reference_uncompressed_size() -> std::size_t;

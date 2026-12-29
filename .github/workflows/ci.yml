@@ -852,8 +852,8 @@ jobs:
           python3 - <<'EOF'
           import re, shutil, pathlib
 
-          src = pathlib.Path('tools/conda/recipe')
-          dst = pathlib.Path('tools/conda/recipe-ci')
+          src = pathlib.Path('tools/conda')
+          dst = pathlib.Path('tools/conda-ci')
           dst.mkdir(exist_ok=True)
 
           text = (src / 'recipe.yaml').read_text()
@@ -862,7 +862,7 @@ jobs:
           # tagged tarball.
           text = re.sub(
               r'^source:\n(  \S[^\n]*\n)+',
-              'source:\n  path: ../../..\n',
+              'source:\n  path: ../..\n',
               text,
               flags=re.MULTILINE,
           )
@@ -882,7 +882,7 @@ jobs:
         shell: bash -l {0}
         run: |
           rattler-build build \
-            --recipe-dir tools/conda/recipe-ci \
+            --recipe-dir tools/conda-ci \
             --output-dir output/conda \
             -c conda-forge
 

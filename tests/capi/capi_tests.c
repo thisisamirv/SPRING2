@@ -1,6 +1,6 @@
 /*
  * Tests for the SPRING2 C API. Written in plain C on purpose: it proves that
- * include/spring2/spring2.h is valid C and that nothing needs a C++ runtime on
+ * include/spring2.h is valid C and that nothing needs a C++ runtime on
  * the caller's side.
  *
  * Usage: capi-tests <tests/data directory> <scratch file path>
@@ -10,7 +10,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include "spring2/spring2.h"
+#include "spring2.h"
 
 #include <stdint.h>
 #include <stdio.h>

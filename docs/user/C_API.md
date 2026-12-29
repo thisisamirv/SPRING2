@@ -20,7 +20,7 @@ The install contains:
 | File | Purpose |
 | --- | --- |
 | `lib/libspring2.so.0.1.0` (+ `.so.0`, `.so`) / `libspring2.dylib` / `bin/libspring2.dll` + `lib/libspring2.dll.a` | the shared library (`spring2.dll` with MSVC toolchains) |
-| `include/spring2/spring2.h` | the only public header (valid C99 and C++) |
+| `include/spring2.h` | the only public header (valid C99 and C++) |
 | `lib/cmake/spring2/` | CMake package (`find_package(spring2)`) |
 | `lib/pkgconfig/spring2.pc` | pkg-config file |
 
@@ -38,7 +38,7 @@ target_link_libraries(my_tool PRIVATE spring2::spring2)
 With pkg-config: `cc my_tool.c $(pkg-config --cflags --libs spring2)`.
 
 ```c
-#include <spring2/spring2.h>
+#include <spring2.h>
 #include <stdio.h>
 
 int main(int argc, char **argv) {

@@ -1,4 +1,4 @@
-// Implements the C API declared in include/spring2/spring2.h on top of the
+// Implements the C API declared in include/spring2.h on top of the
 // C++ reader, preview and audit entry points. Every exported function is
 // exception-safe: failures become status codes plus a thread-local message.
 
@@ -8,7 +8,7 @@
 #define SPRING2_BUILDING_LIBRARY
 #endif
 
-#include "spring2/spring2.h"
+#include "spring2.h"
 
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"

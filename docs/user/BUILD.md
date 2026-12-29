@@ -4,7 +4,7 @@ These instructions build SPRING2 from source. For prebuilt binaries, see [Instal
 
 ## Requirements
 
-Install Git, Python 3, CMake 3.31 or newer, and a C++20 compiler. The Linux, macOS, and MinGW commands below also require Ninja. Make sure these tools are available on your `PATH`.
+Install Git, CMake 3.31 or newer, and a C++20 compiler. The Linux, macOS, and MinGW commands below also require Ninja. Make sure these tools are available on your `PATH`. Python 3 is needed only when building the tests.
 
 Get the source and enter the directory before running the build commands:
 
@@ -15,12 +15,12 @@ cd SPRING2
 
 ## Linux
 
-For example, on Debian or Ubuntu, install the compiler, Python, Ninja, and the
+For example, on Debian or Ubuntu, install the compiler, Ninja, and the
 libcurl and OpenSSL 3 development headers:
 
 ```bash
 sudo apt-get update
-sudo apt-get install --assume-yes build-essential python3 ninja-build libcurl4-openssl-dev libssl-dev
+sudo apt-get install --assume-yes build-essential ninja-build libcurl4-openssl-dev libssl-dev
 ```
 
 Install CMake separately if your distribution provides a version older than 3.31. Then build and install:
@@ -37,11 +37,11 @@ under `lib64` instead.
 
 ## macOS
 
-Install Xcode Command Line Tools and, using Homebrew, CMake, Ninja, and Python:
+Install Xcode Command Line Tools and, using Homebrew, CMake and Ninja:
 
 ```bash
 xcode-select --install
-brew install cmake ninja python
+brew install cmake ninja
 ```
 
 Then build and install:
@@ -56,7 +56,7 @@ The executable is `out/bin/spring2`.
 
 ## Windows: MinGW-w64
 
-Use 64-bit Windows. Install a POSIX-threaded WinLibs UCRT toolchain, CMake, Python 3, and Ninja. In PowerShell, select the compilers and build:
+Use 64-bit Windows. Install a POSIX-threaded WinLibs UCRT toolchain, CMake, and Ninja. In PowerShell, select the compilers and build:
 
 ```powershell
 $env:CC = "gcc"
@@ -72,7 +72,7 @@ MinGW executables always link the C++ runtime statically, even with `-DSPRING_ST
 
 ## Windows: Visual Studio
 
-Use 64-bit Windows. Install Visual Studio with C++ development tools, CMake, and Python 3. Choose the generator for your installed Visual Studio version; for example:
+Use 64-bit Windows. Install Visual Studio with C++ development tools and CMake. Choose the generator for your installed Visual Studio version; for example:
 
 ```powershell
 cmake -S . -B out\build-msvc -G "Visual Studio 18 2026" -A x64

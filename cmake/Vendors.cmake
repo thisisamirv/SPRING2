@@ -17,7 +17,7 @@ option(
 )
 unset(_spring_static_runtimes_default)
 
-# Optional shared library with the read-side C API (include/spring2/spring2.h).
+# Optional shared library with the read-side C API (include/spring2.h).
 # Off by default so release and package builds do not ship it.
 option(
     SPRING_BUILD_LIBRARY

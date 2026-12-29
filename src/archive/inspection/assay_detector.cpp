@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <functional>
 #include <istream>
 #include <limits>
@@ -653,17 +652,21 @@ auto AssayDetector::load_reference() -> void {
 
   const std::span<const unsigned char> compressed = embedded_reference();
   const std::size_t uncompressed_size = embedded_reference_uncompressed_size();
-  std::vector<Bytef> inflated(uncompressed_size);
-  auto dest_len = static_cast<uLongf>(uncompressed_size);
-  const int zlib_rc = uncompress(inflated.data(), &dest_len, compressed.data(),
-                                 static_cast<uLong>(compressed.size()));
-  if (zlib_rc != Z_OK) {
+  std::string raw(uncompressed_size, '\0');
+  z_stream stream{};
+  // Adding 16 selects the gzip wrapper, the only one CMake can generate.
+  int zlib_rc = inflateInit2(&stream, 16 + MAX_WBITS);
+  if (zlib_rc == Z_OK) {
+    stream.next_in = const_cast<Bytef *>(compressed.data());
+    stream.avail_in = static_cast<uInt>(compressed.size());
+    stream.next_out = reinterpret_cast<Bytef *>(raw.data());
+    stream.avail_out = static_cast<uInt>(raw.size());
+    zlib_rc = inflate(&stream, Z_FINISH);
+    inflateEnd(&stream);
+  }
+  if (zlib_rc != Z_STREAM_END || stream.total_out != uncompressed_size) {
     throw std::runtime_error("Assay reference inflate failed (zlib rc=" +
                              std::to_string(zlib_rc) + ")");
-  }
-  std::string raw(static_cast<std::size_t>(dest_len), '\0');
-  if (!raw.empty()) {
-    std::memcpy(raw.data(), inflated.data(), raw.size());
   }
 
   std::istringstream in(std::move(raw));

@@ -1,7 +1,7 @@
 /* Smallest possible downstream program: prints the library version and the
  * JSON metadata of the archive given on the command line. */
 
-#include <spring2/spring2.h>
+#include <spring2.h>
 
 #include <stdio.h>
 

@@ -31,7 +31,7 @@ For editor integration, use the compilation database in `out/build/compile_comma
 ## Code layout
 
 - `src/`: application, archive, compression, decompression, and support code.
-- `include/spring2/` and `src/capi/`: public C API and its implementation.
+- `include/spring2.h` and `src/capi/`: public C API and its implementation.
 - `tests/`: unit, integration, smoke, fuzz, benchmark, and compatibility tests.
 - `cmake/`: build and test configuration.
 - `tools/dev/`: developer and release-maintenance tools.
@@ -82,7 +82,7 @@ Never overwrite historical archives in `tests/data/compat/`. Before a release, a
 
 ## C API changes
 
-The optional read-side API is declared in `include/spring2/spring2.h`; see the [library guide](../user/C_API.md). Export only `spring2_*` C functions and prevent exceptions from crossing the ABI. Update `SPRING2_API_VERSION_*` for API changes; while the major version is 0, ABI changes require a minor bump. Expose metadata through versioned preview/audit JSON rather than new ABI-dependent structs.
+The optional read-side API is declared in `include/spring2.h`; see the [library guide](../user/C_API.md). Export only `spring2_*` C functions and prevent exceptions from crossing the ABI. Update `SPRING2_API_VERSION_*` for API changes; while the major version is 0, ABI changes require a minor bump. Expose metadata through versioned preview/audit JSON rather than new ABI-dependent structs.
 
 Configure with both `SPRING_BUILD_LIBRARY=ON` and `SPRING_BUILD_TESTS=ON`, build the library and C API tests, then run:
 

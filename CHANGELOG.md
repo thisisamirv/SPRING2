@@ -15,7 +15,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
 - **DEPRECATED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
-- **No OpenMP and NASM dependency:** SPRING2 no longer depends on NASM or OpenMP libraries.
+- **No OpenMP, NASM, or Python dependency:** SPRING2 no longer depends on OpenMP library, while building SPRING2 no longer depends on NASM or Python.
 
 ### Added
 
@@ -44,6 +44,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - Restore shared-dictionary short-read compression across multiple threads. Multithreaded archive bytes may vary between runs, although restored records remain consistent.
 - Replace OpenMP with a shared work queue and libarchive with an in-tree tar codec; remove unused dependencies.
 - Remove the vendored NASM binaries and NASM detection, including the `SPRING_NASM_EXECUTABLE` CMake option.
+- Embed the assay reference with a CMake script instead of Python; Python is now needed only to build the tests.
 - Build the application core once for the executable and tests. Tests are disabled by default and can be enabled with `-DSPRING_BUILD_TESTS=ON`.
 - Require SSE4.1 in default GNU-style x86 builds; MSVC-compatible frontends retain their toolchain defaults, and an explicit SSE2 build remains available.
 - Restore Release optimization for ClangCL x64 and MSVC ARM64 builds.

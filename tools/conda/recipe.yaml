@@ -12,11 +12,6 @@ source:
 
 build:
   number: 0
-  variant:
-    # python is a build-time codegen tool here, not an ABI dependency, so the
-    # binary is identical across pythons; without this we'd build one per python.
-    ignore_keys:
-      - python
 
 requirements:
   build:
@@ -26,8 +21,6 @@ requirements:
     # builds strip this line (see .github/workflows/ci.yml).
     - ${{ stdlib('c') }}
     - cmake >=3.31
-    # CMakeLists.txt does find_package(Python3 REQUIRED) to embed the reference
-    - python
     - if: unix
       then: make
       else: ninja

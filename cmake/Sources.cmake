@@ -4,21 +4,20 @@
 # Shared source lists
 # =============================================================================
 
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
 set(ASSAY_REFERENCE_GENERATED ${CMAKE_BINARY_DIR}/generated/assay_reference.cpp)
+set(assay_reference
+    ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
+)
 add_custom_command(
     OUTPUT ${ASSAY_REFERENCE_GENERATED}
     COMMAND
-        ${Python3_EXECUTABLE}
-        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
-        ${ASSAY_REFERENCE_GENERATED}
-    DEPENDS
-        ${CMAKE_SOURCE_DIR}/tools/codegen/embed_reference.py
-        ${CMAKE_SOURCE_DIR}/data/assay-reference/ref_hg38_gencode49.fa
+        ${CMAKE_COMMAND} -DINPUT=${assay_reference}
+        -DOUTPUT=${ASSAY_REFERENCE_GENERATED} -P
+        ${CMAKE_SOURCE_DIR}/cmake/EmbedReference.cmake
+    DEPENDS ${CMAKE_SOURCE_DIR}/cmake/EmbedReference.cmake ${assay_reference}
     COMMENT "Embedding assay detection reference"
+    VERBATIM
 )
 
 set(core_source_files

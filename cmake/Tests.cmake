@@ -16,6 +16,8 @@ endif()
 
 enable_testing()
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
 set(SPRING_TEST_OUTPUT_DIR "${CMAKE_SOURCE_DIR}/out/tests")
 file(MAKE_DIRECTORY "${SPRING_TEST_OUTPUT_DIR}")
 
@@ -225,7 +227,7 @@ add_test(
         "${CMAKE_COMMAND}" "-DSPRING_BINARY=$<TARGET_FILE:spring2>"
         "-DASSET_DIR=${CMAKE_SOURCE_DIR}/tests/data"
         "-DWORK_DIR=${SPRING_TEST_OUTPUT_DIR}/pipeline-smoke" -P
-        "${CMAKE_SOURCE_DIR}/tests/smoke/pipeline_smoke_tests.cmake"
+        "${CMAKE_SOURCE_DIR}/cmake/PipelineSmokeTests.cmake"
 )
 set_tests_properties(smoke_pipeline PROPERTIES TIMEOUT 360)
 

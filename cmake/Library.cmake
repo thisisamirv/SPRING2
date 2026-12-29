@@ -5,7 +5,7 @@
 # =============================================================================
 #
 # The library bundles the whole SPRING2 core and its vendored dependencies and
-# exports only the spring2_* C functions from include/spring2/spring2.h, so
+# exports only the spring2_* C functions from include/spring2.h, so
 # loading it into another process (Python, R, ...) cannot clash with that
 # process's own zlib or libdeflate.
 
@@ -16,11 +16,11 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-# Version of the C API (include/spring2/spring2.h), independent of the SPRING2
+# Version of the C API (include/spring2.h), independent of the SPRING2
 # release version. While the major version is 0 every minor version is
 # binary-incompatible with the others, so the SONAME carries only the major
 # version and the CMake package version check requires the same minor version.
-set(SPRING2_API_HEADER "${CMAKE_SOURCE_DIR}/include/spring2/spring2.h")
+set(SPRING2_API_HEADER "${CMAKE_SOURCE_DIR}/include/spring2.h")
 foreach(_part IN ITEMS MAJOR MINOR PATCH)
     file(
         STRINGS "${SPRING2_API_HEADER}"
@@ -118,8 +118,8 @@ install(
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 install(
-    FILES ${CMAKE_SOURCE_DIR}/include/spring2/spring2.h
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/spring2
+    FILES ${CMAKE_SOURCE_DIR}/include/spring2.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
 set(SPRING2_CMAKE_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/spring2)
