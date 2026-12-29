@@ -4,25 +4,24 @@ CheckOptions:
   # Struct-like state types may keep all-public data alongside helpers; classes
   # that mix public data with private members are still diagnosed.
   - key: misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic
-    value: 'true'
+    value: "true"
   - key: readability-identifier-length.MinimumVariableNameLength
-    value: '2'
+    value: "2"
   - key: readability-identifier-length.MinimumParameterNameLength
-    value: '2'
+    value: "2"
   - key: readability-identifier-length.MinimumLoopCounterNameLength
-    value: '1'
+    value: "1"
   - key: readability-identifier-length.MinimumExceptionNameLength
-    value: '2'
-  - key: readability-identifier-length.IgnoredVariableNames
-    value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
+    value: "2"
+  # clang-tidy otherwise exempts the single-letter parameter name "n".
   - key: readability-identifier-length.IgnoredParameterNames
-    value: '^(id|ok|fd|os|in|ch|hi|lo|sp|kv|it|ss|is|os)$'
+    value: ""
   - key: readability-function-cognitive-complexity.Threshold
-    value: '50'
+    value: "50"
   - key: cppcoreguidelines-avoid-do-while.IgnoreMacros
-    value: 'true'
-  # `[] -> void` is ill-formed in this C++20 build. Keep lambdas as `[] {`.
+    value: "true"
+  # `[] -> void` is ill-formed some C++20 builds. Keep lambdas as `[] {`.
   - key: modernize-use-trailing-return-type.TransformLambdas
-    value: 'none'
+    value: "none"
   - key: misc-include-cleaner.IgnoreHeaders
-    value: '(memory|utility|algorithm|iterator|type_traits|limits|new|initializer_list|compare|concepts|bit|version|xmemory|xutility|xstring|vector|string|array|span|cstddef|cstdint|cstdio|cstdlib|cstring|cmath|cassert|stdexcept|exception|system_error|iosfwd|ios|istream|ostream|fstream|sstream|iostream|iomanip|filesystem|mutex|thread|atomic|chrono|functional|optional|variant|tuple|map|set|unordered_map|unordered_set|deque|list|queue|stack|numeric|random|condition_variable|future|shared_mutex|stop_token|semaphore|latch|barrier|source_location|format|charconv|cctype|cwctype|clocale|locale|codecvt|regex|valarray|complex|numbers|ratio|any|scoped_allocator|memory_resource)'
+    value: "(memory|utility|algorithm|iterator|type_traits|limits|new|initializer_list|compare|concepts|bit|version|xmemory|xutility|xstring|vector|string|array|span|cstddef|cstdint|cstdio|cstdlib|cstring|cmath|cassert|stdexcept|exception|system_error|iosfwd|ios|istream|ostream|fstream|sstream|iostream|iomanip|filesystem|mutex|thread|atomic|chrono|functional|optional|variant|tuple|map|set|unordered_map|unordered_set|deque|list|queue|stack|numeric|random|condition_variable|future|shared_mutex|stop_token|semaphore|latch|barrier|source_location|format|charconv|cctype|cwctype|clocale|locale|codecvt|regex|valarray|complex|numbers|ratio|any|scoped_allocator|memory_resource)"

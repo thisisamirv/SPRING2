@@ -73,7 +73,8 @@ TEST_CASE("compress rejects non-positive threads and out-of-range levels") {
   options.compression_level = 0;
   CHECK_THROWS_AS(compress(options), std::runtime_error);
 
-  options.compression_level = 10;
+  constexpr int kInvalidCompressionLevel = 10;
+  options.compression_level = kInvalidCompressionLevel;
   CHECK_THROWS_AS(compress(options), std::runtime_error);
 }
 

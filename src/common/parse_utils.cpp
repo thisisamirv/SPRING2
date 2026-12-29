@@ -134,13 +134,13 @@ namespace {
 // from a single ID so matching and modify_id agree. Prefer the first Illumina
 // CASAVA token (" 1:") so names like "@sample 1 1:N:0:AAAA" flip the mate
 // field rather than an earlier " 1". Fall back to the first legacy " 1".
-auto find_paired_id_code3_digit_index(const std::string &id) -> size_t {
+auto find_paired_id_code3_digit_index(const std::string &read_id) -> size_t {
   size_t legacy_digit_index = std::string::npos;
-  for (size_t i = 0; i + 1 < id.size(); ++i) {
-    if (id.at(i) != ' ' || id.at(i + 1) != '1') {
+  for (size_t i = 0; i + 1 < read_id.size(); ++i) {
+    if (read_id.at(i) != ' ' || read_id.at(i + 1) != '1') {
       continue;
     }
-    if (i + 2 < id.size() && id.at(i + 2) == ':') {
+    if (i + 2 < read_id.size() && read_id.at(i + 2) == ':') {
       return i + 1;
     }
     if (legacy_digit_index == std::string::npos) {
@@ -212,18 +212,18 @@ auto check_id_pattern(const std::string &id_1, const std::string &id_2,
   return matches_paired_id_code(id_1, id_2, paired_id_code);
 }
 
-void modify_id(std::string &id, uint8_t paired_id_code) {
-  if (id.empty()) {
+void modify_id(std::string &read_id, uint8_t paired_id_code) {
+  if (read_id.empty()) {
     return;
   }
   if (paired_id_code == 1) {
-    if (id.back() == '1') {
-      id.back() = '2';
+    if (read_id.back() == '1') {
+      read_id.back() = '2';
     }
   } else if (paired_id_code == 3) {
-    const size_t digit_index = find_paired_id_code3_digit_index(id);
+    const size_t digit_index = find_paired_id_code3_digit_index(read_id);
     if (digit_index != std::string::npos) {
-      id.at(digit_index) = '2';
+      read_id.at(digit_index) = '2';
     }
   }
 }

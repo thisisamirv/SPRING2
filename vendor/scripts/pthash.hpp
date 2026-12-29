@@ -76,8 +76,8 @@ static constexpr double bucket_buffer_fraction = 0.999;
 static constexpr uint64_t bytes_per_gigabyte = 1'000'000'000;
 static constexpr uint64_t bitmap_word_bytes = 8;
 static constexpr int max_seed_attempts = 10;
-static constexpr uint64_t max_64bit_hash_keys_without_collision_error =
-    1ULL << 30U;
+static constexpr uint64_t max_64bit_hash_keys_without_collision_error = 1ULL
+                                                                        << 30U;
 static constexpr uint64_t mix_multiplier = 0x517cc1b727220a95;
 inline constexpr unsigned uint32_bits = std::numeric_limits<uint32_t>::digits;
 inline constexpr unsigned uint64_bits = std::numeric_limits<uint64_t>::digits;
@@ -574,7 +574,7 @@ private:
   void *m_data = nullptr;
 
 protected:
-  void set_fd(int fd) { m_fd = fd; }
+  void set_fd(int descriptor) { m_fd = descriptor; }
   [[nodiscard]] auto fd() const -> int { return m_fd; }
   void set_size(size_t size_bytes) { m_size = size_bytes; }
   void set_data(void *data) { m_data = data; }
@@ -600,15 +600,15 @@ protected:
 };
 
 template <typename Pointer>
-auto mmap(int fd, size_t size, int prot) -> Pointer {
+auto mmap(int descriptor, size_t size, int prot) -> Pointer {
 #ifdef _WIN32
   auto *const mapped_region = pthash_win::map_file(
-      {.descriptor = fd, .length = size, .protection = prot});
+      {.descriptor = descriptor, .length = size, .protection = prot});
   if (mapped_region == nullptr) {
 #else
   static const size_t offset = 0;
   auto *const mapped_region =
-      ::mmap(nullptr, size, prot, MAP_SHARED, fd, offset);
+      ::mmap(nullptr, size, prot, MAP_SHARED, descriptor, offset);
   if (mapped_region == MAP_FAILED) {
 #endif
     throw std::runtime_error("mmap failed");
@@ -625,7 +625,8 @@ template <typename T> struct file_source : public file<T const> {
     open(path, adv);
   }
 
-  void open(std::string const &path, [[maybe_unused]] int adv = advice::normal) {
+  void open(std::string const &path,
+            [[maybe_unused]] int adv = advice::normal) {
     int fd = 0;
 #ifdef O_CLOEXEC
     fd = open_read_only_file(path.c_str(), O_RDONLY | O_CLOEXEC);

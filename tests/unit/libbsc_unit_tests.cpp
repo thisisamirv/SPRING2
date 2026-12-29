@@ -333,9 +333,9 @@ TEST_CASE("libbsc legacy LZP round trip") {
     input.at(i) = 'C';
   }
   std::vector<unsigned char> compressed(input.size() + LIBBSC_HEADER_SIZE);
-  const int size = bsc_compress(input.data(), compressed.data(),
-                                static_cast<int>(input.size()), kLzpHashSize,
-                                kLzpMinLength);
+  const int size =
+      bsc_compress(input.data(), compressed.data(),
+                   static_cast<int>(input.size()), kLzpHashSize, kLzpMinLength);
   REQUIRE(size > LIBBSC_HEADER_SIZE);
   std::vector<unsigned char> output(input.size());
   CHECK(bsc_decompress(compressed.data(), size, output.data(),

@@ -10,11 +10,12 @@
 namespace spring {
 
 inline constexpr std::array<std::string_view, 14> kSraMetadataFields = {
-    "run_accession",     "library_strategy",    "library_source",
-    "library_selection", "library_layout",      "experiment_title",
-    "scientific_name",   "instrument_platform", "instrument_model",
-    "sample_alias",      "sample_description",  "sample_title",
-    "study_title",       "submission_accession"};
+    "run_accession",     "library_strategy",     "library_source",
+    "library_selection", "library_layout",       "experiment_title",
+    "scientific_name",   "instrument_platform",  "instrument_model",
+    "sample_alias",      "sample_description",   "sample_title",
+    "study_title",       "submission_accession",
+};
 
 using sra_metadata_record = std::array<std::string, kSraMetadataFields.size()>;
 using sra_metadata = std::vector<sra_metadata_record>;

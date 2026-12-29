@@ -460,8 +460,13 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
         !fixture.expected_assay.empty() && fixture.expected_assay != "dna") {
       const auto archive = q(asset_path(fixture.archive));
       const auto output = q((work_root / (fixture.id + ".out")).string());
-      CHECK(system_status(spring_exe() + " -d -i " + archive + " -o " + output +
-                          " -t 1") != 0);
+      std::string command = spring_exe();
+      command += " -d -i ";
+      command += archive;
+      command += " -o ";
+      command += output;
+      command += " -t 1";
+      CHECK(system_status(command) != 0);
       CHECK(system_status(spring_exe() + " -p --audit -i " + archive) != 0);
       continue;
     }

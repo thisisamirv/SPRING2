@@ -12,7 +12,7 @@
 
 namespace spring {
 struct tar_archive_source;
-}
+} // namespace spring
 
 namespace integration_test_support {
 
@@ -60,7 +60,7 @@ auto memory_tar_sources(
 auto read_file_binary(const std::string &path) -> std::string;
 auto read_gzip_file_binary(const std::string &path) -> std::string;
 
-void write_fastq_record(std::ofstream &output, const std::string &id,
+void write_fastq_record(std::ofstream &output, const std::string &read_id,
                         const std::string &sequence, const std::string &quality,
                         bool quality_header_has_id, bool use_crlf);
 void create_custom_fastq(const std::string &path, int num_records,

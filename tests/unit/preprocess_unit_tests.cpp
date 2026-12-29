@@ -98,7 +98,8 @@ TEST_CASE("append_encoded_dna_bits rejects oversized reads") {
 
 TEST_CASE("build_raw_string_block_bytes rejects length past string size") {
   std::array<std::string, 1> values{"ACGT"};
-  std::array<uint32_t, 1> lengths{8};
+  constexpr uint32_t kExcessiveLength = 8;
+  std::array<uint32_t, 1> lengths{kExcessiveLength};
   CHECK_THROWS_AS(
       build_raw_string_block_bytes(values.data(), 1, lengths.data()),
       std::runtime_error);
@@ -319,6 +320,7 @@ auto check_paired_preprocessing(const paired_preprocess_case &test) -> void {
 
 TEST_CASE("Split-block parallel preprocessing matches serial output") {
   paired_preprocess_case test;
+  const int block_size = test.block_size;
   SUBCASE("partial block") {}
   SUBCASE("full block with quality binning") {
     test.read_count = 4;
@@ -329,23 +331,24 @@ TEST_CASE("Split-block parallel preprocessing matches serial output") {
     test.mismatch_last_id = true;
   }
   SUBCASE("two full blocks with two spare workers") {
-    test.read_count = 8;
+    test.read_count = 2 * block_size;
     test.thread_count = 4;
   }
   SUBCASE("partial third block with one spare worker and quality binning") {
-    test.read_count = 9;
+    test.read_count = (2 * block_size) + 1;
     test.thread_count = 4;
     test.bin_quality = true;
     test.mismatch_last_id = true;
   }
   SUBCASE("partial final step after a full step") {
-    test.read_count = 23;
+    constexpr int kPartialFinalStepReads = 23;
+    test.read_count = kPartialFinalStepReads;
     test.thread_count = 4;
     test.bin_quality = true;
     test.mismatch_last_id = true;
   }
   SUBCASE("deferred paired index IDs across split blocks") {
-    test.read_count = 7;
+    test.read_count = (2 * block_size) - 1;
     test.thread_count = 4;
     test.grouped_index_id = true;
   }

@@ -4,6 +4,7 @@
 #include "decompression/workflow/grouped_lane_recovery.h"
 #include "integration_test_support.h"
 #include <array>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -149,9 +150,10 @@ TEST_CASE("Grouped recovery verifies paired IDs before realignment") {
       dir + "/i1.fastq",
       dir + "/i2.fastq",
   };
-  const auto write_record = [](const std::string &path, const std::string &id) {
+  const auto write_record = [](const std::string &path,
+                               const std::string &read_id) {
     std::ofstream out(path, std::ios::binary);
-    out << "@" << id << "\nA\n+\nI\n";
+    out << "@" << read_id << "\nA\n+\nI\n";
     REQUIRE(static_cast<bool>(out));
   };
   write_record(paths.at(0), "read/1");

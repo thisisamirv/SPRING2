@@ -769,11 +769,12 @@ private:
   auto allocate(size_type sz) -> char *;
 
   [[nodiscard]] auto isOnStack() const noexcept -> bool {
-    return (buf[last] & 128) == 0;
+    constexpr int kHeapFlag = 128;
+    return (buf[last] & kHeapFlag) == 0;
   }
 
   void setOnHeap() noexcept;
-  void setLast(size_type in = last) noexcept;
+  void setLast(size_type input = last) noexcept;
   void setSize(size_type sz) noexcept;
 
   void copy(const String &other);
@@ -784,15 +785,15 @@ public:
   String() noexcept;
   ~String();
 
-  String(const char *in);
-  String(const char *in, size_type in_size);
+  String(const char *input);
+  String(const char *input, size_type in_size);
 
-  String(std::istream &in, size_type in_size);
+  String(std::istream &input, size_type in_size);
 
   template <typename T>
-  String(const T &in)
+  String(const T &input)
     requires(detail::is_std_string<T>::value)
-      : String(in.c_str(), static_cast<size_type>(in.size())) {}
+      : String(input.c_str(), static_cast<size_type>(input.size())) {}
 
   String(const String &other);
   auto operator=(const String &other) -> String &;
@@ -824,14 +825,15 @@ public:
   [[nodiscard]] auto substr(size_type pos,
                             size_type cnt = npos) const & -> String;
 
-  [[nodiscard]] auto find(char ch, size_type pos = 0) const -> size_type;
-  [[nodiscard]] auto rfind(char ch, size_type pos = npos) const -> size_type;
+  [[nodiscard]] auto find(char character, size_type pos = 0) const -> size_type;
+  [[nodiscard]] auto rfind(char character, size_type pos = npos) const
+      -> size_type;
 
   auto compare(const char *other, bool no_case = false) const -> int;
   [[nodiscard]] auto compare(const String &other, bool no_case = false) const
       -> int;
 
-  friend DOCTEST_INTERFACE auto operator<<(std::ostream &s, const String &in)
+  friend DOCTEST_INTERFACE auto operator<<(std::ostream &s, const String &input)
       -> std::ostream &;
 };
 
@@ -863,11 +865,15 @@ template <typename T, typename = void> struct has_insertion_operator {
 template <typename T, bool global> struct insert_hack;
 
 template <typename T> struct insert_hack<T, true> {
-  static void insert(std::ostream &os, const T &t) { ::operator<<(os, t); }
+  static void insert(std::ostream &output, const T &t) {
+    ::operator<<(output, t);
+  }
 };
 
 template <typename T> struct insert_hack<T, false> {
-  static void insert(std::ostream &os, const T &t) { operator<<(os, t); }
+  static void insert(std::ostream &output, const T &t) {
+    operator<<(output, t);
+  }
 };
 
 template <typename T>
@@ -925,26 +931,26 @@ template <bool C> struct StringMakerBase {
 
 template <typename T, typename Enable = void> struct filldata;
 
-template <typename T> void filloss(std::ostream *stream, const T &in) {
-  filldata<T>::fill(stream, in);
+template <typename T> void filloss(std::ostream *stream, const T &input) {
+  filldata<T>::fill(stream, input);
 }
 
 template <typename T, size_t N>
-void filloss(std::ostream *stream, const T (&in)[N]) {
+void filloss(std::ostream *stream, const T (&input)[N]) {
 
-  filloss<types::remove_reference_t<decltype(in)>>(stream, in);
+  filloss<types::remove_reference_t<decltype(input)>>(stream, input);
 }
 
-template <typename T> auto toStream(const T &in) -> String {
+template <typename T> auto toStream(const T &input) -> String {
   std::ostream *stream = tlssPush();
-  filloss(stream, in);
+  filloss(stream, input);
   return tlssPop();
 }
 
 template <> struct StringMakerBase<true> {
   template <typename T>
-  static auto convert(const DOCTEST_REF_WRAP(T) in) -> String {
-    return toStream(in);
+  static auto convert(const DOCTEST_REF_WRAP(T) input) -> String {
+    return toStream(input);
   }
 };
 
@@ -987,40 +993,40 @@ auto toString(const DOCTEST_REF_WRAP(T) value) -> String
   return StringMaker<T>::convert(value);
 }
 
-inline auto toString(String &&in) -> String && {
-  return static_cast<String &&>(in);
+inline auto toString(String &&input) -> String && {
+  return static_cast<String &&>(input);
 }
 
 #ifdef DOCTEST_CONFIG_TREAT_CHAR_STAR_AS_STRING
-DOCTEST_INTERFACE String toString(const char *in);
+DOCTEST_INTERFACE String toString(const char *input);
 #endif
 
 #if DOCTEST_MSVC >= DOCTEST_COMPILER(19, 20, 0)
 
-DOCTEST_INTERFACE auto toString(const std::string &in) -> String;
+DOCTEST_INTERFACE auto toString(const std::string &input) -> String;
 #endif
 
-DOCTEST_INTERFACE auto toString(const String &in) -> String;
+DOCTEST_INTERFACE auto toString(const String &input) -> String;
 
 DOCTEST_INTERFACE auto toString(std::nullptr_t) -> String;
 
-DOCTEST_INTERFACE auto toString(bool in) -> String;
+DOCTEST_INTERFACE auto toString(bool input) -> String;
 
-DOCTEST_INTERFACE auto toString(float in) -> String;
-DOCTEST_INTERFACE auto toString(double in) -> String;
-DOCTEST_INTERFACE auto toString(double long in) -> String;
+DOCTEST_INTERFACE auto toString(float input) -> String;
+DOCTEST_INTERFACE auto toString(double input) -> String;
+DOCTEST_INTERFACE auto toString(double long input) -> String;
 
-DOCTEST_INTERFACE auto toString(char in) -> String;
-DOCTEST_INTERFACE auto toString(char signed in) -> String;
-DOCTEST_INTERFACE auto toString(char unsigned in) -> String;
-DOCTEST_INTERFACE auto toString(short in) -> String;
-DOCTEST_INTERFACE auto toString(short unsigned in) -> String;
-DOCTEST_INTERFACE auto toString(signed in) -> String;
-DOCTEST_INTERFACE auto toString(unsigned in) -> String;
-DOCTEST_INTERFACE auto toString(long in) -> String;
-DOCTEST_INTERFACE auto toString(long unsigned in) -> String;
-DOCTEST_INTERFACE auto toString(long long in) -> String;
-DOCTEST_INTERFACE auto toString(long long unsigned in) -> String;
+DOCTEST_INTERFACE auto toString(char input) -> String;
+DOCTEST_INTERFACE auto toString(char signed input) -> String;
+DOCTEST_INTERFACE auto toString(char unsigned input) -> String;
+DOCTEST_INTERFACE auto toString(short input) -> String;
+DOCTEST_INTERFACE auto toString(short unsigned input) -> String;
+DOCTEST_INTERFACE auto toString(signed input) -> String;
+DOCTEST_INTERFACE auto toString(unsigned input) -> String;
+DOCTEST_INTERFACE auto toString(long input) -> String;
+DOCTEST_INTERFACE auto toString(long unsigned input) -> String;
+DOCTEST_INTERFACE auto toString(long long input) -> String;
+DOCTEST_INTERFACE auto toString(long long unsigned input) -> String;
 
 template <typename T>
 auto toString(const DOCTEST_REF_WRAP(T) value) -> String
@@ -1032,11 +1038,11 @@ auto toString(const DOCTEST_REF_WRAP(T) value) -> String
 
 namespace detail {
 template <typename T, typename Enable> struct filldata {
-  static void fill(std::ostream *stream, const T &in) {
+  static void fill(std::ostream *stream, const T &input) {
 #if defined(_MSC_VER) && _MSC_VER <= 1900
-    insert_hack_t<T>::insert(*stream, in);
+    insert_hack_t<T>::insert(*stream, input);
 #else
-    operator<<(*stream, in);
+    operator<<(*stream, input);
 #endif
   }
 };
@@ -1044,13 +1050,13 @@ template <typename T, typename Enable> struct filldata {
 DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4866)
 
 template <typename T, size_t N> struct filldata<T[N]> {
-  static void fill(std::ostream *stream, const T (&in)[N]) {
+  static void fill(std::ostream *stream, const T (&input)[N]) {
     *stream << "[";
     for (size_t i = 0; i < N; i++) {
       if (i != 0) {
         *stream << ", ";
       }
-      *stream << (DOCTEST_STRINGIFY(in[i]));
+      *stream << (DOCTEST_STRINGIFY(input[i]));
     }
     *stream << "]";
   }
@@ -1059,33 +1065,33 @@ template <typename T, size_t N> struct filldata<T[N]> {
 DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
 template <size_t N> struct filldata<const char[N]> {
-  static void fill(std::ostream *stream, const char (&in)[N]) {
-    *stream << String(in, in[N - 1] ? N : N - 1);
+  static void fill(std::ostream *stream, const char (&input)[N]) {
+    *stream << String(input, input[N - 1] ? N : N - 1);
   }
 };
 
 template <> struct filldata<const void *> {
-  DOCTEST_INTERFACE static void fill(std::ostream *stream, const void *in);
+  DOCTEST_INTERFACE static void fill(std::ostream *stream, const void *input);
 };
 
 template <> struct filldata<const volatile void *> {
   DOCTEST_INTERFACE static void fill(std::ostream *stream,
-                                     const volatile void *in);
+                                     const volatile void *input);
 };
 
 template <typename T> struct filldata<T *> {
   DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4180)
-  static void fill(std::ostream *stream, const T *in) {
+  static void fill(std::ostream *stream, const T *input) {
     DOCTEST_MSVC_SUPPRESS_WARNING_POP
     DOCTEST_CLANG_SUPPRESS_WARNING_WITH_PUSH("-Wmicrosoft-cast")
     filldata<const volatile void *>::fill(
         stream,
 #if DOCTEST_GCC == 0 || DOCTEST_GCC >= DOCTEST_COMPILER(4, 9, 0)
 
-        reinterpret_cast<const volatile void *>(in)
+        reinterpret_cast<const volatile void *>(input)
 #else
 
-        *reinterpret_cast<const volatile void *const *>(&in)
+        *reinterpret_cast<const volatile void *const *>(&input)
 #endif
     );
     DOCTEST_CLANG_SUPPRESS_WARNING_POP
@@ -1096,9 +1102,9 @@ template <typename T>
 struct filldata<
     T, detail::types::enable_if_t<!detail::has_insertion_operator<T>::value &&
                                   detail::is_pair<T>::value>> {
-  static void fill(std::ostream *stream, const T &in) {
-    *stream << "{" << DOCTEST_STRINGIFY(in.first) << ", "
-            << DOCTEST_STRINGIFY(in.second) << "}";
+  static void fill(std::ostream *stream, const T &input) {
+    *stream << "{" << DOCTEST_STRINGIFY(input.first) << ", "
+            << DOCTEST_STRINGIFY(input.second) << "}";
   }
 };
 
@@ -1106,10 +1112,10 @@ template <typename T>
 struct filldata<
     T, detail::types::enable_if_t<!detail::has_insertion_operator<T>::value &&
                                   detail::is_container<T>::value>> {
-  static void fill(std::ostream *stream, const DOCTEST_REF_WRAP(T) in) {
+  static void fill(std::ostream *stream, const DOCTEST_REF_WRAP(T) input) {
     *stream << "{";
-    for (auto it = in.begin(); it != in.end(); ++it) {
-      if (it != in.begin()) {
+    for (auto it = input.begin(); it != input.end(); ++it) {
+      if (it != input.begin()) {
         *stream << ", ";
       }
       *stream << DOCTEST_STRINGIFY(*it);
@@ -1148,7 +1154,7 @@ public:
   String string;
 };
 
-DOCTEST_INTERFACE auto toString(const Contains &in) -> String;
+DOCTEST_INTERFACE auto toString(const Contains &input) -> String;
 
 DOCTEST_INTERFACE auto operator==(const String &lhs, const Contains &rhs)
     -> bool;
@@ -1283,7 +1289,7 @@ struct DOCTEST_INTERFACE Approx {
   double m_value{};
 };
 
-DOCTEST_INTERFACE auto toString(const Approx &in) -> String;
+DOCTEST_INTERFACE auto toString(const Approx &input) -> String;
 
 } // namespace doctest
 
@@ -1313,9 +1319,9 @@ extern template struct DOCTEST_INTERFACE_DECL IsNaN<double>;
 extern template struct DOCTEST_INTERFACE_DECL IsNaN<long double>;
 #endif
 
-DOCTEST_INTERFACE auto toString(IsNaN<float> in) -> String;
-DOCTEST_INTERFACE auto toString(IsNaN<double> in) -> String;
-DOCTEST_INTERFACE auto toString(const IsNaN<double long> &in) -> String;
+DOCTEST_INTERFACE auto toString(IsNaN<float> input) -> String;
+DOCTEST_INTERFACE auto toString(IsNaN<double> input) -> String;
+DOCTEST_INTERFACE auto toString(const IsNaN<double long> &input) -> String;
 
 } // namespace doctest
 
@@ -1854,8 +1860,8 @@ template <typename L> struct Expression_lhs {
   L lhs;
   assertType::Enum m_at;
 
-  explicit Expression_lhs(L &&in, assertType::Enum at)
-      : lhs(static_cast<L &&>(in)), m_at(at) {}
+  explicit Expression_lhs(L &&input, assertType::Enum at)
+      : lhs(static_cast<L &&>(input)), m_at(at) {}
 
   DOCTEST_NOINLINE operator Result() {
 
@@ -2033,10 +2039,10 @@ struct DOCTEST_INTERFACE TestSuite {
   int m_expected_failures = 0;
   double m_timeout = 0;
 
-  auto operator*(const char *in) noexcept -> TestSuite &;
+  auto operator*(const char *input) noexcept -> TestSuite &;
 
-  template <typename T> auto operator*(const T &in) noexcept -> TestSuite & {
-    in.fill(*this);
+  template <typename T> auto operator*(const T &input) noexcept -> TestSuite & {
+    input.fill(*this);
     return *this;
   }
 };
@@ -2109,10 +2115,10 @@ struct DOCTEST_INTERFACE TestCase : public TestCaseData {
 
   auto operator=(TestCase &&) -> TestCase & = delete;
 
-  auto operator*(const char *in) noexcept -> TestCase &;
+  auto operator*(const char *input) noexcept -> TestCase &;
 
-  template <typename T> auto operator*(const T &in) noexcept -> TestCase & {
-    in.fill(*this);
+  template <typename T> auto operator*(const T &input) noexcept -> TestCase & {
+    input.fill(*this);
     return *this;
   }
 
@@ -2141,7 +2147,7 @@ namespace doctest {
 #define DOCTEST_DEFINE_DECORATOR(name, type, def)                              \
   struct name {                                                                \
     type data;                                                                 \
-    name(type in = (def)) noexcept : data(in) {}                               \
+    name(type input = (def)) noexcept : data(input) {}                         \
     void fill(detail::TestCase &state) const noexcept {                        \
       state.DOCTEST_CAT(m_, name) = data;                                      \
     }                                                                          \
@@ -2334,18 +2340,18 @@ struct DOCTEST_INTERFACE MessageBuilder : public MessageData {
   ~MessageBuilder() noexcept(false);
 
   DOCTEST_MSVC_SUPPRESS_WARNING_WITH_PUSH(4866)
-  template <typename T> auto operator,(const T &in) -> MessageBuilder & {
-    *m_stream << (DOCTEST_STRINGIFY(in));
+  template <typename T> auto operator,(const T &input) -> MessageBuilder & {
+    *m_stream << (DOCTEST_STRINGIFY(input));
     return *this;
   }
   DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-  template <typename T> auto operator<<(const T &in) -> MessageBuilder & {
-    return this->operator,(in);
+  template <typename T> auto operator<<(const T &input) -> MessageBuilder & {
+    return this->operator,(input);
   }
 
-  template <typename T> auto operator*(const T &in) -> MessageBuilder & {
-    return this->operator,(in);
+  template <typename T> auto operator*(const T &input) -> MessageBuilder & {
+    return this->operator,(input);
   }
 
   auto log() -> bool;
@@ -5038,13 +5044,13 @@ struct ConsoleReporter : public IReporter {
 
   void printRegisteredReporters();
 
-  void report_query(const QueryData &in) override;
+  void report_query(const QueryData &input) override;
 
   void test_run_start() override;
 
   void test_run_end(const TestRunStats &p) override;
 
-  void test_case_start(const TestCaseData &in) override;
+  void test_case_start(const TestCaseData &input) override;
 
   void test_case_reenter(const TestCaseData &) override;
 
@@ -5087,16 +5093,16 @@ struct DebugOutputWindowReporter : public ConsoleReporter {
   DebugOutputWindowReporter(const ContextOptions &co);
 
   void test_run_start() override;
-  void test_run_end(const TestRunStats &in) override;
-  void test_case_start(const TestCaseData &in) override;
-  void test_case_reenter(const TestCaseData &in) override;
-  void test_case_end(const CurrentTestCaseStats &in) override;
-  void test_case_exception(const TestCaseException &in) override;
-  void subcase_start(const SubcaseSignature &in) override;
+  void test_run_end(const TestRunStats &input) override;
+  void test_case_start(const TestCaseData &input) override;
+  void test_case_reenter(const TestCaseData &input) override;
+  void test_case_end(const CurrentTestCaseStats &input) override;
+  void test_case_exception(const TestCaseException &input) override;
+  void subcase_start(const SubcaseSignature &input) override;
   void subcase_end(DOCTEST_EMPTY DOCTEST_EMPTY) override;
-  void log_assert(const AssertData &in) override;
-  void log_message(const MessageData &in) override;
-  void test_case_skipped(const TestCaseData &in) override;
+  void log_assert(const AssertData &input) override;
+  void log_message(const MessageData &input) override;
+  void test_case_skipped(const TestCaseData &input) override;
 };
 #endif
 
@@ -5270,9 +5276,10 @@ public:
 
   XmlEncode(std::string const &str, ForWhat forWhat = ForTextNodes);
 
-  void encodeTo(std::ostream &os) const;
+  void encodeTo(std::ostream &output) const;
 
-  friend std::ostream &operator<<(std::ostream &os, XmlEncode const &xmlEncode);
+  friend std::ostream &operator<<(std::ostream &output,
+                                  XmlEncode const &xmlEncode);
 
 private:
   std::string m_str;
@@ -5303,9 +5310,9 @@ public:
   };
 
 #ifndef DOCTEST_CONFIG_NO_INCLUDE_IOSTREAM
-  XmlWriter(std::ostream &os = std::cout);
+  XmlWriter(std::ostream &output = std::cout);
 #else
-  XmlWriter(std::ostream &os);
+  XmlWriter(std::ostream &output);
 #endif
   ~XmlWriter();
 
@@ -5421,15 +5428,15 @@ struct JUnitReporter : public IReporter {
 
   void test_run_end(const TestRunStats &p) override;
 
-  void test_case_start(const TestCaseData &in) override;
+  void test_case_start(const TestCaseData &input) override;
 
-  void test_case_reenter(const TestCaseData &in) override;
+  void test_case_reenter(const TestCaseData &input) override;
 
   void test_case_end(const CurrentTestCaseStats &) override;
 
   void test_case_exception(const TestCaseException &e) override;
 
-  void subcase_start(const SubcaseSignature &in) override;
+  void subcase_start(const SubcaseSignature &input) override;
 
   void subcase_end() override;
 
@@ -5473,15 +5480,15 @@ struct XmlReporter : public IReporter {
 
   unsigned line(unsigned l) const;
 
-  void test_case_start_impl(const TestCaseData &in);
+  void test_case_start_impl(const TestCaseData &input);
 
-  void report_query(const QueryData &in) override;
+  void report_query(const QueryData &input) override;
 
   void test_run_start() override;
 
   void test_run_end(const TestRunStats &p) override;
 
-  void test_case_start(const TestCaseData &in) override;
+  void test_case_start(const TestCaseData &input) override;
 
   void test_case_reenter(const TestCaseData &) override;
 
@@ -5489,7 +5496,7 @@ struct XmlReporter : public IReporter {
 
   void test_case_exception(const TestCaseException &e) override;
 
-  void subcase_start(const SubcaseSignature &in) override;
+  void subcase_start(const SubcaseSignature &input) override;
 
   void subcase_end() override;
 
@@ -5497,7 +5504,7 @@ struct XmlReporter : public IReporter {
 
   void log_message(const MessageData &mb) override;
 
-  void test_case_skipped(const TestCaseData &in) override;
+  void test_case_skipped(const TestCaseData &input) override;
 };
 
 DOCTEST_REGISTER_REPORTER("xml", 0, XmlReporter);
@@ -5913,9 +5920,9 @@ private:
       return count;
     }
 
-    int_type overflow(int_type ch) override {
+    int_type overflow(int_type character) override {
       setp(std::begin(buf), std::end(buf));
-      return traits_type::not_eof(ch);
+      return traits_type::not_eof(character);
     }
   } discardBuf;
 
@@ -6329,8 +6336,8 @@ private:
 
 bool isDebuggerActive() {
   const ErrnoGuard guard;
-  std::ifstream in("/proc/self/status");
-  for (std::string line; std::getline(in, line);) {
+  std::ifstream input("/proc/self/status");
+  for (std::string line; std::getline(input, line);) {
     static const int PREFIX_LEN = 11;
     if (line.compare(0, PREFIX_LEN, "TracerPid:\t") == 0) {
       return line.length() > PREFIX_LEN && line[PREFIX_LEN] != '0';
@@ -6626,8 +6633,8 @@ bool operator>(const Approx &lhs, double rhs) {
   return lhs.m_value > rhs && lhs != rhs;
 }
 
-String toString(const Approx &in) {
-  return "Approx( " + doctest::toString(in.m_value) + " )";
+String toString(const Approx &input) {
+  return "Approx( " + doctest::toString(input.m_value) + " )";
 }
 
 } // namespace doctest
@@ -6644,7 +6651,9 @@ bool Contains::checkWith(const String &other) const {
   return strstr(other.c_str(), string.c_str()) != nullptr;
 }
 
-String toString(const Contains &in) { return "Contains( " + in.string + " )"; }
+String toString(const Contains &input) {
+  return "Contains( " + input.string + " )";
+}
 
 bool operator==(const String &lhs, const Contains &rhs) {
   return rhs.checkWith(lhs);
@@ -6679,17 +6688,17 @@ template struct DOCTEST_INTERFACE_DEF IsNaN<float>;
 template struct DOCTEST_INTERFACE_DEF IsNaN<double>;
 template struct DOCTEST_INTERFACE_DEF IsNaN<long double>;
 
-template <typename F> String toString(const IsNaN<F> &in) {
-  return String(in.flipped ? "! " : "") + "IsNaN( " +
-         doctest::toString(in.value) + " )";
+template <typename F> String toString(const IsNaN<F> &input) {
+  return String(input.flipped ? "! " : "") + "IsNaN( " +
+         doctest::toString(input.value) + " )";
 }
 
-String toString(IsNaN<float> in) { return toString<float>(in); }
+String toString(IsNaN<float> input) { return toString<float>(input); }
 
-String toString(IsNaN<double> in) { return toString<double>(in); }
+String toString(IsNaN<double> input) { return toString<double>(input); }
 
-String toString(const IsNaN<double long> &in) {
-  return toString<double long>(in);
+String toString(const IsNaN<double long> &input) {
+  return toString<double long>(input);
 }
 
 } // namespace doctest
@@ -7215,7 +7224,7 @@ void ConsoleReporter::printRegisteredReporters() {
   printReporters(detail::getReporters(), "reporters");
 }
 
-void ConsoleReporter::report_query(const QueryData &in) {
+void ConsoleReporter::report_query(const QueryData &input) {
   if (opt.version) {
     printVersion();
   } else if (opt.help) {
@@ -7229,8 +7238,8 @@ void ConsoleReporter::report_query(const QueryData &in) {
       separator_to_stream();
     }
 
-    for (unsigned i = 0; i < in.num_data; ++i)
-      s << Color::None << in.data[i]->m_name << "\n";
+    for (unsigned i = 0; i < input.num_data; ++i)
+      s << Color::None << input.data[i]->m_name << "\n";
 
     separator_to_stream();
 
@@ -7243,8 +7252,8 @@ void ConsoleReporter::report_query(const QueryData &in) {
       << "listing all test suites\n";
     separator_to_stream();
 
-    for (unsigned i = 0; i < in.num_data; ++i)
-      s << Color::None << in.data[i]->m_test_suite << "\n";
+    for (unsigned i = 0; i < input.num_data; ++i)
+      s << Color::None << input.data[i]->m_test_suite << "\n";
 
     separator_to_stream();
 
@@ -7316,10 +7325,10 @@ void ConsoleReporter::test_run_end(const TestRunStats &p) {
     << std::endl;
 }
 
-void ConsoleReporter::test_case_start(const TestCaseData &in) {
+void ConsoleReporter::test_case_start(const TestCaseData &input) {
   DOCTEST_LOCK_MUTEX(mutex)
   hasLoggedCurrentTestStart = false;
-  tc = &in;
+  tc = &input;
   subcasesStack.clear();
   currentSubcaseLevel = 0;
 }
@@ -7481,23 +7490,24 @@ DebugOutputWindowReporter::DebugOutputWindowReporter(const ContextOptions &co)
 
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_run_start, DOCTEST_EMPTY,
                                        DOCTEST_EMPTY)
-DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_run_end, const TestRunStats &, in)
+DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_run_end, const TestRunStats &,
+                                       input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_case_start, const TestCaseData &,
-                                       in)
+                                       input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_case_reenter, const TestCaseData &,
-                                       in)
+                                       input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_case_end,
-                                       const CurrentTestCaseStats &, in)
+                                       const CurrentTestCaseStats &, input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_case_exception,
-                                       const TestCaseException &, in)
+                                       const TestCaseException &, input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(subcase_start, const SubcaseSignature &,
-                                       in)
+                                       input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(subcase_end, DOCTEST_EMPTY,
                                        DOCTEST_EMPTY)
-DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(log_assert, const AssertData &, in)
-DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(log_message, const MessageData &, in)
+DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(log_assert, const AssertData &, input)
+DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(log_message, const MessageData &, input)
 DOCTEST_DEBUG_OUTPUT_REPORTER_OVERRIDE(test_case_skipped, const TestCaseData &,
-                                       in)
+                                       input)
 
 #endif
 
@@ -7641,22 +7651,22 @@ void JUnitReporter::test_run_end(const TestRunStats &p) {
   xml.endElement();
 }
 
-void JUnitReporter::test_case_start(const TestCaseData &in) {
+void JUnitReporter::test_case_start(const TestCaseData &input) {
   DOCTEST_LOCK_MUTEX(mutex)
-  testCaseData.add(skipPathFromFilename(in.m_file.c_str()), in.m_name);
+  testCaseData.add(skipPathFromFilename(input.m_file.c_str()), input.m_name);
   timer.start();
-  tc = &in;
+  tc = &input;
 }
 
-void JUnitReporter::test_case_reenter(const TestCaseData &in) {
+void JUnitReporter::test_case_reenter(const TestCaseData &input) {
   DOCTEST_LOCK_MUTEX(mutex)
   testCaseData.addTime(timer.getElapsedSeconds());
   testCaseData.appendSubcaseNamesToLastTestcase(deepestSubcaseStackNames);
   deepestSubcaseStackNames.clear();
 
   timer.start();
-  testCaseData.add(skipPathFromFilename(in.m_file.c_str()), in.m_name);
-  tc = &in;
+  testCaseData.add(skipPathFromFilename(input.m_file.c_str()), input.m_name);
+  tc = &input;
 }
 
 void JUnitReporter::test_case_end(const CurrentTestCaseStats &st) {
@@ -7694,9 +7704,9 @@ void JUnitReporter::test_case_exception(const TestCaseException &e) {
   testCaseData.addError("exception", e.error_string.c_str());
 }
 
-void JUnitReporter::subcase_start(const SubcaseSignature &in) {
+void JUnitReporter::subcase_start(const SubcaseSignature &input) {
   DOCTEST_LOCK_MUTEX(mutex)
-  deepestSubcaseStackNames.push_back(in.m_name);
+  deepestSubcaseStackNames.push_back(input.m_name);
 }
 
 void JUnitReporter::subcase_end() {}
@@ -7707,13 +7717,14 @@ void JUnitReporter::log_assert(const AssertData &rb) {
 
   DOCTEST_LOCK_MUTEX(mutex)
 
-  std::ostringstream os;
-  os << skipPathFromFilename(rb.m_file) << (opt.gnu_file_line ? ":" : "(")
-     << line(rb.m_line) << (opt.gnu_file_line ? ":" : "):") << std::endl;
+  std::ostringstream output;
+  output << skipPathFromFilename(rb.m_file) << (opt.gnu_file_line ? ":" : "(")
+         << line(rb.m_line) << (opt.gnu_file_line ? ":" : "):") << std::endl;
 
-  fulltext_log_assert_to_stream(os, rb);
-  log_contexts(os);
-  testCaseData.addFailure(rb.m_decomp.c_str(), assertString(rb.m_at), os.str());
+  fulltext_log_assert_to_stream(output, rb);
+  log_contexts(output);
+  testCaseData.addFailure(rb.m_decomp.c_str(), assertString(rb.m_at),
+                          output.str());
 }
 
 void JUnitReporter::log_message(const MessageData &mb) {
@@ -7722,16 +7733,17 @@ void JUnitReporter::log_message(const MessageData &mb) {
 
   DOCTEST_LOCK_MUTEX(mutex)
 
-  std::ostringstream os;
-  os << skipPathFromFilename(mb.m_file) << (opt.gnu_file_line ? ":" : "(")
-     << line(mb.m_line) << (opt.gnu_file_line ? ":" : "):") << std::endl;
+  std::ostringstream output;
+  output << skipPathFromFilename(mb.m_file) << (opt.gnu_file_line ? ":" : "(")
+         << line(mb.m_line) << (opt.gnu_file_line ? ":" : "):") << std::endl;
 
-  os << mb.m_string.c_str() << "\n";
-  log_contexts(os);
+  output << mb.m_string.c_str() << "\n";
+  log_contexts(output);
 
-  testCaseData.addFailure(
-      mb.m_string.c_str(),
-      mb.m_severity & assertType::is_check ? "FAIL_CHECK" : "FAIL", os.str());
+  testCaseData.addFailure(mb.m_string.c_str(),
+                          mb.m_severity & assertType::is_check ? "FAIL_CHECK"
+                                                               : "FAIL",
+                          output.str());
 }
 
 void JUnitReporter::test_case_skipped(const TestCaseData &) {}
@@ -7781,10 +7793,10 @@ unsigned XmlReporter::line(unsigned l) const {
   return opt.no_line_numbers ? 0 : l;
 }
 
-void XmlReporter::test_case_start_impl(const TestCaseData &in) {
+void XmlReporter::test_case_start_impl(const TestCaseData &input) {
   bool open_ts_tag = false;
   if (tc != nullptr) {
-    if (std::strcmp(tc->m_test_suite, in.m_test_suite) != 0) {
+    if (std::strcmp(tc->m_test_suite, input.m_test_suite) != 0) {
       xml.endElement();
       open_ts_tag = true;
     }
@@ -7794,25 +7806,25 @@ void XmlReporter::test_case_start_impl(const TestCaseData &in) {
 
   if (open_ts_tag) {
     xml.startElement("TestSuite");
-    xml.writeAttribute("name", in.m_test_suite);
+    xml.writeAttribute("name", input.m_test_suite);
   }
 
-  tc = &in;
+  tc = &input;
   xml.startElement("TestCase")
-      .writeAttribute("name", in.m_name)
-      .writeAttribute("filename", skipPathFromFilename(in.m_file.c_str()))
-      .writeAttribute("line", line(in.m_line))
-      .writeAttribute("description", in.m_description);
+      .writeAttribute("name", input.m_name)
+      .writeAttribute("filename", skipPathFromFilename(input.m_file.c_str()))
+      .writeAttribute("line", line(input.m_line))
+      .writeAttribute("description", input.m_description);
 
-  if (Approx(in.m_timeout) != 0)
-    xml.writeAttribute("timeout", in.m_timeout);
-  if (in.m_may_fail)
+  if (Approx(input.m_timeout) != 0)
+    xml.writeAttribute("timeout", input.m_timeout);
+  if (input.m_may_fail)
     xml.writeAttribute("may_fail", true);
-  if (in.m_should_fail)
+  if (input.m_should_fail)
     xml.writeAttribute("should_fail", true);
 }
 
-void XmlReporter::report_query(const QueryData &in) {
+void XmlReporter::report_query(const QueryData &input) {
   test_run_start();
   if (opt.list_reporters) {
     for (auto &curr : detail::getListeners())
@@ -7824,25 +7836,28 @@ void XmlReporter::report_query(const QueryData &in) {
           .writeAttribute("priority", curr.first.first)
           .writeAttribute("name", curr.first.second);
   } else if (opt.count || opt.list_test_cases) {
-    for (unsigned i = 0; i < in.num_data; ++i) {
+    for (unsigned i = 0; i < input.num_data; ++i) {
       xml.scopedElement("TestCase")
-          .writeAttribute("name", in.data[i]->m_name)
-          .writeAttribute("testsuite", in.data[i]->m_test_suite)
+          .writeAttribute("name", input.data[i]->m_name)
+          .writeAttribute("testsuite", input.data[i]->m_test_suite)
           .writeAttribute("filename",
-                          skipPathFromFilename(in.data[i]->m_file.c_str()))
-          .writeAttribute("line", line(in.data[i]->m_line))
-          .writeAttribute("skipped", in.data[i]->m_skip);
+                          skipPathFromFilename(input.data[i]->m_file.c_str()))
+          .writeAttribute("line", line(input.data[i]->m_line))
+          .writeAttribute("skipped", input.data[i]->m_skip);
     }
     xml.scopedElement("OverallResultsTestCases")
-        .writeAttribute("unskipped", in.run_stats->numTestCasesPassingFilters);
+        .writeAttribute("unskipped",
+                        input.run_stats->numTestCasesPassingFilters);
   } else if (opt.list_test_suites) {
-    for (unsigned i = 0; i < in.num_data; ++i)
+    for (unsigned i = 0; i < input.num_data; ++i)
       xml.scopedElement("TestSuite")
-          .writeAttribute("name", in.data[i]->m_test_suite);
+          .writeAttribute("name", input.data[i]->m_test_suite);
     xml.scopedElement("OverallResultsTestCases")
-        .writeAttribute("unskipped", in.run_stats->numTestCasesPassingFilters);
+        .writeAttribute("unskipped",
+                        input.run_stats->numTestCasesPassingFilters);
     xml.scopedElement("OverallResultsTestSuites")
-        .writeAttribute("unskipped", in.run_stats->numTestSuitesPassingFilters);
+        .writeAttribute("unskipped",
+                        input.run_stats->numTestSuitesPassingFilters);
   }
   xml.endElement();
 }
@@ -7892,9 +7907,9 @@ void XmlReporter::test_run_end(const TestRunStats &p) {
   xml.endElement();
 }
 
-void XmlReporter::test_case_start(const TestCaseData &in) {
+void XmlReporter::test_case_start(const TestCaseData &input) {
   DOCTEST_LOCK_MUTEX(mutex)
-  test_case_start_impl(in);
+  test_case_start_impl(input);
   xml.ensureTagClosed();
 }
 
@@ -7924,12 +7939,12 @@ void XmlReporter::test_case_exception(const TestCaseException &e) {
       .writeText(e.error_string.c_str());
 }
 
-void XmlReporter::subcase_start(const SubcaseSignature &in) {
+void XmlReporter::subcase_start(const SubcaseSignature &input) {
   DOCTEST_LOCK_MUTEX(mutex)
   xml.startElement("SubCase")
-      .writeAttribute("name", in.m_name)
-      .writeAttribute("filename", skipPathFromFilename(in.m_file))
-      .writeAttribute("line", line(in.m_line));
+      .writeAttribute("name", input.m_name)
+      .writeAttribute("filename", skipPathFromFilename(input.m_file))
+      .writeAttribute("line", line(input.m_line));
   xml.ensureTagClosed();
 }
 
@@ -7983,10 +7998,10 @@ void XmlReporter::log_message(const MessageData &mb) {
   xml.endElement();
 }
 
-void XmlReporter::test_case_skipped(const TestCaseData &in) {
+void XmlReporter::test_case_skipped(const TestCaseData &input) {
   if (opt.no_skipped_summary == false) {
     DOCTEST_LOCK_MUTEX(mutex)
-    test_case_start_impl(in);
+    test_case_start_impl(input);
     xml.writeAttribute("skipped", "true");
     xml.endElement();
   }
@@ -8284,8 +8299,8 @@ void String::setOnHeap() noexcept {
   *reinterpret_cast<unsigned char *>(&buf[last]) = 128;
 }
 
-void String::setLast(size_type in) noexcept {
-  buf[last] = static_cast<char>(in);
+void String::setLast(size_type input) noexcept {
+  buf[last] = static_cast<char>(input);
 }
 
 void String::setSize(size_type sz) noexcept {
@@ -8316,14 +8331,14 @@ String::~String() {
     delete[] data.ptr;
 }
 
-String::String(const char *in) : String(in, strlen(in)) {}
+String::String(const char *input) : String(input, strlen(input)) {}
 
-String::String(const char *in, size_type in_size) {
-  memcpy(allocate(in_size), in, in_size);
+String::String(const char *input, size_type in_size) {
+  memcpy(allocate(in_size), input, in_size);
 }
 
-String::String(std::istream &in, size_type in_size) {
-  in.read(allocate(in_size), in_size);
+String::String(std::istream &input, size_type in_size) {
+  input.read(allocate(in_size), in_size);
 }
 
 String::String(const String &other) { copy(other); }
@@ -8445,11 +8460,11 @@ String String::substr(size_type pos, size_type cnt) const & {
   return String{c_str() + pos, cnt};
 }
 
-String::size_type String::find(char ch, size_type pos) const {
+String::size_type String::find(char character, size_type pos) const {
   const char *begin = c_str();
   const char *end = begin + size();
   const char *it = begin + pos;
-  for (; it < end && *it != ch; it++) {
+  for (; it < end && *it != character; it++) {
   }
   if (it < end) {
     return static_cast<size_type>(it - begin);
@@ -8458,14 +8473,14 @@ String::size_type String::find(char ch, size_type pos) const {
   }
 }
 
-String::size_type String::rfind(char ch, size_type pos) const {
+String::size_type String::rfind(char character, size_type pos) const {
   if (size() == 0) {
     return npos;
   }
 
   const char *begin = c_str();
   const char *it = begin + std::min(pos, size() - 1);
-  for (; it >= begin && *it != ch; it--) {
+  for (; it >= begin && *it != character; it--) {
   }
   if (it >= begin) {
     return static_cast<size_type>(it - begin);
@@ -8512,20 +8527,20 @@ bool operator>=(const String &lhs, const String &rhs) {
   return (lhs != rhs) ? lhs.compare(rhs) > 0 : true;
 }
 
-std::ostream &operator<<(std::ostream &s, const String &in) {
-  return s << in.c_str();
+std::ostream &operator<<(std::ostream &s, const String &input) {
+  return s << input.c_str();
 }
 
 namespace detail {
 
-void filldata<const void *>::fill(std::ostream *stream, const void *in) {
-  filldata<const volatile void *>::fill(stream, in);
+void filldata<const void *>::fill(std::ostream *stream, const void *input) {
+  filldata<const volatile void *>::fill(stream, input);
 }
 
 void filldata<const volatile void *>::fill(std::ostream *stream,
-                                           const volatile void *in) {
-  if (in) {
-    *stream << in;
+                                           const volatile void *input) {
+  if (input) {
+    *stream << input;
   } else {
     *stream << "nullptr";
   }
@@ -8533,50 +8548,50 @@ void filldata<const volatile void *>::fill(std::ostream *stream,
 
 template <typename T> String toStreamLit(T t) {
 
-  std::ostream *os = tlssPush();
-  os->operator<<(t);
+  std::ostream *output = tlssPush();
+  output->operator<<(t);
   return tlssPop();
 }
 } // namespace detail
 
 #ifdef DOCTEST_CONFIG_TREAT_CHAR_STAR_AS_STRING
-String toString(const char *in) {
-  return String("\"") + (in ? in : "{null string}") + "\"";
+String toString(const char *input) {
+  return String("\"") + (input ? input : "{null string}") + "\"";
 }
 #endif
 
 #if DOCTEST_MSVC >= DOCTEST_COMPILER(19, 20, 0)
 
-String toString(const std::string &in) { return in.c_str(); }
+String toString(const std::string &input) { return input.c_str(); }
 #endif
 
-String toString(const String &in) { return in; }
+String toString(const String &input) { return input; }
 
 String toString(std::nullptr_t) { return "nullptr"; }
 
-String toString(bool in) { return in ? "true" : "false"; }
+String toString(bool input) { return input ? "true" : "false"; }
 
-String toString(float in) { return detail::toStreamLit(in); }
-String toString(double in) { return detail::toStreamLit(in); }
-String toString(double long in) { return detail::toStreamLit(in); }
+String toString(float input) { return detail::toStreamLit(input); }
+String toString(double input) { return detail::toStreamLit(input); }
+String toString(double long input) { return detail::toStreamLit(input); }
 
-String toString(char in) {
-  return detail::toStreamLit(static_cast<signed>(in));
+String toString(char input) {
+  return detail::toStreamLit(static_cast<signed>(input));
 }
-String toString(char signed in) {
-  return detail::toStreamLit(static_cast<signed>(in));
+String toString(char signed input) {
+  return detail::toStreamLit(static_cast<signed>(input));
 }
-String toString(char unsigned in) {
-  return detail::toStreamLit(static_cast<unsigned>(in));
+String toString(char unsigned input) {
+  return detail::toStreamLit(static_cast<unsigned>(input));
 }
-String toString(short in) { return detail::toStreamLit(in); }
-String toString(short unsigned in) { return detail::toStreamLit(in); }
-String toString(signed in) { return detail::toStreamLit(in); }
-String toString(unsigned in) { return detail::toStreamLit(in); }
-String toString(long in) { return detail::toStreamLit(in); }
-String toString(long unsigned in) { return detail::toStreamLit(in); }
-String toString(long long in) { return detail::toStreamLit(in); }
-String toString(long long unsigned in) { return detail::toStreamLit(in); }
+String toString(short input) { return detail::toStreamLit(input); }
+String toString(short unsigned input) { return detail::toStreamLit(input); }
+String toString(signed input) { return detail::toStreamLit(input); }
+String toString(unsigned input) { return detail::toStreamLit(input); }
+String toString(long input) { return detail::toStreamLit(input); }
+String toString(long unsigned input) { return detail::toStreamLit(input); }
+String toString(long long input) { return detail::toStreamLit(input); }
+String toString(long long unsigned input) { return detail::toStreamLit(input); }
 
 } // namespace doctest
 
@@ -8702,8 +8717,8 @@ TestCase &TestCase::operator=(const TestCase &other) noexcept {
 }
 DOCTEST_MSVC_SUPPRESS_WARNING_POP
 
-TestCase &TestCase::operator*(const char *in) noexcept {
-  m_name = in;
+TestCase &TestCase::operator*(const char *input) noexcept {
+  m_name = input;
 
   if (m_template_id != -1) {
     m_full_name = String(m_name) + "<" + m_type + ">";
@@ -8745,8 +8760,8 @@ DOCTEST_SUPPRESS_PRIVATE_WARNINGS_PUSH
 namespace doctest {
 namespace detail {
 
-TestSuite &TestSuite::operator*(const char *in) noexcept {
-  m_test_suite = in;
+TestSuite &TestSuite::operator*(const char *input) noexcept {
+  m_test_suite = input;
   return *this;
 }
 
@@ -8963,64 +8978,64 @@ uint32_t headerValue(unsigned char c) {
   DOCTEST_INTERNAL_ERROR("Invalid multibyte utf-8 start byte encountered");
 }
 
-void hexEscapeChar(std::ostream &os, unsigned char c) {
-  std::ios_base::fmtflags f(os.flags());
-  os << "\\x" << std::uppercase << std::hex << std::setfill('0') << std::setw(2)
-     << static_cast<int>(c);
-  os.flags(f);
+void hexEscapeChar(std::ostream &output, unsigned char c) {
+  std::ios_base::fmtflags f(output.flags());
+  output << "\\x" << std::uppercase << std::hex << std::setfill('0')
+         << std::setw(2) << static_cast<int>(c);
+  output.flags(f);
 }
 
 XmlEncode::XmlEncode(std::string const &str, ForWhat forWhat)
     : m_str(str), m_forWhat(forWhat) {}
 
-void XmlEncode::encodeTo(std::ostream &os) const {
+void XmlEncode::encodeTo(std::ostream &output) const {
 
   for (std::size_t idx = 0; idx < m_str.size(); ++idx) {
     uchar c = m_str[idx];
     switch (c) {
     case '<':
-      os << "&lt;";
+      output << "&lt;";
       break;
     case '&':
-      os << "&amp;";
+      output << "&amp;";
       break;
 
     case '>':
 
       if (idx > 2 && m_str[idx - 1] == ']' && m_str[idx - 2] == ']')
-        os << "&gt;";
+        output << "&gt;";
       else
-        os << c;
+        output << c;
       break;
 
     case '\"':
       if (m_forWhat == ForAttributes)
-        os << "&quot;";
+        output << "&quot;";
       else
-        os << c;
+        output << c;
       break;
 
     default:
 
       if (c < 0x09 || (c > 0x0D && c < 0x20) || c == 0x7F) {
-        hexEscapeChar(os, c);
+        hexEscapeChar(output, c);
         break;
       }
 
       if (c < 0x7F) {
-        os << c;
+        output << c;
         break;
       }
 
       if (c < 0xC0 || c >= 0xF8) {
-        hexEscapeChar(os, c);
+        hexEscapeChar(output, c);
         break;
       }
 
       auto encBytes = trailingBytes(c);
 
       if (idx + encBytes - 1 >= m_str.size()) {
-        hexEscapeChar(os, c);
+        hexEscapeChar(output, c);
         break;
       }
 
@@ -9040,12 +9055,12 @@ void XmlEncode::encodeTo(std::ostream &os) const {
           (0x800 < value && value < 0x10000 && encBytes > 3) ||
 
           (value >= 0x110000)) {
-        hexEscapeChar(os, c);
+        hexEscapeChar(output, c);
         break;
       }
 
       for (std::size_t n = 0; n < encBytes; ++n) {
-        os << m_str[idx + n];
+        output << m_str[idx + n];
       }
       idx += encBytes - 1;
       break;
@@ -9053,9 +9068,9 @@ void XmlEncode::encodeTo(std::ostream &os) const {
   }
 }
 
-std::ostream &operator<<(std::ostream &os, XmlEncode const &xmlEncode) {
-  xmlEncode.encodeTo(os);
-  return os;
+std::ostream &operator<<(std::ostream &output, XmlEncode const &xmlEncode) {
+  xmlEncode.encodeTo(output);
+  return output;
 }
 
 XmlWriter::ScopedElement::ScopedElement(XmlWriter *writer) : m_writer(writer) {}
@@ -9085,7 +9100,7 @@ XmlWriter::ScopedElement::writeText(std::string const &text, bool indent) {
   return *this;
 }
 
-XmlWriter::XmlWriter(std::ostream &os) : m_os(os) {}
+XmlWriter::XmlWriter(std::ostream &output) : m_os(output) {}
 
 XmlWriter::~XmlWriter() {
   while (!m_tags.empty())

@@ -145,7 +145,8 @@ TEST_CASE("tracked aligned allocations preserve alignment and accounting") {
     spring_memory_budget_free(allocation);
     CHECK(spring::memory_budget_used_bytes() == baseline);
   }
-  CHECK(spring_memory_budget_aligned_malloc(kOddAllocationBytes, 24) == nullptr);
+  CHECK(spring_memory_budget_aligned_malloc(kOddAllocationBytes, 24) ==
+        nullptr);
   CHECK(spring::memory_budget_used_bytes() == baseline);
 }
 
@@ -205,8 +206,8 @@ TEST_CASE("shrinking a tracked allocation needs no additional budget") {
   constexpr std::size_t kInitialBytes = 256;
   constexpr std::size_t kShrunkBytes = 16;
   constexpr std::size_t kRegrownBytes = 128;
-  auto *allocation = static_cast<unsigned char *>(
-      spring_memory_budget_malloc(kInitialBytes));
+  auto *allocation =
+      static_cast<unsigned char *>(spring_memory_budget_malloc(kInitialBytes));
   REQUIRE(allocation != nullptr);
   std::memcpy(allocation, &kPatternByte, sizeof(kPatternByte));
   const uint64_t limit = spring::memory_budget_used_bytes() +
@@ -917,8 +918,8 @@ auto run_job_memory_child() -> job_memory_child_result {
   const BOOL assigned =
       AssignProcessToJobObject(job.get(), process_handle.get());
   const DWORD resume_result = ResumeThread(thread_handle.get());
-  const DWORD waited = WaitForSingleObject(process_handle.get(),
-                                           kChildWaitTimeoutMilliseconds);
+  const DWORD waited =
+      WaitForSingleObject(process_handle.get(), kChildWaitTimeoutMilliseconds);
   DWORD exit_code = 1;
   const BOOL got_exit_code =
       GetExitCodeProcess(process_handle.get(), &exit_code);

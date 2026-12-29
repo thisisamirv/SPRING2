@@ -11,7 +11,7 @@
 namespace spring::platform {
 
 struct ProcessResult {
-  int status;
+  int status = -1;
   std::string launch_error;
 };
 

@@ -70,13 +70,21 @@ class ScopedStreamDiagnostics {
 public:
   explicit ScopedStreamDiagnostics(bool enabled)
       : original_(enabled ? std::cout.rdbuf(std::cerr.rdbuf()) : nullptr) {}
-  ~ScopedStreamDiagnostics() {
-    if (original_ != nullptr) {
-      std::cout.rdbuf(original_);
+  ~ScopedStreamDiagnostics() noexcept {
+    try {
+      if (original_ != nullptr) {
+        std::cout.rdbuf(original_);
+      }
+    } catch (...) {
+      static_cast<void>(
+          std::fputs("Warning: cannot restore standard output.\n", stderr));
     }
   }
   ScopedStreamDiagnostics(const ScopedStreamDiagnostics &) = delete;
   auto operator=(const ScopedStreamDiagnostics &)
+      -> ScopedStreamDiagnostics & = delete;
+  ScopedStreamDiagnostics(ScopedStreamDiagnostics &&) = delete;
+  auto operator=(ScopedStreamDiagnostics &&)
       -> ScopedStreamDiagnostics & = delete;
 
 private:
@@ -123,12 +131,19 @@ public:
   }
   PipeWorkspace(const PipeWorkspace &) = delete;
   auto operator=(const PipeWorkspace &) -> PipeWorkspace & = delete;
+  PipeWorkspace(PipeWorkspace &&) = delete;
+  auto operator=(PipeWorkspace &&) -> PipeWorkspace & = delete;
   ~PipeWorkspace() noexcept {
-    std::error_code ec;
-    std::filesystem::remove_all(path_, ec);
-    if (ec) {
-      std::fprintf(stderr, "Warning: cannot remove pipeline workspace: %s\n",
-                   ec.message().c_str());
+    try {
+      std::error_code ec;
+      std::filesystem::remove_all(path_, ec);
+      if (ec) {
+        std::cerr << "Warning: cannot remove pipeline workspace: "
+                  << ec.message() << '\n';
+      }
+    } catch (...) {
+      static_cast<void>(
+          std::fputs("Warning: cannot remove pipeline workspace.\n", stderr));
     }
   }
   [[nodiscard]] auto path() const -> const std::filesystem::path & {
@@ -150,17 +165,17 @@ auto has_stream_argument(int argc, char **argv) -> bool {
   if (!pipeline_mode) {
     return false;
   }
-  for (std::size_t index = 1; index + 1 < args.size(); ++index) {
-    const std::string_view flag(args[index]);
-    if ((flag == "-o" || flag == "--output" || flag == "-i" ||
-         flag == "--input" || flag == "-R1" || flag == "--R1" ||
-         flag == "-R2" || flag == "--R2" || flag == "-R3" || flag == "--R3" ||
-         flag == "-I1" || flag == "--I1" || flag == "-I2" || flag == "--I2") &&
-        std::string_view(args[index + 1]) == "-") {
-      return true;
-    }
-  }
-  return false;
+  const auto arguments = args.subspan(1);
+  return std::ranges::adjacent_find(
+             arguments, [](const char *flag_arg, const char *value_arg) {
+               const std::string_view flag(flag_arg);
+               return (flag == "-o" || flag == "--output" || flag == "-i" ||
+                       flag == "--input" || flag == "-R1" || flag == "--R1" ||
+                       flag == "-R2" || flag == "--R2" || flag == "-R3" ||
+                       flag == "--R3" || flag == "-I1" || flag == "--I1" ||
+                       flag == "-I2" || flag == "--I2") &&
+                      std::string_view(value_arg) == "-";
+             }) != arguments.end();
 }
 
 void set_binary_stream(FILE *stream) {
@@ -1215,8 +1230,13 @@ void replace_stdin_path(command_line_options &options,
       input = path;
     }
   }
-  for (auto *lane : {&options.r1_path, &options.r2_path, &options.r3_path,
-                     &options.i1_path, &options.i2_path}) {
+  for (auto *lane : {
+           &options.r1_path,
+           &options.r2_path,
+           &options.r3_path,
+           &options.i1_path,
+           &options.i2_path,
+       }) {
     if (*lane == "-") {
       *lane = path;
     }
@@ -1598,7 +1618,8 @@ auto run_command_line(int argc, char **argv) -> int {
         options.output_paths = {
             (workspace->path() /
              (options.compress_flag ? "stdout.sp" : "stdout.reads"))
-                .string()};
+                .string(),
+        };
       }
     }
     run_requested_mode(options);
@@ -1622,9 +1643,9 @@ auto run_command_line(int argc, char **argv) -> int {
 } // namespace
 
 auto main(int argc, char **argv) -> int {
-  const ScopedStreamDiagnostics stream_diagnostics(
-      argc > 0 && argv != nullptr && has_stream_argument(argc, argv));
   try {
+    const ScopedStreamDiagnostics stream_diagnostics(
+        argc > 0 && argv != nullptr && has_stream_argument(argc, argv));
     return run_command_line(argc, argv);
   } catch (const std::exception &e) {
     try {

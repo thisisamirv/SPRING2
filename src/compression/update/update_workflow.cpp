@@ -9,6 +9,7 @@
 #include "bundle_manifest.h"
 #include "command_api.h"
 #include "command_internal.h"
+#include "common/sra_accessions.h"
 #include "compression/update/update_verification.h"
 #include "fs_utils.h"
 #include "integrity_utils.h"
@@ -27,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -38,6 +40,7 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace spring {
@@ -118,8 +121,19 @@ struct UpgradeLayout {
   compression_params reads{};
   std::optional<compression_params> read3;
   std::optional<compression_params> index;
-  std::vector<UpgradeLane> lanes;
+  std::deque<UpgradeLane> lanes;
 };
+
+void append_upgrade_lane(UpgradeLayout &layout,
+                         const compression_params &params,
+                         const std::string &name,
+                         std::size_t stream_index = 0) {
+  layout.lanes.emplace_back();
+  auto &lane = layout.lanes.back();
+  lane.params = params;
+  lane.source_name = name;
+  lane.stream_index = stream_index;
+}
 
 auto params_from_bytes(const std::string &bytes) -> compression_params {
   decompression_archive_artifact artifact;
@@ -353,10 +367,8 @@ void rewrite_metadata_archive(const ArchiveRewrite &paths,
   });
 }
 
-auto inspect_upgrade_layout(const std::string &path,
-                            const bool require_alignment = true)
-    -> UpgradeLayout {
-  UpgradeLayout layout;
+void inspect_upgrade_layout(const std::string &path, UpgradeLayout &layout,
+                            const bool require_alignment = true) {
   const auto top = read_files_from_tar_memory(
       path, {"cp.bin", kBundleManifestName, std::string(kSraAccessionsMember)});
   const auto bundle = top.find(kBundleManifestName);
@@ -370,18 +382,13 @@ auto inspect_upgrade_layout(const std::string &path,
         sra != top.end()) {
       layout.reads.read_info.sra_accessions = parse_sra_accessions(sra->second);
     }
-    layout.lanes.push_back({
-        .params = layout.reads,
-        .source_name = layout.reads.read_info.input_filename_1,
-    });
+    append_upgrade_lane(layout, layout.reads,
+                        layout.reads.read_info.input_filename_1);
     if (layout.reads.encoding.paired_end) {
-      layout.lanes.push_back({
-          .params = layout.reads,
-          .source_name = layout.reads.read_info.input_filename_2,
-          .stream_index = 1,
-      });
+      append_upgrade_lane(layout, layout.reads,
+                          layout.reads.read_info.input_filename_2, 1);
     }
-    return layout;
+    return;
   }
 
   layout.manifest = read_bundle_manifest_from_string(bundle->second);
@@ -419,13 +426,8 @@ auto inspect_upgrade_layout(const std::string &path,
   if (!layout.reads.encoding.paired_end) {
     throw std::runtime_error("Grouped archive requires paired primary reads.");
   }
-  layout.lanes.push_back(
-      {.params = layout.reads, .source_name = manifest.r1_name});
-  layout.lanes.push_back({
-      .params = layout.reads,
-      .source_name = manifest.r2_name,
-      .stream_index = 1,
-  });
+  append_upgrade_lane(layout, layout.reads, manifest.r1_name);
+  append_upgrade_lane(layout, layout.reads, manifest.r2_name, 1);
   if (manifest.has_r3) {
     if (manifest.read3_alias_source.empty()) {
       layout.read3 = read_member(manifest.read3_archive_name);
@@ -441,8 +443,7 @@ auto inspect_upgrade_layout(const std::string &path,
     if (layout.read3->encoding.paired_end) {
       throw std::runtime_error("Grouped read3 member must be single-ended.");
     }
-    layout.lanes.push_back(
-        {.params = *layout.read3, .source_name = manifest.r3_name});
+    append_upgrade_lane(layout, *layout.read3, manifest.r3_name);
   }
   if (manifest.has_index) {
     layout.index = read_member(manifest.index_archive_name);
@@ -450,14 +451,9 @@ auto inspect_upgrade_layout(const std::string &path,
       throw std::runtime_error(
           "Grouped index metadata does not match its layout.");
     }
-    layout.lanes.push_back(
-        {.params = *layout.index, .source_name = manifest.i1_name});
+    append_upgrade_lane(layout, *layout.index, manifest.i1_name);
     if (manifest.has_i2) {
-      layout.lanes.push_back({
-          .params = *layout.index,
-          .source_name = manifest.i2_name,
-          .stream_index = 1,
-      });
+      append_upgrade_lane(layout, *layout.index, manifest.i2_name, 1);
     }
   }
 
@@ -492,7 +488,6 @@ auto inspect_upgrade_layout(const std::string &path,
     throw std::runtime_error("Cannot establish grouped lane alignment for an "
                              "unknown creator version.");
   }
-  return layout;
 }
 
 auto scan_accessions(const std::string &archive, const UpgradeLayout &source,
@@ -539,10 +534,16 @@ auto scan_accessions(const std::string &archive, const UpgradeLayout &source,
   scan_member(manifest ? manifest->read_archive_name : "",
               SpringReaderLane::Reads, source.reads);
   if (manifest && manifest->has_r3 && manifest->read3_alias_source.empty()) {
+    if (!source.read3) {
+      throw std::runtime_error("Grouped read3 metadata is missing.");
+    }
     scan_member(manifest->read3_archive_name, SpringReaderLane::Read3,
                 *source.read3);
   }
   if (manifest && manifest->has_index) {
+    if (!source.index) {
+      throw std::runtime_error("Grouped index metadata is missing.");
+    }
     scan_member(manifest->index_archive_name, SpringReaderLane::Index,
                 *source.index);
   }
@@ -969,7 +970,8 @@ void publish_metadata_update(const UpdateOptions &options,
           .directory = work_dir / "metadata",
       },
       options.note, accessions);
-  const auto updated = inspect_upgrade_layout(staging.candidate, false);
+  UpgradeLayout updated;
+  inspect_upgrade_layout(staging.candidate, updated, false);
   for (const auto &lane : updated.lanes) {
     if (options.note && lane.params.read_info.note != *options.note) {
       throw std::runtime_error("Updated archive note verification failed.");
@@ -1128,7 +1130,8 @@ void verify_recompressed_archive(const UpdateOptions &options,
                                  const string_list &staged,
                                  const UpdateStaging &staging,
                                  const fs::path &work_dir) {
-  const UpgradeLayout upgraded = inspect_upgrade_layout(staging.candidate);
+  UpgradeLayout upgraded;
+  inspect_upgrade_layout(staging.candidate, upgraded);
   if (!plan.format_changed) {
     if (source.lanes.size() != upgraded.lanes.size()) {
       throw std::runtime_error("Updated archive lane count differs.");
@@ -1195,7 +1198,8 @@ void update_impl(const UpdateOptions &options, bool force_format) {
     throw std::runtime_error(
         "Source archive changed while taking an upgrade snapshot.");
   }
-  UpgradeLayout source = inspect_upgrade_layout(staging.snapshot, false);
+  UpgradeLayout source;
+  inspect_upgrade_layout(staging.snapshot, source, false);
   const AccessionChanges accessions =
       options.accession_number
           ? scan_accessions(staging.snapshot, source, options.num_threads)
@@ -1215,7 +1219,10 @@ void update_impl(const UpdateOptions &options, bool force_format) {
   if (options.audit) {
     audit_for_upgrade(staging.snapshot, options.num_threads, "Source");
   }
-  static_cast<void>(inspect_upgrade_layout(staging.snapshot, true));
+  {
+    UpgradeLayout aligned_source;
+    inspect_upgrade_layout(staging.snapshot, aligned_source, true);
+  }
   const string_list staged = stage_paths(source, workspace.path(), "source-");
   decompress({staging.snapshot}, staged, options.num_threads, options.verbosity,
              true, true);

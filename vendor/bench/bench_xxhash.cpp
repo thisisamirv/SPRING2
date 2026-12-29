@@ -22,6 +22,11 @@ auto rotate_left(std::uint64_t value, unsigned int amount) -> std::uint64_t {
 // order as specified by XXH64, independently of the host's byte order.
 auto reference_hash(const std::array<unsigned char, kBytesPerWord> &bytes,
                     std::uint64_t hash_seed) -> std::uint64_t {
+  constexpr unsigned int kLaneRotation = 31;
+  constexpr unsigned int kHashRotation = 27;
+  constexpr unsigned int kFirstAvalancheShift = 33;
+  constexpr unsigned int kSecondAvalancheShift = 29;
+  constexpr unsigned int kFinalAvalancheShift = 32;
   constexpr std::uint64_t p1 = UINT64_C(0x9e3779b185ebca87);
   constexpr std::uint64_t p2 = UINT64_C(0xc2b2ae3d27d4eb4f);
   constexpr std::uint64_t p3 = UINT64_C(0x165667b19e3779f9);
@@ -33,17 +38,18 @@ auto reference_hash(const std::array<unsigned char, kBytesPerWord> &bytes,
     lane |= static_cast<std::uint64_t>(bytes.at(byte_index))
             << (kBitsPerByte * byte_index);
   }
-  lane = rotate_left(lane * p2, 31) * p1;
+  lane = rotate_left(lane * p2, kLaneRotation) * p1;
   std::uint64_t hash = (hash_seed + p5 + kBytesPerWord) ^ lane;
-  hash = (rotate_left(hash, 27) * p1) + p4;
-  hash ^= hash >> 33U;
+  hash = (rotate_left(hash, kHashRotation) * p1) + p4;
+  hash ^= hash >> kFirstAvalancheShift;
   hash *= p2;
-  hash ^= hash >> 29U;
+  hash ^= hash >> kSecondAvalancheShift;
   hash *= p3;
-  return hash ^ (hash >> 32U);
+  return hash ^ (hash >> kFinalAvalancheShift);
 }
 
 auto validate() -> void {
+  constexpr unsigned int kRandomTestCases = 256;
   constexpr std::array<std::uint64_t, 6> values{
       0,
       1,
@@ -66,7 +72,7 @@ auto validate() -> void {
     }
   }
   std::uint64_t state = seed;
-  for (unsigned int i = 0; i < 256; ++i) {
+  for (unsigned int i = 0; i < kRandomTestCases; ++i) {
     const auto value = benchmark::random_u64(state);
     const auto hash_seed = benchmark::random_u64(state);
     check(value, hash_seed);

@@ -2,6 +2,7 @@
 #define SPRING_SRA_ACCESSIONS_H_
 
 #include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -11,7 +12,8 @@
 namespace spring {
 
 inline constexpr std::string_view kSraAccessionsMember = "sra_accessions.txt";
-inline constexpr std::size_t kMaxSraMetadataBytes = 16U * 1024U * 1024U;
+inline constexpr std::size_t kMaxSraMetadataBytes =
+    std::size_t{16} * 1024U * 1024U;
 inline constexpr std::string_view kSraAccessionLinePrefix = "accession=";
 inline constexpr std::size_t kSraAccessionLineOverheadBytes =
     kSraAccessionLinePrefix.size() + 1;
@@ -36,25 +38,25 @@ using sra_accession_set = std::set<std::string, std::less<>>;
     return {};
   }
   std::size_t end = 3;
-  while (end < header.size() && is_sra_digit(header[end])) {
+  while (end < header.size() && is_sra_digit(header.at(end))) {
     ++end;
   }
   if (end == 3) {
     return {};
   }
   const auto accession = header.substr(0, end);
-  if (end < header.size() && header[end] == '.') {
+  if (end < header.size() && header.at(end) == '.') {
     ++end;
     const auto spot_begin = end;
-    while (end < header.size() && is_sra_digit(header[end])) {
+    while (end < header.size() && is_sra_digit(header.at(end))) {
       ++end;
     }
     if (end == spot_begin) {
       return {};
     }
   }
-  if (end < header.size() && header[end] != ' ' && header[end] != '\t' &&
-      header[end] != '/') {
+  if (end < header.size() && header.at(end) != ' ' && header.at(end) != '\t' &&
+      header.at(end) != '/') {
     return {};
   }
   return accession;

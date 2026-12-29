@@ -30,12 +30,22 @@ namespace {
 
 constexpr std::uint32_t kBitsPerByte = 8U;
 constexpr std::uint32_t kWordBytes = 4U;
+constexpr std::uint32_t kWordBits = kWordBytes * kBitsPerByte;
+constexpr std::uint32_t kFirstByteShift = 3U * kBitsPerByte;
+constexpr std::uint32_t kSecondByteShift = 2U * kBitsPerByte;
 constexpr std::uint32_t kScheduleWords = 64U;
+constexpr std::uint32_t kInitialScheduleWords = 16U;
+constexpr std::uint32_t kScheduleWordOffset = 7U;
 constexpr std::size_t kLengthFieldBytes = 8U;
 constexpr std::size_t kPadBoundary = 56U;
 constexpr std::size_t kFileChunkBytes = 1U << 16U;
 constexpr std::uint32_t kNibbleMask = 0x0fU;
 constexpr std::uint32_t kByteMask = 0xffU;
+constexpr int kHexLetterOffset = 10;
+constexpr std::uint8_t kPaddingStart = 0x80U;
+constexpr std::size_t kStateFIndex = 5;
+constexpr std::size_t kStateGIndex = 6;
+constexpr std::size_t kStateHIndex = 7;
 constexpr std::array<char, 16> kHexDigits = {
     '0', '1', '2', '3', '4', '5', '6', '7',
     '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
@@ -70,14 +80,15 @@ constexpr std::array<std::uint32_t, kScheduleWords> kSha256RoundConstants = {
 
 constexpr auto rotate_right(std::uint32_t value, std::uint32_t bits)
     -> std::uint32_t {
-  return (value >> bits) | (value << (32U - bits));
+  return (value >> bits) | (value << (kWordBits - bits));
 }
 
 constexpr auto load_be_word(std::span<const std::uint8_t, kWordBytes> bytes)
     -> std::uint32_t {
-  return (static_cast<std::uint32_t>(spring::at(bytes, 0)) << 24U) |
-         (static_cast<std::uint32_t>(spring::at(bytes, 1)) << 16U) |
-         (static_cast<std::uint32_t>(spring::at(bytes, 2)) << 8U) |
+  return (static_cast<std::uint32_t>(spring::at(bytes, 0)) << kFirstByteShift) |
+         (static_cast<std::uint32_t>(spring::at(bytes, 1))
+          << kSecondByteShift) |
+         (static_cast<std::uint32_t>(spring::at(bytes, 2)) << kBitsPerByte) |
          static_cast<std::uint32_t>(spring::at(bytes, 3));
 }
 
@@ -86,10 +97,10 @@ auto hex_nibble(char character) -> int {
     return character - '0';
   }
   if (character >= 'a' && character <= 'f') {
-    return character - 'a' + 10;
+    return character - 'a' + kHexLetterOffset;
   }
   if (character >= 'A' && character <= 'F') {
-    return character - 'A' + 10;
+    return character - 'A' + kHexLetterOffset;
   }
   return -1;
 }
@@ -113,10 +124,11 @@ auto cpu_supports_sha_extensions() -> bool {
   if ((ecx & kSsse3Bit) == 0 || (ecx & kSse41Bit) == 0) {
     return false;
   }
-  if (__get_cpuid_max(0, nullptr) < 7) {
+  constexpr unsigned kShaCpuidLeaf = 7U;
+  if (__get_cpuid_max(0, nullptr) < kShaCpuidLeaf) {
     return false;
   }
-  __cpuid_count(7, 0, eax, ebx, ecx, edx);
+  __cpuid_count(kShaCpuidLeaf, 0, eax, ebx, ecx, edx);
   constexpr unsigned kShaBit = 1U << 29U;
   return (ebx & kShaBit) != 0;
 }
@@ -174,6 +186,7 @@ shani_expand(const __m128i word4, const __m128i word3, const __m128i word2,
 __attribute__((target("sha,sse4.1,ssse3"))) void
 transform_blocks_shani(std::array<std::uint32_t, kSha256StateWords> &state,
                        std::span<const std::uint8_t> blocks) {
+  constexpr std::size_t kVectorBytes = 16;
   const __m128i byte_swap =
       _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
   __m128i tmp = load_vector(state.data());
@@ -192,14 +205,14 @@ transform_blocks_shani(std::array<std::uint32_t, kSha256StateWords> &state,
     const std::span<const std::uint8_t> block =
         blocks.subspan(block_offset, kSha256BlockBytes);
     __m128i words0 = shani_load_words(block, 0, byte_swap);
-    __m128i words1 = shani_load_words(block, 16, byte_swap);
-    __m128i words2 = shani_load_words(block, 32, byte_swap);
-    __m128i words3 = shani_load_words(block, 48, byte_swap);
+    __m128i words1 = shani_load_words(block, kVectorBytes, byte_swap);
+    __m128i words2 = shani_load_words(block, 2 * kVectorBytes, byte_swap);
+    __m128i words3 = shani_load_words(block, 3 * kVectorBytes, byte_swap);
     working = shani_four_rounds(working, words0, 0);
     working = shani_four_rounds(working, words1, 1);
     working = shani_four_rounds(working, words2, 2);
     working = shani_four_rounds(working, words3, 3);
-    for (std::uint32_t group = 4; group < 16U; group += 4U) {
+    for (std::uint32_t group = 4; group < kInitialScheduleWords; group += 4U) {
       words0 = shani_expand(words0, words1, words2, words3);
       working = shani_four_rounds(working, words0, group);
       words1 = shani_expand(words1, words2, words3, words0);
@@ -258,7 +271,8 @@ void Sha256::transform_blocks(std::span<const std::uint8_t> blocks) {
 
 void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
   std::array<std::uint32_t, kScheduleWords> schedule{};
-  for (std::uint32_t word_index = 0; word_index < 16U; ++word_index) {
+  for (std::uint32_t word_index = 0; word_index < kInitialScheduleWords;
+       ++word_index) {
     const std::size_t byte_offset =
         static_cast<std::size_t>(word_index) * kWordBytes;
     const std::array<std::uint8_t, kWordBytes> word_bytes = {
@@ -270,16 +284,17 @@ void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
     schedule.at(word_index) =
         load_be_word(std::span<const std::uint8_t, kWordBytes>(word_bytes));
   }
-  for (std::uint32_t word_index = 16U; word_index < kScheduleWords;
-       ++word_index) {
+  for (std::uint32_t word_index = kInitialScheduleWords;
+       word_index < kScheduleWords; ++word_index) {
     const std::uint32_t word_m15 = schedule.at(word_index - 15U);
     const std::uint32_t word_m2 = schedule.at(word_index - 2U);
     const std::uint32_t sigma0 = rotate_right(word_m15, 7U) ^
                                  rotate_right(word_m15, 18U) ^ (word_m15 >> 3U);
     const std::uint32_t sigma1 = rotate_right(word_m2, 17U) ^
                                  rotate_right(word_m2, 19U) ^ (word_m2 >> 10U);
-    schedule.at(word_index) = schedule.at(word_index - 16U) + sigma0 +
-                              schedule.at(word_index - 7U) + sigma1;
+    schedule.at(word_index) =
+        schedule.at(word_index - kInitialScheduleWords) + sigma0 +
+        schedule.at(word_index - kScheduleWordOffset) + sigma1;
   }
 
   std::uint32_t working_a = state_.at(0);
@@ -287,9 +302,9 @@ void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
   std::uint32_t working_c = state_.at(2);
   std::uint32_t working_d = state_.at(3);
   std::uint32_t working_e = state_.at(4);
-  std::uint32_t working_f = state_.at(5);
-  std::uint32_t working_g = state_.at(6);
-  std::uint32_t working_h = state_.at(7);
+  std::uint32_t working_f = state_.at(kStateFIndex);
+  std::uint32_t working_g = state_.at(kStateGIndex);
+  std::uint32_t working_h = state_.at(kStateHIndex);
 
   for (std::uint32_t round = 0; round < kScheduleWords; ++round) {
     const std::uint32_t sum1 = rotate_right(working_e, 6U) ^
@@ -322,9 +337,9 @@ void Sha256::transform(std::span<const std::uint8_t, kSha256BlockBytes> block) {
   state_.at(2) += working_c;
   state_.at(3) += working_d;
   state_.at(4) += working_e;
-  state_.at(5) += working_f;
-  state_.at(6) += working_g;
-  state_.at(7) += working_h;
+  state_.at(kStateFIndex) += working_f;
+  state_.at(kStateGIndex) += working_g;
+  state_.at(kStateHIndex) += working_h;
 }
 
 void Sha256::update(const void *data, std::size_t length) {
@@ -360,7 +375,7 @@ void Sha256::update(std::string_view data) { update(data.data(), data.size()); }
 
 auto Sha256::final() -> sha256_digest {
   const std::uint64_t message_bits = bit_length_;
-  buffer_.at(buffer_len_++) = 0x80U;
+  buffer_.at(buffer_len_++) = kPaddingStart;
   if (buffer_len_ > kPadBoundary) {
     while (buffer_len_ < kSha256BlockBytes) {
       buffer_.at(buffer_len_++) = 0;
@@ -385,9 +400,12 @@ auto Sha256::final() -> sha256_digest {
        ++word_index) {
     const std::uint32_t word = state_.at(word_index);
     const std::size_t base = word_index * kWordBytes;
-    digest.at(base) = static_cast<std::uint8_t>((word >> 24U) & kByteMask);
-    digest.at(base + 1U) = static_cast<std::uint8_t>((word >> 16U) & kByteMask);
-    digest.at(base + 2U) = static_cast<std::uint8_t>((word >> 8U) & kByteMask);
+    digest.at(base) =
+        static_cast<std::uint8_t>((word >> kFirstByteShift) & kByteMask);
+    digest.at(base + 1U) =
+        static_cast<std::uint8_t>((word >> kSecondByteShift) & kByteMask);
+    digest.at(base + 2U) =
+        static_cast<std::uint8_t>((word >> kBitsPerByte) & kByteMask);
     digest.at(base + 3U) = static_cast<std::uint8_t>(word & kByteMask);
   }
   return digest;

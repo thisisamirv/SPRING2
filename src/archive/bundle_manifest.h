@@ -63,11 +63,12 @@ inline auto trim_bundle_manifest_whitespace(const std::string &input)
 }
 
 inline auto parse_bundle_manifest_map(
-    const std::unordered_map<std::string, std::string> &kv) -> bundle_manifest {
+    const std::unordered_map<std::string, std::string> &entries)
+    -> bundle_manifest {
   bundle_manifest manifest;
   auto const get = [&](const char *key) -> std::string {
-    auto const it = kv.find(key);
-    return it == kv.end() ? std::string() : it->second;
+    auto const it = entries.find(key);
+    return it == entries.end() ? std::string() : it->second;
   };
 
   manifest.version = get("version");
@@ -128,7 +129,8 @@ inline auto parse_bundle_manifest_map(
         *name == "." || *name == ".." ||
         name->find_first_of("/\\") != std::string::npos ||
         std::ranges::any_of(*name, [](const char character) -> bool {
-          return static_cast<unsigned char>(character) < 0x20U;
+          constexpr unsigned char kFirstPrintableAscii = 0x20U;
+          return static_cast<unsigned char>(character) < kFirstPrintableAscii;
         });
     if (unsafe) {
       throw std::runtime_error(

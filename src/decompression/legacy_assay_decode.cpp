@@ -84,19 +84,19 @@ void restore_atac_adapter_tail(std::string &read, std::string *quality,
   }
 }
 
-void append_grouped_sc_rna_index_suffix_to_id(std::string &id,
+void append_grouped_sc_rna_index_suffix_to_id(std::string &read_id,
                                               const std::string &index_read_1,
                                               const std::string *index_read_2) {
-  if (id.empty()) {
+  if (read_id.empty()) {
     throw std::runtime_error("Corrupt grouped sc-RNA index metadata: empty ID");
   }
-  if (id.back() != ':') {
+  if (read_id.back() != ':') {
     return;
   }
-  id.append(index_read_1);
+  read_id.append(index_read_1);
   if (index_read_2 != nullptr) {
-    id.push_back('+');
-    id.append(*index_read_2);
+    read_id.push_back('+');
+    read_id.append(*index_read_2);
   }
 }
 

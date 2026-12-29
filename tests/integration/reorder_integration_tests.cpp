@@ -3,6 +3,7 @@
 #include "common/progress.h"
 #include "compression_storage_types.h"
 #include "integration_test_support.h"
+#include "test_environment.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -89,7 +90,8 @@ void create_chunk_order_fastq(const std::string &path, const int mate,
     }
     if (fixture == ChunkOrderFixture::UnevenN &&
         record % (mate == 1 ? kFirstMateAmbiguousBasePeriod
-                            : kSecondMateAmbiguousBasePeriod) == 0) {
+                            : kSecondMateAmbiguousBasePeriod) ==
+            0) {
       sequence.at(kUnevenNIndex) = 'N';
     }
 
@@ -123,10 +125,12 @@ TEST_CASE(
 
   fs::create_directories(test_dir);
   constexpr int kRecords = 512;
+  constexpr int kHighestGzipLevel = 9;
   create_chunk_order_fastq(r1, 1, ChunkOrderFixture::Aligned, kRecords, true);
   create_chunk_order_fastq(r2, 2, ChunkOrderFixture::Aligned, kRecords, true);
   create_gzip_copy({.input_path = r1, .output_path = gz1, .level = 1});
-  create_gzip_copy({.input_path = r2, .output_path = gz2, .level = 9});
+  create_gzip_copy(
+      {.input_path = r2, .output_path = gz2, .level = kHighestGzipLevel});
 
   run_spring(spring_exe() + " -c --R1 " + q(gz1) + " --R2 " + q(gz2) + " -o " +
              q(archive) + " -t 4 -r memory -q lossless --audit");

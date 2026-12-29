@@ -243,11 +243,16 @@ private:
 
   void write_unicode_escape(uint32_t code_unit) {
     static constexpr std::string_view kHex = "0123456789abcdef";
-    std::array<char, 6> escape{'\\', 'u', '0', '0', '0', '0'};
-    escape.at(2) = kHex.at((code_unit >> 12U) & 0xFU);
-    escape.at(3) = kHex.at((code_unit >> 8U) & 0xFU);
-    escape.at(4) = kHex.at((code_unit >> 4U) & 0xFU);
-    escape.at(5) = kHex.at(code_unit & 0xFU);
+    static constexpr std::size_t kUnicodeEscapeLength = 6;
+    static constexpr std::size_t kHexPrefixLength = 2;
+    static constexpr std::size_t kBitsPerHexDigit = 4;
+    std::array<char, kUnicodeEscapeLength> escape{
+        '\\', 'u', '0', '0', '0', '0',
+    };
+    for (std::size_t index = kHexPrefixLength; index < escape.size(); ++index) {
+      const auto shift = (escape.size() - index - 1) * kBitsPerHexDigit;
+      escape.at(index) = kHex.at((code_unit >> shift) & (kHex.size() - 1));
+    }
     out_.write(escape.data(), static_cast<std::streamsize>(escape.size()));
   }
 

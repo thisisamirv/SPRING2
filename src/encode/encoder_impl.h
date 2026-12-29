@@ -62,7 +62,8 @@ template <size_t bitset_size> struct encoder_global_b {
   // Shared kernel state is intentionally populated and read as an aggregate.
   // 256 entries so any uint8_t DNA index is in-bounds; stringtobitset
   // uppercases and rejects non-ACGTN before indexing.
-  std::vector<std::array<std::bitset<bitset_size>, kEncoderByteValues>> basemask;
+  std::vector<std::array<std::bitset<bitset_size>, kEncoderByteValues>>
+      basemask;
   std::vector<std::bitset<bitset_size> *> basemask_ptrs;
   int max_readlen;
   std::bitset<bitset_size> mask63;
@@ -127,9 +128,9 @@ inline auto read_buffer_record(const std::string &buffer, size_t &offset,
 
 // File-based counterparts for streaming singleton data from disk.
 template <typename T>
-inline auto read_file_value(std::istream &in, T &value) -> bool {
+inline auto read_file_value(std::istream &input, T &value) -> bool {
   std::array<char, sizeof(T)> bytes{};
-  if (!in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
+  if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
     return false;
   }
   value = std::bit_cast<T>(bytes);
@@ -144,13 +145,13 @@ inline void write_file_values(std::ostream &out,
   write_disk_bytes(out, path, {byte_ptr(bytes.data()), bytes.size()});
 }
 
-inline void merge_position_entries(std::istream &in, std::ostream &out,
+inline void merge_position_entries(std::istream &input, std::ostream &out,
                                    const std::filesystem::path &output_path,
                                    uint64_t base) {
   std::array<uint64_t, 8192> positions{};
   std::size_t buffered = 0;
   uint64_t position = 0;
-  while (read_file_value(in, position)) {
+  while (read_file_value(input, position)) {
     position += base;
     positions.at(buffered++) = position;
     if (buffered == positions.size()) {
@@ -162,7 +163,7 @@ inline void merge_position_entries(std::istream &in, std::ostream &out,
     write_file_values(out, output_path,
                       std::span<const uint64_t>(positions).first(buffered));
   }
-  if (in.bad() || !in.eof() || in.gcount() != 0) {
+  if (input.bad() || !input.eof() || input.gcount() != 0) {
     throw std::runtime_error("encoder_main: failed reading position entries");
   }
 }
@@ -310,13 +311,13 @@ prepare_encoder_sequence_packing(compression_params &cp,
   return total_seq_bases;
 }
 
-inline auto read_file_record(std::istream &in, std::string &value) -> bool {
+inline auto read_file_record(std::istream &input, std::string &value) -> bool {
   uint32_t record_size = 0;
-  if (!read_file_value(in, record_size)) {
+  if (!read_file_value(input, record_size)) {
     return false;
   }
   value.resize(record_size);
-  return static_cast<bool>(in.read(value.data(), record_size));
+  return static_cast<bool>(input.read(value.data(), record_size));
 }
 
 // Shared MT remaining flags: unlocked peeks race locked clears, so concurrent

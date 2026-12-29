@@ -70,7 +70,7 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
 
     try {
       spring::FastaLineSegments segments;
-      spring::decode_fasta_layout_block_bytes(bytes, segments, count);
+      spring::decode_fasta_layout_block_bytes(bytes, count, segments);
       if (spring::build_fasta_layout_block_bytes(segments, 0, count) != input) {
         std::abort();
       }

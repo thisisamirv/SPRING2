@@ -1,6 +1,7 @@
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
+#include "archive/inspection/sra_metadata.h"
 #include "common/params.h"
 #include "common/version.h"
 #include "decompression/archive_record_reconstruction.h"
@@ -41,11 +42,12 @@ using spring::SpringReaderLane;
 namespace {
 
 TEST_CASE("Preview includes requested SRA metadata in text and JSON") {
+  constexpr std::size_t kExperimentTitleField = 5;
   const auto archive = asset_path("compat/1.4.0/dna_se_fastq.sp");
   spring::sra_metadata metadata(2);
-  metadata[0][0] = "SRR390728";
-  metadata[0][5] = "A \"quoted\" title";
-  metadata[1][0] = "SRR123";
+  metadata.at(0).at(0) = "SRR390728";
+  metadata.at(0).at(kExperimentTitleField) = "A \"quoted\" title";
+  metadata.at(1).at(0) = "SRR123";
   std::ostringstream json;
   spring::preview_json(archive, json, nullptr, &metadata);
   CHECK(json.str().find("\"sra_metadata\": [") != std::string::npos);
@@ -54,7 +56,7 @@ TEST_CASE("Preview includes requested SRA metadata in text and JSON") {
   CHECK(json.str().find("\"run_accession\": \"SRR123\"") != std::string::npos);
   CHECK(json.str().find("A \\\"quoted\\\" title") != std::string::npos);
 
-  std::ostringstream output;
+  const std::ostringstream output;
   auto *original = std::cout.rdbuf(output.rdbuf());
   try {
     spring::preview(archive, nullptr, &metadata);
@@ -108,7 +110,8 @@ TEST_CASE("Assay-like reads use generic compression without transforms") {
     const std::array<std::string, 3> sequences{
         "CGTCGTACGTACGTACGTACGTACGAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "ACGTACGTACGTACGTACGTACGTACGTCTGTCTCTTATACACATCT",
-        "TTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTT"};
+        "TTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTTATTGTTTTGTT",
+    };
     constexpr int kRecordCount = 300;
     for (int i = 0; i < kRecordCount; ++i) {
       const auto &sequence =
@@ -287,11 +290,18 @@ TEST_CASE("First-block reader stops after one encoded block") {
   const ScopedDirectoryCleanup cleanup(dir);
   const std::string input = (dir / "reads.fastq").string();
   const std::string archive = (dir / "reads.sp").string();
-  for (const auto &[read_length, records, expected] :
-       std::array{std::array{36, spring::NUM_READS_PER_BLOCK + 1,
-                             spring::NUM_READS_PER_BLOCK},
-                  std::array{600, spring::NUM_READS_PER_BLOCK_LONG + 1,
-                             spring::NUM_READS_PER_BLOCK_LONG}}) {
+  for (const auto &[read_length, records, expected] : std::array{
+           std::array{
+               36,
+               spring::NUM_READS_PER_BLOCK + 1,
+               spring::NUM_READS_PER_BLOCK,
+           },
+           std::array{
+               600,
+               spring::NUM_READS_PER_BLOCK_LONG + 1,
+               spring::NUM_READS_PER_BLOCK_LONG,
+           },
+       }) {
     create_custom_fastq(input, records, false, false, read_length);
     run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
                " -t 2");

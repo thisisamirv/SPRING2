@@ -937,12 +937,14 @@ namespace {
 
 auto sampling_stride(int length) -> int {
   constexpr int kBwtTargetSampleCount = 8;
+  constexpr unsigned int kByteShift = 8U;
+  constexpr unsigned int kHalfWordShift = 16U;
   auto bits = static_cast<unsigned int>(length / kBwtTargetSampleCount);
   bits |= bits >> 1U;
   bits |= bits >> 2U;
   bits |= bits >> 4U;
-  bits |= bits >> 8U;
-  bits |= bits >> 16U;
+  bits |= bits >> kByteShift;
+  bits |= bits >> kHalfWordShift;
   return static_cast<int>((bits >> 1U) + 1U);
 }
 
@@ -1497,17 +1499,15 @@ auto bsc_compress_inplace(unsigned char *data, int length, int lzp_hash_size,
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
-        (result + kBscIndexCountBytes +
-             (kBscSampleIndexBytes * num_indexes) >=
+        (result + kBscIndexCountBytes + (kBscSampleIndexBytes * num_indexes) >=
          length)) {
       return LIBBSC_NOT_COMPRESSIBLE;
     }
     {
       if (num_indexes > 0) {
-        std::memcpy(offset_pointer(data, LIBBSC_HEADER_SIZE + result),
-                    indexes.data(),
-                    static_cast<std::size_t>(kBscSampleIndexBytes) *
-                        num_indexes);
+        std::memcpy(
+            offset_pointer(data, LIBBSC_HEADER_SIZE + result), indexes.data(),
+            static_cast<std::size_t>(kBscSampleIndexBytes) * num_indexes);
       }
       *offset_pointer(data, LIBBSC_HEADER_SIZE + result +
                                 (kBscSampleIndexBytes * num_indexes)) =
@@ -1601,17 +1601,15 @@ auto bsc_compress(const unsigned char *input, unsigned char *output, int length,
     }
     bsc_free(buffer);
     if ((result < LIBBSC_NO_ERROR) ||
-        (result + kBscIndexCountBytes +
-             (kBscSampleIndexBytes * num_indexes) >=
+        (result + kBscIndexCountBytes + (kBscSampleIndexBytes * num_indexes) >=
          length)) {
       return bsc_store(input, output, length);
     }
     {
       if (num_indexes > 0) {
-        std::memcpy(offset_pointer(output, LIBBSC_HEADER_SIZE + result),
-                    indexes.data(),
-                    static_cast<std::size_t>(kBscSampleIndexBytes) *
-                        num_indexes);
+        std::memcpy(
+            offset_pointer(output, LIBBSC_HEADER_SIZE + result), indexes.data(),
+            static_cast<std::size_t>(kBscSampleIndexBytes) * num_indexes);
       }
       *offset_pointer(output, LIBBSC_HEADER_SIZE + result +
                                   (kBscSampleIndexBytes * num_indexes)) =
@@ -2077,17 +2075,12 @@ INLINE void store_unaligned(Iterator address, Value value) {
 template <typename Iterator>
 INLINE auto context_before(Iterator position) -> unsigned int {
   return static_cast<unsigned int>(*std::prev(position)) |
-         (static_cast<unsigned int>(
-              *std::prev(position, kLzpContextBytes - 2))
+         (static_cast<unsigned int>(*std::prev(position, kLzpContextBytes - 2))
           << kBitsPerByte) |
-         (static_cast<unsigned int>(
-              *std::prev(position, kLzpContextBytes - 1))
-          << (static_cast<unsigned int>(kLzpContextBytes - 2) *
-              kBitsPerByte)) |
-         (static_cast<unsigned int>(
-              *std::prev(position, kLzpContextBytes))
-          << (static_cast<unsigned int>(kLzpContextBytes - 1) *
-              kBitsPerByte));
+         (static_cast<unsigned int>(*std::prev(position, kLzpContextBytes - 1))
+          << (static_cast<unsigned int>(kLzpContextBytes - 2) * kBitsPerByte)) |
+         (static_cast<unsigned int>(*std::prev(position, kLzpContextBytes))
+          << (static_cast<unsigned int>(kLzpContextBytes - 1) * kBitsPerByte));
 }
 
 #if !defined(LIBBSC_NO_UNALIGNED_ACCESS) &&                                    \
@@ -2227,9 +2220,9 @@ auto bsc_lzp_encode_large(const unsigned char *RESTRICT inputPtr,
     unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> kLzpHashMixHighShift) ^ context ^
-           (context >> kLzpHashMixLowShift)) & mask;
+      unsigned int const index = ((context >> kLzpHashMixHighShift) ^ context ^
+                                  (context >> kLzpHashMixLowShift)) &
+                                 mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
@@ -2274,8 +2267,7 @@ auto try_generic_match(const GenericMatchState &state, int value) -> bool {
   }
   const auto reference = inputStart + value;
 #ifndef LIBBSC_NO_UNALIGNED_ACCESS
-  if ((load_input<unsigned int>(inputBytes, input,
-                                minLen - kLzpContextBytes) ==
+  if ((load_input<unsigned int>(inputBytes, input, minLen - kLzpContextBytes) ==
        load_input<unsigned int>(inputBytes, reference,
                                 minLen - kLzpContextBytes)) &&
       (load_unaligned<unsigned int>(input) ==
@@ -2397,9 +2389,9 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
     };
 
     while ((input < inputMinLenEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> kLzpHashMixHighShift) ^ context ^
-           (context >> kLzpHashMixLowShift)) & mask;
+      unsigned int const index = ((context >> kLzpHashMixHighShift) ^ context ^
+                                  (context >> kLzpHashMixLowShift)) &
+                                 mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
@@ -2417,9 +2409,9 @@ auto bsc_lzp_encode_generic(const unsigned char *RESTRICT inputPtr,
     unsigned int context = context_before(input);
 
     while ((input < inputEnd) && (output < outputEOB)) {
-      unsigned int const index =
-          ((context >> kLzpHashMixHighShift) ^ context ^
-           (context >> kLzpHashMixLowShift)) & mask;
+      unsigned int const index = ((context >> kLzpHashMixHighShift) ^ context ^
+                                  (context >> kLzpHashMixLowShift)) &
+                                 mask;
       int const value = lookup_entry(lookup, index);
       lookup_entry(lookup, index) = static_cast<int>(input - inputStart);
 
@@ -2548,9 +2540,9 @@ auto decode_lzp_remaining(LzpDecodeState<InputIterator> &state) -> int {
     if (output == outputEnd) {
       return LIBBSC_DATA_CORRUPT;
     }
-    unsigned int const index =
-        ((context >> kLzpHashMixHighShift) ^ context ^
-         (context >> kLzpHashMixLowShift)) & mask;
+    unsigned int const index = ((context >> kLzpHashMixHighShift) ^ context ^
+                                (context >> kLzpHashMixLowShift)) &
+                               mask;
     int const value = lookup_entry(lookup, index);
     lookup_entry(lookup, index) = static_cast<int>(output - outputStart);
     if (*input == LIBBSC_LZP_MATCH_FLAG && value > 0) {
@@ -2628,9 +2620,8 @@ auto bsc_lzp_compress_serial(const unsigned char *input, unsigned char *output,
   const std::span<unsigned char> outputBytes(output,
                                              static_cast<size_t>(length));
   if (bsc_num_blocks_for_length(length) == 1) {
-    const auto outputBlock =
-        outputBytes.subspan(kBlockTableHeaderBytes,
-                            static_cast<size_t>(length - 2));
+    const auto outputBlock = outputBytes.subspan(
+        kBlockTableHeaderBytes, static_cast<size_t>(length - 2));
     int result = bsc_lzp_encode_block(
         inputBytes.data(), std::to_address(inputBytes.end()),
         outputBlock.data(), std::to_address(outputBlock.end()), hashSize,
@@ -2699,9 +2690,8 @@ auto bsc_lzp_decompress_internal(const unsigned char *input,
                                 hashSize, output, outputSize, minLen);
   }
 
-  const auto tableSize =
-      kBlockTableHeaderBytes +
-      (kBlockTableEntryBytes * static_cast<size_t>(nBlocks));
+  const auto tableSize = kBlockTableHeaderBytes +
+                         (kBlockTableEntryBytes * static_cast<size_t>(nBlocks));
   if (nBlocks == 0 || tableSize > inputBytes.size()) {
     return LIBBSC_DATA_CORRUPT;
   }
@@ -2855,11 +2845,10 @@ constexpr int kRunStateFieldMaximum = 7;
 
 INLINE auto model_rank_state(const int contextRank4, const int contextRun,
                              const int rankSizeHistory) -> int {
-  const auto table_index = (static_cast<unsigned int>(contextRun)
-                            << kRankStateRunShift) |
-                           (static_cast<unsigned int>(contextRank4)
-                            << kRankStateRankShift) |
-                           static_cast<unsigned int>(rankSizeHistory);
+  const auto table_index =
+      (static_cast<unsigned int>(contextRun) << kRankStateRunShift) |
+      (static_cast<unsigned int>(contextRank4) << kRankStateRankShift) |
+      static_cast<unsigned int>(rankSizeHistory);
   return *std::next(std::data(model_rank_state_table),
                     static_cast<std::ptrdiff_t>(table_index));
 }
@@ -3038,6 +3027,7 @@ using QlfcModelTable =
     std::array<std::array<std::int16_t, Columns>, ALPHABET_SIZE>;
 using QlfcModelRow = std::array<std::int16_t, ALPHABET_SIZE>;
 constexpr std::size_t kQlfcRankBitContexts = 8;
+constexpr std::size_t kQlfcSimdAlignmentBytes = 64;
 constexpr std::size_t kQlfcRunBitContexts = 32;
 constexpr int kQlfcMaxRunExponent = 31;
 constexpr int kUniformProbability = 2048;
@@ -3435,8 +3425,10 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
       buffer, static_cast<std::size_t>(input_size)};
   std::span<unsigned char, ALPHABET_SIZE> const tableSpan{MTFTable,
                                                           ALPHABET_SIZE};
-  alignas(64) std::array<signed char, ALPHABET_SIZE> ranks{};
-  alignas(64) std::array<signed char, ALPHABET_SIZE> flags{};
+  alignas(kQlfcSimdAlignmentBytes) std::array<signed char, ALPHABET_SIZE>
+      ranks{};
+  alignas(kQlfcSimdAlignmentBytes) std::array<signed char, ALPHABET_SIZE>
+      flags{};
   std::span<signed char, ALPHABET_SIZE> const ranksSpan{ranks};
 
   for (ptrdiff_t position = 0; position < ALPHABET_SIZE; ++position) {
@@ -3615,6 +3607,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
     first_vector =
         load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
     second_vector =
@@ -3698,6 +3691,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
                      _mm_cmpgt_epi8(rank2_vector, second_vector));
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
+    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank1_vector = vdupq_n_s8(rank1);
     const int8x16_t rank2_vector = vdupq_n_s8(rank2);
@@ -3952,6 +3946,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 2>(), first_vector);
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 3>(), second_vector);
 
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
     first_vector =
         load_simd<__m128i>(ranksSpan.subspan<sizeof(first_vector) * 4>());
     second_vector =
@@ -4017,6 +4012,7 @@ auto bsc_qlfc_transform(const unsigned char *RESTRICT input,
         _mm_sub_epi8(second_vector, _mm_cmpgt_epi8(rank_vector, second_vector));
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 14>(), first_vector);
     store_simd(ranksSpan.subspan<sizeof(first_vector) * 15>(), second_vector);
+    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 #elif LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64
     const int8x16_t rank_vector = vdupq_n_s8(rank);
     int8x16_t first_vector;
@@ -4499,8 +4495,8 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
 
     int const bitRunSize = highest_set_bit(static_cast<unsigned int>(runSize));
     runHistory.at(currentChar) =
-        (runHistory.at(currentChar) +
-         (kRunHistoryExponentWeight * bitRunSize) + kRunHistoryExponentBias) /
+        (runHistory.at(currentChar) + (kRunHistoryExponentWeight * bitRunSize) +
+         kRunHistoryExponentBias) /
         kRunHistoryDivisor;
 
     statePredictor =
@@ -4590,18 +4586,14 @@ auto encode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
   }
 
   contextRank0 = advance_context(contextRank0, kBinaryContextRadix,
-                                 rank == 0 ? 1 : 0,
-                                 kRankZeroContextCount);
-  contextRank4 =
-      advance_context(contextRank4, kRankContextRadix,
-                      rank < kThreeWayContextMaximum
-                          ? rank
-                          : kThreeWayContextMaximum,
-                      kRankContextCount);
-  contextRun =
-      advance_context(contextRun, kBinaryContextRadix,
-                      runSize < kThreeWayContextMaximum ? 1 : 0,
-                      kRunContextCount);
+                                 rank == 0 ? 1 : 0, kRankZeroContextCount);
+  contextRank4 = advance_context(
+      contextRank4, kRankContextRadix,
+      rank < kThreeWayContextMaximum ? rank : kThreeWayContextMaximum,
+      kRankContextCount);
+  contextRun = advance_context(contextRun, kBinaryContextRadix,
+                               runSize < kThreeWayContextMaximum ? 1 : 0,
+                               kRunContextCount);
 }
 
 auto encode_mtf_header(RangeCoder &coder,
@@ -4787,12 +4779,12 @@ auto bsc_qlfc_static_encode(const unsigned char *input, int inputSize,
 #if (LIBBSC_CPU_FEATURE >= LIBBSC_CPU_FEATURE_SSE41 ||                         \
      LIBBSC_CPU_FEATURE == LIBBSC_CPU_FEATURE_A64)
 
-alignas(64) constexpr std::array<
-    std::array<unsigned char, kQlfcSimdBlockBytes>,
-    kQlfcSimdBlockBytes> rank16_shuffle =
+alignas(64) constexpr std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
+                                 kQlfcSimdBlockBytes> rank16_shuffle =
     []() constexpr {
       std::array<std::array<unsigned char, kQlfcSimdBlockBytes>,
-                 kQlfcSimdBlockBytes> rows{};
+                 kQlfcSimdBlockBytes>
+          rows{};
       for (std::size_t shift = 0; shift < rows.size(); ++shift) {
         for (std::size_t index = 0; index < rows.at(shift).size(); ++index) {
           std::size_t value = index;
@@ -4912,7 +4904,7 @@ auto decode_rank_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
         if (bitRankSize == maxRank) {
           break;
         }
-        if (bitRankSize >= static_cast<int>(kQlfcRankBitContexts)) {
+        if (std::cmp_greater_equal(bitRankSize, kQlfcRankBitContexts)) {
           throw std::out_of_range("Invalid QLFC rank");
         }
         if (coder.DecodeBit(weighted_probability(
@@ -5174,8 +5166,8 @@ auto decode_run_code(RangeCoder &coder, QlfcStatisticalModel1 *model,
     }
 
     runHistory.at(currentChar) =
-        (runHistory.at(currentChar) +
-         (kRunHistoryExponentWeight * bitRunSize) + kRunHistoryExponentBias) /
+        (runHistory.at(currentChar) + (kRunHistoryExponentWeight * bitRunSize) +
+         kRunHistoryExponentBias) /
         kRunHistoryDivisor;
 
     statePredictor =
@@ -5263,7 +5255,8 @@ auto bsc_qlfc_static_decode(const unsigned char *input, int inputSize,
                             QlfcStatisticalModel1 *model) -> int {
   RangeCoder coder{};
 
-  alignas(64) std::array<unsigned char, ALPHABET_SIZE> MTFTable{};
+  alignas(kQlfcSimdAlignmentBytes) std::array<unsigned char, ALPHABET_SIZE>
+      MTFTable{};
 
   bsc_qlfc_init_model(model);
 

@@ -49,15 +49,19 @@ extern "C" auto spring2_metadata_openssl_get_v1(
 
 #elif defined(_WIN32)
 
-#include <windows.h>
+#include <windows.h> // IWYU pragma: keep
+
+#include <corecrt_wstring.h>
+#include <errhandlingapi.h>
+#include <minwindef.h>
 #include <winhttp.h>
 
 #include <array>
 #include <cstddef>
-#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace spring {
 namespace {
@@ -82,69 +86,73 @@ using http_handle = std::unique_ptr<void, handle_closer>;
 auto perform_request(const std::string &path, const wchar_t *host,
                      INTERNET_PORT port, bool secure)
     -> metadata_http_response {
-  http_handle session(WinHttpOpen(L"SPRING2", WINHTTP_ACCESS_TYPE_NO_PROXY,
-                                  WINHTTP_NO_PROXY_NAME,
-                                  WINHTTP_NO_PROXY_BYPASS, 0));
+  const http_handle session(
+      WinHttpOpen(L"SPRING2", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
   if (!session) {
     fail("WinHttpOpen failed");
   }
-  if (!WinHttpSetTimeouts(session.get(), kConnectTimeoutMs, kConnectTimeoutMs,
-                          kTransferTimeoutMs, kTransferTimeoutMs)) {
+  if (WinHttpSetTimeouts(session.get(), kConnectTimeoutMs, kConnectTimeoutMs,
+                         kTransferTimeoutMs, kTransferTimeoutMs) == 0) {
     fail("WinHttpSetTimeouts failed");
   }
-  http_handle connection(WinHttpConnect(session.get(), host, port, 0));
+  const http_handle connection(WinHttpConnect(session.get(), host, port, 0));
   if (!connection) {
     fail("WinHttpConnect failed");
   }
   const std::wstring wide_path(path.begin(), path.end());
-  http_handle request(WinHttpOpenRequest(
+  const http_handle request(WinHttpOpenRequest(
       connection.get(), L"GET", wide_path.c_str(), nullptr, WINHTTP_NO_REFERER,
       WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0));
   if (!request) {
     fail("WinHttpOpenRequest failed");
   }
   DWORD disable = WINHTTP_DISABLE_REDIRECTS;
-  if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disable,
-                        sizeof(disable))) {
+  if (WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disable,
+                       sizeof(disable)) == 0) {
     fail("WinHttpSetOption failed");
   }
-  constexpr wchar_t headers[] = L"Accept-Encoding: identity\r\n";
-  if (!WinHttpSendRequest(request.get(), headers,
-                          static_cast<DWORD>(std::size(headers) - 1),
-                          WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-      !WinHttpReceiveResponse(request.get(), nullptr)) {
+  constexpr std::wstring_view headers = L"Accept-Encoding: identity\r\n";
+  if (WinHttpSendRequest(request.get(), headers.data(),
+                         static_cast<DWORD>(headers.size()),
+                         WINHTTP_NO_REQUEST_DATA, 0, 0, 0) == 0 ||
+      WinHttpReceiveResponse(request.get(), nullptr) == 0) {
     fail("WinHTTP request failed");
   }
   std::array<wchar_t, kEncodingHeaderChars> encoding{};
   DWORD encoding_index = 0;
   for (;;) {
-    DWORD encoding_size = static_cast<DWORD>(sizeof(encoding));
-    if (!WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_ENCODING,
-                             WINHTTP_HEADER_NAME_BY_INDEX, encoding.data(),
-                             &encoding_size, &encoding_index)) {
+    auto encoding_size = static_cast<DWORD>(sizeof(encoding));
+    if (WinHttpQueryHeaders(request.get(), WINHTTP_QUERY_CONTENT_ENCODING,
+                            WINHTTP_HEADER_NAME_BY_INDEX, encoding.data(),
+                            &encoding_size, &encoding_index) == 0) {
       if (GetLastError() != ERROR_WINHTTP_HEADER_NOT_FOUND) {
         fail("WinHttpQueryHeaders failed");
       }
       break;
     }
-    if (encoding[0] != L'\0' && _wcsicmp(encoding.data(), L"identity") != 0) {
+    if (encoding.front() != L'\0' &&
+        _wcsicmp(encoding.data(), L"identity") != 0) {
       throw std::runtime_error("Unsupported metadata Content-Encoding.");
     }
   }
   DWORD status = 0;
   DWORD status_size = sizeof(status);
-  if (!WinHttpQueryHeaders(
-          request.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-          WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
-          WINHTTP_NO_HEADER_INDEX)) {
+  if (WinHttpQueryHeaders(request.get(),
+                          WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                          WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size,
+                          WINHTTP_NO_HEADER_INDEX) == 0) {
     fail("WinHttpQueryHeaders failed");
   }
-  metadata_http_response response{static_cast<int>(status), {}};
+  metadata_http_response response{
+      .status = static_cast<int>(status),
+      .body = {},
+  };
   std::array<char, kReadBufferBytes> buffer{};
   for (;;) {
     DWORD count = 0;
-    if (!WinHttpReadData(request.get(), buffer.data(),
-                         static_cast<DWORD>(buffer.size()), &count)) {
+    if (WinHttpReadData(request.get(), buffer.data(),
+                        static_cast<DWORD>(buffer.size()), &count) == 0) {
       fail("WinHttpReadData failed");
     }
     if (count == 0) {

@@ -39,11 +39,11 @@ namespace spring {
 namespace {
 constexpr std::size_t kReadIdInitialCapacity = 32;
 
-void apply_noise_codes_to_read(
-    std::string &read, const std::string &noise_codes,
-    memory_cursor &noisepos_cursor,
-    const decoded_noise_lookup &decoded_noise_table,
-    const char *position_label) {
+void apply_noise_codes_to_read(std::string &read,
+                               const std::string &noise_codes,
+                               memory_cursor &noisepos_cursor,
+                               const decoded_noise_lookup &decoded_noise_table,
+                               const char *position_label) {
   uint32_t previous_noise_position = 0;
   for (const char noise_code : noise_codes) {
     const auto noise_position_delta =
@@ -891,7 +891,7 @@ auto restore_fasta_layout(const decompression_archive_artifact &artifact,
     FastaLineSegments block_layout;
     decode_fasta_layout_block_bytes(
         std::string_view(layout_bytes.data(), layout_bytes.size()),
-        block_layout, thread_read_count, archive_format_version);
+        thread_read_count, block_layout, archive_format_version);
     for (uint32_t i = 0; i < thread_read_count; ++i) {
       step_fasta_layout.at(static_cast<size_t>(buffer_offset + i)) =
           std::move(block_layout.at(i));

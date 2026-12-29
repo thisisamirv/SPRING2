@@ -5,7 +5,9 @@
 
 #include "params.h"
 #include "progress.h"
+#include "sra_accessions.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -15,6 +17,7 @@ namespace spring {
 
 using string_list = std::vector<std::string>;
 using read_range = std::vector<uint64_t>;
+inline constexpr std::size_t kMaxGroupedLaneCount = 5;
 
 // Advanced override for adaptive memory vs disk compression routing.
 // automatic keeps the default planner decision; memory/disk force a route.
@@ -64,7 +67,7 @@ struct CompressOptions {
   std::optional<CompressionSourceMetadata> source_metadata = std::nullopt;
   std::optional<CompressionSourceMetadata> source_read3_metadata = std::nullopt;
   std::optional<CompressionSourceMetadata> source_index_metadata = std::nullopt;
-  std::array<std::string, 5> source_lane_names{};
+  std::array<std::string, kMaxGroupedLaneCount> source_lane_names{};
 };
 
 void compress(const CompressOptions &options);

@@ -17,7 +17,8 @@ constexpr uint32_t kRandomIncrement = 1013904223U;
 constexpr uint32_t kRandomSeed = 0x12345678U;
 constexpr std::size_t kLargeBoundary = 65536;
 constexpr unsigned kRandomHighByteShift =
-    std::numeric_limits<uint32_t>::digits - std::numeric_limits<uint8_t>::digits;
+    std::numeric_limits<uint32_t>::digits -
+    std::numeric_limits<uint8_t>::digits;
 constexpr int32_t kSampleRate = 8;
 
 void fill_repetitive(std::vector<uint8_t> &bytes) {
@@ -119,10 +120,9 @@ TEST_CASE("libsais sampled inverse round trips and preserves indices") {
     std::vector<int32_t> workspace(length + 1);
     std::vector<int32_t> samples((length / kSampleRate) + 2);
 
-    const int32_t primary =
-        libsais_bwt_aux(input.data(), transformed.data(), workspace.data(),
-                        static_cast<int32_t>(length), kSampleRate,
-                        samples.data());
+    const int32_t primary = libsais_bwt_aux(
+        input.data(), transformed.data(), workspace.data(),
+        static_cast<int32_t>(length), kSampleRate, samples.data());
     CHECK(primary >= 0);
     CHECK(libsais_unbwt_aux(transformed.data(), restored.data(),
                             workspace.data(), static_cast<int32_t>(length),

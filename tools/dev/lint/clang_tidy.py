@@ -27,7 +27,11 @@ WORKSPACE_COMPILE_COMMANDS = ROOT_DIR / "out" / "clangd" / "compile_commands.jso
 DEFAULT_CPP_ROOTS = (ROOT_DIR / "src", ROOT_DIR / "vendor")
 CACHE_FORMAT_VERSION = "1"
 STANDALONE_C_HEADERS = frozenset(
-    ROOT_DIR / "vendor" / "scripts" / name for name in ("libbsc.h", "xxhash.h")
+    (
+        ROOT_DIR / "include" / "spring2" / "spring2.h",
+        ROOT_DIR / "vendor" / "scripts" / "libbsc.h",
+        ROOT_DIR / "vendor" / "scripts" / "xxhash.h",
+    )
 )
 SUMMARY_LINE_PATTERN = re.compile(
     r"^[0-9]+ warnings? generated\.$|^[0-9]+ warnings? and [0-9]+ errors? generated\.$"
@@ -100,6 +104,43 @@ FILE_TIDY_EXCLUSIONS = {
     # Replacement allocation operators are compared against MSVC declarations.
     "src/resource/memory_budget_operators.cpp": (
         "readability-inconsistent-declaration-parameter-name",
+    ),
+    # Preserve the bundled framework's API, compatibility idioms, and
+    # intentionally comment-free source outside its license header.
+    "tests/support/doctest.h": (
+        "bugprone-empty-catch",
+        "bugprone-invalid-enum-default-initialization",
+        "bugprone-macro-parentheses",
+        "bugprone-signed-bitwise",
+        "cppcoreguidelines-avoid-c-arrays",
+        "cppcoreguidelines-avoid-non-const-global-variables",
+        "cppcoreguidelines-explicit-constructor",
+        "cppcoreguidelines-macro-usage",
+        "cppcoreguidelines-missing-std-forward",
+        "cppcoreguidelines-non-private-member-variables-in-classes",
+        "cppcoreguidelines-owning-memory",
+        "cppcoreguidelines-pro-type-const-cast",
+        "cppcoreguidelines-pro-type-reinterpret-cast",
+        "cppcoreguidelines-pro-type-union-access",
+        "cppcoreguidelines-rvalue-reference-param-not-moved",
+        "cppcoreguidelines-use-enum-class",
+        "google-build-using-namespace",
+        "google-explicit-constructor",
+        "google-readability-namespace-comments",
+        "google-runtime-float",
+        "google-runtime-int",
+        "llvm-namespace-comment",
+        "misc-explicit-constructor",
+        "misc-non-private-member-variables-in-classes",
+        "misc-static-initialization-cycle",
+        "modernize-avoid-c-arrays",
+        "modernize-type-traits",
+        "modernize-use-constraints",
+        "modernize-use-trailing-return-type",
+        "performance-enum-size",
+        "readability-identifier-length",
+        "readability-named-parameter",
+        "readability-redundant-typename",
     ),
 }
 

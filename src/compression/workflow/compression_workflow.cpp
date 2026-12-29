@@ -9,6 +9,7 @@
 #include "archive_integrity.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "common/sra_accessions.h"
 #include "common/test_failure_injection.h"
 #include "compression/workflow/compression_dispatch.h"
 #include "compression/workflow/grouped_lanes/grouped_lane_order.h"
@@ -1771,6 +1772,21 @@ void apply_source_metadata(compression_params &cp,
                                      source_metadata->sra_accessions.end());
 }
 
+void apply_staged_compression_inputs(
+    prepared_compression_inputs &prepared_inputs,
+    const string_list &staged_inputs, const bool paired_end) {
+  if (staged_inputs.empty()) {
+    return;
+  }
+  if (staged_inputs.size() != (paired_end ? 2U : 1U)) {
+    throw std::runtime_error("Invalid staged grouped input count.");
+  }
+  prepared_inputs.input_path_1 = staged_inputs.at(0);
+  if (paired_end) {
+    prepared_inputs.input_path_2 = staged_inputs.at(1);
+  }
+}
+
 void compress_standard(
     const string_list &input_paths, const string_list &output_paths,
     const int num_thr, const bool pairing_only_flag, const bool no_quality_flag,
@@ -1850,15 +1866,8 @@ void compress_standard(
     });
     prepared_compression_inputs prepared_inputs =
         std::move(setup.prepared_inputs);
-    if (!staged_inputs.empty()) {
-      if (staged_inputs.size() != (io_config.paired_end ? 2U : 1U)) {
-        throw std::runtime_error("Invalid staged grouped input count.");
-      }
-      prepared_inputs.input_path_1 = staged_inputs.at(0);
-      if (io_config.paired_end) {
-        prepared_inputs.input_path_2 = staged_inputs.at(1);
-      }
-    }
+    apply_staged_compression_inputs(prepared_inputs, staged_inputs,
+                                    io_config.paired_end);
     compression_params cp = std::move(setup.cp);
     if (source_metadata != nullptr) {
       cp.encoding.collect_sra_accessions =
@@ -1872,9 +1881,9 @@ void compress_standard(
     // produced before text-format exceptions or large records are discovered.
     cp.encoding.uses_fasta_layout_v3 =
         setup.fasta_input && setup.preserve_order &&
-        !(source_metadata != nullptr &&
-          source_metadata->minimum_archive_format != 0 &&
-          source_metadata->minimum_archive_format < ARCHIVE_FORMAT_VERSION_V3);
+        (source_metadata == nullptr ||
+         source_metadata->minimum_archive_format == 0 ||
+         source_metadata->minimum_archive_format >= ARCHIVE_FORMAT_VERSION_V3);
     bool long_flag = setup.long_flag;
     const bool fasta_input = setup.fasta_input;
     const bool preserve_order = setup.preserve_order;

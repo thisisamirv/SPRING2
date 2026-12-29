@@ -117,8 +117,8 @@ inline auto munmap(const void *address, [[maybe_unused]] std::size_t length)
   return (UnmapViewOfFile(address) != 0) ? 0 : -1;
 }
 
-inline auto ftruncate(int fd, std::int64_t length) -> int {
-  return _chsize_s(fd, length);
+inline auto ftruncate(int descriptor, std::int64_t length) -> int {
+  return _chsize_s(descriptor, length);
 }
 
 namespace pthash_win {

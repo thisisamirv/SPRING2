@@ -22,18 +22,18 @@ namespace {
 // Cap before allocating so a corrupt length cannot OOM the process.
 constexpr uint32_t kMaxMetadataStringBytes = 16U * 1024U * 1024U;
 
-auto remaining_stream_bytes(std::istream &in) -> std::optional<uint64_t> {
-  const std::istream::pos_type current = in.tellg();
+auto remaining_stream_bytes(std::istream &input) -> std::optional<uint64_t> {
+  const std::istream::pos_type current = input.tellg();
   if (current == std::istream::pos_type(-1)) {
     return std::nullopt;
   }
 
-  in.seekg(0, std::ios::end);
-  const std::istream::pos_type end = in.tellg();
-  in.seekg(current);
-  if (!in || end == std::istream::pos_type(-1) || end < current) {
-    in.clear();
-    in.seekg(current);
+  input.seekg(0, std::ios::end);
+  const std::istream::pos_type end = input.tellg();
+  input.seekg(current);
+  if (!input || end == std::istream::pos_type(-1) || end < current) {
+    input.clear();
+    input.seekg(current);
     return std::nullopt;
   }
   return static_cast<uint64_t>(end - current);
@@ -46,10 +46,10 @@ void write_bool(std::ostream &out, bool value) {
   out.write(byte_ptr(&byte), sizeof(uint8_t));
 }
 
-auto read_bool(std::istream &in) -> bool {
+auto read_bool(std::istream &input) -> bool {
   uint8_t byte = 0;
-  in.read(byte_ptr(&byte), sizeof(uint8_t));
-  if (!in) {
+  input.read(byte_ptr(&byte), sizeof(uint8_t));
+  if (!input) {
     throw std::runtime_error("Corrupt archive: truncated boolean in metadata.");
   }
   return byte != 0;
@@ -63,10 +63,10 @@ void write_string(std::ostream &out, const std::string &value) {
   }
 }
 
-auto read_string(std::istream &in) -> std::string {
+auto read_string(std::istream &input) -> std::string {
   uint32_t len = 0;
-  in.read(byte_ptr(&len), sizeof(uint32_t));
-  if (!in) {
+  input.read(byte_ptr(&len), sizeof(uint32_t));
+  if (!input) {
     throw std::runtime_error(
         "Corrupt archive: truncated string length in metadata.");
   }
@@ -79,7 +79,7 @@ auto read_string(std::istream &in) -> std::string {
         std::to_string(len) + " bytes).");
   }
 
-  if (const std::optional<uint64_t> remaining = remaining_stream_bytes(in)) {
+  if (const std::optional<uint64_t> remaining = remaining_stream_bytes(input)) {
     if (static_cast<uint64_t>(len) > *remaining) {
       throw std::runtime_error(
           "Corrupt archive: string length exceeds remaining metadata (" +
@@ -88,8 +88,8 @@ auto read_string(std::istream &in) -> std::string {
   }
 
   std::string payload(len, '\0');
-  in.read(payload.data(), static_cast<std::streamsize>(len));
-  if (!in || in.gcount() != static_cast<std::streamsize>(len)) {
+  input.read(payload.data(), static_cast<std::streamsize>(len));
+  if (!input || input.gcount() != static_cast<std::streamsize>(len)) {
     throw std::runtime_error(
         "Corrupt archive: truncated string payload in metadata.");
   }
@@ -136,29 +136,29 @@ void write_archive_metadata_header(std::ostream &out, uint32_t version) {
   out.write(byte_ptr(&version), sizeof(uint32_t));
 }
 
-auto read_archive_metadata_header(std::istream &in) -> uint32_t {
-  const std::istream::pos_type start_pos = in.tellg();
+auto read_archive_metadata_header(std::istream &input) -> uint32_t {
+  const std::istream::pos_type start_pos = input.tellg();
   uint32_t magic = 0;
-  in.read(byte_ptr(&magic), sizeof(uint32_t));
-  if (!in.good()) {
-    in.clear();
+  input.read(byte_ptr(&magic), sizeof(uint32_t));
+  if (!input.good()) {
+    input.clear();
     if (start_pos != std::istream::pos_type(-1)) {
-      in.seekg(start_pos);
+      input.seekg(start_pos);
     }
     return LEGACY_ARCHIVE_FORMAT_VERSION;
   }
 
   if (magic != ARCHIVE_METADATA_MAGIC) {
-    in.clear();
+    input.clear();
     if (start_pos != std::istream::pos_type(-1)) {
-      in.seekg(start_pos);
+      input.seekg(start_pos);
     }
     return LEGACY_ARCHIVE_FORMAT_VERSION;
   }
 
   uint32_t version = LEGACY_ARCHIVE_FORMAT_VERSION;
-  in.read(byte_ptr(&version), sizeof(uint32_t));
-  if (!in.good()) {
+  input.read(byte_ptr(&version), sizeof(uint32_t));
+  if (!input.good()) {
     throw std::runtime_error("Archive metadata header is truncated.");
   }
 
@@ -308,10 +308,10 @@ void write_compression_params_body(std::ostream &out,
   }
 }
 
-void read_digest_block(std::istream &in, compression_params &cp) {
+void read_digest_block(std::istream &input, compression_params &cp) {
   std::array<char, kDigestBlockBytes> block{};
-  in.read(block.data(), static_cast<std::streamsize>(block.size()));
-  if (!in || in.gcount() != static_cast<std::streamsize>(block.size())) {
+  input.read(block.data(), static_cast<std::streamsize>(block.size()));
+  if (!input || input.gcount() != static_cast<std::streamsize>(block.size())) {
     throw std::runtime_error(
         "Corrupt archive: truncated digest block in metadata.");
   }
@@ -331,38 +331,38 @@ void read_digest_block(std::istream &in, compression_params &cp) {
 }
 
 void read_extension_fields_after_digests(
-    std::istream &in, compression_params &cp,
+    std::istream &input, compression_params &cp,
     bool &has_stream_specific_fastq_metadata) {
-  cp.read_info.assay = read_string(in);
-  cp.read_info.assay_confidence = read_string(in);
-  cp.read_info.compressor_version = read_string(in);
-  cp.encoding.barcode_sort = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
-  cp.encoding.bisulfite_ternary = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
-  cp.encoding.poly_at_stripped = read_bool(in);
-  cp.encoding.cb_prefix_stripped = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
-  cp.read_info.quality_header_has_id = read_bool(in);
-  cp.encoding.atac_adapter_stripped = read_bool(in);
-  cp.encoding.index_id_suffix_reconstructed = read_bool(in);
+  cp.read_info.assay = read_string(input);
+  cp.read_info.assay_confidence = read_string(input);
+  cp.read_info.compressor_version = read_string(input);
+  cp.encoding.barcode_sort = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
+  cp.encoding.bisulfite_ternary = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
+  cp.encoding.poly_at_stripped = read_bool(input);
+  cp.encoding.cb_prefix_stripped = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
+  cp.read_info.quality_header_has_id = read_bool(input);
+  cp.encoding.atac_adapter_stripped = read_bool(input);
+  cp.encoding.index_id_suffix_reconstructed = read_bool(input);
   for (bool &flag : cp.encoding.use_crlf_by_stream) {
-    flag = read_bool(in);
+    flag = read_bool(input);
   }
   for (bool &flag : cp.read_info.quality_header_has_id_by_stream) {
-    flag = read_bool(in);
+    flag = read_bool(input);
   }
-  cp.read_info.digest_length_framed = read_bool(in);
+  cp.read_info.digest_length_framed = read_bool(input);
   has_stream_specific_fastq_metadata = true;
-  if (!in) {
+  if (!input) {
     throw std::runtime_error(
         "Corrupt archive: truncated metadata extension fields.");
   }
   // Optional mate depleted base (absent in archives written before per-stream
   // bisulfite support).
-  if (in.peek() != std::char_traits<char>::eof()) {
-    in.read(byte_ptr(&cp.encoding.depleted_base_by_stream[1]), sizeof(char));
-    if (!in) {
+  if (input.peek() != std::char_traits<char>::eof()) {
+    input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[1]), sizeof(char));
+    if (!input) {
       throw std::runtime_error(
           "Corrupt archive: truncated mate depleted_base in metadata.");
     }
@@ -372,9 +372,10 @@ void read_extension_fields_after_digests(
   }
   // Optional ternary escape base (absent => legacy AGT / escape-on-C).
   cp.encoding.bisulfite_ternary_escape_base = 'C';
-  if (in.peek() != std::char_traits<char>::eof()) {
-    in.read(byte_ptr(&cp.encoding.bisulfite_ternary_escape_base), sizeof(char));
-    if (!in) {
+  if (input.peek() != std::char_traits<char>::eof()) {
+    input.read(byte_ptr(&cp.encoding.bisulfite_ternary_escape_base),
+               sizeof(char));
+    if (!input) {
       throw std::runtime_error(
           "Corrupt archive: truncated bisulfite_ternary_escape_base.");
     }
@@ -386,111 +387,111 @@ void read_extension_fields_after_digests(
   }
 }
 
-void read_extension_trailer_v2(std::istream &in, compression_params &cp,
+void read_extension_trailer_v2(std::istream &input, compression_params &cp,
                                bool &has_stream_specific_fastq_metadata) {
-  cp.read_info.digests_present = read_bool(in);
-  if (!in) {
+  cp.read_info.digests_present = read_bool(input);
+  if (!input) {
     throw std::runtime_error(
         "Corrupt archive: truncated digests_present flag in metadata.");
   }
   if (cp.read_info.digests_present) {
-    read_digest_block(in, cp);
+    read_digest_block(input, cp);
   }
-  read_extension_fields_after_digests(in, cp,
+  read_extension_fields_after_digests(input, cp,
                                       has_stream_specific_fastq_metadata);
 }
 
 // Pre-v2 archives appended optional fields and used peek()!=eof to decide
 // whether digests (and later extensions) were present.
 void read_extension_trailer_legacy_peek(
-    std::istream &in, compression_params &cp,
+    std::istream &input, compression_params &cp,
     bool &has_stream_specific_fastq_metadata) {
-  if (in.peek() == std::char_traits<char>::eof()) {
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
 
-  if (const std::optional<uint64_t> remaining = remaining_stream_bytes(in)) {
+  if (const std::optional<uint64_t> remaining = remaining_stream_bytes(input)) {
     if (*remaining > 0 && *remaining < kDigestBlockBytes) {
       throw std::runtime_error(
           "Corrupt archive: truncated digest block in metadata.");
     }
   }
 
-  read_digest_block(in, cp);
-  if (!in) {
+  read_digest_block(input, cp);
+  if (!input) {
     throw std::runtime_error(
         "Corrupt archive: truncated digest block in metadata.");
   }
   cp.read_info.digests_present = true;
 
-  if (in.peek() == std::char_traits<char>::eof()) {
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
 
-  cp.read_info.assay = read_string(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.read_info.assay = read_string(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.read_info.assay_confidence = read_string(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.read_info.assay_confidence = read_string(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.read_info.compressor_version = read_string(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.read_info.compressor_version = read_string(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.barcode_sort = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
-  if (!in) {
+  cp.encoding.barcode_sort = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.cb_len), sizeof(uint32_t));
+  if (!input) {
     throw std::runtime_error("Corrupt archive: truncated cb_len in metadata.");
   }
-  if (in.peek() == std::char_traits<char>::eof()) {
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.bisulfite_ternary = read_bool(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.encoding.bisulfite_ternary = read_bool(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  in.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
+  input.read(byte_ptr(&cp.encoding.depleted_base_by_stream[0]), sizeof(char));
   cp.encoding.depleted_base_by_stream[1] =
       cp.encoding.depleted_base_by_stream[0];
-  if (in.peek() == std::char_traits<char>::eof()) {
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.poly_at_stripped = read_bool(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.encoding.poly_at_stripped = read_bool(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.cb_prefix_stripped = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
-  if (!in) {
+  cp.encoding.cb_prefix_stripped = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.cb_prefix_len), sizeof(uint32_t));
+  if (!input) {
     throw std::runtime_error(
         "Corrupt archive: truncated cb_prefix_len in metadata.");
   }
-  if (in.peek() == std::char_traits<char>::eof()) {
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.read_info.quality_header_has_id = read_bool(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.read_info.quality_header_has_id = read_bool(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.atac_adapter_stripped = read_bool(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.encoding.atac_adapter_stripped = read_bool(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
-  cp.encoding.index_id_suffix_reconstructed = read_bool(in);
-  if (in.peek() == std::char_traits<char>::eof()) {
+  cp.encoding.index_id_suffix_reconstructed = read_bool(input);
+  if (input.peek() == std::char_traits<char>::eof()) {
     return;
   }
   for (bool &flag : cp.encoding.use_crlf_by_stream) {
-    flag = read_bool(in);
+    flag = read_bool(input);
   }
   for (bool &flag : cp.read_info.quality_header_has_id_by_stream) {
-    flag = read_bool(in);
+    flag = read_bool(input);
   }
   has_stream_specific_fastq_metadata = true;
-  if (in.peek() != std::char_traits<char>::eof()) {
-    cp.read_info.digest_length_framed = read_bool(in);
+  if (input.peek() != std::char_traits<char>::eof()) {
+    cp.read_info.digest_length_framed = read_bool(input);
   }
 }
 
@@ -500,94 +501,94 @@ struct note_extent {
   std::istream::pos_type end;
 };
 
-void read_compression_params_core(std::istream &in, compression_params &cp,
+void read_compression_params_core(std::istream &input, compression_params &cp,
                                   note_extent *note_position = nullptr) {
-  cp.encoding.paired_end = read_bool(in);
-  cp.encoding.preserve_order = read_bool(in);
-  cp.encoding.preserve_quality = read_bool(in);
-  cp.encoding.preserve_id = read_bool(in);
-  cp.encoding.long_flag = read_bool(in);
+  cp.encoding.paired_end = read_bool(input);
+  cp.encoding.preserve_order = read_bool(input);
+  cp.encoding.preserve_quality = read_bool(input);
+  cp.encoding.preserve_id = read_bool(input);
+  cp.encoding.long_flag = read_bool(input);
   // Reserved (was qvz_flag): read and discard to maintain binary format
   // alignment.
-  static_cast<void>(read_bool(in));
-  cp.quality.ill_bin_flag = read_bool(in);
-  cp.quality.bin_thr_flag = read_bool(in);
+  static_cast<void>(read_bool(input));
+  cp.quality.ill_bin_flag = read_bool(input);
+  cp.quality.bin_thr_flag = read_bool(input);
   // Reserved (was qvz_ratio): read and discard to maintain binary format
   // alignment.
   double discarded_qvz_ratio = 0.0;
-  in.read(byte_ptr(&discarded_qvz_ratio), sizeof(double));
-  in.read(byte_ptr(&cp.quality.bin_thr_thr), sizeof(unsigned int));
-  in.read(byte_ptr(&cp.quality.bin_thr_high), sizeof(unsigned int));
-  in.read(byte_ptr(&cp.quality.bin_thr_low), sizeof(unsigned int));
-  in.read(byte_ptr(&cp.read_info.num_reads), sizeof(uint32_t));
-  in.read(byte_ptr(&cp.read_info.num_reads_clean[0]), sizeof(uint32_t));
-  in.read(byte_ptr(&cp.read_info.num_reads_clean[1]), sizeof(uint32_t));
-  in.read(byte_ptr(&cp.read_info.max_readlen), sizeof(uint32_t));
-  in.read(byte_ptr(&cp.read_info.paired_id_code), sizeof(uint8_t));
-  cp.read_info.paired_id_match = read_bool(in);
-  in.read(byte_ptr(&cp.encoding.num_reads_per_block), sizeof(int));
-  in.read(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
-  in.read(byte_ptr(&cp.encoding.num_thr), sizeof(int));
-  in.read(byte_ptr(&cp.encoding.compression_level), sizeof(int));
-  in.read(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
-          sizeof(cp.read_info.file_len_seq_thr));
-  in.read(byte_ptr(&cp.read_info.file_len_id_thr[0]),
-          sizeof(cp.read_info.file_len_id_thr));
-  cp.encoding.use_crlf = read_bool(in);
-  cp.read_info.input_filename_1 = read_string(in);
-  cp.read_info.input_filename_2 = read_string(in);
+  input.read(byte_ptr(&discarded_qvz_ratio), sizeof(double));
+  input.read(byte_ptr(&cp.quality.bin_thr_thr), sizeof(unsigned int));
+  input.read(byte_ptr(&cp.quality.bin_thr_high), sizeof(unsigned int));
+  input.read(byte_ptr(&cp.quality.bin_thr_low), sizeof(unsigned int));
+  input.read(byte_ptr(&cp.read_info.num_reads), sizeof(uint32_t));
+  input.read(byte_ptr(&cp.read_info.num_reads_clean[0]), sizeof(uint32_t));
+  input.read(byte_ptr(&cp.read_info.num_reads_clean[1]), sizeof(uint32_t));
+  input.read(byte_ptr(&cp.read_info.max_readlen), sizeof(uint32_t));
+  input.read(byte_ptr(&cp.read_info.paired_id_code), sizeof(uint8_t));
+  cp.read_info.paired_id_match = read_bool(input);
+  input.read(byte_ptr(&cp.encoding.num_reads_per_block), sizeof(int));
+  input.read(byte_ptr(&cp.encoding.num_reads_per_block_long), sizeof(int));
+  input.read(byte_ptr(&cp.encoding.num_thr), sizeof(int));
+  input.read(byte_ptr(&cp.encoding.compression_level), sizeof(int));
+  input.read(byte_ptr(&cp.read_info.file_len_seq_thr[0]),
+             sizeof(cp.read_info.file_len_seq_thr));
+  input.read(byte_ptr(&cp.read_info.file_len_id_thr[0]),
+             sizeof(cp.read_info.file_len_id_thr));
+  cp.encoding.use_crlf = read_bool(input);
+  cp.read_info.input_filename_1 = read_string(input);
+  cp.read_info.input_filename_2 = read_string(input);
   if (note_position != nullptr) {
-    note_position->begin = in.tellg();
+    note_position->begin = input.tellg();
   }
-  cp.read_info.note = read_string(in);
+  cp.read_info.note = read_string(input);
   if (note_position != nullptr) {
-    note_position->end = in.tellg();
+    note_position->end = input.tellg();
   }
-  cp.encoding.fasta_mode = read_bool(in);
+  cp.encoding.fasta_mode = read_bool(input);
 
   for (auto &stream : cp.gzip.streams) {
-    stream.was_gzipped = read_bool(in);
+    stream.was_gzipped = read_bool(input);
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.flg), sizeof(uint8_t));
+    input.read(byte_ptr(&stream.flg), sizeof(uint8_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.mtime), sizeof(uint32_t));
+    input.read(byte_ptr(&stream.mtime), sizeof(uint32_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.xfl), sizeof(uint8_t));
+    input.read(byte_ptr(&stream.xfl), sizeof(uint8_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.os), sizeof(uint8_t));
+    input.read(byte_ptr(&stream.os), sizeof(uint8_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    stream.name = read_string(in);
+    stream.name = read_string(input);
   }
   for (auto &stream : cp.gzip.streams) {
-    stream.is_bgzf = read_bool(in);
+    stream.is_bgzf = read_bool(input);
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.bgzf_block_size), sizeof(uint16_t));
+    input.read(byte_ptr(&stream.bgzf_block_size), sizeof(uint16_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.uncompressed_size), sizeof(uint64_t));
+    input.read(byte_ptr(&stream.uncompressed_size), sizeof(uint64_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.compressed_size), sizeof(uint64_t));
+    input.read(byte_ptr(&stream.compressed_size), sizeof(uint64_t));
   }
   for (auto &stream : cp.gzip.streams) {
-    in.read(byte_ptr(&stream.member_count), sizeof(uint32_t));
+    input.read(byte_ptr(&stream.member_count), sizeof(uint32_t));
   }
-  if (!in) {
+  if (!input) {
     throw std::runtime_error("Corrupt archive: truncated metadata core.");
   }
 }
 
-void read_compression_params_body(std::istream &in, compression_params &cp,
+void read_compression_params_body(std::istream &input, compression_params &cp,
                                   uint32_t archive_format_version) {
   bool has_stream_specific_fastq_metadata = false;
   cp.read_info.archive_format_version = archive_format_version;
-  read_compression_params_core(in, cp);
+  read_compression_params_core(input, cp);
 
   cp.read_info.sequence_crc[0] = 0;
   cp.read_info.quality_crc[0] = 0;
@@ -600,8 +601,8 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
 
   if (archive_format_version >= ARCHIVE_FORMAT_VERSION_V2) {
     uint32_t trailer_len = 0;
-    in.read(byte_ptr(&trailer_len), sizeof(uint32_t));
-    if (!in) {
+    input.read(byte_ptr(&trailer_len), sizeof(uint32_t));
+    if (!input) {
       throw std::runtime_error(
           "Corrupt archive: truncated metadata extension length.");
     }
@@ -610,7 +611,8 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
           "Corrupt archive: metadata extension length is too large (" +
           std::to_string(trailer_len) + " bytes).");
     }
-    if (const std::optional<uint64_t> remaining = remaining_stream_bytes(in)) {
+    if (const std::optional<uint64_t> remaining =
+            remaining_stream_bytes(input)) {
       if (static_cast<uint64_t>(trailer_len) > *remaining) {
         throw std::runtime_error(
             "Corrupt archive: metadata extension length exceeds remaining "
@@ -619,8 +621,9 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
     }
     std::string trailer(trailer_len, '\0');
     if (trailer_len > 0) {
-      in.read(trailer.data(), static_cast<std::streamsize>(trailer_len));
-      if (!in || in.gcount() != static_cast<std::streamsize>(trailer_len)) {
+      input.read(trailer.data(), static_cast<std::streamsize>(trailer_len));
+      if (!input ||
+          input.gcount() != static_cast<std::streamsize>(trailer_len)) {
         throw std::runtime_error(
             "Corrupt archive: truncated metadata extension trailer.");
       }
@@ -632,14 +635,14 @@ void read_compression_params_body(std::istream &in, compression_params &cp,
       throw std::runtime_error(
           "Corrupt archive: metadata extension trailer has trailing junk.");
     }
-    if (in.peek() != std::char_traits<char>::eof()) {
+    if (input.peek() != std::char_traits<char>::eof()) {
       throw std::runtime_error(
           "Corrupt archive: trailing bytes after metadata extension.");
     }
     // Reaching the end above must not leave the caller's stream flagged.
-    in.clear();
+    input.clear();
   } else {
-    read_extension_trailer_legacy_peek(in, cp,
+    read_extension_trailer_legacy_peek(input, cp,
                                        has_stream_specific_fastq_metadata);
   }
 
@@ -670,14 +673,14 @@ void write_compression_params(std::ostream &out, const compression_params &cp) {
   write_compression_params_body(out, cp);
 }
 
-void read_compression_params(std::istream &in, compression_params &cp) {
-  const uint32_t archive_format_version = read_archive_metadata_header(in);
+void read_compression_params(std::istream &input, compression_params &cp) {
+  const uint32_t archive_format_version = read_archive_metadata_header(input);
   if (archive_format_version > ARCHIVE_FORMAT_VERSION_V3) {
     throw std::runtime_error("Unsupported archive metadata format version: " +
                              std::to_string(archive_format_version));
   }
 
-  read_compression_params_body(in, cp, archive_format_version);
+  read_compression_params_body(input, cp, archive_format_version);
   if (cp.encoding.long_flag && cp.encoding.poly_at_stripped &&
       archive_format_version < ARCHIVE_FORMAT_VERSION_V3) {
     throw std::runtime_error(

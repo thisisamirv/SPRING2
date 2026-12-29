@@ -59,7 +59,8 @@ public:
     }
     const auto byte =
         static_cast<uint32_t>(static_cast<uint8_t>(bytes_.at(byte_offset_)));
-    const auto shift = kLegacyByteBits - 1U - static_cast<uint32_t>(bit_offset_);
+    const auto shift =
+        kLegacyByteBits - 1U - static_cast<uint32_t>(bit_offset_);
     const auto bit = static_cast<uint8_t>((byte >> shift) & kShiftBit);
     ++bit_offset_;
     if (bit_offset_ == kLegacyByteBits) {
@@ -246,14 +247,14 @@ auto make_legacy_id_models(const uint32_t rescale_limit) -> legacy_id_models {
   };
 }
 
-auto parse_decimal_token(const std::string &id, const uint32_t offset,
+auto parse_decimal_token(const std::string &read_id, const uint32_t offset,
                          const uint32_t length) -> uint32_t {
-  if (static_cast<size_t>(offset) + length > id.size()) {
+  if (static_cast<size_t>(offset) + length > read_id.size()) {
     throw std::runtime_error("Corrupt legacy Spring ID token reference.");
   }
   uint32_t value = 0;
   for (uint32_t i = 0; i < length; ++i) {
-    const char ch = id.at(static_cast<size_t>(offset) + i);
+    const char ch = read_id.at(static_cast<size_t>(offset) + i);
     if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
       throw std::runtime_error("Corrupt legacy Spring digit token.");
     }
@@ -263,11 +264,11 @@ auto parse_decimal_token(const std::string &id, const uint32_t offset,
 }
 
 void decompress_one_legacy_id(
-    arithmetic_decoder &decoder, legacy_id_models &models, std::string &id,
+    arithmetic_decoder &decoder, legacy_id_models &models, std::string &read_id,
     std::string &prev_id,
     std::array<uint32_t, kMaxLegacyIdTokens> &prev_token_offsets,
     std::array<uint32_t, kMaxLegacyIdTokens> &prev_token_lengths) {
-  id.clear();
+  read_id.clear();
 
   uint32_t token_index = 0;
   for (;;) {
@@ -281,7 +282,7 @@ void decompress_one_legacy_id(
       break;
     }
 
-    const auto token_offset = static_cast<uint32_t>(id.size());
+    const auto token_offset = static_cast<uint32_t>(read_id.size());
     uint32_t token_length = 0;
     switch (token) {
     case kLegacyIdMatch: {
@@ -290,14 +291,14 @@ void decompress_one_legacy_id(
       if (static_cast<size_t>(prev_offset) + token_length > prev_id.size()) {
         throw std::runtime_error("Corrupt legacy Spring match token.");
       }
-      id.append(prev_id, prev_offset, token_length);
+      read_id.append(prev_id, prev_offset, token_length);
       break;
     }
     case kLegacyIdAlpha: {
       token_length = read_value(decoder, models.alpha_len.at(token_index));
-      id.reserve(id.size() + token_length);
+      read_id.reserve(read_id.size() + token_length);
       for (uint32_t i = 0; i < token_length; ++i) {
-        id.push_back(static_cast<char>(
+        read_id.push_back(static_cast<char>(
             read_value(decoder, models.alpha_value.at(token_index))));
       }
       break;
@@ -314,7 +315,7 @@ void decompress_one_legacy_id(
                << (3U * kLegacyByteBits);
       const std::string digits = std::to_string(value);
       token_length = static_cast<uint32_t>(digits.size());
-      id.append(digits);
+      read_id.append(digits);
       break;
     }
     case kLegacyIdDelta: {
@@ -325,16 +326,16 @@ void decompress_one_legacy_id(
           parse_decimal_token(prev_id, prev_offset, prev_length) + delta;
       const std::string digits = std::to_string(value);
       token_length = static_cast<uint32_t>(digits.size());
-      id.append(digits);
+      read_id.append(digits);
       break;
     }
     case kLegacyIdZeros: {
       token_length = read_value(decoder, models.zero_run.at(token_index));
-      id.append(token_length, '0');
+      read_id.append(token_length, '0');
       break;
     }
     case kLegacyIdChar: {
-      id.push_back(
+      read_id.push_back(
           static_cast<char>(read_value(decoder, models.chars.at(token_index))));
       token_length = 1;
       break;
@@ -352,7 +353,7 @@ void decompress_one_legacy_id(
     prev_token_offsets.fill(0);
     prev_token_lengths.fill(0);
   }
-  prev_id = id;
+  prev_id = read_id;
 }
 
 } // namespace

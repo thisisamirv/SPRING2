@@ -567,7 +567,8 @@ void expect_exact_round_trip(const RoundTripCase &round_trip) {
 
 TEST_CASE("Smoke lower-case and mixed-case bases round-trip") {
   constexpr int kRecords = 400;
-  BaseGenerator generator(7);
+  constexpr unsigned int kSeed = 7;
+  BaseGenerator generator(kSeed);
   std::string text;
   for (int record = 0; record < kRecords; ++record) {
     std::string bases = generator.bases(kShortFastqReadLength);
@@ -588,7 +589,8 @@ TEST_CASE("Smoke lower-case and mixed-case bases round-trip") {
 
 TEST_CASE("Smoke wrapped FASTA keeps its layout for long records") {
   constexpr std::size_t kRecords = 6;
-  BaseGenerator generator(11);
+  constexpr unsigned int kSeed = 11;
+  BaseGenerator generator(kSeed);
   // Longer than the short-read limit, so the long-read path is used.
   const FastaShape shape{
       .records = kRecords,
@@ -620,8 +622,17 @@ TEST_CASE("Smoke FASTA layouts exceed the 16-bit segment limit") {
   for (const std::string route : {"memory", "disk"}) {
     const auto archive = workspace.path(route + ".sp");
     const auto output = workspace.path(route + ".fasta");
-    run_spring({"-c", "--R1", input, "-o", archive, "-t", "1",
-                "--compression-route", route});
+    run_spring({
+        "-c",
+        "--R1",
+        input,
+        "-o",
+        archive,
+        "-t",
+        "1",
+        "--compression-route",
+        route,
+    });
     const auto preview = smoke_test_support::run_spring_capture(
         {"--preview", "-i", archive, "--json"});
     REQUIRE(preview.status == 0);
@@ -636,7 +647,8 @@ TEST_CASE("Smoke FASTA records without sequence lines are preserved") {
   constexpr std::size_t kRecords = 60;
   constexpr std::size_t kLength = 120;
   constexpr std::size_t kEmptyEvery = 4;
-  BaseGenerator generator(13);
+  constexpr unsigned int kSeed = 13;
+  BaseGenerator generator(kSeed);
   const FastaShape shape{
       .records = kRecords,
       .length = kLength,
@@ -651,7 +663,8 @@ TEST_CASE("Smoke FASTA records without sequence lines are preserved") {
 
 TEST_CASE("Smoke FASTQ with a trailing blank line round-trips exactly") {
   constexpr int kRecords = 100;
-  BaseGenerator generator(17);
+  constexpr unsigned int kSeed = 17;
+  BaseGenerator generator(kSeed);
   const std::string text =
       fastq_text(generator, {
                                 .records = kRecords,
@@ -674,7 +687,8 @@ TEST_CASE(
   constexpr std::size_t kGenomeLength = 20000;
   constexpr int kReads = 270000;
   constexpr unsigned kGenomeStartRandomShift = 8U;
-  BaseGenerator generator(19);
+  constexpr unsigned int kSeed = 19;
+  BaseGenerator generator(kSeed);
   const std::string genome = generator.bases(kGenomeLength);
   const SmokeWorkspace workspace("strip_order_many_blocks");
   const auto input = workspace.path("input.fastq");
@@ -683,9 +697,8 @@ TEST_CASE(
   {
     std::ofstream out(input, std::ios::binary);
     for (int record = 0; record < kReads; ++record) {
-      const std::size_t start =
-          (generator.next() >> kGenomeStartRandomShift) %
-          (genome.size() - kTinyFastqReadLength);
+      const std::size_t start = (generator.next() >> kGenomeStartRandomShift) %
+                                (genome.size() - kTinyFastqReadLength);
       out << "@r" << record << "\n"
           << genome.substr(start, kTinyFastqReadLength) << "\n+\n"
           << std::string(kTinyFastqReadLength, 'I') << "\n";

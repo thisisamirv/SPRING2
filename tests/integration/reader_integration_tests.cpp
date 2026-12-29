@@ -8,6 +8,7 @@
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <ios>
@@ -65,8 +66,7 @@ void expect_single_end_digests(SpringReader &reader,
   std::array<uint32_t, 2> seq_crc{};
   std::array<uint32_t, 2> qual_crc{};
   std::array<uint32_t, 2> id_crc{};
-  reader.get_digests(
-      {.sequence = seq_crc, .quality = qual_crc, .id = id_crc});
+  reader.get_digests({.sequence = seq_crc, .quality = qual_crc, .id = id_crc});
   CHECK(seq_crc.at(0) == cp.read_info.sequence_crc[0]);
   CHECK(qual_crc.at(0) == cp.read_info.quality_crc[0]);
   CHECK(id_crc.at(0) == cp.read_info.id_crc[0]);
@@ -193,7 +193,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(original) +
              " -t 1");
   auto members = spring::read_all_files_from_tar_memory(original);
-  constexpr std::size_t unused_bytes = 16U * 1024U * 1024U;
+  constexpr std::size_t unused_bytes = std::size_t{16} * 1024U * 1024U;
   members["quality_1.99"] = std::string(unused_bytes, 'x');
   members[spring::kIntegrityManifestName] =
       spring::serialize_integrity_manifest(
@@ -202,14 +202,16 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
 
   std::ostringstream logs;
   struct CaptureDebug {
-    std::streambuf *previous;
-    explicit CaptureDebug(std::ostringstream &output)
-        : previous(std::cout.rdbuf(output.rdbuf())) {
+    integration_test_support::ScopedCoutCapture capture;
+    explicit CaptureDebug(std::ostringstream &output) : capture(output) {
       spring::Logger::set_level(spring::log_level::debug);
     }
-    ~CaptureDebug() {
+    CaptureDebug(const CaptureDebug &) = delete;
+    auto operator=(const CaptureDebug &) -> CaptureDebug & = delete;
+    CaptureDebug(CaptureDebug &&) = delete;
+    auto operator=(CaptureDebug &&) -> CaptureDebug & = delete;
+    ~CaptureDebug() noexcept {
       spring::Logger::set_level(spring::log_level::quiet);
-      std::cout.rdbuf(previous);
     }
   };
   {
@@ -275,44 +277,52 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
                   std::runtime_error);
 }
 
-TEST_CASE("First-block reader matches historical archive records") {
+void expect_matching_records(const ReadRecord &actual,
+                             const ReadRecord &expected) {
+  CHECK(actual.id == expected.id);
+  CHECK(actual.sequence == expected.sequence);
+  CHECK(actual.quality == expected.quality);
+}
+
+void expect_first_block_matches(const std::string &archive,
+                                SpringReaderLane lane) {
   constexpr int kMaxComparedRecords = 20;
+  SpringReader full(archive, lane, 1);
+  SpringReader first(archive, lane, 1, spring::SpringReaderScope::FirstBlock);
+  REQUIRE(full.paired_end() == first.paired_end());
+  ReadRecord actual;
+  ReadRecord actual_mate;
+  ReadRecord expected;
+  ReadRecord expected_mate;
+  int count = 0;
+  while (count < kMaxComparedRecords &&
+         (first.paired_end() ? first.next(actual, actual_mate)
+                             : first.next(actual))) {
+    const bool got_expected = full.paired_end()
+                                  ? full.next(expected, expected_mate)
+                                  : full.next(expected);
+    REQUIRE(got_expected);
+    expect_matching_records(actual, expected);
+    if (first.paired_end()) {
+      expect_matching_records(actual_mate, expected_mate);
+    }
+    ++count;
+  }
+  CHECK(count > 0);
+}
+
+TEST_CASE("First-block reader matches historical archive records") {
   for (const std::string version : {"1.0.0", "1.4.0"}) {
-    for (const auto &[fixture, lane] :
-         std::array{std::pair{"dna_se_fastq.sp", SpringReaderLane::Reads},
-                    std::pair{"dna_se_fasta.sp", SpringReaderLane::Reads},
-                    std::pair{"dna_pe_fastq.sp", SpringReaderLane::Reads},
-                    std::pair{"sc_atac.sp", SpringReaderLane::Read3},
-                    std::pair{"sc_atac.sp", SpringReaderLane::Index}}) {
+    for (const auto &[fixture, lane] : std::array{
+             std::pair{"dna_se_fastq.sp", SpringReaderLane::Reads},
+             std::pair{"dna_se_fasta.sp", SpringReaderLane::Reads},
+             std::pair{"dna_pe_fastq.sp", SpringReaderLane::Reads},
+             std::pair{"sc_atac.sp", SpringReaderLane::Read3},
+             std::pair{"sc_atac.sp", SpringReaderLane::Index},
+         }) {
       const auto archive =
           asset_path((fs::path("compat") / version / fixture).string());
-      SpringReader full(archive, lane, 1);
-      SpringReader first(archive, lane, 1,
-                         spring::SpringReaderScope::FirstBlock);
-      REQUIRE(full.paired_end() == first.paired_end());
-      ReadRecord actual;
-      ReadRecord actual_mate;
-      ReadRecord expected;
-      ReadRecord expected_mate;
-      int count = 0;
-      while (count < kMaxComparedRecords &&
-             (first.paired_end() ? first.next(actual, actual_mate)
-                                 : first.next(actual))) {
-        const bool got_expected = full.paired_end()
-                                      ? full.next(expected, expected_mate)
-                                      : full.next(expected);
-        REQUIRE(got_expected);
-        CHECK(actual.id == expected.id);
-        CHECK(actual.sequence == expected.sequence);
-        CHECK(actual.quality == expected.quality);
-        if (first.paired_end()) {
-          CHECK(actual_mate.id == expected_mate.id);
-          CHECK(actual_mate.sequence == expected_mate.sequence);
-          CHECK(actual_mate.quality == expected_mate.quality);
-        }
-        ++count;
-      }
-      CHECK(count > 0);
+      expect_first_block_matches(archive, lane);
     }
   }
 }
@@ -357,7 +367,7 @@ TEST_CASE("SpringReader leaves the global progress bar alone") {
              q(archive_path) + " -t 1");
 
   spring::Logger::set_level(spring::log_level::quiet);
-  std::ostringstream rendered;
+  const std::ostringstream rendered;
   int records_read = 0;
   {
     spring::ProgressBar bar(true);

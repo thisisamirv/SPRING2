@@ -719,8 +719,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_4k(
     }
 
     for (other_index -= prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-         index >= other_index;
-         index -= 1) {
+         index >= other_index; index -= 1) {
       c1 = c0;
       c0 = text[index];
       f1 = f0;
@@ -808,8 +807,7 @@ static sa_sint_t libsais_count_and_gather_lms_suffixes_32s_2k(
     }
 
     for (other_index -= prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-         index >= other_index;
-         index -= 1) {
+         index >= other_index; index -= 1) {
       c1 = c0;
       c0 = text[index];
       f1 = f0;
@@ -901,8 +899,7 @@ static sa_sint_t libsais_count_and_gather_compacted_lms_suffixes_32s_2k(
     }
 
     for (other_index -= prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-         index >= other_index;
-         index -= 1) {
+         index >= other_index; index -= 1) {
       c1 = c0;
       c0 = text[index];
       f1 = f0;
@@ -1038,6 +1035,7 @@ static void libsais_count_suffixes_32s(const sa_sint_t *RESTRICT text,
        index < other_index; index += LIBSAIS_UNROLLED_ITEMS) {
     libsais_prefetchr(&text[index + prefetch_distance]);
 
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
     buckets[text[index + 0]]++;
     buckets[text[index + 1]]++;
     buckets[text[index + 2]]++;
@@ -1046,6 +1044,7 @@ static void libsais_count_suffixes_32s(const sa_sint_t *RESTRICT text,
     buckets[text[index + 5]]++;
     buckets[text[index + 6]]++;
     buckets[text[index + 7]]++;
+    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
   }
 
   for (other_index += LIBSAIS_UNROLLED_ITEMS - 1; index < other_index;
@@ -1390,9 +1389,8 @@ static void libsais_radix_sort_lms_suffixes_32s_6k(
   }
 
   for (other_index -=
-           (2 * prefetch_distance) + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-       index >= other_index;
-       index -= 1) {
+       (2 * prefetch_distance) + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+       index >= other_index; index -= 1) {
     sa_sint_t suffix_position = SA[index];
     SA[--induction_bucket[text[suffix_position]]] = suffix_position;
   }
@@ -1437,9 +1435,8 @@ static void libsais_radix_sort_lms_suffixes_32s_2k(
   }
 
   for (other_index -=
-           (2 * prefetch_distance) + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-       index >= other_index;
-       index -= 1) {
+       (2 * prefetch_distance) + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+       index >= other_index; index -= 1) {
     sa_sint_t suffix_position = SA[index];
     SA[--induction_bucket[BUCKETS_INDEX2(text[suffix_position], 0)]] =
         suffix_position;
@@ -1552,9 +1549,8 @@ static void libsais_radix_sort_set_markers_32s_6k(
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   for (index = serial_block_start,
-      other_index =
-           serial_block_start + serial_block_size - prefetch_distance -
-           (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+      other_index = serial_block_start + serial_block_size - prefetch_distance -
+                    (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(&induction_bucket[index + (2 * prefetch_distance)]);
 
@@ -1588,9 +1584,8 @@ static void libsais_radix_sort_set_markers_32s_4k(
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   for (index = serial_block_start,
-      other_index =
-           serial_block_start + serial_block_size - prefetch_distance -
-           (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+      other_index = serial_block_start + serial_block_size - prefetch_distance -
+                    (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(
         &induction_bucket[BUCKETS_INDEX2(index + (2 * prefetch_distance), 0)]);
@@ -2243,9 +2238,8 @@ static void libsais_partial_sorting_shift_markers_32s_6k_serial(
     fast_sint_t other_index = 0;
     sa_sint_t suffix_marker = SAINT_MIN;
     for (index = (fast_sint_t)buckets[BUCKETS_INDEX4(symbol, 0)] - 1,
-        other_index =
-             (fast_sint_t)temp_bucket[BUCKETS_INDEX2(symbol - 1, 0)] +
-             (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+        other_index = (fast_sint_t)temp_bucket[BUCKETS_INDEX2(symbol - 1, 0)] +
+                      (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
          index >= other_index; index -= LIBSAIS_UNROLLED_QUAD_ITEMS) {
       libsais_prefetchw(&SA[index - prefetch_distance]);
 
@@ -3026,9 +3020,8 @@ static sa_sint_t libsais_renumber_lms_suffixes_8u(sa_sint_t *RESTRICT SA,
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   for (index = serial_block_start,
-      other_index =
-           serial_block_start + serial_block_size - prefetch_distance -
-           (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+      other_index = serial_block_start + serial_block_size - prefetch_distance -
+                    (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(&SA[index + (2 * prefetch_distance)]);
 
@@ -3203,9 +3196,8 @@ libsais_renumber_distinct_lms_suffixes_32s_4k(sa_sint_t *RESTRICT SA,
   sa_sint_t p2 = 0;
   sa_sint_t p3 = 0;
   for (index = serial_block_start,
-      other_index =
-           serial_block_start + serial_block_size - prefetch_distance -
-           (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+      other_index = serial_block_start + serial_block_size - prefetch_distance -
+                    (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -3446,8 +3438,7 @@ static sa_sint_t libsais_renumber_and_mark_distinct_lms_suffixes_32s_1k_serial(
     }
 
     for (other_index += prefetch_distance + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
-         index < other_index;
-         index += 1) {
+         index < other_index; index += 1) {
       SAm[((sa_uint_t)SA[index] >> 1U)] =
           SA[index + 1] - SA[index] + 1 + SAINT_MIN;
     }
@@ -3572,9 +3563,8 @@ static void libsais_reconstruct_lms_suffixes(sa_sint_t *RESTRICT SA,
   fast_sint_t index = 0;
   fast_sint_t other_index = 0;
   for (index = serial_block_start,
-      other_index =
-           serial_block_start + serial_block_size - prefetch_distance -
-           (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+      other_index = serial_block_start + serial_block_size - prefetch_distance -
+                    (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchw(&SA[index + (2 * prefetch_distance)]);
 
@@ -4563,8 +4553,8 @@ static sa_sint_t libsais_renumber_unique_and_nonunique_lms_suffixes_32s(
     SAm[(p3 >> 1U)] = s3 - unique_count;
   }
 
-  for (other_index += (2 * (sa_sint_t)prefetch_distance) +
-                      (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
+  for (other_index +=
+       (2 * (sa_sint_t)prefetch_distance) + (LIBSAIS_UNROLLED_QUAD_ITEMS - 1);
        index < other_index; index += 1) {
     sa_uint_t suffix_position = (sa_uint_t)SA[index];
     sa_sint_t suffix_value = SAm[(suffix_position >> 1U)];
@@ -4725,9 +4715,8 @@ libsais_merge_unique_lms_suffixes_32s(LIBSAIS_TEXT_SUFFIX_BUFFERS text_buffers,
   sa_sint_t other_index = 0;
   fast_sint_t tmp = *SAnm++;
   for (index = (sa_sint_t)serial_block_start,
-      other_index =
-           (sa_sint_t)serial_block_start + (sa_sint_t)serial_block_size -
-           LIBSAIS_MERGE_UNROLL_SLACK;
+      other_index = (sa_sint_t)serial_block_start +
+                    (sa_sint_t)serial_block_size - LIBSAIS_MERGE_UNROLL_SLACK;
        index < other_index; index += LIBSAIS_UNROLLED_QUAD_ITEMS) {
     libsais_prefetchr(&text[index + prefetch_distance]);
 
@@ -4997,11 +4986,10 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
     goto child_completed;
   }
 
-  sa_sint_t alignment =
-      (fs - LIBSAIS_SORT_LARGE_ALIGNMENT) / alphabet_size >=
-              LIBSAIS_32S_6K_BUCKET_SLOT_COUNT
-          ? (sa_sint_t)LIBSAIS_SORT_LARGE_ALIGNMENT
-          : (sa_sint_t)LIBSAIS_SORT_SMALL_ALIGNMENT;
+  sa_sint_t alignment = (fs - LIBSAIS_SORT_LARGE_ALIGNMENT) / alphabet_size >=
+                                LIBSAIS_32S_6K_BUCKET_SLOT_COUNT
+                            ? (sa_sint_t)LIBSAIS_SORT_LARGE_ALIGNMENT
+                            : (sa_sint_t)LIBSAIS_SORT_SMALL_ALIGNMENT;
   sa_sint_t *RESTRICT buckets =
       (fs - alignment) / alphabet_size >= LIBSAIS_32S_6K_BUCKET_SLOT_COUNT
           ? (sa_sint_t *)libsais_align_up(
@@ -5011,7 +4999,8 @@ static sa_sint_t libsais_main_32s_6k(LIBSAIS_SORT_FRAME *frame,
                     alignment],
                 (size_t)alignment * sizeof(sa_sint_t))
           : &SA[length + fs -
-                (LIBSAIS_32S_6K_BUCKET_SLOT_COUNT * (fast_sint_t)alphabet_size)];
+                (LIBSAIS_32S_6K_BUCKET_SLOT_COUNT *
+                 (fast_sint_t)alphabet_size)];
   buckets = (LIBSAIS_LOCAL_BUFFER_SIZE > fs) ? local_buffer : buckets;
 
   sa_sint_t suffix_count = libsais_count_and_gather_lms_suffixes_32s_4k_serial(
@@ -5631,6 +5620,7 @@ static void libsais_bwt_copy_8u(uint8_t *RESTRICT output,
        index < other_index; index += LIBSAIS_UNROLLED_ITEMS) {
     libsais_prefetchr(&workspace[index + prefetch_distance]);
 
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
     output[index + 0] = (uint8_t)workspace[index + 0];
     output[index + 1] = (uint8_t)workspace[index + 1];
     output[index + 2] = (uint8_t)workspace[index + 2];
@@ -5639,6 +5629,7 @@ static void libsais_bwt_copy_8u(uint8_t *RESTRICT output,
     output[index + 5] = (uint8_t)workspace[index + 5];
     output[index + 6] = (uint8_t)workspace[index + 6];
     output[index + 7] = (uint8_t)workspace[index + 7];
+    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
   }
 
   for (other_index += LIBSAIS_UNROLLED_ITEMS - 1; index < other_index;
@@ -5758,6 +5749,7 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
       word1 >>= CHAR_BIT;
       copy3[word1]++;
 
+      // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
       word0 = ((const uint32_t *)(const void *)T_p)[4];
       word1 = ((const uint32_t *)(const void *)T_p)[5];
       copy0[(uint8_t)word2]++;
@@ -5862,6 +5854,7 @@ static void libsais_unbwt_compute_histogram(const uint8_t *RESTRICT text,
 
       word0 = ((const uint32_t *)(const void *)T_p)[16];
       word1 = ((const uint32_t *)(const void *)T_p)[17];
+      // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
       copy0[(uint8_t)word2]++;
       word2 >>= CHAR_BIT;
       copy1[(uint8_t)word2]++;
@@ -5936,6 +5929,7 @@ static void libsais_unbwt_transpose_bucket2(sa_uint_t *RESTRICT bucket2) {
         sa_uint_t *bucket2_cy =
             &bucket2[(symbol * ALPHABET_SIZE) + second_word];
 
+        // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
         sa_uint_t tmp00 = bucket2_yc[(size_t)0 * ALPHABET_SIZE];
         bucket2_yc[(size_t)0 * ALPHABET_SIZE] = bucket2_cy[0];
         bucket2_cy[0] = tmp00;
@@ -5984,6 +5978,7 @@ static void libsais_unbwt_transpose_bucket2(sa_uint_t *RESTRICT bucket2) {
         sa_uint_t tmp15 = bucket2_yc[(size_t)15 * ALPHABET_SIZE];
         bucket2_yc[(size_t)15 * ALPHABET_SIZE] = bucket2_cy[15];
         bucket2_cy[15] = tmp15;
+        // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
       }
     }
   }
@@ -5999,7 +5994,7 @@ static void libsais_unbwt_compute_bigram_histogram_single(
     sum += bucket1[symbol];
     bucket1[symbol] = (sa_uint_t)prev;
     if (prev != sum) {
-      sa_uint_t *RESTRICT bucket2_p = &bucket2[symbol << 8U];
+      sa_uint_t *RESTRICT bucket2_p = &bucket2[symbol << CHAR_BIT];
 
       {
         fast_uint_t hi = index;
@@ -6081,7 +6076,7 @@ static void libsais_unbwt_calculate_biPSI(const uint8_t *RESTRICT text,
         fast_uint_t pair_index =
             (((fast_uint_t)text[bucket_position +
                                 ((fast_uint_t)0 - (fast_uint_t)(offset < 0))])
-             << 8U) +
+             << CHAR_BIT) +
             symbol;
         permutation[bucket2[pair_index]++] = (sa_uint_t)scan_index;
       }
@@ -6103,7 +6098,7 @@ static void libsais_unbwt_calculate_biPSI(const uint8_t *RESTRICT text,
         fast_uint_t pair_index =
             (((fast_uint_t)text[bucket_position +
                                 ((fast_uint_t)0 - (fast_uint_t)(offset < 0))])
-             << 8U) +
+             << CHAR_BIT) +
             symbol;
         permutation[bucket2[pair_index]++] = (sa_uint_t)scan_index;
       }
@@ -6891,6 +6886,7 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
     libsais_unbwt_decode_3(
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2,
         ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
   } else if (blocks == 5) {
     fast_uint_t i0 = samples[0];
     fast_uint_t i1 = samples[1];
@@ -6942,6 +6938,7 @@ static void libsais_unbwt_decode(uint8_t *RESTRICT output,
         output + offset + (2 * (remainder >> 1U)), &params, &i0, &i1, &i2, &i3,
         &i4, &i5, &i6, ((fast_uint_t)sample_rate >> 1U) - (remainder >> 1U));
   }
+  // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 }
 
 static void libsais_unbwt_decode_serial(const uint8_t *RESTRICT text,

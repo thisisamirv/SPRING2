@@ -11,7 +11,7 @@ TEST_CASE("Test output working directory is under out/tests") {
                                     SPRING_TEST_OUTPUT_DIR));
 }
 
-auto run_spring_tests(int argc, char **argv) -> int {
+auto run_spring_tests(int argc, const char *const *argv) -> int {
   try {
     std::filesystem::create_directories(SPRING_TEST_OUTPUT_DIR);
     std::filesystem::current_path(SPRING_TEST_OUTPUT_DIR);

@@ -86,7 +86,7 @@ auto build_fasta_layout_block_bytes_v3(const FastaLineSegments &segments,
     -> std::vector<char>;
 
 void decode_fasta_layout_block_bytes(
-    std::string_view bytes, FastaLineSegments &segments_out, uint32_t num_reads,
+    std::string_view bytes, uint32_t num_reads, FastaLineSegments &segments_out,
     uint32_t archive_format_version = ARCHIVE_FORMAT_VERSION_V2);
 
 // Per-input-stream observations made while records are ingested. Content and
@@ -197,8 +197,8 @@ void safe_bsc_str_array_decompress_bytes(std::string_view input_bytes,
 // Detailed Gzip probing.
 void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
                                 uint8_t &flg, uint32_t &mtime, uint8_t &xfl,
-                                uint8_t &os, std::string &name, bool &is_bgzf,
-                                uint16_t &bgzf_block_size,
+                                uint8_t &gzip_os, std::string &name,
+                                bool &is_bgzf, uint16_t &bgzf_block_size,
                                 uint64_t &uncompressed_size,
                                 uint64_t &compressed_size,
                                 uint32_t &member_count);

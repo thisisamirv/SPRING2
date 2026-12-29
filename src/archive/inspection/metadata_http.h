@@ -6,7 +6,7 @@
 namespace spring {
 
 struct metadata_http_response {
-  int status;
+  int status = 0;
   std::string body;
 };
 

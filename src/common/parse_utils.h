@@ -32,7 +32,7 @@ auto find_id_pattern(const std::string &id_1, const std::string &id_2)
     -> uint8_t;
 auto check_id_pattern(const std::string &id_1, const std::string &id_2,
                       uint8_t paired_id_code) -> bool;
-void modify_id(std::string &id, uint8_t paired_id_code);
+void modify_id(std::string &read_id, uint8_t paired_id_code);
 
 } // namespace spring
 

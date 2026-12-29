@@ -41,10 +41,10 @@ extern "C" {
  * Export macro
  * ------------------------------------------------------------------------ */
 
-#if defined(SPRING2_STATIC_DEFINE)
+#ifdef SPRING2_STATIC_DEFINE
 #define SPRING2_API
 #elif defined(_WIN32) || defined(__CYGWIN__)
-#if defined(SPRING2_BUILDING_LIBRARY)
+#ifdef SPRING2_BUILDING_LIBRARY
 #define SPRING2_API __declspec(dllexport)
 #else
 #define SPRING2_API __declspec(dllimport)
@@ -96,7 +96,7 @@ typedef enum spring2_status {
   SPRING2_ERROR_INTEGRITY = -5,   /* a stored digest did not match */
   SPRING2_ERROR_STATE = -6,       /* call not valid in the current state */
   SPRING2_ERROR_NO_MEMORY = -7,
-  SPRING2_ERROR_INTERNAL = -8
+  SPRING2_ERROR_INTERNAL = -8,
 } spring2_status;
 
 /* Short, static name of a status code, e.g. "SPRING2_ERROR_FORMAT". */
@@ -143,7 +143,7 @@ typedef struct spring2_reader spring2_reader; /* opaque */
 typedef enum spring2_lane {
   SPRING2_LANE_READS = 0, /* R1 (and R2 when paired) */
   SPRING2_LANE_READ3 = 1, /* R3 */
-  SPRING2_LANE_INDEX = 2  /* I1 (and I2 when present) */
+  SPRING2_LANE_INDEX = 2, /* I1 (and I2 when present) */
 } spring2_lane;
 
 /* One FASTQ/FASTA record. Pointers refer to storage owned by the reader and

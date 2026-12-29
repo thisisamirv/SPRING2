@@ -38,8 +38,7 @@ static int write_unsigned(unsigned int value) {
     divisor *= DECIMAL_BASE;
   }
   do {
-    if (fputc((int)('0' + ((value / divisor) % DECIMAL_BASE)), stderr) ==
-        EOF) {
+    if (fputc((int)('0' + ((value / divisor) % DECIMAL_BASE)), stderr) == EOF) {
       return EOF;
     }
     divisor /= DECIMAL_BASE;
@@ -530,7 +529,7 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
   enum {
     TAR_HEADER_BYTES = 512,
     CORRUPT_PAYLOAD_OFFSET = 8,
-    MIN_ARCHIVE_BYTES = 2 * TAR_HEADER_BYTES
+    MIN_ARCHIVE_BYTES = 2 * TAR_HEADER_BYTES,
   };
   char *archive = join_path(paths.data_dir, "compat/1.4.0/dna_se_fastq.sp");
   size_t size = 0;
@@ -545,7 +544,8 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
   }
   /* Flip a byte inside the first member payload (cp.bin). */
   bytes[TAR_HEADER_BYTES + CORRUPT_PAYLOAD_OFFSET] =
-      (char)(bytes[TAR_HEADER_BYTES + CORRUPT_PAYLOAD_OFFSET] == 'X' ? 'Y' : 'X');
+      (char)(bytes[TAR_HEADER_BYTES + CORRUPT_PAYLOAD_OFFSET] == 'X' ? 'Y'
+                                                                     : 'X');
   out = open_binary_output_cloexec(paths.scratch);
   CHECK(out != NULL);
   if (out == NULL) {

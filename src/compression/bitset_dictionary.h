@@ -19,13 +19,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <iomanip>
 #include <ios>
 #include <memory>
+#include <ostream>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -124,6 +127,8 @@ public:
 };
 
 namespace detail {
+
+inline constexpr unsigned char kAsciiLimit = 128;
 
 inline void install_external_mphf_disk_write_guard() {
   static const bool installed = [] {
@@ -548,8 +553,9 @@ void stringtobitset(const std::string &sequence, const uint16_t readlen,
         static_cast<unsigned char>(dna_ascii_upper(sequence.at(index)));
     // Uppercase ACGTN are < 128, so both 128- and 256-wide basemask tables are
     // safe. Reject high-bit / non-DNA before indexing.
-    if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
-                         upper != 'T' && upper != 'N')) {
+    if (upper >= detail::kAsciiLimit ||
+        (upper != 'A' && upper != 'C' && upper != 'G' && upper != 'T' &&
+         upper != 'N')) {
       throw std::runtime_error(std::string("Invalid DNA base '") +
                                sequence.at(index) +
                                "' while packing bitset (expected ACGTN)");
@@ -814,8 +820,9 @@ void chartobitset(const char *sequence, const int readlen,
         static_cast<unsigned char>(dna_ascii_upper(spring::at(bases, index)));
     // Match stringtobitset: uppercase then reject before indexing so both
     // 128- and 256-wide basemask tables stay in-bounds.
-    if (upper >= 128 || (upper != 'A' && upper != 'C' && upper != 'G' &&
-                         upper != 'T' && upper != 'N')) {
+    if (upper >= detail::kAsciiLimit ||
+        (upper != 'A' && upper != 'C' && upper != 'G' && upper != 'T' &&
+         upper != 'N')) {
       throw std::runtime_error(std::string("Invalid DNA base '") +
                                spring::at(bases, index) +
                                "' while packing bitset (expected ACGTN)");

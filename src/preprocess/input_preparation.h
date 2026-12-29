@@ -8,6 +8,8 @@
 #include "params.h"
 #include "quality_id_reordering.h"
 #include "read_reordering.h"
+#include "sra_accessions.h"
+#include "text_format.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>

@@ -6,8 +6,8 @@ to annotation lines; a range lists both endpoints. Platform-conditional entries
 are included even when inactive on the current host. Build outputs, ignored
 files, and external dependencies are excluded.
 
-Counts are sites, not individual check names: 50 clang-tidy sites, no inline
-Cppcheck suppressions, 12 IWYU annotations, and no Python suppressions. The
+Counts are sites, not individual check names: 55 clang-tidy sites, no inline
+Cppcheck suppressions, 11 IWYU annotations, and no Python suppressions. The
 compiler-warning and configuration sections are listed separately. An entry
 here does not imply that it is necessary or active in every configuration.
 
@@ -32,12 +32,13 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 52 NEXTLINE `hicpp-deprecated-headers,modernize-deprecated-headers`; 386 NEXTLINE `misc-const-correctness`; 602, 614, 1355 NEXTLINE and 1364–1385 RANGE `misc-include-cleaner`; 1373–1383 RANGE `cppcoreguidelines-pro-type-reinterpret-cast`
 - [tests/integration/integration_test_support.cpp](../../tests/integration/integration_test_support.cpp): 555, 558 NEXTLINE `bugprone-command-processor,cert-env33-c,concurrency-mt-unsafe`
 - [tests/integration/reorder_integration_tests.cpp](../../tests/integration/reorder_integration_tests.cpp): 59 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
-- [tests/support/doctest.h](../../tests/support/doctest.h): 129 INLINE `bugprone-macro-parentheses`; 21–9234 RANGE `google-explicit-constructor,google-runtime-int,google-runtime-float,bugprone-empty-catch,bugprone-invalid-enum-default-initialization,bugprone-macro-parentheses,bugprone-signed-bitwise,cppcoreguidelines-avoid-c-arrays,cppcoreguidelines-avoid-non-const-global-variables,cppcoreguidelines-explicit-constructor,cppcoreguidelines-macro-usage,cppcoreguidelines-missing-std-forward,cppcoreguidelines-non-private-member-variables-in-classes,cppcoreguidelines-owning-memory,cppcoreguidelines-pro-type-const-cast,cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-type-union-access,cppcoreguidelines-rvalue-reference-param-not-moved,cppcoreguidelines-use-enum-class,google-build-using-namespace,misc-explicit-constructor,misc-non-private-member-variables-in-classes,misc-static-initialization-cycle,modernize-avoid-c-arrays,modernize-type-traits,modernize-use-constraints,modernize-use-trailing-return-type,performance-enum-size,readability-identifier-length,readability-redundant-typename`
 - [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 17 NEXTLINE `modernize-deprecated-headers`
 - [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 109, 177 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tools/dev/lint/system-stubs/TargetConditionals.h](../../tools/dev/lint/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
 - [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 98, 117, 134, 157 NEXTLINE `misc-include-cleaner`; 108, 148 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 244–340, 3255–3887 RANGE `portability-simd-intrinsics`
+- [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 3621–3705 and 3960–4026 RANGE `cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers` for unrolled SIMD offsets.
 - [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 662 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 3930–4992 RANGE `bugprone-signed-bitwise,readability-identifier-length,bugprone-easily-swappable-parameters,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 4956–4969 RANGE `misc-redundant-expression`
+- [vendor/scripts/libsais.c](../../vendor/scripts/libsais.c): 1041–1050, 5636–5645, 5765–5870, 5945–5994, and 6902–6954 RANGE `cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers` for unrolled offsets and dispatch counts.
 - [vendor/scripts/zlib.c](../../vendor/scripts/zlib.c): 837, 843 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2604, 2719, 2723 NEXTLINE `misc-include-cleaner`
 
 ## Cppcheck
@@ -46,11 +47,11 @@ No inline suppressions. The remaining driver-level suppression is listed below.
 
 ## IWYU include annotations
 
+- [src/archive/inspection/metadata_http.cpp](../../src/archive/inspection/metadata_http.cpp): KEEP `windows.h`
 - [src/common/platform.cpp](../../src/common/platform.cpp): 25 KEEP `windows.h`
 - [src/common/pthash_windefs.h](../../src/common/pthash_windefs.h): 16 KEEP `windows.h`
 - [src/pch.h](../../src/pch.h): 9–42 EXPORT RANGE
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 29 KEEP `windows.h`; 40 KEEP `mach/mach.h`
-- [tests/support/doctest.h](../../tests/support/doctest.h): 4794 EXPORT `AfxWin.h`; 4796 EXPORT `windows.h`
 - [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
 - [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
 - [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 169 KEEP `TargetConditionals.h`; 172 KEEP `windows.h`
@@ -64,13 +65,13 @@ None.
 These are compiler diagnostics, not the inline clang-tidy, Cppcheck, or IWYU
 sites counted above. In the lists below each entry is `line:warning`.
 
-- [tests/support/doctest.h](../../tests/support/doctest.h): 24 `clang system_header`. Its warning-control macros are defined at 96–137 and invoked as follows:
-  - Clang: 142:`-Wunknown-pragmas`, 143:`-Wunknown-warning-option`, 144:`-Wweak-vtables`, 145:`-Wpadded`, 146:`-Wmissing-prototypes`, 147:`-Wc++98-compat`, 148:`-Wc++98-compat-pedantic`, 149:`-Wunsafe-buffer-usage`, 150:`-Wunused-macros`, 198:`-Wnon-virtual-dtor`, 199:`-Wdeprecated`, 213:`-Wglobal-constructors`, 214:`-Wexit-time-destructors`, 215:`-Wsign-conversion`, 216:`-Wshorten-64-to-32`, 217:`-Wmissing-variable-declarations`, 218:`-Wswitch`, 219:`-Wswitch-enum`, 220:`-Wcovered-switch-default`, 221:`-Wmissing-noreturn`, 222:`-Wdisabled-macro-expansion`, 223:`-Wmissing-braces`, 224:`-Wmissing-field-initializers`, 225:`-Wunused-member-function`, 226:`-Wunused-function`, 227:`-Wnrvo`.
-  - Clang, continued: 500:`-Wunused-function`, 509:`-Wglobal-constructors`, 1092:`-Wmicrosoft-cast`, 1572:`-Wsign-conversion`, 1573:`-Wsign-compare`, 1823:`-Wunused-comparison`, 1851:`-Wsign-conversion`, 1852:`-Wsign-compare`, 2231:`-Wexit-time-destructors`, 2866:`-Wexit-time-destructors`, 4049:`-Wunused-macros`, 4692:`-Wswitch-enum`, 4753:`-Wnonportable-system-include-path`, 4854:`-Wdeprecated-declarations`, 4865:`-Wcovered-switch-default`, 6500:`-Wdeprecated-declarations`, 6753:`-Wnull-dereference`.
-  - GCC: 153:`-Wunknown-pragmas`, 154:`-Wpragmas`, 155:`-Weffc++`, 156:`-Wstrict-overflow`, 157:`-Wstrict-aliasing`, 158:`-Wmissing-declarations`, 159:`-Wuseless-cast`, 160:`-Wnoexcept`, 201:`-Wctor-dtor-privacy`, 202:`-Wnon-virtual-dtor`, 203:`-Wsign-promo`, 229:`-Wconversion`, 230:`-Wsign-conversion`, 231:`-Wmissing-field-initializers`, 232:`-Wmissing-braces`, 233:`-Wswitch`, 234:`-Wswitch-enum`, 235:`-Wswitch-default`, 236:`-Wunsafe-loop-optimizations`, 237:`-Wold-style-cast`, 238:`-Wunused-function`, 239:`-Wmultiple-inheritance`, 240:`-Wsuggest-attribute`, 241:`-Wnrvo`.
-  - GCC, continued: 550:`-Wredundant-decls`, 1576:`-Wsign-conversion`, 1577:`-Wsign-compare`, 1855:`-Wsign-conversion`, 1856:`-Wsign-compare`, 2734:`-Wuseless-cast`, 2867:`-Wmissing-field-initializers`, 4694:`-Wswitch-enum`, 6450:`-Wcatch-value`, 6499:`-Wdeprecated-declarations`, 6754:`-Wnull-dereference`, 8470:`-Wmaybe-uninitialized`.
-  - MSVC: 164:`4514`, 165:`4571`, 166:`4710`, 167:`4711`, 169:`4616`, 170:`4619`, 171:`4996`, 172:`4706`, 173:`4512`, 174:`4127`, 175:`4820`, 176:`4625`, 177:`4626`, 178:`5027`, 179:`5026`, 180:`4640`, 181:`5045`, 182:`5264`, 184:`26439`, 185:`26495`, 186:`26451`, 187:`26444`, 188:`26812`, 205:`4623`, 243:`4267`, 244:`4530`, 245:`4577`, 246:`4774`, 247:`4365`, 248:`5039`, 249:`4800`, 250:`5245`.
-  - MSVC, continued: 580:`4643`, 582:`5285`, 1056:`4866`, 1089:`4180`, 1582:`4388`, 1583:`4389`, 1584:`4018`, 1860:`4388`, 1861:`4389`, 1862:`4018`, 1875:`4800`, 2119:`26434`, 2349:`4866`, 2865:`4640`, 4683:`4061`, 4757:`4350`, 4762:`4625`, 4765:`4668`, 4766:`4774`, 4767:`4820`, 4772:`5026`, 4777:`5045`, 4780:`5262`, 6166:`4101`, 6597:`4007`, 6719:`4738`, 8740:`26434`.
+- [tests/support/doctest.h](../../tests/support/doctest.h): uses `clang system_header` and the following compiler-warning directives:
+  - Clang: `-Wunknown-pragmas`, `-Wunknown-warning-option`, `-Wweak-vtables`, `-Wpadded`, `-Wmissing-prototypes`, `-Wc++98-compat`, `-Wc++98-compat-pedantic`, `-Wunsafe-buffer-usage`, `-Wunused-macros`, `-Wnon-virtual-dtor`, `-Wdeprecated`, `-Wglobal-constructors`, `-Wexit-time-destructors`, `-Wsign-conversion`, `-Wshorten-64-to-32`, `-Wmissing-variable-declarations`, `-Wswitch`, `-Wswitch-enum`, `-Wcovered-switch-default`, `-Wmissing-noreturn`, `-Wdisabled-macro-expansion`, `-Wmissing-braces`, `-Wmissing-field-initializers`, `-Wunused-member-function`, `-Wunused-function`, `-Wnrvo`.
+  - Clang, continued: `-Wunused-function`, `-Wglobal-constructors`, `-Wmicrosoft-cast`, `-Wsign-conversion`, `-Wsign-compare`, `-Wunused-comparison`, `-Wsign-conversion`, `-Wsign-compare`, `-Wexit-time-destructors`, `-Wexit-time-destructors`, `-Wunused-macros`, `-Wswitch-enum`, `-Wnonportable-system-include-path`, `-Wdeprecated-declarations`, `-Wcovered-switch-default`, `-Wdeprecated-declarations`, `-Wnull-dereference`.
+  - GCC: `-Wunknown-pragmas`, `-Wpragmas`, `-Weffc++`, `-Wstrict-overflow`, `-Wstrict-aliasing`, `-Wmissing-declarations`, `-Wuseless-cast`, `-Wnoexcept`, `-Wctor-dtor-privacy`, `-Wnon-virtual-dtor`, `-Wsign-promo`, `-Wconversion`, `-Wsign-conversion`, `-Wmissing-field-initializers`, `-Wmissing-braces`, `-Wswitch`, `-Wswitch-enum`, `-Wswitch-default`, `-Wunsafe-loop-optimizations`, `-Wold-style-cast`, `-Wunused-function`, `-Wmultiple-inheritance`, `-Wsuggest-attribute`, `-Wnrvo`.
+  - GCC, continued: `-Wredundant-decls`, `-Wsign-conversion`, `-Wsign-compare`, `-Wsign-conversion`, `-Wsign-compare`, `-Wuseless-cast`, `-Wmissing-field-initializers`, `-Wswitch-enum`, `-Wcatch-value`, `-Wdeprecated-declarations`, `-Wnull-dereference`, `-Wmaybe-uninitialized`.
+  - MSVC: `4514`, `4571`, `4710`, `4711`, `4616`, `4619`, `4996`, `4706`, `4512`, `4127`, `4820`, `4625`, `4626`, `5027`, `5026`, `4640`, `5045`, `5264`, `26439`, `26495`, `26451`, `26444`, `26812`, `4623`, `4267`, `4530`, `4577`, `4774`, `4365`, `5039`, `4800`, `5245`.
+  - MSVC, continued: `4643`, `5285`, `4866`, `4180`, `4388`, `4389`, `4018`, `4388`, `4389`, `4018`, `4800`, `26434`, `4866`, `4640`, `4061`, `4350`, `4625`, `4668`, `4774`, `4820`, `5026`, `5045`, `5262`, `4101`, `4007`, `4738`, `26434`.
 - [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): MSVC 181:`4146`, 182:`4018`, 183:`4244`, 184:`4267`, 185:`4310`.
 - [vendor/scripts/zlib.c](../../vendor/scripts/zlib.c): Borland 225:`8004`, 226:`8008`, 227:`8066`.
 
@@ -78,8 +79,9 @@ sites counted above. In the lists below each entry is `line:warning`.
 
 - [tools/dev/lint/clang_tidy.py:65](../../tools/dev/lint/clang_tidy.py#L65): globally excludes `fuchsia-*`, `zircon-*`, `llvmlibc-*`, `altera-*`, `abseil-*`, `llvm-prefer-static-over-anonymous-namespace`, `llvm-header-guard`, and `clang-analyzer-optin.core.EnumCastOutOfRange`.
 - [tools/dev/lint/clang_tidy.py:77](../../tools/dev/lint/clang_tidy.py#L77): per-file exclusions: `libdeflate.c` and `libsais.c` exclude `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; `zlib.c` excludes `bugprone-easily-swappable-parameters,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; `libbsc.cpp` and `xxhash.h` exclude `bugprone-easily-swappable-parameters`; `memory_budget_operators.cpp` excludes `readability-inconsistent-declaration-parameter-name`.
+- [tools/dev/lint/clang_tidy.py](../../tools/dev/lint/clang_tidy.py): `doctest.h` has file-specific exclusions for its bundled framework API and implementation idioms; namespace-comment checks are excluded because its non-license comments were removed. Magic-number checks remain enabled.
 - [tools/dev/lint/clang_tidy.py:184](../../tools/dev/lint/clang_tidy.py#L184): C files exclude `bugprone-casting-through-void`. [Line 638](../../tools/dev/lint/clang_tidy.py#L638) sets the compile-database header filter to `^$`; standalone headers are handled separately.
-- [.clang-tidy](../../.clang-tidy): lines 16–23 configure ignored identifier names and integer magic-number values; line 31 configures headers ignored by `misc-include-cleaner`. The 16-bit maximum is not ignored, and floating-point magic-number checks use clang-tidy defaults.
+- [.clang-tidy](../../.clang-tidy): configures identifier-length thresholds and headers ignored by `misc-include-cleaner`. Magic-number checks use clang-tidy defaults.
 - [tools/dev/lint/cppcheck.py:50](../../tools/dev/lint/cppcheck.py#L50): globally suppresses `missingIncludeSystem`; line 133 applies it. Cppcheck does not receive real system headers, and its informational missing-header notices make the driver fail.
 - [cmake/Clangd.cmake:20](../../cmake/Clangd.cmake#L20): generated clangd configuration disables `-Wempty-translation-unit`, suppresses diagnostics for `.in` files, and disables missing/unused include diagnostics for vendor files.
 - [cmake/Targets.cmake](../../cmake/Targets.cmake): lines 36 and 81 mark dependency include directories as `SYSTEM`; [vendor/cmake/pthash.cmake:8](../../vendor/cmake/pthash.cmake#L8) does likewise for PTHash.

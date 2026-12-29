@@ -44,8 +44,9 @@ TEST_CASE("parallel_for visits every index exactly once") {
 }
 
 TEST_CASE("parallel_for with one thread runs serially") {
+  constexpr int64_t kEndIndex = 10;
   int sum = 0;
-  parallel_for(0, 10, 1,
+  parallel_for(0, kEndIndex, 1,
                [&](int64_t index) { sum += static_cast<int>(index); });
   CHECK(sum == 45);
 }
@@ -179,8 +180,9 @@ TEST_CASE("parallel_for nested three levels deep completes") {
         spring::parallel_for(
             0, kInnerWorkItems, kInnerWorkItems,
             [&](int64_t) {
-              spring::parallel_for(0, kInnerWorkItems, kInnerWorkItems,
-                                   [&](int64_t) { ++leaves; }, 1);
+              spring::parallel_for(
+                  0, kInnerWorkItems, kInnerWorkItems,
+                  [&](int64_t) { ++leaves; }, 1);
             },
             1);
       },

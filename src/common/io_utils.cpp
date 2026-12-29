@@ -278,14 +278,14 @@ auto skip_gzip_member_body(std::ifstream &fin,
   return trailer_isize == static_cast<uint32_t>(member_bytes);
 }
 
-void append_fastq_record(std::string &out, const std::string &id,
+void append_fastq_record(std::string &out, const std::string &read_id,
                          const std::string &read,
                          const std::string *quality_or_null,
                          const bool use_crlf, const bool fasta_mode,
                          const bool quality_header_has_id,
                          const std::vector<uint32_t> *fasta_segments) {
   const char *eol = use_crlf ? "\r\n" : "\n";
-  out += id;
+  out += read_id;
   out += eol;
   if (fasta_mode && fasta_segments != nullptr &&
       !fasta_line_segments_are_trivial(*fasta_segments, read.size())) {
@@ -316,8 +316,8 @@ void append_fastq_record(std::string &out, const std::string &id,
       // Restore the ID on the quality header line
       out += '+';
       // Extract the ID part without the leading '@'
-      if (!id.empty() && id.at(0) == '@') {
-        out.append(id, 1, std::string::npos);
+      if (!read_id.empty() && read_id.at(0) == '@') {
+        out.append(read_id, 1, std::string::npos);
       }
     } else {
       out += '+';
@@ -589,7 +589,7 @@ auto read_fasta_sequence(std::istream &input, std::string &sequence,
   }
 }
 
-auto read_fastq_record(std::istream &input, const std::string &id,
+auto read_fastq_record(std::istream &input, const std::string &read_id,
                        std::string &sequence, std::string &quality,
                        bool *saw_crlf, uint32_t record_index,
                        uint32_t num_reads, uint32_t *read_lengths,
@@ -644,14 +644,14 @@ auto read_fastq_record(std::istream &input, const std::string &id,
     }
     const bool matches_stored_form =
         digests.notes->plus_repeats_id
-            ? (plus.size() == id.size() && !id.empty() &&
-               plus.substr(1) == std::string_view(id).substr(1))
+            ? (plus.size() == read_id.size() && !read_id.empty() &&
+               plus.substr(1) == std::string_view(read_id).substr(1))
             : plus.size() == 1;
     if (!matches_stored_form) {
       digests.notes->nonstandard_plus = true;
     }
     if (digests.notes->record_format) {
-      digests.notes->recorder.note_plus_line(plus, id);
+      digests.notes->recorder.note_plus_line(plus, read_id);
     }
   }
   if (!std::getline(input, quality)) {
@@ -757,8 +757,8 @@ auto build_fasta_layout_block_bytes_v3(const FastaLineSegments &segments,
 }
 
 void decode_fasta_layout_block_bytes(const std::string_view bytes,
-                                     FastaLineSegments &segments_out,
                                      const uint32_t num_reads,
+                                     FastaLineSegments &segments_out,
                                      const uint32_t archive_format_version) {
   segments_out.assign(num_reads, {});
   size_t cursor = 0;
@@ -1358,9 +1358,9 @@ namespace {
 
 auto is_alnum_byte(unsigned char byte) -> int { return std::isalnum(byte); }
 
-auto append_id_token(std::string &column, const std::string &id,
+auto append_id_token(std::string &column, const std::string &read_id,
                      std::size_t pos, std::size_t end) -> void {
-  column.append(std::string_view(id).substr(pos, end - pos));
+  column.append(std::string_view(read_id).substr(pos, end - pos));
   column.push_back('\0');
 }
 
@@ -1547,11 +1547,11 @@ auto read_id_u32(std::span<const char> bytes, std::size_t &offset,
   return value;
 }
 
-auto append_next_token(std::string &id, text_column &column,
+auto append_next_token(std::string &read_id, text_column &column,
                        const char *missing_message) -> void {
   while (column.cursor < column.bytes.size() &&
          spring::at(column.bytes, column.cursor) != '\0') {
-    id.push_back(spring::at(column.bytes, column.cursor));
+    read_id.push_back(spring::at(column.bytes, column.cursor));
     ++column.cursor;
   }
   if (column.cursor >= column.bytes.size()) {
@@ -1560,7 +1560,7 @@ auto append_next_token(std::string &id, text_column &column,
   ++column.cursor;
 }
 
-auto append_next_delta(std::string &id, delta_column &column) -> void {
+auto append_next_delta(std::string &read_id, delta_column &column) -> void {
   const uint32_t idx = column.next_index;
   ++column.next_index;
   const std::size_t index = idx;
@@ -1583,7 +1583,7 @@ auto append_next_delta(std::string &id, delta_column &column) -> void {
   if (delta != INT32_MIN) {
     const uint32_t value = column.last_value + static_cast<uint32_t>(delta);
     column.last_value = value;
-    id.append(std::to_string(value));
+    read_id.append(std::to_string(value));
   }
 }
 
@@ -2678,8 +2678,8 @@ void scan_gzip_members_cached(const std::string &path,
 
 void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
                                 uint8_t &flg, uint32_t &mtime, uint8_t &xfl,
-                                uint8_t &os, std::string &name, bool &is_bgzf,
-                                uint16_t &bgzf_block_size,
+                                uint8_t &gzip_os, std::string &name,
+                                bool &is_bgzf, uint16_t &bgzf_block_size,
                                 uint64_t &uncompressed_size,
                                 uint64_t &compressed_size,
                                 uint32_t &member_count) {
@@ -2688,7 +2688,7 @@ void extract_gzip_detailed_info(const std::string &path, bool &is_gzipped,
                                      .flg = &flg,
                                      .mtime = &mtime,
                                      .xfl = &xfl,
-                                     .os = &os,
+                                     .os = &gzip_os,
                                      .name = &name,
                                      .is_bgzf = &is_bgzf,
                                      .bgzf_block_size = &bgzf_block_size,

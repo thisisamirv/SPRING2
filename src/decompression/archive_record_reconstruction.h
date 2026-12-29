@@ -155,14 +155,14 @@ protected:
 
   void update_stream_digests(int stream_index, const std::string &sequence,
                              const std::string *quality,
-                             const std::string &id) {
+                             const std::string &read_id) {
     update_record_crc(sequence_crc_.at(static_cast<size_t>(stream_index)),
                       sequence, digest_length_framed_);
     if (quality != nullptr) {
       update_record_crc(quality_crc_.at(static_cast<size_t>(stream_index)),
                         *quality, digest_length_framed_);
     }
-    update_record_crc(id_crc_.at(static_cast<size_t>(stream_index)), id,
+    update_record_crc(id_crc_.at(static_cast<size_t>(stream_index)), read_id,
                       digest_length_framed_);
   }
 

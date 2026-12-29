@@ -5,10 +5,12 @@
 #include "archive/inspection/archive_preview.h"
 #include "common/params.h"
 #include "common/progress.h"
+#include "common/sra_accessions.h"
 #include "compression/update/update_verification.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "test_environment.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -149,7 +151,11 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
   const auto log = (dir / "audit.log").string();
   for (const auto &[path, accession] :
        std::vector<std::pair<std::string, std::string>>{
-           {r1, "SRR1"}, {r2, "SRR2"}, {r3, "SRR3"}, {i1, "SRR4"}}) {
+           {r1, "SRR1"},
+           {r2, "SRR2"},
+           {r3, "SRR3"},
+           {i1, "SRR4"},
+       }) {
     std::ofstream out(path, std::ios::binary);
     out << '@' << accession << ".1\nACGTACGT\n+\nIIIIIIII\n";
   }
@@ -158,9 +164,11 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
   auto outer = spring::read_all_files_from_tar_memory(original);
   const auto manifest = spring::read_bundle_manifest_from_string(
       outer.at(spring::kBundleManifestName));
-  for (const auto &name :
-       {manifest.read_archive_name, manifest.read3_archive_name,
-        manifest.index_archive_name}) {
+  for (const auto &name : {
+           manifest.read_archive_name,
+           manifest.read3_archive_name,
+           manifest.index_archive_name,
+       }) {
     outer.at(name) = without_accessions(outer.at(name));
   }
   auto sources = memory_tar_sources(outer);
@@ -173,15 +181,20 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
        std::vector<std::pair<std::string, spring::sra_accession_set>>{
            {manifest.read_archive_name, {"SRR1", "SRR2"}},
            {manifest.read3_archive_name, {"SRR3"}},
-           {manifest.index_archive_name, {"SRR4"}}}) {
+           {manifest.index_archive_name, {"SRR4"}},
+       }) {
     const auto nested = spring::read_files_from_tar_bytes(
         outer.at(name), {std::string(spring::kSraAccessionsMember)});
     REQUIRE(nested.contains(std::string(spring::kSraAccessionsMember)));
     CHECK(spring::parse_sra_accessions(nested.at(
               std::string(spring::kSraAccessionsMember))) == expected);
   }
-  const spring::sra_accession_set expected_accessions{"SRR1", "SRR2", "SRR3",
-                                                      "SRR4"};
+  const spring::sra_accession_set expected_accessions{
+      "SRR1",
+      "SRR2",
+      "SRR3",
+      "SRR4",
+  };
   CHECK(spring::read_preview_sra_accessions(output) == expected_accessions);
   CHECK(system_status(spring_exe() + " --preview --audit -i " + q(output) +
                       " -t 1 > " + q(log) + " 2>&1") == 0);
@@ -189,9 +202,11 @@ TEST_CASE("Update records sampled accessions in grouped archive members") {
   run_spring(spring_exe() + " --update -an --level 3 -i " + q(source) + " -o " +
              q(repacked) + " -t 1");
   const auto repacked_outer = spring::read_all_files_from_tar_memory(repacked);
-  for (const auto &name :
-       {manifest.read_archive_name, manifest.read3_archive_name,
-        manifest.index_archive_name}) {
+  for (const auto &name : {
+           manifest.read_archive_name,
+           manifest.read3_archive_name,
+           manifest.index_archive_name,
+       }) {
     const auto expected = spring::read_files_from_tar_bytes(
         outer.at(name), {std::string(spring::kSraAccessionsMember)});
     const auto actual = spring::read_files_from_tar_bytes(
@@ -329,6 +344,7 @@ TEST_CASE("Update recompresses changed settings without converting format") {
 }
 
 TEST_CASE("Update changes grouped notes and quality values") {
+  constexpr int kRecordCount = 50;
   constexpr int kQualityThreshold = 20;
   constexpr int kHighQuality = 30;
   constexpr int kLowQuality = 5;
@@ -347,7 +363,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
       .r2_path = r2,
       .i1_path = i1,
       .i2_path = i2,
-      .num_records = 50,
+      .num_records = kRecordCount,
   });
   const std::string source = (dir / "source.sp").string();
   const std::string noted = (dir / "noted.sp").string();
@@ -369,11 +385,17 @@ TEST_CASE("Update changes grouped notes and quality values") {
   options.quality_options = {"binary", "20", "30", "5"};
   spring::update(options);
   const std::vector<std::string> before{
-      (dir / "b1").string(), (dir / "b2").string(), (dir / "b3").string(),
-      (dir / "b4").string()};
+      (dir / "b1").string(),
+      (dir / "b2").string(),
+      (dir / "b3").string(),
+      (dir / "b4").string(),
+  };
   const std::vector<std::string> after{
-      (dir / "a1").string(), (dir / "a2").string(), (dir / "a3").string(),
-      (dir / "a4").string()};
+      (dir / "a1").string(),
+      (dir / "a2").string(),
+      (dir / "a3").string(),
+      (dir / "a4").string(),
+  };
   decompress({noted}, before, 1, log_level::quiet, true);
   decompress({output}, after, 1, log_level::quiet, true);
   for (std::size_t i = 0; i < before.size(); ++i) {
@@ -385,7 +407,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
     while (std::getline(original, left)) {
       REQUIRE(static_cast<bool>(std::getline(updated, right)));
       if (line % kFastqLinesPerRecord == kFastqQualityLine) {
-        std::transform(left.begin(), left.end(), left.begin(), [](char value) {
+        std::ranges::transform(left, left.begin(), [](char value) {
           return static_cast<char>(
               (static_cast<unsigned char>(value) - kFastqQualityOffset >=
                        kQualityThreshold
@@ -413,7 +435,7 @@ TEST_CASE("Update changes grouped notes and quality values") {
       ++line_index;
     }
     input.close();
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << rewritten.str();
+    std::ofstream(path, std::ios::binary) << rewritten.str();
   }
   constexpr int kSourceQualityThreshold = 10;
   constexpr int kSourceHighQuality = 20;
@@ -437,12 +459,18 @@ TEST_CASE("Update changes grouped notes and quality values") {
   options.input_path = mixed.output_paths.front();
   options.output_path = (dir / "mixed-updated.sp").string();
   options.quality_options = {
-      "binary", std::to_string(kSourceQualityThreshold),
-      std::to_string(kSourceHighQuality), std::to_string(kSourceLowQuality)};
+      "binary",
+      std::to_string(kSourceQualityThreshold),
+      std::to_string(kSourceHighQuality),
+      std::to_string(kSourceLowQuality),
+  };
   spring::update(options);
   const std::vector<std::string> mixed_after{
-      (dir / "m1").string(), (dir / "m2").string(), (dir / "m3").string(),
-      (dir / "m4").string()};
+      (dir / "m1").string(),
+      (dir / "m2").string(),
+      (dir / "m3").string(),
+      (dir / "m4").string(),
+  };
   decompress({options.output_path}, mixed_after, 1, log_level::quiet, true);
   CHECK(read_file_binary(mixed_after.at(0)) == read_file_binary(r1));
   CHECK(read_file_binary(mixed_after.at(1)) == read_file_binary(r2));
@@ -488,9 +516,9 @@ TEST_CASE(
     std::size_t lanes;
   };
   for (const Fixture fixture : {
-           Fixture{"compat/legacy/pe_fastq.spring", 2},
-           Fixture{"compat/1.4.0/dna_se_fasta.sp", 1},
-           Fixture{"compat/1.4.0/sc_atac.sp", 4},
+           Fixture{.path = "compat/legacy/pe_fastq.spring", .lanes = 2},
+           Fixture{.path = "compat/1.4.0/dna_se_fasta.sp", .lanes = 1},
+           Fixture{.path = "compat/1.4.0/sc_atac.sp", .lanes = 4},
        }) {
     const std::string source = asset_path(fixture.path);
     const auto source_bytes = read_file_binary(source);
@@ -571,6 +599,7 @@ TEST_CASE(
 }
 
 TEST_CASE("Upgrade keeps stripped grouped records together") {
+  constexpr int kRecordCount = 200;
   const fs::path dir = "upgrade_grouped_stripped_test_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -583,7 +612,7 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
       .r2_path = r2,
       .i1_path = i1,
       .i2_path = i2,
-      .num_records = 200,
+      .num_records = kRecordCount,
   });
   const std::string source = (dir / "source.sp").string();
   const std::string output = (dir / "upgraded.sp").string();
@@ -599,11 +628,17 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
   spring::upgrade(options);
   CHECK(fs::is_empty(options.temp_dir));
   const std::vector<std::string> before{
-      (dir / "b1").string(), (dir / "b2").string(), (dir / "b3").string(),
-      (dir / "b4").string()};
+      (dir / "b1").string(),
+      (dir / "b2").string(),
+      (dir / "b3").string(),
+      (dir / "b4").string(),
+  };
   const std::vector<std::string> after{
-      (dir / "a1").string(), (dir / "a2").string(), (dir / "a3").string(),
-      (dir / "a4").string()};
+      (dir / "a1").string(),
+      (dir / "a2").string(),
+      (dir / "a3").string(),
+      (dir / "a4").string(),
+  };
   decompress({source}, before, 1, log_level::quiet, true);
   decompress({output}, after, 1, log_level::quiet, true);
   const auto tuples = [](const std::vector<std::string> &paths) {
@@ -628,8 +663,12 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
         REQUIRE(static_cast<bool>(std::getline(file, seq)));
         REQUIRE(static_cast<bool>(std::getline(file, plus)));
         REQUIRE(static_cast<bool>(std::getline(file, quality)));
-        tuple += std::to_string(seq.size()) + ":" + seq +
-                 std::to_string(quality.size()) + ":" + quality;
+        tuple += std::to_string(seq.size());
+        tuple += ':';
+        tuple += seq;
+        tuple += std::to_string(quality.size());
+        tuple += ':';
+        tuple += quality;
       }
       if (count == 0) {
         break;
@@ -637,7 +676,7 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
       REQUIRE(count == inputs.size());
       result.push_back(std::move(tuple));
     }
-    std::sort(result.begin(), result.end());
+    std::ranges::sort(result);
     return result;
   };
   CHECK(tuples(before) == tuples(after));
@@ -647,6 +686,7 @@ TEST_CASE("Upgrade keeps stripped grouped records together") {
 }
 
 TEST_CASE("Upgrade rejects corrupt archives before publishing") {
+  constexpr int kRecordCount = 20;
   const fs::path dir = "upgrade_corrupt_test_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
@@ -654,7 +694,7 @@ TEST_CASE("Upgrade rejects corrupt archives before publishing") {
   const std::string archive = (dir / "source.sp").string();
   const std::string corrupt = (dir / "corrupt.sp").string();
   const std::string output = (dir / "output.sp").string();
-  create_dummy_fastq(input, 20);
+  create_dummy_fastq(input, kRecordCount);
   run_spring(spring_exe() + " -c --R1 " + q(input) + " -o " + q(archive) +
              " -t 1");
   auto members = spring::read_all_files_from_tar_memory(archive);
@@ -672,13 +712,14 @@ TEST_CASE("Upgrade rejects corrupt archives before publishing") {
 }
 
 TEST_CASE("Upgrade reports unavailable historical alias binding") {
+  constexpr int kRecordCount = 20;
   const fs::path dir = "upgrade_alias_without_digest_test_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
   const std::string r1 = (dir / "r1.fastq").string();
   const std::string r2 = (dir / "r2.fastq").string();
   create_custom_paired_fastqs(
-      {.r1_path = r1, .r2_path = r2, .num_records = 20});
+      {.r1_path = r1, .r2_path = r2, .num_records = kRecordCount});
   const std::string original = (dir / "original.sp").string();
   const std::string source = (dir / "source.sp").string();
   const std::string output = (dir / "upgraded.sp").string();
@@ -736,8 +777,11 @@ TEST_CASE("Previously binned quality is recorded without rebinning") {
   CHECK(cp.read_info.input_filename_1 == "original.fastq");
   options.output_paths = {(dir / "same-mode.sp").string()};
   options.quality_options = {
-      "binary", std::to_string(kQualityThreshold), std::to_string(kHighQuality),
-      std::to_string(kLowQuality)};
+      "binary",
+      std::to_string(kQualityThreshold),
+      std::to_string(kHighQuality),
+      std::to_string(kLowQuality),
+  };
   spring::compress(options);
   const std::string same_mode_restored = (dir / "same-mode.fastq").string();
   spring::decompress(options.output_paths, {same_mode_restored}, 1,
@@ -786,8 +830,20 @@ TEST_CASE("Upgrade verification compares complete grouped tuples") {
   write("c1", b1 + a1 + a1);
   write("c2", b2 + a2 + a2);
   const std::vector<spring::UpgradeVerificationLane> lanes{
-      {path("s1"), path("c1"), false, true, true},
-      {path("s2"), path("c2"), false, true, true},
+      {
+          .source_path = path("s1"),
+          .candidate_path = path("c1"),
+          .fasta = false,
+          .preserve_id = true,
+          .preserve_quality = true,
+      },
+      {
+          .source_path = path("s2"),
+          .candidate_path = path("c2"),
+          .fasta = false,
+          .preserve_id = true,
+          .preserve_quality = true,
+      },
   };
   CHECK_NOTHROW(spring::verify_upgrade_records(lanes, false, dir));
   CHECK_THROWS_AS(spring::verify_upgrade_records(lanes, true, dir),
@@ -829,6 +885,7 @@ TEST_CASE("Upgrade verification merges unordered runs") {
 }
 
 TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
+  constexpr int kGzipCompressionLevel = 9;
   const fs::path dir = "upgrade_format_three_test_tmp";
   fs::create_directories(dir);
   const std::string input = (dir / "reads.fastq").string();
@@ -839,7 +896,9 @@ TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
   const std::string text = "@first\r\nACGT\r\n+description\r\n!!!!\r\n"
                            "@second\nTGCA\n+\n####";
   std::ofstream(input, std::ios::binary) << text;
-  create_gzip_copy({.input_path = input, .output_path = gzip, .level = 9});
+  create_gzip_copy({.input_path = input,
+                    .output_path = gzip,
+                    .level = kGzipCompressionLevel});
   run_spring(spring_exe() + " -c --R1 " + q(gzip) + " -o " + q(source) +
              " -t 1 -n original-note");
   spring::UpgradeOptions options;
@@ -851,8 +910,8 @@ TEST_CASE("Upgrade preserves format-three text and gzip metadata") {
   spring::decompress({candidate}, {output}, 1, spring::log_level::quiet, true);
   CHECK(read_file_binary(output) == text);
   {
-    spring::SpringReader old_reader(source, 1);
-    spring::SpringReader new_reader(candidate, 1);
+    const spring::SpringReader old_reader(source, 1);
+    const spring::SpringReader new_reader(candidate, 1);
     CHECK(new_reader.params().read_info.archive_format_version ==
           spring::ARCHIVE_FORMAT_VERSION_V3);
     CHECK(new_reader.params().read_info.note == "original-note");

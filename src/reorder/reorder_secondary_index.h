@@ -68,9 +68,9 @@ public:
     }
   }
 
-  void erase(uint32_t id) {
-    const auto found = std::lower_bound(ids_.begin(), ids_.end(), id);
-    if (found == ids_.end() || *found != id) {
+  void erase(uint32_t read_id) {
+    const auto found = std::lower_bound(ids_.begin(), ids_.end(), read_id);
+    if (found == ids_.end() || *found != read_id) {
       return;
     }
     const auto position = static_cast<std::size_t>(found - ids_.begin());
@@ -264,9 +264,9 @@ public:
                : nullptr;
   }
 
-  void erase(uint64_t slot, uint32_t id) {
+  void erase(uint64_t slot, uint32_t read_id) {
     if (slot < buckets_.size() && buckets_[static_cast<std::size_t>(slot)]) {
-      buckets_[static_cast<std::size_t>(slot)]->erase(id);
+      buckets_[static_cast<std::size_t>(slot)]->erase(read_id);
     }
   }
 

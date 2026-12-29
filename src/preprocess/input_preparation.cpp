@@ -4,6 +4,7 @@
 
 #include "input_preparation.h"
 #include "bounded_access.h"
+#include "common/sra_accessions.h"
 #include "core_utils.h"
 #include "fs_utils.h"
 #include "interrupt.h"
@@ -1873,8 +1874,7 @@ auto input_file_bytes(const std::string &infile_1, const std::string &infile_2,
 
 auto configure_quality_binning(
     const compression_params &cp,
-    std::array<char, kQualityByteValues> &quality_binning_table)
-    -> void {
+    std::array<char, kQualityByteValues> &quality_binning_table) -> void {
   if (cp.quality.ill_bin_flag && cp.quality.bin_thr_flag) {
     throw std::runtime_error(
         "Quality modes ill_bin and binary cannot both be enabled.");

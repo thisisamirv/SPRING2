@@ -6,10 +6,12 @@
 #include "assay_detector.h"
 #include "bounded_access.h"
 #include "bundle_manifest.h"
+#include "common/sra_accessions.h"
 #include "decompression/workflow/archive_decompression_plan.h"
 #include "fs_utils.h"
 #include "json_writer.h"
 #include "params.h"
+#include "sra_metadata.h"
 #include "version.h"
 #include <cstddef>
 #include <cstdint>
@@ -495,23 +497,29 @@ struct grouped_archive_params {
 };
 
 // Loads the cp.bin metadata of every real member archive of a grouped bundle.
-auto read_grouped_archive_params(const std::string &archive_path,
-                                 const bundle_manifest &manifest)
-    -> grouped_archive_params {
+void read_grouped_archive_params(const std::string &archive_path,
+                                 const bundle_manifest &manifest,
+                                 grouped_archive_params &params) {
   // Extract only cp.bin from each member archive via nested-tar streaming.
   // read_files_from_nested_tars streams the outer archive from disk without
   // buffering any member archive in RAM; each member is opened on-the-fly
   // via a chunked byte source fed from the outer entry stream.
   std::unordered_map<std::string, std::vector<std::string>> nested_targets;
   nested_targets[manifest.read_archive_name] = {
-      "cp.bin", std::string(kSraAccessionsMember)};
+      "cp.bin",
+      std::string(kSraAccessionsMember),
+  };
   if (manifest.has_r3 && manifest.read3_alias_source.empty()) {
     nested_targets[manifest.read3_archive_name] = {
-        "cp.bin", std::string(kSraAccessionsMember)};
+        "cp.bin",
+        std::string(kSraAccessionsMember),
+    };
   }
   if (manifest.has_index) {
     nested_targets[manifest.index_archive_name] = {
-        "cp.bin", std::string(kSraAccessionsMember)};
+        "cp.bin",
+        std::string(kSraAccessionsMember),
+    };
   }
   const auto cp_bin_map =
       read_files_from_nested_tars(archive_path, {}, nested_targets);
@@ -526,7 +534,6 @@ auto read_grouped_archive_params(const std::string &archive_path,
     return it->second;
   };
 
-  grouped_archive_params params;
   const auto load_accessions = [&](const std::string &name,
                                    compression_params &cp) {
     const auto found =
@@ -588,14 +595,13 @@ auto read_grouped_archive_params(const std::string &archive_path,
     }
     load_accessions(manifest.index_archive_name, params.index);
   }
-  return params;
 }
 
 void preview_grouped(const std::string &archive_path,
                      const bundle_manifest &manifest,
                      const archive_assay_result *assay) {
-  const grouped_archive_params params =
-      read_grouped_archive_params(archive_path, manifest);
+  grouped_archive_params params;
+  read_grouped_archive_params(archive_path, manifest, params);
   print_grouped_input_summary(archive_path, manifest, params.reads, params.r3,
                               params.index, assay);
   print_grouped_encoding_summary(manifest, params.reads, params.r3,
@@ -842,7 +848,7 @@ void write_preview_json(std::ostream &out,
     for (const auto &record : *context.metadata) {
       writer.begin_object();
       for (std::size_t i = 0; i < kSraMetadataFields.size(); ++i) {
-        writer.field(kSraMetadataFields[i], record[i]);
+        writer.field(kSraMetadataFields.at(i), record.at(i));
       }
       writer.end_object();
     }
@@ -924,10 +930,9 @@ void write_preview_json(std::ostream &out,
   writer.finish();
 }
 
-auto build_single_context(const std::string &archive_path,
-                          const compression_params &cp)
-    -> preview_json_context {
-  preview_json_context context;
+void build_single_context(const std::string &archive_path,
+                          const compression_params &cp,
+                          preview_json_context &context) {
   context.archive_path = archive_path;
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.primary = &cp;
@@ -951,15 +956,13 @@ auto build_single_context(const std::string &archive_path,
     });
     context.original_compressed_bytes += gzip_stream_of(cp, 1).compressed_size;
   }
-  return context;
 }
 
-auto build_grouped_context(const std::string &archive_path,
+void build_grouped_context(const std::string &archive_path,
                            const bundle_manifest &manifest,
-                           const grouped_archive_params &params)
-    -> preview_json_context {
+                           const grouped_archive_params &params,
+                           preview_json_context &context) {
   const compression_params &reads = params.reads;
-  preview_json_context context;
   context.archive_path = archive_path;
   context.archive_size = archive_file_size_or_throw(archive_path);
   context.grouped = true;
@@ -1025,7 +1028,6 @@ auto build_grouped_context(const std::string &archive_path,
       }
     }
   }
-  return context;
 }
 
 } // namespace
@@ -1039,7 +1041,8 @@ auto read_preview_sra_accessions(const std::string &archive_path)
   }
   const auto manifest =
       read_bundle_manifest_from_string(contents.at(kBundleManifestName));
-  const auto params = read_grouped_archive_params(archive_path, manifest);
+  grouped_archive_params params;
+  read_grouped_archive_params(archive_path, manifest, params);
   return grouped_sra_accessions(params.reads, params.r3, params.index);
 }
 
@@ -1053,7 +1056,9 @@ auto inspect_archive_assay(const std::string &archive_path, int num_threads)
   if (grouped) {
     manifest =
         read_bundle_manifest_from_string(contents.at(kBundleManifestName));
-    cp = read_grouped_archive_params(archive_path, manifest).reads;
+    grouped_archive_params params;
+    read_grouped_archive_params(archive_path, manifest, params);
+    cp = std::move(params.reads);
   } else {
     cp = read_single_archive_params(archive_path);
   }
@@ -1101,15 +1106,17 @@ void preview_json(const std::string &archive_path, std::ostream &out,
   if (contents.contains(kBundleManifestName)) {
     const bundle_manifest manifest =
         read_bundle_manifest_from_string(contents.at(kBundleManifestName));
-    const grouped_archive_params params =
-        read_grouped_archive_params(archive_path, manifest);
-    auto context = build_grouped_context(archive_path, manifest, params);
+    grouped_archive_params params;
+    read_grouped_archive_params(archive_path, manifest, params);
+    preview_json_context context;
+    build_grouped_context(archive_path, manifest, params, context);
     context.assay = assay;
     context.metadata = metadata;
     write_preview_json(buffer, context);
   } else {
     const compression_params cp = read_single_archive_params(archive_path);
-    auto context = build_single_context(archive_path, cp);
+    preview_json_context context;
+    build_single_context(archive_path, cp, context);
     context.assay = assay;
     context.metadata = metadata;
     write_preview_json(buffer, context);
@@ -1136,7 +1143,7 @@ void preview(const std::string &archive_path, const archive_assay_result *assay,
     for (const auto &record : *metadata) {
       std::cout << "--------------------------------\n";
       for (std::size_t i = 0; i < kSraMetadataFields.size(); ++i) {
-        std::cout << kSraMetadataFields[i] << ": " << record[i] << "\n";
+        std::cout << kSraMetadataFields.at(i) << ": " << record.at(i) << "\n";
       }
     }
   }

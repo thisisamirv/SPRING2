@@ -11,12 +11,14 @@ namespace {
 // Match the sample spacing used by the retained libbsc BWT wrapper.
 auto sampling_stride(int32_t length) -> int32_t {
   constexpr int32_t kBwtTargetSampleCount = 8;
+  constexpr unsigned int kByteShift = 8U;
+  constexpr unsigned int kHalfWordShift = 16U;
   auto bits = static_cast<std::uint32_t>(length / kBwtTargetSampleCount);
   bits |= bits >> 1U;
   bits |= bits >> 2U;
   bits |= bits >> 4U;
-  bits |= bits >> 8U;
-  bits |= bits >> 16U;
+  bits |= bits >> kByteShift;
+  bits |= bits >> kHalfWordShift;
   return static_cast<int32_t>((bits >> 1U) + 1U);
 }
 

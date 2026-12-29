@@ -4,6 +4,7 @@
 #include "../../src/common/bounded_access.h"
 #include "../../src/common/hamming_bitset.h"
 #include "../../src/common/io_utils.h"
+#include "../../src/common/params.h"
 #include "../../src/compression/bgzf.h"
 #include "../../src/compression/dna_utils.h"
 #include "../../src/compression/text_format.h"
@@ -511,7 +512,8 @@ TEST_CASE("libdeflate_crc32 short inputs match zlib crc32 and chaining") {
   constexpr uint32_t kLcgMultiplier = 1664525U;
   constexpr uint32_t kLcgIncrement = 1013904223U;
   constexpr std::array<uint32_t, 3> kInitialCrcs = {0U, 1U, 0xdeadbeefU};
-  std::array<unsigned char, 64> data{};
+  constexpr std::size_t kInputBytes = 64;
+  std::array<unsigned char, kInputBytes> data{};
   uint32_t state = kLcgSeed;
   for (unsigned char &value : data) {
     state = (state * kLcgMultiplier) + kLcgIncrement;
@@ -539,16 +541,19 @@ TEST_CASE("libsais sampled inverse BWT handles every block count") {
   constexpr uint32_t kSeed = 4242U;
   constexpr uint32_t kMultiplier = 1664525U;
   constexpr uint32_t kIncrement = 1013904223U;
+  constexpr int32_t kMaxBlocks = 40;
+  constexpr uint32_t kInputAlphabetMask = 7U;
   uint32_t state = kSeed;
   // Block counts straddle the 8- and 16-way kernels and their remainders.
-  for (int32_t blocks = 1; blocks <= 40; ++blocks) {
+  for (int32_t blocks = 1; blocks <= kMaxBlocks; ++blocks) {
     for (const int32_t tail : {1, 2, 3, 31, 32, 33, 63, 64}) {
       const int32_t length = (kRate * (blocks - 1)) + tail;
       INFO("blocks ", blocks, " length ", length);
       std::vector<uint8_t> input(static_cast<size_t>(length));
       for (uint8_t &value : input) {
         state = (state * kMultiplier) + kIncrement;
-        value = static_cast<uint8_t>((state >> kRandomHighByteShift) & 7U);
+        value = static_cast<uint8_t>((state >> kRandomHighByteShift) &
+                                     kInputAlphabetMask);
       }
       std::vector<uint8_t> transformed(input.size());
       std::vector<int32_t> workspace(input.size() + 1);
@@ -653,7 +658,7 @@ TEST_CASE("FASTA layout decodes segment lengths with high bytes") {
   const auto bytes = build_fasta_layout_block_bytes(segments, 0, 1);
   FastaLineSegments decoded;
   decode_fasta_layout_block_bytes(std::string_view(bytes.data(), bytes.size()),
-                                  decoded, 1);
+                                  1, decoded);
   CHECK(decoded == segments);
 }
 
@@ -670,8 +675,8 @@ TEST_CASE("FASTA layout round-trips blank and wrap segments") {
   const auto restored_bytes = bsc_decompress_bytes(compressed);
   FastaLineSegments decoded;
   decode_fasta_layout_block_bytes(
-      std::string_view(restored_bytes.data(), restored_bytes.size()), decoded,
-      3);
+      std::string_view(restored_bytes.data(), restored_bytes.size()), 3,
+      decoded);
   REQUIRE(decoded.size() == 3);
   CHECK(decoded.at(0) == segments.at(0));
   CHECK(decoded.at(1) == segments.at(1));
@@ -688,14 +693,14 @@ TEST_CASE("FASTA layout format 3 supports more than 65535 segments") {
   const auto bytes = build_fasta_layout_block_bytes_v3(segments, 0, 1);
   FastaLineSegments decoded;
   decode_fasta_layout_block_bytes(std::string_view(bytes.data(), bytes.size()),
-                                  decoded, 1, ARCHIVE_FORMAT_VERSION_V3);
+                                  1, decoded, ARCHIVE_FORMAT_VERSION_V3);
   CHECK(decoded == segments);
 }
 
 TEST_CASE("FASTA layout rejects a truncated 32-bit segment count") {
   const std::string bytes("\xff\xff\xff\xff", 4);
   FastaLineSegments decoded;
-  CHECK_THROWS_AS(decode_fasta_layout_block_bytes(bytes, decoded, 1,
+  CHECK_THROWS_AS(decode_fasta_layout_block_bytes(bytes, 1, decoded,
                                                   ARCHIVE_FORMAT_VERSION_V3),
                   std::runtime_error);
 }
@@ -845,13 +850,15 @@ TEST_CASE("pthash temporary file writes and closes report failure") {
 TEST_CASE("quality binning tables cover full uint8_t range") {
   constexpr std::size_t kLastByte = std::numeric_limits<uint8_t>::max();
   constexpr std::size_t kByteValues = kLastByte + 1;
+  constexpr int kLowQuality = 20;
+  constexpr int kHighQuality = 40;
   std::array<char, kByteValues> illumina{};
   generate_illumina_binning_table(illumina.data());
   CHECK(illumina.at(127) == static_cast<char>(33 + 40));
   CHECK(illumina.at(kLastByte) == static_cast<char>(33 + 40));
 
   std::array<char, kByteValues> binary{};
-  generate_binary_binning_table(binary.data(), 20, 40, 2);
+  generate_binary_binning_table(binary.data(), kLowQuality, kHighQuality, 2);
   CHECK(binary.at(0) == static_cast<char>(33 + 2));
   CHECK(binary.at(kLastByte) == static_cast<char>(33 + 40));
 }
@@ -1215,7 +1222,8 @@ TEST_CASE("text_format_recorder drops free-form '+' text with stripped IDs") {
 TEST_CASE("text format metadata rejects malformed exception records") {
   constexpr uint8_t kVarintContinuationWithMaxPayload = UINT8_MAX;
   const auto record = [](const std::initializer_list<uint8_t> tail) {
-    std::string bytes(15, '\0');
+    constexpr std::size_t kHeaderBytes = 15;
+    std::string bytes(kHeaderBytes, '\0');
     bytes.at(0) = 1;
     bytes.at(3) = 4;
     for (const uint8_t byte : tail) {
@@ -1475,16 +1483,16 @@ TEST_CASE("Automatic storage rechecks oversized stage inputs") {
   CHECK(plan.selected_path == spring::compression_storage_path::disk_path);
   CHECK(plan.observed_stage_input_bytes.preprocessing_bytes ==
         kLargeStageInput);
-  CHECK(plan.stage_disk_estimates.preprocessing_bytes ==
-        kLargeStageInput);
+  CHECK(plan.stage_disk_estimates.preprocessing_bytes == kLargeStageInput);
 }
 
 TEST_CASE(
     "Automatic stage recheck reacts to reduced memory without larger input") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t kAvailableMiB = 1024;
   auto plan = spring::build_compression_storage_plan_from_resources({
       .estimated_input_bytes = kHundredMiB,
-      .available_memory_bytes = uint64_t{1024} * mib,
+      .available_memory_bytes = kAvailableMiB * mib,
   });
   REQUIRE(plan.stages.preprocessing ==
           spring::compression_storage_path::memory_path);
@@ -1547,7 +1555,10 @@ TEST_CASE("Compression storage auto route includes the full safety margin") {
   constexpr uint64_t minimum_peak_bytes = 896 * mib;
   constexpr uint64_t transition_peak_bytes = 1792 * mib;
   constexpr uint64_t larger_peak_bytes = 3584 * mib;
-  uint64_t input_bytes = 128 * mib;
+  constexpr uint64_t kMinimumInputMiB = 128;
+  constexpr uint64_t kLargerInputMiB = 512;
+  constexpr uint64_t kRoundedPeakIncrement = 7;
+  uint64_t input_bytes = kMinimumInputMiB * mib;
   uint64_t required_bytes = minimum_peak_bytes;
 
   SUBCASE("minimum safety margin") {}
@@ -1557,10 +1568,10 @@ TEST_CASE("Compression storage auto route includes the full safety margin") {
   }
   SUBCASE("one byte above the safety margin transition") {
     input_bytes = kTransitionInputBytes + 1;
-    required_bytes = transition_peak_bytes + 7;
+    required_bytes = transition_peak_bytes + kRoundedPeakIncrement;
   }
   SUBCASE("peak-based safety margin") {
-    input_bytes = 512 * mib;
+    input_bytes = kLargerInputMiB * mib;
     required_bytes = larger_peak_bytes;
   }
 
@@ -1618,11 +1629,13 @@ TEST_CASE("Compression storage explicit routes override resource boundaries") {
 
 TEST_CASE("Grouped compression planning accounts for additional memory") {
   constexpr uint64_t mib = 1024ULL * 1024ULL;
+  constexpr uint64_t kAvailableGiB = 8;
+  constexpr uint64_t kMiBPerGiB = 1024;
   constexpr uint64_t primary_bytes = 128 * mib;
   constexpr uint64_t secondary_bytes = 64 * mib;
   spring::compression_storage_resources resources{
       .estimated_input_bytes = primary_bytes + secondary_bytes,
-      .available_memory_bytes = 8ULL * 1024ULL * mib,
+      .available_memory_bytes = kAvailableGiB * kMiBPerGiB * mib,
       .grouped_primary_bytes = primary_bytes,
       .grouped_secondary_bytes = secondary_bytes,
       .grouped = true,

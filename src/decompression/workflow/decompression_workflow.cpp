@@ -600,13 +600,12 @@ struct grouped_recovery_metadata {
   bool attempt_lane_recovery = false;
 };
 
-auto inspect_grouped_recovery_metadata(
+void inspect_grouped_recovery_metadata(
     const bundle_manifest &manifest,
     const std::unordered_map<std::string, std::string> &archive_files,
-    const bool require_aligned_lanes) -> grouped_recovery_metadata {
-  grouped_recovery_metadata metadata{};
+    grouped_recovery_metadata &metadata, const bool require_aligned_lanes) {
   if (!manifest.has_index && !manifest.has_r3) {
-    return metadata;
+    return;
   }
 
   metadata.reads_params = peek_grouped_member_params(
@@ -663,7 +662,6 @@ auto inspect_grouped_recovery_metadata(
         "restored records may not align across read, read-3, and index "
         "groups.");
   }
-  return metadata;
 }
 
 void apply_generated_grouped_output_names(
@@ -856,9 +854,9 @@ void decompress_grouped_bundle(const std::string &archive_path,
   const auto archive_files = read_all_files_from_tar_memory(archive_path);
   require_archive_integrity(archive_files, archive_path,
                             /*warn_if_absent=*/true);
-  grouped_recovery_metadata recovery_metadata =
-      inspect_grouped_recovery_metadata(manifest, archive_files,
-                                        require_aligned_lanes);
+  grouped_recovery_metadata recovery_metadata{};
+  inspect_grouped_recovery_metadata(manifest, archive_files, recovery_metadata,
+                                    require_aligned_lanes);
 
   // Match standard-archive behavior: generated names restore .gz from each
   // member's gzip metadata, and --unzip strips .gz from those names.

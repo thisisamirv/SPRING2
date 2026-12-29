@@ -348,12 +348,16 @@ TEST_CASE("Paired gzip outputs preserve per-stream compression profile") {
   const std::string out_r2 = test_dir + "/roundtrip_R2.fastq.gz";
 
   constexpr int kGzipProfileRecords = 600;
+  constexpr int kHighestGzipLevel = 9;
   create_dummy_fastq(r1_fastq, kGzipProfileRecords);
   create_dummy_fastq(r2_fastq, kGzipProfileRecords);
   create_gzip_copy(
       {.input_path = r1_fastq, .output_path = baseline_r1, .level = 1});
-  create_gzip_copy(
-      {.input_path = r2_fastq, .output_path = baseline_r2, .level = 9});
+  create_gzip_copy({
+      .input_path = r2_fastq,
+      .output_path = baseline_r2,
+      .level = kHighestGzipLevel,
+  });
 
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(r1_fastq) +
                                    " --R2 " + q(r2_fastq) + " -o " +

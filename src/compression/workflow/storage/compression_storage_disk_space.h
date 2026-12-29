@@ -3,6 +3,7 @@
 #ifndef SPRING_COMPRESSION_STORAGE_DISK_SPACE_H_
 #define SPRING_COMPRESSION_STORAGE_DISK_SPACE_H_
 
+#include "app/command_api.h"
 #include "compression/workflow/storage/compression_storage_types.h"
 #include <filesystem>
 #include <string>

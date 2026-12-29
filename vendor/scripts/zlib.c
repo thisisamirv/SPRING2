@@ -313,8 +313,8 @@ static void zcfree(voidpf opaque, voidpf ptr);
 
 #define ZSWAP32(q)                                                             \
   ((((q) >> (3U * ZLIB_BITS_PER_BYTE)) & UINT8_MAX) +                          \
-   (((q) >> ZLIB_BITS_PER_BYTE) & ZLIB_SECOND_BYTE_MASK) +                      \
-   (((q) & ZLIB_SECOND_BYTE_MASK) << ZLIB_BITS_PER_BYTE) +                      \
+   (((q) >> ZLIB_BITS_PER_BYTE) & ZLIB_SECOND_BYTE_MASK) +                     \
+   (((q) & ZLIB_SECOND_BYTE_MASK) << ZLIB_BITS_PER_BYTE) +                     \
    (((q) & UINT8_MAX) << (3U * ZLIB_BITS_PER_BYTE)))
 
 /*
@@ -1285,8 +1285,8 @@ enum {
   CODE_LENGTH_VALUE_BITS = 3,
   DYNAMIC_CODE_COUNT_BITS = 5,
   DYNAMIC_CODE_LENGTH_COUNT_BITS = 4,
-  DYNAMIC_TABLE_SIZES_BITS =
-      2 * DYNAMIC_CODE_COUNT_BITS + DYNAMIC_CODE_LENGTH_COUNT_BITS,
+  DYNAMIC_TABLE_SIZES_BITS = (2 * DYNAMIC_CODE_COUNT_BITS) +
+      DYNAMIC_CODE_LENGTH_COUNT_BITS,
   CODE_LENGTH_TABLE_BITS = 7,
   FIXED_LITLEN_TABLE_BITS = 9,
   FIXED_DISTANCE_TABLE_BITS = 5,
@@ -1303,7 +1303,7 @@ enum {
   INFLATE_MIN_WINDOW_BITS = 8,
   INFLATE_MAX_WINDOW_BITS = 15,
   INFLATE_WRAP_SELECTOR_SHIFT = 4,
-  GZIP_WINDOW_BITS_BIAS = 1U << INFLATE_WRAP_SELECTOR_SHIFT,
+  GZIP_WINDOW_BITS_BIAS = 1U << (unsigned)INFLATE_WRAP_SELECTOR_SHIFT,
   INFLATE_WRAP_SELECTOR_BIAS = 5,
   INFLATE_AUTO_DETECT_WINDOW_BITS = 48,
   INFLATE_WINDOW_BITS_MASK = 15,
@@ -1425,8 +1425,9 @@ static int inflateReset2(z_streamp strm, int windowBits) {
     wrap = 0;
     windowBits = -windowBits;
   } else {
-    wrap = (int)(((unsigned)windowBits >> (unsigned)INFLATE_WRAP_SELECTOR_SHIFT) +
-                 INFLATE_WRAP_SELECTOR_BIAS);
+    wrap =
+        (int)(((unsigned)windowBits >> (unsigned)INFLATE_WRAP_SELECTOR_SHIFT) +
+              INFLATE_WRAP_SELECTOR_BIAS);
 #ifdef GUNZIP
     if (windowBits < INFLATE_AUTO_DETECT_WINDOW_BITS) {
       windowBits =
@@ -2078,7 +2079,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       return INFLATE_STEP_CONTINUE;
     }
     len = state->lens[state->have - 1];
-    copy = CODE_LENGTH_REPEAT_MIN + BITS(CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
+    copy =
+        CODE_LENGTH_REPEAT_MIN + BITS(CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
     DROPBITS(CODE_LENGTH_REPEAT_PREVIOUS_EXTRA_BITS);
     return inflate_store_code_length_repeat(work);
   }
@@ -2356,7 +2358,8 @@ int ZEXPORT inflateInit2_(z_streamp strm, int windowBits, const char *version,
       out -= left;
       strm->total_out += out;
       state->total += out;
-      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) && out) {
+      if (((unsigned)state->wrap & (unsigned)INFLATE_CHECKSUM_WRAP_FLAG) &&
+          out) {
         state->check = UPDATE(state->check, put - out, out);
       }
       out = left;
@@ -3028,9 +3031,8 @@ static inline const char *gz_strerror(int error, char *buffer, size_t size) {
       state->strm.opaque = Z_NULL;
       state->strm.avail_in = 0;
       state->strm.next_in = Z_NULL;
-      if (inflateInit2(&(state->strm),
-                       INFLATE_MAX_WINDOW_BITS + GZIP_WINDOW_BITS_BIAS) !=
-          Z_OK) {
+      if (inflateInit2(&(state->strm), INFLATE_MAX_WINDOW_BITS +
+                                           GZIP_WINDOW_BITS_BIAS) != Z_OK) {
         spring_memory_budget_free(state->out);
         spring_memory_budget_free(state->in);
         state->size = 0;

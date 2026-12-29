@@ -381,8 +381,8 @@ auto capped_threads(const char *env_name, unsigned fallback) -> unsigned {
 auto sanitize_name(std::string name) -> std::string {
   std::ranges::replace_if(
       name,
-      [](unsigned char ch) -> bool {
-        return !std::isalnum(ch) && ch != '-' && ch != '_';
+      [](unsigned char character) -> bool {
+        return !std::isalnum(character) && character != '-' && character != '_';
       },
       '_');
   return name;

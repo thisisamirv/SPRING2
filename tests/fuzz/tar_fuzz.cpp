@@ -88,9 +88,9 @@ extern "C" auto LLVMFuzzerTestOneInput(const uint8_t *data, std::size_t size)
       if (repaired.at(i) < '0' || repaired.at(i) > '7') {
         break;
       }
-      declared_size = std::min(
-          size, (declared_size * kOctalBase) +
-                    static_cast<std::size_t>(repaired.at(i) - '0'));
+      declared_size =
+          std::min(size, (declared_size * kOctalBase) +
+                             static_cast<std::size_t>(repaired.at(i) - '0'));
     }
     write_octal(std::span<char>(repaired).subspan(kSizeOffset, kSizeDigits),
                 std::min(size - kTarBlockSize, declared_size));

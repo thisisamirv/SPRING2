@@ -212,15 +212,15 @@ auto read_gzip_file_binary(const std::string &path) -> std::string {
   return output;
 }
 
-void write_fastq_record(std::ofstream &output, const std::string &id,
+void write_fastq_record(std::ofstream &output, const std::string &read_id,
                         const std::string &sequence, const std::string &quality,
                         bool quality_header_has_id, bool use_crlf) {
   const char *eol = use_crlf ? "\r\n" : "\n";
-  output << id << eol;
+  output << read_id << eol;
   output << sequence << eol;
   output << '+';
-  if (quality_header_has_id && !id.empty() && id.front() == '@') {
-    output << id.substr(1);
+  if (quality_header_has_id && !read_id.empty() && read_id.front() == '@') {
+    output << read_id.substr(1);
   }
   output << eol;
   output << quality << eol;
@@ -353,8 +353,8 @@ void create_atac_like_fastq(const std::string &path, int num_records) {
       read.push_back(lcg_base(state));
     }
     if (record % kAmbiguousBasePeriod == 0) {
-      read.at(static_cast<std::size_t>(
-          (record / kAmbiguousBasePeriod) % insert_len)) = 'N';
+      read.at(static_cast<std::size_t>((record / kAmbiguousBasePeriod) %
+                                       insert_len)) = 'N';
     }
     read.append(kAdapter);
 

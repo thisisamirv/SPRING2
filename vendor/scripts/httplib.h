@@ -475,8 +475,7 @@ template <typename T> struct from_chars_result {
 
 template <typename T>
 inline auto from_chars(std::string_view input, T &value,
-                       int base = decimal_radix)
-    -> from_chars_result<T> {
+                       int base = decimal_radix) -> from_chars_result<T> {
   value = 0;
   size_t current = 0;
   bool negative = false;
@@ -543,8 +542,8 @@ inline auto from_chars(std::string_view input, double &value)
       decimal_radix;
   auto accumulate = [&](char character) {
     if (mantissa <= limit) {
-      mantissa = (mantissa * decimal_radix) +
-                 static_cast<uint64_t>(character - '0');
+      mantissa =
+          (mantissa * decimal_radix) + static_cast<uint64_t>(character - '0');
       return true;
     }
     return false;
@@ -1341,9 +1340,9 @@ struct Request {
 
   auto has_header(const std::string &key) const -> bool;
   auto get_header_value(const std::string &key, const char *def = "",
-                        size_t id = 0) const -> std::string;
+                        size_t index = 0) const -> std::string;
   auto get_header_value_u64(const std::string &key, size_t def = 0,
-                            size_t id = 0) const -> size_t;
+                            size_t index = 0) const -> size_t;
   auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
@@ -1377,9 +1376,9 @@ struct Response {
 
   auto has_header(const std::string &key) const -> bool;
   auto get_header_value(const std::string &key, const char *def = "",
-                        size_t id = 0) const -> std::string;
+                        size_t index = 0) const -> std::string;
   auto get_header_value_u64(const std::string &key, size_t def = 0,
-                            size_t id = 0) const -> size_t;
+                            size_t index = 0) const -> size_t;
   auto get_header_value_count(const std::string &key) const -> size_t;
   void set_header(const std::string &key, const std::string &val);
 
@@ -1436,7 +1435,7 @@ enum class Error : std::uint8_t {
 
 auto to_string(Error error) -> std::string;
 
-auto operator<<(std::ostream &os, const Error &obj) -> std::ostream &;
+auto operator<<(std::ostream &output, const Error &obj) -> std::ostream &;
 
 class Stream {
 public:
@@ -2149,11 +2148,11 @@ inline auto bounded_next(It first, size_t count, It last) -> It {
 }
 
 inline auto get_header_value_u64(const Headers &headers, const std::string &key,
-                                 size_t def, bool &is_invalid_value, size_t id)
-    -> size_t {
+                                 size_t def, bool &is_invalid_value,
+                                 size_t index) -> size_t {
   is_invalid_value = false;
   auto rng = headers.equal_range(key);
-  auto it = bounded_next(rng.first, id, rng.second);
+  auto it = bounded_next(rng.first, index, rng.second);
   if (it != rng.second) {
     if (is_numeric(it->second)) {
 
@@ -2173,9 +2172,9 @@ inline auto get_header_value_u64(const Headers &headers, const std::string &key,
 }
 
 inline auto get_header_value_u64(const Headers &headers, const std::string &key,
-                                 size_t def, size_t id) -> size_t {
+                                 size_t def, size_t index) -> size_t {
   auto dummy = false;
-  return get_header_value_u64(headers, key, def, dummy, id);
+  return get_header_value_u64(headers, key, def, dummy, index);
 }
 
 } // namespace detail
@@ -2304,7 +2303,7 @@ auto create_client_socket(const std::string &host, const std::string &ip,
     -> socket_t;
 
 auto get_header_value(const Headers &headers, const std::string &key,
-                      const char *def, size_t id) -> const char *;
+                      const char *def, size_t index) -> const char *;
 
 auto get_combined_header_value(const Headers &headers, const std::string &key)
     -> std::string;
@@ -2533,7 +2532,7 @@ inline auto from_hex_to_i(const std::string &input, size_t position,
 
 namespace detail {
 
-inline auto base64_encode(const std::string &in) -> std::string {
+inline auto base64_encode(const std::string &input) -> std::string {
   constexpr uint32_t base64_index_mask = 0x3F;
   constexpr int bits_per_symbol = 6;
   constexpr int byte_shift = 8;
@@ -2541,12 +2540,12 @@ inline auto base64_encode(const std::string &in) -> std::string {
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
   std::string out;
-  out.reserve(in.size());
+  out.reserve(input.size());
 
   uint32_t val = 0;
   auto valb = -bits_per_symbol;
 
-  for (auto input_byte : in) {
+  for (auto input_byte : input) {
     val = (val << byte_shift) + static_cast<uint8_t>(input_byte);
     valb += byte_shift;
     while (valb >= 0) {
@@ -2774,8 +2773,8 @@ inline auto trim_copy(std::string_view input) -> std::string {
 }
 
 inline auto trim_double_quotes_copy(const std::string &value) -> std::string {
-  if (value.length() >= quoted_value_delimiter_count &&
-      value.front() == '"' && value.back() == '"') {
+  if (value.length() >= quoted_value_delimiter_count && value.front() == '"' &&
+      value.back() == '"') {
     return value.substr(1, value.size() - quoted_value_delimiter_count);
   }
   return value;
@@ -4114,7 +4113,7 @@ inline auto has_header(const Headers &headers, const std::string &key) -> bool {
 }
 
 inline auto get_header_value(const Headers &headers, const std::string &key,
-                             const char *def, size_t id) -> const char * {
+                             const char *def, size_t index) -> const char * {
   if (is_prohibited_header_name(key)) {
 #ifndef CPPHTTPLIB_NO_EXCEPTIONS
     std::string const msg =
@@ -4126,7 +4125,7 @@ inline auto get_header_value(const Headers &headers, const std::string &key,
   }
 
   auto rng = headers.equal_range(key);
-  auto it = bounded_next(rng.first, id, rng.second);
+  auto it = bounded_next(rng.first, index, rng.second);
   if (it != rng.second) {
     return it->second.c_str();
   }
@@ -4244,9 +4243,8 @@ inline auto read_headers(Stream &strm, Headers &headers,
 inline auto parse_status_line(std::string_view line, std::string &version,
                               int &status, std::string &reason) -> bool {
   if (line.size() < http_status_line_prefix_length ||
-      !line.starts_with("HTTP/1.") ||
-      (line[7] != '0' && line[7] != '1') || line[8] != ' ' ||
-      !is_ascii_digit(line[9]) || !is_ascii_digit(line[10]) ||
+      !line.starts_with("HTTP/1.") || (line[7] != '0' && line[7] != '1') ||
+      line[8] != ' ' || !is_ascii_digit(line[9]) || !is_ascii_digit(line[10]) ||
       !is_ascii_digit(line[11])) {
     return false;
   }
@@ -4887,8 +4885,7 @@ inline auto is_vchar(char character) -> bool {
 }
 
 inline auto is_obs_text(char character) -> bool {
-  return detail::first_non_ascii_byte <=
-         static_cast<unsigned char>(character);
+  return detail::first_non_ascii_byte <= static_cast<unsigned char>(character);
 }
 
 inline auto is_field_vchar(char character) -> bool {
@@ -5046,8 +5043,7 @@ inline auto message_digest(const std::string &input, const EVP_MD *algorithm)
   std::stringstream ss;
   for (auto index = 0U; index < hash_length; ++index) {
     ss << std::hex << std::setw(detail::hex_digits_per_byte)
-       << std::setfill('0')
-       << static_cast<unsigned int>(hash.at(index));
+       << std::setfill('0') << static_cast<unsigned int>(hash.at(index));
   }
 
   return ss.str();
@@ -5476,10 +5472,11 @@ inline auto to_string(const Error error) -> std::string {
   return "Invalid";
 }
 
-inline auto operator<<(std::ostream &os, const Error &obj) -> std::ostream & {
-  os << to_string(obj);
-  os << " (" << static_cast<unsigned int>(obj) << ')';
-  return os;
+inline auto operator<<(std::ostream &output, const Error &obj)
+    -> std::ostream & {
+  output << to_string(obj);
+  output << " (" << static_cast<unsigned int>(obj) << ')';
+  return output;
 }
 
 inline auto encode_query_component(const std::string &component,
@@ -5597,8 +5594,8 @@ inline void add_authorization_header(Request &req, const std::string &username,
 } // namespace detail
 
 inline auto Request::get_header_value_u64(const std::string &key, size_t def,
-                                          size_t id) const -> size_t {
-  return detail::get_header_value_u64(headers, key, def, id);
+                                          size_t index) const -> size_t {
+  return detail::get_header_value_u64(headers, key, def, index);
 }
 
 inline auto Request::has_header(const std::string &key) const -> bool {
@@ -5606,8 +5603,8 @@ inline auto Request::has_header(const std::string &key) const -> bool {
 }
 
 inline auto Request::get_header_value(const std::string &key, const char *def,
-                                      size_t id) const -> std::string {
-  return detail::get_header_value(headers, key, def, id);
+                                      size_t index) const -> std::string {
+  return detail::get_header_value(headers, key, def, index);
 }
 
 inline auto Request::get_header_value_count(const std::string &key) const
@@ -5621,8 +5618,8 @@ inline void Request::set_header(const std::string &key,
 }
 
 inline auto Response::get_header_value_u64(const std::string &key, size_t def,
-                                           size_t id) const -> size_t {
-  return detail::get_header_value_u64(headers, key, def, id);
+                                           size_t index) const -> size_t {
+  return detail::get_header_value_u64(headers, key, def, index);
 }
 
 inline auto Response::has_header(const std::string &key) const -> bool {
@@ -5630,8 +5627,8 @@ inline auto Response::has_header(const std::string &key) const -> bool {
 }
 
 inline auto Response::get_header_value(const std::string &key, const char *def,
-                                       size_t id) const -> std::string {
-  return detail::get_header_value(headers, key, def, id);
+                                       size_t index) const -> std::string {
+  return detail::get_header_value(headers, key, def, index);
 }
 
 inline auto Response::get_header_value_count(const std::string &key) const
@@ -6031,9 +6028,8 @@ inline auto parse_no_proxy_entry(const std::string &token, NoProxyEntry &out)
     return false;
   }
 
-  bool const bracketed =
-      addr_part.size() >= ipv6_bracket_pair_length &&
-      addr_part.front() == '[' && addr_part.back() == ']';
+  bool const bracketed = addr_part.size() >= ipv6_bracket_pair_length &&
+                         addr_part.front() == '[' && addr_part.back() == ']';
   if (bracketed) {
     addr_part =
         addr_part.substr(1, addr_part.size() - ipv6_bracket_pair_length);
@@ -6117,12 +6113,9 @@ inline auto normalize_target(const std::string &host) -> NormalizedTarget {
   std::string normalized_host = host;
 
   if (normalized_host.size() >= ipv6_bracket_pair_length &&
-      normalized_host.front() == '[' &&
-      normalized_host.back() == ']') {
-    normalized_host =
-        normalized_host.substr(1,
-                               normalized_host.size() -
-                                   ipv6_bracket_pair_length);
+      normalized_host.front() == '[' && normalized_host.back() == ']') {
+    normalized_host = normalized_host.substr(1, normalized_host.size() -
+                                                    ipv6_bracket_pair_length);
   }
 
   if (!normalized_host.empty() && normalized_host.back() == '.') {
@@ -6983,8 +6976,8 @@ inline auto ClientImpl::handle_request(Stream &strm, Request &req,
     new_req.headers.erase(is_proxy ? "Proxy-Authorization" : "Authorization");
     new_req.headers.insert(detail::make_digest_authentication_header(
         req, make_request_target(req), auth, new_req.authorization_count_,
-        detail::random_string(detail::digest_cnonce_length), username,
-        password, is_proxy));
+        detail::random_string(detail::digest_cnonce_length), username, password,
+        is_proxy));
 
     Response new_res;
 
@@ -7532,8 +7525,7 @@ inline auto ClientImpl::read_response_body(
         return false;
       }
 
-      auto reserve_len =
-          (std::min)(len, detail::response_body_reserve_limit);
+      auto reserve_len = (std::min)(len, detail::response_body_reserve_limit);
       if (payload_max_length_ > 0) {
         reserve_len = (std::min)(reserve_len, payload_max_length_);
       }
@@ -8127,8 +8119,8 @@ inline auto SSLClient::connect_with_proxy(
                   req3.headers.insert(detail::make_digest_authentication_header(
                       req3, make_request_target(req3), auth, 1,
                       detail::random_string(detail::digest_cnonce_length),
-                      proxy_digest_auth_username_,
-                      proxy_digest_auth_password_, true));
+                      proxy_digest_auth_username_, proxy_digest_auth_password_,
+                      true));
                   if (max_timeout_msec() > 0) {
                     req3.start_time_ = std::chrono::steady_clock::now();
                   }

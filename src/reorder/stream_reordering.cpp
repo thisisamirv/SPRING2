@@ -304,10 +304,9 @@ auto compress_block_buffer(const std::vector<char> &input_bytes,
                                         LIBBSC_HEADER_SIZE);
   constexpr int kLzpHashSize = 16;
   constexpr int kLzpMinLen = 128;
-  int compressed_size =
-      ::bsc_compress(libbsc_input(input_bytes), compressed.data(),
-                     static_cast<int>(input_bytes.size()), kLzpHashSize,
-                     kLzpMinLen);
+  int compressed_size = ::bsc_compress(
+      libbsc_input(input_bytes), compressed.data(),
+      static_cast<int>(input_bytes.size()), kLzpHashSize, kLzpMinLen);
   if (compressed_size == LIBBSC_NOT_COMPRESSIBLE) {
     compressed_size = ::bsc_store(libbsc_input(input_bytes), compressed.data(),
                                   static_cast<int>(input_bytes.size()));

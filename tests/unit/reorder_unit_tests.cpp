@@ -142,17 +142,18 @@ TEST_CASE("Secondary index preserves ordered masked Hamming matches") {
     const auto last =
         first + static_cast<uint32_t>(random() % (kReadCount - first));
     std::vector<uint32_t> actual;
-    CHECK_FALSE(bucket.find(reference, mask, first, last, [&](uint32_t id) {
-      actual.push_back(id);
-      return false;
-    }));
+    CHECK_FALSE(
+        bucket.find(reference, mask, first, last, [&](uint32_t read_id) {
+          actual.push_back(read_id);
+          return false;
+        }));
     const auto expected =
         expected_secondary_matches(reads, active, reference, mask, first, last);
     CHECK(actual == expected);
     if (!expected.empty()) {
       uint32_t found = 0;
-      CHECK(bucket.find(reference, mask, first, last, [&](uint32_t id) {
-        found = id;
+      CHECK(bucket.find(reference, mask, first, last, [&](uint32_t read_id) {
+        found = read_id;
         return true;
       }));
       CHECK(found == expected.front());
@@ -170,8 +171,8 @@ TEST_CASE("Secondary index preserves the candidate snapshot limit") {
   const spring::detail::ReorderSecondaryBucket bucket(ids, reads);
   constexpr uint32_t kFirst = kReadCount - spring::MAX_SEARCH_REORDER;
   std::vector<uint32_t> snapshot_matches;
-  CHECK_FALSE(bucket.find(0, 0, kFirst, kReadCount - 1, [&](uint32_t id) {
-    snapshot_matches.push_back(id);
+  CHECK_FALSE(bucket.find(0, 0, kFirst, kReadCount - 1, [&](uint32_t read_id) {
+    snapshot_matches.push_back(read_id);
     return false;
   }));
   REQUIRE(snapshot_matches.size() == spring::MAX_SEARCH_REORDER);
@@ -203,8 +204,8 @@ TEST_CASE("Secondary index filters exactly with sparse indexed bits") {
     const uint64_t mask = random() & kIndexedBits;
     std::vector<uint32_t> actual;
     CHECK_FALSE(
-        bucket.find(reference, mask, 0, kReadCount - 1, [&](uint32_t id) {
-          actual.push_back(id);
+        bucket.find(reference, mask, 0, kReadCount - 1, [&](uint32_t read_id) {
+          actual.push_back(read_id);
           return false;
         }));
     CHECK(actual == expected_secondary_matches(reads, active, reference, mask,
@@ -222,8 +223,8 @@ TEST_CASE("Secondary index applies the exact mismatch threshold") {
   constexpr uint64_t kMask = 0xff;
   const spring::detail::ReorderSecondaryBucket bucket(ids, reads, kMask);
   std::vector<uint32_t> matches;
-  CHECK_FALSE(bucket.find(0, kMask, 0, 2, [&](uint32_t id) {
-    matches.push_back(id);
+  CHECK_FALSE(bucket.find(0, kMask, 0, 2, [&](uint32_t read_id) {
+    matches.push_back(read_id);
     return false;
   }));
   const std::vector<uint32_t> expected = {2, 0};
@@ -245,9 +246,9 @@ TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
     while (true) {
       uint32_t previous = kReadCount;
       bool ordered = true;
-      bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t id) {
-        ordered = ordered && id < previous;
-        previous = id;
+      bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t read_id) {
+        ordered = ordered && read_id < previous;
+        previous = read_id;
         return false;
       });
       if (!ordered) {
@@ -275,8 +276,8 @@ TEST_CASE("Secondary index handles empty blocks and concurrent deletions") {
   done.store(true, std::memory_order_relaxed);
   CHECK(reader.get());
   uint32_t found = 0;
-  CHECK(bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t id) {
-    found = id;
+  CHECK(bucket.find(0, ~uint64_t{0}, 0, kReadCount - 1, [&](uint32_t read_id) {
+    found = read_id;
     return true;
   }));
   CHECK(found == kReadCount - 1);
@@ -350,8 +351,9 @@ void check_secondary_full_budget(
   index.erase(1, kSecondaryTestReadCount - 1);
   uint32_t found = 0;
   CHECK(index.bucket(1)->find(0, ~uint64_t{0}, kSecondaryReadsPerBucket,
-                              kSecondaryTestReadCount - 1, [&](uint32_t id) {
-                                found = id;
+                              kSecondaryTestReadCount - 1,
+                              [&](uint32_t read_id) {
+                                found = read_id;
                                 return true;
                               }));
   CHECK(found == kSecondaryTestReadCount - 2);
@@ -860,9 +862,9 @@ struct reference_update_case {
   std::string initial;
   std::string read;
   std::string expected;
-  std::array<int, kReferenceCapacity> expected_counts;
-  int shift;
-  bool reverse;
+  std::array<int, kReferenceCapacity> expected_counts{};
+  int shift = 0;
+  bool reverse = false;
 };
 
 void check_reference_update(const reference_update_case &test) {
@@ -1137,11 +1139,12 @@ TEST_CASE("chunk spill appends shard data and mapped order across chunks") {
   REQUIRE(singleton_file.is_open());
   spring::BufferedDiskWriter singleton_writer(singleton_file, singleton_path);
   const spring::detail::reorder_spill_files spill{.directory = dir};
+  constexpr uint32_t kFirstMateReadCount = 10;
   spring::detail::reorder_chunk_merge merge{
       .chunk0 = 1,
       .done0 = 3,
       .done1 = 4,
-      .total0 = 10,
+      .total0 = kFirstMateReadCount,
       .chunk_index = 0,
       .num_threads = 1,
       .use_spill = true,
@@ -1310,26 +1313,30 @@ TEST_CASE("initialize_reorder_dict_ranges clamps ultra-short reads") {
 }
 
 TEST_CASE("chartobitset uppercases and rejects invalid bases") {
+  constexpr std::size_t kBaseCount = 4;
+  constexpr unsigned char kNonAsciiByte = 0x80;
   reorder_global<kReadBitsetBits> rg(4);
   setglobalarrays(rg);
   const std::bitset<kReadBitsetBits> *const *const basemask_ptrs =
       rg.basemask_ptrs.data();
 
-  std::array<char, 5> lower{'a', 'c', 'g', 't', '\0'};
+  std::array<char, kBaseCount + 1> lower{'a', 'c', 'g', 't', '\0'};
   std::bitset<kReadBitsetBits> lower_bits;
   chartobitset(lower.data(), 4, lower_bits, basemask_ptrs);
 
-  std::array<char, 5> upper{'A', 'C', 'G', 'T', '\0'};
+  std::array<char, kBaseCount + 1> upper{'A', 'C', 'G', 'T', '\0'};
   std::bitset<kReadBitsetBits> upper_bits;
   chartobitset(upper.data(), 4, upper_bits, basemask_ptrs);
   CHECK(lower_bits == upper_bits);
 
-  std::array<char, 5> invalid{'A', 'C', 'G', 'X', '\0'};
+  std::array<char, kBaseCount + 1> invalid{'A', 'C', 'G', 'X', '\0'};
   std::bitset<kReadBitsetBits> invalid_bits;
   CHECK_THROWS_AS(chartobitset(invalid.data(), 4, invalid_bits, basemask_ptrs),
                   std::runtime_error);
 
-  std::array<char, 5> high_bit{'A', static_cast<char>(0x80), 'C', 'T', '\0'};
+  std::array<char, kBaseCount + 1> high_bit{
+      'A', static_cast<char>(kNonAsciiByte), 'C', 'T', '\0',
+  };
   CHECK_THROWS_AS(chartobitset(high_bit.data(), 4, invalid_bits, basemask_ptrs),
                   std::runtime_error);
 }
@@ -1399,11 +1406,12 @@ TEST_CASE("finalize_bucket_offsets includes the last bucket end") {
   dictionary.numkeys = 3;
   constexpr size_t kBucketSlots = 4;
   dictionary.startpos.resize(kBucketSlots);
+  constexpr uint32_t kLastBucketCount = 5;
   // Raw per-bucket counts at startpos[1..3] (startpos[0] stays 0).
   dictionary.startpos.at(0) = 0;
   dictionary.startpos.at(1) = 2;
   dictionary.startpos.at(2) = 3;
-  dictionary.startpos.at(3) = 5;
+  dictionary.startpos.at(3) = kLastBucketCount;
 
   spring::detail::finalize_bucket_offsets(dictionary);
 

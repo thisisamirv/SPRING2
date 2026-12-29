@@ -151,7 +151,8 @@ auto try_read_legacy_spring_compression_params(const std::string &cp_bytes,
 
   compression_params parsed{};
   parsed.encoding.paired_end =
-      read_legacy_bool_byte(cp_bytes, kLegacyPairedEndOffset, "paired_end") != 0;
+      read_legacy_bool_byte(cp_bytes, kLegacyPairedEndOffset, "paired_end") !=
+      0;
   parsed.encoding.preserve_order =
       read_legacy_bool_byte(cp_bytes, kLegacyPreserveOrderOffset,
                             "preserve_order") != 0;
@@ -159,8 +160,8 @@ auto try_read_legacy_spring_compression_params(const std::string &cp_bytes,
       read_legacy_bool_byte(cp_bytes, kLegacyPreserveQualityOffset,
                             "preserve_quality") != 0;
   parsed.encoding.preserve_id =
-      read_legacy_bool_byte(cp_bytes, kLegacyPreserveIdOffset,
-                            "preserve_id") != 0;
+      read_legacy_bool_byte(cp_bytes, kLegacyPreserveIdOffset, "preserve_id") !=
+      0;
   parsed.encoding.long_flag =
       read_legacy_bool_byte(cp_bytes, kLegacyLongFlagOffset, "long_flag") != 0;
   parsed.quality.ill_bin_flag =
@@ -170,35 +171,27 @@ auto try_read_legacy_spring_compression_params(const std::string &cp_bytes,
       read_legacy_bool_byte(cp_bytes, kLegacyBinThresholdFlagOffset,
                             "bin_thr_flag") != 0;
   // Byte 8-15 was qvz_ratio (removed); skip.
-  parsed.quality.bin_thr_thr =
-      read_legacy_trivial<unsigned int>(cp_bytes, kLegacyBinThresholdOffset,
-                                        "bin_thr_thr");
-  parsed.quality.bin_thr_high =
-      read_legacy_trivial<unsigned int>(cp_bytes, kLegacyBinHighOffset,
-                                        "bin_thr_high");
-  parsed.quality.bin_thr_low =
-      read_legacy_trivial<unsigned int>(cp_bytes, kLegacyBinLowOffset,
-                                        "bin_thr_low");
-  parsed.read_info.num_reads =
-      read_legacy_trivial<uint32_t>(cp_bytes, kLegacyNumReadsOffset,
-                                    "num_reads");
-  parsed.read_info.num_reads_clean[0] =
-      read_legacy_trivial<uint32_t>(cp_bytes, kLegacyNumReadsCleanFirstOffset,
-                                    "num_reads_clean[0]");
-  parsed.read_info.num_reads_clean[1] =
-      read_legacy_trivial<uint32_t>(cp_bytes, kLegacyNumReadsCleanSecondOffset,
-                                    "num_reads_clean[1]");
-  parsed.read_info.max_readlen =
-      read_legacy_trivial<uint32_t>(cp_bytes, kLegacyMaxReadLengthOffset,
-                                    "max_readlen");
+  parsed.quality.bin_thr_thr = read_legacy_trivial<unsigned int>(
+      cp_bytes, kLegacyBinThresholdOffset, "bin_thr_thr");
+  parsed.quality.bin_thr_high = read_legacy_trivial<unsigned int>(
+      cp_bytes, kLegacyBinHighOffset, "bin_thr_high");
+  parsed.quality.bin_thr_low = read_legacy_trivial<unsigned int>(
+      cp_bytes, kLegacyBinLowOffset, "bin_thr_low");
+  parsed.read_info.num_reads = read_legacy_trivial<uint32_t>(
+      cp_bytes, kLegacyNumReadsOffset, "num_reads");
+  parsed.read_info.num_reads_clean[0] = read_legacy_trivial<uint32_t>(
+      cp_bytes, kLegacyNumReadsCleanFirstOffset, "num_reads_clean[0]");
+  parsed.read_info.num_reads_clean[1] = read_legacy_trivial<uint32_t>(
+      cp_bytes, kLegacyNumReadsCleanSecondOffset, "num_reads_clean[1]");
+  parsed.read_info.max_readlen = read_legacy_trivial<uint32_t>(
+      cp_bytes, kLegacyMaxReadLengthOffset, "max_readlen");
   parsed.read_info.paired_id_code = read_legacy_trivial<uint8_t>(
       cp_bytes, kLegacyPairedIdCodeOffset, "paired_id_code");
   parsed.read_info.paired_id_match =
       read_legacy_bool_byte(cp_bytes, kLegacyPairedIdMatchOffset,
                             "paired_id_match") != 0;
-  parsed.encoding.num_reads_per_block =
-      read_legacy_trivial<int>(cp_bytes, kLegacyReadsPerBlockOffset,
-                               "num_reads_per_block");
+  parsed.encoding.num_reads_per_block = read_legacy_trivial<int>(
+      cp_bytes, kLegacyReadsPerBlockOffset, "num_reads_per_block");
   parsed.encoding.num_reads_per_block_long = read_legacy_trivial<int>(
       cp_bytes, kLegacyReadsPerBlockLongOffset, "num_reads_per_block_long");
   parsed.encoding.num_thr =

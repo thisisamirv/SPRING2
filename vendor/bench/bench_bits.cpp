@@ -16,7 +16,11 @@ constexpr double kPerMillion = 1'000'000.0;
 constexpr std::size_t kMaxRandomQueries = 1U << 20U;
 constexpr std::array<std::uint64_t, 8> kWidths = {4, 8, 11, 12, 13, 16, 24, 32};
 constexpr std::array<std::uint64_t, 4> kBoundaryPositions = {
-    0, 1, essentials::word_bits - 2, essentials::word_bits - 1};
+    0,
+    1,
+    essentials::word_bits - 2,
+    essentials::word_bits - 1,
+};
 constexpr std::uint64_t kBitCountBeyondWord = essentials::word_bits + 1;
 constexpr std::uint64_t kBitsPerByte =
     std::numeric_limits<std::uint8_t>::digits;

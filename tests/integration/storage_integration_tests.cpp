@@ -3,6 +3,7 @@
 #include "common/progress.h"
 #include "compression_storage_types.h"
 #include "integration_test_support.h"
+#include "test_environment.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -257,6 +258,8 @@ TEST_CASE("Paired disk preprocessing batches mate N-read order writes") {
   const std::string output_r2 = test_dir + "/output_R2.fastq";
   constexpr int kRecords = 10000;
   constexpr std::size_t kReadLength = 80;
+  constexpr std::size_t kMate1AmbiguousBase = 7;
+  constexpr std::size_t kMate2AmbiguousBase = 19;
   constexpr std::array<char, 4> kBases{'A', 'C', 'G', 'T'};
 
   fs::create_directories(test_dir);
@@ -272,8 +275,8 @@ TEST_CASE("Paired disk preprocessing batches mate N-read order writes") {
     }
     std::string mate_1_sequence = sequence;
     std::string mate_2_sequence = sequence;
-    mate_1_sequence.at(7) = 'N';
-    mate_2_sequence.at(19) = 'N';
+    mate_1_sequence.at(kMate1AmbiguousBase) = 'N';
+    mate_2_sequence.at(kMate2AmbiguousBase) = 'N';
     const std::string quality(kReadLength, 'I');
     write_fastq_record(r1, "@n_read_" + std::to_string(record) + "/1",
                        mate_1_sequence, quality, false, false);

@@ -43,10 +43,10 @@ void write_binary(BufferedDiskWriter &out, const T &value) {
   out.write({bytes.data(), bytes.size()});
 }
 
-template <typename T> void read_binary(std::istream &in, T &value) {
+template <typename T> void read_binary(std::istream &input, T &value) {
   std::array<char, sizeof(T)> bytes{};
-  in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-  if (in) {
+  input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  if (input) {
     value = std::bit_cast<T>(bytes);
   }
 }
@@ -67,22 +67,22 @@ void write_entry(BufferedDiskWriter &out, const index_entry &entry) {
   write_binary(out, entry.value);
 }
 
-auto read_entry(std::istream &in, index_entry &entry) -> bool {
-  if (in.peek() == std::char_traits<char>::eof()) {
-    if (in.bad()) {
+auto read_entry(std::istream &input, index_entry &entry) -> bool {
+  if (input.peek() == std::char_traits<char>::eof()) {
+    if (input.bad()) {
       throw std::runtime_error("Failed to read grouped recovery index.");
     }
     return false;
   }
   uint64_t length = 0;
-  read_binary(in, length);
-  if (!in || length > kPartitionLimit) {
+  read_binary(input, length);
+  if (!input || length > kPartitionLimit) {
     throw std::runtime_error("Invalid grouped recovery index entry.");
   }
   entry.key.resize(static_cast<std::size_t>(length));
-  in.read(entry.key.data(), static_cast<std::streamsize>(length));
-  read_binary(in, entry.value);
-  if (!in) {
+  input.read(entry.key.data(), static_cast<std::streamsize>(length));
+  read_binary(input, entry.value);
+  if (!input) {
     throw std::runtime_error("Truncated grouped recovery index.");
   }
   return true;

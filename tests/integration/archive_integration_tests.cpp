@@ -5,6 +5,7 @@
 #include "common/io_utils.h"
 #include "decompression/archive_stream_reader.h"
 #include "integration_test_support.h"
+#include "test_environment.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>

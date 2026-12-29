@@ -1,4 +1,5 @@
 #include "app/command_internal.h"
+#include "common/sra_accessions.h"
 #include "fs_utils.h"
 #include "params.h"
 #include "parse_utils.h"

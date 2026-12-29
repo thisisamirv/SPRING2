@@ -1,7 +1,9 @@
 #include "sra_metadata.h"
 
+#include "common/sra_accessions.h"
 #include "metadata_http.h"
 
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -18,7 +20,7 @@ auto split_tsv_row(std::string_view row) -> sra_metadata_record {
     if ((i + 1 == result.size()) != (tab == std::string_view::npos)) {
       throw std::runtime_error("ENA returned an invalid metadata row.");
     }
-    result[i] = row.substr(0, tab);
+    result.at(i) = row.substr(0, tab);
     if (tab != std::string_view::npos) {
       row.remove_prefix(tab + 1);
     }
@@ -46,7 +48,7 @@ auto parse_sra_metadata(std::string_view response, std::string_view accession)
     -> sra_metadata_record {
   const auto header = split_tsv_row(next_line(response));
   for (std::size_t i = 0; i < header.size(); ++i) {
-    if (header[i] != kSraMetadataFields[i]) {
+    if (header.at(i) != kSraMetadataFields.at(i)) {
       throw std::runtime_error("ENA returned unexpected metadata fields.");
     }
   }
@@ -55,7 +57,7 @@ auto parse_sra_metadata(std::string_view response, std::string_view accession)
                              std::string(accession) + ".");
   }
   auto record = split_tsv_row(next_line(response));
-  if (!response.empty() || record[0] != accession) {
+  if (!response.empty() || record.front() != accession) {
     throw std::runtime_error("ENA returned unexpected results for " +
                              std::string(accession) + ".");
   }
@@ -84,9 +86,12 @@ auto fetch_sra_metadata(const sra_accession_set &accessions) -> sra_metadata {
     }
     metadata_http_response response{};
     try {
-      response = metadata_http_get(
-          "/ena/portal/api/filereport?accession=" + accession +
-          "&result=read_run&fields=" + fields + "&format=tsv");
+      std::string path = "/ena/portal/api/filereport?accession=";
+      path += accession;
+      path += "&result=read_run&fields=";
+      path += fields;
+      path += "&format=tsv";
+      response = metadata_http_get(path);
     } catch (const std::runtime_error &error) {
       throw std::runtime_error("Failed to fetch metadata for " + accession +
                                ": " + error.what());
