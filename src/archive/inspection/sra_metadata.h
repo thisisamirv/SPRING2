@@ -17,6 +17,16 @@ inline constexpr std::array<std::string_view, 14> kSraMetadataFields = {
     "study_title",       "submission_accession",
 };
 
+// Text preview labels, in the same order as kSraMetadataFields.
+inline constexpr std::array<std::string_view, kSraMetadataFields.size()>
+    kSraMetadataLabels = {
+        "Run Accession",     "Library Strategy",     "Library Source",
+        "Library Selection", "Library Layout",       "Experiment Title",
+        "Species",           "Sequencing Platform",  "Instrument Model",
+        "Sample Alias",      "Sample Description",   "Sample Title",
+        "Study Title",       "Submission Accession",
+};
+
 using sra_metadata_record = std::array<std::string, kSraMetadataFields.size()>;
 using sra_metadata = std::vector<sra_metadata_record>;
 

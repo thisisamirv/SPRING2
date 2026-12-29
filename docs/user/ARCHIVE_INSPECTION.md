@@ -17,6 +17,38 @@ accession from the European Nucleotide Archive (ENA):
 spring2 --preview --fetch-metadata archive.sp
 ```
 
+The fetched fields follow the ordinary preview. For example, for an archive of
+the paired-end run `ERR046047` (preview lines omitted with `...`):
+
+```text
+SPRING2 Archive Metadata Preview:
+--------------------------------
+...
+Sequence Read Archive (SRA) Number: ERR046047
+Original Input 1:  ERR046047_1.fastq
+Original Input 2:  ERR046047_2.fastq
+Mode:              Paired-end
+...
+--------------------------------
+Run Accession:        ERR046047
+Library Strategy:     WGS
+Library Source:       GENOMIC
+Library Selection:    RANDOM
+Library Layout:       PAIRED
+Experiment Title:     Illumina Genome Analyzer II paired end sequencing
+Species:              Saccharomyces cerevisiae
+Sequencing Platform:  ILLUMINA
+Instrument Model:     Illumina Genome Analyzer II
+Sample Alias:         4WAY_Diploid_Wine_R1_F6_T1-sc-2011-01-25-1021217
+Sample Description:
+Sample Title:
+Study Title:          Rapid_high_resolution_QTL_mapping_in_yeast
+Submission Accession: ERA051717
+```
+
+Fields that ENA leaves blank are shown without a value. JSON output keeps ENA's
+field names, such as `run_accession` and `scientific_name`.
+
 This requires a recorded accession and network access. The command fails if a
 lookup fails or ENA has no matching record. It does not modify the archive.
 Fetching is not available with `--audit`. Normal preview never contacts ENA.

@@ -65,11 +65,11 @@ TEST_CASE("Preview includes requested SRA metadata in text and JSON") {
     throw;
   }
   std::cout.rdbuf(original);
-  CHECK(output.str().find("--------------------------------\nrun_accession: "
-                          "SRR390728\n") != std::string::npos);
-  CHECK(output.str().find("experiment_title: A \"quoted\" title\n") !=
+  CHECK(output.str().find("--------------------------------\nRun Accession:  "
+                          "      SRR390728\n") != std::string::npos);
+  CHECK(output.str().find("Experiment Title:     A \"quoted\" title\n") !=
         std::string::npos);
-  CHECK(output.str().find("run_accession: SRR123\n") != std::string::npos);
+  CHECK(output.str().find("Species:\n") != std::string::npos);
 
   std::ostringstream ordinary;
   spring::preview_json(archive, ordinary);

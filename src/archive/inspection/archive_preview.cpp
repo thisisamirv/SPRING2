@@ -1142,8 +1142,15 @@ void preview(const std::string &archive_path, const archive_assay_result *assay,
   if (metadata != nullptr) {
     for (const auto &record : *metadata) {
       std::cout << "--------------------------------\n";
-      for (std::size_t i = 0; i < kSraMetadataFields.size(); ++i) {
-        std::cout << kSraMetadataFields.at(i) << ": " << record.at(i) << "\n";
+      for (std::size_t i = 0; i < kSraMetadataLabels.size(); ++i) {
+        constexpr std::size_t kValueColumn = 22;
+        const auto label = kSraMetadataLabels.at(i);
+        std::cout << label << ':';
+        if (!record.at(i).empty()) {
+          std::cout << std::string(kValueColumn - label.size() - 1, ' ')
+                    << record.at(i);
+        }
+        std::cout << "\n";
       }
     }
   }
