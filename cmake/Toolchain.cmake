@@ -5,86 +5,93 @@
 # =============================================================================
 
 if(MSVC)
-    # CMAKE_MSVC_RUNTIME_LIBRARY is also passed as a -D cache argument from
-    # bld.bat (conda) and analogous build scripts. The CACHE+FORCE here
-    # ensures it also takes effect for local/IDE builds where the -D arg is
-    # not provided.
-    #
-    # Prefer dynamic CRT (/MD) on ClangCL and MSVC ARM64: static /MT has
-    # historically flaked with worker-thread TLS on those toolchains. x64 MSVC
-    # historically kept /MT and still passes CI; ClangCL always uses /MD.
-    if(
-        CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
-        OR (
-            CMAKE_CXX_COMPILER_ID STREQUAL "MSVC"
-            AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$"
-        )
-    )
-        # Dynamic CRT (/MD, /MDd).
-        # Single-config generators (Ninja): pick from CMAKE_BUILD_TYPE so
-        # try_compile probes do not see a config genex that some ClangCL
-        # C ABI checks mishandle.
-        # Multi-config generators (Visual Studio): must use a genex so Debug
-        # configs actually get MultiThreadedDebugDLL.
-        if(CMAKE_CONFIGURATION_TYPES)
-            set(_spring_dynamic_crt "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-        elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
-            set(_spring_dynamic_crt "MultiThreadedDebugDLL")
-        else()
-            set(_spring_dynamic_crt "MultiThreadedDLL")
-        endif()
-        set(CMAKE_MSVC_RUNTIME_LIBRARY
-            "${_spring_dynamic_crt}"
-            CACHE STRING
-            "MSVC runtime library"
-            FORCE
-        )
-    else()
-        # MSVC x64: static CRT (/MT, /MTd)
-        set(CMAKE_MSVC_RUNTIME_LIBRARY
-            "MultiThreaded$<$<CONFIG:Debug>:Debug>"
-            CACHE STRING
-            "MSVC runtime library"
-            FORCE
-        )
-    endif()
+	# CMAKE_MSVC_RUNTIME_LIBRARY is also passed as a -D cache argument from
+	# bld.bat (conda) and analogous build scripts. The CACHE+FORCE here
+	# ensures it also takes effect for local/IDE builds where the -D arg is
+	# not provided.
+	#
+	# Prefer dynamic CRT (/MD) on ClangCL and MSVC ARM64: static /MT has
+	# historically flaked with worker-thread TLS on those toolchains. x64 MSVC
+	# historically kept /MT and still passes CI; ClangCL always uses /MD.
+	set(_spring_use_dynamic_crt FALSE)
+	if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+		set(_spring_use_dynamic_crt TRUE)
+	elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+		if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|aarch64)$")
+			set(_spring_use_dynamic_crt TRUE)
+		endif()
+	endif()
+	if(_spring_use_dynamic_crt)
+		# Dynamic CRT (/MD, /MDd).
+		# Single-config generators (Ninja): pick from CMAKE_BUILD_TYPE so
+		# try_compile probes do not see a config genex that some ClangCL
+		# C ABI checks mishandle.
+		# Multi-config generators (Visual Studio): must use a genex so Debug
+		# configs actually get MultiThreadedDebugDLL.
+		if(CMAKE_CONFIGURATION_TYPES)
+			set(_spring_dynamic_crt "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+		elseif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+			set(_spring_dynamic_crt "MultiThreadedDebugDLL")
+		else()
+			set(_spring_dynamic_crt "MultiThreadedDLL")
+		endif()
+		set(
+			CMAKE_MSVC_RUNTIME_LIBRARY
+			"${_spring_dynamic_crt}"
+			CACHE
+				STRING
+				"MSVC runtime library"
+			FORCE
+		)
+	else()
+		# MSVC x64: static CRT (/MT, /MTd)
+		set(
+			CMAKE_MSVC_RUNTIME_LIBRARY
+			"MultiThreaded$<$<CONFIG:Debug>:Debug>"
+			CACHE
+				STRING
+				"MSVC runtime library"
+			FORCE
+		)
+	endif()
 endif()
 
-option(
-    SPRING_ENABLE_COMPILER_CACHE
-    "Use sccache/ccache as compiler launcher when available"
-    ON
+option(SPRING_ENABLE_COMPILER_CACHE
+	"Use sccache/ccache as compiler launcher when available"
+	ON
 )
 if(SPRING_ENABLE_COMPILER_CACHE)
-    if(WIN32)
-        find_program(SPRING_COMPILER_CACHE_PROGRAM NAMES sccache)
-    else()
-        find_program(SPRING_COMPILER_CACHE_PROGRAM NAMES ccache sccache)
-    endif()
+	if(WIN32)
+		find_program(SPRING_COMPILER_CACHE_PROGRAM NAMES sccache)
+	else()
+		find_program(SPRING_COMPILER_CACHE_PROGRAM NAMES ccache sccache)
+	endif()
 
-    if(SPRING_COMPILER_CACHE_PROGRAM)
-        message(
-            NOTICE
-            "Using compiler cache launcher: ${SPRING_COMPILER_CACHE_PROGRAM}"
-        )
-        set(CMAKE_C_COMPILER_LAUNCHER
-            "${SPRING_COMPILER_CACHE_PROGRAM}"
-            CACHE STRING
-            "C compiler launcher"
-            FORCE
-        )
-        set(CMAKE_CXX_COMPILER_LAUNCHER
-            "${SPRING_COMPILER_CACHE_PROGRAM}"
-            CACHE STRING
-            "CXX compiler launcher"
-            FORCE
-        )
-    else()
-        message(
-            NOTICE
-            "Compiler cache requested, but no sccache/ccache executable was found on PATH."
-        )
-    endif()
+	if(SPRING_COMPILER_CACHE_PROGRAM)
+		message(NOTICE
+			"Using compiler cache launcher: ${SPRING_COMPILER_CACHE_PROGRAM}"
+		)
+		set(
+			CMAKE_C_COMPILER_LAUNCHER
+			"${SPRING_COMPILER_CACHE_PROGRAM}"
+			CACHE
+				STRING
+				"C compiler launcher"
+			FORCE
+		)
+		set(
+			CMAKE_CXX_COMPILER_LAUNCHER
+			"${SPRING_COMPILER_CACHE_PROGRAM}"
+			CACHE
+				STRING
+				"CXX compiler launcher"
+			FORCE
+		)
+	else()
+		message(NOTICE
+			"Compiler cache requested, but no sccache/ccache executable was found on PATH."
+		)
+	endif()
 endif()
 
 # The project supports GNU-like and MSVC-compatible C++20 toolchains.
@@ -94,17 +101,17 @@ endif()
 # =============================================================================
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    message(NOTICE "Setting build type to 'Release' as none was specified.")
-    set(CMAKE_BUILD_TYPE
-        "Release"
-        CACHE STRING
-        "Choose the type of build."
-        FORCE
-    )
-    set_property(
-        CACHE CMAKE_BUILD_TYPE
-        PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo"
-    )
+	message(NOTICE "Setting build type to 'Release' as none was specified.")
+	set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Choose the type of build." FORCE)
+	set_property(
+		CACHE CMAKE_BUILD_TYPE
+		PROPERTY
+			STRINGS
+			"Debug"
+			"Release"
+			"MinSizeRel"
+			"RelWithDebInfo"
+	)
 endif()
 
 # =============================================================================
@@ -112,14 +119,14 @@ endif()
 # =============================================================================
 
 if(APPLE)
-    # Apple's ranlib warns "has no symbols" for empty object files. This is
-    # harmless, so silence it.
-    set(CMAKE_C_ARCHIVE_FINISH
-        "<CMAKE_RANLIB> -no_warning_for_no_symbols <TARGET>"
-    )
-    set(CMAKE_CXX_ARCHIVE_FINISH
-        "<CMAKE_RANLIB> -no_warning_for_no_symbols <TARGET>"
-    )
+	# Apple's ranlib warns "has no symbols" for empty object files. This is
+	# harmless, so silence it.
+	set(CMAKE_C_ARCHIVE_FINISH
+		"<CMAKE_RANLIB> -no_warning_for_no_symbols <TARGET>"
+	)
+	set(CMAKE_CXX_ARCHIVE_FINISH
+		"<CMAKE_RANLIB> -no_warning_for_no_symbols <TARGET>"
+	)
 endif()
 
 # =============================================================================

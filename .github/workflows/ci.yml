@@ -26,15 +26,23 @@ jobs:
           GIT_CONFIG_KEY_0: init.defaultBranch
           GIT_CONFIG_VALUE_0: main
 
-      - name: Install latest formatters
+      - name: Install formatters
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/format-venv"
-          "$RUNNER_TEMP/format-venv/bin/python" -m pip install --upgrade \
-            clang-format gersemi
+          "$RUNNER_TEMP/format-venv/bin/python" -m pip install --upgrade clang-format
           "$RUNNER_TEMP/format-venv/bin/clang-format" --version
-          "$RUNNER_TEMP/format-venv/bin/gersemi" --version
           echo "$RUNNER_TEMP/format-venv/bin" >> "$GITHUB_PATH"
+
+          archive="$RUNNER_TEMP/cmake-fmt-v0.11.0-linux-x64.tar.gz"
+          curl --fail --location --silent --show-error \
+            -o "$archive" \
+            "https://github.com/sandercox/cmake-fmt/releases/download/v0.11.0/cmake-fmt-v0.11.0-linux-x64.tar.gz"
+          echo "7a661def1ef8141208694fad0c3cdbac2a34f3166694ad1069e12d97b79b609f  $archive" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/cmake-fmt-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/cmake-fmt-bin" cmake-fmt
+          "$RUNNER_TEMP/cmake-fmt-bin/cmake-fmt" --version
+          echo "$RUNNER_TEMP/cmake-fmt-bin" >> "$GITHUB_PATH"
 
       - name: Check C and C++ formatting
         shell: bash
@@ -47,7 +55,7 @@ jobs:
         shell: bash
         run: |
           git ls-files -z -- CMakeLists.txt '*/CMakeLists.txt' '*.cmake' |
-            xargs -0 -r gersemi --check --definitions cmake --
+            xargs -0 -r cmake-fmt --check
 
   ci:
     if: github.event_name != 'schedule'
