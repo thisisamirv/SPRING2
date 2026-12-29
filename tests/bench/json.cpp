@@ -1,12 +1,13 @@
 // Minimal JSON document model for benchmark results and reports.
 
-#include "bench.h"
+#include "runner_common.h"
 
 #include "json_writer.h"
 
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <limits>
 #include <numeric>
 
 namespace spring::bench {
@@ -135,7 +136,15 @@ private:
       fail();
     }
     if (token.find_first_of(".eE") == std::string::npos) {
-      return {static_cast<std::int64_t>(std::stoll(token))};
+      if (token.front() == '-') {
+        return {static_cast<std::int64_t>(std::stoll(token))};
+      }
+      const auto number = static_cast<std::uint64_t>(std::stoull(token));
+      if (number <= static_cast<std::uint64_t>(
+                        std::numeric_limits<std::int64_t>::max())) {
+        return {static_cast<std::int64_t>(number)};
+      }
+      return {number};
     }
     return {std::stod(token)};
   }
@@ -227,10 +236,20 @@ auto Json::number() const -> double {
   if (const auto *integral = std::get_if<std::int64_t>(&data_)) {
     return static_cast<double>(*integral);
   }
+  if (const auto *integral = std::get_if<std::uint64_t>(&data_)) {
+    return static_cast<double>(*integral);
+  }
   return std::get<double>(data_);
 }
 
 auto Json::integer() const -> std::int64_t {
+  if (const auto *integral = std::get_if<std::uint64_t>(&data_)) {
+    if (*integral >
+        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+      throw std::out_of_range("JSON integer exceeds the signed range.");
+    }
+    return static_cast<std::int64_t>(*integral);
+  }
   return std::get<std::int64_t>(data_);
 }
 
@@ -238,10 +257,10 @@ auto Json::string() const -> const std::string & {
   return std::get<std::string>(data_);
 }
 
-void Json::save(const fs::path &path) const {
+void Json::save(const fs::path &path, int precision) const {
   fs::create_directories(path.parent_path());
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  json_writer writer(out);
+  json_writer writer(out, precision);
   JsonAccess::write(writer, *this);
   writer.finish();
   if (!out) {

@@ -6,8 +6,8 @@ into the executable, so package-manager scanners find nothing. This script
 emits the SBOM from the component table below instead, and optionally lists
 the release artifacts with their SHA-256 digests.
 
-Keep VENDORED_COMPONENTS in sync with vendor/scripts/ and vendor/cmake/ when a
-library is added, removed or updated.
+Keep VENDORED_COMPONENTS in sync with vendor/ and cmake/Vendors.cmake
+when a library is added, removed or updated.
 
 Usage:
     generate_sbom.py --output sbom.cdx.json [--tag v2.0.0] [--commit SHA]
@@ -54,21 +54,21 @@ VENDORED_COMPONENTS: tuple[Component, ...] = (
         name="libbsc",
         license_id="Apache-2.0",
         upstream="https://github.com/IlyaGrebnov/libbsc",
-        files=("vendor/scripts/libbsc.cpp", "vendor/scripts/libbsc.h"),
+        files=("vendor/libbsc.cpp", "vendor/libbsc.h"),
         description="Block-sorting compression library (BWT/entropy coding)",
     ),
     Component(
         name="libsais",
         license_id="Apache-2.0",
         upstream="https://github.com/IlyaGrebnov/libsais",
-        files=("vendor/scripts/libsais.c", "vendor/scripts/libsais.h"),
+        files=("vendor/libsais.c", "vendor/libsais.h"),
         description="Suffix array construction",
     ),
     Component(
         name="libdeflate",
         license_id="MIT",
         upstream="https://github.com/ebiggers/libdeflate",
-        files=("vendor/scripts/libdeflate.c", "vendor/scripts/libdeflate.h"),
+        files=("vendor/libdeflate.c", "vendor/libdeflate.h"),
         description="DEFLATE/gzip/CRC-32 implementation",
         version="1.25",
     ),
@@ -76,7 +76,7 @@ VENDORED_COMPONENTS: tuple[Component, ...] = (
         name="Cloudflare zlib",
         license_id="Zlib",
         upstream="https://github.com/cloudflare/zlib",
-        files=("vendor/scripts/zlib.c", "vendor/scripts/zlib.h"),
+        files=("vendor/zlib.c", "vendor/zlib.h"),
         description="zlib with Cloudflare performance patches (gzip I/O)",
         version="1.2.8",
     ),
@@ -84,14 +84,14 @@ VENDORED_COMPONENTS: tuple[Component, ...] = (
         name="xxHash",
         license_id="BSD-2-Clause",
         upstream="https://github.com/Cyan4973/xxHash",
-        files=("vendor/scripts/xxhash.h",),
+        files=("vendor/xxhash.h",),
         description="Non-cryptographic hash functions",
     ),
     Component(
         name="PTHash",
         license_id="MIT",
         upstream="https://github.com/jermp/pthash",
-        files=("vendor/scripts/pthash.hpp",),
+        files=("vendor/pthash.hpp",),
         description="Minimal perfect hash function library",
     ),
 )

@@ -29,8 +29,8 @@ CACHE_FORMAT_VERSION = "1"
 STANDALONE_C_HEADERS = frozenset(
     (
         ROOT_DIR / "include" / "spring2" / "spring2.h",
-        ROOT_DIR / "vendor" / "scripts" / "libbsc.h",
-        ROOT_DIR / "vendor" / "scripts" / "xxhash.h",
+        ROOT_DIR / "vendor" / "libbsc.h",
+        ROOT_DIR / "vendor" / "xxhash.h",
     )
 )
 SUMMARY_LINE_PATTERN = re.compile(
@@ -64,7 +64,7 @@ EXTRA_INCLUDES = (
     ROOT_DIR / "src" / "reorder",
     ROOT_DIR / "src" / "resource",
     ROOT_DIR / "include",
-    ROOT_DIR / "vendor" / "scripts",
+    ROOT_DIR / "vendor",
 )
 TIDY_CHECKS = (
     # Enable all checks except ecosystem-specific families and local policy exclusions.
@@ -80,25 +80,25 @@ TIDY_CHECKS = (
 VENDOR_TIDY_CHECKS: tuple[str, ...] = ()
 VENDOR_FILE_TIDY_EXCLUSIONS = {
     # Annex K _s replacements are optional and unavailable on supported Unix C libraries.
-    "vendor/scripts/libdeflate.c": (
+    "vendor/libdeflate.c": (
         "clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling",
     ),
     # libsais uses standard C memory routines; Annex K replacements are unavailable on supported Unix C libraries.
-    "vendor/scripts/libsais.c": (
+    "vendor/libsais.c": (
         "clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling",
     ),
     # zcfree must retain its allocator callback signature.
     # _POSIX_C_SOURCE is required before zlib's system-header includes.
-    "vendor/scripts/zlib.c": (
+    "vendor/zlib.c": (
         "bugprone-easily-swappable-parameters",
         "bugprone-reserved-identifier",
         "cert-dcl37-c",
         "cert-dcl51-cpp",
     ),
     # These public libbsc functions retain their established parameter types.
-    "vendor/scripts/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
+    "vendor/libbsc.cpp": ("bugprone-easily-swappable-parameters",),
     # XXH64_uint64 keeps its established (value, seed) C API with same-typed parameters.
-    "vendor/scripts/xxhash.h": ("bugprone-easily-swappable-parameters",),
+    "vendor/xxhash.h": ("bugprone-easily-swappable-parameters",),
 }
 FILE_TIDY_EXCLUSIONS = {
     # Replacement allocation operators are compared against MSVC declarations.

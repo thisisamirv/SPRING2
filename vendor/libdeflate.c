@@ -640,7 +640,7 @@ enum {
 #define CRC32_MIN_VARIABLE_CHUNK_LEN 128UL
 #define CRC32_MAX_VARIABLE_CHUNK_LEN 16384UL
 
-#include "../tables/libdeflate_crc_multipliers.inc"
+#include "tables/libdeflate_crc_multipliers.inc"
 
 #define CRC32_FIXED_CHUNK_LEN 32768UL
 
@@ -2020,7 +2020,7 @@ static const u8 deflate_extra_offset_bits[] = {
     6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 };
 
-#include "../tables/libdeflate_slot_tables.inc"
+#include "tables/libdeflate_slot_tables.inc"
 
 static const u8 deflate_precode_lens_permutation[DEFLATE_NUM_PRECODE_SYMS] = {
     16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
@@ -2345,7 +2345,7 @@ static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
 }
 #else
 
-#include "../tables/libdeflate_bitreverse_table.inc"
+#include "tables/libdeflate_bitreverse_table.inc"
 
 static forceinline u32 reverse_codeword(u32 codeword, u8 len) {
   STATIC_ASSERT(DEFLATE_MAX_CODEWORD_LEN <= (int)(sizeof(u16) * CHAR_BIT));
@@ -4036,7 +4036,7 @@ void libdeflate_free_compressor(struct libdeflate_compressor *compressor) {
  * CRC-32 checksum algorithm for the gzip format
  */
 
-#include "../tables/libdeflate_crc_tables.inc"
+#include "tables/libdeflate_crc_tables.inc"
 
 enum {
   CRC32_SLICE_TABLE_SIZE = UINT8_MAX + 1,

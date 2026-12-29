@@ -59,7 +59,7 @@ static const unsigned INFLATE_OP_END = 32U;
 static const unsigned INFLATE_OP_TERMINAL = 64U;
 static const unsigned INFLATE_OP_EXTRA_MASK = 15U;
 
-#include "../tables/zlib_fixed_tables.inc"
+#include "tables/zlib_fixed_tables.inc"
 
 #if !defined(__aarch64__) || !defined(__ARM_FEATURE_CRC32)
 #if !defined(NOBYFOUR) && defined(Z_U4)
@@ -68,7 +68,7 @@ static const unsigned INFLATE_OP_EXTRA_MASK = 15U;
 #else
 #define TBLS 1
 #endif
-#include "../tables/zlib_crc_table.inc"
+#include "tables/zlib_crc_table.inc"
 #endif
 
 #if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32)

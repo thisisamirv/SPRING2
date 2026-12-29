@@ -31,7 +31,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 			SPRING_METADATA_OPENSSL_MODULE
 	)
 	target_include_directories(spring2_metadata_openssl SYSTEM
-		PRIVATE "${CMAKE_SOURCE_DIR}/vendor/scripts"
+		PRIVATE "${CMAKE_SOURCE_DIR}/vendor"
 	)
 	target_link_libraries(spring2_metadata_openssl
 		PRIVATE
@@ -201,7 +201,7 @@ spring_add_core_object_library(spring_core)
 # Application target.
 spring_enable_precompiled_headers_if_requested(spring2)
 
-# Spring headers live in src/, while vendor/scripts/ exposes bundled libraries
+# Spring headers live in src/, while vendor/ exposes bundled libraries
 # such
 # as libbsc, pthash, and the vendored libdeflate sources.
 target_include_directories(spring2 PRIVATE ${spring_app_include_dirs})

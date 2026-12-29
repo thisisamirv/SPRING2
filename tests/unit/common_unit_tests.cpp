@@ -336,6 +336,15 @@ TEST_CASE("json_writer writes finite doubles and nulls for non-finite") {
   CHECK(json == "[\n  2.5,\n  -0.125,\n  null,\n  null\n]\n");
 }
 
+TEST_CASE("json_writer can preserve full double precision") {
+  const double value = std::nextafter(1.0, 2.0);
+  std::ostringstream out;
+  spring::json_writer writer(out, std::numeric_limits<double>::max_digits10);
+  writer.value(value);
+  writer.finish();
+  CHECK(std::stod(out.str()) == value);
+}
+
 TEST_CASE("json_writer rejects structural misuse") {
   std::ostringstream out;
   {

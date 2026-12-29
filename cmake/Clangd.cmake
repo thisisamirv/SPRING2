@@ -12,7 +12,7 @@ option(SPRING_WRITE_CLANGD
 # Emit a matching clangd configuration so editor diagnostics see the same
 # compiler include paths as the CMake build.
 set(SPRING_CLANGD_FLAGS
-	"\"-I${CMAKE_SOURCE_DIR}/include\", \"-I${CMAKE_SOURCE_DIR}/src\", \"-I${CMAKE_SOURCE_DIR}/src/app\", \"-I${CMAKE_SOURCE_DIR}/src/archive\", \"-I${CMAKE_SOURCE_DIR}/src/archive/inspection\", \"-I${CMAKE_SOURCE_DIR}/src/common\", \"-I${CMAKE_SOURCE_DIR}/src/compression\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow/storage\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow/grouped_lanes\", \"-I${CMAKE_SOURCE_DIR}/src/concurrency\", \"-I${CMAKE_SOURCE_DIR}/src/decompression\", \"-I${CMAKE_SOURCE_DIR}/src/decompression/workflow\", \"-I${CMAKE_SOURCE_DIR}/src/encode\", \"-I${CMAKE_SOURCE_DIR}/src/preprocess\", \"-I${CMAKE_SOURCE_DIR}/src/reorder\", \"-I${CMAKE_SOURCE_DIR}/src/resource\", \"-I${CMAKE_SOURCE_DIR}/vendor/scripts\""
+	"\"-I${CMAKE_SOURCE_DIR}/include\", \"-I${CMAKE_SOURCE_DIR}/src\", \"-I${CMAKE_SOURCE_DIR}/src/app\", \"-I${CMAKE_SOURCE_DIR}/src/archive\", \"-I${CMAKE_SOURCE_DIR}/src/archive/inspection\", \"-I${CMAKE_SOURCE_DIR}/src/common\", \"-I${CMAKE_SOURCE_DIR}/src/compression\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow/storage\", \"-I${CMAKE_SOURCE_DIR}/src/compression/workflow/grouped_lanes\", \"-I${CMAKE_SOURCE_DIR}/src/concurrency\", \"-I${CMAKE_SOURCE_DIR}/src/decompression\", \"-I${CMAKE_SOURCE_DIR}/src/decompression/workflow\", \"-I${CMAKE_SOURCE_DIR}/src/encode\", \"-I${CMAKE_SOURCE_DIR}/src/preprocess\", \"-I${CMAKE_SOURCE_DIR}/src/reorder\", \"-I${CMAKE_SOURCE_DIR}/src/resource\", \"-I${CMAKE_SOURCE_DIR}/vendor\""
 )
 
 set(CLANGD_CONTENT

@@ -1,6 +1,6 @@
 // Child process execution with live output capture and resource metrics.
 
-#include "bench.h"
+#include "runner_common.h"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +19,7 @@
 #else
 #include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/types.h>
@@ -168,12 +169,24 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
       !SetHandleInformation(read_end.value, HANDLE_FLAG_INHERIT, 0)) {
     throw std::runtime_error("Cannot create an output pipe.");
   }
+  Handle stderr_file;
+  if (!options.stderr_path.empty()) {
+    stderr_file.value = CreateFileW(
+        options.stderr_path.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stderr_file.value == INVALID_HANDLE_VALUE) {
+      stderr_file.value = nullptr;
+      throw std::runtime_error("Cannot open stderr file " +
+                               options.stderr_path.string() + ".");
+    }
+  }
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES;
   startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
   startup.hStdOutput = write_end.value;
-  startup.hStdError = write_end.value;
+  startup.hStdError =
+      stderr_file.value != nullptr ? stderr_file.value : write_end.value;
   PROCESS_INFORMATION info{};
   const Clock::time_point start = Clock::now();
   if (!CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
@@ -186,6 +199,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   Handle thread;
   thread.value = info.hThread;
   write_end.reset();
+  stderr_file.reset();
 
   std::array<char, kReadChunk> buffer{};
   auto drain = [&]() -> bool {
@@ -268,19 +282,39 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
   if (pipe(pipe_ends.data()) != 0) {
     throw std::runtime_error("Cannot create an output pipe.");
   }
+  int stderr_file = -1;
+  if (!options.stderr_path.empty()) {
+    stderr_file =
+        open(options.stderr_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (stderr_file < 0) {
+      close(pipe_ends[0]);
+      close(pipe_ends[1]);
+      throw std::runtime_error("Cannot open stderr file " +
+                               options.stderr_path.string() + ".");
+    }
+  }
   std::cout << std::flush;
   const Clock::time_point start = Clock::now();
   const pid_t child = fork();
   if (child < 0) {
     close(pipe_ends[0]);
     close(pipe_ends[1]);
+    if (stderr_file >= 0) {
+      close(stderr_file);
+    }
     throw std::runtime_error("Cannot fork " + command.front() + ".");
   }
   if (child == 0) {
     dup2(pipe_ends[1], STDOUT_FILENO);
-    dup2(pipe_ends[1], STDERR_FILENO);
+    dup2(stderr_file >= 0 ? stderr_file : pipe_ends[1], STDERR_FILENO);
+    if (stderr_file >= 0) {
+      close(stderr_file);
+    }
     close(pipe_ends[0]);
     close(pipe_ends[1]);
+    if (stderr_file >= 0) {
+      close(stderr_file);
+    }
     if (chdir(directory.c_str()) == 0) {
       execvp(argv.front(), argv.data());
     }
@@ -365,7 +399,8 @@ auto run_process(const std::vector<std::string> &command,
   sink.finish();
   if (timed_out) {
     throw CommandError(command.front() + " exceeded " +
-                           format_fixed(options.timeout_seconds, 0) +
+                           format_fixed(options.timeout_seconds,
+                                        options.timeout_seconds < 1 ? 3 : 0) +
                            " seconds.",
                        metrics.output);
   }

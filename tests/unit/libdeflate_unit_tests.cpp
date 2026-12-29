@@ -1,4 +1,4 @@
-#include "../../vendor/scripts/libdeflate.h"
+#include "../../vendor/libdeflate.h"
 #include "../support/doctest.h"
 
 #include <array>

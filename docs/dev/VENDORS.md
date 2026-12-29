@@ -8,13 +8,11 @@ The modified libraries' APIs intentionally differ from upstream and are not drop
 
 | Path | Contents |
 | --- | --- |
-| [scripts/](scripts/) | Compiled C/C++ sources and headers, including header-only dependencies. Despite the directory name, these are library implementations, not standalone command-line scripts. |
-| [cmake/](cmake/) | Per-library build modules, including retained compiler/platform workarounds. |
-| [tables/](tables/) | Library-prefixed `.inc` tables and fixed data used by libbsc, libdeflate, and zlib. |
-| [CMakeLists.txt](CMakeLists.txt) | Dispatches to the requested library's CMake module. |
-| [LICENSE](LICENSE) | Consolidated third-party license terms, grouped by library. |
-| [README.md](README.md) | Structure, provenance, and maintenance notes for these modified copies. |
-| [bench/](bench/) | Reusable standalone per-library benchmarks and recorded baseline results. |
+| [vendor/](../../vendor/) | Compiled C/C++ sources and headers, including header-only dependencies. |
+| [vendor/tables/](../../vendor/tables/) | Library-prefixed `.inc` tables and fixed data used by libbsc, libdeflate, and zlib. |
+| [cmake/Vendors.cmake](../../cmake/Vendors.cmake) | Library build targets and retained compiler/platform workarounds. |
+| [vendor/LICENSE](../../vendor/LICENSE) | Consolidated third-party license terms, grouped by library. |
+| [tests/bench/](../../tests/bench/) | Vendored-library benchmarks and recorded baseline results; see the [benchmark guide](VENDOR_BENCHMARKS.md). |
 
 Most consolidated sources are continuous translation units rather than concatenations with embedded file boundaries. Includes and platform setup are grouped at the top, redundant private header guards are removed, and adjacent identical namespaces are combined. Tables are included at their definition sites, rather than being embedded in the implementation files.
 
@@ -35,9 +33,9 @@ Integrated dependencies are built with the project. Internal libraries use `POSI
 
 Library links point to the upstream GitHub repositories. The versions and revisions identify the original bases before SPRING2-specific modifications.
 
-The [cpp-httplib header](scripts/httplib.h) and OpenSSL 3 provide a fallback
+The [cpp-httplib header](../../vendor/httplib.h) and OpenSSL 3 provide a fallback
 HTTPS client in a separately loaded Linux module. Its license is included in
-[LICENSE](LICENSE). The header is specialized for Linux and the metadata GET
+[LICENSE](../../vendor/LICENSE). The header is specialized for Linux and the metadata GET
 client; server, WebSocket, event-stream, and non-GET public APIs are removed,
 as are alternative TLS backends and optional response compression. Windows uses
 WinHTTP and macOS uses NSURLSession instead.
@@ -55,7 +53,7 @@ performance/model rewrites:
 - **libsais:** [inverse-BWT safety work](https://github.com/IlyaGrebnov/libsais/commit/2f44d9322e8ba8adc5863e4270c4dc1f2a26cafc)
   is adapted to the retained implementation by initializing its permutation
   workspace and sentinel row. The specialized workspace and sampled APIs remain
-  unchanged. Applicable LLVM exceptions are included in [LICENSE](LICENSE).
+  unchanged. Applicable LLVM exceptions are included in [LICENSE](../../vendor/LICENSE).
 - **libdeflate:** selected 1.27 fixes provide
   [saturating bounds](https://github.com/ebiggers/libdeflate/commit/ffd66b7d8cad0098d389b573f96440f7c3dc3536),
   [input/output size hardening](https://github.com/ebiggers/libdeflate/commit/ba5c52d90b7cad0436ecc894f0b391bcc74492d0),
@@ -72,7 +70,7 @@ changes in this backport set.
 
 ### libbsc and libsais
 
-[libbsc.cpp](scripts/libbsc.cpp) and [libbsc.h](scripts/libbsc.h) retain compression, decompression, and the legacy archive readers. Compression uses BWT/static QLFC and accepts either disabled LZP `(0, 0)` or hash size 16/minimum length 128. Decoding still supports legacy LZP parameters.
+[libbsc.cpp](../../vendor/libbsc.cpp) and [libbsc.h](../../vendor/libbsc.h) retain compression, decompression, and the legacy archive readers. Compression uses BWT/static QLFC and accepts either disabled LZP `(0, 0)` or hash size 16/minimum length 128. Decoding still supports legacy LZP parameters.
 
 Unused sorter/coder selection, inert feature arguments, adaptive QLFC mixers, custom allocator hooks, DLL exports, and unused runtime CPU dispatch have been removed. The tables needed by static coding, compile-time SIMD paths, and sanitizer-safe paths remain.
 
@@ -80,10 +78,10 @@ Local decoder hardening validates stored-block sizes, compressed-block tables,
 index trailers, QLFC input and output bounds, and legacy LZP block tables,
 match lengths, and buffer extents before accessing them.
 
-[libsais.c](scripts/libsais.c) and [libsais.h](scripts/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
+[libsais.c](../../vendor/libsais.c) and [libsais.h](../../vendor/libsais.h) are separate sources compiled into libbsc, whose default allocator they use. They retain sampled and unsampled BWT and inverse BWT, without unused extra-workspace or caller-supplied/output byte-frequency APIs.
 
 libbsc's allocation wrappers, including those used by libsais, use SPRING2's
-[tracked heap allocator](../src/common/memory_budget.h). On Windows this replaces
+[tracked heap allocator](../../src/resource/memory_budget.h). On Windows this replaces
 the previous `VirtualAlloc`/`VirtualFree` path; zero-initialized allocations
 use the tracked `calloc` wrapper.
 
@@ -100,7 +98,7 @@ unchanged.
 
 ### pthash, bits, and xxHash
 
-[pthash.hpp](scripts/pthash.hpp) retains both in-memory and disk-backed builders. They are serial and non-minimal, specialized to 64-bit keys, the range bucketer, compact pilots, load factor 0.94, and average bucket size 4.5. The in-memory builder orders (bucket, hash) pairs with a counting sort by bucket id plus a tiny sort inside each bucket instead of one comparison sort; the resulting order is the same. Only disk-backed RAM/temp-directory configuration remains. Unused template/configuration plumbing, internal verbose/progress logging, and timing reports have been removed; seed retries and their failure notices remain. The disk-backed builder's (bucket, payload) pair record uses its natural 16-byte, 8-aligned layout (the former 4-byte packing produced misaligned references, a UBSan finding) and is guarded by a `static_assert`.
+[pthash.hpp](../../vendor/pthash.hpp) retains both in-memory and disk-backed builders. They are serial and non-minimal, specialized to 64-bit keys, the range bucketer, compact pilots, load factor 0.94, and average bucket size 4.5. The in-memory builder orders (bucket, hash) pairs with a counting sort by bucket id plus a tiny sort inside each bucket instead of one comparison sort; the resulting order is the same. Only disk-backed RAM/temp-directory configuration remains. Unused template/configuration plumbing, internal verbose/progress logging, and timing reports have been removed; seed retries and their failure notices remain. The disk-backed builder's (bucket, payload) pair record uses its natural 16-byte, 8-aligned layout (the former 4-byte packing produced misaligned references, a UBSan finding) and is guarded by a `static_assert`.
 Its temporary-file writes accept the destination path and use SPRING2's live
 filesystem-space guard, so external-memory buckets and intermediate pairs keep
 the configured filesystem safety reserve.
@@ -113,24 +111,24 @@ are cache hints only: they hash a key and touch the pilot entry a later lookup
 will read, so the reorder shift search can overlap those misses without
 changing any lookup result.
 Disk-backed builders report temporary-file write and close failures. SPRING2's
-[dictionary caller](../src/common/bitset_dictionary.h) handles empty key sets
+[dictionary caller](../../src/compression/bitset_dictionary.h) handles empty key sets
 without invoking pthash.
 Each external build reserves its own temporary directory atomically. SPRING2
 divides half of its available-memory budget among concurrent dictionary builders;
 when that budget is unknown, each builder is capped at 64 MiB. The budget limits
 pthash's buffers, not the memory used by the rest of the compression pipeline.
 
-[bits.hpp](scripts/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on supported x86 GCC/Clang targets outside the MSVC ABI, SSE2 on supported x86 targets, NEON on supported ARM64 targets, and a portable scalar fallback.
+[bits.hpp](../../vendor/bits.hpp) retains only the zero-initialized, set-only bit builder, compact pilot packing/access, and helpers needed by those builders. Pilot widths up to 16 bits use grouped packing, with runtime-dispatched AVX2 on supported x86 GCC/Clang targets outside the MSVC ABI, SSE2 on supported x86 targets, NEON on supported ARM64 targets, and a portable scalar fallback.
 Compact-vector widths use exact integer bit widths and support values through
 `UINT64_MAX`, including fields crossing word boundaries.
 
-[xxhash.h](scripts/xxhash.h) retains only `XXH64_uint64(value, seed)`, equivalent to hashing one native-representation 64-bit key with XXH64 on little- and big-endian platforms. Arbitrary-length hashing, unaligned memory access, unused hash algorithms, streaming APIs, and export scaffolding have been removed.
+[xxhash.h](../../vendor/xxhash.h) retains only `XXH64_uint64(value, seed)`, equivalent to hashing one native-representation 64-bit key with XXH64 on little- and big-endian platforms. Arbitrary-length hashing, unaligned memory access, unused hash algorithms, streaming APIs, and export scaffolding have been removed.
 
 SPRING2's own logging/timing and application-level parallelism are unchanged; removing unused library threading options does not make SPRING2 itself single-threaded.
 
 ### libdeflate
 
-[libdeflate.c](scripts/libdeflate.c) and [libdeflate.h](scripts/libdeflate.h) retain gzip/deflate compression at levels 1-9 and CRC32. The static-only API exposes just the six functions used by SPRING2; `libdeflate_gzip_compress_bound` takes only the input size.
+[libdeflate.c](../../vendor/libdeflate.c) and [libdeflate.h](../../vendor/libdeflate.h) retain gzip/deflate compression at levels 1-9 and CRC32. The static-only API exposes just the six functions used by SPRING2; `libdeflate_gzip_compress_bound` takes only the input size.
 
 CRC templates and the hash-table match finder are specialized to their fixed amalgamation parameters. Unused template fallbacks, generated helpers, constants, CPU-feature probes, and standalone-header scaffolding have been removed without removing the retained compression strategies or platform implementations. Byte-at-a-time CRC uses the first 256 entries of the slicing-by-eight table instead of a duplicate table.
 
@@ -147,7 +145,7 @@ exercises both stack alignments.
 
 ### Cloudflare zlib
 
-[zlib.c](scripts/zlib.c) and [zlib.h](scripts/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
+[zlib.c](../../vendor/zlib.c) and [zlib.h](../../vendor/zlib.h) provide gzip input and inflate; gzip output uses libdeflate. Checked-in CRC and fixed-Huffman tables replace unused table-generation code.
 
 The default inflate allocator and gzip-reader state and buffers use SPRING2's
 tracked heap allocator. The libbsc, libdeflate, and zlib build targets link the
@@ -161,7 +159,7 @@ contract (valid only before the first read; the size sets the input buffer and
 the doubled output buffer). Sizes whose doubled value overflows are rejected.
 SPRING2 uses it to read gzip input with 128 KiB
 buffers instead of the 8 KiB default.
-SPRING2's [gzip size probe](../src/common/io_utils.cpp) checks zlib errors at
+SPRING2's [gzip size probe](../../src/common/io_utils.cpp) checks zlib errors at
 end-of-input so truncated members do not produce partial size estimates.
 
 ## Maintenance and Licensing
@@ -171,10 +169,10 @@ end-of-input so truncated members do not produce partial size estimates.
   build type; do not force optimization levels per target.
 - Preserve required legacy decoding, compression levels, both pthash builders, portable hashing semantics, and supported scalar/SIMD paths when making further changes.
 - Validate changes with the project build and regression suites. For compression or hashing changes, also compare against the previous implementation; check byte-identical output where required and old/new archive compatibility.
-- Keep large tables in [tables/](tables/) and build logic in [cmake/](cmake/).
-- Preserve source/table copyright and attribution notices. [LICENSE](LICENSE) contains every retained library's license terms; identical Apache 2.0 terms are shared by libbsc and libsais, with applicable LLVM exceptions for newer libsais backports. Source-file notices are consolidated at the top without dropping distinct attributions or license terms.
+- Keep large tables in [vendor/tables/](../../vendor/tables/) and build logic in [cmake/Vendors.cmake](../../cmake/Vendors.cmake).
+- Preserve source/table copyright and attribution notices. [LICENSE](../../vendor/LICENSE) contains every retained library's license terms; identical Apache 2.0 terms are shared by libbsc and libsais, with applicable LLVM exceptions for newer libsais backports. Source-file notices are consolidated at the top without dropping distinct attributions or license terms.
 
-See the [development guide](../docs/dev/DEVELOPMENT.md) for general build and developer-tool workflows.
+See the [development guide](DEVELOPMENT.md) for general build and developer-tool workflows.
 
 [libbsc-upstream]: https://github.com/IlyaGrebnov/libbsc
 [libsais-upstream]: https://github.com/IlyaGrebnov/libsais

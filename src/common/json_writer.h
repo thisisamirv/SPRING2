@@ -26,7 +26,8 @@ namespace spring {
 
 class json_writer {
 public:
-  explicit json_writer(std::ostream &out) : out_(out.rdbuf()) {}
+  explicit json_writer(std::ostream &out, int precision = 12)
+      : out_(out.rdbuf()), precision_(precision) {}
 
   void begin_object() {
     begin_value();
@@ -101,7 +102,6 @@ private:
   };
 
   static constexpr std::size_t kIndentWidth = 2;
-  static constexpr int kDoubleDigits = 12;
   static constexpr uint32_t kMaxCodePoint = 0x10FFFFU;
   static constexpr uint32_t kSurrogateFirst = 0xD800U;
   static constexpr uint32_t kSurrogateLast = 0xDFFFU;
@@ -158,7 +158,7 @@ private:
     }
     std::ostringstream text;
     text.imbue(std::locale::classic());
-    text << std::setprecision(kDoubleDigits) << number;
+    text << std::setprecision(precision_) << number;
     out_ << text.str();
   }
 
@@ -311,6 +311,7 @@ private:
 
   // Shares the caller's stream buffer instead of holding a reference member.
   std::ostream out_;
+  int precision_;
   std::vector<frame> frames_;
   bool pending_key_ = false;
   bool root_written_ = false;

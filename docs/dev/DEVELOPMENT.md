@@ -35,7 +35,7 @@ For editor integration, use the compilation database in `out/build/compile_comma
 - `tests/`: unit, integration, smoke, fuzz, benchmark, and compatibility tests.
 - `cmake/`: build and test configuration.
 - `tools/dev/`: developer and release-maintenance tools.
-- `vendor/`: modified dependencies; see [vendor maintenance](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md).
+- `vendor/`: modified dependencies; see [vendor maintenance](VENDORS.md).
 
 ## Formatting and static analysis
 
@@ -62,7 +62,7 @@ out/build/fuzz/fuzz-archive -runs=10000 -max_total_time=60 \
 
 Other fuzz targets are `fastq`, `tar`, `metadata`, and `blocks`. LibFuzzer mutates its corpus, so use copies of fixtures and retain crash inputs for reproduction. The seed script's optional executable-based generation still uses removed assay flags; disable it until the script is updated.
 
-Benchmarks live in `tests/bench/` and build into a single `spring-bench` program when you configure with `-DSPRING_BUILD_BENCHMARKS=ON`. For a quick performance and round-trip check, run `out/build/spring-bench quick`; run `spring-bench` without arguments to list the other benchmarks. Set `SPRING_BIN` to use a different SPRING2 executable. The manually dispatched Benchmark workflow runs all benchmark programs. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
+Benchmarks live in `tests/bench/` and build with `-DSPRING_BUILD_BENCHMARKS=ON`. For a quick performance and round-trip check, run `out/build/spring-bench quick`; run `spring-bench` without arguments to list the other benchmarks. `spring-bench vendor` compares vendored-library workloads with their recorded baseline; see the [vendor benchmark guide](VENDOR_BENCHMARKS.md). Set `SPRING_BIN` to use a different SPRING2 executable. The manually dispatched Benchmark workflow runs the application benchmarks. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
 
 ## Assay reference
 
@@ -92,4 +92,4 @@ ctest --test-dir <build-dir> --output-on-failure --tests-regex '^capi'
 
 ## Vendor and release maintenance
 
-Follow the [vendor maintenance guide](https://github.com/thisisamirv/SPRING2/blob/main/vendor/README.md) when changing dependencies. Keep vendored licenses, versions, and the `VENDORED_COMPONENTS` list in `tools/dev/generate_sbom.py` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).
+Follow the [vendor maintenance guide](VENDORS.md) when changing dependencies. Keep vendored licenses, versions, and the `VENDORED_COMPONENTS` list in `tools/dev/generate_sbom.py` in sync. Release artifacts include checksums, an SBOM, and attestations; see [download verification](../user/INSTALLING.md#verify-your-download).

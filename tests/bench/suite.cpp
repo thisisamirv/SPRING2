@@ -1,6 +1,6 @@
 // SPRING2 (memory and disk paths) versus Legacy SPRING comparison benchmarks.
 
-#include "bench.h"
+#include "runner_common.h"
 
 #include <algorithm>
 #include <array>

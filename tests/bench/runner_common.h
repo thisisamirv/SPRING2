@@ -1,7 +1,7 @@
 // Shared declarations for the spring-bench benchmark runner.
 
-#ifndef SPRING_BENCH_H_
-#define SPRING_BENCH_H_
+#ifndef SPRING_BENCH_RUNNER_COMMON_H_
+#define SPRING_BENCH_RUNNER_COMMON_H_
 
 #include <cstdint>
 #include <filesystem>
@@ -33,6 +33,7 @@ struct CommandMetrics {
 
 struct RunOptions {
   fs::path log_path;
+  fs::path stderr_path;
   bool echo = true;
   bool check = true; // Throw on a non-zero exit status.
   double timeout_seconds = 0.0;
@@ -68,6 +69,7 @@ public:
   Json(bool value) : data_(value) {}
   Json(int value) : data_(static_cast<std::int64_t>(value)) {}
   Json(std::int64_t value) : data_(value) {}
+  Json(std::uint64_t value) : data_(value) {}
   Json(double value) : data_(value) {}
   Json(const char *value) : data_(std::string(value)) {}
   Json(std::string value) : data_(std::move(value)) {}
@@ -89,11 +91,11 @@ public:
   [[nodiscard]] auto integer() const -> std::int64_t;
   [[nodiscard]] auto string() const -> const std::string &;
   // Writes a pretty-printed document with sorted object keys.
-  void save(const fs::path &path) const;
+  void save(const fs::path &path, int precision = 12) const;
 
 private:
-  std::variant<std::nullptr_t, bool, std::int64_t, double, std::string, Array,
-               Object>
+  std::variant<std::nullptr_t, bool, std::int64_t, std::uint64_t, double,
+               std::string, Array, Object>
       data_ = nullptr;
   friend struct JsonAccess;
 };
@@ -134,7 +136,8 @@ auto run_comparison(const std::string &label) -> int;
 auto run_report() -> int;
 auto run_regression() -> int;
 auto run_thread_crc() -> int;
+auto run_vendor(const std::vector<std::string> &args) -> int;
 
 } // namespace spring::bench
 
-#endif // SPRING_BENCH_H_
+#endif // SPRING_BENCH_RUNNER_COMMON_H_

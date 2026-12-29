@@ -1,6 +1,6 @@
 // spring-bench: entry point and the small round-trip benchmark.
 
-#include "bench.h"
+#include "runner_common.h"
 #include <iostream>
 
 namespace spring::bench {
@@ -63,12 +63,16 @@ constexpr std::string_view kUsage =
     "  prepare-inputs       download the large paired-end inputs\n"
     "  thread-crc           compare CRCs across thread counts\n"
     "  memory|disk|legacy   comparison run that stores a JSON result\n"
-    "  report               print tables from the stored results";
+    "  report               print tables from the stored results\n"
+    "  vendor [options]     compare vendored-library benchmarks to baseline";
 
 auto dispatch(const std::string &command, const std::vector<std::string> &args)
     -> int {
   if (command == "quick") {
     return run_quick(args);
+  }
+  if (command == "vendor") {
+    return run_vendor(args);
   }
   if (!args.empty()) {
     throw std::runtime_error(command + " takes no arguments.");

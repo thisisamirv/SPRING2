@@ -1,4 +1,4 @@
-#include "../../vendor/scripts/libsais.h"
+#include "../../vendor/libsais.h"
 #include "../support/doctest.h"
 
 #include <algorithm>

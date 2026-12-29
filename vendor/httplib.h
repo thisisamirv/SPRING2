@@ -391,7 +391,7 @@ namespace case_ignore {
 
 inline auto to_lower(int character) -> unsigned char {
   static constexpr std::array<unsigned char, 256> lowercase_table = {
-#include "../tables/httplib_lowercase_table.inc"
+#include "tables/httplib_lowercase_table.inc"
   };
   return lowercase_table.at(
       static_cast<unsigned char>(static_cast<char>(character)));

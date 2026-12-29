@@ -2857,9 +2857,9 @@ auto bsc_reorder_reverse(unsigned char *data_buffer, int length,
 
 namespace {
 
-#include "../tables/libbsc_rank_state_table.inc"
+#include "tables/libbsc_rank_state_table.inc"
 
-#include "../tables/libbsc_run_state_table.inc"
+#include "tables/libbsc_run_state_table.inc"
 
 constexpr unsigned kRankStateRunShift = 11U;
 constexpr unsigned kRankStateRankShift = 3U;

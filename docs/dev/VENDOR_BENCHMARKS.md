@@ -1,7 +1,7 @@
 # Vendored-library benchmarks
 
-Reusable benchmark programs, per-library scripts, and recorded performance
-baselines live here and can be versioned independently of local update planning.
+Reusable vendored-library benchmark programs and their recorded performance
+baseline live alongside the application benchmarks.
 
 These are **standalone benchmarks of the current vendored implementations**.
 They do not run SPRING2, compare whole-application performance, or execute
@@ -9,45 +9,36 @@ upstream library versions.
 
 ## Run
 
-Requirements: Python 3.11+, CMake 3.31+, and a supported C/C++20 compiler.
-Use a terminal configured for your compiler. No Python packages or downloaded
-datasets are required.
+Requirements: CMake 3.31+ and a supported C/C++20 compiler. Use a terminal
+configured for your compiler. Python and downloaded datasets are not required.
 
-From the repository root, build and run all libraries sequentially:
-
-```powershell
-python vendor\bench\run_benchmarks.py
-```
-
-Or run exactly one library through its own script:
+From the repository root, configure the normal build, build the benchmark runner,
+and run all libraries sequentially:
 
 ```powershell
-python vendor\bench\bench_libbsc.py
-python vendor\bench\bench_libsais.py
-python vendor\bench\bench_libdeflate.py
-python vendor\bench\bench_zlib.py
-python vendor\bench\bench_pthash.py
-python vendor\bench\bench_bits.py
-python vendor\bench\bench_xxhash.py
+cmake -S . -B out\build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPRING_BUILD_BENCHMARKS=ON
+cmake --build out\build --config Release --target spring-bench
+out\build\spring-bench.exe vendor
 ```
 
-The scripts configure a standalone Release build in ignored `build/`, reuse
-the production vendor CMake modules and compiler/platform workarounds, and
-build only benchmark targets and their dependencies. No SPRING2 executable is
-built. Compilation uses two jobs by default; each timed benchmark is serial.
-To choose a generator/compiler, configure the same directory first, for example:
+On Unix, run `out/build/spring-bench vendor` instead. Select one or more
+libraries by name:
 
 ```powershell
-cmake -S vendor\bench -B vendor\bench\build -G Ninja -DCMAKE_BUILD_TYPE=Release
-python vendor\bench\run_benchmarks.py
+out\build\spring-bench.exe vendor libbsc libsais
 ```
+
+The benchmark targets share the normal build tree and production vendor CMake
+settings and compiler/platform workarounds. Building `spring-bench` builds the
+vendor workload executable as a dependency; running it does not rebuild
+anything. Each timed benchmark is serial. A Release build is required.
 
 Useful options:
 
 ```powershell
-python vendor\bench\run_benchmarks.py --no-build --seconds 0.2 --samples 5 --size 1048576 --budget 300
-python vendor\bench\bench_xxhash.py --no-build --output vendor\bench\results\xxhash-new.json
-python vendor\bench\run_benchmarks.py libbsc libsais --output vendor\bench\results\bwt-new.json
+out\build\spring-bench.exe vendor --seconds 0.2 --samples 5 --size 1048576 --budget 300
+out\build\spring-bench.exe vendor xxhash --output out\tests\bench\xxhash-new.json
+out\build\spring-bench.exe vendor --update-baseline
 ```
 
 `--seconds` is the minimum time **per sample per case**, not per library.
@@ -55,13 +46,15 @@ python vendor\bench\run_benchmarks.py libbsc libsais --output vendor\bench\resul
 compilation. A slow operation can exceed a sample's minimum; the runner terminates
 the executable if the overall deadline expires and marks the result failed.
 Keep the machine otherwise idle when possible. This environment may be shared;
-the scripts do not change affinity, priority, power settings, or other processes.
+the runner does not change affinity, priority, power settings, or other processes.
 
 ## Workloads
 
-Each library has a dedicated Python entrypoint and native `bench_<library>.cpp`
-program. The shared [timing header](benchmark.hpp) and
-[build/run driver](run_benchmarks.py) only provide common mechanics.
+The native [vendor.cpp](../../tests/bench/vendor.cpp) workload executable measures each library.
+[vendor_benchmark.hpp](../../tests/bench/vendor_benchmark.hpp) provides its timing and input
+helpers. [vendor_runner.cpp](../../tests/bench/vendor_runner.cpp) runs and compares those
+workloads, using the shared runner utilities declared in
+[runner_common.h](../../tests/bench/runner_common.h).
 
 | Library | Directly measured operations |
 | --- | --- |
@@ -118,24 +111,31 @@ the measured work. Fast operations run in batches, not with one timer per key.
 
 ## Results and reproducibility
 
-The suite writes [results/baseline.json](results/baseline.json) by default;
-individual scripts default to `results/<library>.json`. Use `--output` to keep
-distinct runs rather than overwrite a baseline.
+Normal runs compare each case's median throughput to
+[results/baseline.json](../../tests/bench/results/baseline.json), printing the baseline and
+percentage change. New cases or incompatible units are identified instead of
+being compared; a positive change means higher throughput. No result file is
+written by default; use `--output` to save a separate report.
+
+Only `--update-baseline` replaces the baseline, and only after a successful run
+of all seven libraries. A failed or partial run leaves it unchanged. Use
+`--baseline PATH` to compare or update a different baseline.
 
 JSON records the parameters, platform/CPU description, compiler identity/version,
 CMake settings, available compile commands, source SHA-256 fingerprints, every
-case and sample, and each library's total elapsed run time. A result is usable
-only when its top-level `status` is `complete`. Partial runs are explicitly
+case and sample, and each library's total elapsed run time. The C++ runner
+records the OS family and architecture rather than the Python runtime version.
+A result is usable only when its top-level `status` is `complete`. Partial runs are explicitly
 `running` or `failed`, never successful baseline results.
 
 Compare runs only with matching workload code, data sizes, settings, compiler
-flags and hardware. Rebuild after source changes; `--no-build` deliberately
-uses existing executables. Correctness preflights are not a substitute for the
+flags and hardware. A differing input size emits a warning. Rebuild after source
+changes. Correctness preflights are not a substitute for the
 project's regression suites when implementing an upstream port.
 
 ## Recorded baseline: 2026-12-17
 
-The retained [baseline JSON](results/baseline.json) contains **125 cases and 625
+The retained [baseline JSON](../../tests/bench/results/baseline.json) contains **125 cases and 625
 timed samples**, measured sequentially in **138.80 seconds**, excluding the
 build. Settings: 1 MiB inputs, five samples per case, and at least 0.2 seconds
 per sample. Environment: Windows 11 x64, GCC 14.3.0, Release, portable
@@ -170,12 +170,6 @@ The widest within-case min/max spread was about 75% of its median, in external
 pthash construction. Repeat on a quiet machine with longer samples before
 using small differences to accept an optimization.
 
-Validation completed: all seven native executables rebuilt; correctness
+Validation completed: all seven native workloads rebuilt; correctness
 preflights and all 625 baseline sample duration/rate checks passed; recorded
-source fingerprints were verified; three runner tests passed.
-
-Run the runner tests with:
-
-```powershell
-python -m unittest discover -s vendor\bench -p test_benchmarks.py
-```
+source fingerprints were verified.

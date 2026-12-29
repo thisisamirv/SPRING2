@@ -1,6 +1,6 @@
 // Paths, downloads, timing-log parsing and FASTQ helpers.
 
-#include "bench.h"
+#include "runner_common.h"
 
 #include <zlib.h>
 

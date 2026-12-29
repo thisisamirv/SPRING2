@@ -27,7 +27,7 @@
 #include "../../src/decompression/archive_record_reconstruction.h"
 #include "../../src/decompression/workflow/archive_decompression_plan.h"
 #ifdef __linux__
-#include "../../vendor/scripts/httplib.h"
+#include "../../vendor/httplib.h"
 #include <fcntl.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>

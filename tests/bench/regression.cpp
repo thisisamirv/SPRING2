@@ -1,6 +1,6 @@
 // Stable CI performance checks and representative measurements.
 
-#include "bench.h"
+#include "runner_common.h"
 
 #include "sha256.h"
 

@@ -36,9 +36,9 @@ includes; they are not clang-tidy or Cppcheck suppressions.
 - [tests/support/test_environment.cpp](../../tests/support/test_environment.cpp): 17 NEXTLINE `modernize-deprecated-headers`
 - [tests/unit/reorder_unit_tests.cpp](../../tests/unit/reorder_unit_tests.cpp): 120, 190 NEXTLINE `bugprone-random-generator-seed,cert-msc32-c,cert-msc51-cpp`
 - [tools/dev/lint/system-stubs/TargetConditionals.h](../../tools/dev/lint/system-stubs/TargetConditionals.h): 5–9 RANGE `cppcoreguidelines-macro-usage`
-- [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 106, 125, 142, 165 NEXTLINE `misc-include-cleaner`; 116, 156 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 264–368, 3507–4049 RANGE `portability-simd-intrinsics`
-- [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 665 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4117–5261 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5225–5238 RANGE `misc-redundant-expression`
-- [vendor/scripts/zlib.c](../../vendor/scripts/zlib.c): 868, 874 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2695, 2810, 2814 NEXTLINE `misc-include-cleaner`
+- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 106, 125, 142, 165 NEXTLINE `misc-include-cleaner`; 116, 156 NEXTLINE `cppcoreguidelines-pro-type-vararg,hicpp-vararg`; 264–368, 3507–4049 RANGE `portability-simd-intrinsics`
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): 35 NEXTLINE `bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp`; 665 NEXTLINE `cppcoreguidelines-avoid-non-const-global-variables`; 4117–5261 RANGE `bugprone-signed-bitwise,readability-identifier-length,readability-math-missing-parentheses,bugprone-implicit-widening-of-multiplication-result,readability-redundant-preprocessor`; 5225–5238 RANGE `misc-redundant-expression`
+- [vendor/zlib.c](../../vendor/zlib.c): 868, 874 NEXTLINE `clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling`; 2695, 2810, 2814 NEXTLINE `misc-include-cleaner`
 
 ## Cppcheck
 
@@ -52,8 +52,8 @@ No inline suppressions. The remaining driver-level suppression is listed below.
 - [src/pch.h](../../src/pch.h): 9–42 EXPORT RANGE
 - [src/resource/memory_manager.cpp](../../src/resource/memory_manager.cpp): 29 KEEP `windows.h`; 40 KEEP `mach/mach.h`
 - [tests/unit/resource_unit_tests.cpp](../../tests/unit/resource_unit_tests.cpp): 43 KEEP `windows.h`
-- [vendor/scripts/libbsc.cpp](../../vendor/scripts/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
-- [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): 170 KEEP `TargetConditionals.h`; 173 KEEP `windows.h`
+- [vendor/libbsc.cpp](../../vendor/libbsc.cpp): 83 KEEP `sys/stat.h`; 84 KEEP `sys/types.h`
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): 170 KEEP `TargetConditionals.h`; 173 KEEP `windows.h`
 
 ## Python lint and type-check suppressions
 
@@ -71,8 +71,8 @@ sites counted above. In the lists below each entry is `line:warning`.
   - GCC, continued: `-Wredundant-decls`, `-Wsign-conversion`, `-Wsign-compare`, `-Wsign-conversion`, `-Wsign-compare`, `-Wuseless-cast`, `-Wmissing-field-initializers`, `-Wswitch-enum`, `-Wcatch-value`, `-Wdeprecated-declarations`, `-Wnull-dereference`, `-Wmaybe-uninitialized`.
   - MSVC: `4514`, `4571`, `4710`, `4711`, `4616`, `4619`, `4996`, `4706`, `4512`, `4127`, `4820`, `4625`, `4626`, `5027`, `5026`, `4640`, `5045`, `5264`, `26439`, `26495`, `26451`, `26444`, `26812`, `4623`, `4267`, `4530`, `4577`, `4774`, `4365`, `5039`, `4800`, `5245`.
   - MSVC, continued: `4643`, `5285`, `4866`, `4180`, `4388`, `4389`, `4018`, `4388`, `4389`, `4018`, `4800`, `26434`, `4866`, `4640`, `4061`, `4350`, `4625`, `4668`, `4774`, `4820`, `5026`, `5045`, `5262`, `4101`, `4007`, `4738`, `26434`.
-- [vendor/scripts/libdeflate.c](../../vendor/scripts/libdeflate.c): MSVC 182:`4146`, 183:`4018`, 184:`4244`, 185:`4267`, 186:`4310`.
-- [vendor/scripts/zlib.c](../../vendor/scripts/zlib.c): Borland 234:`8004`, 235:`8008`, 236:`8066`.
+- [vendor/libdeflate.c](../../vendor/libdeflate.c): MSVC 182:`4146`, 183:`4018`, 184:`4244`, 185:`4267`, 186:`4310`.
+- [vendor/zlib.c](../../vendor/zlib.c): Borland 234:`8004`, 235:`8008`, 236:`8066`.
 
 ## Driver and build configuration
 
@@ -83,6 +83,6 @@ sites counted above. In the lists below each entry is `line:warning`.
 - [.clang-tidy](../../.clang-tidy): configures identifier-length thresholds and headers ignored by `misc-include-cleaner`. Magic-number checks use clang-tidy defaults.
 - [tools/dev/lint/cppcheck.py:52](../../tools/dev/lint/cppcheck.py#L52): globally suppresses `missingIncludeSystem`; line 133 applies it. Cppcheck does not receive real system headers, and its informational missing-header notices make the driver fail.
 - [cmake/Clangd.cmake:20](../../cmake/Clangd.cmake#L20): generated clangd configuration disables `-Wempty-translation-unit`, suppresses diagnostics for `.in` files, and disables missing/unused include diagnostics for vendor files.
-- [cmake/Targets.cmake](../../cmake/Targets.cmake): lines 36 and 81 mark dependency include directories as `SYSTEM`; [vendor/cmake/pthash.cmake:8](../../vendor/cmake/pthash.cmake#L8) does likewise for PTHash.
-- [vendor/cmake/libbsc.cmake:40](../../vendor/cmake/libbsc.cmake#L40) and [vendor/cmake/zlib.cmake:42](../../vendor/cmake/zlib.cmake#L42): `-Wno-unused-variable` for the respective vendor targets.
+- [cmake/Targets.cmake](../../cmake/Targets.cmake): lines 36 and 81 mark dependency include directories as `SYSTEM`; [cmake/Vendors.cmake](../../cmake/Vendors.cmake) does likewise for PTHash.
+- [cmake/Vendors.cmake](../../cmake/Vendors.cmake): `-Wno-unused-variable` for the libbsc and zlib targets.
 - [.github/workflows/ci.yml](../../.github/workflows/ci.yml): 1139, 1144 disable `-Wstringop-overflow` and `-Warray-bounds` in sanitizer jobs.
