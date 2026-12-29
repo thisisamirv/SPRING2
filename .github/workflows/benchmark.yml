@@ -9,7 +9,6 @@ permissions:
 
 env:
   THREADS: "8"
-  PYTHONUNBUFFERED: "1"
 
 jobs:
   build:
@@ -61,22 +60,27 @@ jobs:
           CXX: g++
         run: |
           cmake -S . -B out/build -G Ninja \
-              -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja"
+              -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/tools/ninja/linux/ninja" \
+              -DSPRING_BUILD_BENCHMARKS=ON
 
       - name: Build and install
         run: |
-          cmake --build out/build --parallel --target spring2
+          cmake --build out/build --parallel --target spring2 spring-bench
           cmake --install out/build --prefix out
+          cp out/build/spring-bench out/bin/
 
-      - name: Upload SPRING2 binary
+      - name: Upload SPRING2 binaries
         uses: actions/upload-artifact@v7
         with:
           name: spring2-linux
-          path: out/bin/spring2
+          path: |
+            out/bin/spring2
+            out/bin/spring-bench
           if-no-files-found: error
 
   prepare_inputs:
     name: Prepare shared benchmark inputs
+    needs: build
     runs-on: ubuntu-latest
 
     steps:
@@ -85,11 +89,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download SPRING2 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
       - name: Download comparison inputs once
-        env:
-          PYTHONPATH: tests/bench
         run: |
-          python3 -c "from bench_suite import ensure_inputs; ensure_inputs()"
+          chmod +x out/bin/spring-bench
+          out/bin/spring-bench prepare-inputs
 
       - name: Upload shared comparison inputs
         uses: actions/upload-artifact@v7
@@ -123,8 +132,8 @@ jobs:
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/quick.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench quick
 
   performance_regression:
     name: performance_regression
@@ -150,8 +159,8 @@ jobs:
           SPRING_PERF_CC: gcc
           SPRING_PERF_CXX: g++
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/performance_regression.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench regression
 
       - name: Upload performance report
         if: always()
@@ -191,8 +200,8 @@ jobs:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
           SPRING_BENCH_CLEAN_OUTPUTS: "1"
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/thread_crc.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench thread-crc
 
   bench_memory:
     name: bench_memory
@@ -223,8 +232,8 @@ jobs:
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/bench_memory.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench memory
 
       - name: Upload memory result
         uses: actions/upload-artifact@v7
@@ -262,8 +271,8 @@ jobs:
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/bench_disk.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench disk
 
       - name: Upload disk result
         uses: actions/upload-artifact@v7
@@ -319,8 +328,8 @@ jobs:
         env:
           SPRING_BIN: ${{ github.workspace }}/out/bin/spring2
         run: |
-          chmod +x out/bin/spring2
-          python3 -u tests/bench/bench_legacy.py
+          chmod +x out/bin/spring2 out/bin/spring-bench
+          out/bin/spring-bench legacy
 
       - name: Upload legacy result
         uses: actions/upload-artifact@v7
@@ -332,6 +341,7 @@ jobs:
   bench_report:
     name: bench_report
     needs:
+      - build
       - bench_memory
       - bench_disk
       - bench_legacy
@@ -343,6 +353,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download SPRING2 binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: spring2-linux
+          path: out/bin
+
       - name: Download bench results
         uses: actions/download-artifact@v8
         with:
@@ -352,4 +368,5 @@ jobs:
 
       - name: Print comparison report
         run: |
-          python3 -u tests/bench/bench_report.py
+          chmod +x out/bin/spring-bench
+          out/bin/spring-bench report

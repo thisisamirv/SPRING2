@@ -62,7 +62,7 @@ out/build/fuzz/fuzz-archive -runs=10000 -max_total_time=60 \
 
 Other fuzz targets are `fastq`, `tar`, `metadata`, and `blocks`. LibFuzzer mutates its corpus, so use copies of fixtures and retain crash inputs for reproduction. The seed script's optional executable-based generation still uses removed assay flags; disable it until the script is updated.
 
-For a quick performance and round-trip check, run `python tests/bench/quick.py`. Other benchmarks are in `tests/bench/`; set `SPRING_BIN` to use an existing executable. The manually dispatched Benchmark workflow runs all benchmark programs. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
+Benchmarks live in `tests/bench/` and build into a single `spring-bench` program when you configure with `-DSPRING_BUILD_BENCHMARKS=ON`. For a quick performance and round-trip check, run `out/build/spring-bench quick`; run `spring-bench` without arguments to list the other benchmarks. Set `SPRING_BIN` to use a different SPRING2 executable. The manually dispatched Benchmark workflow runs all benchmark programs. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
 
 ## Assay reference
 

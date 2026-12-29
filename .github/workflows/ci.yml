@@ -474,7 +474,8 @@ jobs:
           cmake -S . -B ${{ matrix.build_dir }} -G Ninja \
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
             -DSPRING_BUILD_TESTS=ON \
-            -DSPRING_BUILD_LIBRARY=ON
+            -DSPRING_BUILD_LIBRARY=ON \
+            -DSPRING_BUILD_BENCHMARKS=ON
 
       - name: Configure on macOS
         if: runner.os == 'macOS'
@@ -710,7 +711,7 @@ jobs:
           SPRING_PERF_BUILD_TYPE: Release
           SPRING_PERF_CC: ${{ matrix.cc }}
           SPRING_PERF_CXX: ${{ matrix.cxx }}
-        run: python3 -u tests/bench/performance_regression.py
+        run: ${{ matrix.build_dir }}/spring-bench regression
 
       - name: Upload performance report
         if: always() && matrix.name == 'Linux x64 GCC'

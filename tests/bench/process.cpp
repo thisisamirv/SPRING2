@@ -1,0 +1,410 @@
+// Child process execution with live output capture and resource metrics.
+
+#include "bench.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+// windows.h must precede psapi.h.
+#include <psapi.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <poll.h>
+#include <sys/resource.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace spring::bench {
+namespace {
+
+constexpr std::size_t kReadChunk = 4096;
+#ifndef _WIN32
+constexpr int kPollMilliseconds = 100;
+#endif
+
+// Splits output on '\n' and '\r' so progress updates appear live in CI logs.
+class LineSink {
+public:
+  LineSink(const RunOptions &options, std::string &captured)
+      : echo_(options.echo), captured_(captured) {
+    if (!options.log_path.empty()) {
+      fs::create_directories(options.log_path.parent_path());
+      log_.open(options.log_path, std::ios::binary | std::ios::trunc);
+      if (!log_) {
+        throw std::runtime_error("Cannot write log " +
+                                 options.log_path.string());
+      }
+    }
+  }
+
+  void feed(std::string_view chunk) {
+    for (const char current : chunk) {
+      const bool after_cr = previous_cr_;
+      previous_cr_ = current == '\r';
+      if (current == '\n' && after_cr) {
+        continue;
+      }
+      if (current == '\n' || current == '\r') {
+        emit();
+      } else {
+        pending_ += current;
+      }
+    }
+  }
+
+  void finish() {
+    if (!pending_.empty()) {
+      emit();
+    }
+  }
+
+private:
+  void emit() {
+    pending_ += '\n';
+    captured_ += pending_;
+    if (echo_) {
+      std::cout << pending_ << std::flush;
+    }
+    if (log_.is_open()) {
+      log_ << pending_ << std::flush;
+    }
+    pending_.clear();
+  }
+
+  bool echo_;
+  bool previous_cr_ = false;
+  std::string &captured_;
+  std::string pending_;
+  std::ofstream log_;
+};
+
+using Clock = std::chrono::steady_clock;
+
+auto seconds_since(Clock::time_point start) -> double {
+  return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+#ifdef _WIN32
+
+// Quoting rules understood by the Microsoft C runtime's argv parser.
+auto quote_argument(const std::wstring &argument) -> std::wstring {
+  if (!argument.empty() &&
+      argument.find_first_of(L" \t\n\v\"") == std::wstring::npos) {
+    return argument;
+  }
+  std::wstring quoted = L"\"";
+  std::size_t backslashes = 0;
+  for (const wchar_t current : argument) {
+    if (current == L'\\') {
+      ++backslashes;
+      continue;
+    }
+    if (current == L'"') {
+      quoted.append(backslashes * 2 + 1, L'\\');
+    } else {
+      quoted.append(backslashes, L'\\');
+    }
+    backslashes = 0;
+    quoted += current;
+  }
+  quoted.append(backslashes * 2, L'\\');
+  quoted += L'"';
+  return quoted;
+}
+
+struct Handle {
+  HANDLE value = nullptr;
+  Handle() = default;
+  Handle(const Handle &) = delete;
+  auto operator=(const Handle &) -> Handle & = delete;
+  ~Handle() { reset(); }
+  void reset() {
+    if (value != nullptr) {
+      CloseHandle(value);
+      value = nullptr;
+    }
+  }
+};
+
+auto filetime_seconds(const FILETIME &time) -> double {
+  constexpr double kTicksPerSecond = 1e7;
+  ULARGE_INTEGER ticks{};
+  ticks.LowPart = time.dwLowDateTime;
+  ticks.HighPart = time.dwHighDateTime;
+  return static_cast<double>(ticks.QuadPart) / kTicksPerSecond;
+}
+
+// Returns true when the timeout expired.
+auto execute(const std::vector<std::string> &command, const RunOptions &options,
+             LineSink &sink, CommandMetrics &metrics) -> bool {
+  std::wstring command_line;
+  for (const std::string &argument : command) {
+    if (!command_line.empty()) {
+      command_line += L' ';
+    }
+    command_line += quote_argument(fs::path(argument).wstring());
+  }
+
+  // A large buffer and a short wait keep the child from stalling on output,
+  // which would inflate its measured time.
+  constexpr DWORD kPipeBuffer = 1024 * 1024;
+  constexpr DWORD kWaitMilliseconds = 10;
+  SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+  Handle read_end;
+  Handle write_end;
+  if (!CreatePipe(&read_end.value, &write_end.value, &inherit, kPipeBuffer) ||
+      !SetHandleInformation(read_end.value, HANDLE_FLAG_INHERIT, 0)) {
+    throw std::runtime_error("Cannot create an output pipe.");
+  }
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  startup.hStdOutput = write_end.value;
+  startup.hStdError = write_end.value;
+  PROCESS_INFORMATION info{};
+  const Clock::time_point start = Clock::now();
+  if (!CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
+                      nullptr, root_dir().wstring().c_str(), &startup, &info)) {
+    throw std::runtime_error("Cannot start " + command.front() + " (error " +
+                             std::to_string(GetLastError()) + ").");
+  }
+  Handle process;
+  process.value = info.hProcess;
+  Handle thread;
+  thread.value = info.hThread;
+  write_end.reset();
+
+  std::array<char, kReadChunk> buffer{};
+  auto drain = [&]() -> bool {
+    DWORD available = 0;
+    DWORD count = 0;
+    if (!PeekNamedPipe(read_end.value, nullptr, 0, nullptr, &available,
+                       nullptr) ||
+        available == 0 ||
+        !ReadFile(read_end.value, buffer.data(),
+                  static_cast<DWORD>(buffer.size()), &count, nullptr)) {
+      return false;
+    }
+    sink.feed({buffer.data(), count});
+    return count > 0;
+  };
+
+  bool timed_out = false;
+  while (true) {
+    if (options.timeout_seconds > 0 &&
+        seconds_since(start) >= options.timeout_seconds) {
+      timed_out = true;
+      TerminateProcess(process.value, 1);
+      WaitForSingleObject(process.value, INFINITE);
+      break;
+    }
+    const bool had_output = drain();
+    if (options.on_tick) {
+      options.on_tick();
+    }
+    if (WaitForSingleObject(process.value,
+                            had_output ? 0 : kWaitMilliseconds) ==
+        WAIT_OBJECT_0) {
+      break;
+    }
+  }
+  while (drain()) {
+  }
+  metrics.elapsed_seconds = seconds_since(start);
+
+  DWORD exit_code = 0;
+  GetExitCodeProcess(process.value, &exit_code);
+  metrics.return_code = static_cast<int>(exit_code);
+  FILETIME created{};
+  FILETIME exited{};
+  FILETIME kernel{};
+  FILETIME user{};
+  if (GetProcessTimes(process.value, &created, &exited, &kernel, &user)) {
+    metrics.user_seconds = filetime_seconds(user);
+    metrics.system_seconds = filetime_seconds(kernel);
+  }
+  PROCESS_MEMORY_COUNTERS counters{};
+  if (GetProcessMemoryInfo(process.value, &counters, sizeof(counters))) {
+    metrics.max_rss_kb =
+        static_cast<std::int64_t>(counters.PeakWorkingSetSize / 1024);
+  }
+  return timed_out;
+}
+
+#else
+
+auto timeval_seconds(const timeval &time) -> double {
+  constexpr double kMicrosecondsPerSecond = 1e6;
+  return static_cast<double>(time.tv_sec) +
+         static_cast<double>(time.tv_usec) / kMicrosecondsPerSecond;
+}
+
+// Returns true when the timeout expired.
+auto execute(const std::vector<std::string> &command, const RunOptions &options,
+             LineSink &sink, CommandMetrics &metrics) -> bool {
+  std::vector<std::string> storage = command;
+  std::vector<char *> argv;
+  argv.reserve(storage.size() + 1);
+  for (std::string &argument : storage) {
+    argv.push_back(argument.data());
+  }
+  argv.push_back(nullptr);
+  const std::string directory = root_dir().string();
+
+  std::array<int, 2> pipe_ends{};
+  if (pipe(pipe_ends.data()) != 0) {
+    throw std::runtime_error("Cannot create an output pipe.");
+  }
+  std::cout << std::flush;
+  const Clock::time_point start = Clock::now();
+  const pid_t child = fork();
+  if (child < 0) {
+    close(pipe_ends[0]);
+    close(pipe_ends[1]);
+    throw std::runtime_error("Cannot fork " + command.front() + ".");
+  }
+  if (child == 0) {
+    dup2(pipe_ends[1], STDOUT_FILENO);
+    dup2(pipe_ends[1], STDERR_FILENO);
+    close(pipe_ends[0]);
+    close(pipe_ends[1]);
+    if (chdir(directory.c_str()) == 0) {
+      execvp(argv.front(), argv.data());
+    }
+    std::perror(argv.front());
+    _exit(127);
+  }
+  close(pipe_ends[1]);
+
+  std::array<char, kReadChunk> buffer{};
+  bool timed_out = false;
+  bool output_open = true;
+  int status = 0;
+  rusage usage{};
+  while (true) {
+    if (!timed_out && options.timeout_seconds > 0 &&
+        seconds_since(start) >= options.timeout_seconds) {
+      timed_out = true;
+      kill(child, SIGKILL);
+    }
+    if (options.on_tick) {
+      options.on_tick();
+    }
+    pollfd descriptor{output_open ? pipe_ends[0] : -1, POLLIN, 0};
+    if (poll(&descriptor, 1, kPollMilliseconds) > 0) {
+      const ssize_t count = read(pipe_ends[0], buffer.data(), buffer.size());
+      if (count > 0) {
+        sink.feed({buffer.data(), static_cast<std::size_t>(count)});
+        continue;
+      }
+      output_open = count < 0 && errno == EINTR;
+    }
+    const pid_t finished = wait4(child, &status, WNOHANG, &usage);
+    if (finished == child) {
+      break;
+    }
+    if (finished < 0 && errno != EINTR) {
+      close(pipe_ends[0]);
+      throw std::runtime_error("Cannot wait for " + command.front() + ".");
+    }
+  }
+  // Drain what the child wrote before exiting, without waiting on descendants.
+  pollfd descriptor{pipe_ends[0], POLLIN, 0};
+  while (output_open && poll(&descriptor, 1, 0) > 0) {
+    const ssize_t count = read(pipe_ends[0], buffer.data(), buffer.size());
+    if (count <= 0) {
+      break;
+    }
+    sink.feed({buffer.data(), static_cast<std::size_t>(count)});
+  }
+  close(pipe_ends[0]);
+  metrics.elapsed_seconds = seconds_since(start);
+  metrics.return_code =
+      WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
+  metrics.user_seconds = timeval_seconds(usage.ru_utime);
+  metrics.system_seconds = timeval_seconds(usage.ru_stime);
+#ifdef __APPLE__
+  metrics.max_rss_kb = static_cast<std::int64_t>(usage.ru_maxrss / 1024);
+#else
+  metrics.max_rss_kb = static_cast<std::int64_t>(usage.ru_maxrss);
+#endif
+  return timed_out;
+}
+
+#endif
+
+} // namespace
+
+auto CommandMetrics::cpu_percent() const -> std::optional<std::string> {
+  if (!user_seconds || !system_seconds || elapsed_seconds <= 0) {
+    return std::nullopt;
+  }
+  return format_fixed((*user_seconds + *system_seconds) / elapsed_seconds * 100,
+                      0) +
+         "%";
+}
+
+auto run_process(const std::vector<std::string> &command,
+                 const RunOptions &options) -> CommandMetrics {
+  CommandMetrics metrics;
+  LineSink sink(options, metrics.output);
+  const bool timed_out = execute(command, options, sink, metrics);
+  sink.finish();
+  if (timed_out) {
+    throw CommandError(command.front() + " exceeded " +
+                           format_fixed(options.timeout_seconds, 0) +
+                           " seconds.",
+                       metrics.output);
+  }
+  if (options.check && metrics.return_code != 0) {
+    std::string joined;
+    for (const std::string &argument : command) {
+      joined += argument + ' ';
+    }
+    throw CommandError("Command failed with exit code " +
+                           std::to_string(metrics.return_code) + ": " + joined,
+                       metrics.output);
+  }
+  return metrics;
+}
+
+auto find_executable(const std::string &name) -> std::optional<fs::path> {
+#ifdef _WIN32
+  constexpr char kSeparator = ';';
+  const std::array<std::string, 3> suffixes{".exe", ".bat", ".cmd"};
+#else
+  constexpr char kSeparator = ':';
+  const std::array<std::string, 1> suffixes{""};
+#endif
+  const std::string search = env_or("PATH", "");
+  std::size_t begin = 0;
+  while (begin <= search.size()) {
+    const std::size_t end =
+        std::min(search.find(kSeparator, begin), search.size());
+    const fs::path directory = search.substr(begin, end - begin);
+    for (const std::string &suffix : suffixes) {
+      std::error_code error;
+      const fs::path candidate = directory / (name + suffix);
+      if (!directory.empty() && fs::is_regular_file(candidate, error)) {
+        return candidate;
+      }
+    }
+    begin = end + 1;
+  }
+  return std::nullopt;
+}
+
+} // namespace spring::bench
