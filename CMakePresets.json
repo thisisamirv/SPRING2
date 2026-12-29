@@ -32,6 +32,7 @@
             "binaryDir": "${sourceDir}/out/build/make-dev",
             "cacheVariables": {
                 "SPRING_BUILD_LIBRARY": "ON",
+                "SPRING_BUILD_BENCHMARKS": "ON",
                 "SPRING_WRITE_CLANGD": "OFF"
             }
         },

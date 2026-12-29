@@ -54,6 +54,8 @@ make valgrind    # Smoke tests under Valgrind
 
 These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fuzz`, and `out/build/make-bench` directories. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets. CMake presets remain available without GNU Make.
 
+The `make-dev` configuration includes benchmark targets in its compilation database for editor and lint support; `make dev` and `make test` do not build or run them.
+
 `make test-support` runs the developer-tool tests; `make test-integration` also runs the independent archive-spec reader. Fuzzing is separate from `make test`: it requires Clang and libFuzzer on Linux, seeds and mutates `out/fuzz-corpus/make`, and runs each of the five fuzzers for at most 10,000 inputs or 60 seconds. Crash artifacts are retained under that corpus directory.
 
 Benchmarks are separate from tests and use a Release build. The default `make bench` runs quick, regression, and vendor benchmarks sequentially; large-data and legacy comparisons are opt-in. The memory and disk comparisons may download large datasets, thread/CRC requires those inputs, and legacy comparison also requires a legacy SPRING executable. Pass vendor options with `VENDOR_ARGS`, for example `make bench-vendor-xxhash VENDOR_ARGS="--seconds 0.1 --budget 60"`.
@@ -88,6 +90,8 @@ out/build/spring-cppcheck
 ```
 
 Both tools accept paths to limit the scope. Pass headers explicitly when analyzing them as main inputs; `spring-clang-tidy --help` describes caching, parallelism, and other options. If the compile database is malformed, reconfigure the build before running clang-tidy again. On Linux, run `cmake --build out/build --target spring-valgrind-smoke` and then `out/build/spring-valgrind-smoke` for leak checks.
+
+Clangd diagnostics are suppressed for historical code under `deprecated/`; this does not change compiler or command-line lint diagnostics.
 
 ## Fuzzing and benchmarks
 

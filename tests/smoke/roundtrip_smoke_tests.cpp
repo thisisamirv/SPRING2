@@ -1,7 +1,6 @@
 // Merged smoke round-trip tests.
 #include "application_runner.h"
 #include "file_assertions.h"
-#include "test_environment.h"
 #include "test_file_io.h"
 #include "test_workspace.h"
 

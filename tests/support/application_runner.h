@@ -2,7 +2,6 @@
 #define SPRING_TESTS_SUPPORT_APPLICATION_RUNNER_H_
 
 #include "doctest/doctest.h"
-#include "test_paths.h"
 #include <string>
 #include <vector>
 

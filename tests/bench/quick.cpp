@@ -1,7 +1,6 @@
 // Small lossless round-trip benchmark.
 
 #include "benchmark_commands.h"
-#include "measured_process.h"
 #include "benchmark_context.h"
 #include "sequence_files.h"
 

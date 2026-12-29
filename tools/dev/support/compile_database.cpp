@@ -7,7 +7,6 @@
 #include <iterator>
 #include <memory>
 #include <stdexcept>
-#include <string_view>
 #include <utility>
 
 #ifdef _WIN32

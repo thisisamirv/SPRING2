@@ -3,7 +3,6 @@
 #include "benchmark_commands.h"
 #include "benchmark_context.h"
 #include "json.h"
-#include "measured_process.h"
 
 #include "sha256.h"
 

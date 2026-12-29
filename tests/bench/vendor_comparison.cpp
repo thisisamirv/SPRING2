@@ -271,7 +271,8 @@ auto fingerprints() -> Json {
   for (const fs::path &path :
        {root() / "tests" / "support" / "measurement.hpp",
         root() / "cmake" / "Benchmarks.cmake",
-        root() / "cmake" / "Compiler.cmake", root() / "cmake" / "Vendors.cmake",
+        root() / "cmake" / "Compiler.cmake",
+        root() / "cmake" / "Vendors.cmake",
         root() / "src" / "common" / "pthash_windefs.h",
         root() / "tests" / "bench" / "benchmark_commands.h",
         root() / "tests" / "support" / "benchmark_context.h",

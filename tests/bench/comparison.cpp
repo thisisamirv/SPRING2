@@ -1,11 +1,10 @@
 // SPRING2 (memory and disk paths) versus Legacy SPRING comparison benchmarks.
 
 #include "benchmark_commands.h"
+#include "benchmark_context.h"
 #include "benchmark_inputs.h"
 #include "json.h"
 #include "log_timings.h"
-#include "measured_process.h"
-#include "benchmark_context.h"
 #include "sequence_files.h"
 
 #include <algorithm>
@@ -15,9 +14,9 @@
 #include <map>
 
 namespace spring::bench {
-using test_support::Json;
 using test_support::decompressed_size;
 using test_support::fastq_match;
+using test_support::Json;
 using test_support::max_read_length;
 using test_support::parse_step_timings;
 using test_support::StepTimings;

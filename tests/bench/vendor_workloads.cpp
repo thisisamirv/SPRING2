@@ -2,8 +2,8 @@
 #include "libbsc.h"
 #include "libdeflate.h"
 #include "libsais.h"
-#include "pthash.hpp"
 #include "measurement.hpp"
+#include "pthash.hpp"
 #include "xxhash.h"
 #include "zlib.h"
 #include <algorithm>

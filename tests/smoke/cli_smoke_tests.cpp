@@ -4,6 +4,7 @@
 #include "file_assertions.h"
 #include "platform.h"
 #include "test_environment.h"
+#include "test_paths.h"
 #include "test_workspace.h"
 
 #include <cstddef>

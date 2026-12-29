@@ -3,7 +3,8 @@
  * include/spring2.h is valid C and that nothing needs a C++ runtime on
  * the caller's side.
  *
- * Usage: capi-tests <data/fixtures directory> <data/mint directory> <scratch file path>
+ * Usage: capi-tests <data/fixtures directory> <data/mint directory> <scratch
+ * file path>
  */
 
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
