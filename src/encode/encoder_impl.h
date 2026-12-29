@@ -651,6 +651,40 @@ template <size_t bitset_size> struct encoder_shard_worker {
   uint64_t thread_forced_break_count = 0;
   uint64_t thread_singleton_absorbed = 0;
 
+  encoder_shard_worker(
+      std::span<std::bitset<bitset_size>> reads_view_value,
+      std::span<bbhashdict> dictionaries_view_value,
+      std::span<const uint32_t> read_orders_view_value,
+      std::span<uint16_t> read_lengths_view_value,
+      std::span<uint8_t> remaining_reads_view_value,
+      std::span<SpringMutex> read_locks_view_value,
+      std::span<SpringMutex> dictionary_locks_view_value,
+      const reorder_encoder_artifact &reorder_artifact_value,
+      const encoder_global &encoder_state_value,
+      const encoder_global_b<bitset_size> &egb_value,
+      const std::span<const std::bitset<bitset_size>> &index_masks_data_value,
+      const std::span<const std::bitset<bitset_size>> &length_masks_row0_value,
+      std::vector<std::string> &open_stream_errors_data_value,
+      std::vector<encoded_metadata_buffer> &thread_metadata_outputs_value,
+      std::atomic<uint32_t> &total_reads_encoded_value,
+      int64_t thread_id_value)
+      : reads_view(reads_view_value),
+        dictionaries_view(dictionaries_view_value),
+        read_orders_view(read_orders_view_value),
+        read_lengths_view(read_lengths_view_value),
+        remaining_reads_view(remaining_reads_view_value),
+        read_locks_view(read_locks_view_value),
+        dictionary_locks_view(dictionary_locks_view_value),
+        reorder_artifact(reorder_artifact_value),
+        encoder_state(encoder_state_value),
+        egb(egb_value),
+        index_masks_data(index_masks_data_value),
+        length_masks_row0(length_masks_row0_value),
+        open_stream_errors_data(open_stream_errors_data_value),
+        thread_metadata_outputs_data(thread_metadata_outputs_value),
+        total_reads_encoded(total_reads_encoded_value),
+        thread_id(thread_id_value) {}
+
   void open_shard() {
     if (static_cast<size_t>(thread_id) >=
         reorder_artifact.get().aligned_shards.size()) {

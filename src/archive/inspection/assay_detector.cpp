@@ -249,8 +249,8 @@ auto parse_junction_transcript(const std::string &header) -> std::uint64_t {
   const auto index_text = header.substr(prefix.size(), end - prefix.size());
   std::size_t parsed = 0;
   const auto transcript = std::stoul(index_text, &parsed);
-  constexpr auto kTranscriptBits = static_cast<decltype(transcript)>(
-      std::numeric_limits<std::uint64_t>::digits);
+  constexpr auto kTranscriptBits =
+      static_cast<std::uint64_t>(std::numeric_limits<std::uint64_t>::digits);
   if (parsed != index_text.size() || transcript >= kTranscriptBits) {
     throw std::runtime_error("Invalid RNA junction transcript index.");
   }
