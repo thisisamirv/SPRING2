@@ -1,10 +1,13 @@
 #include "archive/archive_integrity.h"
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_preview.h"
+#include "command_line.h"
 #include "common/params.h"
 #include "common/stream_modes.h"
 #include "decompression/archive_record_reconstruction.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "test_file_io.h"
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -18,19 +21,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::create_custom_paired_fastqs;
-using integration_test_support::create_delayed_crlf_fastq;
-using integration_test_support::create_dummy_fastq;
-using integration_test_support::create_gzip_copy;
-using integration_test_support::create_late_long_fastq;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::read_gzip_file_binary;
-using integration_test_support::run_spring;
-using integration_test_support::ScopedCoutCapture;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
 using spring::archive_integrity_manifest;
 using spring::build_integrity_manifest_from_memory;
 using spring::compression_params;
@@ -39,6 +29,19 @@ using spring::read_compression_params;
 using spring::read_files_from_tar_memory;
 using spring::serialize_integrity_manifest;
 using spring::write_compression_params;
+using test_support::check_bytes_equal;
+using test_support::create_custom_paired_fastqs;
+using test_support::create_delayed_crlf_fastq;
+using test_support::create_dummy_fastq;
+using test_support::create_gzip_copy;
+using test_support::create_late_long_fastq;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::read_gzip_file_binary;
+using test_support::run_spring;
+using test_support::ScopedCoutCapture;
+using test_support::spring_exe;
+using test_support::system_status;
 
 namespace {
 

@@ -2,7 +2,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #endif
 
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include <libbsc.h>
 
 #include <algorithm>

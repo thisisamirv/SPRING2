@@ -1,6 +1,9 @@
 // Measurement and baseline comparison for the vendored-library benchmarks.
 
-#include "runner_common.h"
+#include "benchmark_commands.h"
+#include "benchmark_context.h"
+#include "json.h"
+#include "measured_process.h"
 #include "sha256.h"
 
 #include <algorithm>
@@ -26,9 +29,9 @@ namespace {
 
 namespace fs = std::filesystem;
 using spring::bench::CommandError;
-using spring::bench::Json;
 using spring::bench::run_process;
 using spring::bench::RunOptions;
+using test_support::Json;
 using Clock = std::chrono::steady_clock;
 
 constexpr std::array<std::string_view, 7> kLibraries{
@@ -266,14 +269,24 @@ auto fingerprints() -> Json {
   collect_files(files, root() / "vendor" / "tables", ".inc");
   collect_files(files, directory(), ".cpp");
   for (const fs::path &path :
-       {directory() / "vendor_benchmark.hpp",
+       {root() / "tests" / "support" / "measurement.hpp",
         root() / "cmake" / "Benchmarks.cmake",
         root() / "cmake" / "Compiler.cmake", root() / "cmake" / "Vendors.cmake",
         root() / "src" / "common" / "pthash_windefs.h",
-        root() / "tests" / "bench" / "runner_common.h",
-        root() / "tests" / "bench" / "common.cpp",
-        root() / "tests" / "bench" / "json.cpp",
-        root() / "tests" / "bench" / "process.cpp",
+        root() / "tests" / "bench" / "benchmark_commands.h",
+        root() / "tests" / "support" / "benchmark_context.h",
+        root() / "tests" / "support" / "benchmark_context.cpp",
+        root() / "tests" / "support" / "benchmark_inputs.h",
+        root() / "tests" / "support" / "benchmark_inputs.cpp",
+        root() / "tests" / "support" / "json.h",
+        root() / "tests" / "support" / "json.cpp",
+        root() / "tests" / "support" / "log_timings.h",
+        root() / "tests" / "support" / "log_timings.cpp",
+        root() / "tests" / "support" / "measured_process.h",
+        root() / "tests" / "support" / "measured_process.cpp",
+        root() / "tests" / "support" / "sequence_files.h",
+        root() / "tests" / "support" / "sequence_files.cpp",
+        root() / "tests" / "support" / "display_format.h",
         root() / "src" / "common" / "json_writer.h",
         root() / "src" / "archive" / "sha256.cpp",
         root() / "src" / "archive" / "sha256.h"}) {

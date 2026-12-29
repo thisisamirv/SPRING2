@@ -1,5 +1,9 @@
 // Merged smoke round-trip tests.
-#include "smoke_test_support.h"
+#include "application_runner.h"
+#include "file_assertions.h"
+#include "test_environment.h"
+#include "test_file_io.h"
+#include "test_workspace.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -7,17 +11,18 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
 // --- from basic_roundtrip_smoke_tests.cpp ---
 
-using smoke_test_support::asset_path;
-using smoke_test_support::expect_gzip_output_matches;
-using smoke_test_support::expect_text_match;
-using smoke_test_support::normalize_text;
-using smoke_test_support::run_spring;
-using smoke_test_support::SmokeWorkspace;
+using test_support::expect_gzip_output_matches;
+using test_support::expect_text_match;
+using test_support::normalize_text;
+using test_support::TestWorkspace;
+using test_support::application::asset_path;
+using test_support::application::run_spring;
 
 namespace {
 
@@ -25,8 +30,43 @@ TEST_CASE("Smoke text normalization preserves bare carriage returns") {
   CHECK(normalize_text("first\r\nsecond\rthird\n") == "first\nsecond\rthird\n");
 }
 
+TEST_CASE("Shared gzip reader handles concatenated members and corruption") {
+  const TestWorkspace workspace("shared_gzip_reader");
+  const std::string first =
+      test_support::read_file_binary(asset_path("fixture_5.fastq.gz"));
+  const std::string second =
+      test_support::read_file_binary(asset_path("fixture_9.fastq.gz"));
+  const std::string expected =
+      test_support::read_file_binary(asset_path("fixture_4.fastq")) +
+      test_support::read_file_binary(asset_path("fixture_8.fastq"));
+  const auto concatenated = workspace.path("concatenated.gz");
+  {
+    std::ofstream output(concatenated, std::ios::binary);
+    REQUIRE(output.is_open());
+    output << first;
+    output.put('\0');
+    output << second;
+    output.put('\0');
+    output.close();
+    REQUIRE(output.good());
+  }
+  CHECK(test_support::read_gzip_file_binary(concatenated) == expected);
+
+  REQUIRE(!first.empty());
+  const auto truncated = workspace.path("truncated.gz");
+  {
+    std::ofstream output(truncated, std::ios::binary);
+    REQUIRE(output.is_open());
+    output.write(first.data(), static_cast<std::streamsize>(first.size() - 1));
+    output.close();
+    REQUIRE(output.good());
+  }
+  CHECK_THROWS_AS(test_support::read_gzip_file_binary(truncated),
+                  std::runtime_error);
+}
+
 TEST_CASE("Smoke fastq round-trip") {
-  const SmokeWorkspace workspace("fastq_roundtrip");
+  const TestWorkspace workspace("fastq_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -43,7 +83,7 @@ TEST_CASE("Smoke fastq round-trip") {
 }
 
 TEST_CASE("Smoke subprocess preserves paths with spaces and shell characters") {
-  const SmokeWorkspace workspace("argv_special_paths");
+  const TestWorkspace workspace("argv_special_paths");
   const auto input = workspace.path("input with spaces ' & shell.fastq");
   const auto archive = workspace.path("archive with spaces ' & shell.sp");
   const auto output = workspace.path("output with spaces ' & shell.fastq");
@@ -55,7 +95,7 @@ TEST_CASE("Smoke subprocess preserves paths with spaces and shell characters") {
 }
 
 TEST_CASE("Smoke fasta round-trip") {
-  const SmokeWorkspace workspace("fasta_roundtrip");
+  const TestWorkspace workspace("fasta_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fasta");
 
@@ -72,7 +112,7 @@ TEST_CASE("Smoke fasta round-trip") {
 }
 
 TEST_CASE("Smoke paired fastq round-trip") {
-  const SmokeWorkspace workspace("paired_fastq_roundtrip");
+  const TestWorkspace workspace("paired_fastq_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -97,7 +137,7 @@ TEST_CASE("Smoke paired fastq round-trip") {
 }
 
 TEST_CASE("Smoke paired fasta round-trip") {
-  const SmokeWorkspace workspace("paired_fasta_roundtrip");
+  const TestWorkspace workspace("paired_fasta_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -122,7 +162,7 @@ TEST_CASE("Smoke paired fasta round-trip") {
 }
 
 TEST_CASE("Smoke long-read round-trip") {
-  const SmokeWorkspace workspace("long_read_roundtrip");
+  const TestWorkspace workspace("long_read_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -145,7 +185,7 @@ TEST_CASE("Smoke long-read round-trip") {
 namespace {
 
 TEST_CASE("Smoke paired reads plus single index lane round-trip") {
-  const SmokeWorkspace workspace("paired_with_i1_roundtrip");
+  const TestWorkspace workspace("paired_with_i1_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -176,7 +216,7 @@ TEST_CASE("Smoke paired reads plus single index lane round-trip") {
 }
 
 TEST_CASE("Smoke paired reads plus paired index lanes round-trip") {
-  const SmokeWorkspace workspace("paired_with_i1_i2_roundtrip");
+  const TestWorkspace workspace("paired_with_i1_i2_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -213,7 +253,7 @@ TEST_CASE("Smoke paired reads plus paired index lanes round-trip") {
 }
 
 TEST_CASE("Smoke paired reads plus R3 round-trip") {
-  const SmokeWorkspace workspace("paired_with_r3_roundtrip");
+  const TestWorkspace workspace("paired_with_r3_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -244,7 +284,7 @@ TEST_CASE("Smoke paired reads plus R3 round-trip") {
 }
 
 TEST_CASE("Smoke paired reads plus R3 and paired index lanes round-trip") {
-  const SmokeWorkspace workspace("paired_with_r3_i1_i2_roundtrip");
+  const TestWorkspace workspace("paired_with_r3_i1_i2_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -293,7 +333,7 @@ TEST_CASE("Smoke paired reads plus R3 and paired index lanes round-trip") {
 namespace {
 
 TEST_CASE("Smoke plain fastq decompresses to gzip output") {
-  const SmokeWorkspace workspace("plain_fastq_to_gzip_output");
+  const TestWorkspace workspace("plain_fastq_to_gzip_output");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq.gz");
 
@@ -310,7 +350,7 @@ TEST_CASE("Smoke plain fastq decompresses to gzip output") {
 }
 
 TEST_CASE("Smoke paired fastq gzipped input round-trip") {
-  const SmokeWorkspace workspace("paired_fastq_gzip_input_roundtrip");
+  const TestWorkspace workspace("paired_fastq_gzip_input_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -335,7 +375,7 @@ TEST_CASE("Smoke paired fastq gzipped input round-trip") {
 }
 
 TEST_CASE("Smoke paired fasta gzipped input round-trip") {
-  const SmokeWorkspace workspace("paired_fasta_gzip_input_roundtrip");
+  const TestWorkspace workspace("paired_fasta_gzip_input_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -360,7 +400,7 @@ TEST_CASE("Smoke paired fasta gzipped input round-trip") {
 }
 
 TEST_CASE("Smoke single gzipped fastq round-trip") {
-  const SmokeWorkspace workspace("single_fastq_gzip_input_roundtrip");
+  const TestWorkspace workspace("single_fastq_gzip_input_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -377,7 +417,7 @@ TEST_CASE("Smoke single gzipped fastq round-trip") {
 }
 
 TEST_CASE("Smoke single gzipped fastq input to gzipped output") {
-  const SmokeWorkspace workspace("single_fastq_gzip_to_gzip_output");
+  const TestWorkspace workspace("single_fastq_gzip_to_gzip_output");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq.gz");
 
@@ -394,7 +434,7 @@ TEST_CASE("Smoke single gzipped fastq input to gzipped output") {
 }
 
 TEST_CASE("Smoke paired gzipped fastq input to gzipped outputs") {
-  const SmokeWorkspace workspace("paired_fastq_gzip_to_gzip_outputs");
+  const TestWorkspace workspace("paired_fastq_gzip_to_gzip_outputs");
   const auto archive = workspace.path("archive.sp");
   const auto output_1 = workspace.path("tmp.R1.fastq.gz");
   const auto output_2 = workspace.path("tmp.R2.fastq.gz");
@@ -416,7 +456,7 @@ TEST_CASE("Smoke paired gzipped fastq input to gzipped outputs") {
 }
 
 TEST_CASE("Smoke paired gzipped input restores .gz on generated prefix names") {
-  const SmokeWorkspace workspace("paired_gzip_prefix_restores_gz");
+  const TestWorkspace workspace("paired_gzip_prefix_restores_gz");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -441,7 +481,7 @@ TEST_CASE("Smoke paired gzipped input restores .gz on generated prefix names") {
 }
 
 TEST_CASE("Smoke single gzipped input restores default basename with .gz") {
-  const SmokeWorkspace workspace("single_gzip_default_basename_gz");
+  const TestWorkspace workspace("single_gzip_default_basename_gz");
   const auto archive = workspace.path("archive.sp");
   // Keep restore inside the workspace so a failed assert cannot leave
   // fixture_5.fastq.gz in the process cwd (or clobber data/fixtures).
@@ -553,14 +593,14 @@ struct RoundTripCase {
 };
 
 void expect_exact_round_trip(const RoundTripCase &round_trip) {
-  const SmokeWorkspace workspace(round_trip.workspace_name);
+  const TestWorkspace workspace(round_trip.workspace_name);
   const auto input = workspace.path("input." + round_trip.extension);
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("output." + round_trip.extension);
   write_text({.path = input, .text = round_trip.text});
   run_spring({"-c", "--R1", input, "-o", archive});
   run_spring({"-d", "-i", archive, "-o", output});
-  smoke_test_support::expect_files_identical(output, input);
+  test_support::expect_files_identical(output, input);
 }
 
 } // namespace
@@ -605,7 +645,7 @@ TEST_CASE("Smoke wrapped FASTA keeps its layout for long records") {
 }
 
 TEST_CASE("Smoke FASTA layouts exceed the 16-bit segment limit") {
-  const SmokeWorkspace workspace("large_fasta_layout");
+  const TestWorkspace workspace("large_fasta_layout");
   const auto input = workspace.path("input.fasta");
   std::string text = ">short\nAC\nGT\n>limit\n";
   constexpr std::size_t kMaxSegmentCount = UINT16_MAX;
@@ -633,13 +673,13 @@ TEST_CASE("Smoke FASTA layouts exceed the 16-bit segment limit") {
         "--compression-route",
         route,
     });
-    const auto preview = smoke_test_support::run_spring_capture(
+    const auto preview = test_support::application::run_spring_capture(
         {"--preview", "-i", archive, "--json"});
     REQUIRE(preview.status == 0);
     CHECK(preview.output.find("\"archive_format_version\": 3") !=
           std::string::npos);
     run_spring({"-d", "-i", archive, "-o", output, "-t", "1"});
-    smoke_test_support::expect_files_identical(output, input);
+    test_support::expect_files_identical(output, input);
   }
 }
 
@@ -670,14 +710,14 @@ TEST_CASE("Smoke FASTQ with a trailing blank line round-trips exactly") {
                                 .records = kRecords,
                                 .length = kTinyFastqReadLength,
                             });
-  const SmokeWorkspace workspace("trailing_blank_line");
+  const TestWorkspace workspace("trailing_blank_line");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("output.fastq");
   write_text({.path = input, .text = text + "\n"});
   run_spring({"-c", "--R1", input, "-o", archive});
   run_spring({"-d", "-i", archive, "-o", output});
-  smoke_test_support::expect_files_identical(output, input);
+  test_support::expect_files_identical(output, input);
 }
 
 TEST_CASE(
@@ -690,7 +730,7 @@ TEST_CASE(
   constexpr unsigned int kSeed = 19;
   BaseGenerator generator(kSeed);
   const std::string genome = generator.bases(kGenomeLength);
-  const SmokeWorkspace workspace("strip_order_many_blocks");
+  const TestWorkspace workspace("strip_order_many_blocks");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("output.fastq");

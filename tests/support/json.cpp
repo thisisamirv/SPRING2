@@ -1,6 +1,6 @@
 // Minimal JSON document model for benchmark results and reports.
 
-#include "runner_common.h"
+#include "json.h"
 
 #include "json_writer.h"
 
@@ -9,8 +9,12 @@
 #include <fstream>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 
-namespace spring::bench {
+namespace test_support {
+
+namespace fs = std::filesystem;
+using spring::json_writer;
 
 struct JsonAccess {
   static void write(json_writer &writer, const Json &node) {
@@ -268,4 +272,4 @@ void Json::save(const fs::path &path, int precision) const {
   }
 }
 
-} // namespace spring::bench
+} // namespace test_support

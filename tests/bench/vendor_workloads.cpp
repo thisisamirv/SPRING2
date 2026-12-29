@@ -3,7 +3,7 @@
 #include "libdeflate.h"
 #include "libsais.h"
 #include "pthash.hpp"
-#include "vendor_benchmark.hpp"
+#include "measurement.hpp"
 #include "xxhash.h"
 #include "zlib.h"
 #include <algorithm>

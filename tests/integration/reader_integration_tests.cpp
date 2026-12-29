@@ -2,11 +2,16 @@
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive/integrity_utils.h"
+#include "archive_fixtures.h"
+#include "command_line.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
+#include "test_paths.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -21,12 +26,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::asset_path;
-using integration_test_support::create_dummy_fastq;
-using integration_test_support::memory_tar_sources;
-using integration_test_support::q;
-using integration_test_support::run_spring;
-using integration_test_support::spring_exe;
 using spring::compression_params;
 using spring::lossless_digest_check;
 using spring::read_compression_params;
@@ -34,6 +33,11 @@ using spring::read_files_from_tar_memory;
 using spring::ReadRecord;
 using spring::SpringReader;
 using spring::SpringReaderLane;
+using test_support::create_dummy_fastq;
+using test_support::memory_tar_sources;
+using test_support::q;
+using test_support::run_spring;
+using test_support::spring_exe;
 
 namespace {
 
@@ -182,7 +186,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
   constexpr int kRecordCount = 100;
   const fs::path dir = "reader_first_block_streaming_tmp";
   fs::create_directories(dir);
-  const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
+  const test_support::ScopedDirectoryCleanup cleanup(dir);
   const std::string input = (dir / "input.fastq").string();
   const std::string original = (dir / "original.sp").string();
   const std::string archive = (dir / "large.sp").string();
@@ -202,7 +206,7 @@ TEST_CASE("First-block reader streams unused members and verifies them") {
 
   std::ostringstream logs;
   struct CaptureDebug {
-    integration_test_support::ScopedCoutCapture capture;
+    test_support::ScopedCoutCapture capture;
     explicit CaptureDebug(std::ostringstream &output) : capture(output) {
       spring::Logger::set_level(spring::log_level::debug);
     }
@@ -249,7 +253,7 @@ TEST_CASE("First-block reader verifies grouped R3 alias binding") {
   constexpr int kRecordCount = 100;
   const fs::path dir = "reader_first_block_alias_tmp";
   fs::create_directories(dir);
-  const integration_test_support::ScopedDirectoryCleanup cleanup(dir);
+  const test_support::ScopedDirectoryCleanup cleanup(dir);
   const std::string r1 = (dir / "r1.fastq").string();
   const std::string r2 = (dir / "r2.fastq").string();
   const std::string archive = (dir / "alias.sp").string();

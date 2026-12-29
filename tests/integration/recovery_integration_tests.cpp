@@ -2,7 +2,8 @@
 #include "compression/bgzf.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/workflow/grouped_lane_recovery.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "test_file_io.h"
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -13,9 +14,9 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::read_file_binary;
-using integration_test_support::read_gzip_file_binary;
+using test_support::check_bytes_equal;
+using test_support::read_file_binary;
+using test_support::read_gzip_file_binary;
 
 namespace {
 

@@ -1,7 +1,10 @@
 // Merged smoke CLI / determinism tests.
+#include "application_runner.h"
 #include "environment.h"
+#include "file_assertions.h"
 #include "platform.h"
-#include "smoke_test_support.h"
+#include "test_environment.h"
+#include "test_workspace.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -15,18 +18,18 @@
 
 // --- from cli_mode_smoke_tests.cpp ---
 
-using smoke_test_support::asset_path;
-using smoke_test_support::expect_files_identical;
-using smoke_test_support::expect_line_count_match;
-using smoke_test_support::expect_sorted_match;
-using smoke_test_support::expect_text_match;
-using smoke_test_support::run_preview_capture;
-using smoke_test_support::run_spring;
-using smoke_test_support::run_spring_capture;
-using smoke_test_support::run_spring_exit_code;
-using smoke_test_support::smoke_compress_threads;
-using smoke_test_support::smoke_decompress_threads;
-using smoke_test_support::SmokeWorkspace;
+using test_support::expect_files_identical;
+using test_support::expect_line_count_match;
+using test_support::expect_sorted_match;
+using test_support::expect_text_match;
+using test_support::TestWorkspace;
+using test_support::application::asset_path;
+using test_support::application::run_preview_capture;
+using test_support::application::run_spring;
+using test_support::application::run_spring_capture;
+using test_support::application::run_spring_exit_code;
+using test_support::application::smoke_compress_threads;
+using test_support::application::smoke_decompress_threads;
 
 namespace {
 
@@ -35,12 +38,12 @@ TEST_CASE("Platform environment helper restores values") {
                            std::to_string(spring::platform::process_id());
   const auto original = spring::read_environment_variable(name);
   {
-    const smoke_test_support::ScopedEnvVar outer(name.c_str(), "outer");
+    const test_support::ScopedProcessEnvVar outer(name.c_str(), "outer");
     const auto outer_value = spring::read_environment_variable(name);
     REQUIRE(outer_value.has_value());
     CHECK(outer_value.value_or("") == "outer");
     {
-      const smoke_test_support::ScopedEnvVar inner(name.c_str(), nullptr);
+      const test_support::ScopedProcessEnvVar inner(name.c_str(), nullptr);
       CHECK_FALSE(spring::read_environment_variable(name).has_value());
       CHECK(spring::platform::set_environment(name.c_str(), nullptr));
     }
@@ -60,7 +63,7 @@ TEST_CASE("Platform process helper reports launch errors") {
   CHECK(empty.status != 0);
   CHECK_FALSE(empty.launch_error.empty());
 
-  const SmokeWorkspace workspace("missing_process");
+  const TestWorkspace workspace("missing_process");
   const std::filesystem::path capture = workspace.path("capture.log");
   const auto missing = spring::platform::run_process(
       {workspace.path("missing-executable")}, &capture);
@@ -69,7 +72,7 @@ TEST_CASE("Platform process helper reports launch errors") {
 }
 
 TEST_CASE("Platform volume keys match across directories on one filesystem") {
-  const SmokeWorkspace workspace("platform_volume_key");
+  const TestWorkspace workspace("platform_volume_key");
   const std::filesystem::path nested = workspace.path("nested");
   REQUIRE(std::filesystem::create_directory(nested));
   const auto key =
@@ -79,7 +82,7 @@ TEST_CASE("Platform volume keys match across directories on one filesystem") {
 }
 
 TEST_CASE("Platform private directory creation preserves existing paths") {
-  const SmokeWorkspace workspace("private_directory");
+  const TestWorkspace workspace("private_directory");
   const std::filesystem::path directory = workspace.path("private");
   const auto created = spring::platform::create_private_directory(directory);
   REQUIRE(created.created);
@@ -128,7 +131,7 @@ TEST_CASE("Platform process status normalization preserves failures") {
 }
 
 TEST_CASE("Smoke multi-threaded single-end round-trip") {
-  const SmokeWorkspace workspace("threaded_single_roundtrip");
+  const TestWorkspace workspace("threaded_single_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -155,7 +158,7 @@ TEST_CASE("Smoke multi-threaded single-end round-trip") {
 }
 
 TEST_CASE("Smoke multi-threaded paired-end round-trip") {
-  const SmokeWorkspace workspace("threaded_paired_roundtrip");
+  const TestWorkspace workspace("threaded_paired_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -190,7 +193,7 @@ TEST_CASE("Smoke multi-threaded paired-end round-trip") {
 }
 
 TEST_CASE("Smoke sorted output single-end round-trip") {
-  const SmokeWorkspace workspace("sorted_single_roundtrip");
+  const TestWorkspace workspace("sorted_single_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -202,7 +205,7 @@ TEST_CASE("Smoke sorted output single-end round-trip") {
 }
 
 TEST_CASE("Smoke sorted output paired-end round-trip") {
-  const SmokeWorkspace workspace("sorted_paired_roundtrip");
+  const TestWorkspace workspace("sorted_paired_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -239,7 +242,7 @@ TEST_CASE("Smoke sorted output paired-end round-trip") {
 }
 
 TEST_CASE("Smoke memory capping round-trip") {
-  const SmokeWorkspace workspace("memory_capping_roundtrip");
+  const TestWorkspace workspace("memory_capping_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -262,7 +265,7 @@ TEST_CASE(
   // Forces disk-backed compression path via -m 0.1 on paired-end input,
   // exercising the external-MPHF / thread-capping decision block for both R1
   // and R2 streams.
-  const SmokeWorkspace workspace("disk_path_paired_roundtrip");
+  const TestWorkspace workspace("disk_path_paired_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output_prefix = workspace.path("tmp");
 
@@ -293,7 +296,7 @@ TEST_CASE("Smoke disk-path quality/ID reorder round-trip (order-stripped "
   // Forces disk-backed compression with -m 0.1 and strips read order (-s o)
   // so that quality and ID streams must be reordered via the disk-backed
   // streaming path (reorder_compress_quality_id from file).
-  const SmokeWorkspace workspace("disk_path_sorted_roundtrip");
+  const TestWorkspace workspace("disk_path_sorted_roundtrip");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -314,7 +317,7 @@ TEST_CASE("Smoke disk-path quality/ID reorder round-trip (order-stripped "
 }
 
 TEST_CASE("Smoke preview preserves archive notes and filenames") {
-  const SmokeWorkspace workspace("preview_validation");
+  const TestWorkspace workspace("preview_validation");
   const auto archive = workspace.path("archive.sp");
 
   run_spring({
@@ -332,7 +335,7 @@ TEST_CASE("Smoke preview preserves archive notes and filenames") {
 }
 
 TEST_CASE("Smoke lossy ill_bin preserves record count") {
-  const SmokeWorkspace workspace("lossy_ill_bin");
+  const TestWorkspace workspace("lossy_ill_bin");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -351,7 +354,7 @@ TEST_CASE("Smoke lossy ill_bin preserves record count") {
 }
 
 TEST_CASE("Smoke lossy binary preserves record count") {
-  const SmokeWorkspace workspace("lossy_binary");
+  const TestWorkspace workspace("lossy_binary");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -376,7 +379,7 @@ TEST_CASE("Smoke -q lossless leaves following -o path for output") {
   // Regression: greedy -q used to swallow the next non-option token, so
   // `-q lossless -o archive.sp` was fine but a misplaced path after lossless
   // must not be treated as a quality argument.
-  const SmokeWorkspace workspace("qmod_fixed_arity");
+  const TestWorkspace workspace("qmod_fixed_arity");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -395,7 +398,7 @@ TEST_CASE("Smoke -q lossless leaves following -o path for output") {
 }
 
 TEST_CASE("Smoke stripping ids preserves record count") {
-  const SmokeWorkspace workspace("strip_ids");
+  const TestWorkspace workspace("strip_ids");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -414,7 +417,7 @@ TEST_CASE("Smoke stripping ids preserves record count") {
 }
 
 TEST_CASE("Smoke stripping quality preserves record count") {
-  const SmokeWorkspace workspace("strip_quality");
+  const TestWorkspace workspace("strip_quality");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -433,7 +436,7 @@ TEST_CASE("Smoke stripping quality preserves record count") {
 }
 
 TEST_CASE("Smoke decompress with --audit runs audit then restores") {
-  const SmokeWorkspace workspace("decompress_with_audit");
+  const TestWorkspace workspace("decompress_with_audit");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("tmp.fastq");
 
@@ -450,7 +453,7 @@ TEST_CASE("Smoke decompress with --audit runs audit then restores") {
 }
 
 TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
-  const SmokeWorkspace workspace("preview_audit_verified");
+  const TestWorkspace workspace("preview_audit_verified");
   const auto archive = workspace.path("archive.sp");
 
   run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
@@ -467,7 +470,7 @@ TEST_CASE("Smoke preview --audit verifies an archive without writing output") {
 }
 
 TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
-  const SmokeWorkspace workspace("audit_threads");
+  const TestWorkspace workspace("audit_threads");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("restored.fastq");
   const auto compression =
@@ -520,7 +523,7 @@ TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
 }
 
 TEST_CASE("Smoke audit skips archives without record digests") {
-  const SmokeWorkspace workspace("audit_without_digests");
+  const TestWorkspace workspace("audit_without_digests");
   const auto archive = test_support::mint_asset_path("legacy/se_fasta.spring");
 
   const auto text = run_spring_capture({"--preview", "--audit", archive});
@@ -545,7 +548,7 @@ TEST_CASE("Smoke audit skips archives without record digests") {
 }
 
 TEST_CASE("Smoke preview --audit reports failure on a corrupted archive") {
-  const SmokeWorkspace workspace("preview_audit_corrupt");
+  const TestWorkspace workspace("preview_audit_corrupt");
   const auto archive = workspace.path("archive.sp");
   run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
 
@@ -576,7 +579,7 @@ TEST_CASE("Smoke preview --audit reports failure on a corrupted archive") {
 }
 
 TEST_CASE("Smoke preview --json emits a single JSON document") {
-  const SmokeWorkspace workspace("preview_json");
+  const TestWorkspace workspace("preview_json");
   const auto archive = workspace.path("archive.sp");
   run_spring({
       "-c",
@@ -601,7 +604,7 @@ TEST_CASE("Smoke preview --json emits a single JSON document") {
 }
 
 TEST_CASE("Smoke omits SRR metadata when no valid accession exists") {
-  const SmokeWorkspace workspace("sra_absent");
+  const TestWorkspace workspace("sra_absent");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   {
@@ -623,7 +626,7 @@ TEST_CASE("Smoke omits SRR metadata when no valid accession exists") {
 }
 
 TEST_CASE("Smoke accession updates handle missing and stripped IDs") {
-  const SmokeWorkspace workspace("update_sra_absent");
+  const TestWorkspace workspace("update_sra_absent");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   const auto unchanged = workspace.path("unchanged.sp");
@@ -657,7 +660,7 @@ TEST_CASE("Smoke accession updates handle missing and stripped IDs") {
 
 TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
   constexpr int kStartupSampleReads = 10000;
-  const SmokeWorkspace workspace("sra_metadata");
+  const TestWorkspace workspace("sra_metadata");
   const auto input = workspace.path("input.fastq");
   const auto archive = workspace.path("archive.sp");
   {
@@ -698,7 +701,7 @@ TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
 }
 
 TEST_CASE("Smoke grouped preview combines SRR metadata across lanes") {
-  const SmokeWorkspace workspace("sra_grouped");
+  const TestWorkspace workspace("sra_grouped");
   const auto r1 = workspace.path("r1.fastq");
   const auto r2 = workspace.path("r2.fastq");
   const auto r3 = workspace.path("r3.fastq");
@@ -723,7 +726,7 @@ TEST_CASE("Smoke grouped preview combines SRR metadata across lanes") {
 }
 
 TEST_CASE("Smoke SRR metadata supports FASTA headers") {
-  const SmokeWorkspace workspace("sra_fasta");
+  const TestWorkspace workspace("sra_fasta");
   const auto input = workspace.path("input.fasta");
   const auto archive = workspace.path("archive.sp");
   const auto restored = workspace.path("restored.fasta");
@@ -742,7 +745,7 @@ TEST_CASE("Smoke SRR metadata supports FASTA headers") {
 }
 
 TEST_CASE("Smoke inspection modes report JSON errors and reject bad flags") {
-  const SmokeWorkspace workspace("inspection_json_errors");
+  const TestWorkspace workspace("inspection_json_errors");
   const auto missing = workspace.path("missing.sp");
   const auto archive = workspace.path("archive.sp");
   run_spring({"-c", "--R1", asset_path("fixture_4.fastq"), "-o", archive});
@@ -766,7 +769,7 @@ TEST_CASE("Smoke CLI rejects oversized and duplicate thread flags") {
 }
 
 TEST_CASE("Smoke update rejects conflicting modes and invalid options") {
-  const SmokeWorkspace workspace("upgrade_invalid_options");
+  const TestWorkspace workspace("upgrade_invalid_options");
   const auto archive = workspace.path("source.sp");
   const auto output = workspace.path("output.sp");
   run_spring(
@@ -785,7 +788,7 @@ TEST_CASE("Smoke update rejects conflicting modes and invalid options") {
 }
 
 TEST_CASE("Smoke update changes notes and compression settings") {
-  const SmokeWorkspace workspace("update_options");
+  const TestWorkspace workspace("update_options");
   const auto archive = workspace.path("source.sp");
   const auto output = workspace.path("updated.sp");
   run_spring(
@@ -805,7 +808,7 @@ TEST_CASE("Smoke update changes notes and compression settings") {
 }
 
 TEST_CASE("Smoke update rejects redundant format and applies other changes") {
-  const SmokeWorkspace workspace("update_current_format");
+  const TestWorkspace workspace("update_current_format");
   const auto input = workspace.path("input.fastq");
   const auto source = workspace.path("source.sp");
   const auto backup = workspace.path("backup.sp");
@@ -889,7 +892,7 @@ TEST_CASE("Smoke update rejects redundant format and applies other changes") {
 
 TEST_CASE("Smoke format update preserves current format three and upgrades old "
           "archives") {
-  const SmokeWorkspace workspace("update_format_versions");
+  const TestWorkspace workspace("update_format_versions");
   const auto fasta = workspace.path("input.fasta");
   const auto current = workspace.path("current.sp");
   const auto stripped = workspace.path("stripped.sp");
@@ -932,7 +935,7 @@ TEST_CASE("Smoke format update preserves current format three and upgrades old "
 }
 
 TEST_CASE("Smoke format update applies other changes to grouped archives") {
-  const SmokeWorkspace workspace("update_format_grouped");
+  const TestWorkspace workspace("update_format_grouped");
   const auto source = workspace.path("source.sp");
   const auto output = workspace.path("output.sp");
   run_spring({"-c", "--R1", asset_path("fixture_11_R1.fastq.gz"), "--R2",
@@ -953,7 +956,7 @@ TEST_CASE("Smoke format update applies other changes to grouped archives") {
 }
 
 TEST_CASE("Smoke CLI limits assay detection to preview") {
-  const SmokeWorkspace workspace("preview_only_assay");
+  const TestWorkspace workspace("preview_only_assay");
   const auto archive = workspace.path("archive.sp");
   const auto output = workspace.path("restored.fastq");
   const std::string warning =
@@ -1011,7 +1014,7 @@ void compress_twice_expect_identical(
 
 TEST_CASE("Smoke single-thread compress is bit-identical (paired bisulfite)") {
   // fixture_10 exercises the short-read reorder/encode path.
-  const SmokeWorkspace workspace("determinism_paired_t1");
+  const TestWorkspace workspace("determinism_paired_t1");
   compress_twice_expect_identical(
       {
           "-c",
@@ -1026,14 +1029,14 @@ TEST_CASE("Smoke single-thread compress is bit-identical (paired bisulfite)") {
 }
 
 TEST_CASE("Smoke single-thread compress is bit-identical (single-end)") {
-  const SmokeWorkspace workspace("determinism_single_t1");
+  const TestWorkspace workspace("determinism_single_t1");
   compress_twice_expect_identical(
       {"-c", "--R1", asset_path("fixture_4.fastq"), "-t", "1"},
       workspace.path("a.sp"), workspace.path("b.sp"));
 }
 
 TEST_CASE("Smoke long-read compress is bit-identical (single-thread)") {
-  const SmokeWorkspace workspace("determinism_long_t1");
+  const TestWorkspace workspace("determinism_long_t1");
   compress_twice_expect_identical(
       {"-c", "--R1", asset_path("fixture_1.fastq"), "-t", "1"},
       workspace.path("a.sp"), workspace.path("b.sp"));
@@ -1042,7 +1045,7 @@ TEST_CASE("Smoke long-read compress is bit-identical (single-thread)") {
 TEST_CASE("Smoke multi-thread round-trips like single-thread") {
   // Shared-dict -t > 1 is schedule-dependent (Spring v1 style), so MT archive
   // bytes need not match across runs or vs -t 1. Decompressed mates must match.
-  const SmokeWorkspace workspace("determinism_mt_roundtrip_t1");
+  const TestWorkspace workspace("determinism_mt_roundtrip_t1");
   const auto archive_t1 = workspace.path("t1.sp");
   const auto archive_mt = workspace.path("mt.sp");
   const auto out_t1 = workspace.path("t1_out");

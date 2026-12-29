@@ -54,7 +54,6 @@ function(spring_add_doctest_source_groups
 endfunction()
 
 set(unit_test_sources
-	tests/unit/unit_tests.cpp
 	tests/unit/app_unit_tests.cpp
 	tests/unit/archive_unit_tests.cpp
 	tests/unit/common_unit_tests.cpp
@@ -99,12 +98,10 @@ target_compile_definitions(unit-tests
 		SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
 		UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/data/fixtures"
 )
-set(unit_test_group_sources ${unit_test_sources})
-list(REMOVE_ITEM unit_test_group_sources tests/unit/unit_tests.cpp)
 spring_add_doctest_source_groups(
 	unit-tests
 	unit
-	"${unit_test_group_sources}"
+	"${unit_test_sources}"
 	unit_tests
 	60
 )
@@ -114,8 +111,6 @@ set_tests_properties(unit_compression PROPERTIES TIMEOUT 300)
 set_tests_properties(unit_concurrency PROPERTIES TIMEOUT 300)
 
 set(integration_test_sources
-	tests/integration/integration_tests.cpp
-	tests/integration/integration_test_support.cpp
 	tests/integration/alignment_integration_tests.cpp
 	tests/integration/archive_integration_tests.cpp
 	tests/integration/compat_integration_tests.cpp
@@ -133,6 +128,11 @@ target_sources(integration-tests
 	PRIVATE
 		tests/support/test_main.cpp
 		tests/support/test_environment.cpp
+		tests/support/test_file_io.cpp
+		tests/support/archive_fixtures.cpp
+		tests/support/command_line.cpp
+		tests/support/fastq_fixtures.cpp
+		tests/support/filesystem_helpers.cpp
 )
 add_dependencies(integration-tests spring2)
 spring_enable_precompiled_headers_if_requested(integration-tests)
@@ -157,15 +157,10 @@ target_compile_definitions(integration-tests
 		SPRING_TEST_MINT_DIR="${CMAKE_SOURCE_DIR}/data/mint"
 )
 
-set(integration_test_group_sources ${integration_test_sources})
-list(REMOVE_ITEM integration_test_group_sources
-	tests/integration/integration_tests.cpp
-	tests/integration/integration_test_support.cpp
-)
 spring_add_doctest_source_groups(
 	integration-tests
 	integration
-	"${integration_test_group_sources}"
+	"${integration_test_sources}"
 	integration_tests
 	600
 )
@@ -179,13 +174,19 @@ set_tests_properties(
 )
 
 set(smoke_test_sources
-	tests/smoke/smoke_tests.cpp
-	tests/smoke/smoke_test_support.cpp
 	tests/smoke/roundtrip_smoke_tests.cpp
 	tests/smoke/cli_smoke_tests.cpp
 )
 add_executable(smoke-tests ${smoke_test_sources})
-target_sources(smoke-tests PRIVATE tests/support/test_main.cpp)
+target_sources(smoke-tests
+	PRIVATE
+		tests/support/test_main.cpp
+		tests/support/test_file_io.cpp
+		tests/support/test_environment.cpp
+		tests/support/application_runner.cpp
+		tests/support/file_assertions.cpp
+		tests/support/test_workspace.cpp
+)
 add_dependencies(smoke-tests spring2)
 target_include_directories(smoke-tests PRIVATE ${spring_test_include_dirs})
 spring_apply_common_target_settings(smoke-tests)
@@ -203,15 +204,10 @@ target_compile_definitions(smoke-tests
 		SPRING_TEST_MINT_DIR="${CMAKE_SOURCE_DIR}/data/mint"
 )
 
-set(smoke_test_group_sources ${smoke_test_sources})
-list(REMOVE_ITEM smoke_test_group_sources
-	tests/smoke/smoke_tests.cpp
-	tests/smoke/smoke_test_support.cpp
-)
 spring_add_doctest_source_groups(
 	smoke-tests
 	smoke
-	"${smoke_test_group_sources}"
+	"${smoke_test_sources}"
 	smoke_tests
 	240
 )

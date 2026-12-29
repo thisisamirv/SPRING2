@@ -2,7 +2,7 @@
 #include "../../src/resource/disk_manager.h"
 #include "../../src/resource/memory_budget.h"
 #include "../../src/resource/memory_manager.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "thread_pool.h"
 #include <algorithm>
 #include <array>

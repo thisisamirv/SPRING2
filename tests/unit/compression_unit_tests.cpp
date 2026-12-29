@@ -15,7 +15,7 @@
 #include "../../vendor/libbsc.h"
 #include "../../vendor/libsais.h"
 #include "../../vendor/pthash.hpp"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "compression_storage_types.h"
 #include "fs_utils.h"
 #include <algorithm>

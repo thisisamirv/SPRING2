@@ -25,6 +25,7 @@ The `dev` and `tests` presets use separate Ninja build directories. Tests use do
 Shared C++ process, environment, console, and filesystem helpers live in [`src/common/platform.h`](../../src/common/platform.h) and [`src/common/environment.h`](../../src/common/environment.h); standalone targets using them should link `spring_platform`. The process runner waits without a timeout. On Windows, setting an environment variable through the platform helper does not update the C runtime's `getenv` state; POSIX environment access must be synchronized with mutations.
 
 For tests that temporarily change the C runtime environment, use [`tests/support/test_environment.h`](../../tests/support/test_environment.h); it restores the prior value and can also synchronize the Windows process environment.
+Integration and smoke tests share binary and concatenated-gzip readers in [`tests/support/test_file_io.h`](../../tests/support/test_file_io.h).
 
 For editor integration, use the compilation database in `out/build/compile_commands.json` or `out/clangd/compile_commands.json` when available.
 
@@ -63,6 +64,8 @@ out/build/fuzz/fuzz-archive -runs=10000 -max_total_time=60 \
 Other fuzz targets are `fastq`, `tar`, `metadata`, and `blocks`. LibFuzzer mutates its corpus, so use copies of fixtures and retain crash inputs for reproduction. The seed script's optional executable-based generation still uses removed assay flags; disable it until the script is updated.
 
 Benchmarks live in `tests/bench/` and build with `-DSPRING_BUILD_BENCHMARKS=ON`. For a quick performance and round-trip check, run `out/build/spring-bench quick`; run `spring-bench` without arguments to list the other benchmarks. `spring-bench vendor` compares vendored-library workloads with their recorded baseline; see the [vendor benchmark guide](VENDOR_BENCHMARKS.md). Set `SPRING_BIN` to use a different SPRING2 executable. The manually dispatched Benchmark workflow runs the application benchmarks. Set `SPRING_BENCH_CLEAN_OUTPUTS=1` to remove thread/CRC outputs after each run. Results are individual runs, not statistically controlled comparisons.
+
+The benchmark CLI is in `tests/bench/main.cpp`; `quick.cpp`, `regression.cpp`, `comparison.cpp`, and `thread_crc.cpp` implement its application commands. `vendor_comparison.cpp` orchestrates the separate `vendor-bench` executable implemented in `vendor_workloads.cpp`. Shared support in `tests/support/` is organized by domain, including JSON, measured processes, fixtures, filesystem helpers, and file assertions.
 
 ## Assay reference
 

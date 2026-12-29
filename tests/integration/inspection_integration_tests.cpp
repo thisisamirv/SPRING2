@@ -2,11 +2,17 @@
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
 #include "archive/inspection/sra_metadata.h"
+#include "archive_fixtures.h"
+#include "command_line.h"
 #include "common/params.h"
 #include "common/version.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
+#include "test_file_io.h"
+#include "test_paths.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -22,22 +28,21 @@
 #include <utility>
 
 namespace fs = std::filesystem;
-using integration_test_support::asset_path;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::create_atac_like_fastq;
-using integration_test_support::create_custom_fastq;
-using integration_test_support::create_dummy_fastq;
-using integration_test_support::memory_tar_sources;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::run_spring;
-using integration_test_support::ScopedDirectoryCleanup;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
 using spring::compression_params;
 using spring::ReadRecord;
 using spring::SpringReader;
 using spring::SpringReaderLane;
+using test_support::check_bytes_equal;
+using test_support::create_atac_like_fastq;
+using test_support::create_custom_fastq;
+using test_support::create_dummy_fastq;
+using test_support::memory_tar_sources;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::run_spring;
+using test_support::ScopedDirectoryCleanup;
+using test_support::spring_exe;
+using test_support::system_status;
 
 namespace {
 

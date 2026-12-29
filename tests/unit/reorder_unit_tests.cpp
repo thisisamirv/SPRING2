@@ -5,7 +5,7 @@
 #include "../../src/reorder/reorder_secondary_index.h"
 #include "../../src/reorder/reorder_shift_config.h"
 #include "../../vendor/pthash.hpp"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "bitset_dictionary.h"
 #include "dna_utils.h"
 #include "params.h"

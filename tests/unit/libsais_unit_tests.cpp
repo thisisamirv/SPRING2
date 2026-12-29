@@ -1,5 +1,5 @@
 #include "../../vendor/libsais.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 
 #include <algorithm>
 #include <array>

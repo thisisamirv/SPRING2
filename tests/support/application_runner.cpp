@@ -1,11 +1,12 @@
-#include "smoke_test_support.h"
+#include "application_runner.h"
+#include "test_environment.h"
+#include "test_workspace.h"
 
 #include "bounded_access.h"
-#include "core_utils.h"
 #include "environment.h"
 #include "platform.h"
+#include "test_file_io.h"
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cctype>
 #include <climits>
@@ -18,22 +19,19 @@
 #include <iterator>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
-#include <zlib.h>
 
-namespace smoke_test_support {
+namespace test_support::application {
 
 namespace fs = std::filesystem;
 
 namespace {
 
-constexpr int kGzipWindowBits = 16 + MAX_WBITS;
 constexpr unsigned kDefaultCompressThreadCap = 8U;
 constexpr unsigned kDefaultDecompressThreadCap = 5U;
 
@@ -47,35 +45,12 @@ constexpr const char *kSmokeAssetDir = SMOKE_TEST_ASSET_DIR;
 #else
 constexpr const char *kSmokeAssetDir = "";
 #endif
-#ifdef SMOKE_TEST_OUTPUT_ROOT
-constexpr const char *kSmokeOutputRoot = SMOKE_TEST_OUTPUT_ROOT;
-#else
-constexpr const char *kSmokeOutputRoot = "";
-#endif
-
-auto lookup_env(const char *name) -> std::optional<std::string> {
-  auto value = spring::read_environment_variable(name);
-#ifdef _WIN32
-  if (value.has_value() && value->empty()) {
-    return std::nullopt;
-  }
-#endif
-  return value;
-}
-
 auto get_env(const char *name) -> std::string {
-  const std::optional<std::string> value = lookup_env(name);
+  const std::optional<std::string> value = test_support::read_process_env(name);
   if (!value.has_value()) {
     return {};
   }
   return *value;
-}
-
-auto default_output_root() -> fs::path {
-  if (std::string_view(kSmokeOutputRoot).empty()) {
-    return fs::temp_directory_path() / "spring2-smoke";
-  }
-  return {kSmokeOutputRoot};
 }
 
 struct BinaryLookup {
@@ -213,7 +188,7 @@ auto run_command_result(const fs::path &executable,
   fs::path own_capture_path;
   const bool using_own_capture = (capture_path == nullptr);
   if (using_own_capture) {
-    const fs::path output_root = default_output_root();
+    const fs::path output_root = test_support::test_workspace_root();
     fs::create_directories(output_root);
     own_capture_path =
         output_root /
@@ -267,93 +242,7 @@ void run_command(const fs::path &executable, std::vector<std::string> args,
   REQUIRE(result.status == 0);
 }
 
-auto read_file_binary(const fs::path &path) -> std::string {
-  std::ifstream input(path, std::ios::binary);
-  const std::string message =
-      std::string("Unable to read file: ") + path.string();
-  INFO(message);
-  REQUIRE(input.is_open());
-  return {std::istreambuf_iterator<char>(input),
-          std::istreambuf_iterator<char>()};
-}
-
-auto normalize_text_impl(const std::string &text) -> std::string {
-  std::string normalized;
-  normalized.reserve(text.size());
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    if (text.at(i) == '\r' && i + 1 < text.size() && text.at(i + 1) == '\n') {
-      continue;
-    }
-    normalized.push_back(text.at(i));
-  }
-  return normalized;
-}
-
-auto split_lines(const std::string &text) -> std::vector<std::string> {
-  std::vector<std::string> lines;
-  std::istringstream stream(text);
-  for (std::string line; std::getline(stream, line);) {
-    lines.push_back(line);
-  }
-  return lines;
-}
-
-auto read_gzip_binary(const fs::path &path) -> std::string {
-  const std::string compressed = read_file_binary(path);
-  std::vector<Bytef> input(compressed.begin(), compressed.end());
-
-  constexpr unsigned kGzipChunkBytes = 1U << 15U;
-  std::array<Bytef, kGzipChunkBytes> buffer{};
-
-  z_stream stream{};
-  stream.next_in = input.data();
-  stream.avail_in = static_cast<uInt>(input.size());
-
-  if (inflateInit2(&stream, kGzipWindowBits) != Z_OK) {
-    throw std::runtime_error("Failed to initialize gzip inflater.");
-  }
-
-  std::string output;
-  while (true) {
-    stream.next_out = buffer.data();
-    stream.avail_out = static_cast<uInt>(buffer.size());
-
-    const int status = inflate(&stream, Z_NO_FLUSH);
-    const std::size_t produced = buffer.size() - stream.avail_out;
-    if (produced != 0) {
-      output.append(spring::byte_ptr(buffer.data()), produced);
-    }
-
-    if (status == Z_STREAM_END) {
-      std::size_t offset =
-          input.size() - static_cast<std::size_t>(stream.avail_in);
-      inflateEnd(&stream);
-
-      while (offset < input.size() && spring::at(input, offset) == 0) {
-        ++offset;
-      }
-
-      if (offset == input.size()) {
-        break;
-      }
-
-      stream = {};
-      stream.next_in = spring::offset_data(input, offset);
-      stream.avail_in = static_cast<uInt>(input.size() - offset);
-      if (inflateInit2(&stream, kGzipWindowBits) != Z_OK) {
-        throw std::runtime_error("Failed to initialize gzip inflater.");
-      }
-      continue;
-    }
-
-    if (status != Z_OK) {
-      inflateEnd(&stream);
-      throw std::runtime_error("Failed to inflate gzip data.");
-    }
-  }
-
-  return output;
-}
+using test_support::read_file_binary;
 
 auto detect_cpu_threads() -> unsigned {
   const unsigned detected = std::thread::hardware_concurrency();
@@ -378,50 +267,7 @@ auto capped_threads(const char *env_name, unsigned fallback) -> unsigned {
   return std::min(requested, detect_cpu_threads());
 }
 
-auto sanitize_name(std::string name) -> std::string {
-  std::ranges::replace_if(
-      name,
-      [](unsigned char character) -> bool {
-        return !std::isalnum(character) && character != '-' && character != '_';
-      },
-      '_');
-  return name;
-}
-
 } // namespace
-
-auto normalize_text(const std::string &text) -> std::string {
-  return normalize_text_impl(text);
-}
-
-SmokeWorkspace::SmokeWorkspace(const std::string &name) {
-  static std::atomic<unsigned> counter{0};
-
-  const fs::path root = default_output_root();
-  fs::create_directories(root);
-  dir = root / (sanitize_name(name) + "." +
-                std::to_string(spring::platform::process_id()) + "." +
-                std::to_string(counter.fetch_add(1)));
-
-  std::error_code ec;
-  fs::remove_all(dir, ec);
-  fs::create_directories(dir);
-}
-
-SmokeWorkspace::~SmokeWorkspace() {
-  std::error_code ec;
-  try {
-    fs::remove_all(dir, ec);
-  } catch (...) {
-    // MSVC's error_code remove_all can still throw while copying the path.
-    // Cleanup is best-effort; clear the status and leave the directory behind.
-    ec.clear();
-  }
-}
-
-auto SmokeWorkspace::path(const std::string &name) const -> std::string {
-  return (dir / name).string();
-}
 
 auto asset_path(const std::string &name) -> std::string {
   const fs::path path = fs::path(kSmokeAssetDir) / name;
@@ -454,67 +300,6 @@ auto run_spring_capture(const std::vector<std::string> &args) -> CapturedRun {
   return {.status = result.status, .output = std::move(result.captured)};
 }
 
-void expect_text_match(const ComparedPaths &paths) {
-  const std::string actual = normalize_text(read_file_binary(paths.actual));
-  const std::string expected = normalize_text(read_file_binary(paths.expected));
-  CHECK(actual == expected);
-}
-
-void expect_gzip_output_matches(const ComparedPaths &paths) {
-  const std::string actual = normalize_text(read_gzip_binary(paths.actual));
-  const std::string expected = normalize_text(read_file_binary(paths.expected));
-  CHECK(actual == expected);
-}
-
-void expect_line_count_match(const ComparedPaths &paths) {
-  const auto actual_lines =
-      split_lines(normalize_text(read_file_binary(paths.actual)));
-  const auto expected_lines =
-      split_lines(normalize_text(read_file_binary(paths.expected)));
-  CHECK(actual_lines.size() == expected_lines.size());
-}
-
-void expect_sorted_match(const ComparedPaths &paths) {
-  auto actual_lines =
-      split_lines(normalize_text(read_file_binary(paths.actual)));
-  auto expected_lines =
-      split_lines(normalize_text(read_file_binary(paths.expected)));
-  std::ranges::sort(actual_lines);
-  std::ranges::sort(expected_lines);
-  CHECK(actual_lines == expected_lines);
-}
-
-void expect_files_identical(const std::string &left_path,
-                            const std::string &right_path) {
-  const std::string left = read_file_binary(left_path);
-  const std::string right = read_file_binary(right_path);
-  const bool match = left == right;
-  CHECK_MESSAGE(match, "Binary mismatch: "
-                           << left_path << " (" << left.size() << " bytes) vs "
-                           << right_path << " (" << right.size() << " bytes)");
-}
-
-ScopedEnvVar::ScopedEnvVar(const char *name, const char *value)
-    : name(name), had_prior(false) {
-  if (const std::optional<std::string> existing = lookup_env(name);
-      existing.has_value()) {
-    had_prior = true;
-    prior = *existing;
-  }
-  CHECK_MESSAGE(spring::platform::set_environment(name, value),
-                "Unable to set environment variable: " << name);
-}
-
-ScopedEnvVar::~ScopedEnvVar() {
-  if (had_prior) {
-    CHECK_MESSAGE(spring::platform::set_environment(name, prior.c_str()),
-                  "Unable to restore environment variable: " << name);
-  } else {
-    CHECK_MESSAGE(spring::platform::set_environment(name, nullptr),
-                  "Unable to restore environment variable: " << name);
-  }
-}
-
 auto smoke_compress_threads() -> unsigned {
   return capped_threads("SMOKE_THREADS_COMPRESS", kDefaultCompressThreadCap);
 }
@@ -524,4 +309,4 @@ auto smoke_decompress_threads() -> unsigned {
                         kDefaultDecompressThreadCap);
 }
 
-} // namespace smoke_test_support
+} // namespace test_support::application

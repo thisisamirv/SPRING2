@@ -2,7 +2,7 @@
 #include "../../src/concurrency/interrupt.h"
 #include "../../src/concurrency/interrupt_watchdog.h"
 #include "../../src/concurrency/thread_pool.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include <array>
 #include <atomic>
 #include <chrono>

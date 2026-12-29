@@ -34,7 +34,7 @@
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
 #endif
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "io_utils.h"
 #include <algorithm>
 #include <array>

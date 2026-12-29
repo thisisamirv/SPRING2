@@ -50,11 +50,10 @@ the runner does not change affinity, priority, power settings, or other processe
 
 ## Workloads
 
-The native [vendor.cpp](../../tests/bench/vendor.cpp) workload executable measures each library.
-[vendor_benchmark.hpp](../../tests/bench/vendor_benchmark.hpp) provides its timing and input
-helpers. [vendor_runner.cpp](../../tests/bench/vendor_runner.cpp) runs and compares those
-workloads, using the shared runner utilities declared in
-[runner_common.h](../../tests/bench/runner_common.h).
+The native [vendor_workloads.cpp](../../tests/bench/vendor_workloads.cpp) workload executable
+measures each library. [measurement.hpp](../../tests/support/measurement.hpp)
+provides its timing and input helpers. [vendor_comparison.cpp](../../tests/bench/vendor_comparison.cpp)
+runs and compares those workloads using the shared benchmark, process, and JSON utilities.
 
 | Library | Directly measured operations |
 | --- | --- |

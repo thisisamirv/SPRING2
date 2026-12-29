@@ -1,6 +1,9 @@
 // Stable CI performance checks and representative measurements.
 
-#include "runner_common.h"
+#include "benchmark_commands.h"
+#include "benchmark_context.h"
+#include "json.h"
+#include "measured_process.h"
 
 #include "sha256.h"
 
@@ -19,6 +22,8 @@
 #endif
 
 namespace spring::bench {
+using test_support::Json;
+
 namespace {
 
 constexpr int kRunCount = 3;

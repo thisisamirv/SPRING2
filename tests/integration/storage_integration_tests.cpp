@@ -1,9 +1,14 @@
 #include "app/command_api.h"
 #include "app/command_internal.h"
+#include "command_line.h"
 #include "common/progress.h"
 #include "compression_storage_types.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
 #include "test_environment.h"
+#include "test_file_io.h"
+#include "test_resources.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -16,16 +21,16 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::run_spring;
-using integration_test_support::sample_asset_path;
-using integration_test_support::ScopedEnvVar;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
-using integration_test_support::write_fastq_record;
 using spring::log_level;
+using test_support::check_bytes_equal;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::run_spring;
+using test_support::sample_asset_path;
+using test_support::ScopedEnvVar;
+using test_support::spring_exe;
+using test_support::system_status;
+using test_support::write_fastq_record;
 
 namespace {
 
@@ -97,7 +102,7 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
   spring::compression_storage_plan plan =
       spring::build_compression_storage_plan(
           options.input_paths,
-          integration_test_support::kGenerousMemoryBudgetGiB,
+          test_support::kGenerousMemoryBudgetGiB,
           spring::CompressionStorageRoute::memory);
   plan.stages = spring::make_uniform_compression_stage_storage_plan(
       spring::compression_storage_path::memory_path);
@@ -167,7 +172,7 @@ TEST_CASE("Each compression stage can independently use disk-backed storage") {
   ordered_options.output_paths = {test_dir + "/ordered_memory.sp"};
   const auto ordered_plan = spring::build_compression_storage_plan(
       ordered_options.input_paths,
-      integration_test_support::kGenerousMemoryBudgetGiB,
+      test_support::kGenerousMemoryBudgetGiB,
       spring::CompressionStorageRoute::memory);
   spring::compress_standard_with_storage_plan(ordered_options, ordered_plan);
   const std::string ordered_baseline_path = test_dir + "/ordered_memory.fastq";

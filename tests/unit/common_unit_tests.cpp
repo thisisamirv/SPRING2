@@ -1,6 +1,6 @@
 // Parsing and diagnostics unit tests.
 #include "../../src/common/json_writer.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "core_utils.h"
 #include "environment.h"
 #include "parse_utils.h"

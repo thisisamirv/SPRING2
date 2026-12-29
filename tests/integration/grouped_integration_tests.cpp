@@ -1,6 +1,11 @@
+#include "archive_fixtures.h"
+#include "command_line.h"
 #include "common/io_utils.h"
 #include "decompression/archive_stream_reader.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
+#include "test_file_io.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -12,21 +17,21 @@
 #include <utility>
 
 namespace fs = std::filesystem;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::create_custom_paired_fastqs;
-using integration_test_support::create_dummy_fastq;
-using integration_test_support::create_grouped_sc_rna_like_fastqs;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::read_gzip_file_binary;
-using integration_test_support::read_manifest_value;
-using integration_test_support::replace_exact_in_file;
-using integration_test_support::run_spring;
-using integration_test_support::ScopedCurrentPath;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
 using spring::extract_gzip_detailed_info;
 using spring::SpringReader;
+using test_support::check_bytes_equal;
+using test_support::create_custom_paired_fastqs;
+using test_support::create_dummy_fastq;
+using test_support::create_grouped_sc_rna_like_fastqs;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::read_gzip_file_binary;
+using test_support::read_manifest_value;
+using test_support::replace_exact_in_file;
+using test_support::run_spring;
+using test_support::ScopedCurrentPath;
+using test_support::spring_exe;
+using test_support::system_status;
 
 namespace {
 

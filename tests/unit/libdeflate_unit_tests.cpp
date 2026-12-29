@@ -1,5 +1,5 @@
 #include "../../vendor/libdeflate.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 
 #include <array>
 #include <atomic>

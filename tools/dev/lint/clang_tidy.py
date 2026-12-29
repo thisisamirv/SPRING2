@@ -107,7 +107,7 @@ FILE_TIDY_EXCLUSIONS = {
     ),
     # Preserve the bundled framework's API, compatibility idioms, and
     # intentionally comment-free source outside its license header.
-    "tests/support/doctest.h": (
+    "tests/support/doctest/doctest.h": (
         "bugprone-empty-catch",
         "bugprone-invalid-enum-default-initialization",
         "bugprone-macro-parentheses",

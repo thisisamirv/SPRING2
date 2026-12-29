@@ -1,10 +1,15 @@
 #include "app/command_api.h"
 #include "app/command_internal.h"
 #include "archive/fs_utils.h"
+#include "command_line.h"
 #include "common/progress.h"
 #include "compression_storage_types.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
 #include "test_environment.h"
+#include "test_file_io.h"
+#include "test_resources.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,20 +23,20 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::create_custom_fastq;
-using integration_test_support::create_gzip_copy;
-using integration_test_support::create_late_long_fastq;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::run_spring;
-using integration_test_support::sample_asset_path;
-using integration_test_support::ScopedCoutCapture;
-using integration_test_support::ScopedEnvVar;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
-using integration_test_support::write_fastq_record;
 using spring::log_level;
+using test_support::check_bytes_equal;
+using test_support::create_custom_fastq;
+using test_support::create_gzip_copy;
+using test_support::create_late_long_fastq;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::run_spring;
+using test_support::sample_asset_path;
+using test_support::ScopedCoutCapture;
+using test_support::ScopedEnvVar;
+using test_support::spring_exe;
+using test_support::system_status;
+using test_support::write_fastq_record;
 
 namespace {
 
@@ -287,7 +292,7 @@ TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
                       kChunkedReorderReadLength);
 
   // Force chunk size to 10 so a 200-read FASTQ triggers multi-chunk reorder.
-  const integration_test_support::ScopedEnvVar chunk_size(
+  const test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   const std::string cmd = spring_exe() + " -c --R1 " + q(input) + " -o " +
@@ -329,7 +334,7 @@ TEST_CASE("Chunked reorder handles chunks without eligible dictionary reads") {
       .short_len = kShortLength,
       .long_len = kLongLength,
   });
-  const integration_test_support::ScopedEnvVar chunk_size(
+  const test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
   const std::string compress_cmd = spring_exe() + " -c --R1 " + q(input) +
                                    " -o " + q(archive) + " -t 1 -v info > " +
@@ -396,7 +401,7 @@ TEST_CASE("Paired multi-chunk reorder preserves mate record associations") {
     create_chunk_order_fastq(input_r1, 1, variant.fixture);
     create_chunk_order_fastq(input_r2, 2, variant.fixture);
 
-    const integration_test_support::ScopedEnvVar chunk_size(
+    const test_support::ScopedEnvVar chunk_size(
         {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "100"});
 
     const std::string compress_cmd =
@@ -441,7 +446,7 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
 
   // Keep preprocessing in memory while forcing reordering to disk; this
   // exercises spilling the in-memory read streams at the reorder boundary.
-  const integration_test_support::ScopedEnvVar chunk_size(
+  const test_support::ScopedEnvVar chunk_size(
       {.name = "SPRING2_REORDER_CHUNK_SIZE", .value = "10"});
 
   spring::CompressOptions options;
@@ -450,7 +455,7 @@ TEST_CASE("Chunked reorder spills streams and singletons to disk (disk_path)") {
   options.num_threads = 1;
   options.verbosity = spring::log_level::info;
   auto plan = spring::build_compression_storage_plan(
-      options.input_paths, integration_test_support::kGenerousMemoryBudgetGiB,
+      options.input_paths, test_support::kGenerousMemoryBudgetGiB,
       spring::CompressionStorageRoute::memory);
   plan.stages.reordering = spring::compression_storage_path::disk_path;
   std::ostringstream captured_output;

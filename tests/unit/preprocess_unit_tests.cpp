@@ -1,6 +1,6 @@
 // Merged unit tests. Sources: preprocess_artifacts_unit_tests.cpp,
 // gzip_preprocess_progress_unit_tests.cpp
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "input_preparation.h"
 #include "io_utils.h"
 #include "preprocess_artifacts.h"

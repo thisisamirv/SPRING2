@@ -1,9 +1,8 @@
 #include "test_environment.h"
 
-#include "platform.h"
-#ifndef _WIN32
+#include "doctest/doctest.h"
 #include "environment.h"
-#endif
+#include "platform.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -100,6 +99,37 @@ ScopedEnvVar::~ScopedEnvVar() noexcept {
   if (set_env(name_, prior_ ? prior_->c_str() : nullptr, windows_sync_) !=
       SetEnvResult::success) {
     report_restore_failure(name_);
+  }
+}
+
+auto read_process_env(const char *name) -> std::optional<std::string> {
+  auto value = spring::read_environment_variable(name);
+#ifdef _WIN32
+  if (value.has_value() && value->empty()) {
+    return std::nullopt;
+  }
+#endif
+  return value;
+}
+
+ScopedProcessEnvVar::ScopedProcessEnvVar(const char *name, const char *value)
+    : name_(name), had_prior_(false) {
+  if (const std::optional<std::string> existing = read_process_env(name);
+      existing.has_value()) {
+    had_prior_ = true;
+    prior_ = *existing;
+  }
+  CHECK_MESSAGE(spring::platform::set_environment(name, value),
+                "Unable to set environment variable: " << name);
+}
+
+ScopedProcessEnvVar::~ScopedProcessEnvVar() {
+  if (had_prior_) {
+    CHECK_MESSAGE(spring::platform::set_environment(name_, prior_.c_str()),
+                  "Unable to restore environment variable: " << name_);
+  } else {
+    CHECK_MESSAGE(spring::platform::set_environment(name_, nullptr),
+                  "Unable to restore environment variable: " << name_);
   }
 }
 

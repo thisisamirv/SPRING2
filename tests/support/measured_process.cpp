@@ -1,13 +1,17 @@
 // Child process execution with live output capture and resource metrics.
 
-#include "runner_common.h"
+#include "measured_process.h"
+
+#include "display_format.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <string_view>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -27,7 +31,9 @@
 #include <unistd.h>
 #endif
 
-namespace spring::bench {
+namespace test_support {
+namespace fs = std::filesystem;
+
 namespace {
 
 constexpr std::size_t kReadChunk = 4096;
@@ -189,8 +195,10 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
       stderr_file.value != nullptr ? stderr_file.value : write_end.value;
   PROCESS_INFORMATION info{};
   const Clock::time_point start = Clock::now();
+  const std::wstring directory = options.working_directory.wstring();
   if (!CreateProcessW(nullptr, command_line.data(), nullptr, nullptr, TRUE, 0,
-                      nullptr, root_dir().wstring().c_str(), &startup, &info)) {
+                      nullptr, directory.empty() ? nullptr : directory.c_str(),
+                      &startup, &info)) {
     throw std::runtime_error("Cannot start " + command.front() + " (error " +
                              std::to_string(GetLastError()) + ").");
   }
@@ -276,7 +284,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
     argv.push_back(argument.data());
   }
   argv.push_back(nullptr);
-  const std::string directory = root_dir().string();
+  const std::string directory = options.working_directory.string();
 
   std::array<int, 2> pipe_ends{};
   if (pipe(pipe_ends.data()) != 0) {
@@ -315,7 +323,7 @@ auto execute(const std::vector<std::string> &command, const RunOptions &options,
     if (stderr_file >= 0) {
       close(stderr_file);
     }
-    if (chdir(directory.c_str()) == 0) {
+    if (directory.empty() || chdir(directory.c_str()) == 0) {
       execvp(argv.front(), argv.data());
     }
     std::perror(argv.front());
@@ -391,8 +399,8 @@ auto CommandMetrics::cpu_percent() const -> std::optional<std::string> {
          "%";
 }
 
-auto run_process(const std::vector<std::string> &command,
-                 const RunOptions &options) -> CommandMetrics {
+auto execute_process(const std::vector<std::string> &command,
+                     const RunOptions &options) -> CommandMetrics {
   CommandMetrics metrics;
   LineSink sink(options, metrics.output);
   const bool timed_out = execute(command, options, sink, metrics);
@@ -424,7 +432,8 @@ auto find_executable(const std::string &name) -> std::optional<fs::path> {
   constexpr char kSeparator = ':';
   const std::array<std::string, 1> suffixes{""};
 #endif
-  const std::string search = env_or("PATH", "");
+  const char *path = std::getenv("PATH");
+  const std::string search = path == nullptr ? "" : path;
   std::size_t begin = 0;
   while (begin <= search.size()) {
     const std::size_t end =
@@ -442,4 +451,4 @@ auto find_executable(const std::string &name) -> std::optional<fs::path> {
   return std::nullopt;
 }
 
-} // namespace spring::bench
+} // namespace test_support

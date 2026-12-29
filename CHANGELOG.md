@@ -15,7 +15,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 - **FASTA formatting preservation:** FASTA wrapping and blank lines are preserved when keeping read order.
 - **Improved reliability:** Corrupt or truncated archives, gzip input errors, and multithreaded compression are handled more reliably.
 - **DEPRECATED:** Assay-aware compression is no longer available because its gains are negligible (<1%) relative to its significant overhead and maintenance complexity. Assay detection is available with `--preview --assay`, and decoding of assay-specific archives from SPRING2 1.4.0 and earlier remains supported.
-- **No OpenMP, NASM, or Python dependency:** SPRING2 no longer depends on OpenMP library, while building SPRING2 no longer depends on NASM or Python.
+- **Reduced dependencies:** SPRING2 no longer depends on OpenMP library, while building SPRING2 no longer depends on NASM or Python.
 
 ### Added
 
@@ -210,7 +210,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 ### Fixed
 
 - Fixed a segfault in the low-diversity read reorder fast path: `artifact.aligned_shards` is now initialized before the parallel encoding phase so the fast-path (used when average reads per dictionary key is extremely high) no longer dereferences an uninitialized vector. This resolves a crash seen on very low-diversity index-only datasets (e.g. sc-ATAC I1 barcode lanes) while preserving identical output and performance benefits.
-- Fixed a potential use-after-free in the test `String` helper to ensure safe buffer swaps in `tests/support/doctest.h`.
+- Fixed a potential use-after-free in the test `String` helper to ensure safe buffer swaps in `tests/support/doctest/doctest.h`.
 - Widened loop and counter types and adjusted shift operands in `igzip` inflate and Huffman packing code to avoid narrow-vs-wide comparison warnings in `vendor/indexed_bzip2/isa-l/igzip/igzip_inflate.c` and `vendor/indexed_bzip2/isa-l/igzip/huff_codes.c.
 - Cast multiplication operands to larger types in zlib/igzip utility code to avoid integer-promotion hazards (vendor `cloudflare_zlib` and `indexed_bzip2` patches).
 - Reduced TOCTOU race windows in the vendored `libarchive` POSIX disk writer by attempting directory creation before unlinking and using safer unlink variants where available.

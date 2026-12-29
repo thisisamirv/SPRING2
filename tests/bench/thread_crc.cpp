@@ -1,6 +1,9 @@
 // Probes thread-count sensitivity by comparing CRC output across runs.
 
-#include "runner_common.h"
+#include "benchmark_commands.h"
+#include "benchmark_context.h"
+#include "benchmark_inputs.h"
+#include "measured_process.h"
 
 #include <array>
 #include <regex>

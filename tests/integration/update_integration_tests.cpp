@@ -3,14 +3,20 @@
 #include "archive/bundle_manifest.h"
 #include "archive/fs_utils.h"
 #include "archive/inspection/archive_preview.h"
+#include "archive_fixtures.h"
+#include "command_line.h"
 #include "common/params.h"
 #include "common/progress.h"
 #include "common/sra_accessions.h"
 #include "compression/update/update_verification.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "fastq_fixtures.h"
+#include "filesystem_helpers.h"
 #include "test_environment.h"
+#include "test_file_io.h"
+#include "test_paths.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -26,24 +32,24 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::asset_path;
-using integration_test_support::corrupt_sequence_digest;
-using integration_test_support::create_custom_paired_fastqs;
-using integration_test_support::create_dummy_fastq;
-using integration_test_support::create_grouped_sc_rna_like_fastqs;
-using integration_test_support::create_gzip_copy;
-using integration_test_support::memory_tar_sources;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::run_spring;
-using integration_test_support::ScopedDirectoryCleanup;
-using integration_test_support::ScopedEnvVar;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
 using spring::compression_params;
 using spring::decompress;
 using spring::log_level;
 using spring::SpringReader;
+using test_support::asset_path;
+using test_support::corrupt_sequence_digest;
+using test_support::create_custom_paired_fastqs;
+using test_support::create_dummy_fastq;
+using test_support::create_grouped_sc_rna_like_fastqs;
+using test_support::create_gzip_copy;
+using test_support::memory_tar_sources;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::run_spring;
+using test_support::ScopedDirectoryCleanup;
+using test_support::ScopedEnvVar;
+using test_support::spring_exe;
+using test_support::system_status;
 
 namespace {
 

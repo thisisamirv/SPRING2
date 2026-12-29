@@ -1,6 +1,6 @@
 // Application command and output-path unit tests.
 #include "../../src/archive/bundle_manifest.h"
-#include "../support/doctest.h"
+#include "../support/doctest/doctest.h"
 #include "app/command_api.h"
 #include "app/command_internal.h"
 #include <chrono>

@@ -1,10 +1,14 @@
 #include "app/command_api.h"
 #include "archive/inspection/archive_audit.h"
 #include "archive/inspection/archive_preview.h"
+#include "command_line.h"
 #include "common/progress.h"
 #include "decompression/archive_record_reconstruction.h"
 #include "decompression/archive_stream_reader.h"
-#include "integration_test_support.h"
+#include "doctest/doctest.h"
+#include "filesystem_helpers.h"
+#include "test_file_io.h"
+#include "test_paths.h"
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -21,14 +25,6 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using integration_test_support::asset_path;
-using integration_test_support::check_bytes_equal;
-using integration_test_support::q;
-using integration_test_support::read_file_binary;
-using integration_test_support::read_gzip_file_binary;
-using integration_test_support::ScopedDirectoryCleanup;
-using integration_test_support::spring_exe;
-using integration_test_support::system_status;
 using spring::ArchiveAuditStatus;
 using spring::decompress;
 using spring::log_level;
@@ -37,6 +33,14 @@ using spring::preview;
 using spring::ReadRecord;
 using spring::report_archive_audit;
 using spring::SpringReader;
+using test_support::asset_path;
+using test_support::check_bytes_equal;
+using test_support::q;
+using test_support::read_file_binary;
+using test_support::read_gzip_file_binary;
+using test_support::ScopedDirectoryCleanup;
+using test_support::spring_exe;
+using test_support::system_status;
 
 namespace {
 
