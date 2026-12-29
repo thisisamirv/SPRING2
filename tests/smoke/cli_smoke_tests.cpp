@@ -668,6 +668,7 @@ TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
       out << "@read" << i << "\nACGTACGT\n+\nIIIIIIII\n";
     }
     out << "@SRR42.2 1/1\nACGTACGT\n+\nIIIIIIII\n"
+           "@ERR046047.1 1/1\nACGTACGT\n+\nIIIIIIII\n"
            "@SRR123bad.3\nACGTACGT\n+\nIIIIIIII\n";
   }
   const auto compressed = run_spring_capture(
@@ -689,7 +690,8 @@ TEST_CASE("Smoke SRR metadata survives stripped IDs and updates") {
   run_spring({"--update", "-i", archive, "--level", "3", "-t", "1"});
   const auto updated = run_spring_capture({"-p", archive});
   REQUIRE(updated.status == 0);
-  CHECK(updated.output.find("SRR390728, SRR42") != std::string::npos);
+  CHECK(updated.output.find("ERR046047, SRR390728, SRR42") !=
+        std::string::npos);
   const auto audit = run_spring_capture({"-p", "-a", archive, "-t", "1"});
   CHECK(audit.status == 0);
   CHECK(audit.output.find("VERIFIED") != std::string::npos);

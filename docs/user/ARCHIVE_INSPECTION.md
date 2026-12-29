@@ -8,7 +8,7 @@ spring2 --preview --input archive.sp
 
 Preview shows the archive and creator versions, original input names, read counts, compression information, and whether read order, IDs, and qualities were preserved. It also shows any note added with `--note` and information about originally gzipped or BGZF-compressed inputs.
 
-When compression finds SRR accessions in read headers, preview lists the distinct accessions. This is header-derived metadata, not a verified lookup or an assay classification. Archives without recorded accessions do not show the field.
+When compression finds SRR, ERR, or DRR run accessions in read headers, preview lists the distinct accessions. This is header-derived metadata, not a verified lookup or an assay classification. Archives without recorded accessions do not show the field.
 
 Add `--fetch-metadata` (or `-fm`) to retrieve metadata for each recorded
 accession from the European Nucleotide Archive (ENA):

@@ -152,10 +152,14 @@ TEST_CASE("doctest formats long double NaN matchers") {
   CHECK(doctest::toString(!matcher) == doctest::String("! ") + formatted);
 }
 
-TEST_CASE("SRR accessions are extracted only from valid record headers") {
-  CHECK(spring::srr_accession_from_header("@SRR390728.1 1/1") == "SRR390728");
-  CHECK(spring::srr_accession_from_header(">SRR123.42/2") == "SRR123");
-  CHECK(spring::srr_accession_from_header("@SRR123") == "SRR123");
+TEST_CASE("SRA run accessions are extracted only from valid record headers") {
+  CHECK(spring::sra_accession_from_header("@SRR390728.1 1/1") == "SRR390728");
+  CHECK(spring::sra_accession_from_header(">SRR123.42/2") == "SRR123");
+  CHECK(spring::sra_accession_from_header("@SRR123") == "SRR123");
+  CHECK(spring::sra_accession_from_header("@ERR046047.1 IL33/1") ==
+        "ERR046047");
+  CHECK(spring::sra_accession_from_header(">ERR123") == "ERR123");
+  CHECK(spring::sra_accession_from_header("@DRR000001.1/2") == "DRR000001");
   for (const auto *header : {
            "@other_SRR123.1",
            "@SRR123abc",
@@ -163,13 +167,16 @@ TEST_CASE("SRR accessions are extracted only from valid record headers") {
            "@SRR123.1suffix",
            "@SRR.1",
            "SRR123.1",
+           "@ERR.1",
+           "@ERR123abc",
+           "@ERX123.1",
        }) {
-    CHECK(spring::srr_accession_from_header(header).empty());
+    CHECK(spring::sra_accession_from_header(header).empty());
   }
 }
 
-TEST_CASE("SRR metadata rejects malformed and duplicate accessions") {
-  spring::sra_accession_set accessions{"SRR1", "SRR20"};
+TEST_CASE("SRA metadata rejects malformed and duplicate accessions") {
+  spring::sra_accession_set accessions{"DRR4", "ERR3", "SRR1", "SRR20"};
   CHECK(spring::parse_sra_accessions(
             spring::serialize_sra_accessions(accessions)) == accessions);
   CHECK_THROWS_AS(

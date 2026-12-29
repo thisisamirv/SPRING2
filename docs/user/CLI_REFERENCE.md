@@ -73,7 +73,7 @@ for examples and restrictions.
 
 - `-u`, `--update`: update one archive; when `--output` is omitted or names the input, replace it in place after verification
 - `-f`, `--format`: convert an archive using the current writer; required to recompress older archives
-- `-an`, `--accession-number`: sample preserved read IDs and add discovered SRR accessions
+- `-an`, `--accession-number`: sample preserved read IDs and add discovered SRR/ERR/DRR accessions
 - `-i`, `--input <arg>` and `-o`, `--output <arg>`: source and optional destination; a different destination must not exist
 - `-n`, `--note <arg>`: change the note without recompression; pass an empty string to clear it
 - `-l`, `--level`, `-s`, `--strip`, `-q`, `--qmod`, `-r`, `--compression-route`, `-w`, `--tmp-dir`, `-t`, `--threads`, `-m`, `--memory`, and `-v`, `--verbose`: use the corresponding compression settings

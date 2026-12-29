@@ -21,7 +21,7 @@ SPRING2 v2.0.0 improves performance and reliability, adds integration features, 
 
 - Add stdin and stdout pipeline support for compression and single-end decompression, with disk-staged streams and diagnostics on stderr.
 - Add `--update` (`-u`) to edit notes, recompress current archives, and convert supported older archives with `--format` (`-f`). Optional audits verify source and output; grouped recompression requires lane alignment.
-- Detect SRR accessions in input read headers during compression, store them in archive metadata, and display them in preview when present. Use `--update --accession-number` (or `-an`) to add accessions from up to 1,000 sampled records or pairs per archive member when read IDs were preserved.
+- Detect SRR, ERR, and DRR run accessions in input read headers during compression, store them in archive metadata, and display them in preview when present. Use `--update --accession-number` (or `-an`) to add accessions from up to 1,000 sampled records or pairs per archive member when read IDs were preserved.
 - Add `--preview --fetch-metadata` (`-fm`) to retrieve ENA metadata for recorded accessions, in text or JSON output.
 - Add `--preview --assay` to report or detect an assay, and `--preview --json` for machine-readable preview and audit results. Preview also shows the archive format; audit reports `VERIFIED`, `SKIPPED`, or `FAILED`, with a nonzero exit on failure.
 - Preserve original uncompressed text byte for byte when order and all fields are preserved without lossy quality processing, including FASTA wrapping, line endings, FASTQ `+` lines, and final newlines. FASTA wrapping is also preserved when identifiers are stripped.

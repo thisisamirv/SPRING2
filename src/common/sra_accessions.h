@@ -23,25 +23,35 @@ using sra_accession_set = std::set<std::string, std::less<>>;
   return value >= '0' && value <= '9';
 }
 
-[[nodiscard]] inline auto is_srr_accession(std::string_view accession) -> bool {
-  return accession.starts_with("SRR") && accession.size() > 3 &&
-         std::ranges::all_of(accession.substr(3), is_sra_digit);
+inline constexpr std::size_t kSraRunPrefixBytes = 3;
+
+[[nodiscard]] inline auto has_sra_run_prefix(std::string_view text) -> bool {
+  return text.starts_with("SRR") || text.starts_with("ERR") ||
+         text.starts_with("DRR");
 }
 
-[[nodiscard]] inline auto srr_accession_from_header(std::string_view header)
+[[nodiscard]] inline auto is_sra_run_accession(std::string_view accession)
+    -> bool {
+  return has_sra_run_prefix(accession) &&
+         accession.size() > kSraRunPrefixBytes &&
+         std::ranges::all_of(accession.substr(kSraRunPrefixBytes),
+                             is_sra_digit);
+}
+
+[[nodiscard]] inline auto sra_accession_from_header(std::string_view header)
     -> std::string_view {
   if (header.empty() || (header.front() != '@' && header.front() != '>')) {
     return {};
   }
   header.remove_prefix(1);
-  if (!header.starts_with("SRR")) {
+  if (!has_sra_run_prefix(header)) {
     return {};
   }
-  std::size_t end = 3;
+  std::size_t end = kSraRunPrefixBytes;
   while (end < header.size() && is_sra_digit(header.at(end))) {
     ++end;
   }
-  if (end == 3) {
+  if (end == kSraRunPrefixBytes) {
     return {};
   }
   const auto accession = header.substr(0, end);
@@ -62,9 +72,9 @@ using sra_accession_set = std::set<std::string, std::less<>>;
   return accession;
 }
 
-inline void note_srr_accession(sra_accession_set &accessions,
+inline void note_sra_accession(sra_accession_set &accessions,
                                std::string_view header) {
-  const auto accession = srr_accession_from_header(header);
+  const auto accession = sra_accession_from_header(header);
   if (!accession.empty() && !accessions.contains(accession)) {
     accessions.emplace(accession);
   }
@@ -103,7 +113,8 @@ serialize_sra_accessions(const sra_accession_set &accessions) -> std::string {
     }
     const auto accession = text.substr(kSraAccessionLinePrefix.size(),
                                        end - kSraAccessionLinePrefix.size());
-    if (!is_srr_accession(accession) || !accessions.emplace(accession).second) {
+    if (!is_sra_run_accession(accession) ||
+        !accessions.emplace(accession).second) {
       throw std::runtime_error("Invalid SRA accession metadata.");
     }
     text.remove_prefix(end + 1);

@@ -516,9 +516,9 @@ auto scan_accessions(const std::string &archive, const UpgradeLayout &source,
       if (!read) {
         break;
       }
-      note_srr_accession(accessions, first.id);
+      note_sra_accession(accessions, first.id);
       if (reader.paired_end()) {
-        note_srr_accession(accessions, second.id);
+        note_sra_accession(accessions, second.id);
       }
     }
     if (accessions != cp.read_info.sra_accessions) {

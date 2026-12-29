@@ -81,7 +81,7 @@ auto fetch_sra_metadata(const sra_accession_set &accessions) -> sra_metadata {
   sra_metadata records;
   records.reserve(accessions.size());
   for (const auto &accession : accessions) {
-    if (!is_srr_accession(accession)) {
+    if (!is_sra_run_accession(accession)) {
       throw std::runtime_error("Invalid SRA accession: " + accession);
     }
     metadata_http_response response{};

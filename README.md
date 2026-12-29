@@ -245,8 +245,6 @@ file.fastq.gz Original Compression:
   Likely Origin:   htslib/samtools/clib
 ```
 
-The SRA line appears only when an SRR accession was found in an input header.
-
 For a comprehensive list of all options, quality modes, and multi-threaded examples, see the **[Usage Guide](https://spring2.readthedocs.io/en/latest/user/USAGE/)** and **[CLI Reference](https://spring2.readthedocs.io/en/latest/user/CLI_REFERENCE/)**.
 
 ## Related
