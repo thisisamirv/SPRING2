@@ -6,7 +6,9 @@ target_compile_definitions(spring-valgrind-smoke
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )
 target_include_directories(spring-valgrind-smoke
-	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+	PRIVATE
+		"${source_dir}/common"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
 target_link_libraries(spring-valgrind-smoke PRIVATE spring_platform)
 spring_apply_common_target_settings(spring-valgrind-smoke)
@@ -17,7 +19,9 @@ target_compile_definitions(spring-cppcheck
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )
 target_include_directories(spring-cppcheck
-	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+	PRIVATE
+		"${source_dir}/common"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
 target_link_libraries(spring-cppcheck PRIVATE spring_platform)
 spring_apply_common_target_settings(spring-cppcheck)
@@ -30,7 +34,9 @@ target_compile_definitions(spring-mint-fixtures
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )
 target_include_directories(spring-mint-fixtures
-	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+	PRIVATE
+		"${source_dir}/common"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
 target_link_libraries(spring-mint-fixtures PRIVATE spring_platform)
 spring_apply_common_target_settings(spring-mint-fixtures)
@@ -44,7 +50,9 @@ target_compile_definitions(spring-generate-sbom
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )
 target_include_directories(spring-generate-sbom
-	PRIVATE "${source_dir}/common" "${source_dir}/archive"
+	PRIVATE
+		"${source_dir}/common"
+		"${source_dir}/archive"
 )
 if(WIN32)
 	target_link_libraries(spring-generate-sbom PRIVATE bcrypt)
@@ -59,10 +67,16 @@ add_executable(spring-build-assay-reference EXCLUDE_FROM_ALL
 	${source_dir}/archive/sha256.cpp
 )
 target_include_directories(spring-build-assay-reference
-	PRIVATE "${source_dir}/common" "${source_dir}/archive"
+	PRIVATE
+		"${source_dir}/common"
+		"${source_dir}/archive"
 		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
-target_link_libraries(spring-build-assay-reference PRIVATE ZLIB::ZLIB Threads::Threads)
+target_link_libraries(spring-build-assay-reference
+	PRIVATE
+		ZLIB::ZLIB
+		Threads::Threads
+)
 spring_apply_common_target_settings(spring-build-assay-reference)
 function(spring_dev_enable_utf8_paths target)
 	if(WIN32)
@@ -71,8 +85,7 @@ function(spring_dev_enable_utf8_paths target)
 				PRIVATE "${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest"
 			)
 		else()
-			file(GENERATE
-				OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}-utf8.rc"
+			file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}-utf8.rc"
 				CONTENT "1 24 \"${CMAKE_SOURCE_DIR}/resources/windows/spring2.manifest\"\n"
 			)
 			target_sources(${target}
@@ -95,7 +108,9 @@ add_executable(spring-check-archive-spec EXCLUDE_FROM_ALL
 	tests/support/json.cpp
 )
 target_include_directories(spring-check-archive-spec
-	PRIVATE "${source_dir}/common" "${CMAKE_SOURCE_DIR}/tests/support"
+	PRIVATE
+		"${source_dir}/common"
+		"${CMAKE_SOURCE_DIR}/tests/support"
 		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
 target_link_libraries(spring-check-archive-spec PRIVATE spring_platform)
@@ -120,11 +135,18 @@ add_executable(spring-clang-tidy EXCLUDE_FROM_ALL ${spring_clang_tidy_sources})
 target_compile_definitions(spring-clang-tidy
 	PRIVATE SPRING_DEV_ROOT_DIR="${CMAKE_SOURCE_DIR}"
 )
-target_include_directories(spring-clang-tidy PRIVATE
-	"${source_dir}/common" "${source_dir}/archive"
-	"${CMAKE_SOURCE_DIR}/tests/support" "${CMAKE_SOURCE_DIR}/tools/dev/support"
+target_include_directories(spring-clang-tidy
+	PRIVATE
+		"${source_dir}/common"
+		"${source_dir}/archive"
+		"${CMAKE_SOURCE_DIR}/tests/support"
+		"${CMAKE_SOURCE_DIR}/tools/dev/support"
 )
-target_link_libraries(spring-clang-tidy PRIVATE spring_platform Threads::Threads)
+target_link_libraries(spring-clang-tidy
+	PRIVATE
+		spring_platform
+		Threads::Threads
+)
 spring_apply_common_target_settings(spring-clang-tidy)
 spring_link_windows_system_libraries(spring-clang-tidy)
 spring_dev_enable_utf8_paths(spring-clang-tidy)

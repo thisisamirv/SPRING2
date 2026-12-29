@@ -106,6 +106,7 @@ struct Options {
   fs::path build_dir = kRoot / "out" / "build";
   std::optional<std::string> header_language;
   bool no_cache = false;
+  bool include_headers = false;
   std::vector<fs::path> targets;
 };
 
@@ -156,10 +157,12 @@ auto parse_args(int argc, char **argv) -> Options {
     if (!positional && (arg == "--help" || arg == "-h")) {
       std::cout
           << "Usage: spring-clang-tidy [--build-dir DIR] "
-             "[--header-language c|c++] [--no-cache] [TARGET ...]\n"
+             "[--header-language c|c++] [--include-headers] [--no-cache] "
+             "[TARGET ...]\n"
              "  -b, --build-dir DIR       Build directory containing "
              "compile_commands.json\n"
              "  --header-language c|c++   Override standalone header language\n"
+             "  --include-headers          Include headers in directory scans\n"
              "  --no-cache                 Check every file without cache "
              "reuse\n"
              "  TARGET                    Files or directories (default: src "
@@ -173,6 +176,10 @@ auto parse_args(int argc, char **argv) -> Options {
     }
     if (!positional && arg == "--no-cache") {
       options.no_cache = true;
+      continue;
+    }
+    if (!positional && arg == "--include-headers") {
+      options.include_headers = true;
       continue;
     }
     const auto equals = arg.find('=');
@@ -251,7 +258,8 @@ struct Sources {
   std::vector<fs::path> python;
 };
 
-auto collect_sources(const std::vector<fs::path> &targets) -> Sources {
+auto collect_sources(const std::vector<fs::path> &targets, bool include_headers)
+    -> Sources {
   std::set<fs::path> cpp;
   std::set<fs::path> python;
   for (const auto &target : targets) {
@@ -268,7 +276,8 @@ auto collect_sources(const std::vector<fs::path> &targets) -> Sources {
             std::any_of(file.begin(), file.end(),
                         [](const auto &part) { return part == "CMakeFiles"; });
         if (kind == 1 && !generated &&
-            (ext == ".c" || ext == ".cc" || ext == ".cpp" || ext == ".cxx")) {
+            (include_headers || ext == ".c" || ext == ".cc" || ext == ".cpp" ||
+             ext == ".cxx")) {
           cpp.insert(fs::weakly_canonical(it->path()));
         } else if (kind == 2) {
           python.insert(fs::weakly_canonical(it->path()));
@@ -512,7 +521,8 @@ auto standalone_args(const fs::path &path,
       suffix == ".hxx") {
     if (override) {
       language = *override;
-    } else if (path == kRoot / "include/spring2/spring2.h" ||
+    } else if (path == kRoot / "include/spring2.h" ||
+               path == kRoot / "include/spring2/spring2.h" ||
                path == kRoot / "vendor/libbsc.h" ||
                path == kRoot / "vendor/xxhash.h" ||
                (suffix == ".h" &&
@@ -676,7 +686,8 @@ auto main(int argc, char **argv) -> int {
         {"clang-tidy", "clang-tidy-18", "clang-tidy-17", "clang-tidy-16"},
         "clang-tidy");
     const auto count = jobs_count();
-    const auto sources = collect_sources(options.targets);
+    const auto sources =
+        collect_sources(options.targets, options.include_headers);
     if (sources.cpp.empty() && sources.python.empty()) {
       std::cout << "No C/C++ or Python source files found to lint.\n";
       return 0;

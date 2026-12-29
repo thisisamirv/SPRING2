@@ -22,6 +22,44 @@ ctest --test-dir out/build --output-on-failure --tests-regex '^unit_concurrency$
 
 The `dev` and `tests` presets use separate Ninja build directories. Doctest suites are grouped under `tests/unit/`, `tests/integration/`, and `tests/smoke/`; corresponding CTest names begin with `unit_`, `integration_`, and `smoke_`. Integration suites are grouped by source file, including `integration_compat` for historical archives. The `cppcheck_driver`, `mint_fixtures`, and `sbom_generator` tests exercise developer tools.
 
+GNU Make provides shortcuts (on Windows, run from a configured compiler environment):
+
+```bash
+make help        # List available targets
+make build       # Release executable
+make dev         # Debug executable, C API library, and tests
+make test        # Build and run all CTest tests, including C API
+make test-unit
+make test-support
+make test-integration
+make test-capi
+make test-smoke
+make test-fuzz   # Linux/Clang, bounded libFuzzer campaigns
+make bench       # Quick, regression, and vendor benchmarks
+make bench-quick
+make bench-regression
+make bench-vendor
+make bench-vendor-xxhash  # Or libbsc, libsais, libdeflate, zlib, pthash, bits
+make bench-thread-crc
+make bench-memory
+make bench-disk
+make bench-legacy
+make bench-prepare-inputs
+make bench-report
+make clang-tidy  # Lint sources and public headers
+make cppcheck    # Analyze sources and public headers
+make mint MINT_ARGS="--spring2 /path/to/spring2"
+make valgrind    # Smoke tests under Valgrind
+```
+
+These use separate `out/build/release`, `out/build/make-dev`, `out/build/make-fuzz`, and `out/build/make-bench` directories. Both lint targets cover `src`, `vendor`, `tests`, `tools/dev`, and `include`; clang-tidy checks headers under `include` explicitly, while other directories are scanned for source files. Install clang-tidy and cppcheck to run the corresponding targets. CMake presets remain available without GNU Make.
+
+`make test-support` runs the developer-tool tests; `make test-integration` also runs the independent archive-spec reader. Fuzzing is separate from `make test`: it requires Clang and libFuzzer on Linux, seeds and mutates `out/fuzz-corpus/make`, and runs each of the five fuzzers for at most 10,000 inputs or 60 seconds. Crash artifacts are retained under that corpus directory.
+
+Benchmarks are separate from tests and use a Release build. The default `make bench` runs quick, regression, and vendor benchmarks sequentially; large-data and legacy comparisons are opt-in. The memory and disk comparisons may download large datasets, thread/CRC requires those inputs, and legacy comparison also requires a legacy SPRING executable. Pass vendor options with `VENDOR_ARGS`, for example `make bench-vendor-xxhash VENDOR_ARGS="--seconds 0.1 --budget 60"`.
+
+`make mint` requires an explicitly supplied SPRING2 binary. It can overwrite files in the selected version directory and update the fixture manifest; never use it for historical versions. The mint tool still needs updating for current SPRING2 compression flags.
+
 Shared C++ process, environment, console, and filesystem helpers live in [`src/common/platform.h`](../../src/common/platform.h) and [`src/common/environment.h`](../../src/common/environment.h); standalone targets using them should link `spring_platform`. The process runner waits without a timeout. On Windows, setting an environment variable through the platform helper does not update the C runtime's `getenv` state; POSIX environment access must be synchronized with mutations.
 
 For tests that temporarily change the C runtime environment, use [`tests/support/test_environment.h`](../../tests/support/test_environment.h); it restores the prior value and can also synchronize the Windows process environment.

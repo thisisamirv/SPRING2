@@ -204,6 +204,42 @@ void test_driver(const fs::path &self) {
               read(log).find("generated.cpp") == std::string::npos,
           "Directory scan did not preserve generated-file filtering: " +
               output);
+  require(spring::platform::set_environment("SPRING_LINT_JOBS", "1"),
+          "Cannot set serial header test.");
+  const auto headers = dir / "headers";
+  fs::create_directories(headers / "nested");
+  fs::create_directories(headers / "CMakeFiles");
+  write(headers / "api.h", "int api(void);\n");
+  write(headers / "nested" / "api.hpp", "int api();\n");
+  write(headers / "CMakeFiles" / "generated.h", "int generated;\n");
+  std::tie(status, output) = run({"--no-cache", headers.string()});
+  require(status == 0 && output.find("No C/C++ or Python source files") !=
+                             std::string::npos,
+          "Directory scans included headers without the option: " + output);
+  const auto before_headers = read(log).size();
+  std::tie(status, output) =
+      run({"--no-cache", "--include-headers", headers.string()});
+  const auto header_log = read(log).substr(before_headers);
+  require(status == 0 &&
+              output.find("2/2 files checked") != std::string::npos &&
+              header_log.find("api.h") != std::string::npos &&
+              header_log.find("api.hpp") != std::string::npos &&
+              header_log.find("generated.h") == std::string::npos,
+          "Recursive header selection failed: " + output);
+  const auto public_headers = root / "include";
+  require(fs::create_directory(public_headers),
+          "Public-header test directory already exists.");
+  const auto public_header = public_headers / "spring2.h";
+  write(public_header, "int spring2_api_version(void);\n");
+  const auto before_public = read(log).size();
+  std::tie(status, output) =
+      run({"--no-cache", "--include-headers", public_headers.string()});
+  const auto public_log = read(log).substr(before_public);
+  fs::remove(public_header);
+  fs::remove(public_headers);
+  require(status == 0 &&
+              public_log.find("--driver-mode=gcc") != std::string::npos,
+          "Public C header was not checked as C: " + output);
   fs::remove_all(dir);
 }
 } // namespace

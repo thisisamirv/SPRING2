@@ -26,6 +26,35 @@
             }
         },
         {
+            "name": "make-dev",
+            "displayName": "Development and tests for Make",
+            "inherits": "tests",
+            "binaryDir": "${sourceDir}/out/build/make-dev",
+            "cacheVariables": {
+                "SPRING_BUILD_LIBRARY": "ON",
+                "SPRING_WRITE_CLANGD": "OFF"
+            }
+        },
+        {
+            "name": "release",
+            "displayName": "Release",
+            "inherits": "dev",
+            "binaryDir": "${sourceDir}/out/build/release",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "SPRING_WRITE_CLANGD": "OFF"
+            }
+        },
+        {
+            "name": "make-bench",
+            "displayName": "Release benchmarks for Make",
+            "inherits": "release",
+            "binaryDir": "${sourceDir}/out/build/make-bench",
+            "cacheVariables": {
+                "SPRING_BUILD_BENCHMARKS": "ON"
+            }
+        },
+        {
             "name": "fuzz",
             "displayName": "Clang parser fuzzers",
             "inherits": "dev",
@@ -37,6 +66,15 @@
                 "SPRING_BUILD_FUZZERS": "ON",
                 "SPRING_ENABLE_IPO": "OFF",
                 "SPRING_ENABLE_FAST_LINKER": "OFF"
+            }
+        },
+        {
+            "name": "make-fuzz",
+            "displayName": "Fuzzing for Make",
+            "inherits": "fuzz",
+            "binaryDir": "${sourceDir}/out/build/make-fuzz",
+            "cacheVariables": {
+                "SPRING_WRITE_CLANGD": "OFF"
             }
         }
     ],
@@ -67,6 +105,24 @@
             ]
         },
         {
+            "name": "make-dev",
+            "inherits": "tests",
+            "configurePreset": "make-dev"
+        },
+        {
+            "name": "release",
+            "inherits": "dev",
+            "configurePreset": "release"
+        },
+        {
+            "name": "make-bench",
+            "configurePreset": "make-bench",
+            "targets": [
+                "spring2",
+                "spring-bench"
+            ]
+        },
+        {
             "name": "fuzz",
             "configurePreset": "fuzz",
             "jobs": 2,
@@ -78,6 +134,11 @@
                 "fuzz-blocks",
                 "fuzz-archive"
             ]
+        },
+        {
+            "name": "make-fuzz",
+            "inherits": "fuzz",
+            "configurePreset": "make-fuzz"
         }
     ],
     "testPresets": [
@@ -87,6 +148,11 @@
             "output": {
                 "outputOnFailure": true
             }
+        },
+        {
+            "name": "make-dev",
+            "inherits": "tests",
+            "configurePreset": "make-dev"
         }
     ]
 }

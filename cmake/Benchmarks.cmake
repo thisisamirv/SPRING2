@@ -25,7 +25,9 @@ add_executable(spring-bench
 	${source_dir}/archive/sha256.cpp
 )
 target_include_directories(spring-bench
-	PRIVATE ${spring_app_include_dirs} "${CMAKE_SOURCE_DIR}/tests/support"
+	PRIVATE
+		${spring_app_include_dirs}
+		"${CMAKE_SOURCE_DIR}/tests/support"
 )
 target_compile_definitions(spring-bench
 	PRIVATE
