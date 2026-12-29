@@ -321,7 +321,7 @@ TEST_CASE("First-block reader matches historical archive records") {
              std::pair{"sc_atac.sp", SpringReaderLane::Index},
          }) {
       const auto archive =
-          asset_path((fs::path("compat") / version / fixture).string());
+          test_support::mint_asset_path((fs::path(version) / fixture).string());
       expect_first_block_matches(archive, lane);
     }
   }

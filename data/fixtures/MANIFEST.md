@@ -116,4 +116,5 @@ headers start with `@`, **not** the `>` used in standard FASTA.
   - **Tests:** Paired bulk ATAC assay detection.
 
 Frozen archive compatibility fixtures are documented separately in
-[`compat/README.md`](compat/README.md) and [`compat/manifest.tsv`](compat/manifest.tsv).
+[`data/mint/README.md`](../mint/README.md) and
+[`data/mint/manifest.tsv`](../mint/manifest.tsv).

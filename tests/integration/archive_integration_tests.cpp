@@ -591,8 +591,10 @@ TEST_CASE("Grouped audit skips missing record digests but detects mismatches") {
   const std::string dir = "grouped_audit_missing_digests_test_tmp";
   fs::create_directories(dir);
   const std::string archive = dir + "/grouped.sp";
-  const std::string modern = asset_path("compat/1.4.0/dna_se_fastq.sp");
-  const std::string legacy = asset_path("compat/legacy/se_fasta.spring");
+  const std::string modern =
+      test_support::mint_asset_path("1.4.0/dna_se_fastq.sp");
+  const std::string legacy =
+      test_support::mint_asset_path("legacy/se_fasta.spring");
 
   spring::bundle_manifest manifest{};
   manifest.version = spring::kBundleVersion;

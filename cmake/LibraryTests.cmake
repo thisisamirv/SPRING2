@@ -20,13 +20,14 @@ target_link_libraries(capi-tests PRIVATE spring2::spring2)
 
 add_test(
 	NAME capi_c
-	COMMAND capi-tests "${CMAKE_SOURCE_DIR}/tests/data"
-		"${SPRING_TEST_OUTPUT_DIR}/capi_corrupt.sp"
+	COMMAND capi-tests "${CMAKE_SOURCE_DIR}/data/fixtures"
+		"${CMAKE_SOURCE_DIR}/data/mint" "${SPRING_TEST_OUTPUT_DIR}/capi_corrupt.sp"
 )
 add_test(
 	NAME capi_python
 	COMMAND ${Python3_EXECUTABLE} "${CMAKE_SOURCE_DIR}/tests/capi/test_ctypes.py"
-		"$<TARGET_FILE:spring2_lib>" "${CMAKE_SOURCE_DIR}/tests/data"
+		"$<TARGET_FILE:spring2_lib>" "${CMAKE_SOURCE_DIR}/data/fixtures"
+		"${CMAKE_SOURCE_DIR}/data/mint"
 )
 set_tests_properties(
 	capi_c

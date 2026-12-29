@@ -219,7 +219,8 @@ TEST_CASE("Update changes notes without converting historical formats") {
   const fs::path dir = "update_historical_note_tmp";
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
-  const std::string source = asset_path("compat/1.4.0/dna_se_fasta.sp");
+  const std::string source =
+      test_support::mint_asset_path("1.4.0/dna_se_fasta.sp");
   const auto original = read_file_binary(source);
   const std::string output = (dir / "updated.sp").string();
   spring::UpdateOptions options;
@@ -248,7 +249,7 @@ TEST_CASE("Update changes notes without converting historical formats") {
   CHECK_THROWS_AS(spring::update(options), std::runtime_error);
   CHECK_FALSE(fs::exists(options.output_path));
   options.strip_order = false;
-  options.input_path = asset_path("compat/legacy/pe_fastq.spring");
+  options.input_path = test_support::mint_asset_path("legacy/pe_fastq.spring");
   options.output_path = (dir / "legacy.sp").string();
   CHECK_THROWS_AS(spring::update(options), std::runtime_error);
   CHECK_FALSE(fs::exists(options.output_path));
@@ -516,11 +517,11 @@ TEST_CASE(
     std::size_t lanes;
   };
   for (const Fixture fixture : {
-           Fixture{.path = "compat/legacy/pe_fastq.spring", .lanes = 2},
-           Fixture{.path = "compat/1.4.0/dna_se_fasta.sp", .lanes = 1},
-           Fixture{.path = "compat/1.4.0/sc_atac.sp", .lanes = 4},
+           Fixture{.path = "legacy/pe_fastq.spring", .lanes = 2},
+           Fixture{.path = "1.4.0/dna_se_fasta.sp", .lanes = 1},
+           Fixture{.path = "1.4.0/sc_atac.sp", .lanes = 4},
        }) {
-    const std::string source = asset_path(fixture.path);
+    const std::string source = test_support::mint_asset_path(fixture.path);
     const auto source_bytes = read_file_binary(source);
     const fs::path case_dir = dir / std::to_string(fixture.lanes);
     fs::create_directories(case_dir);

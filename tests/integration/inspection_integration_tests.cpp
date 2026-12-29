@@ -43,7 +43,7 @@ namespace {
 
 TEST_CASE("Preview includes requested SRA metadata in text and JSON") {
   constexpr std::size_t kExperimentTitleField = 5;
-  const auto archive = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  const auto archive = test_support::mint_asset_path("1.4.0/dna_se_fastq.sp");
   spring::sra_metadata metadata(2);
   metadata.at(0).at(0) = "SRR390728";
   metadata.at(0).at(kExperimentTitleField) = "A \"quoted\" title";
@@ -81,7 +81,7 @@ TEST_CASE("Metadata fetching requires preview and a recorded accession") {
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
   const std::string log = (dir / "error.txt").string();
-  const auto archive = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  const auto archive = test_support::mint_asset_path("1.4.0/dna_se_fastq.sp");
   for (const std::string flag : {"--fetch-metadata", "-fm"}) {
     CHECK(system_status(spring_exe() + " --preview " + flag + " " + q(archive) +
                         " > " + q(log) + " 2>&1") != 0);
@@ -156,7 +156,7 @@ TEST_CASE("Assay inspection uses recorded metadata without decoding") {
   fs::create_directories(dir);
   const ScopedDirectoryCleanup cleanup(dir);
   const auto original = spring::read_all_files_from_tar_memory(
-      asset_path("compat/1.4.0/bisulfite_pe_fastq.sp"));
+      test_support::mint_asset_path("1.4.0/bisulfite_pe_fastq.sp"));
   const std::string archive = (dir / "metadata-only.sp").string();
   spring::create_tar_archive_from_sources(
       archive, memory_tar_sources({{"cp.bin", original.at("cp.bin")}}));
@@ -180,11 +180,12 @@ TEST_CASE(
     CHECK(output.find("Archive Format:    " + format + "\n") !=
           std::string::npos);
   };
-  const auto v1 = asset_path("compat/1.0.0/dna_se_fastq.sp");
+  const auto v1 = test_support::mint_asset_path("1.0.0/dna_se_fastq.sp");
   check_format(v1, "1");
-  check_format(asset_path("compat/1.4.0/dna_se_fastq.sp"), "2");
-  check_format(asset_path("compat/1.4.0/sc_atac.sp"), "2");
-  check_format(asset_path("compat/legacy/se_fastq.spring"), "legacy");
+  check_format(test_support::mint_asset_path("1.4.0/dna_se_fastq.sp"), "2");
+  check_format(test_support::mint_asset_path("1.4.0/sc_atac.sp"), "2");
+  check_format(test_support::mint_asset_path("legacy/se_fastq.spring"),
+               "legacy");
 
   const auto members = spring::read_all_files_from_tar_memory(v1);
   const std::string &versioned_params = members.at("cp.bin");
@@ -270,7 +271,7 @@ TEST_CASE("Assay preview detects a sample and can run a full audit") {
             .find("Assay Type:        sc-atac (detected") != std::string::npos);
 
   for (const std::string fixture : {"bisulfite_pe_fastq.sp", "sc_atac.sp"}) {
-    const auto historical = asset_path("compat/1.4.0/" + fixture);
+    const auto historical = test_support::mint_asset_path("1.4.0/" + fixture);
     const std::string expected =
         fixture == "sc_atac.sp" ? "sc-atac" : "bisulfite";
     CHECK(inspect("", historical).find("Assay Type:") == std::string::npos);

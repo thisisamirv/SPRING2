@@ -672,7 +672,7 @@ jobs:
             -DCMAKE_MAKE_PROGRAM="$GITHUB_WORKSPACE/${{ matrix.ninja_path }}" \
             -DCMAKE_PREFIX_PATH="$prefix"
           cmake --build "$RUNNER_TEMP/spring2-consumer"
-          "$RUNNER_TEMP/spring2-consumer/consumer" tests/data/compat/1.4.0/dna_se_fastq.sp > "$RUNNER_TEMP/consumer.out"
+          "$RUNNER_TEMP/spring2-consumer/consumer" data/mint/1.4.0/dna_se_fastq.sp > "$RUNNER_TEMP/consumer.out"
           head -n 3 "$RUNNER_TEMP/consumer.out"
 
       - name: Run tests on Windows with MinGW or MSYS2 Clang
@@ -708,7 +708,7 @@ jobs:
           cmd /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = "$(Join-Path $prefix 'bin');$env:PATH"
-          & (Join-Path $consumer 'consumer.exe') 'tests\data\compat\1.4.0\dna_se_fastq.sp'
+          & (Join-Path $consumer 'consumer.exe') 'data\mint\1.4.0\dna_se_fastq.sp'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check performance regression
@@ -914,7 +914,7 @@ jobs:
         shell: bash -l {0}
         run: |
           set -e
-          DATA="$GITHUB_WORKSPACE/tests/data"
+          DATA="$GITHUB_WORKSPACE/data/fixtures"
           TMP="$GITHUB_WORKSPACE/tmp_conda_roundtrip"
           mkdir -p "$TMP"
 

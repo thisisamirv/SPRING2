@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Mint frozen SPRING2 archives for backward-compat decompression tests.
 
-Writes tests/data/compat/<VERSION>/*.sp using the provided spring2 binary at
--t 1, then upserts the corresponding rows in tests/data/compat/manifest.tsv.
+Writes data/mint/<VERSION>/*.sp using the provided spring2 binary at
+-t 1, then upserts the corresponding rows in data/mint/manifest.tsv.
 
-Historical compat/<old_version>/ trees are never deleted or overwritten for a
+Historical data/mint/<old_version>/ trees are never deleted or overwritten for a
 different VERSION. Re-running for the same VERSION replaces that version's
 archives and manifest rows only.
 
@@ -24,8 +24,8 @@ from pathlib import Path
 from typing import TypedDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = REPO_ROOT / "tests" / "data"
-COMPAT_DIR = DATA_DIR / "compat"
+DATA_DIR = REPO_ROOT / "data" / "fixtures"
+COMPAT_DIR = REPO_ROOT / "data" / "mint"
 MANIFEST_PATH = COMPAT_DIR / "manifest.tsv"
 
 MANIFEST_HEADER = (
@@ -112,15 +112,15 @@ SPRING2_CASES: tuple[Spring2Case, ...] = (
 # intentionally (ISC004). Commas between fragments would truncate rows.
 LEGACY_ROWS = (
     (
-        "legacy_spring_se_fastq\tlegacy_spring\tcompat/legacy/se_fastq.spring\t"
+        "legacy_spring_se_fastq\tlegacy_spring\tlegacy/se_fastq.spring\t"
         "legacy spring\tfixture_4.fastq\t\t\t\t\t0\tdecompress,preview,reader\t\n"
     ),
     (
-        "legacy_spring_se_fasta\tlegacy_spring\tcompat/legacy/se_fasta.spring\t"
+        "legacy_spring_se_fasta\tlegacy_spring\tlegacy/se_fasta.spring\t"
         "legacy spring\tfixture_2.fasta\t\t\t\t\t0\tdecompress,preview\t\n"
     ),
     (
-        "legacy_spring_pe_fastq\tlegacy_spring\tcompat/legacy/pe_fastq.spring\t"
+        "legacy_spring_pe_fastq\tlegacy_spring\tlegacy/pe_fastq.spring\t"
         "legacy spring\tfixture_10_R1.fastq.gz\tfixture_10_R2.fastq.gz\t\t\t\t1\t"
         "decompress,reader\t\n"
     ),
@@ -147,7 +147,7 @@ def windows_to_wsl(path: Path) -> str:
 
 
 def validate_version_dirname(version: str) -> str:
-    """Reject version strings that could escape tests/data/compat/."""
+    """Reject version strings that could escape data/mint/."""
     if (
         not version
         or not VERSION_DIR_RE.fullmatch(version)
@@ -220,7 +220,7 @@ def write_manifest(rows: list[str]) -> None:
 
 
 def upsert_rows(existing: list[str], new_rows: list[str], version: str) -> list[str]:
-    kept = [row for row in existing if f"\tcompat/{version}/" not in row]
+    kept = [row for row in existing if f"\t{version}/" not in row]
     return kept + new_rows
 
 
@@ -252,7 +252,7 @@ def mint(
     use_wsl: bool = False,
     expected_version: str | None = None,
 ) -> None:
-    """Mint goldens under compat/<version>/.
+    """Mint goldens under data/mint/<version>/.
 
     expected_version is written to manifest.tsv for preview checks. Defaults to
     version; pass a different value when a release binary embeds a mismatched
@@ -273,8 +273,8 @@ def mint(
             if not (DATA_DIR / rel).exists():
                 raise FileNotFoundError(f"Missing mint input: {DATA_DIR / rel}")
 
-        archive_rel = f"compat/{version}/{case['suffix']}.sp"
-        archive_path = DATA_DIR / archive_rel
+        archive_rel = f"{version}/{case['suffix']}.sp"
+        archive_path = COMPAT_DIR / archive_rel
         out_arg = windows_to_wsl(archive_path) if use_wsl else str(archive_path)
 
         cmd = spring2_command(

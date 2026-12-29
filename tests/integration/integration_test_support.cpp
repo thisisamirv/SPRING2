@@ -72,7 +72,7 @@ auto data_root() -> std::string {
 #ifdef INTEGRATION_TEST_ASSET_DIR
   return fs::path(INTEGRATION_TEST_ASSET_DIR).generic_string();
 #else
-  return (fs::path("..") / ".." / "data").generic_string();
+  return (fs::path("..") / ".." / "data" / "fixtures").generic_string();
 #endif
 }
 
@@ -84,7 +84,7 @@ auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef INTEGRATION_TEST_ASSET_DIR
   return (fs::path(INTEGRATION_TEST_ASSET_DIR) / name).generic_string();
 #else
-  return (fs::path("..") / ".." / "data" / "samples" / name).generic_string();
+  return (fs::path("..") / ".." / "data" / "fixtures" / name).generic_string();
 #endif
 }
 

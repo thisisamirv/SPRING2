@@ -97,7 +97,7 @@ target_compile_definitions(unit-tests
 		DOCTEST_CONFIG_USE_STD_HEADERS
 		SPRING_METADATA_TESTING
 		SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
-		UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+		UNIT_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/data/fixtures"
 )
 set(unit_test_group_sources ${unit_test_sources})
 list(REMOVE_ITEM unit_test_group_sources tests/unit/unit_tests.cpp)
@@ -153,7 +153,8 @@ target_compile_definitions(integration-tests
 		DOCTEST_CONFIG_USE_STD_HEADERS
 		SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
 		SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
-		INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+		INTEGRATION_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/data/fixtures"
+		SPRING_TEST_MINT_DIR="${CMAKE_SOURCE_DIR}/data/mint"
 )
 
 set(integration_test_group_sources ${integration_test_sources})
@@ -197,8 +198,9 @@ target_compile_definitions(smoke-tests
 		DOCTEST_CONFIG_USE_STD_HEADERS
 		SPRING_TEST_OUTPUT_DIR="${SPRING_TEST_OUTPUT_DIR}"
 		SPRING2_EXECUTABLE="$<TARGET_FILE:spring2>"
-		SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/tests/data"
+		SMOKE_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/data/fixtures"
 		SMOKE_TEST_OUTPUT_ROOT="${SPRING_TEST_OUTPUT_DIR}/smoke"
+		SPRING_TEST_MINT_DIR="${CMAKE_SOURCE_DIR}/data/mint"
 )
 
 set(smoke_test_group_sources ${smoke_test_sources})
@@ -218,7 +220,7 @@ set_tests_properties(smoke_cli PROPERTIES TIMEOUT 360)
 add_test(
 	NAME smoke_pipeline
 	COMMAND "${CMAKE_COMMAND}" "-DSPRING_BINARY=$<TARGET_FILE:spring2>"
-		"-DASSET_DIR=${CMAKE_SOURCE_DIR}/tests/data"
+		"-DASSET_DIR=${CMAKE_SOURCE_DIR}/data/fixtures"
 		"-DWORK_DIR=${SPRING_TEST_OUTPUT_DIR}/pipeline-smoke" -P
 		"${CMAKE_SOURCE_DIR}/cmake/PipelineSmokeTests.cmake"
 )
@@ -230,7 +232,7 @@ add_test(
 	NAME spec_reader
 	COMMAND ${Python3_EXECUTABLE}
 		"${CMAKE_SOURCE_DIR}/tools/dev/check_archive_spec.py" --spring2
-		$<TARGET_FILE:spring2> "${CMAKE_SOURCE_DIR}/tests/data/compat"
+		$<TARGET_FILE:spring2> "${CMAKE_SOURCE_DIR}/data/mint"
 )
 set_tests_properties(spec_reader
 	PROPERTIES

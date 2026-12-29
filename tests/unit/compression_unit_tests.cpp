@@ -1299,7 +1299,7 @@ auto sample_asset_path(const std::string &name) -> std::string {
 #ifdef UNIT_TEST_ASSET_DIR
   return (std::filesystem::path(UNIT_TEST_ASSET_DIR) / name).generic_string();
 #else
-  return (std::filesystem::path("..") / ".." / "data" / "samples" / name)
+  return (std::filesystem::path("..") / ".." / "data" / "fixtures" / name)
       .generic_string();
 #endif
 }

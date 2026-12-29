@@ -3,6 +3,7 @@
 
 #include "../support/doctest.h"
 #include "../support/test_environment.h"
+#include "../support/test_paths.h"
 #include <filesystem>
 #include <fstream>
 #include <iosfwd>

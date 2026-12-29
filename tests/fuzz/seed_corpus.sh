@@ -8,22 +8,22 @@ fi
 
 corpus=$1
 spring2=${2:-${SPRING2_EXECUTABLE:-}}
-fixture_dir=tests/data/compat/1.4.0
+fixture_dir=data/mint/1.4.0
 fixture=$fixture_dir/dna_se_fastq.sp
 mkdir -p "$corpus"/{fastq,tar,metadata,blocks,archive,seed}
-cp tests/data/fixture_4.fastq tests/data/fixture_2.fasta "$corpus/fastq/"
+cp data/fixtures/fixture_4.fastq data/fixtures/fixture_2.fasta "$corpus/fastq/"
 cp "$fixture" "$corpus/tar/"
 cp "$fixture" "$fixture_dir/dna_se_fasta.sp" \
 	"$fixture_dir/dna_pe_fastq.sp" "$corpus/archive/"
 for version in 1.0.0 1.3.6 1.4.0; do
 	for format in dna_se_fastq dna_pe_fastq dna_se_fasta; do
-		cp "tests/data/compat/$version/$format.sp" \
+		cp "data/mint/$version/$format.sp" \
 			"$corpus/archive/${version}_${format}.sp"
 	done
 done
-cp tests/data/compat/legacy/se_fastq.spring \
-	tests/data/compat/legacy/pe_fastq.spring \
-	tests/data/compat/legacy/se_fasta.spring "$corpus/archive/"
+cp data/mint/legacy/se_fastq.spring \
+	data/mint/legacy/pe_fastq.spring \
+	data/mint/legacy/se_fasta.spring "$corpus/archive/"
 
 if [[ -n $spring2 ]]; then
 	if [[ ! -x $spring2 ]]; then
@@ -131,7 +131,7 @@ tar -cf "$corpus/archive/bundle.tar" -C "$corpus/seed" bundle.meta reads.sp
 
 tar -xOf "$fixture" id_1.0 >"$corpus/blocks/id"
 python3 -c 'import pathlib, sys; lines = pathlib.Path(sys.argv[1]).read_text().splitlines(); sys.stdout.buffer.write(bytes(map(len, lines[1::4])))' \
-	tests/data/fixture_4.fastq >"$corpus/blocks/quality"
+	data/fixtures/fixture_4.fastq >"$corpus/blocks/quality"
 tar -xOf "$fixture" quality_1.0 >>"$corpus/blocks/quality"
 printf 'read-id\0' >"$corpus/blocks/packed-id"
 printf '\001\000\144\000\000\000' >"$corpus/blocks/fasta-layout"

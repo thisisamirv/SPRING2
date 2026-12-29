@@ -444,7 +444,7 @@ TEST_CASE("Smoke single gzipped input restores default basename with .gz") {
   const SmokeWorkspace workspace("single_gzip_default_basename_gz");
   const auto archive = workspace.path("archive.sp");
   // Keep restore inside the workspace so a failed assert cannot leave
-  // fixture_5.fastq.gz in the process cwd (or clobber tests/data fixtures).
+  // fixture_5.fastq.gz in the process cwd (or clobber data/fixtures).
   const auto restored = workspace.path("fixture_5.fastq.gz");
 
   run_spring({

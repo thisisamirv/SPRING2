@@ -78,7 +78,7 @@ The [archive format specification](../spec/ARCHIVE_FORMAT.md) defines the compat
 3. Update the specification, `tools/dev/check_archive_spec.py`, and relevant unit, integration, and fuzz tests. The independent reader checks metadata against frozen fixtures and `spring2 --preview --json`. Run `ctest --test-dir out/build --output-on-failure --tests-regex '^(spec_reader|integration_compat)$'`.
 4. For user-visible changes, update preview/audit output and the [inspection documentation](../user/ARCHIVE_INSPECTION.md). Record the format impact and older-reader compatibility in the changelog.
 
-Never overwrite historical archives in `tests/data/compat/`. Before a release, add a new version's fixtures and update `manifest.tsv`. The existing `tools/dev/mint_compat_fixtures.py` targets the removed assay-specific compression flags and must be updated before it can mint SPRING2 2.0 fixtures.
+Never overwrite historical archives in `data/mint/`. Before a release, add a new version's fixtures and update `manifest.tsv`. The existing `tools/dev/mint_compat_fixtures.py` targets the removed assay-specific compression flags and must be updated before it can mint SPRING2 2.0 fixtures.
 
 ## C API changes
 

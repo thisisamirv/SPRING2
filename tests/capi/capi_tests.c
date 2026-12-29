@@ -3,7 +3,7 @@
  * include/spring2.h is valid C and that nothing needs a C++ runtime on
  * the caller's side.
  *
- * Usage: capi-tests <tests/data directory> <scratch file path>
+ * Usage: capi-tests <data/fixtures directory> <data/mint directory> <scratch file path>
  */
 
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
@@ -275,15 +275,16 @@ static void test_versions_and_statuses(int *failures) {
   CHECK(spring2_reader_is_paired(NULL) == 0);
 }
 
-static void test_argument_and_file_errors(int *failures, const char *data_dir) {
+static void test_argument_and_file_errors(int *failures, const char *data_dir,
+                                          const char *mint_dir) {
   /* Sentinels: failures must reset the out parameters to NULL. */
   int sentinel = 0;
   spring2_reader *reader = (spring2_reader *)&sentinel;
   spring2_record record;
   char *json = (char *)&sentinel;
-  char *missing = join_path(data_dir, "compat/does_not_exist.sp");
+  char *missing = join_path(mint_dir, "does_not_exist.sp");
   char *not_an_archive = join_path(data_dir, "fixture_4.fastq");
-  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
+  char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
 
   CHECK_STATUS(SPRING2_ERROR_INVALID_ARGUMENT,
                spring2_reader_open(NULL, SPRING2_LANE_READS, 0, &reader));
@@ -326,8 +327,9 @@ static void test_argument_and_file_errors(int *failures, const char *data_dir) {
   free(archive);
 }
 
-static void test_single_end_stream(int *failures, const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
+static void test_single_end_stream(int *failures, const char *data_dir,
+                                   const char *mint_dir) {
+  char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
   char *source_path = join_path(data_dir, "fixture_4.fastq");
   size_t source_size = 0;
   char *source = read_file(source_path, &source_size);
@@ -381,8 +383,9 @@ cleanup:
   free(archive);
 }
 
-static void test_paired_stream(int *failures, const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.4.0/dna_pe_fastq.sp");
+static void test_paired_stream(int *failures, const char *data_dir,
+                               const char *mint_dir) {
+  char *archive = join_path(mint_dir, "1.4.0/dna_pe_fastq.sp");
   char *path1 = join_path(data_dir, "fixture_4.fastq");
   char *path2 = join_path(data_dir, "fixture_8.fastq");
   size_t size1 = 0;
@@ -476,9 +479,9 @@ static int drain_lane(int *failures, const char *archive,
   return count;
 }
 
-static void test_grouped_lanes(int *failures, const char *data_dir) {
+static void test_grouped_lanes(int *failures, const char *mint_dir) {
   /* fixture_11: R1/R2 plus R3 and I1 (sc-atac). */
-  char *archive = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
+  char *archive = join_path(mint_dir, "1.4.0/sc_atac.sp");
   const lane_expectation reads_lane = {SPRING2_LANE_READS, 1};
   const lane_expectation read3_lane = {SPRING2_LANE_READ3, 0};
   const lane_expectation index_lane = {SPRING2_LANE_INDEX, 0};
@@ -492,9 +495,9 @@ static void test_grouped_lanes(int *failures, const char *data_dir) {
   free(archive);
 }
 
-static void test_json_documents(int *failures, const char *data_dir) {
-  char *archive = join_path(data_dir, "compat/1.4.0/dna_se_fastq.sp");
-  char *grouped = join_path(data_dir, "compat/1.4.0/sc_atac.sp");
+static void test_json_documents(int *failures, const char *mint_dir) {
+  char *archive = join_path(mint_dir, "1.4.0/dna_se_fastq.sp");
+  char *grouped = join_path(mint_dir, "1.4.0/sc_atac.sp");
   char *json = NULL;
 
   CHECK_STATUS(SPRING2_OK, spring2_archive_info_json(archive, &json));
@@ -521,7 +524,7 @@ static void test_json_documents(int *failures, const char *data_dir) {
 }
 
 typedef struct test_paths {
-  const char *data_dir;
+  const char *mint_dir;
   const char *scratch;
 } test_paths;
 
@@ -531,7 +534,7 @@ static void test_corrupt_archive(int *failures, test_paths paths) {
     CORRUPT_PAYLOAD_OFFSET = 8,
     MIN_ARCHIVE_BYTES = 2 * TAR_HEADER_BYTES,
   };
-  char *archive = join_path(paths.data_dir, "compat/1.4.0/dna_se_fastq.sp");
+  char *archive = join_path(paths.mint_dir, "1.4.0/dna_se_fastq.sp");
   size_t size = 0;
   char *bytes = read_file(archive, &size);
   FILE *out = NULL;
@@ -572,21 +575,21 @@ cleanup:
 int main(int argc, char **argv) {
   int failures = 0;
   test_paths paths;
-  if (argc != 3) {
+  if (argc != 4) {
     if (fputs("usage: ", stderr) == EOF || fputs(argv[0], stderr) == EOF ||
-        fputs(" <data dir> <scratch file>\n", stderr) == EOF) {
+        fputs(" <data dir> <mint dir> <scratch file>\n", stderr) == EOF) {
       return 1;
     }
     return 2;
   }
   test_versions_and_statuses(&failures);
-  test_argument_and_file_errors(&failures, argv[1]);
-  test_single_end_stream(&failures, argv[1]);
-  test_paired_stream(&failures, argv[1]);
-  test_grouped_lanes(&failures, argv[1]);
-  test_json_documents(&failures, argv[1]);
-  paths.data_dir = argv[1];
-  paths.scratch = argv[2];
+  test_argument_and_file_errors(&failures, argv[1], argv[2]);
+  test_single_end_stream(&failures, argv[1], argv[2]);
+  test_paired_stream(&failures, argv[1], argv[2]);
+  test_grouped_lanes(&failures, argv[2]);
+  test_json_documents(&failures, argv[2]);
+  paths.mint_dir = argv[2];
+  paths.scratch = argv[3];
   test_corrupt_archive(&failures, paths);
 
   if (failures != 0) {

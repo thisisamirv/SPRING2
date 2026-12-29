@@ -5,7 +5,7 @@ This is the minimal binding a downstream tool would write. It checks that the
 shared library is loadable without a C++ runtime on the Python side, that the
 declared signatures work, and that decoded records equal the original FASTQ.
 
-Usage: test_ctypes.py <path to libspring2> <tests/data directory>
+Usage: test_ctypes.py <path to libspring2> <data/fixtures directory> <data/mint directory>
 """
 
 from __future__ import annotations
@@ -66,9 +66,9 @@ def check(condition: bool, message: str) -> None:
 
 
 def main() -> int:
-    library, data_dir = sys.argv[1], Path(sys.argv[2])
+    library, data_dir, mint_dir = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
     lib = load(library)
-    archive = str(data_dir / "compat" / "1.4.0" / "dna_se_fastq.sp").encode()
+    archive = str(mint_dir / "1.4.0" / "dna_se_fastq.sp").encode()
     source = (data_dir / "fixture_4.fastq").read_bytes().splitlines()
 
     check(lib.spring2_version().decode(), "empty version")

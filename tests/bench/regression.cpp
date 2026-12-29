@@ -26,7 +26,7 @@ constexpr double kMaxMedianSeconds = 60.0;
 constexpr double kRunTimeoutSeconds = 120.0;
 
 auto fixture_path() -> fs::path {
-  return root_dir() / "tests" / "data" / "fixture_1.fastq";
+  return root_dir() / "data" / "fixtures" / "fixture_1.fastq";
 }
 
 auto file_sha256(const fs::path &path) -> std::string {
@@ -372,7 +372,7 @@ auto run_regression() -> int {
   const bool has_fixture = fs::is_regular_file(fixture_path());
 
   Json fixture = Json::object();
-  fixture.set("path", "tests/data/fixture_1.fastq")
+  fixture.set("path", "data/fixtures/fixture_1.fastq")
       .set("size_bytes",
            has_fixture ? std::optional<std::int64_t>(file_bytes(fixture_path()))
                        : std::nullopt)

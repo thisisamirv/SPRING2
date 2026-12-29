@@ -6,7 +6,8 @@ preview, and (when applicable) audit and stream.
 ## Layout
 
 - `manifest.tsv` — one row per fixture (tab-separated). Integration tests load
-  this file and run the listed checks.
+  this file and run the listed checks. Archive paths are relative to this
+  directory; reference-input paths are relative to `data/fixtures/`.
 - `legacy/` — original Spring (SPRING1) archives with a `.spring` extension.
 - `<creator_version>/` — SPRING2 `.sp` goldens minted by that creator version,
   named by assay (for example `dna_se_fastq.sp`, `bisulfite_pe_fastq.sp`,
@@ -21,9 +22,9 @@ backward-compatible way you still want locked):
 python tools/dev/mint_compat_fixtures.py --spring2 path/to/spring2
 ```
 
-That writes assay-specific `compat/<VERSION>/` archives with `-t 1` and
+That writes assay-specific `data/mint/<VERSION>/` archives with `-t 1` and
 explicit `-y <assay>`, then upserts the matching manifest rows. Commit the new
-directory and the updated `manifest.tsv`. Historical `compat/<old_version>/`
+directory and the updated `manifest.tsv`. Historical `data/mint/<old_version>/`
 trees are frozen fixtures — do not remint them with a newer binary.
 
 Current SPRING2 cases:
@@ -40,8 +41,8 @@ Current SPRING2 cases:
 
 ## Rules
 
-1. Do **not** overwrite historical `compat/<old_version>/` trees or rewrite
-   `compat/legacy/` with a newer compressor.
+1. Do **not** overwrite historical `data/mint/<old_version>/` trees or rewrite
+   `data/mint/legacy/` with a newer compressor.
 2. Adding a fixture means the current decompress path must restore the listed
    reference bytes (newline-normalized for plain text; gzip-decoded when
    `refs_gzipped=1`).

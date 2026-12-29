@@ -2,6 +2,7 @@
 #define SPRING2_TESTS_SMOKE_SMOKE_TEST_SUPPORT_H
 
 #include "../support/doctest.h"
+#include "../support/test_paths.h"
 #include <filesystem>
 #include <string>
 #include <string_view>

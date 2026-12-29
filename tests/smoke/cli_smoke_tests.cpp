@@ -521,7 +521,7 @@ TEST_CASE("Smoke audit honors the thread count in each CLI mode") {
 
 TEST_CASE("Smoke audit skips archives without record digests") {
   const SmokeWorkspace workspace("audit_without_digests");
-  const auto archive = asset_path("compat/legacy/se_fasta.spring");
+  const auto archive = test_support::mint_asset_path("legacy/se_fasta.spring");
 
   const auto text = run_spring_capture({"--preview", "--audit", archive});
   CHECK(text.status == 0);
@@ -920,7 +920,7 @@ TEST_CASE("Smoke format update preserves current format three and upgrades old "
         std::string::npos);
 
   const auto upgraded = workspace.path("upgraded.sp");
-  const auto old = asset_path("compat/1.4.0/dna_se_fastq.sp");
+  const auto old = test_support::mint_asset_path("1.4.0/dna_se_fastq.sp");
   const auto upgrade =
       run_spring_capture({"-u", "-f", "-i", old, "-o", upgraded, "-t", "1"});
   REQUIRE(upgrade.status == 0);

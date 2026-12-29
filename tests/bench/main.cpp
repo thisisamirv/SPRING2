@@ -10,7 +10,7 @@ auto run_quick(const std::vector<std::string> &args) -> int {
     throw std::runtime_error("Usage: spring-bench quick [input_fastq]");
   }
   const fs::path input = args.empty()
-                             ? root_dir() / "tests" / "data" / "fixture_1.fastq"
+                             ? root_dir() / "data" / "fixtures" / "fixture_1.fastq"
                              : fs::absolute(args.front());
   const fs::path binary = spring_binary();
   ensure_spring_binary(binary);

@@ -23,7 +23,6 @@
 namespace fs = std::filesystem;
 using integration_test_support::asset_path;
 using integration_test_support::check_bytes_equal;
-using integration_test_support::data_root;
 using integration_test_support::q;
 using integration_test_support::read_file_binary;
 using integration_test_support::read_gzip_file_binary;
@@ -178,8 +177,7 @@ auto load_compat_manifest() -> std::vector<CompatFixture> {
   constexpr std::size_t kChecks = 10;
   constexpr std::size_t kExpectedAssay = 11;
   constexpr std::size_t kColumnCount = kExpectedAssay + 1;
-  const fs::path manifest_path =
-      fs::path(data_root()) / "compat" / "manifest.tsv";
+  const fs::path manifest_path = test_support::mint_asset_path("manifest.tsv");
   INFO("compat manifest=" << manifest_path.generic_string());
   REQUIRE(fs::exists(manifest_path));
 
@@ -239,7 +237,8 @@ void check_lane(const CompatFixture &fixture, const fs::path &output,
 }
 
 void check_decompress(const CompatFixture &fixture) {
-  const std::string archive_path = asset_path(fixture.archive);
+  const std::string archive_path =
+      test_support::mint_asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
 
   const fs::path work = fs::path(kCompatDecompressRoot) / fixture.id;
@@ -291,7 +290,8 @@ void check_decompress(const CompatFixture &fixture) {
 }
 
 void check_preview(const CompatFixture &fixture) {
-  const std::string archive_path = asset_path(fixture.archive);
+  const std::string archive_path =
+      test_support::mint_asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
 
   std::ostringstream preview_output;
@@ -315,7 +315,8 @@ void check_preview(const CompatFixture &fixture) {
 }
 
 void check_audit(const CompatFixture &fixture) {
-  const std::string archive_path = asset_path(fixture.archive);
+  const std::string archive_path =
+      test_support::mint_asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
   // Discard the audit report from CTest logs; failures surface as a failed
   // status.
@@ -433,7 +434,8 @@ void check_single_reader(SpringReader &reader, const CompatFixture &fixture) {
 }
 
 void check_reader(const CompatFixture &fixture) {
-  const std::string archive_path = asset_path(fixture.archive);
+  const std::string archive_path =
+      test_support::mint_asset_path(fixture.archive);
   REQUIRE(fs::exists(archive_path));
   SpringReader reader(archive_path, 1);
 
@@ -454,11 +456,11 @@ TEST_CASE("Compat manifest fixtures decompress under current SPRING2") {
   const auto fixtures = load_compat_manifest();
   for (const CompatFixture &fixture : fixtures) {
     INFO("fixture id=" << fixture.id << " archive=" << fixture.archive);
-    REQUIRE(fs::exists(asset_path(fixture.archive)));
+    REQUIRE(fs::exists(test_support::mint_asset_path(fixture.archive)));
 
     if (fixture.expected_version == "1.5.0" &&
         !fixture.expected_assay.empty() && fixture.expected_assay != "dna") {
-      const auto archive = q(asset_path(fixture.archive));
+      const auto archive = q(test_support::mint_asset_path(fixture.archive));
       const auto output = q((work_root / (fixture.id + ".out")).string());
       std::string command = spring_exe();
       command += " -d -i ";
