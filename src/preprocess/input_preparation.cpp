@@ -504,7 +504,8 @@ void remove_redundant_mate_ids(
     const bool paired_id_match,
     std::unordered_map<std::string, std::string> &archive_members,
     const std::array<uint64_t, 2> &num_reads,
-    const uint32_t num_reads_per_block) {
+    const uint32_t num_reads_per_block,
+    const std::filesystem::path &disk_artifact_dir) {
   if (!compression_params.encoding.paired_end || !paired_id_match) {
     return;
   }
@@ -521,8 +522,19 @@ void remove_redundant_mate_ids(
             ? compressed_block_file_path(paths.id_output_paths.at(1),
                                          block_index)
             : block_file_path(paths.id_output_paths.at(1), block_index);
-    archive_members.erase(
-        std::filesystem::path(block_path).filename().string());
+    const auto member_name = std::filesystem::path(block_path).filename();
+    archive_members.erase(member_name.string());
+    if (!disk_artifact_dir.empty()) {
+      const auto staged_path =
+          disk_artifact_dir / "archive_members" / member_name;
+      std::error_code remove_ec;
+      std::filesystem::remove(staged_path, remove_ec);
+      if (remove_ec) {
+        throw std::runtime_error(
+            "Failed to remove redundant mate ID artifact '" +
+            staged_path.string() + "': " + remove_ec.message());
+      }
+    }
   }
 }
 
@@ -1689,7 +1701,7 @@ auto finish_prepared_input(const prep_state &state) -> void {
 
   remove_redundant_mate_ids(paths, cp, paired_id_match,
                             output_artifact.archive_members, num_reads,
-                            num_reads_per_block);
+                            num_reads_per_block, *state.disk_artifact_dir);
   cp.read_info.paired_id_code = paired_id_code;
   cp.read_info.paired_id_match = paired_id_match;
   cp.read_info.quality_header_has_id = quality_header_has_id_by_stream.at(0);

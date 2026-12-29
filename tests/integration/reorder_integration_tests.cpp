@@ -1,5 +1,6 @@
 #include "app/command_api.h"
 #include "app/command_internal.h"
+#include "archive/fs_utils.h"
 #include "common/progress.h"
 #include "compression_storage_types.h"
 #include "integration_test_support.h"
@@ -217,6 +218,58 @@ TEST_CASE(
   CHECK_FALSE(fs::exists(archive + ".work-tmp"));
 
   fs::remove_all(test_dir);
+}
+
+TEST_CASE("Disk preprocessing removes only redundant paired ID blocks") {
+  constexpr int kRecords = 32;
+  for (const bool long_reads : {false, true}) {
+    for (const bool matching_ids : {false, true}) {
+      CAPTURE(long_reads);
+      CAPTURE(matching_ids);
+      const std::string test_dir =
+          std::string("disk_paired_ids_") + (long_reads ? "long_" : "short_") +
+          (matching_ids ? "matching" : "different") + "_tmp";
+      const std::string r1 = test_dir + "/input_R1.fastq";
+      const std::string r2 = test_dir + "/input_R2.fastq";
+      const std::string archive = test_dir + "/archive.sp";
+      const std::string out1 = test_dir + "/output_R1.fastq";
+      const std::string out2 = test_dir + "/output_R2.fastq";
+      fs::create_directories(test_dir);
+      {
+        std::ofstream mate1(r1, std::ios::binary);
+        std::ofstream mate2(r2, std::ios::binary);
+        const std::size_t length = long_reads ? 600 : 150;
+        const std::string sequence(length, 'A');
+        const std::string quality(length, 'I');
+        for (int record = 0; record < kRecords; ++record) {
+          const std::string id = "@pair" + std::to_string(record);
+          write_fastq_record(mate1, id + "/1", sequence, quality, false, false);
+          const std::string mate2_id = !matching_ids && record == kRecords - 1
+                                           ? "@different/2"
+                                           : id + "/2";
+          write_fastq_record(mate2, mate2_id, sequence, quality, false, false);
+        }
+      }
+
+      run_spring(spring_exe() + " -c --R1 " + q(r1) + " --R2 " + q(r2) +
+                 " -o " + q(archive) + " -t 1 -m 1 -r disk -q lossless");
+      const auto members = spring::read_all_files_from_tar_memory(archive);
+      bool has_mate2_ids = false;
+      for (const auto &[name, contents] : members) {
+        if (name.starts_with("id_2.")) {
+          has_mate2_ids = true;
+        }
+      }
+      CHECK(has_mate2_ids == !matching_ids);
+      run_spring(spring_exe() + " -d -i " + q(archive) + " -o " + q(out1) +
+                 " " + q(out2) + " -t 1");
+      check_bytes_equal(read_file_binary(out1), read_file_binary(r1),
+                        "disk paired ID R1 round-trip");
+      check_bytes_equal(read_file_binary(out2), read_file_binary(r2),
+                        "disk paired ID R2 round-trip");
+      fs::remove_all(test_dir);
+    }
+  }
 }
 
 TEST_CASE("Chunked reorder log fires when chunk size threshold is exceeded") {
